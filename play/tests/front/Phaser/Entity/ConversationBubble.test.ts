@@ -8,11 +8,7 @@ import type { GameScene } from "../../../../src/front/Phaser/Game/GameScene";
 vi.mock("../../../../src/front/Phaser/Entity/RemotePlayer", () => ({ RemotePlayer: class {} }));
 
 // No renderer: the bubble computes its shape but draws nothing.
-const scene = {
-    sys: { queueDepthSort: () => {} },
-    add: { existing: () => {} },
-    markDirty: () => {},
-} as unknown as GameScene;
+const scene = { markDirty: () => {} } as unknown as GameScene;
 
 /** Steps a bubble at a fixed frame duration until its jelly settles. */
 function settleTimeMs(frameMs: number): number {
