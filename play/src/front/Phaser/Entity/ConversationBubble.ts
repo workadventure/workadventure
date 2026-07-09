@@ -6,17 +6,125 @@ import type { Character } from "./Character";
 import { RemotePlayer } from "./RemotePlayer";
 
 import Graphics = Phaser.GameObjects.Graphics;
-import Image = Phaser.GameObjects.Image;
-import DynamicTexture = Phaser.Textures.DynamicTexture;
 import Vector2 = Phaser.Math.Vector2;
 import Linear = Phaser.Math.Linear;
 import Spline = Phaser.Curves.Spline;
 
-/** Angular samples of the radius (higher = smoother). */
+/** Angular samples of the radius (higher = smoother). MUST match the `SEG` constant in FRAG_SHADER. */
 const SEGMENTS = 64;
-// cos and sin of each sample's angle, computed once: step() and drawSpline() run for every moving bubble on every frame.
+// cos and sin of each sample's angle, computed once: step() and the Graphics renderer run for every moving bubble on
+// every frame.
 const SEGMENT_COS = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.cos((s / SEGMENTS) * Math.PI * 2));
 const SEGMENT_SIN = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.sin((s / SEGMENTS) * Math.PI * 2));
+/** Max deformation per avatar (px). Also used to size the WebGL render quad. */
+const BUBBLE_AMP = 20;
+
+/**
+ * Fragment shader that draws the jelly bubble directly on the GPU (WebGL renderer only).
+ *
+ * The bubble is a closed blob defined by SEGMENTS radii around its center. That is a radial
+ * signed-distance field: for a fragment at distance `r` and angle `θ` from the center, it is "inside"
+ * when `r < R(θ)` and on the outline when `|r - R(θ)|` is small. The per-angle radius `R(θ)` is read
+ * from a tiny SEGMENTSx1 data texture (16-bit radius encoded in the R/G channels) and interpolated with a
+ * periodic Catmull-Rom to reproduce the smoothness of the Catmull-Rom spline of the Graphics renderer.
+ *
+ * The CPU only writes SEGMENTS texels per moving bubble; the GPU draws the shape, so there is no path to
+ * triangulate and stroke every frame. It is also resolution-independent, so the outline stays crisp at
+ * any camera zoom.
+ *
+ * Note: GLSL ES 1.00 (Phaser 4 runs a WebGL1 context) forbids indexing a uniform array with a
+ * non-constant index in a fragment shader, hence the data-texture lookup rather than a
+ * `uniform float[SEG]`.
+ */
+const FRAG_SHADER = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+// 0,1 is the top-left of the quad, 1,0 is the bottom-right (note: y is flipped vs world space).
+varying vec2 outTexCoord;
+
+uniform sampler2D uRadii; // SEGx1, 16-bit radius per angle: R = high byte, G = low byte
+uniform float uQuadSize;  // world size of the (square) quad
+uniform float uMaxR;      // radius encoding range, in world units (radius = n * uMaxR)
+uniform float uAA;        // edge feather in world units (~1 screen pixel)
+uniform float uLineW;     // outline width, in world units
+uniform vec3 uColor;
+uniform float uFillAlpha;
+uniform float uLineAlpha;
+
+const float SEG = 64.0; // MUST match SEGMENTS
+const float TAU = 6.28318530718;
+
+// Decode the 16-bit radius stored at texture coordinate uv.
+float decode(vec2 uv) {
+    vec4 t = texture2D(uRadii, uv);
+    float n = (t.r * 255.0 * 256.0 + t.g * 255.0) / 65535.0;
+    return n * uMaxR;
+}
+
+// Radius sample at angular index (wrapped), read at the texel center (NEAREST filtering).
+float radiusAt(float idx) {
+    float i = mod(idx, SEG);
+    return decode(vec2((i + 0.5) / SEG, 0.5));
+}
+
+float catmull(float p0, float p1, float p2, float p3, float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return 0.5 * (
+        (2.0 * p1) +
+        (-p0 + p2) * t +
+        (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+        (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+    );
+}
+
+void main() {
+    // World-space offset from the bubble center. outTexCoord.y is flipped (top = 1), so undo it
+    // to keep the angle consistent with the CPU-side angles used to compute the radii.
+    vec2 local = vec2(outTexCoord.x - 0.5, 0.5 - outTexCoord.y) * uQuadSize;
+    float r = length(local);
+
+    // Cheap reject for the quad corners that can never be inside the blob.
+    if (r > uMaxR + uLineW + uAA) {
+        discard;
+    }
+
+    float f = fract(atan(local.y, local.x) / TAU) * SEG;
+    float i1 = floor(f);
+    float frac = f - i1;
+
+    float R = catmull(
+        radiusAt(i1 - 1.0),
+        radiusAt(i1),
+        radiusAt(i1 + 1.0),
+        radiusAt(i1 + 2.0),
+        frac
+    );
+
+    float d = r - R;
+
+    // Fill: solid inside, feathered across the boundary.
+    float inside = 1.0 - smoothstep(0.0, uAA, d);
+    // Outline: a band of total width uLineW centered on the boundary.
+    float lineHalf = uLineW * 0.5;
+    float line = 1.0 - smoothstep(lineHalf - uAA, lineHalf + uAA, abs(d));
+
+    float a = inside * uFillAlpha;
+    a = mix(a, uLineAlpha, line); // outline drawn over the fill
+
+    if (a <= 0.001) {
+        discard;
+    }
+
+    // Phaser's shader pipeline blends with premultiplied alpha, so premultiply the colour here
+    // (otherwise a translucent fill renders far too opaque).
+    gl_FragColor = vec4(uColor * a, a);
+}
+`;
 
 /** A very small interface for whatever "player" object you use.
  *  Adapt or extend as needed. */
@@ -26,12 +134,200 @@ export interface Avatar {
     inside: boolean; // true ⇢ avatar is already in the conversation
 }
 
+// ---------------------------------------------------------------------------
+// Rendering strategies
+//
+// The geometry (radii + center) is computed once in ConversationBubble; only the *drawing* differs
+// per renderer. The WebGL strategy draws the blob with a fragment shader (fast, crisp at any zoom).
+// The Graphics strategy draws a spline, since shaders require WebGL.
+// ---------------------------------------------------------------------------
+
+interface BubbleRenderer {
+    /** (Re)draw the bubble for the given center, radii and locked state. */
+    render(centerX: number, centerY: number, radii: readonly number[], locked: boolean): void;
+    setVisible(visible: boolean): void;
+    /** Release any GPU / texture resources. */
+    destroy(): void;
+}
+
+/** Draws the bubble on the GPU using a fragment shader fed by a small radius data-texture. */
+class WebGLBubbleRenderer implements BubbleRenderer {
+    private readonly scene: GameScene;
+    private readonly shader: Phaser.GameObjects.Shader;
+    private readonly radiusTextureKey: string;
+    private readonly radiusTexture: Phaser.Textures.CanvasTexture | null;
+    /** Radius encoding range in world units; radii are normalised to [0, 1] against this. */
+    private readonly maxR: number;
+    private readonly quadSize: number;
+    private radii: readonly number[] = [];
+    private locked = false;
+    private static nextId = 0;
+
+    constructor(scene: GameScene, x: number, y: number) {
+        this.scene = scene;
+
+        // Sized so the blob (radius <= R0 + amp*2) plus its outline always fits inside the quad.
+        const quadHalf = MINIMUM_DISTANCE + BUBBLE_AMP * 2 + 2;
+        this.quadSize = quadHalf * 2;
+        this.maxR = quadHalf;
+
+        // One texture per bubble lifetime, updated in place each frame (no per-frame texture churn).
+        this.radiusTextureKey = `bubble_radii_${WebGLBubbleRenderer.nextId++}`;
+        this.radiusTexture = scene.textures.createCanvas(this.radiusTextureKey, SEGMENTS, 1);
+        this.radiusTexture?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+
+        this.shader = scene.add.shader(
+            {
+                name: "ConversationBubble",
+                shaderName: "ConversationBubble",
+                fragmentSource: FRAG_SHADER,
+                setupUniforms: (setUniform: (name: string, value: unknown) => void) => this.applyUniforms(setUniform),
+            },
+            x,
+            y,
+            this.quadSize,
+            this.quadSize,
+            [this.radiusTextureKey],
+        );
+        this.shader.setOrigin(0.5); // quad centered on the bubble center
+        this.shader.setDepth(DEPTH_CONVERSATION_BUBBLE_INDEX);
+    }
+
+    public render(centerX: number, centerY: number, radii: readonly number[], locked: boolean): void {
+        this.radii = radii;
+        this.locked = locked;
+        this.shader.setPosition(centerX, centerY);
+        this.uploadRadii();
+    }
+
+    public setVisible(visible: boolean): void {
+        this.shader.setVisible(visible);
+    }
+
+    /** Encode the current radii into the SEGMENTSx1 data texture and re-upload it to the GPU. */
+    private uploadRadii(): void {
+        const texture = this.radiusTexture;
+        if (!texture) {
+            return;
+        }
+
+        const imageData = texture.imageData;
+        const data = imageData.data;
+        const maxR = this.maxR;
+
+        for (let s = 0; s < SEGMENTS; s++) {
+            let n = this.radii[s] / maxR;
+            n = n < 0 ? 0 : n > 1 ? 1 : n;
+            const encoded = Math.round(n * 65535);
+            const i = s * 4;
+            data[i] = encoded >> 8; // high byte
+            data[i + 1] = encoded & 0xff; // low byte
+            data[i + 2] = 0;
+            data[i + 3] = 255;
+        }
+
+        texture.putData(imageData, 0, 0);
+        texture.refresh();
+    }
+
+    /** Push per-frame uniforms to the shader. Invoked by Phaser each render. */
+    private applyUniforms(setUniform: (name: string, value: unknown) => void): void {
+        const zoom = this.scene.cameras.main.zoom || 1;
+
+        setUniform("uRadii", 0); // sampler bound to texture unit 0
+        setUniform("uQuadSize", this.quadSize);
+        setUniform("uMaxR", this.maxR);
+        setUniform("uAA", 1 / zoom); // ~1 screen pixel of feathering, zoom-independent
+        setUniform("uLineW", 1); // outline width in world units (matches the Graphics renderer's lineStyle(1))
+        setUniform("uColor", this.locked ? [1, 0, 0] : [1, 1, 1]);
+        setUniform("uFillAlpha", 0.25);
+        setUniform("uLineAlpha", this.locked ? 1 : 0.9);
+    }
+
+    public destroy(): void {
+        if (this.scene.textures.exists(this.radiusTextureKey)) {
+            this.scene.textures.remove(this.radiusTextureKey);
+        }
+        this.shader.destroy();
+    }
+}
+
+/**
+ * Used when Phaser falls back to the Canvas renderer (shaders need WebGL): draws a Catmull-Rom spline in a
+ * Graphics, redrawn in place. It is not baked into a texture once still: the Canvas renderer fills a path natively,
+ * so there is no triangulation to save, and a baked DynamicTexture does not show with the Canvas renderer.
+ */
+class GraphicsBubbleRenderer implements BubbleRenderer {
+    private readonly graphics: Graphics;
+
+    constructor(scene: GameScene, x: number, y: number) {
+        this.graphics = scene.add.graphics({ x, y }).setDepth(DEPTH_CONVERSATION_BUBBLE_INDEX);
+    }
+
+    /**
+     * Build Catmull-Rom spline and redraw it in place (local coordinates, relative to the center).
+     * Redrawing a Graphics is cheap; generating a texture every frame meant a canvas + a GPU upload per bubble.
+     */
+    public render(centerX: number, centerY: number, radii: readonly number[], locked: boolean): void {
+        // Convert polar samples to Cartesian points
+        const pts: Vector2[] = [];
+        for (let s = 0; s < SEGMENTS; s++) {
+            const r = radii[s];
+            pts.push(new Vector2(r * SEGMENT_COS[s], r * SEGMENT_SIN[s]));
+        }
+
+        // Create a spline and oversample for smoothness
+        const smooth = new Spline(pts).getSpacedPoints(SEGMENTS * 2);
+
+        const graphics = this.graphics.setPosition(centerX, centerY).clear();
+
+        // Apply style based on locked status
+        if (locked) {
+            graphics.fillStyle(0xff0000, 0.25); // solid fill
+            graphics.lineStyle(1, 0xff0000, 1); // crisp outline
+        } else {
+            graphics.fillStyle(0xffffff, 0.25); // semi-transparent fill
+            graphics.lineStyle(1, 0xffffff, 0.9); // crisp outline
+        }
+
+        graphics.beginPath();
+        graphics.moveTo(smooth[0].x, smooth[0].y);
+        for (let i = 1; i < smooth.length; i++) {
+            graphics.lineTo(smooth[i].x, smooth[i].y);
+        }
+        graphics.closePath();
+        graphics.fillPath();
+        graphics.strokePath();
+    }
+
+    public setVisible(visible: boolean): void {
+        this.graphics.setVisible(visible);
+    }
+
+    public destroy(): void {
+        this.graphics.destroy();
+    }
+}
+
+/** No-op renderer for headless / bot scenes that have no renderer at all. */
+class NoopBubbleRenderer implements BubbleRenderer {
+    public render(): void {
+        // nothing to draw
+    }
+    public setVisible(): void {
+        // nothing to show
+    }
+    public destroy(): void {
+        // nothing to release
+    }
+}
+
 /** Jelly-like circle that bulges / dimples toward or away from avatars. */
-export class ConversationBubble extends Graphics {
+export class ConversationBubble {
     // ==== Tunables =========================================================
     private readonly R0 = MINIMUM_DISTANCE; // resting radius (px)
     private readonly lambda = 40; // fall-off distance for influence (px)
-    private readonly amp = 20; // max deformation per avatar (px)
+    private readonly amp = BUBBLE_AMP; // max deformation per avatar (px)
     // The gap between a radius and its target shrinks by a factor e every easingTimeConstantMs, whatever the frame rate
     // (160 ms is the former 10% of the gap per frame at 60 fps). Easing per frame instead made a bubble animate for the
     // same number of frames at any frame rate: about 3 s at 9 fps, which kept the busiest frames busy.
@@ -39,14 +335,6 @@ export class ConversationBubble extends Graphics {
     private readonly stopAnimationThreshold = 1; // As long as one of the radii is further than this from its target (px), the bubble is considered animating.
     private readonly influenceRadius = this.R0 + this.lambda * 2;
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
-    // Still frames before the shape is baked into a texture. A Graphics re-triangulates its path on every
-    // rendered frame: with many bubbles that do not move, showing a baked texture is cheaper.
-    // A bake pays for itself after about 1.5 still frames (measured on an Intel UHD); 3 keeps 1-2 frame gaps between
-    // two moves from baking for nothing.
-    private readonly stillFramesBeforeBaking = 3;
-    // The radius never exceeds R0 + 2 * amp; the margin covers the spline overshoot and the outline.
-    private readonly bakedHalfSize = Math.ceil(this.R0 + 2 * this.amp + 8);
-    private static bakedTextureCount = 0;
 
     // ==== Internal state ===================================================
     private center = new Vector2();
@@ -55,27 +343,43 @@ export class ConversationBubble extends Graphics {
     private gameScene: GameScene;
     private locked: boolean;
     private userIds: number[];
+    private renderer: BubbleRenderer;
 
     // Whether the bubble is currently wobbling
-    private _isAnimating: boolean = true;
-    private _needsStep: boolean = true;
-
-    // Created on the first bake, then reused: a texture is never created or removed while the bubble lives.
-    private bakedTexture: DynamicTexture | undefined;
-    private bakedImage: Image | undefined;
-    private stillFrames = 0;
+    private _isAnimating = true;
+    private _needsStep = true;
 
     constructor(scene: GameScene, x: number, y: number, locked: boolean, userIds: number[]) {
-        super(scene, { x, y });
         this.gameScene = scene;
-        scene.add.existing(this);
         this.center.set(x, y);
-        this.setDepth(DEPTH_CONVERSATION_BUBBLE_INDEX); // draw above the map
         this.locked = locked;
         this.userIds = userIds;
 
-        // Generate initial texture
-        this.drawSpline();
+        this.renderer = ConversationBubble.createRenderer(scene, x, y);
+        this.renderer.render(x, y, this.radii, locked);
+    }
+
+    /** Pick a renderer based on the active Phaser renderer (WebGL shader vs. Canvas Graphics). */
+    private static createRenderer(scene: GameScene, x: number, y: number): BubbleRenderer {
+        const renderer = scene.renderer;
+        if (renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) {
+            return new WebGLBubbleRenderer(scene, x, y);
+        }
+        if (renderer instanceof Phaser.Renderer.Canvas.CanvasRenderer) {
+            return new GraphicsBubbleRenderer(scene, x, y);
+        }
+        // No renderer (bots / headless): nothing to draw.
+        return new NoopBubbleRenderer();
+    }
+
+    /** World X of the bubble center (kept for GameScene which reads `group.x`). */
+    public get x(): number {
+        return this.center.x;
+    }
+
+    /** World Y of the bubble center (kept for GameScene which reads `group.y`). */
+    public get y(): number {
+        return this.center.y;
     }
 
     public updateUsers(userIds: number[]): void {
@@ -169,46 +473,13 @@ export class ConversationBubble extends Graphics {
         }
 
         /* --- 3.  Redraw -------------------------------------------------- */
-        this.drawSpline();
+        this.renderer.render(this.center.x, this.center.y, this.radii, this.locked);
         this.gameScene.markDirty();
     }
 
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
-
-    /**
-     * Call once per frame when the bubble was not stepped.
-     * After a few still frames, draw the shape once into a texture and show that instead of the Graphics.
-     */
-    public rest(): void {
-        if (!this.visible || ++this.stillFrames < this.stillFramesBeforeBaking || !this.scene.renderer) {
-            return;
-        }
-
-        const size = this.bakedHalfSize * 2;
-        if (!this.bakedTexture || !this.bakedImage) {
-            const texture = this.scene.textures.addDynamicTexture(
-                `conversation_bubble_${ConversationBubble.bakedTextureCount++}`,
-                size,
-                size,
-            );
-            if (!texture) {
-                return;
-            }
-            this.bakedTexture = texture;
-            this.bakedImage = this.scene.add.image(0, 0, texture).setDepth(this.depth);
-        }
-
-        // draw() adds its x/y to the object position: this puts the bubble center at the center of the texture.
-        this.bakedTexture
-            .clear()
-            .draw(this, this.bakedHalfSize - this.x, this.bakedHalfSize - this.y)
-            .render();
-        this.bakedImage.setPosition(this.x, this.y).setVisible(true);
-        this.setVisible(false);
-        this.gameScene.markDirty();
-    }
 
     /**
      * Cosine lobe clamped to zero and sharpened: c² for an avatar inside the bubble (a wide bump), c²⁰ for an avatar
@@ -247,53 +518,6 @@ export class ConversationBubble extends Graphics {
         }
 
         this.center.set(x / count, y / count);
-        this.setPosition(this.center.x, this.center.y);
-    }
-
-    /**
-     * Build Catmull-Rom spline and redraw it in place (local coordinates, relative to the center).
-     * Redrawing a Graphics is cheap; generating a texture every frame meant a canvas + a GPU upload per bubble.
-     */
-    private drawSpline(): void {
-        if (!this.scene.renderer) {
-            // In case we don't have a renderer at all (bots, etc...), no need to render the bubble.
-            return;
-        }
-
-        // Convert polar samples to Cartesian points
-        const pts: Vector2[] = [];
-        for (let s = 0; s < SEGMENTS; s++) {
-            const r = this.radii[s];
-            pts.push(new Vector2(r * SEGMENT_COS[s], r * SEGMENT_SIN[s]));
-        }
-
-        // Create a spline and oversample for smoothness
-        const smooth = new Spline(pts).getSpacedPoints(SEGMENTS * 2);
-
-        this.clear();
-
-        // Apply style based on locked status
-        if (this.locked) {
-            this.fillStyle(0xff0000, 0.25); // solid fill
-            this.lineStyle(1, 0xff0000, 1); // crisp outline
-        } else {
-            this.fillStyle(0xffffff, 0.25); // semi-transparent fill
-            this.lineStyle(1, 0xffffff, 0.9); // crisp outline
-        }
-
-        this.beginPath();
-        this.moveTo(smooth[0].x, smooth[0].y);
-        for (let i = 1; i < smooth.length; i++) {
-            this.lineTo(smooth[i].x, smooth[i].y);
-        }
-        this.closePath();
-        this.fillPath();
-        this.strokePath();
-
-        // The shape changed: show the live Graphics until it is still again.
-        this.stillFrames = 0;
-        this.setVisible(true);
-        this.bakedImage?.setVisible(false);
     }
 
     // -----------------------------------------------------------------------
@@ -306,18 +530,18 @@ export class ConversationBubble extends Graphics {
             return;
         }
         this.locked = locked;
-        this.drawSpline(); // redraw with new style
+        // Redraw with the new colour and make sure a render happens.
+        this.renderer.render(this.center.x, this.center.y, this.radii, this.locked);
+        this.gameScene.markDirty();
     }
 
-    /** Convenience: call inside the scene's update loop. */
-    public preUpdate(time: number, delta: number): void {
-        // Intentionally empty – you can override if you prefer
+    public setVisible(visible: boolean): void {
+        this.renderer.setVisible(visible);
     }
 
-    public destroy(fromScene?: boolean): void {
-        this.bakedImage?.destroy();
-        this.bakedTexture?.destroy();
-        super.destroy(fromScene);
+    /** Clean up resources when destroying the object */
+    public destroy(): void {
+        this.renderer.destroy();
     }
 
     public get isAnimating(): boolean {
