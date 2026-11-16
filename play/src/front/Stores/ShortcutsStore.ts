@@ -12,6 +12,7 @@ export const editableShortcutActions = [
     "toggleMapEditor",
     "toggleMicrophone",
     "toggleCamera",
+    "pushToTalk",
 ] as const;
 export type ShortcutAction = (typeof editableShortcutActions)[number];
 
@@ -44,6 +45,8 @@ export const defaultShortcuts: Record<ShortcutAction, KeyBinding> = {
     toggleMapEditor: plainKey("KeyE", "E"),
     toggleMicrophone: plainKey("KeyO", "O"),
     toggleCamera: plainKey("KeyP", "P"),
+    // Held down: unmutes while pressed (see PushToTalk).
+    pushToTalk: plainKey("KeyT", "T"),
 };
 
 // null = the user left the action without a shortcut.
