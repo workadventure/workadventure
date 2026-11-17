@@ -177,6 +177,26 @@ Note that anonymous players don't have any TTL limit because their data is store
     LIVEKIT_RECORDING_S3_SECRET_KEY: z.string().optional().describe("The S3 secret key for Livekit recording."),
     LIVEKIT_RECORDING_S3_REGION: z.string().optional().describe("The S3 region for Livekit recording."),
     LIVEKIT_RECORDING_S3_BUCKET: z.string().optional().describe("The S3 bucket for Livekit recording."),
+    AUDIO_CAPTURE_GATEWAY_URL: z
+        .string()
+        .optional()
+        .describe(
+            "WebSocket URL of the audio gateway (e.g. wss://play.example.com/audio). With AUDIO_CAPTURE_PRIVATE_KEY, the automatic recording captures each microphone in the browser instead of a LiveKit egress, P2P included.",
+        ),
+    AUDIO_CAPTURE_PRIVATE_KEY: z
+        .string()
+        .optional()
+        .describe("PEM (PKCS#8) ES256 private key signing the audio gateway tokens. The gateway holds the public key."),
+    AUDIO_CAPTURE_S3_BUCKET: z
+        .string()
+        .optional()
+        .describe(
+            "Bucket where the audio recorder writes the captured tracks, and the back the meeting manifests. Same endpoint and keys as LIVEKIT_RECORDING_S3_*.",
+        ),
+    AUDIO_CAPTURE_REDIS_URL: z
+        .string()
+        .optional()
+        .describe("Redis of the audio capture (redis://host:6379). The back reads the live captions from it."),
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;
