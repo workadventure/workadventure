@@ -140,7 +140,31 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
 - Temporary objects (segments) must live under `<fld>/.segments/` and be deleted once the final file is written.
 - The final `.ogg` and `.json` appear within 30 s of `Stop{ENDED}` (or of the idle timeout).
 
-## 5. Bakeoff rules
+## 5. Redis streams (frozen for other consumers)
+
+Added after the start of the bakeoff: the live captions need a third consumer (a transcriber) that reads the audio
+from Redis without knowing which candidate wrote it. The gateway writes exactly this; the recorder reads it. Other
+keys the candidates need (ownership, locks, offsets…) stay their own business, under the `audio:x:` prefix.
+
+**`audio:tracks`**, one stream for all tracks, `MAXLEN ~ 100000`. Field values are strings.
+
+| `type` | Other fields | When |
+|---|---|---|
+| `started` | `trk`, `sub`, `fld`, `preSkip`, `startMs` | The first batch of a track became durable (once per track, not per connection). |
+| `ended` | `trk`, `lastSeq` | `End` was handled (after `Ack{lastSeq}`). Not written on an idle timeout. |
+
+**`audio:track:<trk>`**, one stream per track, `MAXLEN ~ 4000` (about 6 minutes of batches and sync points).
+
+| `type` | Other fields | |
+|---|---|---|
+| `frames` | `seq` (decimal string), `msg` | `msg` = the `AudioFrames` message, protobuf bytes exactly as received. |
+| `sync` | `msg` | `msg` = the `SyncPoint` message, protobuf bytes exactly as received. |
+
+Entries appear in `seq` order, each `seq` once. The recorder may delete `audio:track:<trk>` once the track is final,
+not earlier than 30 s after its `ended` entry. Each consumer of `audio:tracks` uses its own consumer group
+(`recorders` is the recorder's; the transcriber uses `transcribers`).
+
+## 6. Bakeoff rules
 
 - Each candidate works on its own branch (`feat/audio-capture-ts`, `feat/audio-capture-go`), from the contract commit.
 - **Do not read the other candidate's branch.** Facts about the contract, the bench or the environment go through the
