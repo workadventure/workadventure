@@ -1,0 +1,117 @@
+import { describe, expect, it, vi } from "vitest";
+import { AudioIngest } from "@workadventure/messages";
+import type { UplinkSocket } from "../../../src/front/AudioCapture/AudioCaptureUplink";
+import { AudioCaptureUplink } from "../../../src/front/AudioCapture/AudioCaptureUplink";
+
+class FakeSocket implements UplinkSocket {
+    readyState = 0;
+    binaryType: BinaryType = "blob";
+    sent: AudioIngest.AudioClientMessage[] = [];
+    closed = false;
+    onopen: ((event: Event) => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onclose: ((event: CloseEvent) => void) | null = null;
+    send(data: Uint8Array): void {
+        this.sent.push(AudioIngest.AudioClientMessage.decode(data));
+    }
+    close(): void {
+        this.closed = true;
+    }
+    open(): void {
+        this.readyState = 1;
+        this.onopen?.(new Event("open"));
+    }
+    receive(message: AudioIngest.AudioServerMessage["message"]): void {
+        const bytes = AudioIngest.AudioServerMessage.encode({ message }).finish();
+        this.onmessage?.(new MessageEvent("message", { data: bytes.slice().buffer }));
+    }
+    drop(): void {
+        this.readyState = 3;
+        this.onclose?.(new CloseEvent("close"));
+    }
+    framesSeqs(): number[] {
+        return this.sent.flatMap((m) => (m.message?.$case === "frames" ? [m.message.frames.seq] : []));
+    }
+}
+
+function setup() {
+    const sockets: FakeSocket[] = [];
+    const requestToken = vi.fn();
+    const onStopped = vi.fn();
+    const uplink = new AudioCaptureUplink({
+        gatewayUrl: "wss://gateway/audio",
+        trackId: "track-1",
+        preSkip: 312,
+        requestToken,
+        onStopped,
+        openSocket: () => {
+            const socket = new FakeSocket();
+            sockets.push(socket);
+            return socket;
+        },
+    });
+    return { uplink, sockets, requestToken, onStopped };
+}
+
+const packet = (n: number) => [new Uint8Array([n])];
+
+describe("AudioCaptureUplink", () => {
+    it("says hello, waits for the gateway's ack, then sends what it buffered", () => {
+        const { uplink, sockets } = setup();
+        uplink.setToken("token-1");
+        uplink.sendFrames(0, packet(1));
+        uplink.sendFrames(960, packet(2));
+        const socket = sockets[0];
+        socket.open();
+        expect(socket.sent[0].message).toMatchObject({
+            $case: "hello",
+            hello: { token: "token-1", trackId: "track-1" },
+        });
+        expect(socket.framesSeqs()).toEqual([]);
+
+        socket.receive({ $case: "ack", ack: { seq: 0 } });
+        expect(socket.framesSeqs()).toEqual([1, 2]);
+        uplink.sendFrames(1920, packet(3));
+        expect(socket.framesSeqs()).toEqual([1, 2, 3]);
+
+        socket.receive({ $case: "ack", ack: { seq: 2 } });
+        expect(uplink.pendingBatches).toBe(1);
+    });
+
+    it("asks for a new token after a cut and replays only what the gateway has not stored", () => {
+        vi.useFakeTimers();
+        const { uplink, sockets, requestToken } = setup();
+        uplink.setToken("token-1");
+        sockets[0].open();
+        sockets[0].receive({ $case: "ack", ack: { seq: 0 } });
+        uplink.sendFrames(0, packet(1));
+        uplink.sendFrames(960, packet(2));
+        sockets[0].drop();
+        uplink.sendFrames(1920, packet(3));
+        vi.advanceTimersByTime(2000);
+        expect(requestToken).toHaveBeenCalledOnce();
+
+        uplink.setToken("token-2");
+        sockets[1].open();
+        sockets[1].receive({ $case: "ack", ack: { seq: 1 } }); // seq 1 had made it before the cut.
+        expect(sockets[1].framesSeqs()).toEqual([2, 3]);
+        vi.useRealTimers();
+    });
+
+    it("ends once everything is acknowledged and stops on the gateway's Stop", () => {
+        const { uplink, sockets, onStopped } = setup();
+        uplink.setToken("token-1");
+        sockets[0].open();
+        sockets[0].receive({ $case: "ack", ack: { seq: 0 } });
+        uplink.sendFrames(0, packet(1));
+        uplink.end();
+        expect(sockets[0].sent.some((m) => m.message?.$case === "end")).toBe(false);
+
+        sockets[0].receive({ $case: "ack", ack: { seq: 1 } });
+        expect(sockets[0].sent.at(-1)?.message).toEqual({ $case: "end", end: { lastSeq: 1 } });
+
+        sockets[0].receive({ $case: "stop", stop: { reason: AudioIngest.Stop_Reason.ENDED } });
+        expect(onStopped).toHaveBeenCalledWith("ENDED");
+        expect(sockets[0].closed).toBe(true);
+    });
+});
