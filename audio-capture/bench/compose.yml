@@ -1,0 +1,94 @@
+# Bench stack. CANDIDATE=ts|go selects audio-capture/<CANDIDATE>/.
+# Host ports are <PORT_PREFIX>xxx (run.mjs: 18 for ts, 28 for go) so both candidates can run at once.
+name: audio-bench-${CANDIDATE:?set CANDIDATE=ts or go}
+
+x-limits: &limits
+  cpus: "${CANDIDATE_CPUS:-1}"
+  mem_limit: 512m
+
+x-gateway: &gateway
+  <<: *limits
+  build:
+    context: ../${CANDIDATE}
+    dockerfile: gateway/Dockerfile
+  environment:
+    PORT: "8080"
+    METRICS_PORT: "9090"
+    REDIS_URL: redis://redis:6379
+    AUDIO_JWT_PUBLIC_KEY_FILE: /keys/TEST-ONLY-es256-public.pem
+  volumes:
+    - ./keys:/keys:ro
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: "no"
+
+x-recorder: &recorder
+  <<: *limits
+  build:
+    context: ../${CANDIDATE}
+    dockerfile: recorder/Dockerfile
+  environment:
+    METRICS_PORT: "9090"
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://rustfs:9000
+    S3_REGION: eu-west-1
+    S3_ACCESS_KEY_ID: rustfs-access-key
+    S3_SECRET_ACCESS_KEY: rustfs-secret-access-key
+    S3_BUCKET: recordings
+    SEGMENT_SECONDS: "60"
+    TRACK_IDLE_TIMEOUT_SECONDS: "120"
+  depends_on:
+    redis:
+      condition: service_healthy
+    rustfs-init:
+      condition: service_completed_successfully
+  restart: "no"
+
+services:
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+    ports: ["${PORT_PREFIX:?set by run.mjs}379:6379"]
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-alpha.83
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: rustfs-access-key
+      RUSTFS_SECRET_KEY: rustfs-secret-access-key
+    ports: ["${PORT_PREFIX:?set by run.mjs}000:9000"]
+
+  rustfs-init:
+    image: amazon/aws-cli:2.31.1
+    depends_on: [rustfs]
+    environment:
+      AWS_ACCESS_KEY_ID: rustfs-access-key
+      AWS_SECRET_ACCESS_KEY: rustfs-secret-access-key
+      AWS_DEFAULT_REGION: eu-west-1
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until aws --endpoint-url http://rustfs:9000 s3api list-buckets >/dev/null 2>&1; do sleep 1; done
+        aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket recordings >/dev/null 2>&1 || \
+          aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket recordings --create-bucket-configuration LocationConstraint=eu-west-1
+
+  gateway:
+    <<: *gateway
+    ports: ["${PORT_PREFIX:?set by run.mjs}080:8080", "${PORT_PREFIX:?set by run.mjs}090:9090"]
+
+  gateway2:
+    <<: *gateway
+    ports: ["${PORT_PREFIX:?set by run.mjs}081:8080", "${PORT_PREFIX:?set by run.mjs}091:9090"]
+
+  recorder:
+    <<: *recorder
+    ports: ["${PORT_PREFIX:?set by run.mjs}092:9090"]
+
+  recorder2:
+    <<: *recorder
+    ports: ["${PORT_PREFIX:?set by run.mjs}093:9090"]

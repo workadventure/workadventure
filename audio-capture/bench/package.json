@@ -1,0 +1,19 @@
+{
+    "name": "audio-capture-bench",
+    "private": true,
+    "type": "module",
+    "description": "Load and correctness bench for the audio-capture candidates. See ../CONTRACT.md.",
+    "scripts": {
+        "bench": "node run.mjs",
+        "test": "node --test lib.test.mjs"
+    },
+    "dependencies": {
+        "@aws-sdk/client-s3": "^3.700.0",
+        "jose": "^5.9.6",
+        "protobufjs": "^7.4.0",
+        "ws": "^8.18.0"
+    },
+    "engines": {
+        "node": ">=22"
+    }
+}

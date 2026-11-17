@@ -1,0 +1,150 @@
+# Audio capture — frozen contract
+
+Browser-side audio capture replaces the LiveKit egress used by the auto-record (`back/src/Model/AutoRecorder.ts`).
+Each speaker's browser encodes its own microphone in Opus and streams it over a WebSocket to `audio-gateway`,
+which stores it in Redis Streams; `audio-recorder` reads Redis and writes one Ogg Opus file per track to S3.
+
+Two candidates implement `audio-gateway` + `audio-recorder`, one in TypeScript (`audio-capture/ts/`), one in Go
+(`audio-capture/go/`). They are compared with the shared bench (`audio-capture/bench/`). **Only what is described
+here is frozen.** Everything else (internal Redis keys and formats, code layout, libraries) is each candidate's choice.
+
+## 1. Deliverables of a candidate
+
+```
+audio-capture/<lang>/
+  gateway/Dockerfile     build context: audio-capture/<lang>/
+  recorder/Dockerfile    build context: audio-capture/<lang>/
+  README.md              how to build, run, test; design notes
+  JOURNAL.md             what was done, measured, decided, and any outside help
+```
+
+The build context is the candidate directory only: no dependency on the npm workspaces of the monorepo.
+`audio-capture/proto/audio_ingest.proto` is copied or generated into the candidate directory by its own tooling
+(a copy is fine; it must stay byte-identical to the contract's).
+
+### Environment variables
+
+| Variable | Service | Meaning |
+|---|---|---|
+| `PORT` | gateway | WebSocket port, default `8080`. Path: `/audio`. Other paths answer 404. |
+| `METRICS_PORT` | both | `GET /metrics` (Prometheus text) and `GET /healthz` (200 when ready). Default `9090`. |
+| `REDIS_URL` | both | e.g. `redis://redis:6379`. |
+| `AUDIO_JWT_PUBLIC_KEY_FILE` | gateway | Path to the PEM (SPKI) ES256 public key. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET` | recorder | Path-style S3 (RustFS in the bench). |
+| `SEGMENT_SECONDS` | recorder | Max audio duration a recorder keeps unwritten to S3. Default `60`. |
+| `TRACK_IDLE_TIMEOUT_SECONDS` | recorder | A track with no new batch, no `End` and no live connection for this long is finalized as if ended. Default `120`. |
+
+Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 s) and log JSON lines to stdout.
+
+### Required metrics
+
+| Name | Type | Service |
+|---|---|---|
+| `audio_gateway_connections` | gauge | gateway |
+| `audio_gateway_batches_total` | counter | gateway: batches made durable |
+| `audio_gateway_ack_latency_seconds` | histogram | gateway: batch received → its ack sent |
+| `audio_gateway_rejections_total{reason}` | counter | gateway: one per `Stop` sent, `reason` = enum name in lower case |
+| `audio_recorder_tracks_active` | gauge | recorder |
+| `audio_recorder_files_written_total` | counter | recorder: final `.ogg` files |
+| `audio_recorder_bytes_written_total` | counter | recorder: bytes PUT to S3, segments included |
+
+## 2. Authentication
+
+The back signs an **ES256** JWT. Claims:
+
+| Claim | Meaning |
+|---|---|
+| `sub` | Speaker id. Used in the file name. `[A-Za-z0-9_-]{1,128}`. |
+| `trk` | Track id. Must equal `Hello.trackId`. `[A-Za-z0-9_-]{8,64}`. |
+| `fld` | S3 folder of the meeting, e.g. `auto-recordings/<world>/<room>/<date>/<meeting>`. No leading or trailing `/`, no `..`. |
+| `iat`, `exp` | Seconds. Tokens live about 2 minutes. 5 s of clock skew is accepted. |
+
+The token is checked **only in `Hello`**. A connection that started with a valid token stays valid after `exp`.
+Any other algorithm, a bad signature, an expired token or a claim mismatch → `Stop{TOKEN_INVALID}` and close.
+
+## 3. WebSocket protocol
+
+Binary messages only, each one exactly one `AudioClientMessage` / `AudioServerMessage`
+(`audio_ingest.proto`). One connection per track; a track can span several connections (reconnections),
+possibly on different gateway instances.
+
+1. The first client message must be `Hello`, within 5 s of the upgrade. Otherwise close.
+2. After a valid `Hello` the server sends `Ack{seq: L}` where `L` is the highest durable `seq` for this
+   `trackId` (`0` if none), **whatever gateway instance stored it**. The client then sends batches from `L + 1`.
+3. `AudioFrames`:
+   - `seq` starts at 1 and is contiguous. A batch with `seq <= L` (already durable) is ignored but still acknowledged.
+     A batch with `seq > L + 1` (a hole) → `Stop{PROTOCOL_ERROR}`.
+   - Every Opus packet is 20 ms (960 samples). `firstSampleIndex` of batch `n + 1` is
+     `firstSampleIndex(n) + 960 × packets(n)`, or `+ sampleCount(n)` when `silence` is true.
+     The client never sends overlapping batches; it may leave a gap (a later `firstSampleIndex`): that is lost audio.
+   - A batch is **durable** once it is in Redis (the bench runs Redis with AOF `everysec`).
+4. `Ack{seq}` is cumulative: every batch `<= seq` is durable. The server may coalesce acks but must send one
+   within 50 ms of a batch becoming durable. Never ack before durable.
+5. `Ping` → `Pong` immediately, without waiting for Redis. `serverTimeMs` = Unix epoch ms.
+6. `SyncPoint` is stored with the track (durable with the same guarantee as batches, not acknowledged on its own).
+7. `End{lastSeq}`: once every batch `<= lastSeq` is durable, the server sends `Ack{lastSeq}`, then
+   `Stop{ENDED}`, and closes. The track is then finalized by a recorder.
+8. Two live connections for the same `trackId` must never store a batch twice or out of order, whichever
+   instances they are on. A newer `Hello` makes the older connection receive `Stop{REPLACED}` at least when both are
+   on the same instance.
+9. Limits, per connection:
+   - messages larger than 16 KiB → `Stop{PROTOCOL_ERROR}`;
+   - token bucket on received bytes: 12.5 KB/s sustained, 512 KB burst (catch-up after a cut) → `Stop{RATE_LIMITED}`;
+   - malformed protobuf, unknown message, `Hello` twice → `Stop{PROTOCOL_ERROR}`.
+   Every `Stop` is followed by a close.
+
+## 4. Recorder output
+
+For every track, one file:
+
+```
+s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.ogg
+s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
+```
+
+`startMs` is the Unix epoch ms at which the gateway made the track's first batch durable.
+
+### The `.ogg`
+
+- One logical Ogg Opus stream (RFC 7845): `OpusHead` (version 1, 1 channel, `preSkip` from `Hello`, input sample
+  rate 48000, mapping family 0), `OpusTags`, then audio pages.
+- The timeline is continuous from the first batch's `firstSampleIndex` to the end of the last batch. Every 20 ms slot
+  holds exactly one packet: the received packet, or the 3-byte Opus silence packet `F8 FF FE` for muted batches and
+  for audio never received.
+- The final page's granule position is `preSkip + total samples`; it has the EOS flag.
+
+### The `.json`
+
+```json
+{
+  "trackId": "…",
+  "speaker": "…",
+  "startMs": 1763390000000,
+  "sampleRate": 48000,
+  "firstSampleIndex": 0,
+  "sampleCount": 2880000,
+  "lostSamples": [[480000, 489600]],
+  "clock": { "a": 1.000041, "b": 1763390000123.4, "uncertaintyMs": 12.5 }
+}
+```
+
+- `lostSamples`: half-open ranges (track-relative sample indices) filled with silence because no batch covered them.
+  Muted batches are not lost.
+- `clock`: fit of `serverTimeMs = a × (sampleIndex / 48) + b` over the track's `SyncPoint`s
+  (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.
+
+### Durability and timing
+
+- No acknowledged audio is lost when **any single** gateway or recorder process is killed (`SIGKILL`) at any moment,
+  as long as a replacement runs within 5 minutes. Audio older than `SEGMENT_SECONDS` must be on S3 already.
+- Temporary objects (segments) must live under `<fld>/.segments/` and be deleted once the final file is written.
+- The final `.ogg` and `.json` appear within 30 s of `Stop{ENDED}` (or of the idle timeout).
+
+## 5. Bakeoff rules
+
+- Each candidate works on its own branch (`feat/audio-capture-ts`, `feat/audio-capture-go`), from the contract commit.
+- **Do not read the other candidate's branch.** Facts about the contract, the bench or the environment go through the
+  contract branch and reach both; design and code do not circulate. Record any outside help in `JOURNAL.md`.
+- A contract ambiguity is fixed in the contract branch, not interpreted silently: write it in `JOURNAL.md` and ask.
+- Done = the bench passes every scenario (`correctness`, `reconnect`, `crash-gateway`, `crash-recorder`) and `load`
+  runs at 1 000 tracks, with unit tests for the Ogg writer, the protocol state machine and the clock fit.
