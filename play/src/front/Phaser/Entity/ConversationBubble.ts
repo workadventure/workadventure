@@ -6,6 +6,8 @@ import type { Character } from "./Character";
 import { RemotePlayer } from "./RemotePlayer";
 
 import Graphics = Phaser.GameObjects.Graphics;
+import Image = Phaser.GameObjects.Image;
+import DynamicTexture = Phaser.Textures.DynamicTexture;
 import Vector2 = Phaser.Math.Vector2;
 import Linear = Phaser.Math.Linear;
 import Spline = Phaser.Curves.Spline;
@@ -31,6 +33,12 @@ export class ConversationBubble extends Graphics {
     private readonly stopAnimationThreshold = 0.1; // As long as one of the radii changes more than this value, the bubble is considered animating.
     private readonly influenceRadius = this.R0 + this.lambda * 2;
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
+    // Still frames before the shape is baked into a texture. A Graphics re-triangulates its path on every
+    // rendered frame: with many bubbles that do not move, showing a baked texture is cheaper.
+    private readonly stillFramesBeforeBaking = 10;
+    // The radius never exceeds R0 + 2 * amp; the margin covers the spline overshoot and the outline.
+    private readonly bakedHalfSize = Math.ceil(this.R0 + 2 * this.amp + 8);
+    private static bakedTextureCount = 0;
 
     // ==== Internal state ===================================================
     private center = new Vector2();
@@ -42,6 +50,11 @@ export class ConversationBubble extends Graphics {
     // Whether the bubble is currently wobbling
     private _isAnimating: boolean = true;
     private _needsStep: boolean = true;
+
+    // Created on the first bake, then reused: a texture is never created or removed while the bubble lives.
+    private bakedTexture: DynamicTexture | undefined;
+    private bakedImage: Image | undefined;
+    private stillFrames = 0;
 
     constructor(scene: GameScene, x: number, y: number, locked: boolean, userIds: number[]) {
         super(scene, { x, y });
@@ -157,6 +170,39 @@ export class ConversationBubble extends Graphics {
     // Helpers
     // -----------------------------------------------------------------------
 
+    /**
+     * Call once per frame when the bubble was not stepped.
+     * After a few still frames, draw the shape once into a texture and show that instead of the Graphics.
+     */
+    public rest(): void {
+        if (!this.visible || ++this.stillFrames < this.stillFramesBeforeBaking || !this.scene.renderer) {
+            return;
+        }
+
+        const size = this.bakedHalfSize * 2;
+        if (!this.bakedTexture || !this.bakedImage) {
+            const texture = this.scene.textures.addDynamicTexture(
+                `conversation_bubble_${ConversationBubble.bakedTextureCount++}`,
+                size,
+                size,
+            );
+            if (!texture) {
+                return;
+            }
+            this.bakedTexture = texture;
+            this.bakedImage = this.scene.add.image(0, 0, texture).setDepth(this.depth);
+        }
+
+        // draw() adds its x/y to the object position: this puts the bubble center at the center of the texture.
+        this.bakedTexture
+            .clear()
+            .draw(this, this.bakedHalfSize - this.x, this.bakedHalfSize - this.y)
+            .render();
+        this.bakedImage.setPosition(this.x, this.y).setVisible(true);
+        this.setVisible(false);
+        this.gameScene.markDirty();
+    }
+
     /** Cosine lobe clamped to zero and sharpened by k. */
     private angularFalloff(delta: number, isInside: boolean): number {
         const c = Math.cos(delta);
@@ -226,6 +272,11 @@ export class ConversationBubble extends Graphics {
         this.closePath();
         this.fillPath();
         this.strokePath();
+
+        // The shape changed: show the live Graphics until it is still again.
+        this.stillFrames = 0;
+        this.setVisible(true);
+        this.bakedImage?.setVisible(false);
     }
 
     // -----------------------------------------------------------------------
@@ -244,6 +295,12 @@ export class ConversationBubble extends Graphics {
     /** Convenience: call inside the scene's update loop. */
     public preUpdate(time: number, delta: number): void {
         // Intentionally empty – you can override if you prefer
+    }
+
+    public destroy(fromScene?: boolean): void {
+        this.bakedImage?.destroy();
+        this.bakedTexture?.destroy();
+        super.destroy(fromScene);
     }
 
     public get isAnimating(): boolean {
