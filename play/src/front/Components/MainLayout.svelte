@@ -453,7 +453,7 @@
             {/if}
             <ExternalComponents zone="centeredPopup" />
 
-            <ExplorerMenu mapEditorRightOffset={mapEditorPanelVisible ? $mapEditorSideBarWidthStore : 0} />
+            <ExplorerMenu />
         </section>
         <div class="">
             <!--<ActionBar />-->
