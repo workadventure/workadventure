@@ -130,6 +130,47 @@ describe("WhiteboardManager persistence", () => {
         expect(sceneOf(bob)).toEqual([]);
     });
 
+    it("keeps what was drawn when the map editor makes an ephemeral board persistent", async () => {
+        const room = makeRoom(true);
+        const manager = new WhiteboardManager(room, persistence);
+        const alice = makeUser(1);
+        await manager.handleMessage(alice, join);
+        await manager.handleMessage(alice, draw([rect("scribble")]));
+        await vi.advanceTimersByTimeAsync(WHITEBOARD_SAVE_DELAY_MS + 1);
+        const property = room.getWam().areas[0].properties[0] as { ephemeral: boolean };
+        property.ephemeral = false;
+        await manager.handleMessage(alice, leave);
+        await vi.advanceTimersByTimeAsync(WHITEBOARD_EVICT_DELAY_MS + 1);
+        expect(stored.get("area/board")?.map((element) => element.id)).toEqual(["scribble"]);
+        expect(persistence.deletedFiles).toBe(0);
+    });
+
+    it("does not let in someone who left while the board was loading", async () => {
+        let release: () => void = () => undefined;
+        persistence.load = () =>
+            new Promise((resolve) => {
+                release = () => resolve([]);
+            });
+        const manager = new WhiteboardManager(makeRoom(), persistence);
+        const alice = makeUser(1);
+        const joining = manager.handleMessage(alice, join);
+        await manager.handleMessage(alice, leave);
+        release();
+        await joining;
+        expect(alice.received).toHaveLength(0);
+
+        const bob = makeUser(2);
+        await manager.handleMessage(bob, join);
+        const participants = bob.received
+            .map((m) =>
+                m.message?.$case === "whiteboardServerMessage" ? m.message.whiteboardServerMessage.message : undefined,
+            )
+            .find((m) => m?.$case === "participants");
+        expect(
+            participants?.$case === "participants" ? participants.participants.participants.map((p) => p.userId) : [],
+        ).toEqual([2]);
+    });
+
     it("does not start from an empty board when the stored one cannot be loaded", async () => {
         persistence.load = () => Promise.reject(new Error("map-storage down"));
         const manager = new WhiteboardManager(makeRoom(), persistence);

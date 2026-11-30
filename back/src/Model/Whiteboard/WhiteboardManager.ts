@@ -31,7 +31,6 @@ type ServerPayload = NonNullable<WhiteboardServerMessage["message"]>;
 interface Whiteboard {
     readonly areaId: string;
     readonly propertyId: string;
-    readonly ephemeral: boolean;
     readonly scene: WhiteboardScene;
     readonly participants: Map<number, Participant>;
     dirty: boolean;
@@ -74,6 +73,8 @@ registerDrainableService({
 export class WhiteboardManager {
     private readonly boards = new Map<string, Whiteboard>();
     private readonly loadingBoards = new Map<string, Promise<Whiteboard | undefined>>();
+    // The joins waiting for their board to load, by board and user: a leave sent meanwhile cancels its join.
+    private readonly joining = new Set<string>();
 
     constructor(
         private readonly room: WhiteboardRoom,
@@ -109,6 +110,9 @@ export class WhiteboardManager {
         if (payload.$case === "join") {
             await this.join(user, message.areaId, message.propertyId);
             return;
+        }
+        if (payload.$case === "leave") {
+            this.joining.delete(WhiteboardManager.joinKey(message.areaId, message.propertyId, user));
         }
         if (payload.$case === "clear") {
             await this.clear(user, message.areaId, message.propertyId);
@@ -192,12 +196,15 @@ export class WhiteboardManager {
             return;
         }
 
+        const joinKey = WhiteboardManager.joinKey(areaId, propertyId, user);
+        this.joining.add(joinKey);
         const board = await this.getBoard(areaId, propertyId, found.property.ephemeral === true);
+        const stillJoining = this.joining.delete(joinKey);
         if (board === undefined) {
             return;
         }
-        if (user.disconnected) {
-            // Loaded for nobody: forget it like any empty board.
+        if (!stillJoining || user.disconnected) {
+            // Left while the board was loading, so loaded for nobody: forget it like any empty board.
             if (board.participants.size === 0) {
                 this.scheduleEviction(board);
             }
@@ -274,7 +281,6 @@ export class WhiteboardManager {
             const board: Whiteboard = {
                 areaId,
                 propertyId,
-                ephemeral,
                 scene: new WhiteboardScene(elements),
                 participants: new Map(),
                 dirty: false,
@@ -307,17 +313,12 @@ export class WhiteboardManager {
     private async write(board: Whiteboard): Promise<void> {
         clearTimeout(board.saveTimer);
         board.saveTimer = undefined;
-        if (!board.dirty) {
+        const storageKey = this.storedAt(board);
+        if (!board.dirty || storageKey === undefined) {
+            // Not stored: still dirty, so that it is written if the map editor makes it persistent.
             return;
         }
         board.dirty = false;
-        const storageKey = this.storageKey(board.areaId, board.propertyId);
-        // A board that became ephemeral, or whose property is gone, is not written back (the map-storage
-        // deleted its file when the map was edited).
-        const property = this.findWhiteboard(board.areaId, board.propertyId)?.property;
-        if (board.ephemeral || storageKey === undefined || property === undefined || property.ephemeral === true) {
-            return;
-        }
         board.scene.pruneDeletedBefore(Date.now() - DELETED_ELEMENT_RETENTION_MS);
         try {
             // Unused images go only when nobody is on the board: one being uploaded is not in the elements yet.
@@ -352,7 +353,7 @@ export class WhiteboardManager {
                     if (board.participants.size > 0) {
                         return;
                     }
-                    if (board.dirty) {
+                    if (board.dirty && this.storedAt(board) !== undefined) {
                         // The save failed: keep the board until a retry succeeds.
                         this.scheduleEviction(board);
                         return;
@@ -365,12 +366,25 @@ export class WhiteboardManager {
     private forget(board: Whiteboard): void {
         this.boards.delete(WhiteboardManager.key(board.areaId, board.propertyId));
         const storageKey = this.storageKey(board.areaId, board.propertyId);
-        if (board.ephemeral && storageKey !== undefined) {
+        const ephemeral = this.findWhiteboard(board.areaId, board.propertyId)?.property.ephemeral === true;
+        if (ephemeral && storageKey !== undefined) {
             // Its images were stored to be shared, the board itself never was.
             this.persistence
                 .deleteFiles(storageKey)
                 .catch((e) => console.error("Could not delete the images of a whiteboard", e));
         }
+    }
+
+    /**
+     * Where the board is written, or undefined when it is not: ephemeral, or its property is gone (the map-storage
+     * deleted its file when the map was edited). Read from the map each time, since the map editor can change it
+     * while the board is open.
+     */
+    private storedAt(board: Whiteboard): WhiteboardStorageKey | undefined {
+        const property = this.findWhiteboard(board.areaId, board.propertyId)?.property;
+        return property === undefined || property.ephemeral === true
+            ? undefined
+            : this.storageKey(board.areaId, board.propertyId);
     }
 
     private storageKey(areaId: string, propertyId: string): WhiteboardStorageKey | undefined {
@@ -407,5 +421,9 @@ export class WhiteboardManager {
 
     private static key(areaId: string, propertyId: string): string {
         return `${areaId}::${propertyId}`;
+    }
+
+    private static joinKey(areaId: string, propertyId: string, user: User): string {
+        return `${WhiteboardManager.key(areaId, propertyId)}::${user.id}`;
     }
 }

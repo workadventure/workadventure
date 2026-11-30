@@ -50,6 +50,7 @@ interface OpenWhiteboard extends WhiteboardBoard {
     readonly releaseFocus: () => void;
     videoBox?: VideoBox;
     coWebsite?: WhiteboardCoWebsite;
+    stopWatchingPanel?: () => void;
     mounted?: MountedWhiteboard;
     closed: boolean;
 }
@@ -84,6 +85,8 @@ function createWhiteboardStore() {
     }
 
     function leavePanel(board: OpenWhiteboard): void {
+        board.stopWatchingPanel?.();
+        board.stopWatchingPanel = undefined;
         if (board.coWebsite) {
             coWebsites.remove(board.coWebsite);
             board.coWebsite = undefined;
@@ -103,15 +106,37 @@ function createWhiteboardStore() {
         } else {
             leaveStage(board);
             if (!board.coWebsite) {
-                board.coWebsite = new WhiteboardCoWebsite(board.options.url, board);
-                coWebsites.add(board.coWebsite, undefined, {
+                const coWebsite = new WhiteboardCoWebsite(board.options.url, board);
+                board.coWebsite = coWebsite;
+                coWebsites.add(coWebsite, undefined, {
                     targetUrl: board.options.url.toString(),
                     triggerProperty: "other",
                     areaId: board.options.areaId,
                     areaName: board.options.areaName,
                 });
+                // Closed from elsewhere than its header (a map script, the full-screen close button): the board
+                // goes with it, rather than staying joined and hidden.
+                board.stopWatchingPanel = coWebsites.subscribe((openCoWebsites) => {
+                    if (!openCoWebsites.some((open) => open.getId() === coWebsite.getId())) {
+                        close(board.propertyId);
+                    }
+                });
             }
         }
+    }
+
+    function close(propertyId: string): void {
+        const board = boards.get(propertyId);
+        if (!board) {
+            return;
+        }
+        boards.delete(propertyId);
+        board.closed = true;
+        leaveStage(board);
+        leavePanel(board);
+        board.mounted?.destroy();
+        board.releaseFocus();
+        board.host.remove();
     }
 
     return {
@@ -167,24 +192,12 @@ function createWhiteboardStore() {
             }
         },
 
-        close(propertyId: string): void {
-            const board = boards.get(propertyId);
-            if (!board) {
-                return;
-            }
-            boards.delete(propertyId);
-            board.closed = true;
-            leaveStage(board);
-            leavePanel(board);
-            board.mounted?.destroy();
-            board.releaseFocus();
-            board.host.remove();
-        },
+        close,
 
         /** When the game scene goes (map change, reconnection): a board is tied to the connection it opened with. */
         closeAll(): void {
             for (const propertyId of [...boards.keys()]) {
-                this.close(propertyId);
+                close(propertyId);
             }
         },
     };
