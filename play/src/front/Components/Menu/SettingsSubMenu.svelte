@@ -8,7 +8,6 @@
         audioManagerVolumeStore,
         bubbleSoundStore,
     } from "../../Stores/AudioManagerStore";
-    import { HtmlUtils } from "../../WebRtc/HtmlUtils";
     import { LL, locale } from "../../../i18n/i18n-svelte";
     import type { Locales } from "../../../i18n/i18n-types";
     import { displayableLocales, setCurrentLocale } from "../../Utils/locales";
@@ -21,7 +20,7 @@
     import { browserNotificationStore } from "../../Stores/BrowserNotificationStore";
     import { helpNotificationSettingsVisibleStore } from "../../Stores/HelpSettingsStore";
     import { screenShareQualityStore } from "../../Stores/ScreenSharingStore";
-    import { volumeProximityDiscussionStore } from "../../Stores/PeerStore";
+    import { allowPictureInPictureStore, volumeProximityDiscussionStore } from "../../Stores/PeerStore";
     import { bandwidthConstrainedPreferenceStore } from "../../Stores/BandwidthConstrainedPreferenceStore";
     import { settingsSubMenuTargetStore } from "../../Stores/MenuStore";
     import {
@@ -43,6 +42,7 @@
     import InputRadioBox from "../Input/InputRadioBox.svelte";
     import Select from "../Input/Select.svelte";
     import Chip from "../UI/Chip.svelte";
+    import DesktopApplicationSettings from "./DesktopApplicationSettings.svelte";
     import {
         IconAntennaBarsLow,
         IconAntennaBarsMid,
@@ -55,7 +55,7 @@
         IconMicrophoneOn,
     } from "@wa-icons";
 
-    let fullscreen: boolean = $state(localUserStore.getFullscreen());
+    let fullscreen: boolean = $state(document.fullscreenElement !== null);
     let notification: boolean = $state(localUserStore.getNotification());
     let allowPictureInPicture: boolean = $state(localUserStore.getAllowPictureInPicture());
     let blockAudio: boolean = $state(localUserStore.getBlockAudio());
@@ -189,15 +189,17 @@
         // Analytics Client
         analyticsClient.trackAdminEvent("settings.fullscreen.changed", { value: fullscreen ? "true" : "false" });
 
-        const body = HtmlUtils.querySelectorOrFail("body");
-        if (body) {
-            if (document.fullscreenElement !== null && !fullscreen) {
-                document.exitFullscreen().catch((e) => console.error(e));
-            } else {
-                document.documentElement.requestFullscreen().catch((e) => console.error(e));
-            }
-            localUserStore.setFullscreen(fullscreen);
+        if (fullscreen && document.fullscreenElement === null) {
+            document.documentElement.requestFullscreen().catch((e) => console.error(e));
+        } else if (!fullscreen && document.fullscreenElement !== null) {
+            document.exitFullscreen().catch((e) => console.error(e));
         }
+        localUserStore.setFullscreen(fullscreen);
+    }
+
+    function syncFullscreen() {
+        fullscreen = document.fullscreenElement !== null;
+        localUserStore.setFullscreen(fullscreen);
     }
 
     function changeNotification() {
@@ -233,7 +235,7 @@
             value: allowPictureInPicture ? "true" : "false",
         });
 
-        localUserStore.setAllowPictureInPicture(allowPictureInPicture);
+        allowPictureInPictureStore.set(allowPictureInPicture);
     }
 
     function changeBlockAudio() {
@@ -322,6 +324,9 @@
     }
 </script>
 
+<!-- A refused request fires fullscreenerror, not fullscreenchange: resync on both. -->
+<svelte:document onfullscreenchange={syncFullscreen} onfullscreenerror={syncFullscreen} />
+
 <div class="divide-y divide-white/20" transition:fly={{ x: -700, duration: 250 }}>
     <section class=" p-0 first:pt-0 pt-8 m-0">
         <div class="bg-contrast font-bold text-lg p-4 flex items-center">
@@ -344,6 +349,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueVideoQuality = 1;
+                                updateVideoQuality();
                             }}>{$LL.menu.settings.videoBandwidth.low()}</span
                         >
                     </li>
@@ -360,6 +366,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueVideoQuality = 2;
+                                updateVideoQuality();
                             }}>{$LL.menu.settings.videoBandwidth.recommended()}</span
                         >
                     </li>
@@ -376,6 +383,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueVideoQuality = 3;
+                                updateVideoQuality();
                             }}>{$LL.menu.settings.videoBandwidth.high()}</span
                         >
                     </li>
@@ -413,6 +421,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueScreenShareQuality = 1;
+                                updateScreenShareQuality();
                             }}>{$LL.menu.settings.shareScreenBandwidth.low()}</span
                         >
                     </li>
@@ -429,6 +438,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueScreenShareQuality = 2;
+                                updateScreenShareQuality();
                             }}>{$LL.menu.settings.shareScreenBandwidth.recommended()}</span
                         >
                     </li>
@@ -445,6 +455,7 @@
                             onclick={(event) => {
                                 event.preventDefault();
                                 valueScreenShareQuality = 3;
+                                updateScreenShareQuality();
                             }}>{$LL.menu.settings.shareScreenBandwidth.high()}</span
                         >
                     </li>
@@ -742,14 +753,17 @@
             />
         </div>
 
-        <div class="flex cursor-pointer items-center relative m-4">
-            <InputSwitch
-                id="fullscreen-toggle"
-                bind:value={fullscreen}
-                onchange={changeFullscreen}
-                label={$LL.menu.settings.fullscreen()}
-            />
-        </div>
+        <!-- Unsupported (iPhone Safari) or blocked (iframe without allow="fullscreen"): the switch could never work. -->
+        {#if document.fullscreenEnabled}
+            <div class="flex cursor-pointer items-center relative m-4">
+                <InputSwitch
+                    id="fullscreen-toggle"
+                    bind:value={fullscreen}
+                    onchange={changeFullscreen}
+                    label={$LL.menu.settings.fullscreen()}
+                />
+            </div>
+        {/if}
         <div class="flex cursor-pointer items-center relative m-4">
             <InputSwitch
                 id="notification-toggle"
@@ -819,6 +833,7 @@
             />
         </div>
     </section>
+    <DesktopApplicationSettings />
 </div>
 
 <style>
