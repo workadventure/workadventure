@@ -23,7 +23,6 @@ export * from "./SpaceState/SpaceState";
 export * from "./Events/BanEvent";
 export * from "./Woka/defaultWoka";
 export * from "./Calendar/EventInterface";
-export * from "./Calendar/mergeCalendarRead";
 export * from "./TodoList/TodoListInterface";
 export { errorHandler, setErrorHandler } from "./ErrorHandler";
 export * from "./Application/MediaLink";

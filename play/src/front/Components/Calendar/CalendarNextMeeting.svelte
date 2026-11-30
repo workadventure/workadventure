@@ -45,7 +45,7 @@
         <span class="text-sm text-contrast-200">
             {isToday ? "" : `${formatDayName(startOfDay(event.start), now)} · `}{formatTime(event.start)} – {formatTime(
                 event.end,
-            )}{#if showCalendar && event.calendar}&nbsp;· {event.calendar.name}{/if}
+            )}{#if showCalendar && event.calendarName}&nbsp;· {event.calendarName}{/if}
         </span>
     </div>
 

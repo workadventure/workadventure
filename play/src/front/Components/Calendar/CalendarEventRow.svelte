@@ -46,8 +46,8 @@
             {#if inProgress}
                 <span class="font-bold text-danger-600">{$LL.externalModule.calendar.inProgress()}</span>&nbsp;·
             {/if}
-            {formatDuration(event)}{#if event.resource?.onlineMeeting?.isWorkAdventure}&nbsp;· WorkAdventure{/if}{#if showCalendar && event.calendar}&nbsp;·
-                {event.calendar.name}{/if}
+            {formatDuration(event)}{#if event.resource?.onlineMeeting?.isWorkAdventure}&nbsp;· WorkAdventure{/if}{#if showCalendar && event.calendarName}&nbsp;·
+                {event.calendarName}{/if}
         </span>
     </div>
     <CalendarJoinButton {event} />

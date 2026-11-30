@@ -29,8 +29,10 @@
                 <span class="flex min-w-0 flex-col">
                     <span class="truncate font-title text-lg leading-tight">{event.title}</span>
                     <span class="text-sm text-contrast-200"
-                        >{formatTime(event.start)} – {formatTime(event.end)}{#if showCalendar && event.calendar}&nbsp;·
-                            {event.calendar.name}{/if}</span
+                        >{formatTime(event.start)} – {formatTime(
+                            event.end,
+                        )}{#if showCalendar && event.calendarName}&nbsp;·
+                            {event.calendarName}{/if}</span
                     >
                 </span>
                 <CalendarJoinButton {event} labelled />

@@ -65,9 +65,9 @@
                 <span class="flex min-w-0 items-center gap-1.5">
                     <span class="h-2 w-2 shrink-0 rounded-full {COLORS[index % COLORS.length]}"></span>
                     <span class="truncate text-sm">{event.title}</span>
-                    {#if showCalendar && event.calendar}
+                    {#if showCalendar && event.calendarName}
                         <!-- Name only: a second colour would compete with the dot that ties the line to its bar. -->
-                        <span class="shrink-0 truncate text-xs text-contrast-200">· {event.calendar.name}</span>
+                        <span class="shrink-0 truncate text-xs text-contrast-200">· {event.calendarName}</span>
                     {/if}
                 </span>
                 <CalendarJoinButton {event} />
