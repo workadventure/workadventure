@@ -354,6 +354,15 @@ func fullURL(r *http.Request) string {
 	return proto + "://" + r.Host + r.URL.RequestURI()
 }
 
+// canonicalURL is the page's address without its query string or fragment: a room shared with utm_* parameters is one page
+// for a search engine.
+func canonicalURL(pageURL string) string {
+	if i := strings.IndexAny(pageURL, "?#"); i >= 0 {
+		return pageURL[:i]
+	}
+	return pageURL
+}
+
 func (api *API) displayFront(w http.ResponseWriter, r *http.Request) {
 	tpl := api.front.Template()
 	if tpl == nil {
@@ -391,6 +400,7 @@ func (api *API) displayFront(w http.ResponseWriter, r *http.Request) {
 	env, _ := json.Marshal(api.cfg.FrontEnv)
 	data := map[string]any{
 		"url":                       fullURL(r),
+		"canonicalUrl":              canonicalURL(fullURL(r)),
 		"script":                    "window.env = " + string(env) + "\nwindow.capabilities = " + string(capabilities),
 		"msApplicationTileImage":    lastFavIcon(meta["favIcons"]),
 		"posthogApiKey":             api.cfg.FrontEnv.PosthogAPIKey,

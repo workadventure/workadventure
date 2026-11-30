@@ -16,7 +16,7 @@ import (
 
 const template = `<html><head><meta name="wa-api-version" content="v1"><script type="module" src="./assets/index-abc.js"></script>
 <link rel="icon" href="./static/favicon.png"><title>{{ title }}</title>{{#favIcons}}<link rel="{{ rel }}" href="{{ src }}">{{/favIcons}}
-<script>{{{ script }}}</script><input id="authToken" value="{{ authToken }}"></head></html>`
+<link rel="canonical" href="{{ canonicalUrl }}"><meta property="og:url" content="{{ url }}"><script>{{{ script }}}</script><input id="authToken" value="{{ authToken }}"></head></html>`
 
 func newAPI(t *testing.T) (http.Handler, *FrontAssets) {
 	t.Helper()
@@ -60,7 +60,7 @@ func TestFrontPage(t *testing.T) {
 	if err := assets.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	w := get(h, "POST", "/_/global/maps.test/a.json", strings.NewReader("authToken=tok%22en"), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	w := get(h, "POST", "/_/global/maps.test/a.json?utm_source=mail&x=1", strings.NewReader("authToken=tok%22en"), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	page := w.Body.String()
 	for _, want := range []string{
 		`src="http://front.test/assets/index-abc.js"`, // built files go to the assets domain
@@ -69,6 +69,8 @@ func TestFrontPage(t *testing.T) {
 		`window.env = {"DEBUG_MODE":false,"PUSHER_URL":"http://play.test",`,
 		`value="tok&#34;en"`, // escaped
 		`href="/static/images/favicons/favicon-512x512.svg"`,
+		`rel="canonical" href="http://example.com/_/global/maps.test/a.json"`,                    // one page for a search engine (0694ac8557)
+		`og:url" content="http://example.com/_/global/maps.test/a.json?utm_source=mail&amp;x=1"`, // the shared address is kept as is
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s:\n%s", want, page)
