@@ -435,7 +435,7 @@ async fn page(State(state): State<AppState>, request: Request) -> Response {
     let tile = fav.last().and_then(|f| f.get("src").cloned()).unwrap_or_default();
     ctx.insert("favIcons", V::List(fav));
     ctx.insert("msApplicationTileImage", V::Str(tile));
-    ctx.insert("url", V::Str(url));
+    insert_page_urls(&mut ctx, url);
     ctx.insert("script", V::Str(state.page_script.to_string()));
     let env = |k: &str| state.config.raw.get(k).cloned().unwrap_or_default();
     ctx.insert("posthogApiKey", V::Str(env("POSTHOG_API_KEY")));
@@ -769,10 +769,30 @@ pub fn script(config: &Config, capabilities: Option<&Value>) -> Arc<str> {
     page_script(config, capabilities).into()
 }
 
+/// The page's address as shared (`url`) and without its query string or fragment (`canonicalUrl`): a room shared with
+/// `utm_*` parameters is one page for a search engine.
+fn insert_page_urls(ctx: &mut Context, url: String) {
+    let canonical = url.split(['?', '#']).next().unwrap_or_default().to_owned();
+    ctx.insert("canonicalUrl", V::Str(canonical));
+    ctx.insert("url", V::Str(url));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Env;
+
+    #[test]
+    fn the_canonical_link_drops_the_query_string() {
+        // Master 0694ac8557.
+        let tpl = Template::parse(r#"<link rel="canonical" href="{{{ canonicalUrl }}}"><meta content="{{{ url }}}">"#).unwrap();
+        let mut ctx = Context::new();
+        insert_page_urls(&mut ctx, "https://play.test/_/global/maps.test/a.json?utm_source=mail#x".to_owned());
+        assert_eq!(
+            tpl.render(&ctx),
+            r#"<link rel="canonical" href="https://play.test/_/global/maps.test/a.json"><meta content="https://play.test/_/global/maps.test/a.json?utm_source=mail#x">"#
+        );
+    }
 
     #[test]
     fn asset_urls_point_to_the_front_container() {
