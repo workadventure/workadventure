@@ -234,6 +234,21 @@ describe("decide, with used events and reasons", () => {
         expect(decide([tour("a"), tour("b")], bSeen, ctx())).toMatchObject({ skip: [], start: { id: "a" } });
     });
 
+    it("leaves its turn to the next item while startWhen is false, and starts once it turns true", () => {
+        const startWhen = writable(false);
+        const items = [tour("a", { startWhen }), tour("b")];
+        expect(decide(items, state(), ctx())).toMatchObject({ skip: [], start: { id: "b" } });
+        startWhen.set(true);
+        expect(decide(items, state(), ctx()).start?.id).toBe("a");
+        // Already used: skipped, whatever startWhen says.
+        startWhen.set(false);
+        const used = tour("a", { startWhen, skipIfUsed: ["actionBar.chat"] });
+        expect(decide([used], state({ used: ["actionBar.chat"] }), ctx()).skip).toEqual(["a"]);
+        // `after` waits for it: the item is not over.
+        const after = tour("b", { when: { after: "a" } });
+        expect(decide([tour("a", { startWhen }), after], state(), ctx()).reasons.b).toBe("waitingForAfter");
+    });
+
     // Keyed by `Reason`: a reason without a case does not compile. Item "x" gets the reason.
     const cases: Record<Reason, [OnboardingItem[], Partial<OnboardingState>, Partial<OnboardingContext>]> = {
         seen: [[tour("x")], { items: { x: { status: "done", at: hoursAgo(1) } } }, {}],
@@ -248,6 +263,7 @@ describe("decide, with used events and reasons", () => {
         used: [[tour("x", { skipIfUsed: ["actionBar.chat"] })], { used: ["actionBar.chat"] }, {}],
         doneAlready: [[tour("x", { doneWhen: writable(true) })], {}, {}],
         laterAnnouncement: [[announcement("a"), announcement("x")], {}, {}],
+        startWhen: [[tour("x", { startWhen: writable(false) })], {}, {}],
         anotherItemStarts: [[tour("a"), tour("x")], {}, {}],
         demoted: [[tour("x"), tour("a")], { interrupted: { x: 2 } }, {}],
         quietPeriod: [[tour("x")], { lastAutoStartAt: hoursAgo(0) }, {}],

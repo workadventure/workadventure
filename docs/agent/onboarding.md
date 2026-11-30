@@ -17,7 +17,9 @@ The onboarding engine lives in `play/src/front/Onboarding/` (rules, scheduler, r
 5. Give it an item-level `skipIfUsed` with the analytics event the front sends when the feature is used, so that
    people who already use it never see it. `OnboardingWiring.test.ts` fails if the front never sends that event. Fix
    or add the event in the same change if its meaning does not fit.
-6. Run `npm run export-json-schema` in `libs/messages`, and commit `docs/schema/` and the self-hosting guide it
+6. If it must not interrupt a conversation, give it a `startWhen` (see `tips/presence.ts`). It applies to automatic
+   starts only: the Help menu ignores it.
+7. Run `npm run export-json-schema` in `libs/messages`, and commit `docs/schema/` and the self-hosting guide it
    rewrites.
 
 **Removing a tip:** remove its id from `BuiltinTourId` too; the sync test in `worldOnboarding.test.ts` says so.
