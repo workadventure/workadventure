@@ -7,6 +7,7 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { connectionManager } from "../../../Connection/ConnectionManager";
     import { ENABLE_OPENID, SENTRY_DSN_FRONT } from "../../../Enum/EnvironmentVariable";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { EnableCameraScene, EnableCameraSceneName } from "../../../Phaser/Login/EnableCameraScene";
     import { LoginScene, LoginSceneName } from "../../../Phaser/Login/LoginScene";
@@ -169,6 +170,7 @@
             </ActionBarButton>
         {/if}
         <ActionBarButton
+            {@attach onboarding("profileMenu.woka")}
             label={$LL.actionbar.woka()}
             onclick={() => {
                 openEditSkinScene();
@@ -178,6 +180,7 @@
             <Woka userId={-1} placeholderSrc="" customWidth="26px" />
         </ActionBarButton>
         <ActionBarButton
+            {@attach onboarding("profileMenu.companion")}
             label={$LL.actionbar.companion()}
             onclick={() => {
                 openEditCompanionScene();

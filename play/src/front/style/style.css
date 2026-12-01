@@ -811,6 +811,16 @@ div.emoji-picker {
     }
 }
 
+/* The hover hint of a button a tip points at opens under the tip, and says the same thing. */
+:root:has([data-onboarding-popover]) .help-tooltip {
+    display: none;
+}
+
+/* A key in the text of a tip or an announcement, which is Markdown: <kbd>Enter</kbd>. */
+.onboarding-text kbd {
+    @apply inline-block rounded border border-b-2 border-solid border-white/20 bg-white/15 px-1.5 font-mono text-xs font-bold leading-5 text-white;
+}
+
 /* The highlight on its way from the previous step's target to the next one (stepKinds.ts). */
 .onboarding-highlight-glide {
     position: fixed;

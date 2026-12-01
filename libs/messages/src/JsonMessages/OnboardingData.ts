@@ -29,6 +29,17 @@ export const BuiltinOnboardingAnchor = z.union([
     .describe(
       "Map editor entry (in the Tools menu), for users who can edit the map",
     ),
+  z.literal("emojiMenu.firstEmote").describe("First emote (in the emoji menu)"),
+  z.literal("emojiMenu.edit").describe("Edit button (in the emoji menu)"),
+  z.literal("emojiMenu.say").describe("Say button (in the emoji menu)"),
+  z.literal("emojiMenu.think").describe("Think button (in the emoji menu)"),
+  z
+    .literal("profileMenu.doNotDisturb")
+    .describe("Do not disturb status (in the profile menu)"),
+  z
+    .literal("profileMenu.companion")
+    .describe("Companion entry (in the profile menu)"),
+  z.literal("profileMenu.woka").describe("Woka entry (in the profile menu)"),
   z.literal("mapEditor.tool.area").describe("Area tool"),
   z.literal("mapEditor.tool.entity").describe("Furniture tool"),
   z.literal("mapEditor.tool.exploration").describe("Explore the room tool"),
@@ -43,6 +54,8 @@ export type BuiltinOnboardingAnchor = z.infer<typeof BuiltinOnboardingAnchor>;
 export const OnboardingAnchorArea = z.union([
   z.literal("actionBar").describe("Action bar"),
   z.literal("mapMenu").describe("Tools menu"),
+  z.literal("emojiMenu").describe("Emoji menu"),
+  z.literal("profileMenu").describe("Profile menu"),
   z.literal("mapEditor").describe("Map editor"),
   z.literal("tutorial").describe("Tutorial"),
 ]);
@@ -90,6 +103,11 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.mapEditor.furniture")
     .describe("Map editor: placing furniture (for map editors)"),
+  z.literal("wa.presence.status").describe("Tip: setting a status"),
+  z.literal("wa.presence.sayThink").describe("Tip: saying and thinking"),
+  z.literal("wa.presence.emotes").describe("Tip: emotes"),
+  z.literal("wa.presence.companion").describe("Tip: adding a companion"),
+  z.literal("wa.presence.woka").describe("Tip: changing the Woka's look"),
   z
     .literal("wa.conversation.lockBubble")
     .describe("Tip: locking a conversation"),

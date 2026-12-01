@@ -14,6 +14,9 @@ test.use({
 
 const TOUR_ID = "wa.mapEditor.furniture";
 const LOCK_TIP_ID = "wa.conversation.lockBubble";
+const STATUS_TIP_ID = "wa.presence.status";
+const SAY_TIP_ID = "wa.presence.sayThink";
+const EMOTES_TIP_ID = "wa.presence.emotes";
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
 /** The draft of `maps/tests/e2e-onboarding.json`, the world's onboarding file set by `setWorldOnboarding()`. */
@@ -245,7 +248,12 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         // The map editor tour would start first, on the Tools menu, and the other tips of the bubble could.
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(1),
-            items: overBut(undefined, [TOUR_ID, "wa.conversation.screenShare", "wa.conversation.pictureInPicture"]),
+            items: overBut(undefined, [
+                TOUR_ID,
+                STATUS_TIP_ID,
+                "wa.conversation.screenShare",
+                "wa.conversation.pictureInPicture",
+            ]),
             used: [],
         });
         await Map.teleportToPosition(page, 5 * 32, 5 * 32);
@@ -278,6 +286,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
             firstVisit: localDateDaysAgo(1),
             items: overBut(undefined, [
                 TOUR_ID,
+                STATUS_TIP_ID,
                 LOCK_TIP_ID,
                 "wa.conversation.screenShare",
                 "wa.conversation.pictureInPicture",
@@ -303,6 +312,125 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
         await expect(popover).toContainText("Lock your conversation", { timeout: 30_000 });
         await expect.poll(async () => (await readOnboardingState(page))?.requested).toBeUndefined();
+    });
+
+    test("The status tour goes through the profile menu, which its popover does not close", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(1),
+            items: overBut(undefined, [TOUR_ID]),
+            used: [],
+        });
+        await expect(popover).toContainText("Open this menu to change your status");
+        await expect(popover.getByTestId("onboarding-popover-next")).toBeHidden();
+        await Menu.openMenu(page);
+        await expect(popover).toContainText("Click Do not disturb");
+        const doNotDisturb = page.locator(".status-button", { hasText: "Do not disturb" });
+        await expect(doNotDisturb).toHaveAttribute("data-onboarding-highlight");
+        await popover.locator("h3").click();
+        await expect(doNotDisturb).toBeVisible();
+
+        // Choosing another status does what the tour is about too.
+        await Menu.clickOnStatus(page, "Back in a moment");
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[STATUS_TIP_ID]?.status).toBe("done");
+        expect((await readOnboardingState(page))?.used).toContain("status.chosen");
+        // The status outlives the test.
+        await Menu.openMenu(page);
+        await Menu.clickOnStatus(page, "Online");
+    });
+
+    test("The Say and Think tour goes through the emoji menu, by click or by key", async ({ browser, request }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(2),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID]),
+            used: [],
+        });
+        await expect(popover).toContainText("write a message above your Woka");
+        await expect(popover.getByTestId("onboarding-popover-next")).toBeHidden();
+        await page.getByTestId("emoji-btn").click();
+        await expect(popover).toContainText("Say something without a microphone");
+        await expect(popover.locator("kbd")).toHaveText(["Enter"]);
+        await expect(page.getByTestId("say-bubble-button")).toHaveAttribute("data-onboarding-highlight");
+
+        // The key reaches the game, not the button clicked last, and moves on as a click on Say does.
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("say-popup")).toBeVisible();
+        await expect(popover).toContainText("Leave a thought");
+        await expect(popover.locator("kbd")).toHaveText(["Ctrl", "Enter"]);
+        // Escape closes the Say window, not the tip.
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("say-popup")).toBeHidden();
+        await expect(page.getByTestId("think-bubble-button")).toHaveAttribute("data-onboarding-highlight");
+
+        await page.getByTestId("think-bubble-button").click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[SAY_TIP_ID]?.status).toBe("done");
+    });
+
+    test("The emotes tour goes through the emoji menu", async ({ browser, request }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+        const next = popover.getByTestId("onboarding-popover-next");
+        let emotesSent = 0;
+        page.on("websocket", (socket) =>
+            socket.on("framesent", ({ payload }) => {
+                // The emote of key 3, which the protobuf message holds as plain UTF-8.
+                emotesSent += Buffer.from(payload).includes("😂") ? 1 : 0;
+            }),
+        );
+
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(4),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, SAY_TIP_ID]),
+            used: [],
+        });
+        // The first step waits for the menu to open.
+        await expect(popover).toContainText("see your emotes");
+        await expect(next).toBeHidden();
+        await page.getByTestId("emoji-btn").click();
+        await expect(popover).toContainText("Pick an emote");
+        const emotes = page.locator("button.emoji");
+        await expect(emotes.first()).toHaveAttribute("data-onboarding-highlight");
+
+        // The popover's own button does not close the menu it points into.
+        await next.click();
+        await expect(popover).toContainText("Click Edit");
+        await expect(page.getByRole("button", { name: "Edit" })).toHaveAttribute("data-onboarding-highlight");
+
+        // Closing the menu takes the tour back to the button that opens it.
+        await page.getByTestId("emoji-btn").click();
+        await expect(popover).toContainText("see your emotes");
+        await page.getByTestId("emoji-btn").click();
+        await expect(popover).toContainText("Pick an emote");
+        // Any emote will do, not only the one the popover is on, and its key too.
+        await page.keyboard.press("Digit3");
+        await expect(popover).toContainText("Click Edit");
+        await page.getByRole("button", { name: "Edit" }).click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[EMOTES_TIP_ID]?.status).toBe("done");
+        // Once: the open menu and the game both listen to the key.
+        expect(emotesSent).toBe(1);
     });
 
     test("A draft of the world's onboarding file never starts, and only admins open it from the Help menu", async ({

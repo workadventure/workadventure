@@ -85,4 +85,39 @@ export default {
             text: "Choisissez un objet dans cette liste, puis cliquez sur la carte pour le placer.",
         },
     },
+    presence: {
+        status: {
+            title: "Besoin de vous concentrer ?",
+            open: "Ouvrez ce menu pour changer votre statut.",
+            text: "Cliquez sur **{doNotDisturb}**. Plus personne ne peut démarrer une conversation avec vous !",
+        },
+        sayThink: {
+            title: "Dire ou penser quelque chose",
+            open: "Cliquez sur ce bouton pour écrire un message au-dessus de votre Woka.",
+            say: {
+                title: "Dites quelque chose sans micro",
+                text: "Cliquez sur **{say}**, ou appuyez sur <kbd>{enter}</kbd>, et écrivez. Tous ceux qui voient votre Woka peuvent vous lire.",
+            },
+            think: {
+                title: "Laissez une pensée",
+                text: "Cliquez sur **{think}**, ou appuyez sur <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Une pensée reste au-dessus de votre tête tant que vous ne bougez pas.",
+            },
+        },
+        emotes: {
+            title: "Réagissez avec une émoticône",
+            open: "Cliquez sur ce bouton pour voir vos émoticônes.",
+            pick: "Choisissez une émoticône pour réagir. Les touches <kbd>{first}</kbd> à <kbd>{last}</kbd> font la même chose.",
+            edit: "Cliquez sur **{edit}** pour choisir n'importe quelle autre émoticône.",
+        },
+        companion: {
+            title: "Emmenez un compagnon avec vous",
+            open: "Vous aimez les chats et les chiens ? Ouvrez ce menu pour choisir un animal.",
+            text: "Cliquez sur **{companion}** et choisissez le vôtre. Il suit votre Woka partout.",
+        },
+        woka: {
+            title: "Changez d'apparence",
+            open: "L'apparence de votre Woka n'est pas définitive. Ouvrez ce menu pour la changer.",
+            text: "Cliquez sur **{woka}** dès que vous avez envie de changer d'apparence.",
+        },
+    },
 } satisfies Translation["onboarding"];

@@ -78,4 +78,39 @@ export default {
             text: "从列表中选择一个物品，然后点击地图进行摆放。",
         },
     },
+    presence: {
+        status: {
+            title: "需要专注？",
+            open: "打开此菜单以更改您的状态。",
+            text: "点击 **{doNotDisturb}**。这样就没有人能与您开始对话了！",
+        },
+        sayThink: {
+            title: "说或想点什么",
+            open: "点击此按钮，在您的 Woka 上方写一条消息。",
+            say: {
+                title: "不用麦克风也能说话",
+                text: "点击 **{say}** 或按 <kbd>{enter}</kbd>，然后输入内容。所有能看到您 Woka 的人都能读到。",
+            },
+            think: {
+                title: "留下一个想法",
+                text: "点击 **{think}** 或按 <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>。在您移动之前，想法会一直留在您的头顶。",
+            },
+        },
+        emotes: {
+            title: "用表情做出反应",
+            open: "点击此按钮查看您的表情。",
+            pick: "选择一个表情来做出反应。按 <kbd>{first}</kbd> 到 <kbd>{last}</kbd> 键也可以。",
+            edit: "点击 **{edit}** 选择任意其他表情。",
+        },
+        companion: {
+            title: "带上一位同伴",
+            open: "喜欢猫和狗？打开此菜单选择一只宠物。",
+            text: "点击 **{companion}** 并选择您的同伴。它会跟随您的 Woka 到处走。",
+        },
+        woka: {
+            title: "换个形象",
+            open: "您的 Woka 形象并非一成不变。打开此菜单即可更改。",
+            text: "想换个新形象时，随时点击 **{woka}**。",
+        },
+    },
 } satisfies Translation["onboarding"];

@@ -90,6 +90,17 @@ function glide(win: Window, from: DOMRect, node: HTMLElement, onDone: () => void
     };
 }
 
+/**
+ * A mouse click leaves the focus on the target: Enter and Space would press it again instead of reaching the game, which
+ * a later step may ask for. Someone who uses the keyboard keeps their place.
+ */
+function releaseFocus(target: HTMLElement | undefined): void {
+    const focused = target?.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && target?.contains(focused) && !focused.matches(":focus-visible")) {
+        focused.blur();
+    }
+}
+
 const popover: StepKind<PopoverStep> = (step, run, view) => {
     let node: HTMLElement | undefined;
     let closePopover: (() => void) | undefined;
@@ -178,6 +189,7 @@ const popover: StepKind<PopoverStep> = (step, run, view) => {
     const clicks = anchorClicked.subscribe((anchor) => {
         // Whatever `advance` says: the user did what the step points at.
         if (anchor === step.anchor) {
+            releaseFocus(node);
             run.complete();
         }
     });
