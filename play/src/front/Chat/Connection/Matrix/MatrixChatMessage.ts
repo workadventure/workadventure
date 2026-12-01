@@ -24,6 +24,7 @@ import {
     ROOM_MENTION_ID,
 } from "../../Mentions";
 import { HtmlUtils } from "../../../WebRtc/HtmlUtils";
+import { messageInputText } from "../../Components/Room/messageInputText";
 import { chatUserFactoryFromEvent } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -400,6 +401,9 @@ export class MatrixChatMessage implements ChatMessage {
     async edit(newContent: string): Promise<void> {
         if (!get(this.canEdit)) {
             throw new Error("Missing permission to edit this message");
+        }
+        if (messageInputText(newContent) === undefined) {
+            throw new Error("Message content cannot be empty");
         }
         try {
             const edited = getMatrixMessageContent(newContent);
