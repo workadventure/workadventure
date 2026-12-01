@@ -74,6 +74,7 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
     private outputStream: MediaStream | null = null;
     private timeoutId: ReturnType<typeof setTimeout> | null = null;
     private frameIntervalMs = 1000 / DEFAULT_FRAME_RATE;
+    private frameStartedAt = 0;
     private frameInFlight = false;
     private activeFrameId: number | null = null;
     private nextFrameId = 1;
@@ -458,6 +459,7 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
         ) {
             return;
         }
+        this.frameStartedAt = performance.now();
         if (!outputCanvas.width || !outputCanvas.height || !inputVideo.videoWidth || inputVideo.readyState < 2) {
             this.scheduleNextFrame();
             return;
@@ -507,7 +509,9 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
         if (this.closed || !this.processingEnabled || !this.outputStream || this.config.mode === "none") {
             return;
         }
-        this.timeoutId = setTimeout(() => this.processFrame(), this.frameIntervalMs);
+        // Counted from the start of the previous frame: its round trip through the worker is part of the interval.
+        const delayMs = Math.max(0, this.frameStartedAt + this.frameIntervalMs - performance.now());
+        this.timeoutId = setTimeout(() => this.processFrame(), delayMs);
     }
 
     private cancelScheduledFrame(): void {

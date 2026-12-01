@@ -94,6 +94,41 @@ function installInsertableStreams(): { generatorTrack: MediaStreamTrack; readabl
     return { generatorTrack, readable, writable };
 }
 
+/** A playing camera <video> and a capturable output canvas, neither of which jsdom implements. */
+function installImageBitmapTransport(frameRate: number): MediaStream {
+    vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(() => Promise.resolve({ close: vi.fn() })),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        getExtension: () => null,
+        drawImage: vi.fn(),
+    } as unknown as WebGL2RenderingContext);
+    // jsdom has no captureStream() to spy on.
+    const captureStream = { getVideoTracks: () => [{ stop: vi.fn() }], addTrack: vi.fn() };
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
+        const element = createElement(tagName);
+        if (tagName === "video") {
+            Object.defineProperties(element, {
+                readyState: { value: 4 },
+                videoWidth: { value: 640 },
+                videoHeight: { value: 480 },
+                srcObject: { value: null, writable: true },
+                play: { value: () => Promise.resolve() },
+                pause: { value: () => undefined },
+            });
+        } else if (tagName === "canvas") {
+            Object.defineProperty(element, "captureStream", { value: () => captureStream });
+        }
+        return element;
+    });
+    return {
+        getVideoTracks: () => [{ getSettings: () => ({ frameRate }) }],
+        getAudioTracks: () => [],
+    } as unknown as MediaStream;
+}
+
 describe("MediaPipeTasksVisionWorkerTransformer", () => {
     let transformer: MediaPipeTasksVisionWorkerTransformer | undefined;
 
@@ -291,5 +326,40 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
         );
         expect(workerMocks.instances[0].terminate).toHaveBeenCalledOnce();
         await expect(transformer.transform(new MediaStream())).rejects.toThrow("Tasks Vision transformer is closed");
+    });
+
+    describe("image-bitmap frame pacing", () => {
+        const sentFrames = () => workerMocks.instances[0].messages.filter(({ type }) => type === "process-frame");
+        const answerFrame = () =>
+            workerMocks.instances[0].reply({ type: "frame", frameId: sentFrames().length, bitmap: { close: vi.fn() } });
+
+        beforeEach(async () => {
+            const camera = installImageBitmapTransport(25);
+            transformer = new MediaPipeTasksVisionWorkerTransformer({ mode: "blur" });
+            await transformer.waitForInitialization();
+            vi.useFakeTimers();
+            await transformer.transform(camera);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sentFrames()).toHaveLength(1);
+        });
+
+        it("starts a frame one interval after the previous one started, not after it came back", async () => {
+            await vi.advanceTimersByTimeAsync(30);
+            answerFrame();
+
+            await vi.advanceTimersByTimeAsync(9);
+            expect(sentFrames()).toHaveLength(1);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("starts the next frame at once when the previous one took longer than an interval", async () => {
+            await vi.advanceTimersByTimeAsync(100);
+            expect(sentFrames()).toHaveLength(1);
+            answerFrame();
+
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sentFrames()).toHaveLength(2);
+        });
     });
 });
