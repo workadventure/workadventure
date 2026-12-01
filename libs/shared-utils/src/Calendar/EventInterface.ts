@@ -22,8 +22,8 @@ export interface CalendarEventInterface {
         };
     };
     /**
-     * Name of the calendar holding this meeting, for modules that read several calendars of the account.
-     * Shown on the meeting once the agenda holds meetings from more than one calendar.
+     * Name of the calendar holding this meeting, shown next to it. Modules leave it out for the account's main
+     * calendar (its name is usually the account's address), so an unnamed meeting is one of the user's own.
      */
     calendarName?: string;
 }
