@@ -89,6 +89,39 @@ export default {
             text: "Pick an object in this list, then click on the map to place it.",
         },
     },
+    conversation: {
+        background: {
+            title: "Hide what's behind you",
+            open: "Click this arrow to open your camera settings.",
+            text: "Click **{background}** to blur your background or replace it with an image.",
+        },
+        annotate: {
+            title: "Draw on the shared screen",
+            text: "Click the pencil to point at something or draw. Everyone in the conversation sees it live.",
+        },
+        raiseHand: {
+            title: "Ask to speak",
+            text: "Click this button to raise your hand without interrupting. Everyone sees whose turn is next.",
+            // In the audience of a podium: only the speaker and the admins see the raised hands in order.
+            audience: "Click this button to raise your hand. The speaker sees it and can give you the floor.",
+        },
+        invite: {
+            title: "Someone missing?",
+            open: "Click here to see who is in this conversation.",
+            text: "Click **{invite}** and pick someone in the list. Once they accept, they walk over to you.",
+        },
+        recording: {
+            title: "Keep a record of this conversation",
+            text: "Click this button to record it. Everyone is told that the recording has started.",
+        },
+        follow: {
+            title: "Show people around",
+            // {keys}: the key of the shortcut, or its keys.
+            text: "Click this button, or press {keys}. Those who accept walk with you.",
+            // On a touch screen, or with the shortcut removed.
+            textWithoutKey: "Click this button. Those who accept walk with you.",
+        },
+    },
     presence: {
         status: {
             title: "Need to focus?",

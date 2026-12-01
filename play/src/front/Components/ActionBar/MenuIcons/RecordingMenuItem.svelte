@@ -9,6 +9,7 @@
     import { recordingStore } from "../../../Stores/RecordingStore";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import RecordingSpacePicker from "../../PopUp/Recording/RecordingSpacePicker.svelte";
@@ -30,6 +31,9 @@
         closeFloatingUi?.();
         closeFloatingUi = undefined;
     }
+
+    // Derived, so that the attachment only runs again when this one changes.
+    let canStart = $derived($recordingMenuState.hasActionableStart && !$recordingMenuState.hasOwnRecording);
 
     async function applyRecordingAction(row: RecordingSpaceRow): Promise<void> {
         if (!row.action) {
@@ -112,6 +116,7 @@
 </script>
 
 <ActionBarButton
+    {@attach canStart && onboarding("actionBar.recording")}
     onclick={() => {
         requestRecording().catch((error) => {
             console.error(`Failed to request recording`, error);

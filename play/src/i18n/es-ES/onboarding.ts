@@ -84,6 +84,37 @@ export default {
             text: "Elige un objeto de esta lista y haz clic en el mapa para colocarlo.",
         },
     },
+    conversation: {
+        background: {
+            title: "Oculta lo que hay detrás de ti",
+            open: "Haz clic en esta flecha para abrir los ajustes de tu cámara.",
+            text: "Haz clic en **{background}** para desenfocar tu fondo o sustituirlo por una imagen.",
+        },
+        annotate: {
+            title: "Dibuja en la pantalla compartida",
+            text: "Haz clic en el lápiz para señalar algo o dibujar. Todos en la conversación lo ven en directo.",
+        },
+        raiseHand: {
+            title: "Pide la palabra",
+            text: "Haz clic en este botón para levantar la mano sin interrumpir. Todos ven a quién le toca.",
+            audience:
+                "Haz clic en este botón para levantar la mano. La persona que habla la ve y puede darte la palabra.",
+        },
+        invite: {
+            title: "¿Falta alguien?",
+            open: "Haz clic aquí para ver quién está en esta conversación.",
+            text: "Haz clic en **{invite}** y elige a alguien de la lista. Cuando acepte, vendrá hasta ti.",
+        },
+        recording: {
+            title: "Guarda un registro de esta conversación",
+            text: "Haz clic en este botón para grabarla. Se avisa a todos de que la grabación ha empezado.",
+        },
+        follow: {
+            title: "Enseña el lugar a los demás",
+            text: "Haz clic en este botón o pulsa {keys}. Quienes acepten caminarán contigo.",
+            textWithoutKey: "Haz clic en este botón. Quienes acepten caminarán contigo.",
+        },
+    },
     presence: {
         status: {
             title: "¿Necesitas concentrarte?",

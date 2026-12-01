@@ -46,6 +46,7 @@ function createBackgroundConfigStore() {
                 const newConfig = { ...config, backgroundImage: imageUrl, mode: "image" as BackgroundMode };
                 localUserStore.setBackgroundImage(imageUrl);
                 localUserStore.setBackgroundMode("image");
+                analyticsClient.trackAdminEvent("settings.background.changed", { backgroundType: "image" });
                 return newConfig;
             });
         },
@@ -67,12 +68,15 @@ export const backgroundProcessingEnabledStore = derived(
     ($backgroundConfig) => $backgroundConfig.mode !== "none",
 );
 
+let supported: boolean | undefined;
+
 /**
- * Whether this device can run background effects at all. Probed on first subscription (it creates a WebGL2
- * context), so opening the settings panel is what pays for it.
+ * Whether this device can run background effects at all. Probed once, on first subscription (it creates a WebGL2
+ * context), so opening the settings panel, or the tip about them, is what pays for it.
  */
 export const backgroundProcessingSupportedStore = readable(true, (set) => {
-    set(getBackgroundProcessingUnsupportedReason() === null);
+    supported ??= getBackgroundProcessingUnsupportedReason() === null;
+    set(supported);
 });
 
 /** Offered when the admin sends no list. An admin may list these paths too, so don't rename the files. */

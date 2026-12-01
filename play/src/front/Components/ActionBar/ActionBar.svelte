@@ -16,6 +16,7 @@
     import { screenSharingAvailableStore } from "../../Stores/ScreenSharingStore";
     import { isInRemoteConversation } from "../../Stores/StreamableCollectionStore";
     import { pictureInPictureSupportedStore } from "../../Stores/PeerStore";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import MediaSettingsList from "./MediaSettingsList/MediaSettingsList.svelte";
     import CameraMenuItem from "./MenuIcons/CameraMenuItem.svelte";
     import MicrophoneMenuItem from "./MenuIcons/MicrophoneMenuItem.svelte";
@@ -103,7 +104,9 @@
                                     >
                                         <!-- svelte-ignore a11y_click_events_have_key_events -->
                                         <!-- svelte-ignore a11y_no_static_element_interactions -->
+                                        <!-- Out of a conversation, the arrow only shows on hover: a tip would point at nothing. -->
                                         <div
+                                            {@attach $isInRemoteConversation && onboarding("actionBar.mediaSettings")}
                                             data-testid="media-settings-toggle-button"
                                             class="absolute bottom-1 start-0 end-0 m-auto hover:bg-white/10 h-5 w-5 flex items-center justify-center rounded-sm mobile:rotate-180"
                                             onclick={(event) => {

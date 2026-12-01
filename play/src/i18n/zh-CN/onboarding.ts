@@ -78,6 +78,36 @@ export default {
             text: "从列表中选择一个物品，然后点击地图进行摆放。",
         },
     },
+    conversation: {
+        background: {
+            title: "隐藏您身后的环境",
+            open: "点击此箭头打开摄像头设置。",
+            text: "点击 **{background}** 可虚化背景，或将其替换为图片。",
+        },
+        annotate: {
+            title: "在共享屏幕上绘画",
+            text: "点击铅笔，即可指出内容或绘画。对话中的所有人都能实时看到。",
+        },
+        raiseHand: {
+            title: "请求发言",
+            text: "点击此按钮举手，不会打断他人。所有人都能看到接下来轮到谁。",
+            audience: "点击此按钮举手。发言者会看到，并可以把发言权交给您。",
+        },
+        invite: {
+            title: "还缺谁吗？",
+            open: "点击此处查看谁在此对话中。",
+            text: "点击 **{invite}**，并在列表中选择一个人。对方接受后，就会走到您身边。",
+        },
+        recording: {
+            title: "为此对话留下记录",
+            text: "点击此按钮进行录制。所有人都会收到录制已开始的提示。",
+        },
+        follow: {
+            title: "带大家逛一逛",
+            text: "点击此按钮，或按 {keys}。接受的人会跟您一起走。",
+            textWithoutKey: "点击此按钮。接受的人会跟您一起走。",
+        },
+    },
     presence: {
         status: {
             title: "需要专注？",

@@ -47,9 +47,21 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
         case "actionBar.lockBubble":
         case "actionBar.screenShare":
         case "actionBar.pictureInPicture":
+        case "actionBar.mediaSettings":
+        case "actionBar.participants":
+        case "actionBar.raiseHand":
+        case "actionBar.follow":
+        case "actionBar.recording":
             return ll.inConversation();
     }
-    return anchor.split(".")[0] === "mapEditor" ? ll.inMapEditor() : ll.notHere();
+    switch (anchor.split(".")[0]) {
+        case "mapEditor":
+            return ll.inMapEditor();
+        case "conversation":
+            return ll.inConversation();
+        default:
+            return ll.notHere();
+    }
 }
 
 function setVisible(anchor: OnboardingAnchor, node: HTMLElement, visible: boolean): void {

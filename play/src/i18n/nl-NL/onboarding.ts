@@ -83,6 +83,36 @@ export default {
             text: "Kies een object uit deze lijst en klik dan op de kaart om het te plaatsen.",
         },
     },
+    conversation: {
+        background: {
+            title: "Verberg wat er achter je is",
+            open: "Klik op deze pijl om je camera-instellingen te openen.",
+            text: "Klik op **{background}** om je achtergrond te vervagen of te vervangen door een afbeelding.",
+        },
+        annotate: {
+            title: "Teken op het gedeelde scherm",
+            text: "Klik op het potlood om iets aan te wijzen of te tekenen. Iedereen in het gesprek ziet het live.",
+        },
+        raiseHand: {
+            title: "Vraag het woord",
+            text: "Klik op deze knop om je hand op te steken zonder te onderbreken. Iedereen ziet wie er aan de beurt is.",
+            audience: "Klik op deze knop om je hand op te steken. De spreker ziet het en kan je het woord geven.",
+        },
+        invite: {
+            title: "Ontbreekt er iemand?",
+            open: "Klik hier om te zien wie er in dit gesprek is.",
+            text: "Klik op **{invite}** en kies iemand in de lijst. Zodra die persoon accepteert, komt die naar je toe.",
+        },
+        recording: {
+            title: "Leg dit gesprek vast",
+            text: "Klik op deze knop om het op te nemen. Iedereen krijgt te zien dat de opname is gestart.",
+        },
+        follow: {
+            title: "Leid mensen rond",
+            text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
+            textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
+        },
+    },
     presence: {
         status: {
             title: "Even concentreren?",

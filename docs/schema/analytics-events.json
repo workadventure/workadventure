@@ -1021,6 +1021,17 @@
       }
     },
     {
+      "title": "meeting.annotation.started",
+      "properties": {
+        "eventName": {
+          "const": "meeting.annotation.started"
+        },
+        "properties": {
+          "$ref": "#/$defs/meeting.annotation.started"
+        }
+      }
+    },
+    {
       "title": "meeting.area_entered",
       "properties": {
         "eventName": {
@@ -2130,6 +2141,7 @@
               "media.video_quality.sample",
               "media.video_stream_missing",
               "meeting.actions.opened",
+              "meeting.annotation.started",
               "meeting.area_entered",
               "meeting.camera_layout_resized",
               "meeting.ended",
@@ -4276,6 +4288,18 @@
       "title": "meeting.actions.opened",
       "description": "The user opened the meeting actions menu."
     },
+    "meeting.annotation.started": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "description": "Meeting the action happened in. Absent when the action somehow fired outside one; one row per meeting when the tab was in several."
+        }
+      },
+      "additionalProperties": true,
+      "title": "meeting.annotation.started",
+      "description": "The user started drawing on a shared screen, theirs or someone else's."
+    },
     "meeting.area_entered": {
       "type": "object",
       "properties": {
@@ -5522,7 +5546,7 @@
       "type": "object",
       "properties": {},
       "additionalProperties": true,
-      "description": "The user asked to follow someone.",
+      "description": "The user asked the people in their conversation to follow them.",
       "title": "user.follow_requested"
     },
     "user.go_to_clicked": {
