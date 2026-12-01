@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -24,28 +26,26 @@ function propertiesOf(schema: z.ZodDiscriminatedUnionOption<"eventName">): z.Zod
 /**
  * The source of every file that names an event which ends up stored.
  *
- * Read through import.meta.glob rather than fs: Vite inlines the text at build
- * time, so this needs neither a working cwd (jsdom reports "/") nor
- * import.meta.url (it does not survive the transform).
+ * Read with fs rather than `import.meta.glob`: as `?raw` modules, these ~1300 files go
+ * through Vite one by one, which takes 12 s instead of a fraction of one.
  *
  * The whole of `src/front`, because that is where the names live now. AnalyticsClient
  * used to carry one method per event, so scraping that single file found every name;
- * those methods went into their call sites and the literals went with them. Inlining
- * ~5 MB of source into this test's bundle is what it costs to keep the two assertions
- * below — and a catalog nobody checks is worth less.
+ * those methods went into their call sites and the literals went with them.
+ *
+ * `src/front/external-modules/` is empty here and symlinked to the SaaS repo's own
+ * external-modules/ when the two are checked out together. `readdirSync` does not follow
+ * the links, and there is nothing to gain by reading them: the events those modules emit
+ * are the ones listed in EMITTED_FROM_EXTERNAL_MODULES below.
  */
-const EMITTER_SOURCES = import.meta.glob<string>(
+const SRC = resolve(import.meta.dirname, "../../src");
+const EMITTER_SOURCES = Object.fromEntries(
     [
-        "../../src/front/**/*.{ts,svelte}",
-        // `src/front/external-modules/` is empty here and symlinked to the SaaS repo's own
-        // external-modules/ when the two are checked out together. Vite refuses to inline a
-        // ?raw file whose real path escapes the project root, so globbing it fails the whole
-        // suite with "Denied ID" — and there is nothing to gain by reading it: the events
-        // those modules emit are the ones listed in EMITTED_FROM_EXTERNAL_MODULES below.
-        "!../../src/front/external-modules/**",
-        "../../src/pusher/services/AnalyticsEventsQueue.ts",
-    ],
-    { query: "?raw", import: "default", eager: true },
+        ...readdirSync(join(SRC, "front"), { recursive: true, encoding: "utf8" })
+            .filter((file) => /\.(ts|svelte)$/.test(file))
+            .map((file) => join(SRC, "front", file)),
+        join(SRC, "pusher/services/AnalyticsEventsQueue.ts"),
+    ].map((file) => [file, readFileSync(file, "utf8")]),
 );
 
 /**
@@ -70,9 +70,7 @@ const QUEUE_SOURCES = Object.entries(EMITTER_SOURCES)
 const EMITTED_FROM_EXTERNAL_MODULES = ["external_module.opened", "external_module.chat_band.clicked"];
 
 /**
- * Emitted from `back/`, which this glob cannot reach: it is a separate package with
- * its own tsconfig, and Vite refuses to inline `?raw` files from outside the project
- * root — the same reason `src/front/external-modules/` is excluded above.
+ * Emitted from `back/`, a separate package whose sources are not read here.
  *
  * These are the rows the back emits as the authority on a space session — a meeting
  * or a broadcast: it owns the space, so it is the only party that can say a session
