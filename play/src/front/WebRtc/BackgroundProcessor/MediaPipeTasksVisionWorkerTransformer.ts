@@ -438,7 +438,8 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
                 track.stop();
             }
         }
-        const outputStream = outputCanvas.captureStream(frameRate);
+        // No frame rate: the canvas is already drawn at the camera's, and Firefox drops frames when one is given.
+        const outputStream = outputCanvas.captureStream();
         this.outputStream = outputStream;
         for (const audioTrack of inputStream.getAudioTracks()) {
             outputStream.addTrack(audioTrack);

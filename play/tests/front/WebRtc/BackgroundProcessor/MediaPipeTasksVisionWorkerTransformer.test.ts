@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 type WorkerMessage = {
     type: string;
@@ -101,7 +101,7 @@ function installInsertableStreams(): { generatorTrack: MediaStreamTrack; readabl
 }
 
 /** A playing camera <video> and a capturable output canvas, neither of which jsdom implements. */
-function installImageBitmapTransport(frameRate: number): MediaStream {
+function installImageBitmapTransport(frameRate: number): { camera: MediaStream; captureStream: Mock } {
     vi.stubGlobal(
         "createImageBitmap",
         vi.fn(() => Promise.resolve({ close: vi.fn() })),
@@ -111,7 +111,7 @@ function installImageBitmapTransport(frameRate: number): MediaStream {
         drawImage: vi.fn(),
     } as unknown as WebGL2RenderingContext);
     // jsdom has no captureStream() to spy on.
-    const captureStream = { getVideoTracks: () => [{ stop: vi.fn() }], addTrack: vi.fn() };
+    const captureStream = vi.fn(() => ({ getVideoTracks: () => [{ stop: vi.fn() }], addTrack: vi.fn() }));
     const createElement = document.createElement.bind(document);
     vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
         const element = createElement(tagName);
@@ -125,14 +125,15 @@ function installImageBitmapTransport(frameRate: number): MediaStream {
                 pause: { value: () => undefined },
             });
         } else if (tagName === "canvas") {
-            Object.defineProperty(element, "captureStream", { value: () => captureStream });
+            Object.defineProperty(element, "captureStream", { value: captureStream });
         }
         return element;
     });
-    return {
+    const camera = {
         getVideoTracks: () => [{ getSettings: () => ({ frameRate }) }],
         getAudioTracks: () => [],
     } as unknown as MediaStream;
+    return { camera, captureStream };
 }
 
 describe("MediaPipeTasksVisionWorkerTransformer", () => {
@@ -340,15 +341,20 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
             workerMocks.instances[0].reply({ type: "frame", frameId: sentFrames().length, bitmap: { close: vi.fn() } });
 
         let camera: MediaStream;
+        let captureStream: Mock;
 
         beforeEach(async () => {
-            camera = installImageBitmapTransport(25);
+            ({ camera, captureStream } = installImageBitmapTransport(25));
             transformer = new MediaPipeTasksVisionWorkerTransformer({ mode: "blur" });
             await transformer.waitForInitialization();
             vi.useFakeTimers();
             await transformer.transform(camera);
             await vi.advanceTimersByTimeAsync(0);
             expect(sentFrames()).toHaveLength(1);
+        });
+
+        it("captures every drawn frame: with a frame rate, Firefox drops some", () => {
+            expect(captureStream.mock.calls).toEqual([[]]);
         });
 
         it("starts a frame one interval after the previous one started, not after it came back", async () => {
