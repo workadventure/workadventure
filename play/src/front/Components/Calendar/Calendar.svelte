@@ -30,10 +30,6 @@
     let days = $derived(buildAgenda($calendarEventsStore.values(), now));
     let next = $derived(nextMeeting($calendarEventsStore.values(), now));
     let inProgress = $derived(meetingsInProgress($calendarEventsStore.values(), now));
-    // Once the agenda mixes several calendars, each meeting says which one it comes from.
-    let showCalendar = $derived(
-        new Set([...$calendarEventsStore.values()].map((event) => event.calendarName).filter(Boolean)).size > 1,
-    );
 
     let sections: HTMLElement[] = $state([]);
 
@@ -87,14 +83,9 @@
 
         {#if inProgress.length > 1}
             <!-- We cannot tell which one the user is in: offer them all rather than pick one. -->
-            <CalendarMeetingsInProgress events={inProgress} {showCalendar} />
+            <CalendarMeetingsInProgress events={inProgress} />
         {:else if next}
-            <CalendarNextMeeting
-                event={next}
-                overlaps={overlapsWith(next, $calendarEventsStore.values())}
-                {now}
-                {showCalendar}
-            />
+            <CalendarNextMeeting event={next} overlaps={overlapsWith(next, $calendarEventsStore.values())} {now} />
         {/if}
 
         {#if days.length > 0}
@@ -141,15 +132,9 @@
                         <!-- Finished meetings are not listed: the ones in progress show how far along they are. -->
                         {#each day.items as item (item.kind === "overlap" ? `overlap-${item.events[0].id}` : item.event.id)}
                             {#if item.kind === "overlap"}
-                                <CalendarOverlapGroup
-                                    start={item.start}
-                                    end={item.end}
-                                    events={item.events}
-                                    {now}
-                                    {showCalendar}
-                                />
+                                <CalendarOverlapGroup start={item.start} end={item.end} events={item.events} {now} />
                             {:else}
-                                <CalendarEventRow event={item.event} long={item.kind === "long"} {now} {showCalendar} />
+                                <CalendarEventRow event={item.event} long={item.kind === "long"} {now} />
                             {/if}
                         {/each}
                     </section>
