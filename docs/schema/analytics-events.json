@@ -3156,7 +3156,19 @@
         "meanSegmentationMs": {
           "type": "number",
           "minimum": 0,
-          "description": "Mean duration of one segmentation over the sampling window."
+          "description": "Mean time one segmentation takes in JavaScript over the sampling window. The GPU work is not included: see meanGpuSegmentationMs."
+        },
+        "meanGpuSegmentationMs": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean time from the start of a segmentation to the GPU completing it, on a sample of the segmentations of the window. Reads about 4 ms on an idle GPU and includes waiting behind other GPU work. Null when no measurement completed."
         },
         "fps": {
           "type": "number",
@@ -3167,7 +3179,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 4,
-          "description": "Segmentation runs every Nth frame and the mask is reused in between; adapted from meanSegmentationMs."
+          "description": "Segmentation runs every Nth frame and the mask is reused in between; adapted from meanGpuSegmentationMs."
         },
         "hardwareConcurrency": {
           "type": "integer",

@@ -32,6 +32,7 @@ export type BackgroundEffectSample = {
     delegate: "GPU" | "CPU";
     model: "general" | "landscape";
     meanSegmentationMs: number;
+    meanGpuSegmentationMs: number | null;
     fps: number;
     resegmentInterval: number;
     hardwareConcurrency: number;

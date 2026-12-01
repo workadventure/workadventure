@@ -1,4 +1,5 @@
 import { ImageSegmenter, type MPMask } from "@mediapipe/tasks-vision";
+import { GpuCompletionTimer } from "./GpuCompletionTimer";
 import { ResegmentController } from "./ResegmentController";
 import { TasksVisionCompositor } from "./TasksVisionCompositor";
 import {
@@ -17,6 +18,10 @@ import type { BackgroundConfig } from "./createBackgroundTransformer";
 
 const MAX_CONSECUTIVE_RECOVERY_ATTEMPTS = 2;
 const STATS_WINDOW_MS = 15_000;
+// A longer gap between two frames is a pause (camera off, effect off, recovery), not a slow pipeline.
+const STATS_MAX_FRAME_GAP_MS = 2_000;
+// Waiting for a GPU fence takes a few timer wake-ups: a sample of the segmentations is enough.
+const GPU_TIMING_EVERY_NTH_SEGMENTATION = 5;
 const SUCCESSFUL_FRAMES_BEFORE_RECOVERY_RESET = 30;
 
 /** What the two transports hand to the renderer. */
@@ -59,10 +64,15 @@ export class MediaPipeTasksVisionWorkerRuntime {
     private readonly resegmentController = new ResegmentController();
     private lastMask: MPMask | null = null;
     private framesSinceSegmentation = 0;
-    private statsWindowStartedAt = -1;
+    private gpuTimer: GpuCompletionTimer | null = null;
+    private segmentationsUntilGpuTiming = 0;
+    private statsWindowStartedAt = 0;
+    private statsLastFrameAt = -Infinity;
     private statsRenderedFrames = 0;
     private statsSegmentations = 0;
     private statsSegmentationMs = 0;
+    private statsGpuTimings = 0;
+    private statsGpuMs = 0;
     private recovery: Promise<void> | null = null;
     private consecutiveRecoveryAttempts = 0;
     private successfulFramesSinceRecovery = 0;
@@ -137,6 +147,7 @@ export class MediaPipeTasksVisionWorkerRuntime {
             this.imageSegmenter = await this.createSegmenter(this.model);
         }
         this.compositor = new TasksVisionCompositor(gl, glCanvas);
+        this.gpuTimer = new GpuCompletionTimer(gl);
         this.lastTimestampMs = -1;
         return this.delegate;
     }
@@ -336,10 +347,10 @@ export class MediaPipeTasksVisionWorkerRuntime {
         let rendered = false;
         const segmentStartedAt = performance.now();
         imageSegmenter.segmentForVideo(source, monotonicTimestampMs, (segmentation) => {
-            const segmentationMs = performance.now() - segmentStartedAt;
-            this.resegmentController.tick(segmentationMs);
+            // Only the JavaScript side: the GPU has barely started at this point.
             this.statsSegmentations++;
-            this.statsSegmentationMs += segmentationMs;
+            this.statsSegmentationMs += performance.now() - segmentStartedAt;
+            this.timeGpu(segmentStartedAt);
             const mask = segmentation.confidenceMasks?.[0];
             if (!mask) {
                 return;
@@ -359,11 +370,26 @@ export class MediaPipeTasksVisionWorkerRuntime {
         return rendered;
     }
 
+    /** Feeds the cadence and the stats with the real cost of a segmentation, on a sample of them. */
+    private timeGpu(segmentStartedAt: number): void {
+        if (this.segmentationsUntilGpuTiming > 0) {
+            this.segmentationsUntilGpuTiming--;
+            return;
+        }
+        this.segmentationsUntilGpuTiming = GPU_TIMING_EVERY_NTH_SEGMENTATION - 1;
+        this.gpuTimer?.measure(segmentStartedAt, (durationMs) => {
+            this.resegmentController.tick(durationMs);
+            this.statsGpuTimings++;
+            this.statsGpuMs += durationMs;
+        });
+    }
+
     private recordRenderedFrame(): void {
         const now = performance.now();
-        if (this.statsWindowStartedAt < 0) {
-            this.statsWindowStartedAt = now;
+        if (now - this.statsLastFrameAt > STATS_MAX_FRAME_GAP_MS) {
+            this.resetStats(now);
         }
+        this.statsLastFrameAt = now;
         this.statsRenderedFrames++;
         const elapsedMs = now - this.statsWindowStartedAt;
         if (elapsedMs < STATS_WINDOW_MS) {
@@ -374,13 +400,20 @@ export class MediaPipeTasksVisionWorkerRuntime {
             delegate: this.delegate,
             model: this.model,
             meanSegmentationMs: this.statsSegmentations ? this.statsSegmentationMs / this.statsSegmentations : 0,
+            meanGpuSegmentationMs: this.statsGpuTimings ? this.statsGpuMs / this.statsGpuTimings : null,
             fps: (this.statsRenderedFrames * 1000) / elapsedMs,
             resegmentInterval: this.resegmentController.getInterval(),
         });
+        this.resetStats(now);
+    }
+
+    private resetStats(now: number): void {
         this.statsWindowStartedAt = now;
         this.statsRenderedFrames = 0;
         this.statsSegmentations = 0;
         this.statsSegmentationMs = 0;
+        this.statsGpuTimings = 0;
+        this.statsGpuMs = 0;
     }
 
     private composite(source: FrameSource, mask: MPMask, width: number, height: number, freshMask: boolean): void {
@@ -496,6 +529,8 @@ export class MediaPipeTasksVisionWorkerRuntime {
     }
 
     private dispose(): void {
+        this.gpuTimer?.cancel();
+        this.gpuTimer = null;
         closeQuietly("compositor", this.compositor);
         this.compositor = null;
         closeQuietly("ImageSegmenter", this.imageSegmenter);

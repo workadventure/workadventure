@@ -1,7 +1,11 @@
 const CHECKPOINT_INTERVAL_MS = 15_000;
 const SLOW_SEGMENTATION_MS = 30;
-const FAST_SEGMENTATION_MS = 5;
-const MIN_INTERVAL = 1;
+// GpuCompletionTimer reads about 4 ms on an idle GPU and includes waits behind other GPU work (about 12 to 25 ms for
+// a segmentation on a GTX 1650 Ti), so the threshold is well above the real GPU time.
+// ponytail: one machine's calibration; adjust from the meanGpuSegmentationMs telemetry.
+const FAST_SEGMENTATION_MS = 20;
+// Segmenting every frame doubles the GPU work for a mask one frame fresher, which is not worth it.
+const MIN_INTERVAL = 2;
 const MAX_INTERVAL = 4;
 export const DEFAULT_RESEGMENT_INTERVAL = 2;
 
@@ -10,9 +14,9 @@ type Recommendation = -1 | 0 | 1;
 /**
  * Decides how many frames reuse the last segmentation mask before a new one is computed.
  *
- * Every 15 s the mean segmentation time is checked: above 30 ms it recommends segmenting less often, below 5 ms
- * more often. The interval only moves when the same recommendation shows up at two consecutive checkpoints,
- * so a single busy period does not flip it back and forth.
+ * Every 15 s the mean segmentation time, GPU included, is checked: above 30 ms it recommends segmenting less often,
+ * below 20 ms more often, between every 2nd and every 4th frame. The interval only moves when the same
+ * recommendation shows up at two consecutive checkpoints, so a single busy period does not flip it back and forth.
  */
 export class ResegmentController {
     private interval = DEFAULT_RESEGMENT_INTERVAL;
@@ -29,7 +33,10 @@ export class ResegmentController {
         return this.interval;
     }
 
-    /** Records one segmentation duration; returns the (possibly updated) interval. */
+    /**
+     * Records one segmentation duration, measured until the GPU is done (the calls return long before).
+     * Returns the (possibly updated) interval.
+     */
     public tick(segmentMs: number, nowMs = performance.now()): number {
         this.segmentMsSum += segmentMs;
         this.sampleCount++;
