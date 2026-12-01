@@ -29,6 +29,8 @@ const ELEMENTS_THROTTLE_MS = 50;
 // element and must never be fetched with our token.
 const FILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const POINTER_THROTTLE_MS = 50;
+// ExcalidrawElement.id, the id Excalidraw gives an element.
+type ElementId = ExcalidrawElement["id"];
 
 // The images the map-storage accepts (see WhiteboardStorageService), and the extension they are stored under.
 const FILE_EXTENSIONS: Readonly<Record<string, string>> = {
@@ -61,7 +63,7 @@ export class WhiteboardSession {
     private api: ExcalidrawImperativeAPI | undefined;
     private subscription: Subscription | undefined;
     // The version of each element as last sent or received, so that only real changes go out.
-    private readonly knownVersions = new Map<string, number>();
+    private readonly knownVersions = new Map<ElementId, number>();
     private readonly collaborators = new Map<SocketId, Collaborator>();
     private participants: WhiteboardParticipant[] = [];
     private elementsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -71,7 +73,7 @@ export class WhiteboardSession {
     private joined = false;
     private canWrite = false;
     // Images being sent or fetched, by file id, so that each goes once.
-    private readonly transfers = new Set<string>();
+    private readonly transfers = new Set<FileId>();
     private token: Promise<string> | undefined;
 
     /**

@@ -22,6 +22,8 @@ const WhiteboardElement = z
     })
     .passthrough();
 export type WhiteboardElement = z.infer<typeof WhiteboardElement>;
+// WhiteboardElement.id, the id Excalidraw gives an element.
+type ElementId = string;
 
 export const MAX_ELEMENTS_PER_MESSAGE = 5000;
 // Deleted elements count too until they are pruned: a board is not meant to hold a whole diagram library.
@@ -56,8 +58,8 @@ export function isNewerElement(incoming: WhiteboardElement, existing: Whiteboard
  * The elements of one board, merged element by element.
  */
 export class WhiteboardScene {
-    private readonly elements = new Map<string, WhiteboardElement>();
-    private readonly elementBytes = new Map<string, number>();
+    private readonly elements = new Map<ElementId, WhiteboardElement>();
+    private readonly elementBytes = new Map<ElementId, number>();
     private bytes = 0;
 
     constructor(initialElements: WhiteboardElement[] = []) {

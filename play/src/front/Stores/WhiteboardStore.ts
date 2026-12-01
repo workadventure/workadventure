@@ -14,6 +14,11 @@ import { highlightFullScreen } from "./ActionsCamStore";
 // Ahead of the cameras and of the screen shares, like the scripting videos (see VideoBoxPriorities).
 const WHITEBOARD_PRIORITY = 500;
 
+// WhiteboardOptions.propertyId: the whiteboard property of an area identifies one board.
+type PropertyId = string;
+// VideoBox.uniqueId
+type VideoBoxId = string;
+
 /** A panel beside the map (to prepare the board alone), or the stage under the cameras (to draw in a meeting). */
 export type WhiteboardMode = "panel" | "stage";
 
@@ -62,10 +67,10 @@ interface OpenWhiteboard extends WhiteboardBoard {
  */
 function createWhiteboardStore() {
     // The stage tiles, merged into the streamables by StreamableCollectionStore.
-    const { subscribe, update } = writable<Map<string, VideoBox>>(new Map());
-    const boards = new Map<string, OpenWhiteboard>();
+    const { subscribe, update } = writable<Map<VideoBoxId, VideoBox>>(new Map());
+    const boards = new Map<PropertyId, OpenWhiteboard>();
     // ponytail: kept for the browser tab only; store it in localUserStore if people want it across visits.
-    const chosenModes = new Map<string, WhiteboardMode>();
+    const chosenModes = new Map<PropertyId, WhiteboardMode>();
 
     function leaveStage(board: OpenWhiteboard): void {
         const videoBox = board.videoBox;

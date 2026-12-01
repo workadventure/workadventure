@@ -26,13 +26,21 @@ export interface WhiteboardRoom {
     readonly destroyRoomStream: Observable<void>;
 }
 
+// Aliases of the map keys, to tell at a glance what a Map or a Set is indexed by.
+// "<areaId>::<propertyId>": a whiteboard property of an area identifies one board.
+type BoardKey = string;
+// "<areaId>::<propertyId>::<userId>": one user joining one board.
+type JoinKey = string;
+// User.id
+type UserId = number;
+
 type ServerPayload = NonNullable<WhiteboardServerMessage["message"]>;
 
 interface Whiteboard {
     readonly areaId: string;
     readonly propertyId: string;
     readonly scene: WhiteboardScene;
-    readonly participants: Map<number, Participant>;
+    readonly participants: Map<UserId, Participant>;
     dirty: boolean;
     // The saves of a board run one after the other: an older one finishing last would overwrite a newer one.
     saving: Promise<void>;
@@ -71,10 +79,10 @@ registerDrainableService({
  * copy of the boards that are not ephemeral between two sessions.
  */
 export class WhiteboardManager {
-    private readonly boards = new Map<string, Whiteboard>();
-    private readonly loadingBoards = new Map<string, Promise<Whiteboard | undefined>>();
+    private readonly boards = new Map<BoardKey, Whiteboard>();
+    private readonly loadingBoards = new Map<BoardKey, Promise<Whiteboard | undefined>>();
     // The joins waiting for their board to load, by board and user: a leave sent meanwhile cancels its join.
-    private readonly joining = new Set<string>();
+    private readonly joining = new Set<JoinKey>();
 
     constructor(
         private readonly room: WhiteboardRoom,
@@ -419,11 +427,11 @@ export class WhiteboardManager {
         });
     }
 
-    private static key(areaId: string, propertyId: string): string {
+    private static key(areaId: string, propertyId: string): BoardKey {
         return `${areaId}::${propertyId}`;
     }
 
-    private static joinKey(areaId: string, propertyId: string, user: User): string {
+    private static joinKey(areaId: string, propertyId: string, user: User): JoinKey {
         return `${WhiteboardManager.key(areaId, propertyId)}::${user.id}`;
     }
 }
