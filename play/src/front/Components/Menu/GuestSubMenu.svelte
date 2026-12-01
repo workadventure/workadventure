@@ -75,19 +75,19 @@
         if (!(input instanceof HTMLInputElement)) return;
         input.focus();
         input.select();
-        try {
-            if (navigator.clipboard) {
-                await navigator.clipboard.writeText(input.value);
-            } else if (!document.execCommand("copy")) {
-                throw new Error("Could not copy the share link");
-            }
-            if (disposed) return;
-            analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
-            changeCopyLinkButtonStatus();
-        } catch (error: unknown) {
+        const copied = navigator.clipboard
+            ? await navigator.clipboard.writeText(input.value).then(
+                  () => true,
+                  () => false,
+              )
+            : document.execCommand("copy");
+        if (disposed) return;
+        if (!copied) {
             linkCopied = false;
-            console.error("Navigator clipboard write text error: ", error);
+            return;
         }
+        analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
+        changeCopyLinkButtonStatus();
     }
 
     function getLink() {

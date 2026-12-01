@@ -32,8 +32,8 @@ afterEach(async () => {
     else Reflect.deleteProperty(document, "execCommand");
     vi.restoreAllMocks();
 });
-async function show(writeText: (text: string) => Promise<void>) {
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+async function show(writeText?: (text: string) => Promise<void>) {
+    if (writeText) Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     component = mount(Guest, { target: document.body });
     await tick();
     const button = document.querySelector<HTMLButtonElement>(".share-url button");
@@ -42,10 +42,11 @@ async function show(writeText: (text: string) => Promise<void>) {
     return { button, input };
 }
 describe("map invite copy confirmation", () => {
-    it.each([true, false])("confirms HTTP fallback copy only when it succeeds (%s)", async (success) => {
+
+    it.each([true, false])("confirms copy without the Clipboard API only when it succeeds (%s)", async (success) => {
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const { button, input } = await show(vi.fn());
-        Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+        const { button, input } = await show();
+        expect(navigator.clipboard).toBeUndefined();
         const copy = vi.fn(() => success);
         Object.defineProperty(document, "execCommand", { value: copy, configurable: true });
         button.click();
@@ -55,6 +56,7 @@ describe("map invite copy confirmation", () => {
         expect(input.selectionEnd).toBe(input.value.length);
         expect(button.classList.contains("btn-success")).toBe(success);
         expect(trackEvent).toHaveBeenCalledTimes(success ? 1 : 0);
+        expect(console.error).not.toHaveBeenCalled();
     });
     it("confirms the copy only after the clipboard write succeeds", async () => {
         let finish: (() => void) | undefined;
@@ -86,13 +88,19 @@ describe("map invite copy confirmation", () => {
         await vi.waitFor(() => expect(trackEvent).toHaveBeenCalledOnce());
         expect(write).toHaveBeenCalledOnce();
     });
-    it("does not announce a failed write as a successful invitation", async () => {
+    it("clears a previous copy confirmation when a later write fails", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const { button } = await show(() => Promise.reject(new Error("Clipboard permission denied")));
+        const write = vi
+            .fn()
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValue(new Error("Clipboard permission denied"));
+        const { button } = await show(write);
         button.click();
-        await tick();
-        await tick();
-        expect(button.classList.contains("btn-success")).toBe(false);
+        await vi.waitFor(() => expect(button.classList.contains("btn-success")).toBe(true));
+        trackEvent.mockClear();
+        button.click();
+        await vi.waitFor(() => expect(button.classList.contains("btn-success")).toBe(false));
         expect(trackEvent).not.toHaveBeenCalled();
+        expect(console.error).not.toHaveBeenCalled();
     });
 });
