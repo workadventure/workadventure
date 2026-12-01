@@ -29,9 +29,9 @@ const ctx = (extra: Partial<OnboardingContext> = {}): OnboardingContext => ({
     ...extra,
 });
 
-/** Why the tip starts or not, for someone who has come for 30 days and used these. */
+/** Why the tip starts or not, for someone who has come for 40 days and used these. */
 function reason(tip: Parameters<typeof decide>[0][number], used: string[] = [], extra?: Partial<OnboardingContext>) {
-    const state = { ...newState(new Date(2026, 9, 31)), used };
+    const state = { ...newState(new Date(2026, 9, 21)), used };
     return decide([tip], state, ctx(extra)).reasons[tip.id];
 }
 

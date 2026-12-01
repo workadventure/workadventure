@@ -10,8 +10,8 @@ import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./pres
 export const tips: BuiltinOnboardingItem[] = [
     furnitureTip,
     statusTip,
-    sayThinkTip,
     emotesTip,
+    sayThinkTip,
     companionTip,
     wokaTip,
     lockBubbleTip,

@@ -248,12 +248,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         // The map editor tour would start first, on the Tools menu, and the other tips of the bubble could.
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(1),
-            items: overBut(undefined, [
-                TOUR_ID,
-                STATUS_TIP_ID,
-                "wa.conversation.screenShare",
-                "wa.conversation.pictureInPicture",
-            ]),
+            items: overBut(undefined, [TOUR_ID, "wa.conversation.screenShare", "wa.conversation.pictureInPicture"]),
             used: [],
         });
         await Map.teleportToPosition(page, 5 * 32, 5 * 32);
@@ -286,7 +281,6 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
             firstVisit: localDateDaysAgo(1),
             items: overBut(undefined, [
                 TOUR_ID,
-                STATUS_TIP_ID,
                 LOCK_TIP_ID,
                 "wa.conversation.screenShare",
                 "wa.conversation.pictureInPicture",
@@ -326,7 +320,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         const popover = page.getByTestId("onboarding-popover");
 
         await reloadWithState(page, {
-            firstVisit: localDateDaysAgo(1),
+            firstVisit: localDateDaysAgo(2),
             items: overBut(undefined, [TOUR_ID]),
             used: [],
         });
@@ -358,8 +352,8 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         const popover = page.getByTestId("onboarding-popover");
 
         await reloadWithState(page, {
-            firstVisit: localDateDaysAgo(2),
-            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID]),
+            firstVisit: localDateDaysAgo(15),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, EMOTES_TIP_ID]),
             used: [],
         });
         await expect(popover).toContainText("write a message above your Woka");
@@ -401,8 +395,8 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         );
 
         await reloadWithState(page, {
-            firstVisit: localDateDaysAgo(4),
-            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, SAY_TIP_ID]),
+            firstVisit: localDateDaysAgo(10),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID]),
             used: [],
         });
         // The first step waits for the menu to open.

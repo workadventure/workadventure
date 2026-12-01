@@ -25,7 +25,7 @@ export const statusTip: BuiltinOnboardingItem = {
     id: "wa.presence.status",
     kind: "tour",
     title: () => get(LL).onboarding.presence.status.title(),
-    when: { minDaysSinceFirstVisit: 1 },
+    when: { minDaysSinceFirstVisit: 2 },
     startWhen: freeProfileMenuClosed,
     skipIfUsed: ["status.chosen"],
     steps: [
@@ -63,7 +63,7 @@ export const sayThinkTip: BuiltinOnboardingItem = {
     title: () => get(LL).onboarding.presence.sayThink.title(),
     // The steps are about the keys too.
     audience: { allowed: sayEnabled, touch: false },
-    when: { minDaysSinceFirstVisit: 2 },
+    when: { minDaysSinceFirstVisit: 15 },
     startWhen: freeEmojiMenuClosed,
     // Someone who thinks out loud knows the rest.
     skipIfUsed: ["bubble.think.opened"],
@@ -109,7 +109,7 @@ export const emotesTip: BuiltinOnboardingItem = {
     title: () => get(LL).onboarding.presence.emotes.title(),
     // The second step is about the keys too.
     audience: { touch: false },
-    when: { minDaysSinceFirstVisit: 4 },
+    when: { minDaysSinceFirstVisit: 10 },
     startWhen: freeEmojiMenuClosed,
     // Someone who chose their emotes knows the rest.
     skipIfUsed: ["emote.edit_opened"],
@@ -141,7 +141,7 @@ export const companionTip: BuiltinOnboardingItem = {
     id: "wa.presence.companion",
     kind: "tour",
     title: () => get(LL).onboarding.presence.companion.title(),
-    when: { minDaysSinceFirstVisit: 7 },
+    when: { minDaysSinceFirstVisit: 21 },
     startWhen: freeProfileMenuClosed,
     skipIfUsed: ["profile.companion_edit_opened"],
     steps: [
@@ -166,7 +166,7 @@ export const wokaTip: BuiltinOnboardingItem = {
     id: "wa.presence.woka",
     kind: "tour",
     title: () => get(LL).onboarding.presence.woka.title(),
-    when: { minDaysSinceFirstVisit: 10 },
+    when: { minDaysSinceFirstVisit: 30 },
     startWhen: freeProfileMenuClosed,
     skipIfUsed: ["profile.woka_edit_opened"],
     steps: [
