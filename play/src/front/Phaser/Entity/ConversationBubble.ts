@@ -35,7 +35,9 @@ export class ConversationBubble extends Graphics {
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
     // Still frames before the shape is baked into a texture. A Graphics re-triangulates its path on every
     // rendered frame: with many bubbles that do not move, showing a baked texture is cheaper.
-    private readonly stillFramesBeforeBaking = 10;
+    // A bake pays for itself after about 1.5 still frames (measured on an Intel UHD); 3 keeps 1-2 frame gaps between
+    // two moves from baking for nothing.
+    private readonly stillFramesBeforeBaking = 3;
     // The radius never exceeds R0 + 2 * amp; the margin covers the spline overshoot and the outline.
     private readonly bakedHalfSize = Math.ceil(this.R0 + 2 * this.amp + 8);
     private static bakedTextureCount = 0;
