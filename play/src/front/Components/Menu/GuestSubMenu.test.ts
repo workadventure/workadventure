@@ -42,7 +42,6 @@ async function show(writeText?: (text: string) => Promise<void>) {
     return { button, input };
 }
 describe("map invite copy confirmation", () => {
-
     it.each([true, false])("confirms copy without the Clipboard API only when it succeeds (%s)", async (success) => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const { button, input } = await show();
