@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type WorkerMessage = { type: string; requestId?: number; config?: { backgroundImage?: string } };
+type WorkerMessage = {
+    type: string;
+    requestId?: number;
+    config?: { backgroundImage?: string };
+    tickId?: number;
+    delayMs?: number;
+};
 
 const workerMocks = vi.hoisted(
     (): {
@@ -333,8 +339,10 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
         const answerFrame = () =>
             workerMocks.instances[0].reply({ type: "frame", frameId: sentFrames().length, bitmap: { close: vi.fn() } });
 
+        let camera: MediaStream;
+
         beforeEach(async () => {
-            const camera = installImageBitmapTransport(25);
+            camera = installImageBitmapTransport(25);
             transformer = new MediaPipeTasksVisionWorkerTransformer({ mode: "blur" });
             await transformer.waitForInitialization();
             vi.useFakeTimers();
@@ -359,6 +367,38 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
             answerFrame();
 
             await vi.advanceTimersByTimeAsync(1);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("is paced by the worker in a hidden tab, where the page's own timers run once per second", async () => {
+            const worker = workerMocks.instances[0];
+            vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+            await vi.advanceTimersByTimeAsync(30);
+            answerFrame();
+
+            const tick = worker.messages[worker.messages.length - 1];
+            expect(tick).toMatchObject({ type: "schedule-tick", delayMs: 10 });
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(sentFrames()).toHaveLength(1);
+
+            worker.reply({ type: "tick", tickId: tick.tickId });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("ignores a tick that was scheduled before the camera was turned off and on again", async () => {
+            const worker = workerMocks.instances[0];
+            vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+            answerFrame();
+            const staleTick = worker.messages[worker.messages.length - 1];
+            transformer?.stop();
+            await transformer?.transform(camera);
+            await vi.advanceTimersByTimeAsync(0);
+            answerFrame();
+            expect(sentFrames()).toHaveLength(2);
+
+            worker.reply({ type: "tick", tickId: staleTick.tickId });
+            await vi.advanceTimersByTimeAsync(0);
             expect(sentFrames()).toHaveLength(2);
         });
     });
