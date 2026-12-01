@@ -73,6 +73,7 @@ const es: NativeStrings = {
     "menu.file": "Archivo",
     "menu.newTab": "Nueva pestaña",
     "menu.closeTab": "Cerrar pestaña",
+    "menu.reload": "Recargar",
     "menu.nextTab": "Pestaña siguiente",
     "menu.previousTab": "Pestaña anterior",
     "menu.showTabBar": "Mostrar la barra de pestañas",
