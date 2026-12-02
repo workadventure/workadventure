@@ -40,6 +40,7 @@ import {
     createWorldView,
     findTabShowingWorld,
     getActiveTabId,
+    getActiveWorldIcon,
     getActiveWorldContents,
     getControllingWorldContents,
     getTabByContents,
@@ -62,6 +63,7 @@ export {
     isActiveWorldContents,
     isControllingWorldContents,
 } from "./tab-manager";
+import { showWorldIcon } from "./world-icon";
 import { closeAllHudWindows } from "./hud-windows";
 import { keepRunningOnClose } from "./close-to-tray";
 import { adoptChildWindow, childWindowOptions } from "./child-windows";
@@ -883,10 +885,11 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
             getControllingWorldContents()?.send("app:request-presence");
         });
         // The title bar names the map of the active tab, the name its tab shows; "WorkAdventure"
-        // alone until the map has loaded.
+        // alone until the map has loaded. The window and the Dock show its world's icon, if it has one.
         onTabsChange(() => {
             const activeTab = getTabs().find((tab) => tab.id === getActiveTabId());
             mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle, app.getVersion()));
+            showWorldIcon(mainWindow, getActiveWorldIcon());
         });
     }
     // The tab strip is pinned to the top and reserves space; world views sit below it.
