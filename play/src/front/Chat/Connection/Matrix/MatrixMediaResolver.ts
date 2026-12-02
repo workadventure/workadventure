@@ -142,7 +142,7 @@ function getThumbnailEncryptedFile(content: MediaEventContent): EncryptedFile | 
 // keeps the legacy unauthenticated URLs, unchanged.
 const mediaAuthSupport = new WeakMap<MatrixClient, Promise<boolean>>();
 
-function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
+export function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
     let support = mediaAuthSupport.get(client);
     if (support === undefined) {
         support = Promise.resolve()

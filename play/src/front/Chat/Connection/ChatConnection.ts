@@ -562,7 +562,8 @@ export type ChatRoomPrivacyState = {
 export type JoinableRoomInfo = {
     id: string;
     name: string;
-    avatarUrl: string;
+    /** The room avatar; empty until it is downloaded, and when the room has none. */
+    pictureStore: PictureStore;
     topic?: string;
     memberCount?: number;
     /** Name of a joined folder that lists the room, when one does. */
