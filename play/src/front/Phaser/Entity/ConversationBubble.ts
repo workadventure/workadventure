@@ -5,7 +5,9 @@ import { MINIMUM_DISTANCE } from "../../Enum/EnvironmentVariable";
 import type { Character } from "./Character";
 import { RemotePlayer } from "./RemotePlayer";
 
-import Sprite = Phaser.GameObjects.Sprite;
+import Graphics = Phaser.GameObjects.Graphics;
+import Image = Phaser.GameObjects.Image;
+import DynamicTexture = Phaser.Textures.DynamicTexture;
 import Vector2 = Phaser.Math.Vector2;
 import Linear = Phaser.Math.Linear;
 import Spline = Phaser.Curves.Spline;
@@ -19,7 +21,7 @@ export interface Avatar {
 }
 
 /** Jelly-like circle that bulges / dimples toward or away from avatars. */
-export class ConversationBubble extends Sprite {
+export class ConversationBubble extends Graphics {
     // ==== Tunables =========================================================
     private readonly R0 = MINIMUM_DISTANCE; // resting radius (px)
     private readonly lambda = 40; // fall-off distance for influence (px)
@@ -31,6 +33,14 @@ export class ConversationBubble extends Sprite {
     private readonly stopAnimationThreshold = 0.1; // As long as one of the radii changes more than this value, the bubble is considered animating.
     private readonly influenceRadius = this.R0 + this.lambda * 2;
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
+    // Still frames before the shape is baked into a texture. A Graphics re-triangulates its path on every
+    // rendered frame: with many bubbles that do not move, showing a baked texture is cheaper.
+    // A bake pays for itself after about 1.5 still frames (measured on an Intel UHD); 3 keeps 1-2 frame gaps between
+    // two moves from baking for nothing.
+    private readonly stillFramesBeforeBaking = 3;
+    // The radius never exceeds R0 + 2 * amp; the margin covers the spline overshoot and the outline.
+    private readonly bakedHalfSize = Math.ceil(this.R0 + 2 * this.amp + 8);
+    private static bakedTextureCount = 0;
 
     // ==== Internal state ===================================================
     private center = new Vector2();
@@ -39,14 +49,17 @@ export class ConversationBubble extends Sprite {
     private locked: boolean;
     private userIds: number[];
 
-    // Texture handling
-    private generatedTextureKey: string | null = null;
     // Whether the bubble is currently wobbling
     private _isAnimating: boolean = true;
     private _needsStep: boolean = true;
 
+    // Created on the first bake, then reused: a texture is never created or removed while the bubble lives.
+    private bakedTexture: DynamicTexture | undefined;
+    private bakedImage: Image | undefined;
+    private stillFrames = 0;
+
     constructor(scene: GameScene, x: number, y: number, locked: boolean, userIds: number[]) {
-        super(scene, x, y, "");
+        super(scene, { x, y });
         this.gameScene = scene;
         scene.add.existing(this);
         this.center.set(x, y);
@@ -117,27 +130,28 @@ export class ConversationBubble extends Sprite {
         this._isAnimating = false; // reset animation state
         this.updateCenterFromInsideAvatars(avatars);
 
+        // Per-avatar terms do not depend on the segment: compute them once, not once per segment.
+        const influences = avatars.map((av) => {
+            const dx = av.x - this.center.x;
+            const dy = av.y - this.center.y;
+            // signed distance to the resting boundary
+            const dBoundary = Math.hypot(dx, dy) - this.R0;
+            // ±amp depending on whether avatar is inside or out
+            const A = av.inside ? +this.amp : -this.amp;
+            return {
+                φ: Math.atan2(dy, dx),
+                weight: ((A * Math.exp(-Math.abs(dBoundary) / this.lambda)) / avatars.length) * 2,
+                inside: av.inside,
+            };
+        });
+
         /* --- 1.  Update radius samples ----------------------------------- */
         for (let s = 0; s < this.segments; s++) {
             const θ = (s / this.segments) * Math.PI * 2;
             let targetR = this.R0;
 
-            for (const av of avatars) {
-                const dx = av.x - this.center.x;
-                const dy = av.y - this.center.y;
-                const dist = Math.hypot(dx, dy);
-                const φ = Math.atan2(dy, dx);
-
-                // signed distance to the resting boundary
-                const dBoundary = dist - this.R0;
-
-                // ±amp depending on whether avatar is inside or out
-                const A = av.inside ? +this.amp : -this.amp;
-
-                targetR +=
-                    ((A * Math.exp(-Math.abs(dBoundary) / this.lambda) * this.angularFalloff(θ - φ, av.inside)) /
-                        avatars.length) *
-                    2;
+            for (const influence of influences) {
+                targetR += influence.weight * this.angularFalloff(θ - influence.φ, influence.inside);
             }
 
             /* --- 2.  Dampen changes with simple lerp for a jelly feel ---- */
@@ -157,6 +171,39 @@ export class ConversationBubble extends Sprite {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    /**
+     * Call once per frame when the bubble was not stepped.
+     * After a few still frames, draw the shape once into a texture and show that instead of the Graphics.
+     */
+    public rest(): void {
+        if (!this.visible || ++this.stillFrames < this.stillFramesBeforeBaking || !this.scene.renderer) {
+            return;
+        }
+
+        const size = this.bakedHalfSize * 2;
+        if (!this.bakedTexture || !this.bakedImage) {
+            const texture = this.scene.textures.addDynamicTexture(
+                `conversation_bubble_${ConversationBubble.bakedTextureCount++}`,
+                size,
+                size,
+            );
+            if (!texture) {
+                return;
+            }
+            this.bakedTexture = texture;
+            this.bakedImage = this.scene.add.image(0, 0, texture).setDepth(this.depth);
+        }
+
+        // draw() adds its x/y to the object position: this puts the bubble center at the center of the texture.
+        this.bakedTexture
+            .clear()
+            .draw(this, this.bakedHalfSize - this.x, this.bakedHalfSize - this.y)
+            .render();
+        this.bakedImage.setPosition(this.x, this.y).setVisible(true);
+        this.setVisible(false);
+        this.gameScene.markDirty();
+    }
 
     /** Cosine lobe clamped to zero and sharpened by k. */
     private angularFalloff(delta: number, isInside: boolean): number {
@@ -188,7 +235,8 @@ export class ConversationBubble extends Sprite {
     }
 
     /**
-     * Build Catmull-Rom spline, create texture from it and apply to sprite.
+     * Build Catmull-Rom spline and redraw it in place (local coordinates, relative to the center).
+     * Redrawing a Graphics is cheap; generating a texture every frame meant a canvas + a GPU upload per bubble.
      */
     private drawSpline(): void {
         if (!this.scene.renderer) {
@@ -201,72 +249,36 @@ export class ConversationBubble extends Sprite {
         for (let s = 0; s < this.segments; s++) {
             const θ = (s / this.segments) * Math.PI * 2;
             const r = this.radii[s];
-            pts.push(new Vector2(this.center.x + r * Math.cos(θ), this.center.y + r * Math.sin(θ)));
+            pts.push(new Vector2(r * Math.cos(θ), r * Math.sin(θ)));
         }
 
         // Create a spline and oversample for smoothness
-        const spline = new Spline(pts);
-        const smooth = spline.getSpacedPoints(this.segments * 2);
+        const smooth = new Spline(pts).getSpacedPoints(this.segments * 2);
 
-        // Calculate bounding box
-        let minX = Number.MAX_VALUE;
-        let minY = Number.MAX_VALUE;
-        let maxX = Number.MIN_VALUE;
-        let maxY = Number.MIN_VALUE;
-
-        for (const point of smooth) {
-            minX = Math.min(minX, point.x);
-            minY = Math.min(minY, point.y);
-            maxX = Math.max(maxX, point.x);
-            maxY = Math.max(maxY, point.y);
-        }
-
-        const width = Math.ceil(maxX - minX);
-        const height = Math.ceil(maxY - minY);
-
-        // Create temporary graphics object to draw the shape
-        const tempGraphics = this.scene.add.graphics();
+        this.clear();
 
         // Apply style based on locked status
         if (this.locked) {
-            tempGraphics.fillStyle(0xff0000, 0.25); // solid fill
-            tempGraphics.lineStyle(1, 0xff0000, 1); // crisp outline
+            this.fillStyle(0xff0000, 0.25); // solid fill
+            this.lineStyle(1, 0xff0000, 1); // crisp outline
         } else {
-            tempGraphics.fillStyle(0xffffff, 0.25); // semi-transparent fill
-            tempGraphics.lineStyle(1, 0xffffff, 0.9); // crisp outline
+            this.fillStyle(0xffffff, 0.25); // semi-transparent fill
+            this.lineStyle(1, 0xffffff, 0.9); // crisp outline
         }
 
-        // Draw the shape adjusted to (0,0) origin in the texture
-        tempGraphics.beginPath();
-        tempGraphics.moveTo(smooth[0].x - minX, smooth[0].y - minY);
+        this.beginPath();
+        this.moveTo(smooth[0].x, smooth[0].y);
         for (let i = 1; i < smooth.length; i++) {
-            tempGraphics.lineTo(smooth[i].x - minX, smooth[i].y - minY);
+            this.lineTo(smooth[i].x, smooth[i].y);
         }
-        tempGraphics.closePath();
-        tempGraphics.fillPath();
-        tempGraphics.strokePath();
+        this.closePath();
+        this.fillPath();
+        this.strokePath();
 
-        // Calculate origin offset to position the sprite correctly
-        const originX = (this.center.x - minX) / width;
-        const originY = (this.center.y - minY) / height;
-
-        // Remove old texture if it exists
-        if (this.generatedTextureKey && this.scene.textures.exists(this.generatedTextureKey)) {
-            this.scene.textures.remove(this.generatedTextureKey);
-        }
-
-        // Generate a new texture key
-        this.generatedTextureKey = `bubble_texture_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-
-        // Generate a texture from the graphics
-        tempGraphics.generateTexture(this.generatedTextureKey, width, height);
-
-        // Clean up the temporary graphics
-        tempGraphics.destroy();
-
-        // Apply the new texture to this sprite
-        this.setTexture(this.generatedTextureKey);
-        this.setOrigin(originX, originY);
+        // The shape changed: show the live Graphics until it is still again.
+        this.stillFrames = 0;
+        this.setVisible(true);
+        this.bakedImage?.setVisible(false);
     }
 
     // -----------------------------------------------------------------------
@@ -274,6 +286,10 @@ export class ConversationBubble extends Sprite {
     // -----------------------------------------------------------------------
 
     public setLocked(locked: boolean): void {
+        // Called on every group update from the server (several times per second): only redraw on a real change.
+        if (this.locked === locked) {
+            return;
+        }
         this.locked = locked;
         this.drawSpline(); // redraw with new style
     }
@@ -283,12 +299,9 @@ export class ConversationBubble extends Sprite {
         // Intentionally empty – you can override if you prefer
     }
 
-    /** Clean up resources when destroying the object */
     public destroy(fromScene?: boolean): void {
-        // Remove the generated texture before destroying the sprite
-        if (this.generatedTextureKey && this.scene?.textures?.exists(this.generatedTextureKey)) {
-            this.scene.textures.remove(this.generatedTextureKey);
-        }
+        this.bakedImage?.destroy();
+        this.bakedTexture?.destroy();
         super.destroy(fromScene);
     }
 
