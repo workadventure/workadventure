@@ -195,7 +195,6 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
                         delegate: message.delegate,
                         model: message.model,
                         meanSegmentationMs: message.meanSegmentationMs,
-                        meanGpuSegmentationMs: message.meanGpuSegmentationMs,
                         fps: message.fps,
                         resegmentInterval: message.resegmentInterval,
                         hardwareConcurrency: navigator.hardwareConcurrency ?? 0,

@@ -342,8 +342,7 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
         expect(stats).toMatchObject({
             delegate: "GPU",
             model: "general",
-            meanSegmentationMs: 6,
-            meanGpuSegmentationMs: 20,
+            meanSegmentationMs: 20,
             resegmentInterval: 2,
         });
         expect(stats && stats.type === "stats" ? stats.fps : NaN).toBeCloseTo(17_000 / 16_000, 2);
@@ -385,9 +384,10 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
             await waitForFrame(frameId);
         }
 
-        expect(gpuTimerMocks.measure.mock.calls.length).toBe(
-            Math.ceil(segmenter.segmentForVideo.mock.calls.length / 5),
-        );
+        // One segmentation in 5, plus the first one of each stats window.
+        const segmentations = segmenter.segmentForVideo.mock.calls.length;
+        expect(gpuTimerMocks.measure.mock.calls.length).toBeGreaterThanOrEqual(Math.ceil(segmentations / 5));
+        expect(gpuTimerMocks.measure.mock.calls.length).toBeLessThan(segmentations / 3);
         const stats = posted.filter((message) => message.type === "stats");
         expect(stats[0].resegmentInterval).toBe(2);
         expect(stats[stats.length - 1].resegmentInterval).toBeGreaterThan(2);

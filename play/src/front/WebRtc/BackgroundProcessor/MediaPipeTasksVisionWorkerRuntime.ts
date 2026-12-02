@@ -69,8 +69,6 @@ export class MediaPipeTasksVisionWorkerRuntime {
     private statsWindowStartedAt = 0;
     private statsLastFrameAt = -Infinity;
     private statsRenderedFrames = 0;
-    private statsSegmentations = 0;
-    private statsSegmentationMs = 0;
     private statsGpuTimings = 0;
     private statsGpuMs = 0;
     private recovery: Promise<void> | null = null;
@@ -347,9 +345,7 @@ export class MediaPipeTasksVisionWorkerRuntime {
         let rendered = false;
         const segmentStartedAt = performance.now();
         imageSegmenter.segmentForVideo(source, monotonicTimestampMs, (segmentation) => {
-            // Only the JavaScript side: the GPU has barely started at this point.
-            this.statsSegmentations++;
-            this.statsSegmentationMs += performance.now() - segmentStartedAt;
+            // Not timed here: the call returns once the WebGL commands are queued, before the GPU has done the work.
             this.timeGpu(segmentStartedAt);
             const mask = segmentation.confidenceMasks?.[0];
             if (!mask) {
@@ -399,8 +395,7 @@ export class MediaPipeTasksVisionWorkerRuntime {
             type: "stats",
             delegate: this.delegate,
             model: this.model,
-            meanSegmentationMs: this.statsSegmentations ? this.statsSegmentationMs / this.statsSegmentations : 0,
-            meanGpuSegmentationMs: this.statsGpuTimings ? this.statsGpuMs / this.statsGpuTimings : null,
+            meanSegmentationMs: this.statsGpuTimings ? this.statsGpuMs / this.statsGpuTimings : null,
             fps: (this.statsRenderedFrames * 1000) / elapsedMs,
             resegmentInterval: this.resegmentController.getInterval(),
         });
@@ -410,10 +405,10 @@ export class MediaPipeTasksVisionWorkerRuntime {
     private resetStats(now: number): void {
         this.statsWindowStartedAt = now;
         this.statsRenderedFrames = 0;
-        this.statsSegmentations = 0;
-        this.statsSegmentationMs = 0;
         this.statsGpuTimings = 0;
         this.statsGpuMs = 0;
+        // Time the first segmentation of the window, so that a slow window (a few segmentations) still has a value.
+        this.segmentationsUntilGpuTiming = 0;
     }
 
     private composite(source: FrameSource, mask: MPMask, width: number, height: number, freshMask: boolean): void {

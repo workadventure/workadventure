@@ -208,7 +208,6 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
             delegate: "GPU",
             model: "landscape",
             meanSegmentationMs: 7.5,
-            meanGpuSegmentationMs: 12,
             fps: 29,
             resegmentInterval: 2,
         };
@@ -225,7 +224,6 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
             delegate: "GPU",
             model: "landscape",
             meanSegmentationMs: 7.5,
-            meanGpuSegmentationMs: 12,
             fps: 29,
             resegmentInterval: 1,
             hardwareConcurrency: 8,

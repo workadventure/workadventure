@@ -1567,15 +1567,9 @@ export const ANALYTICS_EVENTS = {
       meanSegmentationMs: z
         .number()
         .nonnegative()
-        .describe(
-          "Mean time one segmentation takes in JavaScript over the sampling window. The GPU work is not included: see meanGpuSegmentationMs.",
-        ),
-      meanGpuSegmentationMs: z
-        .number()
-        .nonnegative()
         .nullable()
         .describe(
-          "Mean time from the start of a segmentation to the GPU completing it, on a sample of the segmentations of the window. Reads about 4 ms on an idle GPU and includes waiting behind other GPU work. Null when no measurement completed.",
+          "Mean time from the start of a segmentation to the GPU completing it, on a sample of the segmentations of the window. Reads about 4 ms on an idle GPU and includes waiting behind other GPU work. Null when no measurement completed. Before December 2026 it was the JavaScript time only, which leaves out the GPU work (about 2 ms on most machines).",
         ),
       fps: z
         .number()
@@ -1587,7 +1581,7 @@ export const ANALYTICS_EVENTS = {
         .min(1)
         .max(4)
         .describe(
-          "Segmentation runs every Nth frame and the mask is reused in between; adapted from meanGpuSegmentationMs.",
+          "Segmentation runs every Nth frame and the mask is reused in between; adapted from meanSegmentationMs.",
         ),
       hardwareConcurrency: z
         .number()
