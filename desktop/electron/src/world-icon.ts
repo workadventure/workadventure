@@ -23,15 +23,26 @@ export async function fetchWorldIcon(contents: Electron.WebContents, url: string
     if (protocol !== "https:" && protocol !== "http:") {
         return undefined;
     }
-    const response = await contents.session.fetch(url);
-    if (!response.ok || Number(response.headers.get("content-length")) > MAX_ICON_BYTES) {
+    // Aborting closes the connection: what the server has not sent yet is never downloaded.
+    const abort = new AbortController();
+    const response = await contents.session.fetch(url, { signal: abort.signal });
+    if (!response.ok || !response.body || Number(response.headers.get("content-length")) > MAX_ICON_BYTES) {
+        abort.abort();
         return undefined;
     }
-    const body = Buffer.from(await response.arrayBuffer());
-    if (body.length > MAX_ICON_BYTES) {
-        return undefined;
+    // Read chunk by chunk, so that a body without a length (or lying about it) stops at the limit.
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        size += chunk.value.length;
+        if (size > MAX_ICON_BYTES) {
+            abort.abort();
+            return undefined;
+        }
+        chunks.push(chunk.value);
     }
-    const icon = nativeImage.createFromBuffer(body);
+    const icon = nativeImage.createFromBuffer(Buffer.concat(chunks));
     return icon.isEmpty() ? undefined : icon;
 }
 
