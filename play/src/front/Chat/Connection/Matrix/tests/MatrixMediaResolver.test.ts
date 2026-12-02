@@ -332,4 +332,44 @@ describe("authenticated media (spec v1.11)", () => {
         expect(result.sourceUrl).toBeUndefined();
         expect(result.error).toBe("download");
     });
+
+    it("keeps the image when only its thumbnail cannot be downloaded", async () => {
+        stubFetch();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((url: string) =>
+                Promise.resolve(
+                    url.includes("thumb")
+                        ? new Response(null, { status: 404 })
+                        : new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } }),
+                ),
+            ),
+        );
+        const client = authClient(true);
+        const event = {
+            getOriginalContent: () => ({
+                msgtype: "m.image",
+                body: "cat.png",
+                url: "mxc://hs.test/full",
+                info: { mimetype: "image/png", thumbnail_url: "mxc://hs.test/thumb" },
+            }),
+        } as unknown as MatrixEvent;
+
+        const result = await resolveImageMediaFromEvent(event, client, new AbortController().signal);
+
+        expect(result.error).toBeUndefined();
+        expect(result.sourceUrl).toMatch(/^blob:/);
+        expect(result.thumbnailUrl).toBeUndefined();
+    });
+
+    it("gives no URL, and asks again later, when /versions cannot be read", async () => {
+        const { fetchMock } = stubFetch();
+        const isVersionSupported = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(true);
+        const client = { ...authClient(true), isVersionSupported } as unknown as MatrixClient;
+
+        await expect(resolveMediaUrl(client, "mxc://hs.test/avatar")).resolves.toBeUndefined();
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        await expect(resolveMediaUrl(client, "mxc://hs.test/avatar")).resolves.toMatch(/^blob:/);
+    });
 });

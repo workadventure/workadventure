@@ -140,9 +140,15 @@ function getThumbnailEncryptedFile(content: MediaEventContent): EncryptedFile | 
 // /_matrix/client/v1/media/*, behind an Authorization header. An <img src> or <a href> cannot send that header, so
 // every media is fetched here and handed to the DOM as a blob: URL. A homeserver that does not advertise v1.11
 // keeps the legacy unauthenticated URLs, unchanged.
-const mediaAuthSupport = new WeakMap<MatrixClient, Promise<boolean>>();
+// undefined: /versions could not be read, so whether the homeserver requires authentication is unknown.
+const mediaAuthSupport = new WeakMap<MatrixClient, Promise<boolean | undefined>>();
 
-export function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
+/** Whether media must be fetched with the access token; false when the homeserver could not be asked. */
+export async function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
+    return (await getMediaAuthSupport(client)) ?? false;
+}
+
+function getMediaAuthSupport(client: MatrixClient): Promise<boolean | undefined> {
     let support = mediaAuthSupport.get(client);
     if (support === undefined) {
         support = Promise.resolve()
@@ -155,9 +161,9 @@ export function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
             .then(
                 ([stable, unstable]) => stable || unstable,
                 () => {
-                    // /versions failed (network): legacy URLs for now, ask again next time.
+                    // /versions failed (network): ask again next time.
                     mediaAuthSupport.delete(client);
-                    return false;
+                    return undefined;
                 },
             );
         mediaAuthSupport.set(client, support);
@@ -227,7 +233,12 @@ export async function resolveMediaUrl(
     if (!mxcUrl) {
         return undefined;
     }
-    if (!(await isMediaAuthEnabled(client))) {
+    const useAuthentication = await getMediaAuthSupport(client);
+    if (useAuthentication === undefined) {
+        // Neither URL is known to work. Undefined is not cached by the avatar stores: the next load asks again.
+        return undefined;
+    }
+    if (!useAuthentication) {
         return getHttpUrl(client, mxcUrl, false, size);
     }
     const url = getHttpUrl(client, mxcUrl, true, size);
@@ -345,13 +356,6 @@ export async function resolveImageMediaFromEvent(
             };
         }
         try {
-            const thumbnailUrl = await resolvePlainBlobUrl(
-                client,
-                info?.thumbnail_url,
-                info?.thumbnail_info?.mimetype,
-                blobRegistry,
-                signal,
-            );
             const sourceUrl = await resolvePlainBlobUrl(
                 client,
                 content.url,
@@ -359,6 +363,19 @@ export async function resolveImageMediaFromEvent(
                 blobRegistry,
                 signal,
             );
+            // A missing thumbnail is not a missing image: the message falls back to the source.
+            const thumbnailUrl = await resolvePlainBlobUrl(
+                client,
+                info?.thumbnail_url,
+                info?.thumbnail_info?.mimetype,
+                blobRegistry,
+                signal,
+            ).catch((error: unknown) => {
+                if (isAbortError(error)) {
+                    throw error;
+                }
+                return undefined;
+            });
             return { isEncrypted: false, sourceUrl, thumbnailUrl, error: undefined, cleanup: blobRegistry.cleanup };
         } catch (error) {
             blobRegistry.cleanup();

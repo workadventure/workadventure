@@ -80,6 +80,10 @@ export class MatrixAvatarProfile {
         return resolveDirectMessagePeerAvatarUrl(matrixUserId, undefined, matrixClient, undefined);
     }
 
+    clear(): void {
+        this.avatarUrlCache.clear();
+    }
+
     invalidateAvatarUrl(matrixUserId: string): void {
         this.markAvatarUrlStale(matrixUserId);
         const stores = this.lazyAvatarStoresByUser.get(matrixUserId);

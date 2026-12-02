@@ -12,15 +12,20 @@
     let { key = $bindable(), matrixClient }: Props = $props();
 
     let imageUrl: string | null = $state(null);
+    // The image could not be fetched (network, token): shown as ❓ here, without rewriting the bound key, so the
+    // next render of the reaction tries again.
+    let unavailable = $state(false);
 
     $effect(() => {
+        imageUrl = null;
+        unavailable = false;
         if (matrixClient && key.startsWith("mxc://")) {
             const mxcKey = key;
             resolveMediaUrl(matrixClient, mxcKey, { width: 40, height: 40 })
                 .then((url) => {
                     if (key !== mxcKey) return;
                     if (url) imageUrl = url;
-                    else handleError(new Event("error"));
+                    else unavailable = true;
                 })
                 .catch(() => undefined);
         }
@@ -53,6 +58,8 @@
 
 {#if imageUrl}
     <img src={imageUrl} alt="Reaction" class="w-5 h-5" onerror={handleError} />
+{:else if unavailable}
+    <span title={key}>❓</span>
 {:else if isMultiGrapheme}
     <span title={key}>{firstGrapheme}</span>
 {:else}

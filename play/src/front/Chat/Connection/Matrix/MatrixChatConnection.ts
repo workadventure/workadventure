@@ -59,7 +59,8 @@ import LL from "../../../../i18n/i18n-svelte";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../../Connection/LocalUserStore";
-import { mediaPictureStore, resolveMediaUrl } from "./MatrixMediaResolver";
+import { clearMediaCache, mediaPictureStore, resolveMediaUrl } from "./MatrixMediaResolver";
+import { matrixAvatarProfile } from "./services/MatrixAvatarProfile";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
@@ -2243,7 +2244,16 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         }
     }
     async destroy(): Promise<void> {
-        await this.client?.logout(true);
+        const client = this.client;
+        try {
+            await client?.logout(true);
+        } finally {
+            if (client) {
+                clearMediaCache(client);
+                // Its cached avatar URLs are the blob: URLs just revoked.
+                matrixAvatarProfile.clear();
+            }
+        }
     }
 }
 
