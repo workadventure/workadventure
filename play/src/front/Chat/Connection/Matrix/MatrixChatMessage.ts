@@ -252,11 +252,8 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private loadAttachmentMediaIfNeeded() {
+        // Also for unencrypted media: a homeserver with authenticated media needs them fetched with a token.
         if (this.type !== "file" && this.type !== "audio" && this.type !== "video") {
-            return;
-        }
-        const rawContent = this.event.getOriginalContent();
-        if (typeof rawContent !== "object" || rawContent === null || rawContent.file === undefined) {
             return;
         }
         this.attachmentMediaAbortController?.abort();
@@ -371,9 +368,6 @@ export class MatrixChatMessage implements ChatMessage {
         return content.formatted_body;
     }
 
-    public mxcUrlToHttp(url: string) {
-        return this.room.client.mxcUrlToHttp(url);
-    }
     private mapMatrixMessageTypeToChatMessage() {
         const content = this.event.getOriginalContent();
         switch (content.msgtype) {

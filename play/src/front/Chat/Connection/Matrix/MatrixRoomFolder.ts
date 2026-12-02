@@ -13,6 +13,7 @@ import { ignoredSuggestedRoomIdsStore } from "../../Stores/ChatStore";
 import type { JoinableRoomInfo, RoomFolder } from "../ChatConnection";
 import { summarizeUnreadCounts, type UnreadConversationCount, type UnreadSummary } from "../../Components/unreadCount";
 import { retargetSelectedRoomIfReplaced } from "../../Stores/SelectRoomStore";
+import { resolveMediaUrl } from "./MatrixMediaResolver";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import { hasValidViaEntries } from "./MatrixSpaceRelations";
 
@@ -273,28 +274,31 @@ export class MatrixRoomFolder extends MatrixChatRoom implements RoomFolder {
             const { rooms: suggestedRoomsData } = await matrixRateLimiter.getRoomHierarchy(this.room, 100, 2, true);
             const localRooms = this.room.client.getRooms();
 
-            const suggestedRooms: JoinableRoomInfo[] = [];
-            const availableRooms: JoinableRoomInfo[] = [];
-
-            suggestedRoomsData.forEach((room) => {
-                if (this.id === room.room_id) return;
-                suggestedRooms.push(
-                    this.toJoinableRoomInfo(
-                        room,
-                        localRooms.find((r) => r.roomId === room.room_id),
+            const suggestedRooms = await Promise.all(
+                suggestedRoomsData
+                    .filter((room) => this.id !== room.room_id)
+                    .map((room) =>
+                        this.toJoinableRoomInfo(
+                            room,
+                            localRooms.find((r) => r.roomId === room.room_id),
+                        ),
                     ),
-                );
-            });
+            );
 
-            allRooms.forEach((room) => {
-                if (this.id === room.room_id) return;
-
-                const chatRoom = localRooms.find((r) => r.roomId === room.room_id);
-                const membership = chatRoom?.getMyMembership();
-                if (membership !== "join" && membership !== "invite" && membership !== "ban") {
-                    availableRooms.push(this.toJoinableRoomInfo(room, chatRoom));
-                }
-            });
+            const availableRooms = await Promise.all(
+                allRooms
+                    .filter((room) => {
+                        if (this.id === room.room_id) return false;
+                        const membership = localRooms.find((r) => r.roomId === room.room_id)?.getMyMembership();
+                        return membership !== "join" && membership !== "invite" && membership !== "ban";
+                    })
+                    .map((room) =>
+                        this.toJoinableRoomInfo(
+                            room,
+                            localRooms.find((r) => r.roomId === room.room_id),
+                        ),
+                    ),
+            );
 
             if (get(this.allSuggestedRooms) != suggestedRooms) {
                 this.allSuggestedRooms.set(suggestedRooms);
@@ -310,15 +314,16 @@ export class MatrixRoomFolder extends MatrixChatRoom implements RoomFolder {
         }
     }
 
-    private toJoinableRoomInfo(room: IHierarchyRoom, chatRoom: Room | undefined): JoinableRoomInfo {
-        const client = this.room.client;
+    private async toJoinableRoomInfo(room: IHierarchyRoom, chatRoom: Room | undefined): Promise<JoinableRoomInfo> {
         return {
             name: room.name ?? "",
             id: room.room_id,
             avatarUrl:
-                chatRoom?.getAvatarUrl(client.baseUrl, 24, 24, "scale") ??
-                (room.avatar_url ? client.mxcUrlToHttp(room.avatar_url, 24, 24, "scale") : null) ??
-                "",
+                (await resolveMediaUrl(this.room.client, chatRoom?.getMxcAvatarUrl() ?? room.avatar_url, {
+                    width: 24,
+                    height: 24,
+                    method: "scale",
+                })) ?? "",
             topic: room.topic,
             memberCount: room.num_joined_members,
         };

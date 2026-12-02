@@ -15,7 +15,7 @@ type AvatarCacheEntry = {
 
 type LazyAvatarStoreState = {
     set: (avatarUrl: string | undefined) => void;
-    resolveAvatarUrl: () => string | undefined;
+    resolveAvatarUrl: () => Promise<string | undefined>;
     hasLoaded: boolean;
 };
 
@@ -23,7 +23,7 @@ export class MatrixAvatarProfile {
     private readonly avatarUrlCache = new Map<string, AvatarCacheEntry>();
     private readonly lazyAvatarStoresByUser = new Map<string, Set<LazyAvatarStoreState>>();
 
-    createLazyAvatarStore(matrixUserId: string, resolveAvatarUrl: () => string | undefined): LazyPictureStore {
+    createLazyAvatarStore(matrixUserId: string, resolveAvatarUrl: () => Promise<string | undefined>): LazyPictureStore {
         const store = writable<string | undefined>(undefined);
         const state: LazyAvatarStoreState = {
             set: store.set,
@@ -65,23 +65,19 @@ export class MatrixAvatarProfile {
     resolveAvatarUrl(
         matrixUserId: string,
         roomMember: RoomMember,
-        baseUrl: string,
         matrixClient: MatrixClient,
         mergerContext: UserProviderMerger | undefined,
-    ): string | undefined {
-        const http = roomMember.getAvatarUrl(baseUrl, 96, 96, "scale", false, false);
-        const avatarUrl = resolveDirectMessagePeerAvatarUrl(
+    ): Promise<string | undefined> {
+        return resolveDirectMessagePeerAvatarUrl(
             matrixUserId,
-            http ?? undefined,
+            roomMember.getMxcAvatarUrl(),
             matrixClient,
             mergerContext,
         );
-        return avatarUrl;
     }
 
-    resolveUserAvatarUrl(matrixUserId: string, matrixClient: MatrixClient): string | undefined {
-        const avatarUrl = resolveDirectMessagePeerAvatarUrl(matrixUserId, undefined, matrixClient, undefined);
-        return avatarUrl;
+    resolveUserAvatarUrl(matrixUserId: string, matrixClient: MatrixClient): Promise<string | undefined> {
+        return resolveDirectMessagePeerAvatarUrl(matrixUserId, undefined, matrixClient, undefined);
     }
 
     invalidateAvatarUrl(matrixUserId: string): void {
@@ -112,7 +108,7 @@ export class MatrixAvatarProfile {
 
     private getCachedAvatarUrl(
         matrixUserId: string,
-        resolveAvatarUrl: () => string | undefined,
+        resolveAvatarUrl: () => Promise<string | undefined>,
         forceRefresh: boolean,
     ): Promise<string | undefined> {
         const entry = this.avatarUrlCache.get(matrixUserId);

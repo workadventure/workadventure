@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { MatrixClient } from "matrix-js-sdk";
+    import { resolveMediaUrl } from "../../Connection/Matrix/MatrixMediaResolver";
 
     interface Props {
         // A valid Matrix reaction key is either a Unicode emoji or an mxc URI pointing to an image, or even some text.
@@ -14,7 +15,14 @@
 
     $effect(() => {
         if (matrixClient && key.startsWith("mxc://")) {
-            imageUrl = matrixClient.mxcUrlToHttp(key, 40, 40);
+            const mxcKey = key;
+            resolveMediaUrl(matrixClient, mxcKey, { width: 40, height: 40 })
+                .then((url) => {
+                    if (key !== mxcKey) return;
+                    if (url) imageUrl = url;
+                    else handleError(new Event("error"));
+                })
+                .catch(() => undefined);
         }
     });
 

@@ -10,6 +10,7 @@ import Debug from "debug";
 import { getColorByString } from "../../../../Utils/ColorGenerator";
 import { localUserStore } from "../../../../Connection/LocalUserStore";
 import type { UserProviderMerger } from "../../../UserProviderMerger/UserProviderMerger";
+import { resolveMediaUrl } from "../MatrixMediaResolver";
 
 const debug = Debug("matrix");
 
@@ -93,7 +94,7 @@ async function sha256HexOfBlob(blob: Blob): Promise<string> {
  */
 async function fetchWokaImageAsBlob(client: MatrixClient, src: string): Promise<Blob | undefined> {
     try {
-        const url = matrixOrPlainUrlToHttp(client, src);
+        const url = src.startsWith("mxc:") ? await resolveMediaUrl(client, src) : src;
         if (!url) {
             return undefined;
         }
@@ -102,13 +103,6 @@ async function fetchWokaImageAsBlob(client: MatrixClient, src: string): Promise<
     } catch {
         return undefined;
     }
-}
-
-function matrixOrPlainUrlToHttp(client: MatrixClient, src: string): string | undefined {
-    if (src.startsWith("mxc:")) {
-        return client.mxcUrlToHttp(src) ?? undefined;
-    }
-    return src;
 }
 
 /**
@@ -196,26 +190,16 @@ export function getWokaPictureUrlFromUserProviderMerger(
     return undefined;
 }
 
-function avatarHttp96(client: MatrixClient, mxc: string | null | undefined): string | undefined {
-    if (!mxc) {
-        return undefined;
-    }
-    return client.mxcUrlToHttp(mxc, 96, 96) ?? undefined;
-}
-
-export function resolveDirectMessagePeerAvatarUrl(
+export async function resolveDirectMessagePeerAvatarUrl(
     matrixUserId: string,
-    roomMemberHttpAvatar: string | null | undefined,
+    roomMemberAvatarMxc: string | null | undefined,
     matrixClient: MatrixClient,
     merger: UserProviderMerger | undefined,
-): string | undefined {
-    if (roomMemberHttpAvatar) {
-        return roomMemberHttpAvatar;
-    }
-
-    const profileHttp = avatarHttp96(matrixClient, matrixClient.getUser(matrixUserId)?.avatarUrl);
-    if (profileHttp) {
-        return profileHttp;
+): Promise<string | undefined> {
+    const avatarMxc = roomMemberAvatarMxc || matrixClient.getUser(matrixUserId)?.avatarUrl;
+    const avatarUrl = await resolveMediaUrl(matrixClient, avatarMxc, { width: 96, height: 96, method: "scale" });
+    if (avatarUrl) {
+        return avatarUrl;
     }
 
     if (merger) {

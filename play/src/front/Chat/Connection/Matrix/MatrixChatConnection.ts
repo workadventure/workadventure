@@ -59,6 +59,7 @@ import LL from "../../../../i18n/i18n-svelte";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../../Connection/LocalUserStore";
+import { resolveMediaUrl } from "./MatrixMediaResolver";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
@@ -667,9 +668,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail on restricted networks */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
         const localDisplayName = localUserStore.getDisplayNameForMatrixProfile();
         const localWoka = get(currentPlayerWokaStore);
         const hasCustomWoka = Boolean(localWoka && localWoka !== defaultWoka);
@@ -709,9 +708,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
 
         return {
             matrixUserId,
@@ -2020,18 +2017,25 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
             throw asError(error);
         });
         const folderNames = this.getFolderNamesByChildId(client);
-        return chunk
-            .filter(({ room_id, guest_can_join }) => !this.roomList.has(room_id) && (!isGuestUser || guest_can_join))
-            .map((chunkRoom) => ({
-                id: chunkRoom.room_id,
-                name: chunkRoom.name ?? chunkRoom.canonical_alias ?? "",
-                avatarUrl: chunkRoom.avatar_url
-                    ? (client.mxcUrlToHttp(chunkRoom.avatar_url, 24, 24, "scale") ?? "")
-                    : "",
-                topic: chunkRoom.topic,
-                memberCount: chunkRoom.num_joined_members,
-                folderName: folderNames.get(chunkRoom.room_id),
-            }));
+        return Promise.all(
+            chunk
+                .filter(
+                    ({ room_id, guest_can_join }) => !this.roomList.has(room_id) && (!isGuestUser || guest_can_join),
+                )
+                .map(async (chunkRoom) => ({
+                    id: chunkRoom.room_id,
+                    name: chunkRoom.name ?? chunkRoom.canonical_alias ?? "",
+                    avatarUrl:
+                        (await resolveMediaUrl(client, chunkRoom.avatar_url, {
+                            width: 24,
+                            height: 24,
+                            method: "scale",
+                        })) ?? "",
+                    topic: chunkRoom.topic,
+                    memberCount: chunkRoom.num_joined_members,
+                    folderName: folderNames.get(chunkRoom.room_id),
+                })),
+        );
     }
 
     // The public directory does not say which space a room belongs to; the joined spaces' m.space.child
