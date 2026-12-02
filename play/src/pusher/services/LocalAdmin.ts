@@ -61,7 +61,6 @@ import {
 import type { FetchMemberDataByUuidResponse } from "./AdminApi";
 import type { AdminInterface } from "./AdminInterface";
 import { localWokaService } from "./LocalWokaService";
-import { MetaTagsDefaultValue } from "./MetaTagsBuilder";
 import { localCompanionService } from "./LocalCompanionSevice";
 import type { ShortMapDescription, ShortMapDescriptionList } from "./ShortMapDescription";
 import type { WorldChatMembersData } from "./WorldChatMembersData";
@@ -336,9 +335,6 @@ class LocalAdmin implements AdminInterface {
             bypassPwa: BYPASS_PWA,
             provideDefaultWokaName: PROVIDE_DEFAULT_WOKA_NAME,
             provideDefaultWokaTexture: PROVIDE_DEFAULT_WOKA_TEXTURE,
-            metatags: {
-                ...MetaTagsDefaultValue,
-            },
             recording: {
                 buttonState: isRecordingConfigured ? "enabled" : "hidden",
                 disabledReason: null,

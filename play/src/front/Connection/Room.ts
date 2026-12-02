@@ -1,5 +1,11 @@
 import { isAxiosError } from "axios";
-import type { CameraBackgroundData, LegalsData, OpidWokaNamePolicy, RecordingData } from "@workadventure/messages";
+import type {
+    CameraBackgroundData,
+    LegalsData,
+    MetaTagManifestIcon,
+    OpidWokaNamePolicy,
+    RecordingData,
+} from "@workadventure/messages";
 import { isMapDetailsData, isRoomRedirect, ErrorApiData } from "@workadventure/messages";
 import {
     CONTACT_URL,
@@ -86,6 +92,7 @@ export class Room {
     private _defaultMicrophonePrivacySettings: boolean = Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
     private _recording: RecordingData | undefined;
     private _cameraBackgrounds: CameraBackgroundData[] | undefined;
+    private _manifestIcons: MetaTagManifestIcon[] = [];
 
     private constructor(private roomUrl: URL) {
         this.id = roomUrl.pathname;
@@ -243,6 +250,7 @@ export class Room {
                     data.defaultMicrophonePrivacySettings ?? Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
                 this._recording = data.recording ?? undefined;
                 this._cameraBackgrounds = data.cameraBackgrounds;
+                this._manifestIcons = data.metatags?.manifestIcons ?? [];
 
                 return new MapDetail(data.mapUrl, data.wamUrl);
             } else if (errorApiDataChecking.success) {
@@ -532,5 +540,10 @@ export class Room {
     /** The camera background images sent by the admin; undefined means the built-in images. */
     get cameraBackgrounds(): CameraBackgroundData[] | undefined {
         return this._cameraBackgrounds;
+    }
+
+    /** The PWA icons of a white-label world (none for the others). */
+    get manifestIcons(): MetaTagManifestIcon[] {
+        return this._manifestIcons;
     }
 }
