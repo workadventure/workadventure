@@ -67,6 +67,7 @@ import { keepRunningOnClose } from "./close-to-tray";
 import { adoptChildWindow, childWindowOptions } from "./child-windows";
 import { forgetPage } from "./page-contract";
 import { landingPageUrl } from "./landing-page";
+import { takeDisplayMediaSource } from "./display-media-source";
 
 // The shell window stays hidden until the first world page finishes loading. `did-fail-load` covers
 // errors, but not a server that accepts the connection and then goes quiet (captive portal, DNS
@@ -653,34 +654,47 @@ function configureSession() {
     configureSessionPermissions(session.defaultSession, getDesktopConfig);
 
     // Wayland lets no app list the screens: the world falls back to getDisplayMedia, and the
-    // system portal asked here (one dialog) is the picker. Elsewhere the in-app picker is used.
-    if (usesSystemScreenSharePicker(process.platform, process.env)) {
-        session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
-            // null refuses the share: getDisplayMedia() rejects with an AbortError. An empty object made
-            // Electron throw, which surfaced as an unhandled error dialog.
-            const refuse = () => {
-                try {
-                    callback(null);
-                } catch (error) {
-                    ElectronLog.warn("Could not refuse the screen share request", error);
-                }
-            };
-            const frame = request.frame;
-            if (!frame || frame.parent !== null || !isAllowedNavigationUrl(frame.url, getDesktopConfig())) {
-                ElectronLog.warn(`Rejected screen share request from disallowed frame "${frame?.url ?? ""}".`);
-                refuse();
-                return;
+    // system portal asked here (one dialog) is the picker. Elsewhere the in-app picker is used, and
+    // getDisplayMedia only serves to share its source with the computer sound (display-media-source).
+    const systemPicker = usesSystemScreenSharePicker(process.platform, process.env);
+    session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+        // null refuses the share: getDisplayMedia() rejects with an AbortError. An empty object made
+        // Electron throw, which surfaced as an unhandled error dialog.
+        const refuse = () => {
+            try {
+                callback(null);
+            } catch (error) {
+                ElectronLog.warn("Could not refuse the screen share request", error);
             }
-            desktopCapturer
-                .getSources({ types: ["screen", "window"] })
-                .then((sources) => (sources[0] ? callback({ video: sources[0] }) : refuse()))
-                .catch((error) => {
-                    // Also what closing the system dialog without choosing gives.
-                    ElectronLog.info("Screen share dialog closed or failed", error);
-                    refuse();
-                });
-        });
-    }
+        };
+        const frame = request.frame;
+        if (!frame || frame.parent !== null || !isAllowedNavigationUrl(frame.url, getDesktopConfig())) {
+            ElectronLog.warn(`Rejected screen share request from disallowed frame "${frame?.url ?? ""}".`);
+            refuse();
+            return;
+        }
+        const sourceId = takeDisplayMediaSource(frame);
+        if (sourceId) {
+            // The system sound, the meeting's own voices included: Electron has no loopback without them.
+            callback({
+                video: { id: sourceId, name: "" },
+                ...(request.audioRequested ? { audio: "loopback" as const } : {}),
+            });
+            return;
+        }
+        if (!systemPicker) {
+            refuse();
+            return;
+        }
+        desktopCapturer
+            .getSources({ types: ["screen", "window"] })
+            .then((sources) => (sources[0] ? callback({ video: sources[0] }) : refuse()))
+            .catch((error) => {
+                // Also what closing the system dialog without choosing gives.
+                ElectronLog.info("Screen share dialog closed or failed", error);
+                refuse();
+            });
+    });
 }
 
 /** A link that leaves its page: the browser sign-in, a world, or the system browser for anything else. */
