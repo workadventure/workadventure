@@ -53,6 +53,7 @@ export default {
     help: {
         inConversation: "Pendant une conversation",
         inMapEditor: "Dans l'éditeur de carte",
+        inUserList: "Dans la liste des utilisateurs",
         notHere: "Pas disponible ici pour le moment",
         remindMe: "Me le rappeler",
         showTips: "Afficher les astuces automatiquement",
@@ -113,6 +114,34 @@ export default {
             title: "Faites visiter les lieux",
             text: "Cliquez sur ce bouton, ou appuyez sur {keys}. Ceux qui acceptent se déplacent avec vous.",
             textWithoutKey: "Cliquez sur ce bouton. Ceux qui acceptent se déplacent avec vous.",
+        },
+    },
+    navigation: {
+        openMenu: "Cliquez ici pour ouvrir le menu **{menu}**.",
+        talkTo: {
+            title: "Allez voir quelqu'un",
+            open: "Cliquez sur ⋯ à côté du nom d'une personne.",
+            text: "**{talkTo}** vous amène jusqu'à elle. **{locate}** vous montre où elle se trouve.",
+        },
+        invite: {
+            title: "Proposez à quelqu'un de vous rejoindre",
+            open: "Cliquez sur le nom d'une personne pour la voir sur la carte et ouvrir son menu.",
+            text: "Cliquez sur **{invite}** : elle reçoit une notification, et si elle accepte, elle vient vous rejoindre.",
+        },
+        walkToDesk: {
+            title: "Retour à votre bureau",
+            text: "Cliquez sur **{desk}**, ou appuyez sur {keys}, pour retourner à votre bureau où que vous soyez.",
+            textWithoutKey: "Cliquez sur **{desk}** pour retourner à votre bureau où que vous soyez.",
+        },
+        shareLink: {
+            title: "Faites venir quelqu'un jusqu'à vous",
+            open: "Cliquez sur **{share}** pour obtenir un lien vers cette carte.",
+            text: "Activez cette option avant de copier le lien : la personne qui l'ouvre vient directement jusqu'à vous.",
+        },
+        explorerSearch: {
+            title: "Trouvez un lieu",
+            open: "Cliquez ici pour explorer cette carte.",
+            text: "Tapez le nom d'une salle ou d'un objet pour le trouver sur la carte.",
         },
     },
     presence: {

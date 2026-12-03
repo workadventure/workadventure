@@ -16,6 +16,7 @@
     import { openModerationModal } from "../../../Components/Moderation/openModerationModal";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { UserProviderMerger } from "../../UserProviderMerger/UserProviderMerger";
+    import { inOnboardingPopover, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { IconForbid, IconDots, IconCamera, IconMapPin, IconUserPlus } from "@wa-icons";
 
     interface Props {
@@ -106,6 +107,8 @@
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
         // The button toggles the menu itself.
         if (event.target && buttonElement?.contains(event.target as Node)) return;
+        // A tip points into this menu: a click in it must not close the menu.
+        if (inOnboardingPopover(event)) return;
         if (event.target && popoversElement && !popoversElement.contains(event.target as Node)) {
             closeChatUserMenu();
         }
@@ -197,6 +200,7 @@
     <button
         class="m-0 p-2 flex items-center rounded-md hover:bg-white/10 bg-transparent !text-white"
         bind:this={buttonElement}
+        {@attach isInTheSameMap && onboarding("userList.actions")}
         onclick={(event) => {
             event.stopPropagation();
             toggleChatUSerMenu();
@@ -214,6 +218,7 @@
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <span
+                    {@attach onboarding("userList.talkTo")}
                     class="walk-to wa-dropdown-item text-nowrap flex gap-2 items-center hover:bg-white/10 m-0 p-2 w-full text-sm rounded-[10px]"
                     onclick={(event) => {
                         event.stopPropagation();
@@ -227,6 +232,7 @@
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <span
+                    {@attach onboarding("userList.locate")}
                     class={`follow wa-dropdown-item text-nowrap flex gap-2 items-center hover:bg-white/10 m-0 p-2 w-full text-sm rounded-[10px] ${
                         userToLocate == undefined ? "opacity-50 cursor-not-allowed pointer-events-none" : ""
                     }`}

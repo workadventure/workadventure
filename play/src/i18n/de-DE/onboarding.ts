@@ -53,6 +53,7 @@ export default {
     help: {
         inConversation: "Während eines Gesprächs",
         inMapEditor: "Im Karteneditor",
+        inUserList: "In der Benutzerliste",
         notHere: "Hier gerade nicht verfügbar",
         remindMe: "Erinnern",
         showTips: "Tipps automatisch anzeigen",
@@ -114,6 +115,34 @@ export default {
             title: "Andere herumführen",
             text: "Klicken Sie auf diese Schaltfläche oder drücken Sie {keys}. Wer zustimmt, läuft mit Ihnen mit.",
             textWithoutKey: "Klicken Sie auf diese Schaltfläche. Wer zustimmt, läuft mit Ihnen mit.",
+        },
+    },
+    navigation: {
+        openMenu: "Klicken Sie hier, um das Menü **{menu}** zu öffnen.",
+        talkTo: {
+            title: "Jemanden besuchen",
+            open: "Klicken Sie auf ⋯ neben dem Namen einer Person.",
+            text: "**{talkTo}** bringt Sie direkt zu ihr. **{locate}** zeigt Ihnen, wo sie ist.",
+        },
+        invite: {
+            title: "Jemanden zu sich bitten",
+            open: "Klicken Sie auf den Namen einer Person, um sie auf der Karte zu sehen und ihr Menü zu öffnen.",
+            text: "Klicken Sie auf **{invite}**: Die Person erhält eine Benachrichtigung und kommt zu Ihnen, wenn sie annimmt.",
+        },
+        walkToDesk: {
+            title: "Zurück an Ihren Schreibtisch",
+            text: "Klicken Sie auf **{desk}** oder drücken Sie {keys}, um von überall an Ihren Schreibtisch zurückzukehren.",
+            textWithoutKey: "Klicken Sie auf **{desk}**, um von überall an Ihren Schreibtisch zurückzukehren.",
+        },
+        shareLink: {
+            title: "Jemanden zu sich holen",
+            open: "Klicken Sie auf **{share}**, um einen Link zu dieser Karte zu erhalten.",
+            text: "Schalten Sie das ein, bevor Sie den Link kopieren: Wer ihn öffnet, läuft direkt zu Ihnen.",
+        },
+        explorerSearch: {
+            title: "Einen Ort finden",
+            open: "Klicken Sie hier, um diese Karte zu erkunden.",
+            text: "Geben Sie den Namen eines Raums oder eines Objekts ein, um es auf der Karte zu finden.",
         },
     },
     presence: {

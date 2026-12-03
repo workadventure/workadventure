@@ -13,7 +13,7 @@ import type { BuiltinOnboardingItem } from "../onboardingRules";
  * Online and in no bubble. The status covers the rest: a meeting, a podium, a silent zone, a status the user chose, and
  * someone idle or in another window. A bubble has no status of its own.
  */
-const free = derived(
+export const free = derived(
     [availabilityStatusStore, currentPlayerGroupIdStore],
     ([status, groupId]) => status === AvailabilityStatus.ONLINE && groupId === undefined,
 );

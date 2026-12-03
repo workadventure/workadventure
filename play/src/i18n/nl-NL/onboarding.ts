@@ -51,6 +51,7 @@ export default {
     help: {
         inConversation: "Tijdens een gesprek",
         inMapEditor: "In de kaarteditor",
+        inUserList: "In de gebruikerslijst",
         notHere: "Hier nu niet beschikbaar",
         remindMe: "Herinner me",
         showTips: "Tips automatisch tonen",
@@ -111,6 +112,34 @@ export default {
             title: "Leid mensen rond",
             text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
             textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
+        },
+    },
+    navigation: {
+        openMenu: "Klik hier om het menu **{menu}** te openen.",
+        talkTo: {
+            title: "Ga bij iemand langs",
+            open: "Klik op ⋯ naast iemands naam.",
+            text: "**{talkTo}** brengt je naar die persoon. **{locate}** laat zien waar die is.",
+        },
+        invite: {
+            title: "Vraag iemand om bij je te komen",
+            open: "Klik op iemands naam om die persoon op de kaart te zien en het menu te openen.",
+            text: "Klik op **{invite}**: die persoon krijgt een melding, en als die accepteert, komt die naar je toe.",
+        },
+        walkToDesk: {
+            title: "Terug naar je bureau",
+            text: "Klik op **{desk}** of druk op {keys} om van overal terug te gaan naar je bureau.",
+            textWithoutKey: "Klik op **{desk}** om van overal terug te gaan naar je bureau.",
+        },
+        shareLink: {
+            title: "Haal iemand naar je toe",
+            open: "Klik op **{share}** om een link naar deze kaart te krijgen.",
+            text: "Zet dit aan voordat je de link kopieert: wie hem opent, loopt meteen naar je toe.",
+        },
+        explorerSearch: {
+            title: "Vind een plek",
+            open: "Klik hier om deze kaart te verkennen.",
+            text: "Typ de naam van een ruimte of een object om het op de kaart te vinden.",
         },
     },
     presence: {

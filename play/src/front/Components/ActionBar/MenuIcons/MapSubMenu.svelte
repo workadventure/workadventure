@@ -4,7 +4,7 @@
     import { mapMenuVisibleStore, openedMenuStore } from "../../../Stores/MenuStore";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
-    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
+    import { inOnboardingPopover, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import MapSubMenuContent from "./MapSubMenuContent.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import { IconChevronDown, IconTools } from "@wa-icons";
@@ -36,6 +36,13 @@
 
     function closeMapMenu() {
         openedMenuStore.close("mapMenu");
+    }
+
+    function onClickOutside(event: Event) {
+        // A tip points into this menu: a click in it must not close the menu.
+        if (!inOnboardingPopover(event)) {
+            closeMapMenu();
+        }
     }
 </script>
 
@@ -84,7 +91,7 @@
                 class="absolute bg-contrast/80 backdrop-blur rounded-md w-auto max-w-full text-white"
                 data-testid="map-sub-menu"
                 use:floatingUiContent
-                use:clickOutside={closeMapMenu}
+                use:clickOutside={onClickOutside}
             >
                 <div use:arrowAction></div>
                 <div class="p-1 m-0">

@@ -52,6 +52,7 @@ export default {
     help: {
         inConversation: "During a conversation",
         inMapEditor: "In the map editor",
+        inUserList: "In the user list",
         notHere: "Not available here right now",
         remindMe: "Remind me",
         showTips: "Show tips automatically",
@@ -112,6 +113,34 @@ export default {
             title: "Show people around",
             text: "Click this button, or press {keys}. Those who accept walk with you.",
             textWithoutKey: "Click this button. Those who accept walk with you.",
+        },
+    },
+    navigation: {
+        openMenu: "Click here to open the **{menu}** menu.",
+        talkTo: {
+            title: "Go see someone",
+            open: "Click ⋯ next to someone's name.",
+            text: "**{talkTo}** walks you up to them. **{locate}** shows you where they are.",
+        },
+        invite: {
+            title: "Ask someone to join you",
+            open: "Click someone's name to see them on the map and open their menu.",
+            text: "Click **{invite}**: they get a notification, and if they accept, they walk over to you.",
+        },
+        walkToDesk: {
+            title: "Back to your desk",
+            text: "Click **{desk}**, or press {keys}, to go back to your desk from anywhere.",
+            textWithoutKey: "Click **{desk}** to go back to your desk from anywhere.",
+        },
+        shareLink: {
+            title: "Bring someone to you",
+            open: "Click **{share}** to get a link to this map.",
+            text: "Turn this on before you copy the link: whoever opens it walks straight to you.",
+        },
+        explorerSearch: {
+            title: "Find a place",
+            open: "Click here to explore this map.",
+            text: "Type the name of a room or an object to find it on the map.",
         },
     },
     presence: {

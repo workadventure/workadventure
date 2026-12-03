@@ -50,6 +50,7 @@ export default {
     help: {
         inConversation: "대화 중에 사용할 수 있습니다",
         inMapEditor: "맵 편집기에서 사용할 수 있습니다",
+        inUserList: "사용자 목록에서 사용할 수 있습니다",
         notHere: "지금 여기에서는 사용할 수 없습니다",
         remindMe: "알림 받기",
         showTips: "팁 자동으로 보기",
@@ -110,6 +111,34 @@ export default {
             title: "사람들을 안내하기",
             text: "이 버튼을 클릭하거나 {keys} 키를 누르세요. 수락한 사람은 나와 함께 걷습니다.",
             textWithoutKey: "이 버튼을 클릭하세요. 수락한 사람은 나와 함께 걷습니다.",
+        },
+    },
+    navigation: {
+        openMenu: "여기를 클릭해 **{menu}** 메뉴를 여세요.",
+        talkTo: {
+            title: "누군가를 만나러 가기",
+            open: "상대 이름 옆의 ⋯를 클릭하세요.",
+            text: "**{talkTo}**을(를) 누르면 그 사람에게 걸어갑니다. **{locate}**은(는) 그 사람이 어디 있는지 보여 줍니다.",
+        },
+        invite: {
+            title: "누군가를 내게로 부르기",
+            open: "이름을 클릭하면 맵에서 그 사람을 보고 메뉴를 열 수 있습니다.",
+            text: "**{invite}**을(를) 클릭하세요. 상대에게 알림이 가고, 수락하면 내게로 걸어옵니다.",
+        },
+        walkToDesk: {
+            title: "내 책상으로 돌아가기",
+            text: "**{desk}**을(를) 클릭하거나 {keys} 키를 누르면 어디서든 내 책상으로 돌아갈 수 있습니다.",
+            textWithoutKey: "**{desk}**을(를) 클릭하면 어디서든 내 책상으로 돌아갈 수 있습니다.",
+        },
+        shareLink: {
+            title: "누군가를 내게로 데려오기",
+            open: "**{share}**을(를) 클릭해 이 맵의 링크를 받으세요.",
+            text: "링크를 복사하기 전에 이 옵션을 켜세요. 링크를 연 사람은 곧장 내게로 걸어옵니다.",
+        },
+        explorerSearch: {
+            title: "장소 찾기",
+            open: "여기를 클릭해 이 맵을 둘러보세요.",
+            text: "방이나 오브젝트의 이름을 입력하면 맵에서 찾을 수 있습니다.",
         },
     },
     presence: {

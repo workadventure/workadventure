@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import Map from "./utils/map";
 import Menu from "./utils/menu";
 import { getPage } from "./utils/auth";
+import chatUtils from "./utils/chat";
 import { resetWamMaps } from "./utils/map-editor/uploader";
 import { evaluateScript } from "./utils/scripting";
 import { isMobile } from "./utils/isMobile";
@@ -20,6 +21,9 @@ const EMOTES_TIP_ID = "wa.presence.emotes";
 const BACKGROUND_TIP_ID = "wa.conversation.background";
 const INVITE_TIP_ID = "wa.conversation.invite";
 const FOLLOW_TIP_ID = "wa.conversation.follow";
+const TALK_TO_TIP_ID = "wa.navigation.talkTo";
+/** From day 8, it starts at load out of a bubble: a test of another tip from that day marks it over. */
+const SHARE_LINK_TIP_ID = "wa.navigation.shareLink";
 /** The tips of a conversation. A test of one marks the others over: they start on buttons that show up together. */
 const CONVERSATION_TIPS = [
     LOCK_TIP_ID,
@@ -130,6 +134,7 @@ async function enterBubble(page: Page, tip: string) {
             SAY_TIP_ID,
             EMOTES_TIP_ID,
             "wa.presence.companion",
+            SHARE_LINK_TIP_ID,
             ...CONVERSATION_TIPS.filter((id) => id !== tip),
         ]),
         used: [],
@@ -400,6 +405,55 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect.poll(async () => (await readOnboardingState(page))?.items[FOLLOW_TIP_ID]?.status).toBe("done");
     });
 
+    test("The tours of the Share panel and the user list go through the menus they open, which their popover does not close", async ({
+        browser,
+        request,
+    }) => {
+        test.slow();
+        await resetWamMaps(request);
+        await using bob = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+        /** Day 8, when both can start. The tip about the status, due by then, is over. */
+        const reloadFor = (tip: string) =>
+            reloadWithState(page, {
+                firstVisit: localDateDaysAgo(8),
+                items: overBut(undefined, [
+                    TOUR_ID,
+                    STATUS_TIP_ID,
+                    ...[SHARE_LINK_TIP_ID, TALK_TO_TIP_ID].filter((id) => id !== tip),
+                ]),
+                used: [],
+            });
+
+        // A link that brings people to you: Share, then a switch of the panel it opens.
+        await reloadFor(SHARE_LINK_TIP_ID);
+        await expect(popover).toContainText("to get a link to this map", { timeout: 70_000 });
+        await page.getByRole("button", { name: "Share" }).click();
+        await expect(popover).toContainText("Turn this on before you copy the link");
+        await popover.locator("h3").click();
+        await page.locator("label[for=walkto]").click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[SHARE_LINK_TIP_ID]?.status).toBe("done");
+        await expect(page.locator("#input-share-link")).toHaveValue(/moveTo=/);
+
+        // Walking up to someone: the ⋯ next to their name in the user list, then an entry of its menu.
+        await reloadFor(TALK_TO_TIP_ID);
+        await chatUtils.openUserList(page, false);
+        await expect(popover).toContainText("next to someone's name", { timeout: 70_000 });
+        const bobRow = page.locator(".user", { hasText: "Bob" });
+        await bobRow.locator(".wa-dropdown button").click();
+        await expect(popover).toContainText("Talk To walks you up to them");
+        await popover.locator("h3").click();
+        await bobRow.getByText("Talk To").click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[TALK_TO_TIP_ID]?.status).toBe("done");
+    });
+
     test("The status tour goes through the profile menu, which its popover does not close", async ({
         browser,
         request,
@@ -445,7 +499,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
 
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(15),
-            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, EMOTES_TIP_ID]),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, EMOTES_TIP_ID, SHARE_LINK_TIP_ID]),
             used: [],
         });
         await expect(popover).toContainText("write a message above your Woka");
@@ -488,7 +542,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
 
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(10),
-            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID]),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, SHARE_LINK_TIP_ID]),
             used: [],
         });
         // The first step waits for the menu to open.

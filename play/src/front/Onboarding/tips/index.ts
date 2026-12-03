@@ -11,6 +11,7 @@ import {
     screenShareTip,
 } from "./conversation";
 import { furnitureTip } from "./mapEditor";
+import { explorerSearchTip, inviteToJoinTip, shareLinkTip, talkToTip, walkToDeskTip } from "./navigation";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
 
 /**
@@ -19,11 +20,17 @@ import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./pres
  */
 export const tips: BuiltinOnboardingItem[] = [
     furnitureTip,
+    // They start when the user opens the user list.
+    talkToTip,
+    inviteToJoinTip,
     statusTip,
     emotesTip,
     sayThinkTip,
     companionTip,
     wokaTip,
+    walkToDeskTip,
+    shareLinkTip,
+    explorerSearchTip,
     // In a conversation: the rarest occasion first.
     annotateTip,
     recordingTip,

@@ -204,12 +204,14 @@ first dot says where it is.
 | `actionBar.raiseHand` | Raise your hand button (in a conversation) |
 | `actionBar.follow` | Follow button (in a conversation) |
 | `actionBar.recording` | Recording button (in a conversation, for users who can start one) |
+| `actionBar.invite` | Share button |
 
 **Tools menu** (`mapMenu`)
 
 | Anchor | |
 |---|---|
 | `mapMenu.editMap` | Map editor entry (in the Tools menu), for users who can edit the map |
+| `mapMenu.myDesk` | Walk to my desk entry (in the Tools menu), for users who have a desk |
 
 **Emoji menu** (`emojiMenu`)
 
@@ -239,6 +241,34 @@ first dot says where it is.
 | Anchor | |
 |---|---|
 | `participantMenu.invite` | Invite entry (in the participants menu) |
+
+**Share panel** (`invite`)
+
+| Anchor | |
+|---|---|
+| `invite.walkToMe` | "Walk automatically to my position" switch (in the Share panel) |
+
+**Explore the room** (`explorer`)
+
+| Anchor | |
+|---|---|
+| `explorer.open` | Explore the room button (bottom right, under the zoom) |
+| `explorer.search` | Search field of Explore the room |
+
+**User list** (`userList`)
+
+| Anchor | |
+|---|---|
+| `userList.user` | Name of someone on this map (in the user list) |
+| `userList.actions` | ⋯ button of someone on this map (in the user list) |
+| `userList.talkTo` | Talk To entry (in the ⋯ menu of the user list) |
+| `userList.locate` | Locate entry (in the ⋯ menu of the user list) |
+
+**Menu of someone's Woka** (`wokaMenu`)
+
+| Anchor | |
+|---|---|
+| `wokaMenu.invite` | Invite button (in the menu of someone's Woka) |
 
 **Conversation** (`conversation`)
 
