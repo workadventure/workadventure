@@ -196,6 +196,7 @@ first dot says where it is.
 | `actionBar.microphone` | Microphone button |
 | `actionBar.screenShare` | Screen sharing button |
 | `actionBar.chat` | Chat button |
+| `actionBar.noisyChat` | Chat button, while the chat is closed on a discussion that notified 5 times within a minute |
 | `actionBar.emoji` | Emoji reactions button |
 | `actionBar.lockBubble` | Lock conversation button (in a conversation) |
 | `actionBar.pictureInPicture` | Picture-in-picture button (in a conversation) |
@@ -262,13 +263,33 @@ first dot says where it is.
 | `userList.user` | Name of someone on this map (in the user list) |
 | `userList.actions` | ⋯ button of someone on this map (in the user list) |
 | `userList.talkTo` | Talk To entry (in the ⋯ menu of the user list) |
+| `userList.message` | Send a message button of someone (in the user list) |
 | `userList.locate` | Locate entry (in the ⋯ menu of the user list) |
+
+**Chat** (`chat`)
+
+| Anchor | |
+|---|---|
+| `chat.invitation` | Invitation from someone who wants to write to the user (in the room list of the chat) |
+| `chat.add` | "+" next to the message field of a discussion |
+| `chat.addPanel` | What the "+" next to the message field opens |
+| `chat.roomsMenu` | ⋯ of the Rooms section (in the chat's room list) |
+| `chat.createRoom` | Create a room entry (in the ⋯ of the Rooms section) |
+| `chat.createFolder` | Create a folder entry (in the ⋯ of the Rooms section) |
+| `chat.noisyRoom` | Side panel button of an open discussion that notified 5 times within a minute |
+| `chat.mute` | Mute (in the ⋯ of a discussion, or in its side panel) |
+| `chat.roomPanel` | Side panel button of a group discussion with 2 members or fewer, for those who can invite to it |
+| `chat.invite` | Invite button (in the side panel of a discussion) |
+| `chat.settings` | Chat settings button |
+| `chat.advanced` | Advanced section (in the chat settings) |
+| `chat.server` | Address of the chat server (in the Advanced section of the chat settings) |
 
 **Menu of someone's Woka** (`wokaMenu`)
 
 | Anchor | |
 |---|---|
 | `wokaMenu.invite` | Invite button (in the menu of someone's Woka) |
+| `wokaMenu.message` | Send a message button (in the menu of someone's Woka) |
 
 **Conversation** (`conversation`)
 

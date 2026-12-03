@@ -169,24 +169,28 @@
                         class:text-gray-400={!canSendMessage}
                         class:aspect-square={!openingDirectChat}
                         data-testId={`send-message-${user.username}`}
+                        {@attach canSendMessage && onboarding("userList.message")}
                         disabled={!canSendMessage || openingDirectChat}
                         aria-label={canSendMessage
                             ? $LL.chat.userList.sendMessage()
                             : $LL.chat.remoteUserNotConnected()}
                         onclick={(event) => {
                             event.stopPropagation();
-                            openDirectChatRoom(chatId, username).catch((error) => {
-                                console.error("Error opening direct chat room:", error);
-                                Sentry.captureException(error, {
-                                    extra: {
-                                        userId: user.uuid,
-                                        chatId: chatId,
-                                        playUri: user.playUri,
-                                        username: user.username,
-                                    },
+                            openDirectChatRoom(chatId, username)
+                                .then((opened) => {
+                                    if (opened) analyticsClient.trackAdminEvent("chat.message_from_user_list_clicked");
+                                })
+                                .catch((error) => {
+                                    console.error("Error opening direct chat room:", error);
+                                    Sentry.captureException(error, {
+                                        extra: {
+                                            userId: user.uuid,
+                                            chatId: chatId,
+                                            playUri: user.playUri,
+                                            username: user.username,
+                                        },
+                                    });
                                 });
-                            });
-                            analyticsClient.trackAdminEvent("chat.message_from_user_list_clicked");
                         }}
                     >
                         {#if openingDirectChat}

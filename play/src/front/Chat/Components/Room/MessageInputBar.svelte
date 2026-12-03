@@ -55,6 +55,7 @@
     import cardsPng from "../../../Components/images/applications/icon_cards.svg";
     import tldrawJpeg from "../../../Components/images/applications/icon_tldraw.jpeg";
     import { decodeHtmlEntities } from "../../decodeHtmlEntities";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { shouldDisableMessageInput, shouldDisableSendButton } from "./MessageInputBarDisabling";
     import { messageInputText } from "./messageInputText";
     import ApplicationFormWrapper from "./Application/ApplicationFormWrapper.svelte";
@@ -693,7 +694,7 @@
     </div>
 {/if}
 {#if applicationComponentOpened}
-    <div class="w-full bg-contrast/50 rounded-t-2xl">
+    <div class="w-full bg-contrast/50 rounded-t-2xl" {@attach onboarding("chat.addPanel")}>
         <div class="flex flex-wrap w-full justify-between items-center p-2 gap-2">
             <button
                 data-testid="youtubeApplicationButton"
@@ -1015,6 +1016,7 @@
     {:else}
         <button
             data-testid="addApplicationButton"
+            {@attach !messageInputDisabled && onboarding("chat.add")}
             class="p-0 m-0 h-11 w-11 flex items-center justify-center hover:bg-white/10 rounded-md shrink-0 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
             class:bg-secondary-800={applicationComponentOpened}
             disabled={messageInputDisabled}

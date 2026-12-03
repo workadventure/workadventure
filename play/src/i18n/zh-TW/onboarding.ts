@@ -47,6 +47,8 @@ export default {
         inConversation: "在對話中可用",
         inMapEditor: "在地圖編輯器中可用",
         inUserList: "在使用者清單中可用",
+        inChat: "在聊天中可用",
+        inWokaMenu: "在地圖上點選某人時可用",
         notHere: "此處暫不可用",
         remindMe: "提醒我",
         showTips: "自動顯示提示",
@@ -107,6 +109,46 @@ export default {
             title: "帶大家逛一逛",
             text: "點選此按鈕，或按 {keys}。接受的人會跟您一起走。",
             textWithoutKey: "點選此按鈕。接受的人會跟您一起走。",
+        },
+    },
+    chat: {
+        add: {
+            title: "分享的不只是文字",
+            open: "點選這裡，看看還能分享什麼。",
+            text: "傳送檔案、發起投票，或為此討論中的所有人開啟共用文件或白板。",
+            bubble: "傳送檔案、發起投票、收集小組的問題，或為這裡的所有人開啟共用文件或白板。",
+        },
+        invitation: {
+            title: "有人想和您聊天",
+            text: "此人想傳訊息給您。點選 **{accept}** 即可閱讀並回覆：這段對話會保留在您的聊天中。點選 ✕ 可拒絕。",
+        },
+        directMessage: {
+            title: "傳訊息給任何人",
+            userList: "點選這裡，與此人開始對話。與氣泡聊天不同，這段對話會被保留：之後您和對方都能在聊天中找到它。",
+            wokaMenu:
+                "點選 **{sendMessage}**，與此人開始對話。與氣泡聊天不同，這段對話會被保留：之後您和對方都能在聊天中找到它。",
+        },
+        createRoom: {
+            title: "發起討論",
+            open: "點選這裡發起新的討論。",
+            text: "**{createRoom}**：用於某個主題或團隊，與氣泡聊天不同，其中的訊息會被保留。**{createFolder}**：用於將討論分類。",
+        },
+        mute: {
+            title: "討論太熱鬧了？",
+            open: "某個討論傳給您很多通知。點選這裡開啟它。",
+            panel: "點選這裡關閉它的通知。",
+            text: "點選 **{mute}**：訊息仍保留在這裡，但不再通知您。",
+        },
+        inviteMembers: {
+            title: "邀請更多人",
+            open: "點選這裡查看此討論中有哪些人。",
+            text: "點選 **{invite}** 新增成員。",
+        },
+        phone: {
+            title: "在手機上查看訊息",
+            open: "開啟聊天設定。",
+            advanced: "點選 **{advanced}** 查看您的聊天伺服器位址。",
+            text: "在手機上安裝 Element，然後登入此伺服器。請參閱[完整文件]({url})。",
         },
     },
     navigation: {

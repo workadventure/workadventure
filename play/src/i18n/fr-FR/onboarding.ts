@@ -54,6 +54,8 @@ export default {
         inConversation: "Pendant une conversation",
         inMapEditor: "Dans l'éditeur de carte",
         inUserList: "Dans la liste des utilisateurs",
+        inChat: "Dans le chat",
+        inWokaMenu: "Quand vous cliquez sur quelqu'un sur la carte",
         notHere: "Pas disponible ici pour le moment",
         remindMe: "Me le rappeler",
         showTips: "Afficher les astuces automatiquement",
@@ -114,6 +116,47 @@ export default {
             title: "Faites visiter les lieux",
             text: "Cliquez sur ce bouton, ou appuyez sur {keys}. Ceux qui acceptent se déplacent avec vous.",
             textWithoutKey: "Cliquez sur ce bouton. Ceux qui acceptent se déplacent avec vous.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Partagez plus que des mots",
+            open: "Cliquez ici pour voir ce que vous pouvez partager d'autre.",
+            text: "Envoyez un fichier, lancez un sondage, ou ouvrez un document ou un tableau blanc partagé avec tout le monde dans cette discussion.",
+            bubble: "Envoyez un fichier, lancez un sondage, recueillez les questions du groupe, ou ouvrez un document ou un tableau blanc partagé avec tout le monde ici.",
+        },
+        invitation: {
+            title: "Quelqu'un veut discuter avec vous",
+            text: "Cette personne veut vous écrire. Cliquez sur **{accept}** pour lire ses messages et lui répondre : la conversation est conservée dans votre chat. Cliquez sur ✕ pour refuser.",
+        },
+        directMessage: {
+            title: "Écrivez à qui vous voulez",
+            userList:
+                "Cliquez ici pour démarrer une conversation avec cette personne. Contrairement au chat d'une bulle, elle est conservée : vous et cette personne la retrouverez plus tard dans le chat.",
+            wokaMenu:
+                "Cliquez sur **{sendMessage}** pour démarrer une conversation avec cette personne. Contrairement au chat d'une bulle, elle est conservée : vous et cette personne la retrouverez plus tard dans le chat.",
+        },
+        createRoom: {
+            title: "Lancez une discussion",
+            open: "Cliquez ici pour lancer une nouvelle discussion.",
+            text: "**{createRoom}** pour un sujet ou une équipe : contrairement au chat d'une bulle, ses messages sont conservés. **{createFolder}** pour regrouper des discussions.",
+        },
+        mute: {
+            title: "Une discussion trop bavarde ?",
+            open: "Une discussion vous envoie beaucoup de notifications. Cliquez ici pour l'ouvrir.",
+            panel: "Cliquez ici pour couper ses notifications.",
+            text: "Cliquez sur **{mute}** : ses messages restent ici, sans notifications.",
+        },
+        inviteMembers: {
+            title: "Faites entrer du monde",
+            open: "Cliquez ici pour voir qui participe à cette discussion.",
+            text: "Cliquez sur **{invite}** pour y ajouter des personnes.",
+        },
+        phone: {
+            title: "Vos messages sur votre téléphone",
+            open: "Ouvrez les paramètres du chat.",
+            advanced: "Cliquez sur **{advanced}** pour voir l'adresse de votre serveur de chat.",
+            text: "Installez Element sur votre téléphone, puis connectez-vous à ce serveur. Consultez la [documentation complète]({url}).",
         },
     },
     navigation: {
