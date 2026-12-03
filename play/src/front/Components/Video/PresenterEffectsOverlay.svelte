@@ -1,8 +1,8 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
+    import { muteMediaStreamStore } from "../../Stores/MuteMediaStreamStore";
     import { presenterEffectsStore } from "../../Stores/PresenterEffectStore";
     import { observeElementSize } from "./PictureInPicture/childWindow";
-    import { videoOnlyStream } from "./videoOnlyStream";
 
     interface Props {
         /** spaceUserId of the presenter whose effect to render on this shared-screen tile. */
@@ -29,7 +29,9 @@
     });
 
     let activeEffect = $derived($presenterEffectsStore.get(targetUserId));
-    let streamValue = $derived(stream ? $stream : undefined);
+    // The loupe's <video> gets the video tracks only, like the tile's (see WebRtcVideo)
+    let videoStream = $derived(stream ? muteMediaStreamStore(stream) : undefined);
+    let streamValue = $derived(videoStream ? $videoStream : undefined);
 
     // Short fading trail for the laser: keep the most recent positions and ramp their opacity.
     const TRAIL_LENGTH = 8;
@@ -52,12 +54,12 @@
         trail = [...trail, { x: e.x, y: e.y }].slice(-TRAIL_LENGTH);
     });
 
-    // Loupe: feed the shared screen's video into the lens video, never its audio (see videoOnlyStream).
+    // Loupe: feed the shared MediaStream into the lens video.
     $effect(() => {
-        if (!loupeVideo) return;
-        const video = streamValue ? videoOnlyStream(streamValue) : undefined;
-        loupeVideo.srcObject = video?.stream ?? null;
-        return () => video?.stop();
+        const currentStream = streamValue;
+        if (loupeVideo && loupeVideo.srcObject !== (currentStream ?? null)) {
+            loupeVideo.srcObject = currentStream ?? null;
+        }
     });
 
     // Geometry helpers (all in tile pixels).
