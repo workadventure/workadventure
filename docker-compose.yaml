@@ -490,9 +490,11 @@ services:
     # A mock server to test OpenID connect connectivity
 
   synapse:
-    # Note: v1.141.0 introduces a breaking change in OIDC authentication in http with Webkit
-    # See https://github.com/element-hq/synapse/pull/19309
-    image: matrixdotorg/synapse:v1.140.0
+    # Same version as the SaaS deployments. Since v1.141.0, Synapse sets its OIDC session cookies with the Secure
+    # flag even over http: Chromium and Firefox accept them on *.localhost, WebKit (Safari) drops them, so the chat's
+    # Matrix login does not complete in Safari on this http stack. The e2e tests skip WebKit for the @matrix specs.
+    # Fixed upstream by https://github.com/element-hq/synapse/pull/19309 once it is merged.
+    image: matrixdotorg/synapse:v1.166.0
     entrypoint: /data/start.sh
     labels:
       - "traefik.enable=true"
