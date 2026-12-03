@@ -57,6 +57,7 @@
         toggleMapEditor: $LL.menu.shortcuts.toggleMapEditor(),
         toggleMicrophone: $LL.menu.shortcuts.toggleMicrophone(),
         toggleCamera: $LL.menu.shortcuts.toggleCamera(),
+        pushToTalk: $LL.menu.shortcuts.pushToTalk(),
     });
 
     let fixedLabels: Record<FixedShortcut, string> = $derived({
@@ -98,6 +99,7 @@
                     editable("toggleCamera"),
                     editable("openChat"),
                     editable("openUserList"),
+                    editable("pushToTalk", t.hints.pushToTalk()),
                     { label: t.openSayPopup(), combos: [single(t.keyNames.enter())] },
                     { label: t.openThinkPopup(), combos: [single("Ctrl", t.keyNames.enter())] },
                 ],
