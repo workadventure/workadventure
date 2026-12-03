@@ -358,6 +358,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                 break;
             }
             case "pushToTalk": {
+                if (event.repeat || isKeyFromTextField(event)) break;
                 this.pushToTalk.tryStart(event);
                 break;
             }

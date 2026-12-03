@@ -3,15 +3,6 @@ import type { Unsubscriber } from "svelte/store";
 import { mediaStreamConstraintsStore, temporaryMicrophoneState } from "../../Stores/MediaStore";
 import { isLiveStreamingAudioStore } from "../../Stores/IsStreamingStore";
 
-function isTypingTarget(target: EventTarget | null): boolean {
-    return (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
-    );
-}
-
 /**
  * Hold the push-to-talk key (T by default, see ShortcutsStore) to unmute while it is down.
  * The release is listened to on the window, not through Phaser: the game ignores keys while a text field has the
@@ -34,7 +25,7 @@ export class PushToTalk {
     /** Starts push-to-talk if it can be heard. Returns false when the key press should be left alone. */
     public tryStart(event: KeyboardEvent): boolean {
         // keepAudioWarm is exactly "muted by the user, in a conversation, nothing else forcing the microphone off".
-        if (event.repeat || isTypingTarget(event.target) || !get(mediaStreamConstraintsStore).keepAudioWarm) {
+        if (!get(mediaStreamConstraintsStore).keepAudioWarm) {
             return false;
         }
         this.heldCode = event.code;
