@@ -55,6 +55,7 @@ import {
     MATRIX_API_URI,
     MATRIX_ADMIN_USER,
     MATRIX_ADMIN_PASSWORD,
+    MATRIX_ADMIN_ACCESS_TOKEN,
     MATRIX_DOMAIN,
 } from "../enums/EnvironmentVariable";
 import type { FetchMemberDataByUuidResponse } from "./AdminApi";
@@ -325,7 +326,11 @@ class LocalAdmin implements AdminInterface {
             enableSay: ENABLE_SAY,
             enableIssueReport: ENABLE_ISSUE_REPORT,
             enableMatrixChat: Boolean(
-                MATRIX_PUBLIC_URI && MATRIX_API_URI && MATRIX_ADMIN_USER && MATRIX_ADMIN_PASSWORD && MATRIX_DOMAIN,
+                MATRIX_PUBLIC_URI &&
+                MATRIX_API_URI &&
+                MATRIX_ADMIN_USER &&
+                (MATRIX_ADMIN_PASSWORD || MATRIX_ADMIN_ACCESS_TOKEN) &&
+                MATRIX_DOMAIN,
             ),
             defaultWokaName: DEFAULT_WOKA_NAME || undefined,
             defaultWokaTexture: DEFAULT_WOKA_TEXTURE || undefined,
