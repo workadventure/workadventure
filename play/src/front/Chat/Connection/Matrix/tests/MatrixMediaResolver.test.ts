@@ -2,6 +2,7 @@ import type { MatrixClient, MatrixEvent } from "matrix-js-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     clearMediaCache,
+    fetchMediaBlob,
     resolveAttachmentMediaFromEvent,
     resolveImageMediaFromEvent,
     resolveMediaUrl,
@@ -280,6 +281,20 @@ describe("authenticated media (spec v1.11)", () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(revoke).toHaveBeenCalledWith("blob:test/1");
+    });
+
+    it("reads the media bytes with the token, without going through a blob: URL", async () => {
+        const { fetchMock } = stubFetch();
+        const createObjectUrl = vi.spyOn(URL, "createObjectURL");
+        const client = authClient(true);
+
+        const blob = await fetchMediaBlob(client, "mxc://hs.test/avatar");
+
+        expect(blob?.size).toBe(3);
+        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(url).toContain("/_matrix/client/v1/media/");
+        expect(init.headers).toEqual({ Authorization: "Bearer secret-token" });
+        expect(createObjectUrl).not.toHaveBeenCalled();
     });
 
     it("resolves to undefined when the authenticated download fails", async () => {

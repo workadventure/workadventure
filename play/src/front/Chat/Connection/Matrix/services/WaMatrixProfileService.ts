@@ -10,7 +10,7 @@ import Debug from "debug";
 import { getColorByString } from "../../../../Utils/ColorGenerator";
 import { localUserStore } from "../../../../Connection/LocalUserStore";
 import type { UserProviderMerger } from "../../../UserProviderMerger/UserProviderMerger";
-import { resolveMediaUrl } from "../MatrixMediaResolver";
+import { fetchMediaBlob, resolveMediaUrl } from "../MatrixMediaResolver";
 
 const debug = Debug("matrix");
 
@@ -93,12 +93,11 @@ async function sha256HexOfBlob(blob: Blob): Promise<string> {
  * (resolved via the client's homeserver media endpoint — raw fetch cannot use mxc:).
  */
 async function fetchWokaImageAsBlob(client: MatrixClient, src: string): Promise<Blob | undefined> {
+    if (src.startsWith("mxc:")) {
+        return fetchMediaBlob(client, src);
+    }
     try {
-        const url = src.startsWith("mxc:") ? await resolveMediaUrl(client, src) : src;
-        if (!url) {
-            return undefined;
-        }
-        const response = await fetch(url);
+        const response = await fetch(src);
         return response.ok ? response.blob() : undefined;
     } catch {
         return undefined;

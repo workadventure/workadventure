@@ -270,6 +270,27 @@ export async function resolveMediaUrl(
 }
 
 /** Store flavour of resolveMediaUrl, for the avatar stores: undefined until the media is loaded. */
+/**
+ * The bytes of an mxc: media, for code that reads them (hashing, re-upload). Never go through
+ * resolveMediaUrl for that: its blob: URLs are for <img> only, the page CSP (connect-src) blocks fetch() on them.
+ */
+export async function fetchMediaBlob(client: MatrixClient, mxcUrl: string): Promise<Blob | undefined> {
+    const useAuthentication = await getMediaAuthSupport(client);
+    if (useAuthentication === undefined) {
+        return undefined;
+    }
+    const url = getHttpUrl(client, mxcUrl, useAuthentication);
+    if (url === undefined) {
+        return undefined;
+    }
+    try {
+        const response = await fetchMedia(url, undefined, useAuthentication ? client.getAccessToken() : undefined);
+        return await response.blob();
+    } catch {
+        return undefined;
+    }
+}
+
 export function mediaPictureStore(
     client: MatrixClient,
     mxcUrl: string | null | undefined,
