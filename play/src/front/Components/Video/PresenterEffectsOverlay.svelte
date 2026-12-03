@@ -2,6 +2,7 @@
     import type { Readable } from "svelte/store";
     import { presenterEffectsStore } from "../../Stores/PresenterEffectStore";
     import { observeElementSize } from "./PictureInPicture/childWindow";
+    import { videoOnlyStream } from "./videoOnlyStream";
 
     interface Props {
         /** spaceUserId of the presenter whose effect to render on this shared-screen tile. */
@@ -51,12 +52,12 @@
         trail = [...trail, { x: e.x, y: e.y }].slice(-TRAIL_LENGTH);
     });
 
-    // Loupe: feed the shared MediaStream into the lens video.
+    // Loupe: feed the shared screen's video into the lens video, never its audio (see videoOnlyStream).
     $effect(() => {
-        const currentStream = streamValue;
-        if (loupeVideo && loupeVideo.srcObject !== (currentStream ?? null)) {
-            loupeVideo.srcObject = currentStream ?? null;
-        }
+        if (!loupeVideo) return;
+        const video = streamValue ? videoOnlyStream(streamValue) : undefined;
+        loupeVideo.srcObject = video?.stream ?? null;
+        return () => video?.stop();
     });
 
     // Geometry helpers (all in tile pixels).

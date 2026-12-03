@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { activePictureInPictureStore } from "../../../Stores/PeerStore";
+    import { videoOnlyStream } from "../videoOnlyStream";
     import { NoVideoOutputDetector } from "./NoVideoOutputDetector";
 
     interface Props {
@@ -85,7 +86,9 @@
     }
 
     onMount(() => {
-        videoElement.srcObject = stream;
+        // Never the audio track: this element may be in the desktop mini window (see videoOnlyStream)
+        const video = videoOnlyStream(stream);
+        videoElement.srcObject = video.stream;
 
         // Track is the same but detector doesn't exist (shouldn't happen, but safety check)
         noVideoOutputDetector = new NoVideoOutputDetector(
@@ -107,12 +110,13 @@
         const activePictureInPictureStoreUnsubscribe = activePictureInPictureStore.subscribe((isInPip) => {
             if (!isInPip) {
                 // Force re-setup the video element when exiting PiP to fix some rendering issues
-                videoElement.srcObject = stream;
+                videoElement.srcObject = video.stream;
             }
         });
 
         return () => {
             activePictureInPictureStoreUnsubscribe();
+            video.stop();
         };
     });
 
