@@ -418,13 +418,17 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
             keepOnboardingTips: true,
         });
         const popover = page.getByTestId("onboarding-popover");
-        /** Day 8, when both can start. The tip about the status, due by then, is over. */
+        /**
+         * Day 8, when both can start. The tip about the status, due by then, is over, and so is the one about inviting
+         * from the user list: it starts on a name of the list, which can show before the ⋯ that Talk To starts on.
+         */
         const reloadFor = (tip: string) =>
             reloadWithState(page, {
                 firstVisit: localDateDaysAgo(8),
                 items: overBut(undefined, [
                     TOUR_ID,
                     STATUS_TIP_ID,
+                    "wa.navigation.invite",
                     ...[SHARE_LINK_TIP_ID, TALK_TO_TIP_ID].filter((id) => id !== tip),
                 ]),
                 used: [],
