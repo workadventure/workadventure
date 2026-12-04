@@ -43,6 +43,7 @@ import { isStartAtLoginEnabled, setStartAtLogin } from "./auto-launch";
 import { getWindowModeState, restartToApplyWindowMode, setWindowMode } from "./window-mode";
 import { openNativeWorldSwitcher } from "./native-menu";
 import { openSettingsWindow } from "./settings-window";
+import { setDisplayMediaSource } from "./display-media-source";
 
 const DEFAULT_ADMIN_SIGNUP_URL = "https://admin.workadventu.re/funnel/connection";
 
@@ -349,6 +350,22 @@ export default () => {
         }
         desktopCapturerCacheByFrame.set(frameKey, { at: Date.now(), result });
         return result;
+    });
+
+    // The picker's source, shared next through getDisplayMedia() to carry the computer sound.
+    ipcMain.handle("app:selectDisplayMediaSource", (event, sourceId: unknown) => {
+        const senderFrame = event.senderFrame;
+        if (
+            !senderFrame ||
+            senderFrame.parent !== null ||
+            !isAllowedNavigationUrl(senderFrame.url, getDesktopConfig()) ||
+            typeof sourceId !== "string" ||
+            !/^(screen|window):/.test(sourceId)
+        ) {
+            return false;
+        }
+        setDisplayMediaSource(senderFrame, sourceId);
+        return true;
     });
 
     // "Identify screens": pop a big-numbered, click-to-share overlay on every physical display and

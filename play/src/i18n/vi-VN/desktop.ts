@@ -51,6 +51,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         identify: "Nhận diện màn hình",
         identifying: "Nhấp vào màn hình bạn muốn chia sẻ.",
         identifyError: "Không thể nhận diện các màn hình.",
+        shareAudio: "Chia sẻ âm thanh máy tính",
         cancel: "Hủy",
     },
     miniWindow: {

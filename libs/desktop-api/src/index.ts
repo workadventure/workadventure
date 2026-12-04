@@ -233,6 +233,11 @@ export type WorkAdventureDesktopApi = {
     /** Absent under Wayland, where the system share dialog is the picker (getDisplayMedia instead). */
     getDesktopCapturerSources?: (options: SourcesOptions) => Promise<DesktopCapturerSource[]>;
     /**
+     * Have the next getDisplayMedia() of this page share this picker source: it carries the computer
+     * sound, which getUserMedia with a desktop source does not. Resolves false if refused.
+     */
+    selectDisplayMediaSource?: (sourceId: string) => Promise<boolean>;
+    /**
      * Open a big-numbered, click-to-share overlay on every physical display and resolve the screen
      * source the user clicks (null if they press Escape). Lets the user pick a screen by clicking it
      * directly instead of matching thumbnails in the picker. Screen sources only.
