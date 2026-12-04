@@ -1,0 +1,127 @@
+# MAS (Matrix Authentication Service) for local development, used by docker-compose.mas.yaml.
+# Every secret and key below is for local development only.
+http:
+  listeners:
+  - name: web
+    resources:
+    - name: discovery
+    - name: human
+    - name: oauth
+    - name: compat
+    - name: graphql
+    - name: assets
+    binds:
+    - address: '[::]:8080'
+    proxy_protocol: false
+  - name: internal
+    resources:
+    - name: health
+    binds:
+    - host: localhost
+      port: 8081
+    proxy_protocol: false
+  trusted_proxies:
+  - 192.168.0.0/16
+  - 172.16.0.0/12
+  - 10.0.0.0/10
+  - 127.0.0.1/8
+  - fd00::/8
+  - ::1/128
+  public_base: http://auth.workadventure.localhost/
+  issuer: http://auth.workadventure.localhost/
+database:
+  uri: postgresql://mas:mas@mas-postgres/mas
+  max_connections: 10
+  min_connections: 0
+  connect_timeout: 30
+  idle_timeout: 600
+  max_lifetime: 1800
+email:
+  from: '"Authentication Service" <root@localhost>'
+  reply_to: '"Authentication Service" <root@localhost>'
+  transport: blackhole
+secrets:
+  encryption: 967107d77d007f448bf52062403692663c4ded384b19f956d2bbc03ffab8ca60
+  keys:
+  - key: |
+      -----BEGIN RSA PRIVATE KEY-----
+      MIIEpAIBAAKCAQEAuaQsEdiV1oRT6WONwYVWutHiSSLVZ0GPwFHEgCg+IG3Qo+5E
+      RQCDpBqqimSKwo3Nw3KcEmWHzErHNmd6G3owFAoTNXBlfI2z35ekALnZ2sb1KY/G
+      HkSNUSXc6iBMUdv6L12ljUGwSXGtc5bVWdYU8SNWRUirUCuLJNiUE5Cwk5lRKam+
+      F5yh6cttr+TpN8S0B8nKkVQYkAIbGvYmbY3kR6qeF0LUMxYn2bDdfazxm6JEO5z7
+      T6b4yjtkGRmLOfkNLvNbv0olTo7OkIc6owASvt4yLYcerWQHj1X4Dbz5v7ynFvwk
+      fFJmoFuMBL+8z+y+ddP4sasLPUkCL7n8gr3O5wIDAQABAoIBACjyDAJXqhzpjPSC
+      T8bqWQnVtzp4Y2dl74X0wwmdVq6iag1uRUKO7Xopo4noyS5GRqcgRUpNeJlXuP7H
+      7gfXeHlDC5+Szd+eBZmAgdzjISj/Dx3+py0P47eNSV+ehhbcFR+TYSt53J8mYqKH
+      F0G8VVwmdiXL9HU3VXZoCqkSFdBH9ZMHJPvfbYSlSiJOEQsik8SXAh/m6ynr+SS2
+      iI8NvIaGpBiX8C1iJOdl9RzPv10M17yf0Wn0ruVDe9uS2MIlEutD2Iyng6xwwmbg
+      wjkT1Ov+Fk7agJO3dh/Jtd6SuoKURvxVHSUMk0icAmVc1PPt1B+Nw3SnXSoMOfNp
+      1zWJtAkCgYEA2UV0wbFUtd6L5aBVYsLw2jFvOb7baAaMdvPH1VHOvdYT0mKk2lVr
+      xbK137sqvcQdE3ds3HkKJPKHSTtAxjfnkEYI9qjTqpVT3mSwuvO7Pv2QTQFPMKV7
+      qDi5CCwnjEh2Bt7DvnOXEXjbhfnM7cH22r7SwDaV5AadCdBnIO/ljX0CgYEA2rtf
+      VKYZ2d897HwDktUJJHcBoWaCe21VWsAGbcVMXEurL9EYKY23YKeutGQLk7FVZQVM
+      XhFI2UNJL8yIDwBM3m78SQ+7WSnk+djvFCJHCnuGtDkUUybhzgWyx5py/2RY9qtw
+      0Io7tR9LjGKgl8ABHedR7PCOoVXaNh3Dshb7SzMCgYEAqrtcm1Qo991QW3oZfskn
+      EJ5mA5+Js/3pZRP9xRBLAHv4CYvAdV1ImgrrxkrCtGomWwSug7WNlikKzC4GoXyO
+      t52BL6rM4bAEPq8q/U3HpyEDwq8ztktjl3YzWEuyLBdIv+9PLBqS7ITnJCl+spqH
+      y67F14tNT+kuf+bHE2fQH9UCgYAu01oPNxflqoMJM2tYbb7tTYTN1rIsVjWlneJC
+      cbBtOc3GCM9RZgNR79PYzmokDhyn6cB1iuG7kUoDr5eZDolmPQBJa9LBvdRFIIne
+      F5B50AQAZQ/S1UoV3uZtEMV5ozPgasdV/aHWnoJ/5UVX90TF8BV70evW4hg66ZhR
+      cdYOPQKBgQC9xFPt62buXvVlmjX5sm5yYj2M53KBNLm3PPxfGVUqkDrqMClrg1EI
+      Z9PtSmXaJnrpFYHg/BJkLNNjYiTIbLOxd1zcrVZkO3PhkFACECWr19iQy+uuEWR0
+      tL+9R86NSNewy2Y8hq3ayrgyNRnjliXJ2OkWmEafkUbkqeMXacrqtg==
+      -----END RSA PRIVATE KEY-----
+  - key: |
+      -----BEGIN EC PRIVATE KEY-----
+      MHcCAQEEIO7v/aN8RoKm9ZrHM04wka8aFbPH2t34w32ckM6CQts4oAoGCCqGSM49
+      AwEHoUQDQgAEHwWHkSQ+WCjjyA1WKgUYGM1yxgmprnrTqSfirYeDqTJ3LcWl/vXv
+      ccQ5SSo7jsH84ZuXXRN/wlroY82qyuTzMw==
+      -----END EC PRIVATE KEY-----
+  - key: |
+      -----BEGIN EC PRIVATE KEY-----
+      MIGkAgEBBDBZKQIR1EymDAK0fUlUnnKu/mqtwIiTcoz9ReApdBHkrOsvCpMEzD1v
+      a/syqwc9EoygBwYFK4EEACKhZANiAATiEOjYzcF69p245BJOT8jf2epeexDcpwWH
+      RHSCeCrN1dQJxUK2ljaJDtsTQ3g1B4iRWYVTpotKAHfaOZRkitANVQzKr14GeBhh
+      fcR20+WnnAzWtXjPr1HYZ8HSREow8p0=
+      -----END EC PRIVATE KEY-----
+  - key: |
+      -----BEGIN EC PRIVATE KEY-----
+      MHQCAQEEIEY57GpJl1UlFExw615ZYENUDSOy3GObx69/bxm4MIzHoAcGBSuBBAAK
+      oUQDQgAEdMQeoqAQMNA1aYfMhAjNFNdE1+Ia32VGPN5sle31gatEZUvJvWKQmKDq
+      w+3Yn3o400dRzaOF4JbatdflOtbgyg==
+      -----END EC PRIVATE KEY-----
+passwords:
+  # Like the target production setup: accounts come from the identity provider only.
+  enabled: false
+  schemes:
+  - version: 1
+    algorithm: argon2id
+  minimum_complexity: 3
+matrix:
+  kind: synapse
+  homeserver: matrix.workadventure.localhost
+  secret: LocalDevMasSharedSecretChangeMe0123456789
+  endpoint: http://synapse:8008/
+upstream_oauth2:
+  providers:
+  # The OIDC mock of docker-compose.yaml, mapped like Synapse's former oidc_providers entry.
+  - id: 01KDM4SPR0V1DER0WAM0CK0001
+    synapse_idp_id: oidc-oidc-server-mock
+    human_name: OIDC Server Mock
+    issuer: http://oidc.workadventure.localhost
+    discovery_mode: insecure
+    client_id: authorization-code-client-id
+    client_secret: authorization-code-client-secret
+    token_endpoint_auth_method: client_secret_post
+    scope: "openid email profile"
+    fetch_userinfo: true
+    claims_imports:
+      localpart:
+        action: require
+        template: "{{ user.email.split('@')[0] }}"
+      displayname:
+        action: suggest
+        template: "{{ user.name }}"
+      email:
+        action: suggest
+        template: "{{ user.email }}"
