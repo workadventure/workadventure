@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView } from "electron";
+import { BrowserWindow, WebContentsView, type NativeImage } from "electron";
 import ElectronLog from "electron-log";
 import path from "path";
 import { formatWorldHistoryLabel, worldKeyOf } from "./desktop-url-policy";
@@ -6,6 +6,7 @@ import type { TabInfo } from "./preload-tabs/types";
 import { createWorldViewWebPreferences } from "./world-view-policy";
 import { createMeetingTabs } from "./meeting-tab-policy";
 import { t } from "./i18n";
+import { fetchWorldIcon } from "./world-icon";
 
 /**
  * Owns the world tabs. Each open world is a WebContentsView (Electron 42 — BrowserView is
@@ -26,6 +27,8 @@ export type WorldTab = {
     /** URL-derived fallback label (e.g. "team / world / room"), used until the app pushes a name. */
     urlLabel: string;
     url: string;
+    /** The icon the world page named (setWorldIcon), shown by the window, the taskbar or Dock and the tray. */
+    icon?: { url: string; image?: NativeImage };
 };
 
 function tabTitle(tab: WorldTab): string {
@@ -202,6 +205,7 @@ export function createWorldView(configure: (view: WebContentsView) => void): Wor
     view.webContents.on("did-navigate", (_event, url) => {
         tab.url = url;
         tab.appTitle = undefined;
+        tab.icon = undefined;
         const label = formatWorldHistoryLabel(url);
         if (label && label !== "Unknown world") {
             tab.urlLabel = label;
@@ -311,6 +315,37 @@ export function setActiveWorldTitle(title: string): void {
     emitChange();
 }
 
+/**
+ * A world page names its own icon ("" for none): its tab shows it once downloaded, unless the page has
+ * navigated or named another one since. Named again on every scene load: the same URL is not downloaded
+ * again.
+ */
+export function requestWorldIcon(contents: Electron.WebContents, url: string): void {
+    const tab = getTabByContents(contents);
+    if (!tab || (tab.icon?.url ?? "") === url) {
+        return;
+    }
+    const icon: WorldTab["icon"] = url ? { url } : undefined;
+    tab.icon = icon;
+    if (!icon) {
+        emitChange();
+        return;
+    }
+    fetchWorldIcon(contents, url)
+        .then((image) => {
+            if (image && tab.icon === icon) {
+                icon.image = image;
+                emitChange();
+            }
+        })
+        .catch((error: unknown) => ElectronLog.warn(`Could not load the world icon ${url}.`, error));
+}
+
+/** The active world's own icon, if it has one. */
+export function getActiveWorldIcon(): NativeImage | undefined {
+    return tabs.find((tab) => tab.id === activeTabId)?.icon?.image;
+}
+
 /** Activate the tab at a given index (0-based), for Cmd+1..9 style switching. */
 export function activateTabByIndex(index: number): void {
     const tab = tabs[index];
@@ -389,4 +424,6 @@ export function resetTabs(): void {
     // createWindow → setShell installs a fresh one. Mirrors resetTabStrip's own cleanup.
     shell = undefined;
     tabStripHeight = 0;
+    // No world any more: the Dock (macOS, where the app outlives its window) shows WorkAdventure's icon again.
+    emitChange();
 }

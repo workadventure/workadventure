@@ -27,7 +27,15 @@ import {
     openWorldTab,
 } from "./window";
 import { isPlausibleEmail, loginUrlWithHint, parseFoundWorlds, type FoundWorld } from "./find-worlds-policy";
-import { activateTab, closeTab, getTabs, isWorldContents, setActiveWorldTitle, setTabInMeeting } from "./tab-manager";
+import {
+    activateTab,
+    closeTab,
+    getTabs,
+    isWorldContents,
+    requestWorldIcon,
+    setActiveWorldTitle,
+    setTabInMeeting,
+} from "./tab-manager";
 import { isTabStripSender, markTabStripReady, setTabStripVisible } from "./tab-strip";
 import { isAllowedNavigationUrl, validateDesktopNavigationUrl } from "./desktop-url-policy";
 import { meetingBarDisplay } from "./share-surfaces-policy";
@@ -306,6 +314,13 @@ export default () => {
             return;
         }
         setActiveWorldTitle(title);
+    });
+
+    // A white-label world names its own icon (any tab: it shows when that tab is active).
+    ipcMain.on("app:setWorldIcon", (event, url: unknown) => {
+        if (isWorldContents(event.sender) && event.senderFrame?.parent === null && typeof url === "string") {
+            requestWorldIcon(event.sender, url);
+        }
     });
 
     ipcMain.handle("app:getDesktopCapturerSources", async (event, options: unknown) => {
