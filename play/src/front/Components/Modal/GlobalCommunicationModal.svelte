@@ -27,6 +27,7 @@
     import Select from "../Input/Select.svelte";
     import Button from "../UI/Button.svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import {
         IconAlertTriangle,
         IconCamera,
@@ -241,7 +242,13 @@
                         </p>
                     {/if}
                     {#if !$requestedMegaphoneStore}
-                        <Button variant="danger" onclick={startLive} disabled={!canGoLive} dataTestId="go-live-start">
+                        <Button
+                            {@attach onboarding("goLive.start")}
+                            variant="danger"
+                            onclick={startLive}
+                            disabled={!canGoLive}
+                            dataTestId="go-live-start"
+                        >
                             {$LL.actionbar.goLive()}
                         </Button>
                     {:else}

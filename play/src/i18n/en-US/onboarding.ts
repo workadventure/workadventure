@@ -334,4 +334,30 @@ export default {
             text: "Click **{woka}** any time you want a new look.",
         },
     },
+    worldAdmin: {
+        openTab: "Open the **{tab}** settings.",
+        announcement: {
+            title: "Send an announcement",
+            open: "Write to everyone at once: click here to send an announcement.",
+            audience: "Choose who receives it: the people in this room, or every room of the world.",
+            place: "To gather people, pick a named area: the announcement gets a button that walks them there.",
+        },
+        goLive: {
+            title: "Speak to everyone",
+            open: "Click here to speak to everyone at once with the megaphone, wherever they are on the map.",
+            start: "Go live when you are ready: everyone under **{whoHears}** sees and hears you. A microphone is enough, the camera is optional.",
+        },
+        megaphoneSetup: {
+            title: "Set up the megaphone",
+            open: "Want to address everyone at once, for a town hall or an event? Click here to set up the megaphone.",
+            enable: "Turn the megaphone on.",
+            scope: "Choose who hears a live: the people in this room, or in every room of the world.",
+            rights: "Choose who can go live. Leave it empty and anyone can: add a tag, **admin** for example, to keep it to them. Then save: **{goLive}** shows in their **{menu}** menu.",
+        },
+        recordingSettings: {
+            title: "Choose who can record",
+            open: "Click here to choose who can record conversations in this room.",
+            rights: "For now, anyone logged in can record a conversation. Add a tag, **admin** for example, to keep recording to them, then save.",
+        },
+    },
 } satisfies Translation["onboarding"];

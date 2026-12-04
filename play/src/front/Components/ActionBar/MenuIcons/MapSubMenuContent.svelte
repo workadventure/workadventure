@@ -174,6 +174,7 @@
 <!-- Each entry only for those allowed to use it, rather than a window of greyed-out buttons. -->
 {#if $userIsAdminStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.announcement")}
         onclick={() => toggleGlobalCommunication("text")}
         label={$LL.actionbar.sendAnnouncement()}
         state={$showModalGlobalComminucationVisibilityStore === "text" ? "active" : "normal"}
@@ -184,6 +185,7 @@
 {/if}
 {#if $megaphoneCanBeUsedStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.goLive")}
         onclick={() => toggleGlobalCommunication("live")}
         label={$LL.actionbar.goLive()}
         state={$showModalGlobalComminucationVisibilityStore === "live" ? "active" : "normal"}

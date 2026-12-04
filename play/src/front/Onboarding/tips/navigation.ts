@@ -11,7 +11,7 @@ import { free } from "./presence";
 /** Tips about finding people and places. Like the presence tips, none starts while the user is busy. */
 
 /** For the tours that start with a menu button: with a menu open, the click their first step asks for could close it. */
-const freeNoMenu = derived([free, openedMenuStore], ([isFree, menu]) => isFree && menu === undefined);
+export const freeNoMenu = derived([free, openedMenuStore], ([isFree, menu]) => isFree && menu === undefined);
 
 /**
  * Explore the room lists only the places and objects marked searchable: with few of them, nobody needs to search.

@@ -45,6 +45,13 @@ const WORLD_DRAFT_ID = "e2e-draft";
  * would start first and set off the quiet period. A new built-in announcement goes in here.
  */
 const AT_LOAD = [TUTORIAL_ID, ANNOUNCEMENT_ID];
+/**
+ * The tips of the admins the tests log in as: from day 2, the announcement tip starts at load, and those of Configure my
+ * room start when the map editor opens. Marked over like `AT_LOAD`.
+ */
+const ADMIN_TIPS = ["announcement", "goLive", "megaphoneSetup", "recordingSettings"].map(
+    (name) => `wa.worldAdmin.${name}`,
+);
 
 interface OnboardingState {
     firstVisit: string;
@@ -67,10 +74,10 @@ async function readOnboardingState(page: Page): Promise<OnboardingState | undefi
     });
 }
 
-/** The `AT_LOAD` items but `except`, and the `others`, recorded as done. */
+/** The `AT_LOAD` and `ADMIN_TIPS` items but `except`, and the `others`, recorded as done. */
 function overBut(except?: string, others: string[] = []): OnboardingState["items"] {
     const at = new Date().toISOString();
-    const ids = [...AT_LOAD.filter((id) => id !== except), ...others];
+    const ids = [...[...AT_LOAD, ...ADMIN_TIPS].filter((id) => id !== except), ...others];
     return Object.fromEntries(ids.map((id) => [id, { status: "done", at }]));
 }
 
@@ -586,6 +593,41 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect
             .poll(async () => (await readOnboardingState(page))?.items["wa.mapEditor.podium"]?.status)
             .toBe("done");
+    });
+
+    test("The announcement tour goes from the Tools menu into the window it opens, which its popover does not close", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // Day 2, when it can start. The furniture tour and the status tip, due by then, are over.
+        const tipId = "wa.worldAdmin.announcement";
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(2),
+            items: overBut(tipId, [TOUR_ID, STATUS_TIP_ID]),
+            used: [],
+        });
+        await expect(popover).toContainText("Send an announcement", { timeout: 70_000 });
+        await page.getByTestId("map-menu").click();
+        await expect(popover).toContainText("Write to everyone at once");
+        await page.getByTestId("send-announcement-button").click();
+
+        const composer = page.getByTestId("announcement-composer");
+        await expect(composer).toBeVisible();
+        await expect(popover).toContainText("Choose who receives it");
+        await composer.getByRole("radio", { name: "Whole world" }).click();
+        await expect(popover).toContainText("pick a named area");
+        await expect(page.getByTestId("announcement-place")).toBeVisible();
+        await popover.getByRole("button", { name: "Got it" }).click();
+        await expect(popover).toBeHidden();
+        await expect(composer).toBeVisible();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[tipId]?.status).toBe("done");
     });
 
     test("The status tour goes through the profile menu, which its popover does not close", async ({
