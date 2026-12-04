@@ -17,18 +17,14 @@ _The little plus? The platform is **GDPR** and **open source**!_
 **Pricing for our [SaaS version](https://workadventu.re/pricing/?utm_source=github)!**
 
 
-[![Workadventure live demo example](https://workadventu.re/wp-content/uploads/2024/02/Button-Live-Demo.png)](https://play.staging.workadventu.re/@/tcm/workadventure/wa-village/?utm_source=github)
-[![Workadventure Website](https://workadventu.re/wp-content/uploads/2024/02/Button-Website.png)](https://workadventu.re/?utm_source=github)
+[![WorkAdventure live demo](https://img.shields.io/badge/Live%20demo-1B2A41?style=for-the-badge)](https://play.staging.workadventu.re/@/tcm/workadventure/wa-village/?utm_source=github)
+[![WorkAdventure website](https://img.shields.io/badge/Website-1B2A41?style=for-the-badge)](https://workadventu.re/?utm_source=github)
 
 
 ###### Support our team!
-[![Discord Logo](https://workadventu.re/wp-content/uploads/2024/02/Icon-Discord.png)](https://discord.com/invite/G6Xh9ZM9aR)
-[![X Social Logo](https://workadventu.re/wp-content/uploads/2024/02/Icon-X.png)](https://twitter.com/Workadventure_)
-[![LinkedIn Logo](https://workadventu.re/wp-content/uploads/2024/02/Icon-LinkedIn.png)](https://www.linkedin.com/company/workadventu-re/)
-
-
-![Stats repo](https://github-readme-stats.vercel.app/api?username={username}&theme=transparent)
-
+[![Discord](https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white)](https://discord.com/invite/G6Xh9ZM9aR)
+[![X](https://img.shields.io/badge/%40WorkAdventure__-000000?logo=x&logoColor=white)](https://twitter.com/Workadventure_)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2)](https://www.linkedin.com/company/workadventu-re/)
 
 
 ## Contributors
