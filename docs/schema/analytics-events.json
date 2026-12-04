@@ -3154,9 +3154,16 @@
           "description": "The selfie segmenter model, picked from the camera's aspect ratio."
         },
         "meanSegmentationMs": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Mean duration of one segmentation over the sampling window."
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean time from the start of a segmentation to the GPU completing it, on a sample of the segmentations of the window. Reads about 4 ms on an idle GPU and includes waiting behind other GPU work. Null when no measurement completed. Before December 2026 it was the JavaScript time only, which leaves out the GPU work (about 2 ms on most machines)."
         },
         "fps": {
           "type": "number",

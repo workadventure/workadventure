@@ -1567,8 +1567,9 @@ export const ANALYTICS_EVENTS = {
       meanSegmentationMs: z
         .number()
         .nonnegative()
+        .nullable()
         .describe(
-          "Mean duration of one segmentation over the sampling window.",
+          "Mean time from the start of a segmentation to the GPU completing it, on a sample of the segmentations of the window. Reads about 4 ms on an idle GPU and includes waiting behind other GPU work. Null when no measurement completed. Before December 2026 it was the JavaScript time only, which leaves out the GPU work (about 2 ms on most machines).",
         ),
       fps: z
         .number()
