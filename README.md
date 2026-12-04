@@ -9,7 +9,7 @@ video call starts as soon as you walk up to someone. Teams use it as a virtual o
 recruiting and online events, on desktop, mobile or tablet.
 
 WorkAdventure is open source and GDPR-compliant. Read more about its
-[features](https://workadventu.re/virtual-offices/virtual-meetings/?utm_source=github) and the
+[features](https://workadventu.re/?utm_source=github) and the
 [pricing of the hosted version](https://workadventu.re/pricing/?utm_source=github).
 
 ![A WorkAdventure office: two people in a video call while their avatars stand together in a proximity bubble](README-SCREENSHOT.webp)
@@ -23,21 +23,6 @@ WorkAdventure is open source and GDPR-compliant. Read more about its
 - [Map building](https://docs.workadventu.re/map-building/): create your own maps
 - [Scripting API](https://docs.workadventu.re/developer/map-scripting/): add interactions to your maps
 - [Self-hosting](docs/others/self-hosting/install.md): run WorkAdventure on your own servers
-
-## What's in this repository
-
-| Directory | Contents |
-| --- | --- |
-| `play/` | The web application (Svelte and Phaser), the pusher and the Room API server |
-| `back/` | The back server, which manages rooms and proximity groups |
-| `map-storage/` | The map storage service, used by the map editor |
-| `messages/` | Protocol Buffers definitions shared by the services |
-| `libs/` | Shared `@workadventure/*` libraries |
-| `desktop/` | The desktop application (Electron) |
-| `tests/` | End-to-end tests (Playwright) |
-| `maps/` | Test maps used in development |
-| `contrib/` | The Helm chart and other tools |
-| `docs/` | The documentation |
 
 ## Setting up a production environment
 
@@ -84,8 +69,7 @@ If you want to disable the OIDC mock server (for anonymous access), you can run:
 docker compose -f docker-compose.yaml -f docker-compose-no-oidc.yaml up
 ```
 
-Chrome and Firefox resolve `*.localhost` names to 127.0.0.1 on their own. If you use another browser, or a name does not
-resolve, add this line to your `/etc/hosts` file:
+On macOS, or if http://play.workadventure.localhost/ does not load, add this line to your `/etc/hosts` file:
 
 ```
 127.0.0.1 oidc.workadventure.localhost redis.workadventure.localhost play.workadventure.localhost traefik.workadventure.localhost matrix.workadventure.localhost icon.workadventure.localhost map-storage.workadventure.localhost maps.workadventure.localhost api.workadventure.localhost front.workadventure.localhost room-api.workadventure.localhost
@@ -94,6 +78,21 @@ resolve, add this line to your `/etc/hosts` file:
 ### Troubleshooting
 
 See our [troubleshooting guide](docs/others/troubleshooting.md).
+
+## What's in this repository
+
+| Directory | Contents |
+| --- | --- |
+| `play/` | The web application (Svelte and Phaser), the pusher and the Room API server |
+| `back/` | The back server, which manages rooms and proximity groups |
+| `map-storage/` | The map storage service, used by the map editor |
+| `messages/` | Protocol Buffers definitions shared by the services |
+| `libs/` | Shared `@workadventure/*` libraries |
+| `desktop/` | The desktop application (Electron) |
+| `tests/` | End-to-end tests (Playwright) |
+| `maps/` | Test maps used in development |
+| `contrib/` | The Helm chart and other tools |
+| `docs/` | The documentation |
 
 ## Contributing
 
