@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.0-beta.11](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.10...desktop-v2.0.0-beta.11) (2026-12-04)
+
+
+### Features
+
+* **desktop:** add a Reload shortcut (Cmd/Ctrl+R) for the active tab ([#7118](https://github.com/workadventure/workadventure/issues/7118)) ([2efb2cb](https://github.com/workadventure/workadventure/commit/2efb2cb0007a546b00b2666baabe3b68a4b3acac))
+
+
+### Bug Fixes
+
+* **desktop:** keep WA in front when coming back to its macOS desktop during a meeting ([#7139](https://github.com/workadventure/workadventure/issues/7139)) ([21d9fa1](https://github.com/workadventure/workadventure/commit/21d9fa1cc38b6fd8b19b5fff80c66fdb64698d86))
+
 ## [2.0.0-beta.10](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.9...desktop-v2.0.0-beta.10) (2026-11-27)
 
 
