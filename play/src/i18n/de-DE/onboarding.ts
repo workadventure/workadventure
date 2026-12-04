@@ -307,4 +307,30 @@ export default {
             text: "Klicken Sie auf **{woka}**, wann immer Sie anders aussehen möchten.",
         },
     },
+    worldAdmin: {
+        openTab: "Öffnen Sie die Einstellungen **{tab}**.",
+        announcement: {
+            title: "Eine Ankündigung senden",
+            open: "Schreiben Sie allen auf einmal: Klicken Sie hier, um eine Ankündigung zu senden.",
+            audience: "Wählen Sie, wer sie erhält: die Personen in diesem Raum oder alle Räume der Welt.",
+            place: "Um Leute zusammenzubringen, wählen Sie eine benannte Fläche: Die Ankündigung bekommt einen Button, der sie dorthin führt.",
+        },
+        goLive: {
+            title: "Zu allen sprechen",
+            open: "Klicken Sie hier, um mit dem Megaphon zu allen auf einmal zu sprechen, wo auch immer sie auf der Karte sind.",
+            start: "Gehen Sie live, wenn Sie bereit sind: Alle unter **{whoHears}** sehen und hören Sie. Ein Mikrofon genügt, die Kamera ist optional.",
+        },
+        megaphoneSetup: {
+            title: "Das Megaphon einrichten",
+            open: "Möchten Sie alle auf einmal ansprechen, für eine Betriebsversammlung oder ein Event? Klicken Sie hier, um das Megaphon einzurichten.",
+            enable: "Schalten Sie das Megaphon ein.",
+            scope: "Wählen Sie, wer eine Liveübertragung hört: die Personen in diesem Raum oder in allen Räumen der Welt.",
+            rights: "Wählen Sie, wer live gehen darf. Leer gelassen darf es jeder: Fügen Sie einen Tag hinzu, zum Beispiel **admin**, um es diesen Personen vorzubehalten. Speichern Sie dann: **{goLive}** erscheint in deren Menü **{menu}**.",
+        },
+        recordingSettings: {
+            title: "Wählen Sie, wer aufnehmen darf",
+            open: "Klicken Sie hier, um zu wählen, wer Gespräche in diesem Raum aufnehmen darf.",
+            rights: "Derzeit kann jede angemeldete Person ein Gespräch aufnehmen. Fügen Sie einen Tag hinzu, zum Beispiel **admin**, um Aufnahmen diesen Personen vorzubehalten, und speichern Sie dann.",
+        },
+    },
 } satisfies Translation["onboarding"];

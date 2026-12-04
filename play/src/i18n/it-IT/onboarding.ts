@@ -306,4 +306,30 @@ export default {
             text: "Fai clic su **{woka}** ogni volta che vuoi cambiare aspetto.",
         },
     },
+    worldAdmin: {
+        openTab: "Apri le impostazioni **{tab}**.",
+        announcement: {
+            title: "Invia un annuncio",
+            open: "Scrivi a tutti in una volta: fai clic qui per inviare un annuncio.",
+            audience: "Scegli chi lo riceve: le persone in questa stanza, o tutte le stanze del mondo.",
+            place: "Per radunare le persone, scegli un'area con un nome: l'annuncio avrà un pulsante che le porta lì.",
+        },
+        goLive: {
+            title: "Parla a tutti",
+            open: "Fai clic qui per parlare a tutti in una volta con il megafono, ovunque si trovino sulla mappa.",
+            start: "Vai in diretta quando sei pronto: tutti quelli indicati sotto **{whoHears}** ti vedono e ti sentono. Basta un microfono, la videocamera è facoltativa.",
+        },
+        megaphoneSetup: {
+            title: "Configura il megafono",
+            open: "Vuoi rivolgerti a tutti in una volta, per una riunione generale o un evento? Fai clic qui per configurare il megafono.",
+            enable: "Attiva il megafono.",
+            scope: "Scegli chi sente una diretta: le persone in questa stanza, o in tutte le stanze del mondo.",
+            rights: "Scegli chi può andare in diretta. Se lo lasci vuoto, può farlo chiunque: aggiungi un tag, **admin** per esempio, per riservarlo a chi lo ha. Poi salva: **{goLive}** compare nel loro menu **{menu}**.",
+        },
+        recordingSettings: {
+            title: "Scegli chi può registrare",
+            open: "Fai clic qui per scegliere chi può registrare le conversazioni in questa stanza.",
+            rights: "Per ora, chiunque abbia effettuato l'accesso può registrare una conversazione. Aggiungi un tag, **admin** per esempio, per riservare la registrazione a chi lo ha, poi salva.",
+        },
+    },
 } satisfies Translation["onboarding"];

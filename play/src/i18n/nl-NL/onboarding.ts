@@ -303,4 +303,30 @@ export default {
             text: "Klik op **{woka}** wanneer je er anders uit wilt zien.",
         },
     },
+    worldAdmin: {
+        openTab: "Open de instellingen **{tab}**.",
+        announcement: {
+            title: "Een aankondiging versturen",
+            open: "Schrijf iedereen tegelijk: klik hier om een aankondiging te versturen.",
+            audience: "Kies wie hem ontvangt: de mensen in deze ruimte, of alle ruimtes van de wereld.",
+            place: "Wil je mensen samenbrengen? Kies een gebied met een naam: de aankondiging krijgt een knop die hen erheen brengt.",
+        },
+        goLive: {
+            title: "Spreek iedereen toe",
+            open: "Klik hier om met de megafoon iedereen tegelijk toe te spreken, waar ze ook zijn op de kaart.",
+            start: "Ga live wanneer je klaar bent: iedereen onder **{whoHears}** ziet en hoort je. Een microfoon is genoeg, de camera is optioneel.",
+        },
+        megaphoneSetup: {
+            title: "De megafoon instellen",
+            open: "Wil je iedereen tegelijk toespreken, voor een town hall of een evenement? Klik hier om de megafoon in te stellen.",
+            enable: "Zet de megafoon aan.",
+            scope: "Kies wie een livestream hoort: de mensen in deze ruimte, of in alle ruimtes van de wereld.",
+            rights: "Kies wie live mag gaan. Laat je het leeg, dan mag iedereen het: voeg een tag toe, bijvoorbeeld **admin**, om het voor hen te houden. Sla daarna op: **{goLive}** verschijnt in hun menu **{menu}**.",
+        },
+        recordingSettings: {
+            title: "Kies wie mag opnemen",
+            open: "Klik hier om te kiezen wie gesprekken in deze ruimte mag opnemen.",
+            rights: "Op dit moment kan iedereen die is ingelogd een gesprek opnemen. Voeg een tag toe, bijvoorbeeld **admin**, om opnemen voor hen te houden, en sla daarna op.",
+        },
+    },
 } satisfies Translation["onboarding"];

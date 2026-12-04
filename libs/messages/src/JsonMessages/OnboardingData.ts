@@ -81,6 +81,23 @@ export const BuiltinOnboardingAnchor = z.union([
       "Walk to my desk entry (in the Tools menu), for users who have a desk",
     ),
   z
+    .literal("mapMenu.announcement")
+    .describe(
+      "Send an announcement entry (in the Tools menu), for world admins",
+    ),
+  z
+    .literal("mapMenu.goLive")
+    .describe(
+      "Go live entry (in the Tools menu), for users who can use the megaphone",
+    ),
+  z
+    .literal("announcement.audience")
+    .describe("Who receives it? (in Send an announcement)"),
+  z
+    .literal("announcement.place")
+    .describe("Place to join list (in Send an announcement)"),
+  z.literal("goLive.start").describe("Go live button (in the Go live window)"),
+  z
     .literal("explorer.open")
     .describe("Explore the room button (bottom right, under the zoom)"),
   z.literal("explorer.search").describe("Search field of Explore the room"),
@@ -249,6 +266,27 @@ export const BuiltinOnboardingAnchor = z.union([
     .literal("mapEditor.rights.access")
     .describe("Access rights field of an area with rights"),
   z
+    .literal("mapEditor.tool.settings")
+    .describe("Configure my room tool, for users with full map editor rights"),
+  z
+    .literal("mapEditor.settings.megaphone")
+    .describe("Megaphone tab (in Configure my room)"),
+  z
+    .literal("mapEditor.settings.recording")
+    .describe("Recording tab (in Configure my room), for admins and editors"),
+  z
+    .literal("mapEditor.megaphone.enabled")
+    .describe("Switch that turns the megaphone on (in Configure my room)"),
+  z
+    .literal("mapEditor.megaphone.scope")
+    .describe("Scope list of the megaphone (in Configure my room)"),
+  z
+    .literal("mapEditor.megaphone.rights")
+    .describe("Rights field of the megaphone (in Configure my room)"),
+  z
+    .literal("mapEditor.recording.rights")
+    .describe("Rights field of the recording settings (in Configure my room)"),
+  z
     .literal("tutorial.simulatedUser")
     .describe("Video of the tutorial's fake user"),
 ]);
@@ -272,6 +310,8 @@ export const OnboardingAnchorArea = z.union([
   z.literal("conversation").describe("Conversation"),
   z.literal("mapEditor").describe("Map editor"),
   z.literal("tutorial").describe("Tutorial"),
+  z.literal("announcement").describe("Send an announcement window"),
+  z.literal("goLive").describe("Go live window"),
 ]);
 
 export const OnboardingAnchor = z
@@ -412,6 +452,18 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.chat.phone")
     .describe("Tip: getting the chat's messages on a phone"),
+  z
+    .literal("wa.worldAdmin.announcement")
+    .describe("Tip: sending an announcement (for world admins)"),
+  z
+    .literal("wa.worldAdmin.goLive")
+    .describe("Tip: speaking to everyone with the megaphone"),
+  z
+    .literal("wa.worldAdmin.megaphoneSetup")
+    .describe("Tip: turning the megaphone on (for map editors)"),
+  z
+    .literal("wa.worldAdmin.recordingSettings")
+    .describe("Tip: choosing who can record (for admins and editors)"),
 ]);
 export type BuiltinTourId = z.infer<typeof BuiltinTourId>;
 
