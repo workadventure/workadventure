@@ -145,6 +145,63 @@ export default {
             title: "Leicht zu finden",
             text: "Schalten Sie dies ein, damit man dieses Objekt oder diese Fläche in **{explore}** über den Namen findet.",
         },
+        areaTool: {
+            title: "Orte gestalten, nicht nur dekorieren",
+            text: "Klicken Sie hier, zeichnen Sie dann eine Fläche auf der Karte und wählen Sie, was darin passiert: ein Besprechungsraum, ein Schreibtisch, eine ruhige Ecke…",
+        },
+        meetingRoom: {
+            title: "Ein Besprechungsraum",
+            open: "Klicken Sie hier, um diese Fläche zu einem Besprechungsraum zu machen: Alle darin nehmen an derselben Besprechung teil, egal wo sie stehen.",
+            name: "Geben Sie dem Raum optional einen Namen. Personen in zwei verschiedenen Flächen mit demselben Raumnamen nehmen an derselben Besprechung teil.",
+            options: "Klicken Sie hier für weitere Optionen.",
+            muted: "Nützlich in einem großen Besprechungsraum mit vielen Teilnehmenden: Wer hinzukommt, hat das Mikrofon aus und unterbricht die sprechende Person nicht.",
+        },
+        desk: {
+            title: "Schreibtische für Ihr Team",
+            open: "Klicken Sie hier, um daraus einen Schreibtisch zu machen, den jemand besitzen kann. Wer einen Schreibtisch besitzt, startet dort auf der Karte.",
+            claimMode:
+                "**{dynamic}**: Jede Person mit den erlaubten Tags kann ihn für sich beanspruchen. **{static}**: Sie legen fest, wem er gehört.",
+        },
+        silent: {
+            title: "Eine ruhige Zone",
+            open: "In einer stummen Fläche kann niemand ein Gespräch mit den Personen darin beginnen: Man kommt hierher, um sich zu konzentrieren.",
+        },
+        start: {
+            title: "Wo man ankommt",
+            open: "Klicken Sie hier, damit Personen in dieser Fläche ankommen.",
+            type: "**{default}**: Man kommt hier an, wenn man die Karte öffnet. **{hash}**: Nur wer über einen Link kommt, der mit **#** und dem Namen dieser Fläche endet, etwa einen geteilten Link oder den Ausgang einer anderen Karte.",
+            name: "Das ist der Name nach dem **#**, und der Name, den Ausgänge anderer Karten anbieten. Wählen Sie einen eindeutigen Namen ohne Leerzeichen.",
+        },
+        exit: {
+            title: "Eine Tür zu einer anderen Karte",
+            open: "Klicken Sie hier, um Personen beim Betreten auf eine andere Karte zu bringen.",
+            map: "Wählen Sie die Karte, auf die sie gelangen.",
+            startArea:
+                "Dann, wo sie dort ankommen: in der Standard-Startfläche oder in einer ihrer benannten Startflächen.",
+        },
+        tooltip: {
+            title: "Eine Nachricht beim Betreten",
+            open: "Klicken Sie hier, um Personen beim Betreten eine Information anzuzeigen.",
+            text: "Schreiben Sie sie hier. Wählen Sie, wie lange sie angezeigt wird, oder lassen Sie sie stehen.",
+        },
+        focusable: {
+            title: "Die ganze Fläche ins Bild",
+            open: "Klicken Sie hier, damit die Ansicht auf die ganze Fläche zoomt, wenn jemand sie betritt: für eine Bühne oder einen Besprechungstisch.",
+            margin: "Lassen Sie etwas Abstand um die Fläche, damit auch ihre Ränder sichtbar sind.",
+        },
+        podium: {
+            title: "Zu einem ganzen Publikum sprechen",
+            open: "Klicken Sie hier, um daraus ein Podium zu machen: Wer darauf steht, spricht zu allen in der zugehörigen Publikumsfläche.",
+            name: "Geben Sie ihm einen Namen. Klicken Sie dann auf der Karte auf die Fläche seines Publikums, oder zeichnen Sie sie.",
+            audience: "Klicken Sie hier, um diese Fläche zum Publikum zu machen.",
+            link: "Wählen Sie in dieser Liste das Podium: Alle in dieser Fläche hören dann, wer darauf steht.",
+        },
+        rights: {
+            title: "Wählen Sie, wer hineindarf",
+            open: "Klicken Sie hier, um zu wählen, wer diese Fläche betreten und wer sie ändern darf.",
+            edit: "**{edit}**: Mitglieder mit einem dieser Tags können in dieser Fläche Objekte platzieren, ändern oder entfernen, auch wenn sie sonst keinen Zugriff auf den Karteneditor haben.",
+            access: "**{access}**: Nur Mitglieder mit einem dieser Tags können die Fläche betreten. Leer lassen, um alle hereinzulassen.",
+        },
     },
     chat: {
         add: {

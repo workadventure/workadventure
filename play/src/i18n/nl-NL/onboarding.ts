@@ -142,6 +142,62 @@ export default {
             title: "Makkelijk te vinden",
             text: "Zet dit aan om dit object of dit gebied op naam vindbaar te maken in **{explore}**.",
         },
+        areaTool: {
+            title: "Maak plekken, niet alleen decor",
+            text: "Klik hier, teken dan een gebied op de kaart en kies wat er gebeurt: een vergaderruimte, een bureau, een rustig hoekje…",
+        },
+        meetingRoom: {
+            title: "Een vergaderruimte",
+            open: "Klik hier om van dit gebied een vergaderruimte te maken: iedereen erin neemt deel aan dezelfde vergadering, waar ze ook staan.",
+            name: "Geef de ruimte eventueel een naam. Mensen in twee verschillende gebieden met dezelfde ruimtenaam nemen deel aan dezelfde vergadering.",
+            options: "Klik hier voor meer opties.",
+            muted: "Handig in een grote vergaderruimte met veel deelnemers: wie binnenkomt, heeft de microfoon uit en onderbreekt de spreker niet.",
+        },
+        desk: {
+            title: "Bureaus voor je team",
+            open: "Klik hier om er een bureau van te maken dat iemand kan claimen. Als je een bureau hebt, wordt dat je startpunt.",
+            claimMode:
+                "**{dynamic}**: iedereen met de toegestane tags kan het claimen. **{static}**: jij kiest wie de eigenaar is.",
+        },
+        silent: {
+            title: "Een stille zone",
+            open: "In een stil gebied kan niemand een gesprek beginnen met wie erin staat: mensen komen hier om zich te concentreren.",
+        },
+        start: {
+            title: "Waar mensen aankomen",
+            open: "Klik hier om mensen in dit gebied te laten aankomen.",
+            type: "**{default}**: mensen komen hier aan als ze de kaart openen. **{hash}**: alleen wie binnenkomt via een link die eindigt op **#** en de naam van dit gebied, een link die je deelt of de uitgang van een andere kaart.",
+            name: "Dit is de naam na de **#**, en de naam die uitgangen van andere kaarten aanbieden. Maak hem uniek, zonder spaties.",
+        },
+        exit: {
+            title: "Een deur naar een andere kaart",
+            open: "Klik hier om mensen naar een andere kaart te brengen als ze binnenlopen.",
+            map: "Kies de kaart waar ze naartoe gaan.",
+            startArea: "Daarna waar ze aankomen: het standaard startgebied, of een van de startgebieden met een naam.",
+        },
+        tooltip: {
+            title: "Een bericht bij binnenkomst",
+            open: "Klik hier om informatie te tonen aan wie binnenloopt.",
+            text: "Schrijf het hier. Kies hoe lang het in beeld blijft, of laat het staan.",
+        },
+        focusable: {
+            title: "Het hele gebied in beeld",
+            open: "Klik hier zodat het beeld inzoomt op het hele gebied als iemand binnenloopt: voor een toneel of een vergadertafel.",
+            margin: "Laat wat ruimte rond het gebied, zodat ook de randen zichtbaar zijn.",
+        },
+        podium: {
+            title: "Spreek een heel publiek toe",
+            open: "Klik hier om er een podium van te maken: wie erop staat, spreekt iedereen in het bijbehorende publieksgebied toe.",
+            name: "Geef het een naam. Klik daarna op de kaart op het gebied van het publiek, of teken het.",
+            audience: "Klik hier om dit gebied het publiek te maken.",
+            link: "Kies het podium in deze lijst: iedereen in dit gebied hoort dan wie erop staat.",
+        },
+        rights: {
+            title: "Kies wie erin mag",
+            open: "Klik hier om te kiezen wie dit gebied in mag, en wie het mag aanpassen.",
+            edit: "**{edit}**: leden met een van deze tags kunnen in dit gebied objecten plaatsen, wijzigen of verwijderen, ook als ze normaal geen toegang tot de kaarteditor hebben.",
+            access: "**{access}**: alleen leden met een van deze tags kunnen het gebied in. Laat het leeg om iedereen binnen te laten.",
+        },
     },
     chat: {
         add: {

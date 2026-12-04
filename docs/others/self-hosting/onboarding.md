@@ -311,6 +311,30 @@ first dot says where it is.
 | `mapEditor.property.file` | Open file button (in the options of an object or an area) |
 | `mapEditor.property.sound` | Play Audio File button (in the options of an object or an area) |
 | `mapEditor.searchable` | Searchable in the exploration mode switch (in the options of an object or an area) |
+| `mapEditor.areaName` | Name field of an area (in its options) |
+| `mapEditor.property.meetingRoom` | Meeting Room button (in the options of an area) |
+| `mapEditor.meetingRoom.name` | Room Name field of a meeting room |
+| `mapEditor.meetingRoom.options` | More Options button of a meeting room (in the options of an area) |
+| `mapEditor.meetingRoom.muted` | Start with microphone muted switch, in the more options of a meeting room |
+| `mapEditor.property.desk` | Personal area button (in the options of an area) |
+| `mapEditor.desk.claimMode` | Access claim mode list of a personal area |
+| `mapEditor.property.silent` | Silent button (in the options of an area) |
+| `mapEditor.property.start` | Start area button (in the options of an area) |
+| `mapEditor.start.type` | Start position type list of a start area |
+| `mapEditor.property.exit` | Exit area button (in the options of an area) |
+| `mapEditor.exit.map` | Exit map list of an exit area |
+| `mapEditor.exit.startArea` | Start area list of an exit area, once a map is chosen |
+| `mapEditor.property.tooltip` | Info bubble button (in the options of an area) |
+| `mapEditor.tooltip.text` | Text field of an info bubble |
+| `mapEditor.property.focusable` | Focusable button (in the options of an area) |
+| `mapEditor.focusable.margin` | Zoom Margin field of a focusable area |
+| `mapEditor.property.podium` | Podium button (in the options of an area) |
+| `mapEditor.podium.name` | Name field of a podium |
+| `mapEditor.property.audience` | Audience button (in the options of an area that is not a podium) |
+| `mapEditor.audience.podium` | Podium Name list of an audience |
+| `mapEditor.property.rights` | Add rights button (in the options of an area) |
+| `mapEditor.rights.edit` | Edition rights field of an area with rights |
+| `mapEditor.rights.access` | Access rights field of an area with rights |
 
 **Tutorial** (`tutorial`)
 

@@ -5,6 +5,7 @@ import { getPage } from "./utils/auth";
 import chatUtils from "./utils/chat";
 import MapEditor from "./utils/mapeditor";
 import AreaEditor from "./utils/map-editor/areaEditor";
+import EntityEditor from "./utils/map-editor/entityEditor";
 import { resetWamMaps } from "./utils/map-editor/uploader";
 import { evaluateScript } from "./utils/scripting";
 import { isMobile } from "./utils/isMobile";
@@ -524,6 +525,66 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect(popover).toBeHidden();
         await expect
             .poll(async () => (await readOnboardingState(page))?.items["wa.mapEditor.link"]?.status)
+            .toBe("done");
+    });
+
+    test("The podium tour goes on in the area of the audience, and ends on the podium it listens to", async ({
+        browser,
+        request,
+    }) => {
+        test.slow();
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+        /**
+         * Day 12, when it can start. The tips due at load by then are over, and so are the other map editor tips:
+         * an area's options start several. `pending` is the one tip left to start.
+         */
+        const mapEditorTips = ["selectObject", "upload", "areaTool", "link", "meetingRoom", "desk", "searchable"]
+            .concat(["silent", "file", "start", "sound", "exit", "tooltip", "focusable", "podium", "rights"])
+            .map((name) => `wa.mapEditor.${name}`);
+        const reloadWith = (pending: string[]) =>
+            reloadWithState(page, {
+                firstVisit: localDateDaysAgo(12),
+                items: overBut(undefined, [
+                    TOUR_ID,
+                    STATUS_TIP_ID,
+                    EMOTES_TIP_ID,
+                    SHARE_LINK_TIP_ID,
+                    ...mapEditorTips.filter((id) => !pending.includes(id)),
+                ]),
+                used: [],
+            });
+
+        // The audience's area, drawn first while no tip is pending.
+        await reloadWith([]);
+        await Menu.openMapEditor(page);
+        await MapEditor.openAreaEditor(page);
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 2 * 32, y: 3 * 32 });
+
+        await reloadWith(["wa.mapEditor.podium"]);
+        await Menu.openMapEditor(page);
+        await MapEditor.openAreaEditor(page);
+        await AreaEditor.drawArea(page, { x: 4 * 32, y: 2 * 32 }, { x: 5 * 32, y: 3 * 32 });
+        await expect(popover).toContainText("make it a podium", { timeout: 70_000 });
+        await page.getByTestId("speakerMegaphone").click();
+        await expect(popover).toContainText("Give it a name");
+        await page.locator("#tabLink").fill("stage");
+        await page.locator("#tabLink").press("Enter");
+
+        // Leaving the podium for the audience's area takes the tour along.
+        await EntityEditor.moveAndClick(page, 1 * 32 + 16, 2 * 32 + 16);
+        await expect(popover).toContainText("make this zone the audience");
+        await page.getByTestId("listenerMegaphone").click();
+        await expect(popover).toContainText("Pick the podium in this list");
+        await expect(page.locator("#speakerZoneSelector")).toHaveAttribute("data-onboarding-highlight");
+        await popover.getByRole("button", { name: "Got it" }).click();
+        await expect(popover).toBeHidden();
+        await expect
+            .poll(async () => (await readOnboardingState(page))?.items["wa.mapEditor.podium"]?.status)
             .toBe("done");
     });
 

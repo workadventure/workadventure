@@ -144,6 +144,62 @@ export default {
             title: "Fácil de encontrar",
             text: "Activa esta opción para que se pueda encontrar este objeto o esta zona por su nombre en **{explore}**.",
         },
+        areaTool: {
+            title: "Crea lugares, no solo decoración",
+            text: "Haz clic aquí, dibuja una zona en el mapa y elige lo que pasa en ella: una sala de reuniones, un escritorio, un rincón tranquilo…",
+        },
+        meetingRoom: {
+            title: "Una sala de reuniones",
+            open: "Haz clic aquí para convertir esta zona en una sala de reuniones: todos los que estén dentro se unen a la misma reunión, estén donde estén.",
+            name: "Si quieres, ponle nombre a la sala. Las personas que estén en dos zonas distintas con el mismo nombre de sala participan en la misma reunión.",
+            options: "Haz clic aquí para ver más opciones.",
+            muted: "Útil en una sala de reuniones grande con muchos participantes: quienes se unen tienen el micrófono desactivado y no interrumpen a quien habla.",
+        },
+        desk: {
+            title: "Escritorios para tu equipo",
+            open: "Haz clic aquí para convertirla en un escritorio que alguien puede tener como propio. Si tienes un escritorio, se convierte en tu punto de partida.",
+            claimMode:
+                "**{dynamic}**: cualquiera con las etiquetas permitidas puede reclamarlo como suyo. **{static}**: tú eliges a quién pertenece.",
+        },
+        silent: {
+            title: "Una zona tranquila",
+            open: "Cuando alguien está en una zona silenciosa, nadie puede iniciar una conversación con esa persona dentro: se viene aquí para concentrarse.",
+        },
+        start: {
+            title: "Dónde llega la gente",
+            open: "Haz clic aquí para que la gente llegue a esta zona.",
+            type: "**{default}**: la gente llega aquí al abrir el mapa. **{hash}**: solo quienes llegan por un enlace que termina en **#** y el nombre de esta zona, un enlace que compartes o la salida de otro mapa.",
+            name: "Este es el nombre que va después del **#**, y el que ofrecen las salidas de otros mapas. Elige un nombre único, sin espacios.",
+        },
+        exit: {
+            title: "Una puerta a otro mapa",
+            open: "Haz clic aquí para llevar a la gente a otro mapa cuando entre.",
+            map: "Elige el mapa al que van.",
+            startArea: "Luego dónde llegan: su zona de inicio por defecto o una de sus zonas de inicio con nombre.",
+        },
+        tooltip: {
+            title: "Un mensaje al entrar",
+            open: "Haz clic aquí para mostrar información a quienes entran.",
+            text: "Escríbela aquí. Elige cuánto tiempo se muestra, o déjala visible.",
+        },
+        focusable: {
+            title: "Encuadra toda la zona",
+            open: "Haz clic aquí para que la vista haga zoom sobre toda la zona cuando alguien entre: para un escenario o una mesa de reuniones.",
+            margin: "Deja algo de espacio alrededor de la zona para que también se vean sus bordes.",
+        },
+        podium: {
+            title: "Habla a toda una audiencia",
+            open: "Haz clic aquí para convertirla en un podio: quien esté en él habla a todos los de su zona de audiencia correspondiente.",
+            name: "Ponle un nombre. Luego haz clic en la zona de su audiencia en el mapa, o dibújala.",
+            audience: "Haz clic aquí para convertir esta zona en la audiencia.",
+            link: "Elige el podio en esta lista: todos los de esta zona oirán a quien esté en él.",
+        },
+        rights: {
+            title: "Elige quién entra",
+            open: "Haz clic aquí para elegir quién puede entrar en esta zona y quién puede modificarla.",
+            edit: "**{edit}**: los miembros con una de estas etiquetas pueden colocar, cambiar o quitar objetos en esta zona, aunque normalmente no tengan acceso al editor de mapas.",
+            access: "**{access}**: solo los miembros con una de estas etiquetas pueden entrar en la zona. Déjalo vacío para que pueda entrar todo el mundo.",
+        },
     },
     chat: {
         add: {

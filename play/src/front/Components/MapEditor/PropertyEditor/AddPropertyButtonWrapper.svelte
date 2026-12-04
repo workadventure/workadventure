@@ -65,6 +65,7 @@
 
 {#if property === "personalAreaPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.personalAreaPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.personalAreaPropertyData.description()}
         style={`z-index: 310;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -78,6 +79,7 @@
 {/if}
 {#if property === "restrictedRightsPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.restrictedRightsPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.restrictedRightsPropertyData.rightTitle()}
         style={`z-index: 300;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -91,6 +93,7 @@
 {/if}
 {#if property === "focusable"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.focusable.label()}
         descriptionText={$LL.mapEditor.properties.focusable.description()}
         img={IconZoomInArea}
@@ -104,6 +107,7 @@
 {/if}
 {#if property === "highlight"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.highlight.label()}
         descriptionText={$LL.mapEditor.properties.highlight.description()}
         img={IconFocus}
@@ -117,6 +121,7 @@
 {/if}
 {#if property === "silent"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.silent.label()}
         descriptionText={$LL.mapEditor.properties.silent.description()}
         img={IconMicrophoneOff}
@@ -130,6 +135,7 @@
 {/if}
 {#if property === "jitsiRoomProperty"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.jitsiRoomProperty.label()}
         descriptionText={$LL.mapEditor.properties.jitsiRoomProperty.description()}
         img={jitsiPng}
@@ -143,6 +149,7 @@
 {/if}
 {#if property === "speakerMegaphone"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.speakerMegaphone.label()}
         descriptionText={$LL.mapEditor.properties.speakerMegaphone.description()}
         img={IconMicrophone}
@@ -156,6 +163,7 @@
 {/if}
 {#if property === "listenerMegaphone"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.listenerMegaphone.label()}
         descriptionText={$LL.mapEditor.properties.listenerMegaphone.description()}
         img={IconEar}
@@ -169,6 +177,7 @@
 {/if}
 {#if property === "start"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.start.label()}
         descriptionText={$LL.mapEditor.properties.start.description()}
         style={`z-index: 230;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -182,6 +191,7 @@
 {/if}
 {#if property === "exit"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.exit.label()}
         descriptionText={$LL.mapEditor.properties.exit.description()}
         style={`z-index: 220;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -223,6 +233,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "klaxoon"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.klaxoon.label()}
         descriptionText={applicationManager.klaxoonToolActivated
             ? $LL.mapEditor.properties.klaxoon.description()
@@ -238,6 +249,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "youtube"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.youtube.label()}
         descriptionText={applicationManager.youtubeToolActivated
             ? $LL.mapEditor.properties.youtube.description()
@@ -253,6 +265,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "googleDrive"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.googleDrive.label()}
         descriptionText={applicationManager.googleDriveToolActivated
             ? $LL.mapEditor.properties.googleDrive.description()
@@ -268,6 +281,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "googleDocs"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.googleDocs.label()}
         descriptionText={applicationManager.googleDocsToolActivated
             ? $LL.mapEditor.properties.googleDocs.description()
@@ -283,6 +297,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "googleSheets"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.googleSheets.label()}
         descriptionText={applicationManager.googleSheetsToolActivated
             ? $LL.mapEditor.properties.googleSheets.description()
@@ -298,6 +313,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "googleSlides"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.googleSlides.label()}
         descriptionText={applicationManager.googleSlidesToolActivated
             ? $LL.mapEditor.properties.googleSlides.description()
@@ -313,6 +329,7 @@
 {/if}
 {#if property === "openWebsite" && subProperty === "eraser"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.eraser.label()}
         descriptionText={applicationManager.eraserToolActivated
             ? $LL.mapEditor.properties.eraser.description()
@@ -329,6 +346,7 @@
 
 {#if property === "openWebsite" && subProperty === "excalidraw"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.excalidraw.label()}
         descriptionText={applicationManager.excalidrawToolActivated
             ? $LL.mapEditor.properties.excalidraw.description()
@@ -345,6 +363,7 @@
 
 {#if property === "openWebsite" && subProperty === "cards"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.cards.label()}
         descriptionText={applicationManager.cardsToolActivated
             ? $LL.mapEditor.properties.cards.description()
@@ -361,6 +380,7 @@
 
 {#if property === "openWebsite" && subProperty === "tldraw"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.tldraw.label()}
         descriptionText={applicationManager.tldrawToolActivated
             ? $LL.mapEditor.properties.tldraw.description()
@@ -390,6 +410,7 @@
 
 {#if property === "matrixRoomPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.matrixRoomPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.matrixRoomPropertyData.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -404,6 +425,7 @@
 
 {#if property === "tooltipPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.tooltipPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.tooltipPropertyData.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -431,6 +453,7 @@
 {/if}
 {#if property === "livekitRoomProperty"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.livekitRoomProperty.label()}
         descriptionText={$LL.mapEditor.properties.livekitRoomProperty.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -445,6 +468,7 @@
 
 {#if property === "maxUsersInAreaPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.maxUsersInAreaPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.maxUsersInAreaPropertyData.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -459,6 +483,7 @@
 
 {#if property === "lockableAreaPropertyData"}
     <AddPropertyButton
+        {anchor}
         headerText={$LL.mapEditor.properties.lockableAreaPropertyData.label()}
         descriptionText={$LL.mapEditor.properties.lockableAreaPropertyData.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
@@ -473,6 +498,7 @@
 {#each applicationManager.applications as app, index (`my-own-app-${index}`)}
     {#if property === "openWebsite" && subProperty === app.name}
         <AddPropertyButton
+            {anchor}
             headerText={app.name}
             descriptionText={app.description}
             img={app.image}
