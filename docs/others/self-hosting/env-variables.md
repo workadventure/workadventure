@@ -63,7 +63,8 @@ Environment variables for the Play service (frontend and pusher).
 | `SKIP_CAMERA_PAGE` | No | Whether to skip the camera permission request page. Defaults to false. |
 | `DEFAULT_CAMERA_PRIVACY_SETTINGS` | No | Initial value of the camera privacy setting ('keep camera enabled when the tab is away') for users who have not set their own preference. Defaults to false. |
 | `DEFAULT_MICROPHONE_PRIVACY_SETTINGS` | No | Initial value of the microphone privacy setting ('keep microphone enabled when the tab is away') for users who have not set their own preference. Defaults to true. |
-| `BYPASS_PWA` | No | When true, LocalAdmin map details set bypassPwa so the client never shows the Web App install flow. Defaults to false. |
+| `BYPASS_APP` | No | When true, WorkAdventure never offers to install an app: neither the desktop app on a computer nor the Web App on a phone or a tablet. Defaults to BYPASS_PWA, then false. |
+| `BYPASS_PWA` | No | Former name of BYPASS_APP, still read when BYPASS_APP is not set. |
 | `PROVIDE_DEFAULT_WOKA_NAME` | No | How woka names are assigned: 'no' (manual input), 'random' (random name), 'fix' (use DEFAULT_WOKA_NAME), 'fix-plus-random-numbers' (use DEFAULT_WOKA_NAME with random numbers appended). |
 | `PROVIDE_DEFAULT_WOKA_TEXTURE` | No | How woka textures/avatars are assigned: 'no' (manual selection), 'random' (random texture), 'fix' (use DEFAULT_WOKA_TEXTURE). |
 | `ENABLE_SAY` | No | Whether the users can communicate via comics-style bubbles. Defaults to true. |

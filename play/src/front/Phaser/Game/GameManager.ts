@@ -170,7 +170,7 @@ export class GameManager {
         pwaInstallProfileMenuEligibleStore.set(shouldShowPwaInstall);
 
         const pwaInstallEligibilityPromise = shouldShowPwaInstallSceneAsync({
-            bypassPwa: this.startRoom.bypassPwa,
+            bypassApp: this.startRoom.bypassApp,
         })
             .then((isEligible) => {
                 pwaInstallProfileMenuEligibleStore.set(isEligible);
