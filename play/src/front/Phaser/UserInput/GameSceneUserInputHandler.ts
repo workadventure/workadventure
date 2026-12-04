@@ -20,9 +20,11 @@ import { localUserStore } from "../../Connection/LocalUserStore";
 import { isKeyFromInteractiveElement } from "../../Utils/isKeyFromInteractiveElement";
 import { findShortcutAction } from "../../Stores/ShortcutsStore";
 import { waScaleManager } from "../Services/WaScaleManager";
+import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
 import { MapDragPointerCapture } from "./MapDragPointerCapture";
 import { MapDragGesture } from "./MapDragGesture";
 import { MapPanShortcut } from "./MapPanShortcut";
+import { DoubleTap } from "./DoubleTap";
 
 import Pointer = Phaser.Input.Pointer;
 import GameObject = Phaser.GameObjects.GameObject;
@@ -31,6 +33,8 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     private gameScene: GameScene;
     private controlKeyisPressed: boolean = false;
     private readonly mapDrag = new MapDragGesture();
+    // A touch screen has no Shift key: tapping twice on a spot runs there.
+    private readonly doubleTap = new DoubleTap();
     private draggingMap = false;
     // The current touch gesture involved two fingers or more (a pinch): lifting a finger must not count as a tap.
     private multiTouch = false;
@@ -84,6 +88,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             this.restoreDragCursor();
             this.pointerCapture.release();
             if (dragged) {
+                this.doubleTap.reset();
                 if (wasDragging && this.canDragMap() && pointer.velocity) {
                     this.gameScene.getCameraManager().releaseManualPan(pointer.velocity);
                 }
@@ -91,6 +96,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             }
         }
         if (pointer.wasTouch && this.multiTouch) {
+            this.doubleTap.reset();
             return;
         }
         if (get(mapEditorModeStore)) {
@@ -136,6 +142,8 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
         }
         const cameraManager = this.gameScene.getCameraManager();
         const worldPoint = cameraManager.getCamera().getWorldPoint(pointer.x, pointer.y);
+        // Screen coordinates, so how far apart the two taps may be does not depend on the zoom.
+        const run = this.doubleTap.tap({ x: pointer.x, y: pointer.y }, pointer.upTime);
         // Keep the avatar and the spot the user pointed at in view while walking there.
         const walk = cameraManager.startWalkFraming({ x: worldPoint.x, y: worldPoint.y });
         this.gameScene
@@ -145,6 +153,8 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                     y: worldPoint.y,
                 },
                 true,
+                // The second tap takes over the walk the first one started, at the speed Shift gives.
+                run ? WOKA_SPEED * 2.5 : undefined,
             )
             .catch((reason) => {
                 console.warn(reason);
