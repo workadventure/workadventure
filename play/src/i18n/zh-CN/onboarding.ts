@@ -47,6 +47,8 @@ export default {
         inConversation: "在对话中可用",
         inMapEditor: "在地图编辑器中可用",
         inUserList: "在用户列表中可用",
+        inChat: "在聊天中可用",
+        inWokaMenu: "在地图上点击某人时可用",
         notHere: "此处暂不可用",
         remindMe: "提醒我",
         showTips: "自动显示提示",
@@ -107,6 +109,46 @@ export default {
             title: "带大家逛一逛",
             text: "点击此按钮，或按 {keys}。接受的人会跟您一起走。",
             textWithoutKey: "点击此按钮。接受的人会跟您一起走。",
+        },
+    },
+    chat: {
+        add: {
+            title: "分享的不只是文字",
+            open: "点击这里，看看还能分享什么。",
+            text: "发送文件、发起投票，或为本讨论中的所有人打开共享文档或白板。",
+            bubble: "发送文件、发起投票、收集小组的问题，或为这里的所有人打开共享文档或白板。",
+        },
+        invitation: {
+            title: "有人想和您聊天",
+            text: "此人想给您发消息。点击 **{accept}** 即可阅读并回复：这段对话会保留在您的聊天中。点击 ✕ 可拒绝。",
+        },
+        directMessage: {
+            title: "给任何人发消息",
+            userList: "点击这里，与此人开始对话。与气泡聊天不同，这段对话会被保留：之后您和对方都能在聊天中找到它。",
+            wokaMenu:
+                "点击 **{sendMessage}**，与此人开始对话。与气泡聊天不同，这段对话会被保留：之后您和对方都能在聊天中找到它。",
+        },
+        createRoom: {
+            title: "发起讨论",
+            open: "点击这里发起新的讨论。",
+            text: "**{createRoom}**：用于某个话题或团队，与气泡聊天不同，其中的消息会被保留。**{createFolder}**：用于将讨论归类。",
+        },
+        mute: {
+            title: "讨论太热闹了？",
+            open: "某个讨论给您发了很多通知。点击这里打开它。",
+            panel: "点击这里关闭它的通知。",
+            text: "点击 **{mute}**：消息仍保留在这里，但不再通知您。",
+        },
+        inviteMembers: {
+            title: "邀请更多人",
+            open: "点击这里查看此讨论中有哪些人。",
+            text: "点击 **{invite}** 添加成员。",
+        },
+        phone: {
+            title: "在手机上查看消息",
+            open: "打开聊天设置。",
+            advanced: "点击 **{advanced}** 查看您的聊天服务器地址。",
+            text: "在手机上安装 Element，然后登录此服务器。请参阅[完整文档]({url})。",
         },
     },
     navigation: {

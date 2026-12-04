@@ -10,6 +10,16 @@ import {
     recordingTip,
     screenShareTip,
 } from "./conversation";
+import {
+    addTip,
+    createRoomTip,
+    directMessageTip,
+    invitationTip,
+    inviteMembersTip,
+    muteTip,
+    phoneTip,
+    wokaMessageTip,
+} from "./chat";
 import { furnitureTip } from "./mapEditor";
 import { explorerSearchTip, inviteToJoinTip, shareLinkTip, talkToTip, walkToDeskTip } from "./navigation";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
@@ -23,6 +33,15 @@ export const tips: BuiltinOnboardingItem[] = [
     // They start when the user opens the user list.
     talkToTip,
     inviteToJoinTip,
+    // In the chat: the rarest occasion first.
+    invitationTip,
+    muteTip,
+    inviteMembersTip,
+    addTip,
+    directMessageTip,
+    wokaMessageTip,
+    createRoomTip,
+    phoneTip,
     statusTip,
     emotesTip,
     sayThinkTip,

@@ -54,6 +54,8 @@ export default {
         inConversation: "During a conversation",
         inMapEditor: "In the map editor",
         inUserList: "In the user list",
+        inChat: "In the chat",
+        inWokaMenu: "When you click someone on the map",
         notHere: "Not available here right now",
         // A toggle: the item starts when its target shows up.
         remindMe: "Remind me",
@@ -121,6 +123,54 @@ export default {
             text: "Click this button, or press {keys}. Those who accept walk with you.",
             // On a touch screen, or with the shortcut removed.
             textWithoutKey: "Click this button. Those who accept walk with you.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Share more than words",
+            open: "Click here to see what else you can share.",
+            text: "Send a file, start a poll, or open a shared document or whiteboard for everyone in this discussion.",
+            // In the chat of a bubble, which can also collect the group's questions.
+            bubble: "Send a file, start a poll, collect the group's questions, or open a shared document or whiteboard for everyone here.",
+        },
+        invitation: {
+            title: "Someone wants to chat",
+            // {accept}: the button of the invitation. ✕ declines it.
+            text: "This person wants to write to you. Click **{accept}** to read their messages and answer: the conversation is kept in your chat. Click ✕ to decline.",
+        },
+        directMessage: {
+            title: "Write to anyone",
+            // The button of the user list is an icon.
+            userList:
+                "Click here to start a conversation with them. Unlike the chat of a bubble, it is kept: you will both find it in the chat later.",
+            // {sendMessage}: the entry of the menu of their Woka.
+            wokaMenu:
+                "Click **{sendMessage}** to start a conversation with them. Unlike the chat of a bubble, it is kept: you will both find it in the chat later.",
+        },
+        createRoom: {
+            title: "Start a discussion",
+            open: "Click here to start a new discussion.",
+            // {createRoom}, {createFolder}: the entries of the menu.
+            text: "**{createRoom}** for a topic or a team: unlike the chat of a bubble, its messages are kept. **{createFolder}** to group discussions.",
+        },
+        mute: {
+            title: "A busy discussion?",
+            open: "A discussion notifies you a lot. Click here to open it.",
+            panel: "Click here to turn off its notifications.",
+            text: "Click **{mute}**: its messages stay here, without notifications.",
+        },
+        inviteMembers: {
+            title: "Bring people in",
+            open: "Click here to see who is in this discussion.",
+            text: "Click **{invite}** to add people to it.",
+        },
+        phone: {
+            title: "Your messages on your phone",
+            open: "Open the chat settings.",
+            // {advanced}: the name of the section.
+            advanced: "Click **{advanced}** to see the address of your chat server.",
+            // {url}: the page of the documentation that shows how, step by step.
+            text: "Install Element on your phone, then sign in on this server. See the [full documentation]({url}).",
         },
     },
     navigation: {

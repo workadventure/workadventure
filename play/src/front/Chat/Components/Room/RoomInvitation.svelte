@@ -7,6 +7,7 @@
     import Avatar from "../Avatar.svelte";
     import Button from "../../../Components/UI/Button.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { IconLoader, IconX } from "@wa-icons";
 
     interface Props {
@@ -61,6 +62,7 @@
 <div
     class="wa-chat-item text-md flex gap-2 flex-row items-center px-2 py-2 test-userinvitation"
     data-testid="userInvitation"
+    {@attach $roomType === "direct" && onboarding("chat.invitation")}
 >
     <div class="relative shrink-0">
         <Avatar

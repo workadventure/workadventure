@@ -54,6 +54,8 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         inConversation: "Trong một cuộc trò chuyện",
         inMapEditor: "Trong trình chỉnh sửa bản đồ",
         inUserList: "Trong danh sách người dùng",
+        inChat: "Trong khung chat",
+        inWokaMenu: "Khi bạn nhấp vào ai đó trên bản đồ",
         notHere: "Hiện không khả dụng ở đây",
         remindMe: "Nhắc tôi",
         showTips: "Tự động hiển thị mẹo",
@@ -115,6 +117,47 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             title: "Dẫn mọi người đi tham quan",
             text: "Nhấp vào nút này hoặc nhấn {keys}. Những ai chấp nhận sẽ đi cùng bạn.",
             textWithoutKey: "Nhấp vào nút này. Những ai chấp nhận sẽ đi cùng bạn.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Chia sẻ nhiều hơn lời nói",
+            open: "Nhấp vào đây để xem bạn còn có thể chia sẻ gì.",
+            text: "Gửi tệp, tạo bình chọn, hoặc mở tài liệu hay bảng trắng dùng chung với mọi người trong cuộc thảo luận này.",
+            bubble: "Gửi tệp, tạo bình chọn, thu thập câu hỏi của nhóm, hoặc mở tài liệu hay bảng trắng dùng chung với mọi người ở đây.",
+        },
+        invitation: {
+            title: "Có người muốn trò chuyện với bạn",
+            text: "Người này muốn nhắn tin cho bạn. Nhấp vào **{accept}** để đọc tin nhắn và trả lời: cuộc trò chuyện được lưu lại trong khung chat của bạn. Nhấp vào ✕ để từ chối.",
+        },
+        directMessage: {
+            title: "Nhắn tin cho bất kỳ ai",
+            userList:
+                "Nhấp vào đây để bắt đầu trò chuyện với người này. Khác với chat trong bong bóng, cuộc trò chuyện được lưu lại: sau này cả hai bạn đều tìm thấy nó trong khung chat.",
+            wokaMenu:
+                "Nhấp vào **{sendMessage}** để bắt đầu trò chuyện với người này. Khác với chat trong bong bóng, cuộc trò chuyện được lưu lại: sau này cả hai bạn đều tìm thấy nó trong khung chat.",
+        },
+        createRoom: {
+            title: "Bắt đầu một cuộc thảo luận",
+            open: "Nhấp vào đây để bắt đầu một cuộc thảo luận mới.",
+            text: "**{createRoom}** cho một chủ đề hoặc một nhóm: khác với chat trong bong bóng, tin nhắn được lưu lại. **{createFolder}** để gom các cuộc thảo luận.",
+        },
+        mute: {
+            title: "Một cuộc thảo luận quá sôi nổi?",
+            open: "Một cuộc thảo luận gửi cho bạn rất nhiều thông báo. Nhấp vào đây để mở nó.",
+            panel: "Nhấp vào đây để tắt thông báo của nó.",
+            text: "Nhấp vào **{mute}**: tin nhắn vẫn ở đây, nhưng không còn thông báo.",
+        },
+        inviteMembers: {
+            title: "Mời thêm người",
+            open: "Nhấp vào đây để xem ai đang tham gia cuộc thảo luận này.",
+            text: "Nhấp vào **{invite}** để thêm người.",
+        },
+        phone: {
+            title: "Tin nhắn trên điện thoại của bạn",
+            open: "Mở phần cài đặt chat.",
+            advanced: "Nhấp vào **{advanced}** để xem địa chỉ máy chủ chat của bạn.",
+            text: "Cài đặt Element trên điện thoại, rồi đăng nhập vào máy chủ này. Xem [tài liệu đầy đủ]({url}).",
         },
     },
     navigation: {
