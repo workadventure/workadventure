@@ -86,6 +86,7 @@ export default {
         placeObject: {
             title: "Placer du mobilier",
             text: "Choisissez un objet dans cette liste, puis cliquez sur la carte pour le placer.",
+            move: "Pour vous déplacer sur la carte, faites-la glisser avec le bouton du milieu de la souris, ou maintenez <kbd>{space}</kbd> en cliquant et en faisant glisser.",
         },
     },
     conversation: {
@@ -116,6 +117,32 @@ export default {
             title: "Faites visiter les lieux",
             text: "Cliquez sur ce bouton, ou appuyez sur {keys}. Ceux qui acceptent se déplacent avec vous.",
             textWithoutKey: "Cliquez sur ce bouton. Ceux qui acceptent se déplacent avec vous.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Les objets peuvent faire plus",
+            text: "Cliquez sur un objet de la carte pour lui ajouter un lien, un fichier ou un son.",
+        },
+        upload: {
+            title: "Vos propres images",
+            text: "Mettez votre logo, une affiche ou une photo sur la carte : déposez une image ici, ou cliquez pour en choisir une.",
+        },
+        link: {
+            title: "Ouvrez un site web depuis la carte",
+            text: "Cliquez ici pour que cet objet ou cette zone ouvre un site web ou un document : un tableau partagé, un formulaire, votre intranet.",
+        },
+        file: {
+            title: "Partagez un document",
+            text: "Cliquez ici pour que cet objet ou cette zone ouvre un fichier, comme un PDF ou une image.",
+        },
+        sound: {
+            title: "Ajoutez un son",
+            text: "Cliquez ici pour jouer un son ou de la musique.",
+        },
+        searchable: {
+            title: "Facile à trouver",
+            text: "Activez cette option pour qu'on trouve cet objet ou cette zone par son nom dans **{explore}**.",
         },
     },
     chat: {

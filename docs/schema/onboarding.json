@@ -566,6 +566,36 @@
         },
         {
           "type": "string",
+          "const": "mapEditor.upload",
+          "description": "Zone to upload an image, under the object list"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.objectOptions",
+          "description": "Options of an object, open once it is clicked on the map"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.link",
+          "description": "Open Link button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.file",
+          "description": "Open file button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.sound",
+          "description": "Play Audio File button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.searchable",
+          "description": "Searchable in the exploration mode switch (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
           "const": "tutorial.simulatedUser",
           "description": "Video of the tutorial's fake user"
         }
@@ -665,6 +695,36 @@
           "type": "string",
           "const": "wa.mapEditor.furniture",
           "description": "Map editor: placing furniture (for map editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.upload",
+          "description": "Tip: uploading an image as an object"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.selectObject",
+          "description": "Tip: clicking an object to open its options"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.link",
+          "description": "Tip: making an object or an area open a website"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.file",
+          "description": "Tip: making an object or an area open a file"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.sound",
+          "description": "Tip: making an object or an area play a sound"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.searchable",
+          "description": "Tip: listing an object in Explore the room"
         },
         {
           "type": "string",

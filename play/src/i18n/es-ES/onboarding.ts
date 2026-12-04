@@ -85,6 +85,7 @@ export default {
         placeObject: {
             title: "Coloca muebles",
             text: "Elige un objeto de esta lista y haz clic en el mapa para colocarlo.",
+            move: "Para moverte por el mapa, arrástralo con el botón central del ratón, o mantén pulsada la tecla <kbd>{space}</kbd> mientras haces clic y arrastras.",
         },
     },
     conversation: {
@@ -116,6 +117,32 @@ export default {
             title: "Enseña el lugar a los demás",
             text: "Haz clic en este botón o pulsa {keys}. Quienes acepten caminarán contigo.",
             textWithoutKey: "Haz clic en este botón. Quienes acepten caminarán contigo.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Los objetos pueden hacer más",
+            text: "Haz clic en un objeto del mapa para añadirle un enlace, un archivo o un sonido.",
+        },
+        upload: {
+            title: "Tus propias imágenes",
+            text: "Pon tu logo, un póster o una foto en el mapa: suelta una imagen aquí o haz clic para elegir una.",
+        },
+        link: {
+            title: "Abre un sitio web desde el mapa",
+            text: "Haz clic aquí para que este objeto o esta zona abra un sitio web o un documento: una pizarra compartida, un formulario, tu intranet.",
+        },
+        file: {
+            title: "Comparte un documento",
+            text: "Haz clic aquí para que este objeto o esta zona abra un archivo, como un PDF o una imagen.",
+        },
+        sound: {
+            title: "Añade un sonido",
+            text: "Haz clic aquí para reproducir un sonido o música.",
+        },
+        searchable: {
+            title: "Fácil de encontrar",
+            text: "Activa esta opción para que se pueda encontrar este objeto o esta zona por su nombre en **{explore}**.",
         },
     },
     chat: {

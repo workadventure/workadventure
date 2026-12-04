@@ -86,6 +86,7 @@ export default {
         placeObject: {
             title: "Möbel platzieren",
             text: "Wählen Sie ein Objekt aus dieser Liste und klicken Sie dann auf die Karte, um es zu platzieren.",
+            move: "Um sich auf der Karte umzusehen, ziehen Sie sie mit der mittleren Maustaste, oder halten Sie <kbd>{space}</kbd> gedrückt, während Sie klicken und ziehen.",
         },
     },
     conversation: {
@@ -117,6 +118,32 @@ export default {
             title: "Andere herumführen",
             text: "Klicken Sie auf diese Schaltfläche oder drücken Sie {keys}. Wer zustimmt, läuft mit Ihnen mit.",
             textWithoutKey: "Klicken Sie auf diese Schaltfläche. Wer zustimmt, läuft mit Ihnen mit.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Objekte können mehr",
+            text: "Klicken Sie auf ein Objekt auf der Karte, um ihm einen Link, eine Datei oder einen Ton hinzuzufügen.",
+        },
+        upload: {
+            title: "Ihre eigenen Bilder",
+            text: "Bringen Sie Ihr Logo, ein Plakat oder ein Foto auf die Karte: Ziehen Sie ein Bild hierher, oder klicken Sie, um eines auszuwählen.",
+        },
+        link: {
+            title: "Eine Website von der Karte aus öffnen",
+            text: "Klicken Sie hier, damit dieses Objekt oder diese Fläche eine Website oder ein Dokument öffnet: ein gemeinsames Board, ein Formular, Ihr Intranet.",
+        },
+        file: {
+            title: "Ein Dokument teilen",
+            text: "Klicken Sie hier, damit dieses Objekt oder diese Fläche eine Datei öffnet, zum Beispiel ein PDF oder ein Bild.",
+        },
+        sound: {
+            title: "Einen Ton hinzufügen",
+            text: "Klicken Sie hier, um einen Ton oder Musik abzuspielen.",
+        },
+        searchable: {
+            title: "Leicht zu finden",
+            text: "Schalten Sie dies ein, damit man dieses Objekt oder diese Fläche in **{explore}** über den Namen findet.",
         },
     },
     chat: {
