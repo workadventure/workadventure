@@ -1,5 +1,6 @@
 <script lang="ts">
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import FollowIcon from "../../Icons/FollowIcon.svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { followRoleStore, followStateStore, followUsersStore } from "../../../Stores/FollowStore";
@@ -10,6 +11,7 @@
     function followClick() {
         switch ($followStateStore) {
             case "off":
+                analyticsClient.trackAdminEvent("user.follow_requested");
                 gameManager.getCurrentGameScene().connection?.emitFollowRequest();
                 followRoleStore.set("leader");
                 followStateStore.set("active");
@@ -25,10 +27,8 @@
 </script>
 
 <ActionBarButton
-    onclick={() => {
-        analyticsClient.trackAdminEvent("user.follow_requested");
-        followClick();
-    }}
+    {@attach onboarding("actionBar.follow")}
+    onclick={followClick}
     classList="group/btn-follow"
     tooltipTitle={$followStateStore === "active"
         ? $LL.actionbar.help.unfollow.title()

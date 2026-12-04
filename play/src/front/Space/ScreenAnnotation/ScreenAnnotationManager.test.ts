@@ -24,6 +24,7 @@ vi.mock("../../Stores/ScreenSharingStore", async () => {
     return { requestedScreenSharingState: sharing.state, activeScreenShareSourceStore: sharing.source };
 });
 
+import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { screenAnnotationManager } from "./ScreenAnnotationManager";
 
 const PRESENTER = "presenter";
@@ -169,6 +170,16 @@ describe("ScreenAnnotationManager", () => {
         expect(get(localAnnotationTargetStore)).toBeUndefined();
         setState(true);
         expect(get(localAnnotationTargetStore)).toBeUndefined();
+    });
+
+    it("records that the user draws, only where they may", () => {
+        const trackAdminEvent = vi.spyOn(analyticsClient, "trackAdminEvent");
+        localAnnotationTargetStore.set(PRESENTER);
+        expect(trackAdminEvent).not.toHaveBeenCalled();
+        setState(true);
+        localAnnotationTargetStore.set(PRESENTER);
+        expect(trackAdminEvent).toHaveBeenCalledExactlyOnceWith("meeting.annotation.started", {});
+        trackAdminEvent.mockRestore();
     });
 
     it("takes a viewer out of drawing mode when the share stops", () => {

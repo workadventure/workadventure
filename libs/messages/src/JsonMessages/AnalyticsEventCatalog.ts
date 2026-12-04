@@ -2195,6 +2195,11 @@ export const ANALYTICS_EVENTS = {
     properties: meetingActionProperties,
     description: "A moderator removed a participant.",
   }),
+  "meeting.annotation.started": event({
+    properties: meetingActionProperties,
+    description:
+      "The user started drawing on a shared screen, theirs or someone else's.",
+  }),
   "meeting.participant.pinned": event({
     properties: meetingActionProperties,
     description: "The user pinned a participant's video.",
@@ -2294,7 +2299,9 @@ export const ANALYTICS_EVENTS = {
   "user.business_card.opened": signal(
     "The user opened someone's business card.",
   ),
-  "user.follow_requested": signal("The user asked to follow someone."),
+  "user.follow_requested": signal(
+    "The user asked the people in their conversation to follow them.",
+  ),
   "user.go_to_clicked": signal("The user jumped to someone's position."),
   "user.report.clicked": signal("The user reported someone."),
   "user.woka_menu.opened": signal("The user opened the Woka context menu."),
