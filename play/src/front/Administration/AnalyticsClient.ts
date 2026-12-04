@@ -14,6 +14,7 @@ import type {
 import { postHogEventKey, postHogIntervalKeys } from "@workadventure/messages/src/JsonMessages/AnalyticsPostHogKeys";
 import { POSTHOG_API_KEY, POSTHOG_URL } from "../Enum/EnvironmentVariable";
 import { hasCapability } from "../Connection/Capabilities";
+import { appClient } from "../Utils/AppClient";
 import { liveMeetingContexts, openTimedEventPerMeeting } from "./CurrentMeeting";
 import type { EndTimedAnalyticsEvent } from "./TimedAnalyticsEvent";
 import {
@@ -287,7 +288,8 @@ class AnalyticsClient {
     }
 
     enteredRoom(roomId: string, roomGroup: string | null): void {
-        this.trackAdminEvent("room.visited", { roomId, roomGroup });
+        // PostHog gets it too, as a property of $pageView: the share of each client in both places.
+        this.trackAdminEvent("room.visited", { roomId, roomGroup, client: appClient() });
         if (this.previousRoomId && this.previousRoomId !== roomId) {
             this.trackAdminEvent("room.changed", { fromRoomId: this.previousRoomId, toRoomId: roomId });
         }
