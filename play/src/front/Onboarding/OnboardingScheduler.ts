@@ -122,6 +122,10 @@ export class OnboardingScheduler {
         const used = anchorUsed.subscribe((anchor) => this.markUsed(anchor));
         // Only the event names an item names: `used` does not become a record of everything the user does.
         const sent = analyticsClient.eventNamesSent.subscribe((name) => referenced.has(name) && this.markUsed(name));
+        // Stored with the user's onboarding: the tip about the desktop app no longer shows in their browsers.
+        if (window.WAD?.desktop && referenced.has("desktopApp")) {
+            this.markUsed("desktopApp");
+        }
         this.cleanups.push(
             () => clearTimeout(startTimer),
             () => clearInterval(tick),
@@ -288,7 +292,12 @@ export class OnboardingScheduler {
                     return;
                 }
                 this.updateState((state) => {
-                    state.items[itemId] = { status: outcome, at: new Date().toISOString() };
+                    const previous = state.items[itemId];
+                    state.items[itemId] = {
+                        status: outcome,
+                        at: new Date().toISOString(),
+                        times: previous ? (previous.times ?? 1) + 1 : 1,
+                    };
                     if (state.interrupted?.[itemId] !== undefined) {
                         const others = Object.entries(state.interrupted).filter(([id]) => id !== itemId);
                         state.interrupted = others.length > 0 ? Object.fromEntries(others) : undefined;

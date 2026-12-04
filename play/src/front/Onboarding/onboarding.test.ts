@@ -217,6 +217,19 @@ describe("decide", () => {
 });
 
 describe("decide, with used events and reasons", () => {
+    it("brings back a repeating item the given days after each showing, until it was skipped", () => {
+        const item = tour("a", { when: { repeatAfterDays: [30, 60] } });
+        const ended = (days: number, times?: number, status: "done" | "dismissed" | "skipped" = "dismissed") =>
+            state({ items: { a: { status, at: hoursAgo(days * 24), times } } });
+        expect(decide([item], ended(29), ctx()).reasons.a).toBe("seen");
+        expect(decide([item], ended(30), ctx()).reasons.a).toBe("starts");
+        expect(decide([item], ended(30, 2, "done"), ctx()).reasons.a).toBe("seen");
+        expect(decide([item], ended(60, 2, "done"), ctx()).reasons.a).toBe("starts");
+        expect(decide([item], ended(400, 3), ctx()).reasons.a).toBe("seen");
+        expect(decide([item], ended(400, 1, "skipped"), ctx()).reasons.a).toBe("seen");
+        expect(decide([tour("a")], ended(400), ctx()).reasons.a).toBe("seen");
+    });
+
     it("skips an item whose item-level skipIfUsed was used, even in the quiet period", () => {
         const item = tour("a", { skipIfUsed: ["chat.matrix_folder.created"] });
         const used = state({ used: ["chat.matrix_folder.created"], lastAutoStartAt: hoursAgo(0) });
@@ -462,6 +475,7 @@ describe("OnboardingScheduler", () => {
         scheduler?.destroy();
         vi.useRealTimers();
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
         visible.clear();
     });
 
@@ -470,6 +484,25 @@ describe("OnboardingScheduler", () => {
         expect(state().items["wa.news"]?.status).toBe("skipped");
         expect(started).toHaveLength(1);
         expect(state().lastAutoStartAt).toBeDefined();
+    });
+
+    it("records the desktop app as used in the app, when an item names it", () => {
+        const items = [tour("a", { skipIfUsed: ["desktopApp"] })];
+        expect(start({ tutorialDone: true }, items).state().used).toEqual([]);
+        scheduler?.destroy();
+        vi.stubGlobal("WAD", { desktop: true });
+        expect(start({ tutorialDone: true }, items).state().used).toEqual(["desktopApp"]);
+        scheduler?.destroy();
+        expect(start({ tutorialDone: true }, [tour("a")]).state().used).toEqual([]);
+    });
+
+    it("records how often an item was shown, for its repeats", () => {
+        const { scheduler, state } = start({});
+        started[0].run.complete();
+        expect(state().items["wa.tutorial"]).toMatchObject({ status: "done", times: 1 });
+        scheduler.startFromHelp("wa.tutorial");
+        started[started.length - 1].run.complete();
+        expect(state().items["wa.tutorial"]).toMatchObject({ status: "done", times: 2 });
     });
 
     it("counts tutorialDone as the tutorial done, and shows an existing user the announcement", () => {

@@ -42,13 +42,15 @@ import {
 import { explorerSearchTip, inviteToJoinTip, shareLinkTip, talkToTip, walkToDeskTip } from "./navigation";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
 import { announcementTip, goLiveTip, megaphoneSetupTip, recordingSettingsTip } from "./worldAdmin";
-import { awayModeTip, blockAmbientTip, notificationsTip } from "./app";
+import { awayModeTip, blockAmbientTip, desktopTip, notificationsTip } from "./app";
 
 /**
  * Every built-in tip, in priority order: when two can start, the first one does. A new tip goes where its priority
  * puts it, not at the end by default. One file per group (`OnboardingTipGroup`), named after it.
  */
 export const tips: BuiltinOnboardingItem[] = [
+    // The most useful tip for whoever works in WorkAdventure every day.
+    desktopTip,
     furnitureTip,
     // In the map editor: the object list and the area tool, then the options of an object or an area, the most used
     // ones first.
