@@ -202,6 +202,7 @@
         {/if}
 
         <ActionBarButton
+            {@attach onboarding("profileMenu.settings")}
             label={$LL.actionbar.allSettings()}
             onclick={() => {
                 showMenuItem(SubMenusInterface.settings);

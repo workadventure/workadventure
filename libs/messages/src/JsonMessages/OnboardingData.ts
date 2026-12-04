@@ -69,6 +69,18 @@ export const BuiltinOnboardingAnchor = z.union([
     .literal("profileMenu.companion")
     .describe("Companion entry (in the profile menu)"),
   z.literal("profileMenu.woka").describe("Woka entry (in the profile menu)"),
+  z
+    .literal("profileMenu.settings")
+    .describe("All settings entry (in the profile menu)"),
+  z
+    .literal("settings.awayCamera")
+    .describe('"Keep camera active in away mode" switch (in the settings)'),
+  z
+    .literal("settings.notifications")
+    .describe("Notifications switch (in the settings)"),
+  z
+    .literal("actionBar.musicVolume")
+    .describe("Volume of the ambient sound (under its volume button)"),
   z.literal("actionBar.invite").describe("Share button"),
   z
     .literal("invite.walkToMe")
@@ -298,6 +310,7 @@ export const OnboardingAnchorArea = z.union([
   z.literal("mapMenu").describe("Tools menu"),
   z.literal("emojiMenu").describe("Emoji menu"),
   z.literal("profileMenu").describe("Profile menu"),
+  z.literal("settings").describe("Settings"),
   z
     .literal("mediaSettings")
     .describe("Camera and microphone settings (in a conversation)"),
@@ -464,6 +477,15 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.worldAdmin.recordingSettings")
     .describe("Tip: choosing who can record (for admins and editors)"),
+  z
+    .literal("wa.app.awayMode")
+    .describe("Tip: keeping the camera on in away mode"),
+  z
+    .literal("wa.app.notifications")
+    .describe("Tip: turning on browser notifications"),
+  z
+    .literal("wa.app.blockAmbient")
+    .describe("Tip: the volume of a map's music, and blocking it"),
 ]);
 export type BuiltinTourId = z.infer<typeof BuiltinTourId>;
 

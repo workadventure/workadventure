@@ -332,6 +332,23 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             rights: "Hiện tại, bất kỳ ai đã đăng nhập đều có thể ghi hình một cuộc trò chuyện. Thêm một thẻ, ví dụ **admin**, để chỉ họ mới được ghi hình, rồi lưu lại.",
         },
     },
+    app: {
+        allSettings: "Nhấp vào **{settings}**.",
+        awayMode: {
+            title: "Vẫn hiển thị khi ở cửa sổ khác",
+            open: "Khi bạn ở cửa sổ khác, camera của bạn đã tắt: đó là chế độ vắng mặt. Mở menu này để thay đổi.",
+            camera: "Bật mục này: camera của bạn vẫn bật khi bạn chuyển sang cửa sổ khác, và người đi ngang qua vẫn thấy bạn.",
+        },
+        notifications: {
+            title: "Biết khi có người nhắn cho bạn",
+            open: "Có tin nhắn đến khi bạn ở cửa sổ khác. Mở menu này để nhận thông báo vào lần sau.",
+            switch: "Bật mục này, rồi cho phép thông báo trong trình duyệt: bạn sẽ biết khi có người nhắn cho bạn hoặc đến nói chuyện với bạn, kể cả khi ở thẻ khác.",
+        },
+        blockAmbient: {
+            title: "Âm thanh của nơi này",
+            volume: "Nơi này đang phát nhạc hoặc âm thanh. Giảm âm lượng ở đây, hoặc nhấp vào loa để tắt tiếng. Để không bao giờ nghe âm thanh môi trường và nhạc, hãy bật **{block}** trong **{settings}**.",
+        },
+    },
 };
 
 export default onboarding;

@@ -43,6 +43,7 @@
     import InputRadioBox from "../Input/InputRadioBox.svelte";
     import Select from "../Input/Select.svelte";
     import Chip from "../UI/Chip.svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import DesktopApplicationSettings from "./DesktopApplicationSettings.svelte";
     import {
         IconAntennaBarsLow,
@@ -710,7 +711,7 @@
             </div>
         </div>
 
-        <div class="flex cursor-pointer items-center relative m-4">
+        <div {@attach onboarding("settings.awayCamera")} class="flex cursor-pointer items-center relative m-4">
             <InputSwitch
                 id="cam-toggle"
                 bind:value={valueCameraPrivacySettings}
@@ -757,7 +758,7 @@
                 label={$LL.menu.settings.fullscreen()}
             />
         </div>
-        <div class="flex cursor-pointer items-center relative m-4">
+        <div {@attach onboarding("settings.notifications")} class="flex cursor-pointer items-center relative m-4">
             <InputSwitch
                 id="notification-toggle"
                 bind:value={notification}

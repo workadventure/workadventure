@@ -332,4 +332,21 @@ export default {
             rights: "Ara per ara, qualsevol persona connectada pot enregistrar una conversa. Afegeix una etiqueta, **admin** per exemple, per reservar l'enregistrament a qui la tingui, i després desa.",
         },
     },
+    app: {
+        allSettings: "Fes clic a **{settings}**.",
+        awayMode: {
+            title: "Continua visible des d'una altra finestra",
+            open: "Mentre eres en una altra finestra, la teva càmera estava apagada: és el mode no present. Obre aquest menú per canviar-ho.",
+            camera: "Activa això: la càmera es queda encesa quan canvies a una altra finestra, i qui passa et continua veient.",
+        },
+        notifications: {
+            title: "Assabenta't quan algú t'escriu",
+            open: "Han arribat missatges mentre eres en una altra finestra. Obre aquest menú per rebre un avís la propera vegada.",
+            switch: "Activa això i després permet les notificacions al navegador: sabràs quan algú t'escriu o ve a parlar amb tu, fins i tot en una altra pestanya.",
+        },
+        blockAmbient: {
+            title: "El so d'aquest lloc",
+            volume: "Aquest lloc reprodueix música o so. Abaixa'l aquí, o fes clic a l'altaveu per silenciar-lo. Per no sentir mai sons ambientals ni música, activa **{block}** a **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];
