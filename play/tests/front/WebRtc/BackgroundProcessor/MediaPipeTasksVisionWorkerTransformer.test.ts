@@ -1,6 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-type WorkerMessage = { type: string; requestId?: number; config?: { backgroundImage?: string } };
+type WorkerMessage = {
+    type: string;
+    requestId?: number;
+    config?: { backgroundImage?: string };
+    tickId?: number;
+    delayMs?: number;
+};
 
 const workerMocks = vi.hoisted(
     (): {
@@ -92,6 +98,42 @@ function installInsertableStreams(): { generatorTrack: MediaStreamTrack; readabl
         },
     );
     return { generatorTrack, readable, writable };
+}
+
+/** A playing camera <video> and a capturable output canvas, neither of which jsdom implements. */
+function installImageBitmapTransport(frameRate: number): { camera: MediaStream; captureStream: Mock } {
+    vi.stubGlobal(
+        "createImageBitmap",
+        vi.fn(() => Promise.resolve({ close: vi.fn() })),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        getExtension: () => null,
+        drawImage: vi.fn(),
+    } as unknown as WebGL2RenderingContext);
+    // jsdom has no captureStream() to spy on.
+    const captureStream = vi.fn(() => ({ getVideoTracks: () => [{ stop: vi.fn() }], addTrack: vi.fn() }));
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
+        const element = createElement(tagName);
+        if (tagName === "video") {
+            Object.defineProperties(element, {
+                readyState: { value: 4 },
+                videoWidth: { value: 640 },
+                videoHeight: { value: 480 },
+                srcObject: { value: null, writable: true },
+                play: { value: () => Promise.resolve() },
+                pause: { value: () => undefined },
+            });
+        } else if (tagName === "canvas") {
+            Object.defineProperty(element, "captureStream", { value: captureStream });
+        }
+        return element;
+    });
+    const camera = {
+        getVideoTracks: () => [{ getSettings: () => ({ frameRate }) }],
+        getAudioTracks: () => [],
+    } as unknown as MediaStream;
+    return { camera, captureStream };
 }
 
 describe("MediaPipeTasksVisionWorkerTransformer", () => {
@@ -291,5 +333,79 @@ describe("MediaPipeTasksVisionWorkerTransformer", () => {
         );
         expect(workerMocks.instances[0].terminate).toHaveBeenCalledOnce();
         await expect(transformer.transform(new MediaStream())).rejects.toThrow("Tasks Vision transformer is closed");
+    });
+
+    describe("image-bitmap frame pacing", () => {
+        const sentFrames = () => workerMocks.instances[0].messages.filter(({ type }) => type === "process-frame");
+        const answerFrame = () =>
+            workerMocks.instances[0].reply({ type: "frame", frameId: sentFrames().length, bitmap: { close: vi.fn() } });
+
+        let camera: MediaStream;
+        let captureStream: Mock;
+
+        beforeEach(async () => {
+            ({ camera, captureStream } = installImageBitmapTransport(25));
+            transformer = new MediaPipeTasksVisionWorkerTransformer({ mode: "blur" });
+            await transformer.waitForInitialization();
+            vi.useFakeTimers();
+            await transformer.transform(camera);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sentFrames()).toHaveLength(1);
+        });
+
+        it("captures every drawn frame: with a frame rate, Firefox drops some", () => {
+            expect(captureStream.mock.calls).toEqual([[]]);
+        });
+
+        it("starts a frame one interval after the previous one started, not after it came back", async () => {
+            await vi.advanceTimersByTimeAsync(30);
+            answerFrame();
+
+            await vi.advanceTimersByTimeAsync(9);
+            expect(sentFrames()).toHaveLength(1);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("starts the next frame at once when the previous one took longer than an interval", async () => {
+            await vi.advanceTimersByTimeAsync(100);
+            expect(sentFrames()).toHaveLength(1);
+            answerFrame();
+
+            await vi.advanceTimersByTimeAsync(1);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("is paced by the worker in a hidden tab, where the page's own timers run once per second", async () => {
+            const worker = workerMocks.instances[0];
+            vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+            await vi.advanceTimersByTimeAsync(30);
+            answerFrame();
+
+            const tick = worker.messages[worker.messages.length - 1];
+            expect(tick).toMatchObject({ type: "schedule-tick", delayMs: 10 });
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(sentFrames()).toHaveLength(1);
+
+            worker.reply({ type: "tick", tickId: tick.tickId });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sentFrames()).toHaveLength(2);
+        });
+
+        it("ignores a tick that was scheduled before the camera was turned off and on again", async () => {
+            const worker = workerMocks.instances[0];
+            vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+            answerFrame();
+            const staleTick = worker.messages[worker.messages.length - 1];
+            transformer?.stop();
+            await transformer?.transform(camera);
+            await vi.advanceTimersByTimeAsync(0);
+            answerFrame();
+            expect(sentFrames()).toHaveLength(2);
+
+            worker.reply({ type: "tick", tickId: staleTick.tickId });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sentFrames()).toHaveLength(2);
+        });
     });
 });
