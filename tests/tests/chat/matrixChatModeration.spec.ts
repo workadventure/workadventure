@@ -6,7 +6,8 @@ import { getPage } from "../utils/auth";
 import ChatUtils from "./chatUtils";
 import matrixApi from "./matrixApi";
 
-const JOHN = "@john.doe:matrix.workadventure.localhost";
+/** The user `oidcMatrixUserLogin` signs in as, UserMatrix: subject 3 of the OIDC mock. */
+const userMatrixId = () => matrixApi.getUserIdOfOidcSubject("3");
 const ADMIN = "@admin:matrix.workadventure.localhost";
 
 test.setTimeout(120000);
@@ -37,6 +38,7 @@ test.describe("chat moderation @matrix @nowebkit", () => {
         await page.getByTestId("createRoomName").fill(publicChatRoomName);
         await page.getByTestId("createRoomButton").click();
         await ChatUtils.backToRoomListAfterCreation(page, publicChatRoomName);
+        const john = await userMatrixId();
 
         await expect(page.getByText(publicChatRoomName)).toBeAttached();
 
@@ -50,9 +52,9 @@ test.describe("chat moderation @matrix @nowebkit", () => {
         const members = page.getByTestId("roomSidePanelParticipants");
         await expect(members).toBeVisible();
         await expect(
-            members.getByTestId("roomSidePanelMembers-joined").getByTestId(`${JOHN}-panel-row`),
+            members.getByTestId("roomSidePanelMembers-joined").getByTestId(`${john}-panel-row`),
         ).toBeAttached();
-        await expect(members.getByTestId(`${JOHN}-panel-status`)).toHaveText("Admin");
+        await expect(members.getByTestId(`${john}-panel-status`)).toHaveText("Admin");
     });
 
     test("should manage participants and permissions in public chat room", async ({ browser }, testInfo) => {
@@ -67,7 +69,8 @@ test.describe("chat moderation @matrix @nowebkit", () => {
         await page.getByTestId("createRoomButton").click();
         await ChatUtils.backToRoomListAfterCreation(page, publicChatRoomName);
 
-        await matrixApi.overrideRateLimitForUser("@john.doe:matrix.workadventure.localhost");
+        const john = await userMatrixId();
+        await matrixApi.overrideRateLimitForUser(john);
 
         await expect(page.getByText(publicChatRoomName)).toBeAttached();
 
@@ -79,7 +82,7 @@ test.describe("chat moderation @matrix @nowebkit", () => {
         await page.getByTestId(publicChatRoomName).getByTestId("roomMembersOption").click();
 
         const members = page.getByTestId("roomSidePanelParticipants");
-        await expect(members.getByTestId(`${JOHN}-panel-row`)).toBeAttached();
+        await expect(members.getByTestId(`${john}-panel-row`)).toBeAttached();
 
         // Opened from the menu by an admin: the focus is in the invite field.
         const inviteField = members.getByPlaceholder("Invite by name or e-mail…");
