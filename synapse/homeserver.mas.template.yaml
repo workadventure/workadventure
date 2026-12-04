@@ -1,0 +1,85 @@
+# Synapse configuration used with docker-compose.mas.yaml: authentication is delegated to MAS (contrib/mas).
+# Synapse refuses to start with registration, oidc_providers or jwt_config enabled, and MAS does not support guests.
+# A separate database (homeserver-mas.db) keeps the accounts of the default setup apart: MAS owns the accounts here.
+# Configuration file for Synapse.
+#
+# This is a YAML file: see [1] for a quick introduction. Note in particular
+# that *indentation is important*: all the elements of a list or dictionary
+# should have the same indentation.
+#
+# [1] https://docs.ansible.com/ansible/latest/reference_appendices/YAMLSyntax.html
+#
+# For more information on how to configure Synapse, including a complete accounting of
+# each option, go to docs/usage/configuration/config_documentation.md or
+# https://matrix-org.github.io/synapse/latest/usage/configuration/config_documentation.html
+server_name: "matrix.workadventure.localhost"
+public_baseurl: http://matrix.workadventure.localhost/
+pid_file: /data/homeserver.pid
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [ client, federation ]
+        compress: false
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver-mas.db
+log_config: "/data/matrix.workadventure.localhost.log.config"
+media_store_path: /data/media_store
+report_stats: true
+registration_shared_secret: "XJx!`J-;J4Kx!'p>J%[C!G$u8=YP6_4eEV$~Je9#~c>9sPGcDz"
+macaroon_secret_key: "E@=9DoVJg.t:.k:p8uI9*hMOQl~^JF8,rs2ak-evN5eS*pv.jF"
+form_secret: "Xa6T^,-_Ib2,^#Py=;AQ*lI:ex_QCAZQXG#P&RoTxT~2qBFIA:"
+signing_key_path: "/data/matrix.workadventure.localhost.signing.key"
+trusted_key_servers:
+  - server_name: "matrix.org"
+suppress_key_server_warning: true
+
+sso:
+  client_whitelist:
+    - http://pusher.workadventure.localhost/
+    - http://play.workadventure.localhost/
+
+
+enable_registration: false
+enable_registration_without_verification: true
+turn_allow_guests: true
+allow_guest_access: false
+enable_authenticated_media: false
+
+# Development server only: we allow creating publicly visible rooms to anyone.
+room_list_publication_rules:
+  - "action": "allow"
+
+auto_join_rooms:
+  - "#exampleroom:example.com"
+  - "#anotherexampleroom:example.com"
+
+autocreate_auto_join_rooms: true
+# vim:ft=yaml
+
+user_directory:
+  search_all_users: true
+
+
+rc_login:
+  address:
+    per_second: 0.15
+    burst_count: 10
+  account:
+    per_second: 0.18
+    burst_count: 10
+  failed_attempts:
+    per_second: 0.19
+    burst_count: 10
+rc_room_creation:
+  per_second: 10
+  burst_count: 10000
+
+matrix_authentication_service:
+  enabled: true
+  endpoint: http://mas:8080/
+  secret: "LocalDevMasSharedSecretChangeMe0123456789"
