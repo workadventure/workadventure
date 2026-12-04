@@ -1,31 +1,121 @@
-![](https://github.com/thecodingmachine/workadventure/workflows/Continuous%20Integration/badge.svg) [![Discord](https://img.shields.io/discord/821338762134290432?label=Discord)](https://discord.gg/G6Xh9ZM9aR) ![Awesome](https://awesome.re/badge.svg)
+[![Continuous Integration](https://github.com/workadventure/workadventure/actions/workflows/continuous_integration.yml/badge.svg)](https://github.com/workadventure/workadventure/actions/workflows/continuous_integration.yml) [![Discord](https://img.shields.io/discord/821338762134290432?label=Discord)](https://discord.gg/G6Xh9ZM9aR) [![Awesome](https://awesome.re/badge.svg)](https://github.com/workadventure/awesome-workadventure)
 
 ![WorkAdventure office image](README-MAP.png)
 
 # WorkAdventure
 
+WorkAdventure is a platform for building collaborative virtual worlds. Everyone moves an avatar around a 2D map, and a
+video call starts as soon as you walk up to someone. Teams use it as a virtual office, and for onboarding, training,
+recruiting and online events, on desktop, mobile or tablet.
 
-WorkAdventure is a platform that allows you to design **fully customizable collaborative virtual worlds** (metaverse). 
+WorkAdventure is open source and GDPR-compliant. Read more about its
+[features](https://workadventu.re/virtual-offices/virtual-meetings/?utm_source=github) and the
+[pricing of the hosted version](https://workadventu.re/pricing/?utm_source=github).
 
-With your own avatar, you can **interact spontaneously** with your colleagues, clients, partners (using a **video-chat system**, triggered when you approach someone).
-Imagine **all types of immersive experiences** (recruitments, onboarding, trainings, digital workplace, internal/external events) on desktop, mobile or tablet.
-
-_The little plus? The platform is **GDPR** and **open source**!_
-
-**See more features for your [virtual office](https://workadventu.re/virtual-offices/virtual-meetings/?utm_source=github)!**
-
-**Pricing for our [SaaS version](https://workadventu.re/pricing/?utm_source=github)!**
-
+![A WorkAdventure office: two people in a video call while their avatars stand together in a proximity bubble](README-SCREENSHOT.webp)
 
 [![WorkAdventure live demo](https://img.shields.io/badge/Live%20demo-1B2A41?style=for-the-badge)](https://play.staging.workadventu.re/@/tcm/workadventure/wa-village/?utm_source=github)
 [![WorkAdventure website](https://img.shields.io/badge/Website-1B2A41?style=for-the-badge)](https://workadventu.re/?utm_source=github)
 
+## Documentation
 
-###### Support our team!
-[![Discord](https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white)](https://discord.com/invite/G6Xh9ZM9aR)
-[![X](https://img.shields.io/badge/%40WorkAdventure__-000000?logo=x&logoColor=white)](https://twitter.com/Workadventure_)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2)](https://www.linkedin.com/company/workadventu-re/)
+- [Documentation website](https://docs.workadventu.re/): user guide, map building, scripting API and administration
+- [Map building](https://docs.workadventu.re/map-building/): create your own maps
+- [Scripting API](https://docs.workadventu.re/developer/map-scripting/): add interactions to your maps
+- [Self-hosting](docs/others/self-hosting/install.md): run WorkAdventure on your own servers
 
+## What's in this repository
+
+| Directory | Contents |
+| --- | --- |
+| `play/` | The web application (Svelte and Phaser), the pusher and the Room API server |
+| `back/` | The back server, which manages rooms and proximity groups |
+| `map-storage/` | The map storage service, used by the map editor |
+| `messages/` | Protocol Buffers definitions shared by the services |
+| `libs/` | Shared `@workadventure/*` libraries |
+| `desktop/` | The desktop application (Electron) |
+| `tests/` | End-to-end tests (Playwright) |
+| `maps/` | Test maps used in development |
+| `contrib/` | The Helm chart and other tools |
+| `docs/` | The documentation |
+
+## Setting up a production environment
+
+We support 2 ways to set up a production environment:
+
+- using Docker Compose
+- or using a Helm chart for Kubernetes
+
+Please check the [Setting up a production environment](docs/others/self-hosting/install.md) guide for more information.
+
+> [!NOTE]
+> WorkAdventure also provides a [hosted version](https://workadventu.re/?utm_source=github) of the application. Using the hosted version is
+> the easiest way to get started and helps us to keep the project alive.
+
+## Setting up a development environment
+
+> [!NOTE]
+> These installation instructions are for local development only. They will not work on
+> remote servers as local environments do not have HTTPS certificates.
+
+Install Docker and clone this repository.
+
+> [!WARNING]
+> If you are using Windows, make sure the End-Of-Line character is not modified by the cloning process by setting
+> the `core.autocrlf` setting to false: `git config --global core.autocrlf false`
+
+Run:
+
+```bash
+cp .env.template .env
+docker compose up
+```
+
+The environment will start with the OIDC mock server enabled by default.
+
+You should now be able to browse to http://play.workadventure.localhost/ and see the application.
+You can view the Traefik dashboard at http://traefik.workadventure.localhost
+
+(Test user is "User1" and password is "pwd")
+
+If you want to disable the OIDC mock server (for anonymous access), you can run:
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose-no-oidc.yaml up
+```
+
+Chrome and Firefox resolve `*.localhost` names to 127.0.0.1 on their own. If you use another browser, or a name does not
+resolve, add this line to your `/etc/hosts` file:
+
+```
+127.0.0.1 oidc.workadventure.localhost redis.workadventure.localhost play.workadventure.localhost traefik.workadventure.localhost matrix.workadventure.localhost icon.workadventure.localhost map-storage.workadventure.localhost maps.workadventure.localhost api.workadventure.localhost front.workadventure.localhost room-api.workadventure.localhost
+```
+
+### Troubleshooting
+
+See our [troubleshooting guide](docs/others/troubleshooting.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. The developer documentation is in
+[docs/others/contributing](docs/others/contributing/).
+
+Do not report security vulnerabilities in public issues: follow [SECURITY.md](SECURITY.md) instead.
+
+## Community
+
+- Chat with the team and other users on [Discord](https://discord.gg/G6Xh9ZM9aR).
+- Find maps, tools and articles made by the community in [awesome-workadventure](https://github.com/workadventure/awesome-workadventure).
+- Follow us:
+  [![X](https://img.shields.io/badge/%40WorkAdventure__-000000?logo=x&logoColor=white)](https://twitter.com/Workadventure_)
+  [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2)](https://www.linkedin.com/company/workadventu-re/)
+
+## License
+
+WorkAdventure is licensed under the GNU Affero General Public License v3 with the Commons Clause. The full text is in
+[play/LICENSE.txt](play/LICENSE.txt). The Enterprise edition can be licensed under separate commercial terms.
+
+The Room API client in `libs/room-api-clients/room-api-client-js` is under the MIT license.
 
 ## Contributors
 
@@ -69,65 +159,3 @@ ydiarra
 znerol
 zobadaniel
 contributors:hidden:end -->
-
-## Community resources
-
-1. Want to build your own map, check out our **[map building documentation](https://docs.workadventu.re/map-building/)**
-2. Check out resources developed by the WorkAdventure community at **[awesome-workadventure](https://github.com/workadventure/awesome-workadventure)**
-
-## Setting up a production environment
-
-We support 2 ways to set up a production environment:
-
-- using Docker Compose
-- or using a Helm chart for Kubernetes
-
-Please check the [Setting up a production environment](docs/others/self-hosting/install.md) guide for more information.
-
-> [!NOTE]
-> WorkAdventure also provides a [hosted version](https://workadventu.re/?utm_source=github) of the application. Using the hosted version is
-> the easiest way to get started and helps us to keep the project alive.
-
-## Setting up a development environment
-
-> [!NOTE]
-> These installation instructions are for local development only. They will not work on
-> remote servers as local environments do not have HTTPS certificates.
-
-Install Docker and clone this repository.
-
-> [!WARNING]
-> If you are using Windows, make sure the End-Of-Line character is not modified by the cloning process by setting
-> the `core.autocrlf` setting to false: `git config --global core.autocrlf false`
-
-Run:
-
-```
-cp .env.template .env
-docker-compose up
-```
-
-The environment will start with the OIDC mock server enabled by default.
-
-You should now be able to browse to http://play.workadventure.localhost/ and see the application.
-You can view the Traefik dashboard at http://traefik.workadventure.localhost
-
-(Test user is "User1" and password is "pwd")
-
-If you want to disable the OIDC mock server (for anonymous access), you can run:
-
-```console
-$ docker-compose -f docker-compose.yaml -f docker-compose-no-oidc.yaml up
-```
-
-Note: on some OSes, you will need to add this line to your `/etc/hosts` file:
-
-**/etc/hosts**
-```
-127.0.0.1 oidc.workadventure.localhost redis.workadventure.localhost play.workadventure.localhost traefik.workadventure.localhost matrix.workadventure.localhost extra.workadventure.localhost icon.workadventure.localhost map-storage.workadventure.localhost maps.workadventure.localhost api.workadventure.localhost front.workadventure.localhost
-```
-
-
-### Troubleshooting
-
-See our [troubleshooting guide](docs/others/troubleshooting.md). 
