@@ -29,6 +29,7 @@
     import { selectCharacterSceneVisibleStore } from "../../../Stores/SelectCharacterStore";
     import { selectCompanionSceneVisibleStore } from "../../../Stores/SelectCompanionStore";
     import { getStatusInformation } from "../../../Utils/AvailabilityStatus";
+    import { desktopAppDownloadUrl } from "../../../Utils/PwaInstallEligibility";
     import { LL } from "../../../../i18n/i18n-svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
     import AvailabilityStatusList from "../AvailabilityStatus/AvailabilityStatusList.svelte";
@@ -48,6 +49,9 @@
     }
 
     let { showContextualMenuItems }: Props = $props();
+
+    // A computer that can install the desktop app is offered it here, a phone or a tablet the web app below.
+    const desktopDownload = connectionManager.currentRoom?.bypassApp ? undefined : desktopAppDownloadUrl();
 
     // This component is mounted in the global floating UI layer, so it must provide
     // the menu contexts itself rather than inheriting them from the action bar.
@@ -239,6 +243,25 @@
             {@const ButtonComponent = button.component}
             <ButtonComponent {...button.props} />
         {/each}
+
+        {#if desktopDownload}
+            <!-- A link: the download page opens in the browser. -->
+            <a
+                data-testid="profile-menu-install-desktop-app"
+                href={desktopDownload}
+                target="_blank"
+                rel="noopener noreferrer"
+                onclick={() => openedMenuStore.close("profileMenu")}
+                class="group flex p-2 gap-2 items-center font-bold text-sm w-full pointer-events-auto text-start rounded transition-all hover:bg-white/10 cursor-pointer no-underline"
+            >
+                <div class="transition-all w-6 h-6 aspect-square text-center flex items-center justify-center">
+                    <IconFileDownload height="20" width="20" class="text-white" />
+                </div>
+                <div class="text-start leading-4 text-white flex items-center">
+                    {$LL.actionbar.installDesktopApp()}
+                </div>
+            </a>
+        {/if}
 
         {#if $pwaInstallProfileMenuEligibleStore === true}
             <button

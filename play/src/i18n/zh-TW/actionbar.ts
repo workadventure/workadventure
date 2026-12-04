@@ -22,6 +22,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     editCamMic: "編輯攝影機 / 麥克風",
     allSettings: "所有設定",
     installPwa: "安裝網頁應用程式",
+    installDesktopApp: "安裝桌面應用程式",
     sendAnnouncement: "發送公告",
     goLive: "開始直播",
     desktop: {

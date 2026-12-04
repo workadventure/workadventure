@@ -23,7 +23,7 @@ import {
     SKIP_CAMERA_PAGE,
     DEFAULT_CAMERA_PRIVACY_SETTINGS,
     DEFAULT_MICROPHONE_PRIVACY_SETTINGS,
-    BYPASS_PWA,
+    BYPASS_APP,
     PROVIDE_DEFAULT_WOKA_NAME,
     PROVIDE_DEFAULT_WOKA_TEXTURE,
     TLDRAW_ENABLED,
@@ -333,7 +333,7 @@ class LocalAdmin implements AdminInterface {
             skipCameraPage: SKIP_CAMERA_PAGE,
             defaultCameraPrivacySettings: DEFAULT_CAMERA_PRIVACY_SETTINGS,
             defaultMicrophonePrivacySettings: DEFAULT_MICROPHONE_PRIVACY_SETTINGS,
-            bypassPwa: BYPASS_PWA,
+            bypassApp: BYPASS_APP,
             provideDefaultWokaName: PROVIDE_DEFAULT_WOKA_NAME,
             provideDefaultWokaTexture: PROVIDE_DEFAULT_WOKA_TEXTURE,
             metatags: {

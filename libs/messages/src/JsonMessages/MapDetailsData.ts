@@ -355,9 +355,15 @@ export const isMapDetailsData = z.object({
       "Initial value of the 'keep microphone enabled when the tab is away' privacy setting, before the user sets their own preference",
     example: true,
   }),
+  bypassApp: extendApi(z.boolean().optional(), {
+    description:
+      "When true (e.g. admin option), never offer to install an app: neither the desktop app on a computer nor the web app (PWA) on a phone or a tablet",
+    example: true,
+  }),
   bypassPwa: extendApi(z.boolean().optional(), {
     description:
-      "When true (e.g. admin option), never show the Web App / PWA install screen or menu entry",
+      "Former name of bypassApp, still read when bypassApp is absent",
+    deprecated: true,
     example: true,
   }),
   recording: extendApi(RecordingData.optional(), {

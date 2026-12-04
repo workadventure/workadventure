@@ -54,7 +54,7 @@ export const ENABLE_CHAT_DISCONNECTED_LIST = true;
 export const DEFAULT_WOKA_NAME = "";
 export const DEFAULT_WOKA_TEXTURE = "";
 export const SKIP_CAMERA_PAGE = false;
-export const BYPASS_PWA = false;
+export const BYPASS_APP = false;
 export const PROVIDE_DEFAULT_WOKA_NAME: "no" | "random" | "fix" | "fix-plus-random-numbers" | undefined = undefined;
 export const PROVIDE_DEFAULT_WOKA_TEXTURE: "no" | "random" | "fix" | undefined = undefined;
 export const ENABLE_OPENAPI_ENDPOINT = false;
@@ -178,7 +178,7 @@ export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     DEFAULT_WOKA_NAME,
     DEFAULT_WOKA_TEXTURE,
     SKIP_CAMERA_PAGE,
-    BYPASS_PWA,
+    BYPASS_APP,
     PROVIDE_DEFAULT_WOKA_NAME,
     PROVIDE_DEFAULT_WOKA_TEXTURE,
     ENABLE_TUTORIAL,

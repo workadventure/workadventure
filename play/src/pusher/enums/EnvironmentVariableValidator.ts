@@ -311,11 +311,14 @@ export const EnvironmentVariables = z.object({
         .describe(
             "Initial value of the microphone privacy setting ('keep microphone enabled when the tab is away') for users who have not set their own preference. Defaults to true.",
         ),
-    BYPASS_PWA: BoolAsString.optional()
-        .transform((val) => toBool(val, false))
+    BYPASS_APP: BoolAsString.optional()
+        .transform((val) => (val === undefined ? undefined : toBool(val, false)))
         .describe(
-            "When true, LocalAdmin map details set bypassPwa so the client never shows the Web App install flow. Defaults to false.",
+            "When true, WorkAdventure never offers to install an app: neither the desktop app on a computer nor the Web App on a phone or a tablet. Defaults to BYPASS_PWA, then false.",
         ),
+    BYPASS_PWA: BoolAsString.optional()
+        .transform((val) => (val === undefined ? undefined : toBool(val, false)))
+        .describe("Former name of BYPASS_APP, still read when BYPASS_APP is not set."),
     PROVIDE_DEFAULT_WOKA_NAME: z
         .enum(["no", "random", "fix", "fix-plus-random-numbers", ""])
         .optional()
