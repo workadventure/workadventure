@@ -1,0 +1,30 @@
+# MAS in the local stack
+
+`docker-compose.mas.yaml` runs the local stack with Matrix authentication delegated to
+[MAS](https://element-hq.github.io/matrix-authentication-service/) (Matrix Authentication Service), the way production
+will run once it is migrated. Without it, nothing changes: Synapse keeps its own OIDC login.
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.mas.yaml up -d
+```
+
+What it changes:
+
+- **MAS** listens on `http://auth.workadventure.localhost`, with its own PostgreSQL database (`mas-postgres`).
+  The login, logout and refresh routes of `matrix.workadventure.localhost` are sent to MAS, everything else stays on
+  Synapse. MAS signs people in through the OIDC mock (`config.yaml`, `upstream_oauth2`) and has no password login.
+- **Synapse** uses `synapse/homeserver.mas.template.yaml`: no `oidc_providers`, no `jwt_config`, no registration and no
+  guest access, since Synapse refuses to start with any of them while delegating to MAS. It also uses its own database,
+  `synapse/homeserver-mas.db`, so the accounts of the default setup are left alone. Switching back is only a matter of
+  starting without `docker-compose.mas.yaml`.
+- **The pusher** no longer logs in with `MATRIX_ADMIN_PASSWORD`, which MAS does not accept. The `mas-init` service
+  registers the `admin` account in MAS and issues it a Synapse admin token (`mas-cli manage issue-compatibility-token`),
+  which the `play` container passes to the pusher as `MATRIX_ADMIN_ACCESS_TOKEN`. To issue a new one, remove the
+  `mas-token` volume.
+
+Differences you will notice in the chat:
+
+- After signing in with the OIDC mock, MAS shows a confirmation page ("Continue to http://play.workadventure.localhost/?")
+  before going back to WorkAdventure.
+- MAS does not add a number to a username that is already taken, as Synapse does. `User1` and `UserMatrix` share the
+  email `john.doe@example.com`: whichever signs in first gets `@john.doe`, and the other one is refused with "User exists".
