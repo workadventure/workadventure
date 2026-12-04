@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
