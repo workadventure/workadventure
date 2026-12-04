@@ -64,6 +64,36 @@ export const BuiltinOnboardingAnchor = z.union([
     .literal("profileMenu.companion")
     .describe("Companion entry (in the profile menu)"),
   z.literal("profileMenu.woka").describe("Woka entry (in the profile menu)"),
+  z.literal("actionBar.invite").describe("Share button"),
+  z
+    .literal("invite.walkToMe")
+    .describe(
+      '"Walk automatically to my position" switch (in the Share panel)',
+    ),
+  z
+    .literal("mapMenu.myDesk")
+    .describe(
+      "Walk to my desk entry (in the Tools menu), for users who have a desk",
+    ),
+  z
+    .literal("explorer.open")
+    .describe("Explore the room button (bottom right, under the zoom)"),
+  z.literal("explorer.search").describe("Search field of Explore the room"),
+  z
+    .literal("userList.user")
+    .describe("Name of someone on this map (in the user list)"),
+  z
+    .literal("wokaMenu.invite")
+    .describe("Invite button (in the menu of someone's Woka)"),
+  z
+    .literal("userList.actions")
+    .describe("⋯ button of someone on this map (in the user list)"),
+  z
+    .literal("userList.talkTo")
+    .describe("Talk To entry (in the ⋯ menu of the user list)"),
+  z
+    .literal("userList.locate")
+    .describe("Locate entry (in the ⋯ menu of the user list)"),
   z.literal("mapEditor.tool.area").describe("Area tool"),
   z.literal("mapEditor.tool.entity").describe("Furniture tool"),
   z.literal("mapEditor.tool.exploration").describe("Explore the room tool"),
@@ -84,6 +114,10 @@ export const OnboardingAnchorArea = z.union([
     .literal("mediaSettings")
     .describe("Camera and microphone settings (in a conversation)"),
   z.literal("participantMenu").describe("Participants menu"),
+  z.literal("invite").describe("Share panel"),
+  z.literal("explorer").describe("Explore the room"),
+  z.literal("userList").describe("User list"),
+  z.literal("wokaMenu").describe("Menu of someone's Woka"),
   z.literal("conversation").describe("Conversation"),
   z.literal("mapEditor").describe("Map editor"),
   z.literal("tutorial").describe("Tutorial"),
@@ -156,6 +190,19 @@ export const BuiltinTourId = z.union([
     .literal("wa.conversation.recording")
     .describe("Tip: recording a conversation"),
   z.literal("wa.conversation.follow").describe("Tip: asking people to follow"),
+  z
+    .literal("wa.navigation.talkTo")
+    .describe("Tip: walking up to someone from the user list"),
+  z
+    .literal("wa.navigation.invite")
+    .describe("Tip: inviting someone to join you, from the user list"),
+  z.literal("wa.navigation.walkToDesk").describe("Tip: walking to one's desk"),
+  z
+    .literal("wa.navigation.shareLink")
+    .describe("Tip: a link that brings people to you"),
+  z
+    .literal("wa.navigation.explorerSearch")
+    .describe("Tip: finding a place in Explore the room"),
 ]);
 export type BuiltinTourId = z.infer<typeof BuiltinTourId>;
 

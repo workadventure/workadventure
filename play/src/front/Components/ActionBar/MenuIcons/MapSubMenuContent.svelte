@@ -104,8 +104,8 @@
     }
 
     async function goToPersonalDesk() {
-        // Close the menu
-        openedMenuStore.close("profileMenu");
+        // The Tools menu, or on a narrow screen the menu that holds its entries.
+        openedMenuStore.closeAll();
 
         // Walk to the personal desk using the GameScene method
         try {
@@ -134,9 +134,7 @@
 
             // Send analytics event
             analyticsClient.trackAdminEvent("personal_desk.unclaimed");
-
-            // Close the menu
-            openedMenuStore.close("profileMenu");
+            openedMenuStore.closeAll();
         } catch (error) {
             console.error("Error while unclaiming personal desk", error);
             warningMessageStore.addWarningMessage($LL.actionbar.personalDesk.errorUnclaiming(), { closable: true });
@@ -196,6 +194,7 @@
 {/if}
 {#if $personalAreaDataStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.myDesk")}
         dataTestId="go-to-personal-desk-button"
         label={$LL.actionbar.personalDesk.label()}
         onclick={goToPersonalDesk}

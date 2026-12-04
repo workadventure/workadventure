@@ -14,6 +14,7 @@
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import Avatar from "../Avatar.svelte";
     import UserActionButton from "./UserActionButton.svelte";
     import { IconLoader, IconSend } from "@wa-icons";
@@ -54,6 +55,8 @@
     );
 
     let canSendMessage = $derived(chatId !== undefined && chatId !== "");
+    // A click on the name opens the menu of their Woka, for someone on this map only.
+    let onThisMap = $derived(!isMe && user.playUri === gameManager.getCurrentGameScene().roomUrl);
     let openingDirectChat = $derived(chatId !== undefined && $openingDirectChatIdsStore.has(chatId));
 
     function openWokaMenu() {
@@ -100,6 +103,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
+            {@attach onThisMap && onboarding("userList.user")}
             class={`flex-auto ms-1 ${!$userStatus && "opacity-50"} cursor-pointer`}
             onclick={(event) => {
                 event.stopPropagation();

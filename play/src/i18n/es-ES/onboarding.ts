@@ -52,6 +52,7 @@ export default {
     help: {
         inConversation: "Durante una conversación",
         inMapEditor: "En el editor de mapas",
+        inUserList: "En la lista de usuarios",
         notHere: "No disponible aquí ahora mismo",
         remindMe: "Recuérdamelo",
         showTips: "Mostrar consejos automáticamente",
@@ -113,6 +114,34 @@ export default {
             title: "Enseña el lugar a los demás",
             text: "Haz clic en este botón o pulsa {keys}. Quienes acepten caminarán contigo.",
             textWithoutKey: "Haz clic en este botón. Quienes acepten caminarán contigo.",
+        },
+    },
+    navigation: {
+        openMenu: "Haz clic aquí para abrir el menú **{menu}**.",
+        talkTo: {
+            title: "Ve a ver a alguien",
+            open: "Haz clic en ⋯ junto al nombre de alguien.",
+            text: "**{talkTo}** te lleva hasta esa persona. **{locate}** te muestra dónde está.",
+        },
+        invite: {
+            title: "Pide a alguien que se una a ti",
+            open: "Haz clic en el nombre de alguien para verlo en el mapa y abrir su menú.",
+            text: "Haz clic en **{invite}**: recibirá una notificación y, si acepta, vendrá hasta ti.",
+        },
+        walkToDesk: {
+            title: "De vuelta a tu escritorio",
+            text: "Haz clic en **{desk}** o pulsa {keys} para volver a tu escritorio desde cualquier lugar.",
+            textWithoutKey: "Haz clic en **{desk}** para volver a tu escritorio desde cualquier lugar.",
+        },
+        shareLink: {
+            title: "Haz que alguien venga hasta ti",
+            open: "Haz clic en **{share}** para obtener un enlace a este mapa.",
+            text: "Activa esta opción antes de copiar el enlace: quien lo abra irá directamente hasta ti.",
+        },
+        explorerSearch: {
+            title: "Encuentra un lugar",
+            open: "Haz clic aquí para explorar este mapa.",
+            text: "Escribe el nombre de una sala o de un objeto para encontrarlo en el mapa.",
         },
     },
     presence: {
