@@ -111,8 +111,8 @@ Do not report security vulnerabilities in public issues: follow [SECURITY.md](SE
 
 ## License
 
-WorkAdventure is licensed under the GNU Affero General Public License v3 with the Commons Clause. The full text is in
-[play/LICENSE.txt](play/LICENSE.txt). The Enterprise edition can be licensed under separate commercial terms.
+Most of WorkAdventure is licensed under the GNU Affero General Public License v3 with the Commons Clause. The full text is in
+[play/LICENSE.txt](play/LICENSE.txt). Check each subdirectory for the exact license. The Enterprise edition and the administration dashboard (not part of this repository) can be licensed under separate commercial terms.
 
 The Room API client in `libs/room-api-clients/room-api-client-js` is under the MIT license.
 
