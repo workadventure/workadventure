@@ -19,7 +19,10 @@ export const free = derived(
 );
 
 /** For the tours of the profile menu: with the menu already open, the click their first step asks for would close it. */
-const freeProfileMenuClosed = derived([free, openedMenuStore], ([isFree, menu]) => isFree && menu !== "profileMenu");
+export const freeProfileMenuClosed = derived(
+    [free, openedMenuStore],
+    ([isFree, menu]) => isFree && menu !== "profileMenu",
+);
 
 export const statusTip: BuiltinOnboardingItem = {
     id: "wa.presence.status",

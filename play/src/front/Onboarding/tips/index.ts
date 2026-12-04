@@ -42,6 +42,7 @@ import {
 import { explorerSearchTip, inviteToJoinTip, shareLinkTip, talkToTip, walkToDeskTip } from "./navigation";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
 import { announcementTip, goLiveTip, megaphoneSetupTip, recordingSettingsTip } from "./worldAdmin";
+import { awayModeTip, blockAmbientTip, notificationsTip } from "./app";
 
 /**
  * Every built-in tip, in priority order: when two can start, the first one does. A new tip goes where its priority
@@ -70,6 +71,10 @@ export const tips: BuiltinOnboardingItem[] = [
     // Configure my room: the megaphone first, which the Go live tip needs.
     megaphoneSetupTip,
     recordingSettingsTip,
+    // At the moment they help: back from another window, or on a map that plays music.
+    awayModeTip,
+    notificationsTip,
+    blockAmbientTip,
     // They start when the user opens the user list.
     talkToTip,
     inviteToJoinTip,

@@ -332,4 +332,21 @@ export default {
             rights: "Pour l'instant, toute personne connectée peut enregistrer une conversation. Ajoutez un tag, **admin** par exemple, pour réserver l'enregistrement à ceux qui l'ont, puis sauvegardez.",
         },
     },
+    app: {
+        allSettings: "Cliquez sur **{settings}**.",
+        awayMode: {
+            title: "Restez visible depuis une autre fenêtre",
+            open: "Pendant que vous étiez dans une autre fenêtre, votre caméra était coupée : c'est le mode absent. Ouvrez ce menu pour le changer.",
+            camera: "Activez ceci : votre caméra reste allumée quand vous passez à une autre fenêtre, et les personnes qui passent vous voient toujours.",
+        },
+        notifications: {
+            title: "Sachez quand on vous écrit",
+            open: "Des messages sont arrivés pendant que vous étiez dans une autre fenêtre. Ouvrez ce menu pour être prévenu la prochaine fois.",
+            switch: "Activez ceci, puis autorisez les notifications dans votre navigateur : vous saurez quand quelqu'un vous écrit ou vient vous parler, même dans un autre onglet.",
+        },
+        blockAmbient: {
+            title: "Le son de ce lieu",
+            volume: "Ce lieu joue de la musique ou un son. Baissez-le ici, ou cliquez sur le haut-parleur pour le couper. Pour ne jamais entendre les sons d'ambiance et la musique, activez **{block}** dans **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];

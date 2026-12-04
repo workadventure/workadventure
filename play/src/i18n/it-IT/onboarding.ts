@@ -332,4 +332,21 @@ export default {
             rights: "Per ora, chiunque abbia effettuato l'accesso può registrare una conversazione. Aggiungi un tag, **admin** per esempio, per riservare la registrazione a chi lo ha, poi salva.",
         },
     },
+    app: {
+        allSettings: "Fai clic su **{settings}**.",
+        awayMode: {
+            title: "Resta visibile da un'altra finestra",
+            open: "Mentre eri in un'altra finestra, la tua videocamera era spenta: è la modalità assente. Apri questo menu per cambiarlo.",
+            camera: "Attiva questa opzione: la videocamera resta accesa quando passi a un'altra finestra, e chi passa continua a vederti.",
+        },
+        notifications: {
+            title: "Sappi quando qualcuno ti scrive",
+            open: "Sono arrivati messaggi mentre eri in un'altra finestra. Apri questo menu per ricevere una notifica la prossima volta.",
+            switch: "Attiva questa opzione, poi consenti le notifiche nel browser: saprai quando qualcuno ti scrive o viene a parlarti, anche in un'altra scheda.",
+        },
+        blockAmbient: {
+            title: "Il suono di questo luogo",
+            volume: "Questo luogo riproduce musica o suoni. Abbassa il volume qui, oppure fai clic sull'altoparlante per disattivarlo. Per non sentire mai suoni d'ambiente e musica, attiva **{block}** in **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];

@@ -8,6 +8,7 @@
     import { audioManagerVolumeStore } from "../../Stores/AudioManagerStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import LL from "../../../i18n/i18n-svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
 
     let audioPlayerVolumeIcon: HTMLElement;
     let audioPlayerVol: HTMLInputElement;
@@ -97,7 +98,10 @@
         <!--            {$LL.audio.volumeCtrl()}-->
         <!--        </div>-->
         <span>{$LL.audio.volumeCtrl()}</span>
-        <div class="audio-manager-player-volume flex items-center justify-center">
+        <div
+            {@attach onboarding("actionBar.musicVolume")}
+            class="audio-manager-player-volume flex items-center justify-center"
+        >
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div

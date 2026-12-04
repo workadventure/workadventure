@@ -333,4 +333,21 @@ export default {
             rights: "Derzeit kann jede angemeldete Person ein Gespräch aufnehmen. Fügen Sie einen Tag hinzu, zum Beispiel **admin**, um Aufnahmen diesen Personen vorzubehalten, und speichern Sie dann.",
         },
     },
+    app: {
+        allSettings: "Klicken Sie auf **{settings}**.",
+        awayMode: {
+            title: "Bleiben Sie in einem anderen Fenster sichtbar",
+            open: "Während Sie in einem anderen Fenster waren, war Ihre Kamera aus: Das ist der Abwesenheitsmodus. Öffnen Sie dieses Menü, um das zu ändern.",
+            camera: "Schalten Sie das ein: Ihre Kamera bleibt an, wenn Sie in ein anderes Fenster wechseln, und Leute, die vorbeikommen, sehen Sie weiterhin.",
+        },
+        notifications: {
+            title: "Wissen, wann Ihnen jemand schreibt",
+            open: "Während Sie in einem anderen Fenster waren, sind Nachrichten eingegangen. Öffnen Sie dieses Menü, um beim nächsten Mal benachrichtigt zu werden.",
+            switch: "Schalten Sie das ein und erlauben Sie dann Benachrichtigungen in Ihrem Browser: Sie erfahren, wenn Ihnen jemand schreibt oder mit Ihnen sprechen möchte, auch in einem anderen Tab.",
+        },
+        blockAmbient: {
+            title: "Der Klang dieses Ortes",
+            volume: "Dieser Ort spielt Musik oder Geräusche ab. Machen Sie es hier leiser oder klicken Sie auf den Lautsprecher, um es stummzuschalten. Um nie Umgebungsgeräusche und Musik zu hören, aktivieren Sie **{block}** unter **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];

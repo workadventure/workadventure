@@ -330,4 +330,21 @@ export default {
             rights: "For now, anyone logged in can record a conversation. Add a tag, **admin** for example, to keep recording to them, then save.",
         },
     },
+    app: {
+        allSettings: "Click **{settings}**.",
+        awayMode: {
+            title: "Stay visible in another window",
+            open: "While you were in another window, your camera was off: that is away mode. Open this menu to change it.",
+            camera: "Turn this on: your camera stays on when you switch to another window, and people walking by still see you.",
+        },
+        notifications: {
+            title: "Know when someone writes to you",
+            open: "Messages arrived while you were in another window. Open this menu to be notified next time.",
+            switch: "Turn this on, then allow notifications in your browser: you will know when someone writes to you or comes to talk to you, even in another tab.",
+        },
+        blockAmbient: {
+            title: "The sound of this place",
+            volume: "This place plays music or sound. Lower it here, or click the speaker to mute it. To never hear ambient sounds and music, turn on **{block}** in **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];

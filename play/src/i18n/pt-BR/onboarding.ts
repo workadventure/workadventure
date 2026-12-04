@@ -330,4 +330,21 @@ export default {
             rights: "Por enquanto, qualquer pessoa conectada pode gravar uma conversa. Adicione uma tag, **admin** por exemplo, para reservar a gravação a quem a tiver, depois salve.",
         },
     },
+    app: {
+        allSettings: "Clique em **{settings}**.",
+        awayMode: {
+            title: "Continue visível em outra janela",
+            open: "Enquanto você estava em outra janela, sua câmera estava desligada: é o modo ausente. Abra este menu para mudar isso.",
+            camera: "Ative isto: sua câmera continua ligada quando você muda para outra janela, e quem passa ainda vê você.",
+        },
+        notifications: {
+            title: "Saiba quando alguém escreve para você",
+            open: "Chegaram mensagens enquanto você estava em outra janela. Abra este menu para ser avisado da próxima vez.",
+            switch: "Ative isto e depois permita as notificações no navegador: você saberá quando alguém escrever para você ou vier falar com você, mesmo em outra aba.",
+        },
+        blockAmbient: {
+            title: "O som deste lugar",
+            volume: "Este lugar toca música ou som. Abaixe aqui, ou clique no alto-falante para silenciar. Para nunca ouvir sons ambientes e música, ative **{block}** em **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];

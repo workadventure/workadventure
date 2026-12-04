@@ -329,4 +329,21 @@ export default {
             rights: "Op dit moment kan iedereen die is ingelogd een gesprek opnemen. Voeg een tag toe, bijvoorbeeld **admin**, om opnemen voor hen te houden, en sla daarna op.",
         },
     },
+    app: {
+        allSettings: "Klik op **{settings}**.",
+        awayMode: {
+            title: "Blijf zichtbaar vanuit een ander venster",
+            open: "Terwijl je in een ander venster was, stond je camera uit: dat is de afwezigheidsmodus. Open dit menu om dat te veranderen.",
+            camera: "Zet dit aan: je camera blijft aan als je naar een ander venster gaat, en mensen die langslopen zien je nog steeds.",
+        },
+        notifications: {
+            title: "Weet wanneer iemand je schrijft",
+            open: "Er kwamen berichten binnen terwijl je in een ander venster was. Open dit menu om de volgende keer een melding te krijgen.",
+            switch: "Zet dit aan en sta daarna meldingen toe in je browser: je weet dan wanneer iemand je schrijft of met je komt praten, ook in een ander tabblad.",
+        },
+        blockAmbient: {
+            title: "Het geluid van deze plek",
+            volume: "Deze plek speelt muziek of geluid af. Zet het hier zachter, of klik op de luidspreker om het te dempen. Wil je nooit omgevingsgeluiden en muziek horen? Zet **{block}** aan in **{settings}**.",
+        },
+    },
 } satisfies Translation["onboarding"];
