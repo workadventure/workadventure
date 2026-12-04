@@ -87,7 +87,7 @@
             <!-- Images and videos keep their own size, and one shows whole in the body. -->
             <div
                 class={[
-                    "text-base leading-relaxed text-white/90 [&>:first-child]:mt-0 [&>:last-child]:mb-0",
+                    "onboarding-text text-base leading-relaxed text-white/90 [&>:first-child]:mt-0 [&>:last-child]:mb-0",
                     "[&_a]:text-white [&_a]:underline [&_li]:mb-1 [&_ul]:list-disc [&_ul]:ps-5",
                     // The design system styles headings as screen titles: here they are sections of the text.
                     "[&_:is(h2,h3)]:[font-family:inherit] [&_:is(h2,h3)]:normal-case [&_:is(h2,h3)]:tracking-normal",

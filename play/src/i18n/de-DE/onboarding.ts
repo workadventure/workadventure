@@ -85,4 +85,39 @@ export default {
             text: "Wählen Sie ein Objekt aus dieser Liste und klicken Sie dann auf die Karte, um es zu platzieren.",
         },
     },
+    presence: {
+        status: {
+            title: "Sie müssen sich konzentrieren?",
+            open: "Öffnen Sie dieses Menü, um Ihren Status zu ändern.",
+            text: "Klicken Sie auf **{doNotDisturb}**. Dann kann niemand mehr ein Gespräch mit Ihnen beginnen!",
+        },
+        sayThink: {
+            title: "Etwas sagen oder denken",
+            open: "Klicken Sie auf diese Schaltfläche, um eine Nachricht über Ihrem Woka zu schreiben.",
+            say: {
+                title: "Sagen Sie etwas ohne Mikrofon",
+                text: "Klicken Sie auf **{say}** oder drücken Sie <kbd>{enter}</kbd> und schreiben Sie. Alle, die Ihren Woka sehen, können es lesen.",
+            },
+            think: {
+                title: "Hinterlassen Sie einen Gedanken",
+                text: "Klicken Sie auf **{think}** oder drücken Sie <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Ein Gedanke bleibt über Ihrem Kopf, bis Sie sich bewegen.",
+            },
+        },
+        emotes: {
+            title: "Reagieren Sie mit einem Emote",
+            open: "Klicken Sie auf diese Schaltfläche, um Ihre Emotes zu sehen.",
+            pick: "Wählen Sie ein Emote, um zu reagieren. Die Tasten <kbd>{first}</kbd> bis <kbd>{last}</kbd> bewirken dasselbe.",
+            edit: "Klicken Sie auf **{edit}**, um ein beliebiges anderes Emote auszuwählen.",
+        },
+        companion: {
+            title: "Nehmen Sie einen Begleiter mit",
+            open: "Sie mögen Katzen und Hunde? Öffnen Sie dieses Menü, um ein Haustier auszuwählen.",
+            text: "Klicken Sie auf **{companion}** und wählen Sie Ihren Begleiter. Er folgt Ihrem Woka überallhin.",
+        },
+        woka: {
+            title: "Ändern Sie Ihr Aussehen",
+            open: "Das Aussehen Ihres Woka ist nicht endgültig. Öffnen Sie dieses Menü, um es zu ändern.",
+            text: "Klicken Sie auf **{woka}**, wann immer Sie anders aussehen möchten.",
+        },
+    },
 } satisfies Translation["onboarding"];

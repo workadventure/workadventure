@@ -341,6 +341,41 @@
         },
         {
           "type": "string",
+          "const": "emojiMenu.firstEmote",
+          "description": "First emote (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.edit",
+          "description": "Edit button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.say",
+          "description": "Say button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.think",
+          "description": "Think button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.doNotDisturb",
+          "description": "Do not disturb status (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.companion",
+          "description": "Companion entry (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.woka",
+          "description": "Woka entry (in the profile menu)"
+        },
+        {
+          "type": "string",
           "const": "mapEditor.tool.area",
           "description": "Area tool"
         },
@@ -380,6 +415,16 @@
         },
         {
           "type": "string",
+          "const": "emojiMenu",
+          "description": "Emoji menu"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu",
+          "description": "Profile menu"
+        },
+        {
+          "type": "string",
           "const": "mapEditor",
           "description": "Map editor"
         },
@@ -410,6 +455,31 @@
           "type": "string",
           "const": "wa.mapEditor.furniture",
           "description": "Map editor: placing furniture (for map editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.status",
+          "description": "Tip: setting a status"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.sayThink",
+          "description": "Tip: saying and thinking"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.emotes",
+          "description": "Tip: emotes"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.companion",
+          "description": "Tip: adding a companion"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.woka",
+          "description": "Tip: changing the Woka's look"
         },
         {
           "type": "string",

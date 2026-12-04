@@ -82,4 +82,39 @@ export default {
             text: "이 목록에서 오브젝트를 선택한 다음 맵을 클릭해 배치하세요.",
         },
     },
+    presence: {
+        status: {
+            title: "집중이 필요한가요?",
+            open: "이 메뉴를 열어 상태를 변경하세요.",
+            text: "**{doNotDisturb}**을(를) 클릭하세요. 이제 아무도 나와 대화를 시작할 수 없습니다!",
+        },
+        sayThink: {
+            title: "말하기 또는 생각하기",
+            open: "이 버튼을 클릭하여 Woka 위에 메시지를 쓰세요.",
+            say: {
+                title: "마이크 없이 말하기",
+                text: "**{say}**을(를) 클릭하거나 <kbd>{enter}</kbd> 키를 누르고 입력하세요. 내 Woka를 볼 수 있는 모든 사람이 읽을 수 있습니다.",
+            },
+            think: {
+                title: "생각 남기기",
+                text: "**{think}**을(를) 클릭하거나 <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd> 키를 누르세요. 생각은 이동할 때까지 머리 위에 남아 있습니다.",
+            },
+        },
+        emotes: {
+            title: "이모트로 반응하기",
+            open: "이 버튼을 클릭하여 이모트를 확인하세요.",
+            pick: "이모트를 골라 반응해 보세요. <kbd>{first}</kbd>~<kbd>{last}</kbd> 키로도 할 수 있습니다.",
+            edit: "다른 이모트를 고르려면 **{edit}**을(를) 클릭하세요.",
+        },
+        companion: {
+            title: "동반자와 함께하기",
+            open: "고양이와 강아지를 좋아하세요? 이 메뉴를 열어 반려동물을 골라 보세요.",
+            text: "**{companion}**을(를) 클릭하고 마음에 드는 동반자를 고르세요. 어디든 Woka를 따라다닙니다.",
+        },
+        woka: {
+            title: "모습 바꾸기",
+            open: "Woka의 모습은 언제든지 바꿀 수 있습니다. 이 메뉴를 열어 변경하세요.",
+            text: "새로운 모습을 원할 때 언제든지 **{woka}**을(를) 클릭하세요.",
+        },
+    },
 } satisfies Translation["onboarding"];

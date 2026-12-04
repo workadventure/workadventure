@@ -37,6 +37,10 @@ describe("renderMarkdown", () => {
         expect(html.querySelector("img")?.hasAttribute("onerror")).toBe(false);
     });
 
+    it("keeps the keys of a text as keys", () => {
+        expect(render("Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd>.").querySelectorAll("kbd")).toHaveLength(2);
+    });
+
     it("starts a new page at each `---` line", () => {
         const pages = renderPages("## One\n\nFirst.\n\n---\n\n## Two\n\nSecond.");
         expect(pages).toHaveLength(2);

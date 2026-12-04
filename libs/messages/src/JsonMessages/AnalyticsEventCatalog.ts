@@ -2288,6 +2288,9 @@ export const ANALYTICS_EVENTS = {
   ),
   "settings.opened": signal("The user opened the settings."),
   "settings.speaker.selected": signal("The user opened the speaker picker."),
+  "status.chosen": signal(
+    "The user chose a status other than Online in the profile menu.",
+  ),
   "user.business_card.opened": signal(
     "The user opened someone's business card.",
   ),

@@ -1,5 +1,5 @@
 import type { OnboardingAnchor } from "@workadventure/messages";
-import { isStepSkipped, stepAnchor, type OnboardingItem } from "./onboardingRules";
+import { isStepSkipped, stepAnchor, type OnboardingItem, type OnboardingStep } from "./onboardingRules";
 import { anchorNode } from "./OnboardingAnchors";
 import { startStep } from "./stepKinds";
 
@@ -37,6 +37,8 @@ export function runItem(item: OnboardingItem, hooks: RunHooks): () => void {
     // Bumped at each step change, so a late call from a step that is gone does nothing.
     let token = 0;
     let stopStep: (() => void) | undefined;
+    /** The steps that showed: one whose feature the user tried meanwhile still counts in the pips. */
+    const seen = new Set<OnboardingStep>();
     let started = false;
     let ended = false;
     const endCleanups: (() => void)[] = [];
@@ -62,7 +64,9 @@ export function runItem(item: OnboardingItem, hooks: RunHooks): () => void {
 
     // Whatever the step shows.
     function onKeyDown(event: KeyboardEvent) {
-        if (event.key === "Escape") {
+        // In a field, Escape closes what the field is in (the Say window), not the tip.
+        const inField = event.target instanceof Element && event.target.matches("input, textarea, [contenteditable]");
+        if (event.key === "Escape" && !inField) {
             finish("dismissed");
         }
     }
@@ -70,7 +74,6 @@ export function runItem(item: OnboardingItem, hooks: RunHooks): () => void {
     const show = (from: number) => {
         leaveStep();
         const used = hooks.used();
-        const shown = item.steps.filter((step) => !isStepSkipped(step, used));
         const i = item.steps.findIndex((step, n) => n >= from && !isStepSkipped(step, used));
         if (i === -1) {
             finish("done");
@@ -78,6 +81,8 @@ export function runItem(item: OnboardingItem, hooks: RunHooks): () => void {
         }
         index = i;
         const step = item.steps[i];
+        seen.add(step);
+        const shown = item.steps.filter((candidate) => seen.has(candidate) || !isStepSkipped(candidate, used));
         if (!started) {
             started = true;
             hooks.onStart(i);

@@ -1,5 +1,7 @@
 <script lang="ts">
     import { AvailabilityStatus } from "@workadventure/messages";
+    import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { resetAllStatusStoreExcept } from "../../../Rules/StatusRules/statusChangerFunctions";
     import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
     import { availabilityStatusStore } from "../../../Stores/MediaStore";
@@ -28,6 +30,10 @@
     };
     const handleClick = (newStatus: RequestedStatus | AvailabilityStatus.ONLINE | null) => {
         if (newStatus === AvailabilityStatus.ONLINE) newStatus = null;
+        // Enter on a focused button fires a click too, so this covers the keyboard.
+        if (newStatus !== null) {
+            analyticsClient.trackAdminEvent("status.chosen");
+        }
         resetAllStatusStoreExcept(newStatus);
         openedMenuStore.close("profileMenu");
     };
@@ -56,6 +62,8 @@
                 class="status-button group flex px-2 py-1 gap-2 items-center transition-all cursor-pointer text-sm text-neutral-100 w-full pointer-events-auto text-start rounded active:outline-none focus:outline-none"
                 class:justify-end={align === "end"}
                 class:disabled={$availabilityStatusStore === statusInformationValue.AvailabilityStatus}
+                {@attach statusInformationValue.AvailabilityStatus === AvailabilityStatus.DO_NOT_DISTURB &&
+                    onboarding("profileMenu.doNotDisturb")}
                 onkeyup={(e) => {
                     handleKeyPress(e, statusInformationValue.AvailabilityStatus);
                 }}

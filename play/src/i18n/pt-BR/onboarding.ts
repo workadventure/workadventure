@@ -84,4 +84,39 @@ export default {
             text: "Escolha um objeto nesta lista e clique no mapa para posicioná-lo.",
         },
     },
+    presence: {
+        status: {
+            title: "Precisa se concentrar?",
+            open: "Abra este menu para mudar seu status.",
+            text: "Clique em **{doNotDisturb}**. Ninguém mais poderá iniciar uma conversa com você!",
+        },
+        sayThink: {
+            title: "Falar ou pensar algo",
+            open: "Clique neste botão para escrever uma mensagem acima do seu Woka.",
+            say: {
+                title: "Diga algo sem microfone",
+                text: "Clique em **{say}**, ou pressione <kbd>{enter}</kbd>, e escreva. Todos que veem seu Woka podem ler.",
+            },
+            think: {
+                title: "Deixe um pensamento",
+                text: "Clique em **{think}**, ou pressione <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Um pensamento fica acima da sua cabeça até você se mover.",
+            },
+        },
+        emotes: {
+            title: "Reaja com um emoji",
+            open: "Clique neste botão para ver seus emojis.",
+            pick: "Escolha um emoji para reagir. As teclas <kbd>{first}</kbd> a <kbd>{last}</kbd> fazem o mesmo.",
+            edit: "Clique em **{edit}** para escolher qualquer outro emoji.",
+        },
+        companion: {
+            title: "Leve um companheiro com você",
+            open: "Gosta de gatos e cachorros? Abra este menu para escolher um bichinho.",
+            text: "Clique em **{companion}** e escolha o seu. Ele segue seu Woka por toda parte.",
+        },
+        woka: {
+            title: "Mude seu visual",
+            open: "O visual do seu Woka não é definitivo. Abra este menu para mudá-lo.",
+            text: "Clique em **{woka}** sempre que quiser um novo visual.",
+        },
+    },
 } satisfies Translation["onboarding"];
