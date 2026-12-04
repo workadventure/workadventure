@@ -79,6 +79,7 @@ export default {
         placeObject: {
             title: "摆放家具",
             text: "从列表中选择一个物品，然后点击地图进行摆放。",
+            move: "要浏览地图，请按住鼠标中键拖动，或按住 <kbd>{space}</kbd> 的同时点击并拖动。",
         },
     },
     conversation: {
@@ -109,6 +110,32 @@ export default {
             title: "带大家逛一逛",
             text: "点击此按钮，或按 {keys}。接受的人会跟您一起走。",
             textWithoutKey: "点击此按钮。接受的人会跟您一起走。",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "物体还能做更多",
+            text: "点击地图上的物体，为它添加链接、文件或声音。",
+        },
+        upload: {
+            title: "您自己的图片",
+            text: "把您的标志、海报或照片放到地图上：将图片拖放到这里，或点击选择一张。",
+        },
+        link: {
+            title: "从地图打开网站",
+            text: "点击这里，让此物体或区域打开一个网站或文档：共享白板、表单、您的内网。",
+        },
+        file: {
+            title: "分享文档",
+            text: "点击这里，让此物体或区域打开一个文件，例如 PDF 或图片。",
+        },
+        sound: {
+            title: "添加声音",
+            text: "点击这里播放声音或音乐。",
+        },
+        searchable: {
+            title: "易于查找",
+            text: "开启后，可在 **{explore}** 中按名称搜索到此物体或区域。",
         },
     },
     chat: {
