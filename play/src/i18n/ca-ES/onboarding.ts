@@ -144,6 +144,63 @@ export default {
             title: "Fàcil de trobar",
             text: "Activa aquesta opció perquè aquest objecte o aquesta àrea es pugui trobar pel seu nom a **{explore}**.",
         },
+        areaTool: {
+            title: "Crea llocs, no només decoració",
+            text: "Fes clic aquí, després dibuixa una àrea al mapa i tria què hi passa: una sala de reunions, un escriptori, un racó tranquil…",
+        },
+        meetingRoom: {
+            title: "Una sala de reunions",
+            open: "Fes clic aquí per convertir aquesta àrea en una sala de reunions: tothom qui hi és s'uneix a la mateixa reunió, sigui on sigui.",
+            name: "Si vols, posa un nom a la sala. Les persones de dues àrees diferents amb el mateix nom de sala participen en la mateixa reunió.",
+            options: "Fes clic aquí per a més opcions.",
+            muted: "Útil en una sala de reunions gran amb molts participants: qui s'hi uneix té el micròfon desactivat i no interromp qui parla.",
+        },
+        desk: {
+            title: "Escriptoris per al teu equip",
+            open: "Fes clic aquí per convertir-la en un escriptori que algú pot tenir com a seu. Quan tens un escriptori, es converteix en el teu punt de partida.",
+            claimMode:
+                "**{dynamic}**: qualsevol persona amb les etiquetes permeses el pot reclamar com a seu. **{static}**: tu tries a qui pertany.",
+        },
+        silent: {
+            title: "Una zona tranquil·la",
+            open: "Quan algú és en una àrea silenciosa, ningú no hi pot començar una conversa amb aquesta persona: la gent ve aquí per concentrar-se.",
+        },
+        start: {
+            title: "On arriba la gent",
+            open: "Fes clic aquí perquè la gent arribi a aquesta àrea.",
+            type: "**{default}**: la gent arriba aquí quan obre el mapa. **{hash}**: només qui arriba per un enllaç que acaba amb **#** i el nom d'aquesta àrea, un enllaç que comparteixes o la sortida d'un altre mapa.",
+            name: "Aquest és el nom que va després del **#**, i el que ofereixen les sortides d'altres mapes. Fes-lo únic, sense espais.",
+        },
+        exit: {
+            title: "Una porta a un altre mapa",
+            open: "Fes clic aquí per portar la gent a un altre mapa quan hi entri.",
+            map: "Tria el mapa on van.",
+            startArea:
+                "Després, on hi arriben: la seva àrea d'inici per defecte o una de les seves àrees d'inici amb nom.",
+        },
+        tooltip: {
+            title: "Un missatge a l'entrada",
+            open: "Fes clic aquí per mostrar informació a qui hi entra.",
+            text: "Escriu-la aquí. Tria quant de temps es mostra, o deixa-la visible.",
+        },
+        focusable: {
+            title: "Enquadra tota l'àrea",
+            open: "Fes clic aquí perquè la vista faci zoom a tota l'àrea quan algú hi entra: per a un escenari o una taula de reunions.",
+            margin: "Deixa una mica d'espai al voltant de l'àrea perquè també se'n vegin les vores.",
+        },
+        podium: {
+            title: "Parla a tota una audiència",
+            open: "Fes clic aquí per convertir-la en un pòdium: qui hi és parla a tothom de l'àrea d'audiència corresponent.",
+            name: "Posa-li un nom. Després fes clic a l'àrea de la seva audiència al mapa, o dibuixa-la.",
+            audience: "Fes clic aquí per convertir aquesta àrea en l'audiència.",
+            link: "Tria el pòdium en aquesta llista: tothom d'aquesta àrea sentirà qui hi és.",
+        },
+        rights: {
+            title: "Tria qui hi entra",
+            open: "Fes clic aquí per triar qui pot entrar en aquesta àrea i qui la pot modificar.",
+            edit: "**{edit}**: els membres amb una d'aquestes etiquetes poden col·locar, modificar o treure objectes en aquesta àrea, encara que normalment no tinguin accés a l'editor de mapes.",
+            access: "**{access}**: només els membres amb una d'aquestes etiquetes poden entrar a l'àrea. Deixa-ho buit perquè hi pugui entrar tothom.",
+        },
     },
     chat: {
         add: {

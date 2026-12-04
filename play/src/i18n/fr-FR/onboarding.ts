@@ -144,6 +144,63 @@ export default {
             title: "Facile à trouver",
             text: "Activez cette option pour qu'on trouve cet objet ou cette zone par son nom dans **{explore}**.",
         },
+        areaTool: {
+            title: "Créez des lieux, pas seulement un décor",
+            text: "Cliquez ici, puis tracez une zone sur la carte et choisissez ce qui s'y passe : une salle de réunion, un bureau, un coin calme…",
+        },
+        meetingRoom: {
+            title: "Une salle de réunion",
+            open: "Cliquez ici pour faire de cette zone une salle de réunion : tous ceux qui y entrent rejoignent la même réunion, où qu'ils se trouvent.",
+            name: "Donnez un nom à la salle si vous le souhaitez. Les personnes présentes dans deux zones différentes avec le même nom de salle participent à la même réunion.",
+            options: "Cliquez ici pour plus d'options.",
+            muted: "Utile dans une grande salle de réunion avec beaucoup de participants : les personnes qui arrivent ont leur micro coupé et n'interrompent pas l'orateur.",
+        },
+        desk: {
+            title: "Des bureaux pour votre équipe",
+            open: "Cliquez ici pour en faire un bureau que quelqu'un peut s'approprier. Quand vous avez un bureau, il devient votre point de départ.",
+            claimMode:
+                "**{dynamic}** : toute personne ayant les tags autorisés peut se l'approprier. **{static}** : vous choisissez son propriétaire.",
+        },
+        silent: {
+            title: "Une zone calme",
+            open: "Quand quelqu'un se trouve dans une zone silencieuse, personne ne peut y démarrer une conversation avec lui : on y vient pour se concentrer.",
+        },
+        start: {
+            title: "Où arrivent les gens",
+            open: "Cliquez ici pour que les gens arrivent dans cette zone.",
+            type: "**{default}** : les gens arrivent ici quand ils ouvrent la carte. **{hash}** : seulement ceux qui arrivent par un lien qui se termine par **#** et le nom de cette zone, un lien que vous partagez ou la sortie d'une autre carte.",
+            name: "C'est le nom qui suit le **#**, et celui que proposent les sorties des autres cartes. Choisissez un nom unique, sans espaces.",
+        },
+        exit: {
+            title: "Une porte vers une autre carte",
+            open: "Cliquez ici pour emmener les gens vers une autre carte quand ils entrent dans la zone.",
+            map: "Choisissez la carte où ils vont.",
+            startArea:
+                "Puis l'endroit où ils arrivent : sa zone de départ par défaut, ou l'une de ses zones de départ nommées.",
+        },
+        tooltip: {
+            title: "Un message à l'entrée",
+            open: "Cliquez ici pour montrer une information aux personnes qui entrent dans la zone.",
+            text: "Écrivez-la ici. Choisissez combien de temps elle reste à l'écran, ou laissez-la affichée.",
+        },
+        focusable: {
+            title: "Cadrez toute la zone",
+            open: "Cliquez ici pour que la vue zoome sur toute la zone quand quelqu'un y entre : pour une scène ou une table de réunion.",
+            margin: "Laissez un peu d'espace autour de la zone, pour que ses bords soient visibles aussi.",
+        },
+        podium: {
+            title: "Parlez à toute une audience",
+            open: "Cliquez ici pour en faire un podium : qui s'y trouve parle à tout le monde dans la zone d'audience correspondante.",
+            name: "Donnez-lui un nom. Puis cliquez sur la zone de son audience sur la carte, ou tracez-la.",
+            audience: "Cliquez ici pour faire de cette zone l'audience.",
+            link: "Choisissez le podium dans cette liste : tout le monde dans cette zone entend alors la personne qui s'y trouve.",
+        },
+        rights: {
+            title: "Choisissez qui peut entrer",
+            open: "Cliquez ici pour choisir qui peut entrer dans cette zone, et qui peut la modifier.",
+            edit: "**{edit}** : les membres ayant l'un de ces tags peuvent placer, modifier ou supprimer des objets dans cette zone, même s'ils n'ont normalement pas accès à l'éditeur de carte.",
+            access: "**{access}** : seuls les membres ayant l'un de ces tags peuvent entrer dans la zone. Laissez vide pour que tout le monde puisse entrer.",
+        },
     },
     chat: {
         add: {

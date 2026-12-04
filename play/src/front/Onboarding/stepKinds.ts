@@ -18,7 +18,7 @@ import type {
     SimulatedConversationStep,
 } from "./onboardingRules";
 import type { ItemRun } from "./ItemRunner";
-import { anchorClicked, anchorNode, anchorsChanged } from "./OnboardingAnchors";
+import { anchorClicked, anchorNode, anchorsChanged, revealAnchor } from "./OnboardingAnchors";
 import { startSimulatedConversation } from "./SimulatedConversation";
 import { renderMarkdown, renderPages } from "./renderMarkdown";
 
@@ -140,8 +140,13 @@ const popover: StepKind<PopoverStep> = (step, run, view) => {
         });
     };
 
+    // Once per step: the user may scroll the panel back.
+    let revealed = false;
     const update = () => {
         const target = anchorNode(step.anchor);
+        if (!target && !shown && !revealed) {
+            revealed = revealAnchor(step.anchor);
+        }
         if (target === node) {
             return;
         }
@@ -174,7 +179,11 @@ const popover: StepKind<PopoverStep> = (step, run, view) => {
             lostTimer = setTimeout(() => {
                 lostTimer = undefined;
                 if (!anchorNode(step.anchor)) {
-                    run.back();
+                    if (step.advance === "leave") {
+                        run.complete();
+                    } else {
+                        run.back();
+                    }
                 }
             }, LOST_GRACE_MS);
         }
@@ -184,7 +193,7 @@ const popover: StepKind<PopoverStep> = (step, run, view) => {
         if (!shown) {
             run.anchorMissing();
         }
-    }, ANCHOR_WAIT_MS);
+    }, step.waitMs ?? ANCHOR_WAIT_MS);
     const unsubscribe = anchorsChanged.subscribe(update);
     const clicks = anchorClicked.subscribe((anchor) => {
         // Whatever `advance` says: the user did what the step points at.

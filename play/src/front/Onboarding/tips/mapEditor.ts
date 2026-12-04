@@ -3,7 +3,7 @@ import { LL } from "../../../i18n/i18n-svelte";
 import { mapEditorMenuVisibleStore } from "../../Stores/MenuStore";
 import { gameSceneStore } from "../../Stores/GameSceneStore";
 import { mapEditorSelectedEntityPrefabStore } from "../../Stores/MapEditorStore";
-import type { BuiltinOnboardingItem } from "../onboardingRules";
+import type { BuiltinOnboardingItem, PopoverStep } from "../onboardingRules";
 
 /** Tours of the map editor, for the users who can edit the map. */
 
@@ -151,3 +151,134 @@ export const searchableTip: BuiltinOnboardingItem = {
         },
     ],
 };
+
+export const areaToolTip: BuiltinOnboardingItem = {
+    id: "wa.mapEditor.areaTool",
+    kind: "tour",
+    title: () => get(LL).onboarding.mapEditor.areaTool.title(),
+    audience: editors,
+    // The tool then shows how to draw an area, with an animation.
+    when: { minDaysSinceFirstVisit: 3, onAnchor: "mapEditor.tool.area" },
+    skipIfUsed: ["mapEditor.tool.area"],
+    steps: [
+        {
+            type: "popover",
+            anchor: "mapEditor.tool.area",
+            side: "left",
+            title: () => get(LL).onboarding.mapEditor.areaTool.title(),
+            text: () => get(LL).onboarding.mapEditor.areaTool.text(),
+        },
+    ],
+};
+
+type AreaTourName =
+    | "meetingRoom"
+    | "desk"
+    | "silent"
+    | "start"
+    | "exit"
+    | "tooltip"
+    | "focusable"
+    | "podium"
+    | "rights";
+type AreaTourStep = Pick<PopoverStep, "anchor" | "text" | "advance" | "waitMs">;
+
+/**
+ * A tour of an option of an area: its button, which adds the option and opens its form, then the fields of the form.
+ * The button only shows while the area does not have the option. A click on it is a use, which skips the first step,
+ * and so the tour: an item-level use would end the tour at that click, before the form.
+ */
+function areaTour(name: AreaTourName, day: number, [button, ...fields]: AreaTourStep[]): BuiltinOnboardingItem {
+    const title = () => get(LL).onboarding.mapEditor[name].title();
+    return {
+        id: `wa.mapEditor.${name}` as const,
+        kind: "tour",
+        title,
+        audience: editors,
+        when: { minDaysSinceFirstVisit: day, onAnchor: button.anchor },
+        steps: [
+            { type: "popover", side: "left", title, advance: "click", skipIfUsed: button.anchor, ...button },
+            ...fields.map((field): PopoverStep => ({ type: "popover", side: "left", title, ...field })),
+        ],
+    };
+}
+
+const area = () => get(LL).onboarding.mapEditor;
+const properties = () => get(LL).mapEditor.properties;
+
+export const meetingRoomTip = areaTour("meetingRoom", 4, [
+    { anchor: "mapEditor.property.meetingRoom", text: () => area().meetingRoom.open() },
+    // Areas with the same room name share their meeting.
+    { anchor: "mapEditor.meetingRoom.name", text: () => area().meetingRoom.name() },
+    { anchor: "mapEditor.meetingRoom.options", advance: "click", text: () => area().meetingRoom.options() },
+    // In the dialog of the more options.
+    { anchor: "mapEditor.meetingRoom.muted", text: () => area().meetingRoom.muted() },
+]);
+
+export const deskTip = areaTour("desk", 4, [
+    { anchor: "mapEditor.property.desk", text: () => area().desk.open() },
+    {
+        anchor: "mapEditor.desk.claimMode",
+        text: () =>
+            area().desk.claimMode({
+                dynamic: properties().personalAreaPropertyData.dynamicAccessClaimMode(),
+                static: properties().personalAreaPropertyData.staticAccessClaimMode(),
+            }),
+    },
+]);
+
+export const silentTip = areaTour("silent", 6, [
+    { anchor: "mapEditor.property.silent", text: () => area().silent.open() },
+]);
+
+export const startTip = areaTour("start", 6, [
+    { anchor: "mapEditor.property.start", text: () => area().start.open() },
+    {
+        anchor: "mapEditor.start.type",
+        text: () =>
+            area().start.type({
+                default: properties().start.defaultMenuItem(),
+                hash: properties().start.hashMenuItem(),
+            }),
+    },
+    // The name of the area is the one after the #, and the one the exits of other maps offer.
+    { anchor: "mapEditor.areaName", text: () => area().start.name() },
+]);
+
+export const exitTip = areaTour("exit", 8, [
+    { anchor: "mapEditor.property.exit", text: () => area().exit.open() },
+    { anchor: "mapEditor.exit.map", text: () => area().exit.map() },
+    // The list shows once a map is chosen.
+    { anchor: "mapEditor.exit.startArea", waitMs: 60_000, text: () => area().exit.startArea() },
+]);
+
+export const tooltipTip = areaTour("tooltip", 8, [
+    { anchor: "mapEditor.property.tooltip", text: () => area().tooltip.open() },
+    { anchor: "mapEditor.tooltip.text", text: () => area().tooltip.text() },
+]);
+
+export const focusableTip = areaTour("focusable", 10, [
+    { anchor: "mapEditor.property.focusable", text: () => area().focusable.open() },
+    { anchor: "mapEditor.focusable.margin", text: () => area().focusable.margin() },
+]);
+
+export const podiumTip = areaTour("podium", 12, [
+    { anchor: "mapEditor.property.podium", text: () => area().podium.open() },
+    // Done when the user leaves this area for the audience's.
+    { anchor: "mapEditor.podium.name", advance: "leave", text: () => area().podium.name() },
+    // On another area, which the user may still have to draw.
+    { anchor: "mapEditor.property.audience", advance: "click", waitMs: 180_000, text: () => area().podium.audience() },
+    { anchor: "mapEditor.audience.podium", text: () => area().podium.link() },
+]);
+
+export const rightsTip = areaTour("rights", 12, [
+    { anchor: "mapEditor.property.rights", text: () => area().rights.open() },
+    {
+        anchor: "mapEditor.rights.edit",
+        text: () => area().rights.edit({ edit: properties().restrictedRightsPropertyData.rightWriteTitle() }),
+    },
+    {
+        anchor: "mapEditor.rights.access",
+        text: () => area().rights.access({ access: properties().restrictedRightsPropertyData.rightReadTitle() }),
+    },
+]);
