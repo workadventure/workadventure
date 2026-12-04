@@ -49,6 +49,7 @@ const matrixSessionOwner = "matrixSessionOwner";
 const requestedStatus = "RequestedStatus";
 const matrixGuest = "matrixGuest";
 const pwaInstallPromptShownKey = "workadventure_pwa_install_prompt_shown";
+const startsKey = "workadventure_starts";
 const volumeProximityDiscussion = "volumeProximityDiscussion";
 const foldersOpened = "foldersOpened";
 const ignoredSuggestedRoomIdsKey = "ignoredSuggestedRoomIds";
@@ -280,6 +281,13 @@ class LocalUserStore {
 
     getLanguage(): string | null {
         return localStorage.getItem(languageKey);
+    }
+
+    /** Counts one more start of WorkAdventure in this browser (a page load), and returns how many there were. */
+    countStart(): number {
+        const starts = (parseInt(localStorage.getItem(startsKey) ?? "", 10) || 0) + 1;
+        localStorage.setItem(startsKey, String(starts));
+        return starts;
     }
 
     hasPwaInstallPromptBeenShown(): boolean {

@@ -342,6 +342,10 @@ export default {
             open: "Chegaram mensagens enquanto você estava em outra janela. Abra este menu para ser avisado da próxima vez.",
             switch: "Ative isto e depois permita as notificações no navegador: você saberá quando alguém escrever para você ou vier falar com você, mesmo em outra aba.",
         },
+        desktop: {
+            title: "Baixe o aplicativo desktop",
+            text: "O WorkAdventure tem um aplicativo próprio para o seu computador. Uma minijanela mantém seus colegas à vista enquanto você trabalha em outros aplicativos, você pode fazer anotações nas telas que compartilha e ele pode iniciar junto com o computador.\n\n[Baixar o aplicativo desktop]({url})",
+        },
         blockAmbient: {
             title: "O som deste lugar",
             volume: "Este lugar toca música ou som. Abaixe aqui, ou clique no alto-falante para silenciar. Para nunca ouvir sons ambientes e música, ative **{block}** em **{settings}**.",

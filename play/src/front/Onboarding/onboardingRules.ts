@@ -12,9 +12,10 @@ export type Text = () => string;
 
 /**
  * What a user can have used: an anchor (clicked, or a shortcut for it), or, for built-in items, an analytics event the
- * front sent (see `AnalyticsClient.eventNamesSent`). World items name anchors only: event names are no public contract.
+ * front sent (see `AnalyticsClient.eventNamesSent`), or "desktopApp", which the scheduler records when the page runs in the
+ * desktop app. World items name anchors only: event names are no public contract.
  */
-export type UsedKey = OnboardingAnchor | AnalyticsEventName;
+export type UsedKey = OnboardingAnchor | AnalyticsEventName | "desktopApp";
 
 interface StepBase {
     /** The step never shows to someone who already used this. */
@@ -92,6 +93,11 @@ export interface OnboardingItem {
     when?: {
         /** Day 0 is `firstVisit`. */
         minDaysSinceFirstVisit?: number;
+        /**
+         * Built-in items only: the item comes back this many days after it last ended, once per entry, unless it was
+         * skipped (the user did what it is about). `[30, 60]`: 30 days after the first time, 60 after the second.
+         */
+        repeatAfterDays?: readonly number[];
         maxDaysSinceFirstVisit?: number;
         /** ISO date. */
         expiresAt?: string;
@@ -126,8 +132,14 @@ export const OnboardingState = z.object({
     firstVisit: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     optedOut: z.literal(true).optional(),
     lastAutoStartAt: z.string().optional(),
-    /** `at` is when the item ended, for `after`. */
-    items: z.record(z.object({ status: z.enum(["done", "dismissed", "skipped"]), at: z.string() })),
+    /** `at` is when the item ended, for `after`. `times` is how often it was shown, for `repeatAfterDays` (1 if absent). */
+    items: z.record(
+        z.object({
+            status: z.enum(["done", "dismissed", "skipped"]),
+            at: z.string(),
+            times: z.number().int().min(1).optional(),
+        }),
+    ),
     /** Anchors clicked at least once. Plain strings, so a removed anchor does not invalidate the state. */
     used: z.array(z.string()),
     /** Items asked for in the Help menu while their first anchor was not on screen: each starts when it shows up. */
@@ -158,6 +170,14 @@ export function newState(now: Date): OnboardingState {
 }
 
 /** Calendar days from the first visit to `now`, in local time. */
+/** An item that repeats, whose next showing is due. A skipped one never comes back: the user did what it is about. */
+function comesBack(item: OnboardingItem, record: OnboardingState["items"][string], now: Date): boolean {
+    const gap = item.when?.repeatAfterDays?.[(record.times ?? 1) - 1];
+    return (
+        record.status !== "skipped" && gap !== undefined && now.getTime() - Date.parse(record.at) >= gap * 86_400_000
+    );
+}
+
 export function daysSinceFirstVisit(state: OnboardingState, now: Date): number {
     const [year, month, day] = state.firstVisit.split("-").map(Number);
     const first = Date.UTC(year, month - 1, day);
@@ -303,7 +323,8 @@ export function decide(
     // Typed to return a `Reason`, so every way out of it gives one. Checks in this order.
     const decideItem = (item: OnboardingItem): Reason => {
         const when = item.when ?? {};
-        if (state.items[item.id]) {
+        const record = state.items[item.id];
+        if (record && !comesBack(item, record, ctx.now)) {
             return "seen";
         }
         // "Stop showing tips" stops tips only: announcements and the tutorial still start. A tip is passed over before
