@@ -24,7 +24,12 @@ What it changes:
 
 Differences you will notice in the chat:
 
+- The first time someone signs in, MAS shows an "Import your data / Create Account" page that creates their MAS
+  account. The following sign-ins skip it.
 - After signing in with the OIDC mock, MAS shows a confirmation page ("Continue to http://play.workadventure.localhost/?")
   before going back to WorkAdventure.
 - MAS does not add a number to a username that is already taken, as Synapse does. `User1` and `UserMatrix` share the
   email `john.doe@example.com`: whichever signs in first gets `@john.doe`, and the other one is refused with "User exists".
+- The login token MAS gives back to WorkAdventure expires within a minute, sooner than Synapse's (2 minutes). In dev
+  mode, the first load of the front can take longer than that in a fresh browser, and the chat then fails with
+  "Login token expired": reload the page once the front is built.

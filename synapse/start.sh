@@ -41,5 +41,8 @@ python -m synapse.app.homeserver \
     --report-stats=yes
 sudo chmod -R 777 /data
 
-sleep 10 && register_new_matrix_user -c /data/homeserver.yaml -u ${MATRIX_ADMIN_USER} -p ${MATRIX_ADMIN_PASSWORD} -a &
+# Without a password (docker-compose.mas.yaml), MAS owns the accounts and creates the admin itself.
+if [ -n "${MATRIX_ADMIN_PASSWORD}" ]; then
+    sleep 10 && register_new_matrix_user -c /data/homeserver.yaml -u ${MATRIX_ADMIN_USER} -p ${MATRIX_ADMIN_PASSWORD} -a &
+fi
 exec "/start.py"

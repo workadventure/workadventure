@@ -48,11 +48,10 @@ services:
     depends_on:
       mas:
         condition: service_started
-      # MAS checks with Synapse that the localpart is free.
-      synapse:
-        condition: service_healthy
 
   synapse:
+    environment:
+      MATRIX_ADMIN_PASSWORD: ""
     volumes:
       # Not read-only: synapse/start.sh runs chmod -R on /data.
       - ./synapse/homeserver.mas.template.yaml:/data/homeserver.template.yaml
