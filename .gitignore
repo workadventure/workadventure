@@ -26,3 +26,6 @@ synapse/media_store/*
 
 .vscode/settings.json
 play/src/i18n/ko-KR/*.backup
+
+# Certificates of the https dev stack (contrib/dev-certs/generate.sh)
+contrib/dev-certs/certs/

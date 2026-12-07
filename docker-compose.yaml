@@ -513,6 +513,8 @@ services:
       MATRIX_ADMIN_USER: admin
       MATRIX_ADMIN_PASSWORD: MySecretPassword
       JWT_SECRET: "$SECRET_KEY"
+      # Scheme of the public URLs in homeserver.yaml; docker-compose.https.yaml sets it to https.
+      WA_SCHEME: http
 
 #  coturn:
 #    image: coturn/coturn:4.5.2
