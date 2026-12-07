@@ -65,6 +65,7 @@ const zhCN: NativeStrings = {
     "menu.file": "文件",
     "menu.newTab": "新建标签页",
     "menu.closeTab": "关闭标签页",
+    "menu.reload": "重新加载",
     "menu.nextTab": "下一个标签页",
     "menu.previousTab": "上一个标签页",
     "menu.showTabBar": "显示标签栏",
