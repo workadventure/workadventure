@@ -964,6 +964,12 @@ export const ANALYTICS_EVENTS = {
         .string()
         .nullable()
         .describe("Group the room belongs to, when it has one."),
+      client: z
+        .enum(["browser", "pwa", "desktop"])
+        .optional()
+        .describe(
+          "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app. Absent from a page loaded before 1.36.",
+        ),
     }),
     description: "The user entered a room.",
   }),
