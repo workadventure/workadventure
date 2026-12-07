@@ -770,6 +770,23 @@ div.emoji-picker {
     left: -12px;
 }
 
+/* An onboarding tip is lighter than the panels it opens over (OnboardingPopover.svelte), and so is its arrow. */
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='bottom']::before {
+    @apply border-t-contrast-500;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='top']::before {
+    @apply border-b-contrast-500;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='right']::before {
+    @apply border-l-contrast-500;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='left']::before {
+    @apply border-r-contrast-500;
+}
+
 /* The element an onboarding popover points at. The ring is drawn inside: the action bar and the side panels clip
    what goes past their edges. */
 [data-onboarding-highlight] {
