@@ -57,7 +57,8 @@ export default defineConfig(({ mode }) => {
             origin: env.ASSETS_URL || undefined,
             ws: {
                 // workaround for development in docker
-                clientPort: 80,
+                // 443 with the https dev stack (docker-compose.https.yaml)
+                clientPort: Number(env.VITE_HMR_CLIENT_PORT || 80),
                 // The dev module graph is served same-origin under the play host (see the
                 // `play-vite` Traefik router in docker-compose.yaml), so pin the HMR websocket to
                 // the Vite host explicitly. Otherwise the client opens the HMR socket against the
