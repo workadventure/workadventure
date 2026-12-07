@@ -123,6 +123,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "{count} {{reunión|reuniones}}",
         noMeetings: "No hay reuniones en los próximos 7 días",
         scope: "Próximos 7 días · solo lectura",
+        calendarsShown: "{shown} de {total} calendarios",
+        chooseCalendars: "Elegir los calendarios mostrados",
+        primaryCalendar: "Calendario principal",
+        defaultSelectionHelp:
+            "Por defecto: tu calendario principal y los calendarios que te pertenecen. Los de tus compañeros quedan ocultos hasta que los marques. Tu elección se guarda en este dispositivo.",
         days: "Días",
         meetingsInProgress: "{count} reuniones en curso",
         inProgressCount: "{count} en curso",

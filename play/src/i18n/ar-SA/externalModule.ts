@@ -118,6 +118,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "عدد الاجتماعات: {count}",
         noMeetings: "لا توجد اجتماعات خلال الأيام السبعة القادمة",
         scope: "الأيام السبعة القادمة · للقراءة فقط",
+        calendarsShown: "{shown} من {total} تقويمات",
+        chooseCalendars: "اختيار التقويمات المعروضة",
+        primaryCalendar: "التقويم الرئيسي",
+        defaultSelectionHelp:
+            "افتراضيًا: تقويمك الرئيسي والتقويمات التي تملكها. تبقى تقويمات زملائك مخفية حتى تحددها. يُحفظ اختيارك على هذا الجهاز.",
         days: "الأيام",
         meetingsInProgress: "اجتماعات جارية: {count}",
         inProgressCount: "جارٍ الآن: {count}",

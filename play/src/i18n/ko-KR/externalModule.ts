@@ -119,6 +119,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "회의 {count}개",
         noMeetings: "앞으로 7일 동안 회의가 없습니다",
         scope: "향후 7일 · 읽기 전용",
+        calendarsShown: "캘린더 {total}개 중 {shown}개",
+        chooseCalendars: "표시할 캘린더 선택",
+        primaryCalendar: "기본 캘린더",
+        defaultSelectionHelp:
+            "기본값: 기본 캘린더와 내가 소유한 캘린더. 동료의 캘린더는 선택하기 전까지 숨겨집니다. 선택 내용은 이 기기에 저장됩니다.",
         days: "날짜",
         meetingsInProgress: "진행 중인 회의 {count}개",
         inProgressCount: "{count}개 진행 중",

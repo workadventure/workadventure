@@ -117,6 +117,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "การประชุม {count} รายการ",
         noMeetings: "ไม่มีการประชุมใน 7 วันข้างหน้า",
         scope: "7 วันข้างหน้า · อ่านอย่างเดียว",
+        calendarsShown: "{shown} จาก {total} ปฏิทิน",
+        chooseCalendars: "เลือกปฏิทินที่แสดง",
+        primaryCalendar: "ปฏิทินหลัก",
+        defaultSelectionHelp:
+            "ค่าเริ่มต้น: ปฏิทินหลักของคุณและปฏิทินที่คุณเป็นเจ้าของ ปฏิทินของเพื่อนร่วมงานจะซ่อนอยู่จนกว่าคุณจะเลือก การเลือกของคุณจะถูกเก็บไว้ในอุปกรณ์นี้",
         days: "วัน",
         meetingsInProgress: "การประชุมที่กำลังดำเนินอยู่ {count} รายการ",
         inProgressCount: "กำลังดำเนินอยู่ {count} รายการ",

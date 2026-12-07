@@ -26,6 +26,24 @@ export interface CalendarEventInterface {
      * Shown on the meeting once the agenda holds meetings from more than one calendar.
      */
     calendarName?: string;
+    /**
+     * Ids of the calendars holding this meeting (one per copy, once the module collapsed the copies), matching
+     * CalendarSourceInterface.id. A meeting without it is always shown.
+     */
+    calendarIds?: string[];
+}
+
+/** One calendar of the user's account, published by the calendar module so the user can pick the ones shown. */
+export interface CalendarSourceInterface {
+    id: string;
+    name: string;
+    /** The main calendar of the account: always shown. */
+    primary: boolean;
+    /**
+     * Shown unless the user unticked it: the calendars the user owns. A colleague's calendar the user can edit
+     * (a delegation) is not, or an assistant would see the meetings of everyone they manage.
+     */
+    selectedByDefault: boolean;
 }
 
 /**

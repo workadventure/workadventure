@@ -123,6 +123,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "{count} {{vergadering|vergaderingen}}",
         noMeetings: "Geen vergaderingen in de komende 7 dagen",
         scope: "Komende 7 dagen · alleen lezen",
+        calendarsShown: "{shown} van {total} agenda's",
+        chooseCalendars: "Getoonde agenda's kiezen",
+        primaryCalendar: "Hoofdagenda",
+        defaultSelectionHelp:
+            "Standaard: je hoofdagenda en de agenda's die van jou zijn. Agenda's van collega's blijven verborgen tot je ze aanvinkt. Je keuze wordt op dit apparaat bewaard.",
         days: "Dagen",
         meetingsInProgress: "{count} vergaderingen bezig",
         inProgressCount: "{count} bezig",
