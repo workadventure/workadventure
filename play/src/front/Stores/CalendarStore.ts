@@ -1,4 +1,5 @@
 import type { CalendarEventInterface, CalendarSourceInterface } from "@workadventure/shared-utils";
+import { isCalendarShown } from "@workadventure/shared-utils";
 import { derived, get, writable } from "svelte/store";
 import { z } from "zod";
 
@@ -24,11 +25,6 @@ function readSelection(): Record<string, boolean> {
 
 /** The user's choices that differ from each calendar's default, by calendar id. Kept on this device. */
 export const calendarSelectionStore = writable<Record<string, boolean>>(readSelection());
-
-/** The main calendar is always shown; any other follows the user's choice, else its default. */
-export function isCalendarShown(source: CalendarSourceInterface, selection: Record<string, boolean>): boolean {
-    return source.primary || (selection[source.id] ?? source.selectedByDefault);
-}
 
 /** Ticks or unticks a calendar. A choice equal to the default is not kept, so the calendar follows its default again. */
 export function setCalendarChoice(source: CalendarSourceInterface, shown: boolean): void {

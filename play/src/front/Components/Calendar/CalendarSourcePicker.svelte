@@ -1,11 +1,7 @@
 <script lang="ts">
+    import { isCalendarShown } from "@workadventure/shared-utils";
     import LL from "../../../i18n/i18n-svelte";
-    import {
-        calendarSelectionStore,
-        calendarSourcesStore,
-        isCalendarShown,
-        setCalendarChoice,
-    } from "../../Stores/CalendarStore";
+    import { calendarSelectionStore, calendarSourcesStore, setCalendarChoice } from "../../Stores/CalendarStore";
 </script>
 
 <section

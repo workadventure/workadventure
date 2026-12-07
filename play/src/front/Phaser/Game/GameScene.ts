@@ -188,6 +188,7 @@ import { ExtensionModuleStatusSynchronization } from "../../Rules/StatusRules/Ex
 import { resetAllStatusStoreExcept } from "../../Rules/StatusRules/statusChangerFunctions";
 import {
     allCalendarEventsStore,
+    calendarSelectionStore,
     calendarSourcesStore,
     isActivatedStore as isCalendarActiveStore,
 } from "../../Stores/CalendarStore";
@@ -2696,6 +2697,7 @@ export class GameScene extends DirtyScene {
                         onExtensionModuleStatusChange: ExtensionModuleStatusSynchronization.onStatusChange,
                         calendarEventsStoreUpdate: allCalendarEventsStore.update,
                         calendarSourcesStoreUpdate: calendarSourcesStore.update,
+                        calendarSelectionStore,
                         todoListStoreUpdate: todoListsStore.update,
                         openCoWebSite: openCoWebSiteWithoutSource,
                         closeCoWebsite,

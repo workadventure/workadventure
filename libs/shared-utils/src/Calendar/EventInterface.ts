@@ -47,6 +47,14 @@ export interface CalendarSourceInterface {
 }
 
 /**
+ * Whether a calendar is shown, so read: the main calendar always; any other follows the user's choice (by calendar
+ * id, only the choices that differ from the default are kept), else its default.
+ */
+export function isCalendarShown(source: CalendarSourceInterface, selection: Record<string, boolean>): boolean {
+    return source.primary || (selection[source.id] ?? source.selectedByDefault);
+}
+
+/**
  * How far ahead the agenda looks: a week, so the user can see the days ahead and not only the next meeting.
  * A panel that stopped at midnight was empty every evening, and hid the 9am meeting the user needed to see
  * before logging off.

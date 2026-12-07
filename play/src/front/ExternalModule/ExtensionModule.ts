@@ -39,6 +39,11 @@ export interface ExtensionModuleOptions {
     calendarEventsStoreUpdate?: (this: void, updater: Updater<Map<string, CalendarEventInterface>>) => void;
     /** Publishes the calendars of the user's account, so the agenda can list them and the user pick the ones shown. */
     calendarSourcesStoreUpdate?: (this: void, updater: Updater<Map<string, CalendarSourceInterface>>) => void;
+    /**
+     * The user's choice of calendars (see isCalendarShown). A module reads only the calendars shown, and reads again
+     * when the choice changes.
+     */
+    calendarSelectionStore?: Readable<Record<string, boolean>>;
     todoListStoreUpdate?: (this: void, updater: Updater<Map<string, TodoListInterface>>) => void;
     openErrorScreen?(error: Error): void;
     logoutCallback?(): void;
