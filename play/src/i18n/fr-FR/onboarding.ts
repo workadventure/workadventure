@@ -306,4 +306,30 @@ export default {
             text: "Cliquez sur **{woka}** dès que vous avez envie de changer d'apparence.",
         },
     },
+    worldAdmin: {
+        openTab: "Ouvrez les réglages **{tab}**.",
+        announcement: {
+            title: "Envoyer une annonce",
+            open: "Écrivez à tout le monde d'un coup : cliquez ici pour envoyer une annonce.",
+            audience: "Choisissez qui la reçoit : les personnes de cette salle, ou toutes les salles du monde.",
+            place: "Pour rassembler les gens, choisissez une zone nommée : l'annonce aura un bouton qui les y emmène.",
+        },
+        goLive: {
+            title: "Parler à tout le monde",
+            open: "Cliquez ici pour parler à tout le monde d'un coup avec le mégaphone, où qu'ils soient sur la carte.",
+            start: "Passez en direct quand vous êtes prêt : tous ceux indiqués sous **{whoHears}** vous voient et vous entendent. Un micro suffit, la caméra est facultative.",
+        },
+        megaphoneSetup: {
+            title: "Configurer le mégaphone",
+            open: "Envie de vous adresser à tout le monde d'un coup, pour une réunion générale ou un événement ? Cliquez ici pour configurer le mégaphone.",
+            enable: "Activez le mégaphone.",
+            scope: "Choisissez qui entend un direct : les personnes de cette salle, ou de toutes les salles du monde.",
+            rights: "Choisissez qui peut passer en direct. Laissez vide et tout le monde le peut : ajoutez un tag, **admin** par exemple, pour le réserver à ceux qui l'ont. Puis sauvegardez : **{goLive}** apparaît dans leur menu **{menu}**.",
+        },
+        recordingSettings: {
+            title: "Choisir qui peut enregistrer",
+            open: "Cliquez ici pour choisir qui peut enregistrer les conversations de cette salle.",
+            rights: "Pour l'instant, toute personne connectée peut enregistrer une conversation. Ajoutez un tag, **admin** par exemple, pour réserver l'enregistrement à ceux qui l'ont, puis sauvegardez.",
+        },
+    },
 } satisfies Translation["onboarding"];

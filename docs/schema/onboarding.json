@@ -436,6 +436,31 @@
         },
         {
           "type": "string",
+          "const": "mapMenu.announcement",
+          "description": "Send an announcement entry (in the Tools menu), for world admins"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.goLive",
+          "description": "Go live entry (in the Tools menu), for users who can use the megaphone"
+        },
+        {
+          "type": "string",
+          "const": "announcement.audience",
+          "description": "Who receives it? (in Send an announcement)"
+        },
+        {
+          "type": "string",
+          "const": "announcement.place",
+          "description": "Place to join list (in Send an announcement)"
+        },
+        {
+          "type": "string",
+          "const": "goLive.start",
+          "description": "Go live button (in the Go live window)"
+        },
+        {
+          "type": "string",
           "const": "explorer.open",
           "description": "Explore the room button (bottom right, under the zoom)"
         },
@@ -716,6 +741,41 @@
         },
         {
           "type": "string",
+          "const": "mapEditor.tool.settings",
+          "description": "Configure my room tool, for users with full map editor rights"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.settings.megaphone",
+          "description": "Megaphone tab (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.settings.recording",
+          "description": "Recording tab (in Configure my room), for admins and editors"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.enabled",
+          "description": "Switch that turns the megaphone on (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.scope",
+          "description": "Scope list of the megaphone (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.rights",
+          "description": "Rights field of the megaphone (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.recording.rights",
+          "description": "Rights field of the recording settings (in Configure my room)"
+        },
+        {
+          "type": "string",
           "const": "tutorial.simulatedUser",
           "description": "Video of the tutorial's fake user"
         }
@@ -792,6 +852,16 @@
           "type": "string",
           "const": "tutorial",
           "description": "Tutorial"
+        },
+        {
+          "type": "string",
+          "const": "announcement",
+          "description": "Send an announcement window"
+        },
+        {
+          "type": "string",
+          "const": "goLive",
+          "description": "Go live window"
         }
       ]
     },
@@ -1030,6 +1100,26 @@
           "type": "string",
           "const": "wa.chat.phone",
           "description": "Tip: getting the chat's messages on a phone"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.announcement",
+          "description": "Tip: sending an announcement (for world admins)"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.goLive",
+          "description": "Tip: speaking to everyone with the megaphone"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.megaphoneSetup",
+          "description": "Tip: turning the megaphone on (for map editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.recordingSettings",
+          "description": "Tip: choosing who can record (for admins and editors)"
         }
       ]
     },
