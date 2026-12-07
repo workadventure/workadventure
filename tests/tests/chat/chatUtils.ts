@@ -74,10 +74,16 @@ class ChatUtils {
                 timeout: 1000,
             });
 
-            const oidcPage = await oidcPagePromise;
-            await oidcPage.getByText("Continue with OIDC Server Mock").click();
+            const authPage = await oidcPagePromise;
+            if (process.env.MATRIX_ADMIN_ACCESS_TOKEN) {
+                // With MAS, the button opens the MAS account page, where the user allows the cross-signing reset.
+                await authPage.getByRole("button", { name: "Finish reset" }).click();
+                await expect(authPage.getByText("Identity reset successfully")).toBeVisible();
+            } else {
+                await authPage.getByText("Continue with OIDC Server Mock").click();
+            }
             await page.getByText("Finish").click();
-            await oidcPage.close();
+            await authPage.close();
         }
 
         await page.getByTestId("passphraseInput").fill(DEFAULT_PASSPHRASE);

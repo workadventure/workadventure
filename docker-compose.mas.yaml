@@ -1,0 +1,75 @@
+# Delegates Matrix authentication to MAS (Matrix Authentication Service), like the target production setup.
+# docker compose -f docker-compose.yaml -f docker-compose.mas.yaml up -d
+# See docs/others/self-hosting/matrix.md. MAS runs on http://auth.workadventure.localhost.
+services:
+  mas-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mas
+      POSTGRES_PASSWORD: mas
+      POSTGRES_DB: mas
+    volumes:
+      - mas-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mas"]
+      interval: 2s
+      retries: 30
+
+  mas:
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    command: ["server", "--config", "/mas/config.yaml"]
+    volumes:
+      - ./contrib/mas:/mas:ro
+    depends_on:
+      mas-postgres:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mas.rule=Host(`auth.workadventure.localhost`)"
+      - "traefik.http.routers.mas.entryPoints=web"
+      - "traefik.http.routers.mas.service=mas"
+      # Login, logout and refresh of the Matrix client API are served by MAS, ahead of Synapse's router.
+      - "traefik.http.routers.mas-compat.rule=Host(`matrix.workadventure.localhost`) && PathRegexp(`^/_matrix/client/(r0|v3|unstable)/(login|logout|refresh)`)"
+      - "traefik.http.routers.mas-compat.entryPoints=web"
+      - "traefik.http.routers.mas-compat.priority=1000"
+      - "traefik.http.routers.mas-compat.service=mas"
+      - "traefik.http.services.mas.loadbalancer.server.port=8080"
+
+  # Creates the admin account and issues the pusher its admin token (MAS has no password login).
+  mas-init:
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0-debug
+    entrypoint: ["/busybox/sh", "/mas/init.sh"]
+    user: "0" # writes the token volume
+    environment:
+      MATRIX_ADMIN_USER: admin
+    volumes:
+      - ./contrib/mas:/mas:ro
+      - mas-token:/mas-token
+    depends_on:
+      mas:
+        condition: service_started
+
+  synapse:
+    environment:
+      MATRIX_ADMIN_PASSWORD: ""
+    volumes:
+      # Not read-only: synapse/start.sh runs chmod -R on /data.
+      - ./synapse/homeserver.mas.template.yaml:/data/homeserver.template.yaml
+    depends_on:
+      - mas
+
+  play:
+    # The pusher uses the token issued by mas-init instead of logging in with MATRIX_ADMIN_PASSWORD.
+    command: ["sh", "-c", "until [ -s /mas-token/token ]; do sleep 1; done; MATRIX_ADMIN_ACCESS_TOKEN=$$(cat /mas-token/token) exec npm run dev"]
+    volumes:
+      - mas-token:/mas-token:ro
+
+  reverse-proxy:
+    networks:
+      default:
+        aliases:
+          - "auth.workadventure.localhost"
+
+volumes:
+  mas-postgres:
+  mas-token:
