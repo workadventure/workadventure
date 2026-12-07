@@ -415,7 +415,7 @@ services:
               },
               {
                 "Type": "email",
-                "Value": "john.doe@example.com",
+                "Value": "user1@example.com",
                 "ValueType": "string"
               },
               {
