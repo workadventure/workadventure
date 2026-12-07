@@ -161,13 +161,13 @@ export function compressFiles(req: Request, res: Response, next: NextFunction): 
         }
 
         weakenEtag(res);
+        res.removeHeader("Content-Length");
+        res.removeHeader("Accept-Ranges");
         sizeHint = Number.isFinite(length) ? length : 0;
         if (res.statusCode === 304) {
             return undefined;
         }
         res.setHeader("Content-Encoding", encoding);
-        res.removeHeader("Content-Length");
-        res.removeHeader("Accept-Ranges");
         return encoding;
     }
 

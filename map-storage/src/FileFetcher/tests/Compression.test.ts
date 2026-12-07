@@ -267,6 +267,37 @@ describe.each([
     });
 });
 
+describe("compressFiles on 304 responses with pre-set Content-Length", () => {
+    it("drops the uncompressed Content-Length when revalidating a compressed representation", async () => {
+        const app = express();
+        app.use(compressFiles, (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Content-Length", String(tmj.length));
+            res.setHeader("ETag", '"raw-etag"');
+            res.setHeader("Accept-Ranges", "bytes");
+            res.status(304).end();
+        });
+        const server = app.listen(0);
+        try {
+            const port = (server.address() as AddressInfo).port;
+            const compressedReval = await request(port, "/map/office.tmj", { "Accept-Encoding": "br" });
+            expect(compressedReval.status).toBe(304);
+            expect(compressedReval.headers["content-encoding"]).toBeUndefined();
+            expect(compressedReval.headers["content-length"]).toBeUndefined();
+            expect(compressedReval.headers["accept-ranges"]).toBeUndefined();
+            expect(compressedReval.headers["etag"]).toBe('W/"raw-etag"');
+            expect(compressedReval.headers["vary"]).toContain("Accept-Encoding");
+
+            const identityReval = await request(port, "/map/office.tmj");
+            expect(identityReval.status).toBe(304);
+            expect(identityReval.headers["etag"]).toBe('"raw-etag"');
+            expect(identityReval.headers["content-length"]).toBe(String(tmj.length));
+        } finally {
+            server.close();
+        }
+    });
+});
+
 describe("negotiateEncoding", () => {
     it.each([
         [undefined, undefined],
