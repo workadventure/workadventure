@@ -344,6 +344,10 @@ export default {
             open: "Sono arrivati messaggi mentre eri in un'altra finestra. Apri questo menu per ricevere una notifica la prossima volta.",
             switch: "Attiva questa opzione, poi consenti le notifiche nel browser: saprai quando qualcuno ti scrive o viene a parlarti, anche in un'altra scheda.",
         },
+        desktop: {
+            title: "Scarica l’app desktop",
+            text: "WorkAdventure ha una sua app per il tuo computer. Una mini finestra tiene i tuoi colleghi sott’occhio mentre lavori in altre app, puoi fare annotazioni sugli schermi che condividi e può avviarsi insieme al computer.\n\n[Scarica l’app desktop]({url})",
+        },
         blockAmbient: {
             title: "Il suono di questo luogo",
             volume: "Questo luogo riproduce musica o suoni. Abbassa il volume qui, oppure fai clic sull'altoparlante per disattivarlo. Per non sentire mai suoni d'ambiente e musica, attiva **{block}** in **{settings}**.",

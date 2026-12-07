@@ -54,9 +54,9 @@ const ADMIN_TIPS = ["announcement", "goLive", "megaphoneSetup", "recordingSettin
 );
 /**
  * Tips that start at a moment any test can bring about: back from another window (another page of the test takes the
- * focus), or a map that plays a sound. Marked over like `AT_LOAD`.
+ * focus), a map that plays a sound, or the 3rd page load on a computer (the desktop app). Marked over like `AT_LOAD`.
  */
-const MOMENT_TIPS = ["awayMode", "notifications", "blockAmbient"].map((name) => `wa.app.${name}`);
+const MOMENT_TIPS = ["awayMode", "notifications", "blockAmbient", "desktop"].map((name) => `wa.app.${name}`);
 
 interface OnboardingState {
     firstVisit: string;
@@ -662,6 +662,46 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect(popover).toBeHidden();
         await expect(page.getByRole("slider")).toBeVisible();
         await expect.poll(async () => (await readOnboardingState(page))?.items[tipId]?.status).toBe("done");
+    });
+
+    test("The desktop app tip shows on a computer from the 3rd start, and comes back 30 days after", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const modal = page.getByTestId("onboarding-modal");
+        const tipId = "wa.app.desktop";
+        const reloadAfterStarts = async (starts: number, items: OnboardingState["items"]) => {
+            // The reload is one more start.
+            await page.evaluate((count) => localStorage.setItem("workadventure_starts", String(count)), starts - 1);
+            await reloadWithState(page, { firstVisit: localDateDaysAgo(1), items, used: [] });
+        };
+
+        // Day 1, when it can start. The furniture tour, due by then, is over.
+        await reloadAfterStarts(3, overBut(tipId, [TOUR_ID]));
+        await expect(modal).toContainText("Get the desktop app", { timeout: 70_000 });
+        await expect(modal.getByRole("link", { name: "Download the desktop app" })).toHaveAttribute(
+            "href",
+            "https://workadventu.re/download/",
+        );
+        await page.getByTestId("onboarding-modal-close").click();
+        await expect(modal).toBeHidden();
+        await expect
+            .poll(async () => (await readOnboardingState(page))?.items[tipId])
+            .toMatchObject({ status: "dismissed", times: 1 });
+
+        // Closed 30 days ago: it comes back.
+        const closedLongAgo = {
+            status: "dismissed",
+            at: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+            times: 1,
+        };
+        await reloadAfterStarts(10, { ...overBut(tipId, [TOUR_ID]), [tipId]: closedLongAgo });
+        await expect(modal).toContainText("Get the desktop app", { timeout: 70_000 });
     });
 
     test("The status tour goes through the profile menu, which its popover does not close", async ({

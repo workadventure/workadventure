@@ -1158,6 +1158,11 @@
         },
         {
           "type": "string",
+          "const": "wa.app.desktop",
+          "description": "Tip: getting the desktop app (on a computer)"
+        },
+        {
+          "type": "string",
           "const": "wa.app.blockAmbient",
           "description": "Tip: the volume of a map's music, and blocking it"
         }

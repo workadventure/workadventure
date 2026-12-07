@@ -342,6 +342,10 @@ export default {
             open: "Messages arrived while you were in another window. Open this menu to be notified next time.",
             switch: "Turn this on, then allow notifications in your browser: you will know when someone writes to you or comes to talk to you, even in another tab.",
         },
+        desktop: {
+            title: "Get the desktop app",
+            text: "WorkAdventure has its own app for your computer. A mini window keeps your colleagues in view while you work in other apps, you can annotate your shared screens and it can start with your computer.\n\n[Download the desktop app]({url})",
+        },
         blockAmbient: {
             title: "The sound of this place",
             volume: "This place plays music or sound. Lower it here, or click the speaker to mute it. To never hear ambient sounds and music, turn on **{block}** in **{settings}**.",

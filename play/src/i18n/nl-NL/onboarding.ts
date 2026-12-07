@@ -341,6 +341,10 @@ export default {
             open: "Er kwamen berichten binnen terwijl je in een ander venster was. Open dit menu om de volgende keer een melding te krijgen.",
             switch: "Zet dit aan en sta daarna meldingen toe in je browser: je weet dan wanneer iemand je schrijft of met je komt praten, ook in een ander tabblad.",
         },
+        desktop: {
+            title: "Haal de desktop-app",
+            text: "WorkAdventure heeft een eigen app voor je computer. Een minivenster houdt je collega’s in beeld terwijl je in andere apps werkt, je kunt aantekeningen maken op je gedeelde schermen en de app kan met je computer opstarten.\n\n[Desktop-app downloaden]({url})",
+        },
         blockAmbient: {
             title: "Het geluid van deze plek",
             volume: "Deze plek speelt muziek of geluid af. Zet het hier zachter, of klik op de luidspreker om het te dempen. Wil je nooit omgevingsgeluiden en muziek horen? Zet **{block}** aan in **{settings}**.",

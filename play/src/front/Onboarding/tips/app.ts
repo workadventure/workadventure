@@ -8,10 +8,16 @@ import { focusStore } from "../../Stores/FocusStore";
 import { heldMediaStore } from "../../Stores/HeldMediaStore";
 import { browserNotificationStore } from "../../Stores/BrowserNotificationStore";
 import { matrixUnreadMessagesCountStore } from "../../Chat/Stores/UnreadMessagesCountStore";
+import { desktopAppDownloadUrl } from "../../Utils/PwaInstallEligibility";
 import type { BuiltinOnboardingItem } from "../onboardingRules";
 import { free, freeProfileMenuClosed } from "./presence";
 
 /** Tips about the settings of the app, each at the moment it helps: coming back from another window, a map's music. */
+
+/** Counted when this module loads: once per page load. */
+const starts = localUserStore.countStart();
+/** The desktop app tip waits for someone who comes back: this many starts in this browser. */
+const DESKTOP_MIN_STARTS = 3;
 
 /** The scheduler looks every minute: a moment lasts two, so that it sees it. */
 const MOMENT_MS = 120_000;
@@ -135,6 +141,30 @@ export const blockAmbientTip: BuiltinOnboardingItem = {
                     block: get(LL).menu.settings.blockAudio(),
                     settings: get(LL).actionbar.allSettings(),
                 }),
+        },
+    ],
+};
+
+/** Counted at each check: the world can turn install offers off (`bypassApp`). */
+const desktopTipMoment = readable(false, (set) => {
+    set(starts >= DESKTOP_MIN_STARTS && !get(currentRoomStore)?.bypassApp && get(free));
+});
+
+export const desktopTip: BuiltinOnboardingItem = {
+    id: "wa.app.desktop",
+    kind: "tour",
+    title: () => get(LL).onboarding.app.desktop.title(),
+    // A computer that can install the desktop app, outside of it: the same check as the profile menu's Install entry.
+    audience: { allowed: readable(desktopAppDownloadUrl() !== undefined) },
+    when: { minDaysSinceFirstVisit: 1, repeatAfterDays: [30, 60] },
+    startWhen: desktopTipMoment,
+    // Recorded by the scheduler in the desktop app: who uses it no longer gets the tip in a browser.
+    skipIfUsed: ["desktopApp"],
+    steps: [
+        {
+            type: "modal",
+            title: () => get(LL).onboarding.app.desktop.title(),
+            text: () => get(LL).onboarding.app.desktop.text({ url: desktopAppDownloadUrl() ?? "" }),
         },
     ],
 };
