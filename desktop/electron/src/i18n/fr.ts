@@ -74,6 +74,7 @@ const fr: NativeStrings = {
     "menu.file": "Fichier",
     "menu.newTab": "Nouvel onglet",
     "menu.closeTab": "Fermer l'onglet",
+    "menu.reload": "Recharger",
     "menu.nextTab": "Onglet suivant",
     "menu.previousTab": "Onglet précédent",
     "menu.showTabBar": "Afficher la barre d'onglets",

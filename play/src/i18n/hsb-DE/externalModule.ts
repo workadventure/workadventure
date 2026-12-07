@@ -121,6 +121,7 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         overlapping: "{count} zećělenja so překryja",
         meetingCount: "Zećělenja: {count}",
         noMeetings: "Žane zećělenja w přichodnych 7 dnjach",
+        scope: "Přichodnych 7 dnjow · jenož čitać",
         days: "Dny",
         meetingsInProgress: "Běžace zećělenja: {count}",
         inProgressCount: "Běži: {count}",

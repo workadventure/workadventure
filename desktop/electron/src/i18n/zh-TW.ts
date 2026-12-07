@@ -67,6 +67,7 @@ const zhTW: NativeStrings = {
     "menu.file": "檔案",
     "menu.newTab": "新增分頁",
     "menu.closeTab": "關閉分頁",
+    "menu.reload": "重新載入",
     "menu.nextTab": "下一個分頁",
     "menu.previousTab": "上一個分頁",
     "menu.showTabBar": "顯示分頁列",
