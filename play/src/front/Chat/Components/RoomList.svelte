@@ -364,7 +364,7 @@
                 {#if !$userIsConnected && gameManager.getCurrentGameScene().room.isMatrixChatEnabled}
                     <RequireConnection />
                 {:else if $loginTokenErrorStore}
-                    <RequireConnection>
+                    <RequireConnection onButtonClick={() => gameManager.startMatrixLogin()}>
                         {#snippet emoji()}
                             <IconRefresh font-size="50" />
                         {/snippet}

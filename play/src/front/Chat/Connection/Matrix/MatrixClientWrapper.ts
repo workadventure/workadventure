@@ -69,8 +69,8 @@ export class InvalidLoginTokenError extends Error {
 /**
  * The user is logged in to WorkAdventure but this browser holds no Matrix session at all (storage evicted,
  * session revoked on an earlier visit, login token refused or not exchanged, ...). Nothing in the
- * current page can recover from that; only a fresh OpenID login mints a new Matrix login token, so the UI
- * must offer the "reconnect" prompt rather than a dead-end error banner.
+ * current page can recover from that; only a new Matrix login (GameManager.startMatrixLogin()) mints a login token,
+ * so the UI must offer the "reconnect" prompt rather than a dead-end error banner.
  */
 export class MissingMatrixCredentialsError extends Error {
     constructor(message: string) {

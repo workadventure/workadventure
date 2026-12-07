@@ -30,6 +30,14 @@ const OIDC_COOKIE_OPTIONS = {
     maxAge: 10 * 60 * 1000,
 };
 
+/**
+ * A string for an inline <script>: the playUri comes from the browser, so it must not be able to close the string or
+ * the script element.
+ */
+function scriptString(value: string): string {
+    return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
 export class AuthenticateController extends BaseHttpController {
     private readonly redirectToMatrixFile: string;
     private readonly redirectToPlayFile: string;
@@ -75,6 +83,7 @@ export class AuthenticateController extends BaseHttpController {
         this.me();
         this.openIDCallback();
         this.matrixCallback();
+        this.loginMatrix();
         this.logoutCallback();
         this.anonymLogin();
         this.profileCallback();
@@ -475,17 +484,11 @@ export class AuthenticateController extends BaseHttpController {
                     });
                     res.cookie("desktopAuthCode", code, { ...OIDC_COOKIE_OPTIONS, secure: req.secure });
 
-                    const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
-                    let redirectPath = "/_matrix/client/v3/login/sso/redirect";
-                    if (userInfo.matrix_identity_provider) {
-                        redirectPath += "/" + userInfo.matrix_identity_provider;
-                    }
-                    const matrixRedirectUrl = new URL(redirectPath, matrixPublicUri);
-                    matrixRedirectUrl.searchParams.append("redirectUrl", matrixCallbackUrl);
-
                     const html = Mustache.render(this.redirectToMatrixFile, {
                         authToken,
-                        matrixRedirectUrl: matrixRedirectUrl.toString(),
+                        redirectUrlJson: scriptString(
+                            this.matrixSsoRedirectUrl(matrixPublicUri, userInfo.matrix_identity_provider),
+                        ),
                     });
                     res.type("html").send(html);
                     return;
@@ -507,24 +510,18 @@ export class AuthenticateController extends BaseHttpController {
                 return;
             }
 
-            // If Matrix is configured, we need to get an access token for the Synapse server
+            // The Matrix login is no longer chained here: the front starts it (POST /login-matrix) only when this
+            // browser has no Matrix session, so that MAS shows its confirmation page once per browser instead of
+            // once per WorkAdventure login.
             if (matrixPublicUri) {
-                // TODO: check Matrix server login parameters to be sure we can connect
-
-                const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
-                let redirectPath = "/_matrix/client/v3/login/sso/redirect";
-                if (userInfo.matrix_identity_provider) {
-                    redirectPath += "/" + userInfo.matrix_identity_provider;
-                }
-                const matrixRedirectUrl = new URL(redirectPath, matrixPublicUri);
-                matrixRedirectUrl.searchParams.append("redirectUrl", matrixCallbackUrl);
-
+                res.clearCookie("playUri", { path: "/" });
+                res.clearCookie("desktopAuth", { path: "/" });
                 // Note: the authToken cannot be saved in a cookie because sometimes, it can be pretty large (>4kB)
                 // Therefore, we use localStorage to store it. So we need to render an HTML page with a script that will
                 // save the token in localStorage
                 const html = Mustache.render(this.redirectToMatrixFile, {
                     authToken,
-                    matrixRedirectUrl: matrixRedirectUrl.toString(),
+                    redirectUrlJson: scriptString(playUri),
                 });
 
                 res.type("html").send(html);
@@ -646,6 +643,91 @@ export class AuthenticateController extends BaseHttpController {
      *       403:
      *         description: Anonymous login is disabled at the configuration level (environment variable DISABLE_ANONYMOUS = true)
      */
+    private matrixSsoRedirectUrl(matrixPublicUri: string, identityProvider: string | undefined): string {
+        let redirectPath = "/_matrix/client/v3/login/sso/redirect";
+        if (identityProvider) {
+            redirectPath += "/" + identityProvider;
+        }
+        const matrixRedirectUrl = new URL(redirectPath, matrixPublicUri);
+        matrixRedirectUrl.searchParams.append("redirectUrl", new URL("/matrix-callback", PUSHER_URL).toString());
+        return matrixRedirectUrl.toString();
+    }
+
+    private loginMatrix(): void {
+        /**
+         * @openapi
+         * /login-matrix:
+         *   post:
+         *     description: Starts the Matrix SSO login of a user already logged in to WorkAdventure. The front submits
+         *       a form to this endpoint (a top-level navigation) when the browser has no Matrix session. The browser
+         *       comes back through /matrix-callback to the playUri, with a matrixLoginToken.
+         *     parameters:
+         *      - name: "token"
+         *        in: "formData"
+         *        description: "The WorkAdventure authToken"
+         *        required: true
+         *        type: "string"
+         *      - name: "playUri"
+         *        in: "formData"
+         *        description: "The URL to come back to"
+         *        required: true
+         *        type: "string"
+         *     responses:
+         *       302:
+         *         description: Redirects to the Matrix SSO login.
+         *       400:
+         *         description: The playUri is not on an allowed domain.
+         *       401:
+         *         description: The token is invalid.
+         *       404:
+         *         description: No Matrix server is configured for this user.
+         */
+        this.app.post("/login-matrix", async (req, res) => {
+            debug(`AuthenticateController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+
+            const body = z.object({ token: z.string(), playUri: z.string() }).safeParse(req.body);
+            if (!body.success) {
+                res.status(400).send("Missing token or playUri");
+                return;
+            }
+            const { token, playUri } = body.data;
+
+            // The playUri is where /matrix-callback sends the browser back: never to a forged URL.
+            const verifyDomainResult = await VerifyDomainService.get(await adminService.getCapabilities()).verifyDomain(
+                playUri,
+            );
+            if (!verifyDomainResult) {
+                res.status(400).send("Unauthorized domain in playUri");
+                return;
+            }
+
+            let identityProvider: string | undefined;
+            let matrixPublicUri: string | undefined = MATRIX_PUBLIC_URI;
+            try {
+                const authTokenData = await jwtTokenManager.verifyJWTToken(token, false);
+                if (authTokenData.accessToken !== undefined) {
+                    // The same admin userinfo as /openid-callback: it names the Matrix server of the member's world.
+                    // No refresh here: /me, called on every page load, renews the access token and the authToken.
+                    const userInfo = await openIDClient.checkTokenAuth(authTokenData.accessToken);
+                    matrixPublicUri = (userInfo.matrix_url as string | undefined) ?? MATRIX_PUBLIC_URI;
+                    identityProvider = userInfo.matrix_identity_provider as string | undefined;
+                }
+            } catch (err) {
+                console.warn("Matrix login refused: invalid token", err);
+                res.status(401).send("Invalid token");
+                return;
+            }
+
+            if (!matrixPublicUri) {
+                res.status(404).send("No Matrix server");
+                return;
+            }
+
+            res.cookie("playUri", playUri, { ...OIDC_COOKIE_OPTIONS, secure: req.secure });
+            res.redirect(this.matrixSsoRedirectUrl(matrixPublicUri, identityProvider));
+        });
+    }
+
     private anonymLogin(): void {
         this.app.post("/anonymLogin", async (req, res) => {
             debug(`AuthenticateController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);

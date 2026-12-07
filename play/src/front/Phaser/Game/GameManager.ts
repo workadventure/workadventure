@@ -42,6 +42,9 @@ import { GameScene } from "./GameScene";
 
 import ScenePlugin = Phaser.Scenes.ScenePlugin;
 
+/** Set when this tab started a Matrix login, so that it never starts another one on its own. */
+const MATRIX_LOGIN_ATTEMPTED_KEY = "matrixLoginAttempted";
+
 /**
  * This class should be responsible for any scene starting/stopping
  */
@@ -464,6 +467,7 @@ export class GameManager {
             .then(({ MatrixClientWrapper }) =>
                 new MatrixClientWrapper(matrixServerUrl, localUserStore).exchangeLoginToken(loginToken),
             )
+            .then(() => sessionStorage.removeItem(MATRIX_LOGIN_ATTEMPTED_KEY))
             .catch((e: unknown) => {
                 // The token is gone either way. initMatrixClient() then uses the session this browser already
                 // holds, if this user opened it (exchangeLoginToken() drops another user's), or fails with
@@ -471,6 +475,35 @@ export class GameManager {
                 console.error("Unable to exchange the Matrix login token", e);
                 Sentry.captureException(e);
             });
+    }
+
+    /**
+     * Opens a Matrix session for this browser: the pusher sends it through the homeserver's SSO login (with MAS, its
+     * confirmation page) and back to this page with a login token. A form, because the authToken can be too large for
+     * a URL, and a top-level navigation, so that the pusher can set the cookie /matrix-callback reads.
+     */
+    public startMatrixLogin(): void {
+        const authToken = localUserStore.getAuthToken();
+        if (!authToken) {
+            return;
+        }
+        sessionStorage.setItem(MATRIX_LOGIN_ATTEMPTED_KEY, "true");
+
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = `${ABSOLUTE_PUSHER_URL}login-matrix`;
+        for (const [name, value] of [
+            ["token", authToken],
+            ["playUri", window.location.href],
+        ]) {
+            const input = document.createElement("input");
+            input.type = "hidden";
+            input.name = name;
+            input.value = value;
+            form.appendChild(input);
+        }
+        document.body.appendChild(form);
+        form.submit();
     }
 
     private async openChatConnection(): Promise<ChatConnectionInterface> {
@@ -508,9 +541,15 @@ export class GameManager {
         );
 
         matrixClientPromise.catch((e) => {
-            // Only a new OpenID login can mint the Matrix login token this browser is missing, so show the
-            // "reconnect" prompt instead of a bare error banner.
+            // This browser has no Matrix session: only a Matrix login (POST /login-matrix) can open one.
             if (e instanceof MissingMatrixCredentialsError) {
+                // Start the Matrix login once per tab on our own: if it comes back without a session (MAS down,
+                // page left on the confirmation screen), the "reconnect" prompt lets the user retry instead of
+                // looping on redirections.
+                if (sessionStorage.getItem(MATRIX_LOGIN_ATTEMPTED_KEY) === null) {
+                    this.startMatrixLogin();
+                    return;
+                }
                 loginTokenErrorStore.set(true);
             }
         });

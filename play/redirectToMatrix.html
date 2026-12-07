@@ -5,7 +5,7 @@
         // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.
         window.localStorage.setItem("authToken", "{{authToken}}");
 
-        window.location.href = "{{{matrixRedirectUrl}}}";
+        window.location.href = {{{redirectUrlJson}}};
     </script>
 </head>
 <body>

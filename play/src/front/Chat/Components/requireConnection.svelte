@@ -9,9 +9,20 @@
         title?: Snippet;
         buttonLabel?: Snippet;
         children?: Snippet;
+        /** Replaces the WorkAdventure login the button leads to by default. */
+        onButtonClick?: () => void;
     }
 
-    let { emoji, title, buttonLabel, children }: Props = $props();
+    let { emoji, title, buttonLabel, children, onButtonClick }: Props = $props();
+
+    function onclick(event: MouseEvent) {
+        if (onButtonClick) {
+            event.preventDefault();
+            onButtonClick();
+            return;
+        }
+        analyticsClient.trackAdminEvent("auth.login_clicked");
+    }
 </script>
 
 <div class="flex flex-col items-center justify-center text-center px-4 py-12">
@@ -32,7 +43,7 @@
         <a
             class="flex justify-center rounded-lg h-10 bg-secondary hover:bg-secondary-800 hover:no-underline hover:text-white no-underline transition-all items-center my-4 text-base px-8 text-white"
             href="/login"
-            onclick={() => analyticsClient.trackAdminEvent("auth.login_clicked")}
+            {onclick}
         >
             {#if buttonLabel}
                 {@render buttonLabel()}
