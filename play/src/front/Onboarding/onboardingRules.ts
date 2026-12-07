@@ -169,7 +169,6 @@ export function newState(now: Date): OnboardingState {
     return { firstVisit: localDate(now), items: {}, used: [] };
 }
 
-/** Calendar days from the first visit to `now`, in local time. */
 /** An item that repeats, whose next showing is due. A skipped one never comes back: the user did what it is about. */
 function comesBack(item: OnboardingItem, record: OnboardingState["items"][string], now: Date): boolean {
     const gap = item.when?.repeatAfterDays?.[(record.times ?? 1) - 1];
@@ -178,6 +177,7 @@ function comesBack(item: OnboardingItem, record: OnboardingState["items"][string
     );
 }
 
+/** Calendar days from the first visit to `now`, in local time. */
 export function daysSinceFirstVisit(state: OnboardingState, now: Date): number {
     const [year, month, day] = state.firstVisit.split("-").map(Number);
     const first = Date.UTC(year, month - 1, day);
