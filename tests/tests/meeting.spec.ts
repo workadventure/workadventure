@@ -89,6 +89,12 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
         await using userBob = await getPage(browser, "Bob", publicTestMapUrl("tests/E2E/empty.json", "meeting"));
 
+        // Counted once, not polled with toBeHidden(): the error toast stays 10 s, as long as the expect timeout, so a
+        // retrying assertion would wait for it to go away, and a short timeout fails when the runner is slow.
+        const errorMessageCount = async () =>
+            (await page.getByText("⚠️ An error occurred in").count()) +
+            (await userBob.getByText("⚠️ An error occurred in").count());
+
         // Move user in and out as fast as possible
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
@@ -98,15 +104,13 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(200);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(await errorMessageCount()).toBe(0);
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(500);
         await Map.teleportToPosition(userBob, 0, 0);
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(await errorMessageCount()).toBe(0);
 
         // Really fast now
         await evaluateScript(userBob, async () => {
@@ -122,8 +126,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             });
         });
 
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(await errorMessageCount()).toBe(0);
         await evaluateScript(userBob, async () => {
             await WA.player.teleport(160, 160);
             await WA.player.teleport(0, 0);
@@ -138,8 +141,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await WA.player.teleport(0, 0);
             return;
         });
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(await errorMessageCount()).toBe(0);
 
         // Let's wait a bit for all the events to be processed
         await userBob.waitForTimeout(2000);
