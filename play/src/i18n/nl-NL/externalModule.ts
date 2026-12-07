@@ -122,6 +122,7 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         overlapping: "{count} vergaderingen overlappen",
         meetingCount: "{count} {{vergadering|vergaderingen}}",
         noMeetings: "Geen vergaderingen in de komende 7 dagen",
+        scope: "Komende 7 dagen · alleen lezen",
         days: "Dagen",
         meetingsInProgress: "{count} vergaderingen bezig",
         inProgressCount: "{count} bezig",

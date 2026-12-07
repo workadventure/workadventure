@@ -73,6 +73,7 @@ const pt: NativeStrings = {
     "menu.file": "Arquivo",
     "menu.newTab": "Nova aba",
     "menu.closeTab": "Fechar aba",
+    "menu.reload": "Recarregar",
     "menu.nextTab": "Próxima aba",
     "menu.previousTab": "Aba anterior",
     "menu.showTabBar": "Mostrar a barra de abas",
