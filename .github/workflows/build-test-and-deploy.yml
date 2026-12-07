@@ -445,7 +445,11 @@ jobs:
         run: sleep 5 && npm run upload-test-map
         working-directory: map-storage
       - name: Run the chat tests
-        run: npm run test -- --project=chromium tests/chat tests/userlist.spec.ts --grep-invert "@slow|@nodesktop"
+        # MAS refuses the admin's password login: the tests use the token mas-init issued to the pusher.
+        run: |
+          export MATRIX_ADMIN_ACCESS_TOKEN=$(cd .. && docker compose $COMPOSE_FILES exec -T play cat /mas-token/token)
+          test -n "$MATRIX_ADMIN_ACCESS_TOKEN"
+          npm run test -- --project=chromium tests/chat tests/userlist.spec.ts --grep-invert "@slow|@nodesktop"
         working-directory: tests
         env:
           RENDERER_MODE: auto

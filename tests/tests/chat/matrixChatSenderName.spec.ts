@@ -29,6 +29,8 @@ test.describe("Matrix chat sender names @oidc @matrix @nowebkit", () => {
     // With lazy-loaded members, someone who only speaks in older history is not in the room's current state:
     // their name has to come from the state at the time of their message, not from the current member list.
     test("shows the name of a sender who only appears in older history", async ({ browser }) => {
+        // ponytail: skipped with MAS, which has no password accounts; create them with mas-cli once MAS is the default.
+        test.skip(Boolean(process.env.MATRIX_ADMIN_ACCESS_TOKEN), "Creates password accounts, which MAS refuses");
         const suffix = Date.now().toString(36);
         const oldSender = `sendername_old_${suffix}`;
         const chatter = `sendername_chatter_${suffix}`;

@@ -60,8 +60,10 @@ class MatrixApi {
 
     private async ensureAdminAccessToken(): Promise<void> {
         if (!this.adminLoginToken) {
-            const adminLoginResponse = await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin);
-            this.adminLoginToken = adminLoginResponse.data.access_token;
+            // With MAS (docker-compose.mas.yaml), the admin has no password: the job passes the token mas-init issued.
+            this.adminLoginToken =
+                process.env.MATRIX_ADMIN_ACCESS_TOKEN ||
+                (await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin)).data.access_token;
         }
     }
 
