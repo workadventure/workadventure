@@ -59,6 +59,8 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
             return ll.inMapEditor();
         case "conversation":
             return ll.inConversation();
+        case "userList":
+            return ll.inUserList();
         default:
             return ll.notHere();
     }

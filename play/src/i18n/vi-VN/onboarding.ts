@@ -53,6 +53,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
     help: {
         inConversation: "Trong một cuộc trò chuyện",
         inMapEditor: "Trong trình chỉnh sửa bản đồ",
+        inUserList: "Trong danh sách người dùng",
         notHere: "Hiện không khả dụng ở đây",
         remindMe: "Nhắc tôi",
         showTips: "Tự động hiển thị mẹo",
@@ -114,6 +115,34 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             title: "Dẫn mọi người đi tham quan",
             text: "Nhấp vào nút này hoặc nhấn {keys}. Những ai chấp nhận sẽ đi cùng bạn.",
             textWithoutKey: "Nhấp vào nút này. Những ai chấp nhận sẽ đi cùng bạn.",
+        },
+    },
+    navigation: {
+        openMenu: "Nhấp vào đây để mở menu **{menu}**.",
+        talkTo: {
+            title: "Đi gặp ai đó",
+            open: "Nhấp vào ⋯ bên cạnh tên của một người.",
+            text: "**{talkTo}** đưa bạn đi đến chỗ họ. **{locate}** cho bạn thấy họ đang ở đâu.",
+        },
+        invite: {
+            title: "Mời ai đó đến với bạn",
+            open: "Nhấp vào tên của một người để xem họ trên bản đồ và mở menu của họ.",
+            text: "Nhấp vào **{invite}**: họ sẽ nhận được thông báo, và nếu chấp nhận, họ sẽ đi đến chỗ bạn.",
+        },
+        walkToDesk: {
+            title: "Trở về bàn làm việc của bạn",
+            text: "Nhấp vào **{desk}** hoặc nhấn {keys} để trở về bàn làm việc của bạn từ bất cứ đâu.",
+            textWithoutKey: "Nhấp vào **{desk}** để trở về bàn làm việc của bạn từ bất cứ đâu.",
+        },
+        shareLink: {
+            title: "Đưa ai đó đến chỗ bạn",
+            open: "Nhấp vào **{share}** để lấy liên kết đến bản đồ này.",
+            text: "Bật tùy chọn này trước khi sao chép liên kết: ai mở liên kết sẽ đi thẳng đến chỗ bạn.",
+        },
+        explorerSearch: {
+            title: "Tìm một địa điểm",
+            open: "Nhấp vào đây để khám phá bản đồ này.",
+            text: "Nhập tên của một phòng hoặc một đồ vật để tìm nó trên bản đồ.",
         },
     },
     presence: {

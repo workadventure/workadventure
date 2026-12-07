@@ -416,6 +416,56 @@
         },
         {
           "type": "string",
+          "const": "actionBar.invite",
+          "description": "Share button"
+        },
+        {
+          "type": "string",
+          "const": "invite.walkToMe",
+          "description": "\"Walk automatically to my position\" switch (in the Share panel)"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.myDesk",
+          "description": "Walk to my desk entry (in the Tools menu), for users who have a desk"
+        },
+        {
+          "type": "string",
+          "const": "explorer.open",
+          "description": "Explore the room button (bottom right, under the zoom)"
+        },
+        {
+          "type": "string",
+          "const": "explorer.search",
+          "description": "Search field of Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "userList.user",
+          "description": "Name of someone on this map (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "wokaMenu.invite",
+          "description": "Invite button (in the menu of someone's Woka)"
+        },
+        {
+          "type": "string",
+          "const": "userList.actions",
+          "description": "⋯ button of someone on this map (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "userList.talkTo",
+          "description": "Talk To entry (in the ⋯ menu of the user list)"
+        },
+        {
+          "type": "string",
+          "const": "userList.locate",
+          "description": "Locate entry (in the ⋯ menu of the user list)"
+        },
+        {
+          "type": "string",
           "const": "mapEditor.tool.area",
           "description": "Area tool"
         },
@@ -472,6 +522,26 @@
           "type": "string",
           "const": "participantMenu",
           "description": "Participants menu"
+        },
+        {
+          "type": "string",
+          "const": "invite",
+          "description": "Share panel"
+        },
+        {
+          "type": "string",
+          "const": "explorer",
+          "description": "Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "userList",
+          "description": "User list"
+        },
+        {
+          "type": "string",
+          "const": "wokaMenu",
+          "description": "Menu of someone's Woka"
         },
         {
           "type": "string",
@@ -580,6 +650,31 @@
           "type": "string",
           "const": "wa.conversation.follow",
           "description": "Tip: asking people to follow"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.talkTo",
+          "description": "Tip: walking up to someone from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.invite",
+          "description": "Tip: inviting someone to join you, from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.walkToDesk",
+          "description": "Tip: walking to one's desk"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.shareLink",
+          "description": "Tip: a link that brings people to you"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.explorerSearch",
+          "description": "Tip: finding a place in Explore the room"
         }
       ]
     },
