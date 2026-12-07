@@ -96,6 +96,7 @@ export const MATRIX_PUBLIC_URI: string | undefined = undefined;
 export const MATRIX_API_URI: string | undefined = undefined;
 export const MATRIX_ADMIN_USER = "test-matrix-user";
 export const MATRIX_ADMIN_PASSWORD = "test-matrix-password";
+export const MATRIX_ADMIN_ACCESS_TOKEN: string | undefined = undefined;
 export const MATRIX_DOMAIN = "matrix.test";
 export const ENABLE_SAY = true;
 export const LIVEKIT_RECORDING_S3_ENDPOINT: string | undefined = undefined;
