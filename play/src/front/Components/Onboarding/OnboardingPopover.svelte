@@ -33,7 +33,7 @@
     aria-label={title ? undefined : $LL.onboarding.tips.label()}
     data-testid="onboarding-popover"
     data-onboarding-popover
-    class="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-lg bg-contrast/80 p-3 text-white shadow-lg backdrop-blur-md"
+    class="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-lg border border-solid border-white/25 bg-contrast-500 p-3 text-white shadow-lg"
 >
     <div class="flex items-center gap-2">
         <span class="text-xxs font-bold uppercase tracking-widest text-pop-yellow">
@@ -72,7 +72,7 @@
         {#if onOptOut}
             <button
                 type="button"
-                class="p-0 text-xs text-white/60 underline hover:text-white"
+                class="p-0 text-xs text-white/70 underline hover:text-white"
                 data-testid="onboarding-popover-opt-out"
                 onclick={onOptOut}
             >

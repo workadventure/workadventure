@@ -344,6 +344,10 @@ export default {
             open: "Han arribat missatges mentre eres en una altra finestra. Obre aquest menú per rebre un avís la propera vegada.",
             switch: "Activa això i després permet les notificacions al navegador: sabràs quan algú t'escriu o ve a parlar amb tu, fins i tot en una altra pestanya.",
         },
+        desktop: {
+            title: "Aconsegueix l’aplicació d’escriptori",
+            text: "WorkAdventure té la seva pròpia aplicació per al teu ordinador. Una minifinestra manté els teus companys a la vista mentre treballes en altres aplicacions, pots fer anotacions a les teves pantalles compartides i es pot iniciar amb l’ordinador.\n\n[Baixa l’aplicació d’escriptori]({url})",
+        },
         blockAmbient: {
             title: "El so d'aquest lloc",
             volume: "Aquest lloc reprodueix música o so. Abaixa'l aquí, o fes clic a l'altaveu per silenciar-lo. Per no sentir mai sons ambientals ni música, activa **{block}** a **{settings}**.",

@@ -343,6 +343,10 @@ export default {
             open: "Llegaron mensajes mientras estabas en otra ventana. Abre este menú para recibir avisos la próxima vez.",
             switch: "Activa esto y luego permite las notificaciones en tu navegador: sabrás cuándo alguien te escribe o viene a hablar contigo, incluso en otra pestaña.",
         },
+        desktop: {
+            title: "Consigue la aplicación de escritorio",
+            text: "WorkAdventure tiene su propia aplicación para tu ordenador. Una miniventana mantiene a tus compañeros a la vista mientras trabajas en otras aplicaciones, puedes hacer anotaciones en tus pantallas compartidas y puede iniciarse con tu ordenador.\n\n[Descargar la aplicación de escritorio]({url})",
+        },
         blockAmbient: {
             title: "El sonido de este lugar",
             volume: "Este lugar reproduce música o sonido. Bájalo aquí, o haz clic en el altavoz para silenciarlo. Para no oír nunca los sonidos ambientales ni la música, activa **{block}** en **{settings}**.",

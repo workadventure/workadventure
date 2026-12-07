@@ -345,6 +345,10 @@ export default {
             open: "Während Sie in einem anderen Fenster waren, sind Nachrichten eingegangen. Öffnen Sie dieses Menü, um beim nächsten Mal benachrichtigt zu werden.",
             switch: "Schalten Sie das ein und erlauben Sie dann Benachrichtigungen in Ihrem Browser: Sie erfahren, wenn Ihnen jemand schreibt oder mit Ihnen sprechen möchte, auch in einem anderen Tab.",
         },
+        desktop: {
+            title: "Holen Sie sich die Desktop-App",
+            text: "WorkAdventure hat eine eigene App für Ihren Computer. Ein Mini-Fenster behält Ihre Kolleginnen und Kollegen im Blick, während Sie in anderen Apps arbeiten, Sie können Ihre geteilten Bildschirme mit Anmerkungen versehen, und die App kann mit Ihrem Computer starten.\n\n[Desktop-App herunterladen]({url})",
+        },
         blockAmbient: {
             title: "Der Klang dieses Ortes",
             volume: "Dieser Ort spielt Musik oder Geräusche ab. Machen Sie es hier leiser oder klicken Sie auf den Lautsprecher, um es stummzuschalten. Um nie Umgebungsgeräusche und Musik zu hören, aktivieren Sie **{block}** unter **{settings}**.",

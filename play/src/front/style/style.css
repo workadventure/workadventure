@@ -770,6 +770,46 @@ div.emoji-picker {
     left: -12px;
 }
 
+/* An onboarding tip is lighter than the panels it opens over, with a faint border (OnboardingPopover.svelte). Its arrow
+   is a square turned by 45°, centered on the tip's edge: the half under the tip hides the tip's border there, and the
+   border of the two outer sides goes around the arrow. The arrow node sits 4px outside the tip's edge. */
+.floating-ui-arrow:has(+ [data-onboarding-popover])::before {
+    @apply border-white/25 bg-contrast-500;
+    z-index: 1;
+    width: 12px;
+    height: 12px;
+    border-width: 0;
+    rotate: 45deg;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='top']::before {
+    top: -1.5px;
+    left: 2px;
+    border-top-width: 1px;
+    border-left-width: 1px;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='bottom']::before {
+    bottom: -1.5px;
+    left: 2px;
+    border-bottom-width: 1px;
+    border-right-width: 1px;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='left']::before {
+    top: 2px;
+    left: -1.5px;
+    border-bottom-width: 1px;
+    border-left-width: 1px;
+}
+
+.floating-ui-arrow:has(+ [data-onboarding-popover])[data-arrow-placement='right']::before {
+    top: 2px;
+    right: -1.5px;
+    border-top-width: 1px;
+    border-right-width: 1px;
+}
+
 /* The element an onboarding popover points at. The ring is drawn inside: the action bar and the side panels clip
    what goes past their edges. */
 [data-onboarding-highlight] {

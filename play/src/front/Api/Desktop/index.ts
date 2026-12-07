@@ -1,5 +1,6 @@
 import { derived, get, type Readable, type Unsubscriber } from "svelte/store";
 import type { DesktopPresence, WorkAdventureDesktopApi } from "@workadventure/desktop-api";
+import type { MetaTagManifestIcon } from "@workadventure/messages";
 import {
     availabilityStatusStore,
     enableCameraSceneVisibilityStore,
@@ -321,6 +322,27 @@ class DesktopApi {
                 if (name) {
                     setTabTitle(name);
                 }
+            });
+        }
+
+        // A white-label world shows its own icon in the window, the taskbar or Dock and the tray: its
+        // biggest PWA icon. Pushed on every scene load, like the name (the app downloads it once).
+        if (window.WAD.setWorldIcon) {
+            const setWorldIcon = window.WAD.setWorldIcon;
+            //eslint-disable-next-line svelte/no-ignored-unsubscribe
+            gameSceneIsLoadedStore.subscribe((loaded) => {
+                if (!loaded) {
+                    return;
+                }
+                let biggest: MetaTagManifestIcon | undefined;
+                for (const icon of connectionManager.currentRoom?.manifestIcons ?? []) {
+                    // "512x512": an icon whose size is not a number ("any") is an SVG, which the app cannot show.
+                    if (parseInt(icon.sizes) > parseInt(biggest?.sizes ?? "0")) {
+                        biggest = icon;
+                    }
+                }
+                // null: an exit may lead to a world without one, in the same page.
+                setWorldIcon(biggest ? new URL(biggest.src, location.href).toString() : null);
             });
         }
 

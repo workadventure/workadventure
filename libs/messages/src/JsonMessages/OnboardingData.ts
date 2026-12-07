@@ -484,6 +484,9 @@ export const BuiltinTourId = z.union([
     .literal("wa.app.notifications")
     .describe("Tip: turning on browser notifications"),
   z
+    .literal("wa.app.desktop")
+    .describe("Tip: getting the desktop app (on a computer)"),
+  z
     .literal("wa.app.blockAmbient")
     .describe("Tip: the volume of a map's music, and blocking it"),
 ]);

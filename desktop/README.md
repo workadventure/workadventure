@@ -11,7 +11,8 @@ presenter meeting bar, global mute/camera shortcuts and a tray.
 ```bash
 cd electron
 npm install
-# start the app in watch mode (WA_DESKTOP_PORTAL_URL defaults to the local admin in development)
+# start the app in watch mode (WA_DESKTOP_PORTAL_URL defaults to the local admin in development).
+# Under Wayland it runs in X11 mode, like the packaged app; `npm run dev-wayland` runs it natively.
 NODE_ENV=development npm run dev
 
 # checks

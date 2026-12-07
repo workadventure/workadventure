@@ -216,6 +216,12 @@ export type WorkAdventureDesktopApi = {
     /** Set the current world's display name on the active tab (admin-configured room name). */
     setTabTitle?: (title: string) => void;
     /**
+     * The world's own icon (the PWA icon of a white-label world), by URL, on every scene load: while its
+     * tab is active, the window, the taskbar or Dock and the tray show it instead of WorkAdventure's.
+     * null for a world without one.
+     */
+    setWorldIcon?: (url: string | null) => void;
+    /**
      * Subscribe to system idle/active transitions (main polls powerMonitor + screen-lock events).
      * The renderer uses this to auto-set the WA availability to "away" and back. Returns an
      * unsubscriber.

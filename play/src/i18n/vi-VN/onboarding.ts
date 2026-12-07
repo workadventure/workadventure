@@ -344,6 +344,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             open: "Có tin nhắn đến khi bạn ở cửa sổ khác. Mở menu này để nhận thông báo vào lần sau.",
             switch: "Bật mục này, rồi cho phép thông báo trong trình duyệt: bạn sẽ biết khi có người nhắn cho bạn hoặc đến nói chuyện với bạn, kể cả khi ở thẻ khác.",
         },
+        desktop: {
+            title: "Tải ứng dụng máy tính",
+            text: "WorkAdventure có ứng dụng riêng cho máy tính của bạn. Một cửa sổ thu nhỏ giúp bạn luôn thấy đồng nghiệp trong khi làm việc trên các ứng dụng khác, bạn có thể chú thích trên màn hình đang chia sẻ và ứng dụng có thể khởi động cùng máy tính.\n\n[Tải ứng dụng máy tính]({url})",
+        },
         blockAmbient: {
             title: "Âm thanh của nơi này",
             volume: "Nơi này đang phát nhạc hoặc âm thanh. Giảm âm lượng ở đây, hoặc nhấp vào loa để tắt tiếng. Để không bao giờ nghe âm thanh môi trường và nhạc, hãy bật **{block}** trong **{settings}**.",
