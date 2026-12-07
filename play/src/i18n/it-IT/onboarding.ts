@@ -144,6 +144,63 @@ export default {
             title: "Facile da trovare",
             text: "Attiva questa opzione per rendere questo oggetto o quest'area ricercabile per nome in **{explore}**.",
         },
+        areaTool: {
+            title: "Crea luoghi, non solo arredamento",
+            text: "Fai clic qui, poi disegna un'area sulla mappa e scegli cosa succede al suo interno: una sala riunioni, una scrivania, un angolo tranquillo…",
+        },
+        meetingRoom: {
+            title: "Una sala riunioni",
+            open: "Fai clic qui per trasformare quest'area in una sala riunioni: tutti quelli che sono dentro partecipano alla stessa riunione, ovunque si trovino.",
+            name: "Se vuoi, dai un nome alla sala. Le persone in due aree diverse con lo stesso nome di sala partecipano alla stessa riunione.",
+            options: "Fai clic qui per altre opzioni.",
+            muted: "Utile in una sala riunioni grande con molti partecipanti: chi entra ha il microfono spento e non interrompe chi sta parlando.",
+        },
+        desk: {
+            title: "Scrivanie per il tuo team",
+            open: "Fai clic qui per trasformarla in una scrivania che qualcuno può avere come propria. Quando hai una scrivania, diventa il tuo punto di partenza.",
+            claimMode:
+                "**{dynamic}**: chiunque abbia i tag consentiti può rivendicarla come propria. **{static}**: scegli tu a chi appartiene.",
+        },
+        silent: {
+            title: "Una zona tranquilla",
+            open: "Quando qualcuno si trova in un'area silenziosa, nessuno può iniziare lì dentro una conversazione con quella persona: ci si viene per concentrarsi.",
+        },
+        start: {
+            title: "Dove arrivano le persone",
+            open: "Fai clic qui per far arrivare le persone in quest'area.",
+            type: "**{default}**: le persone arrivano qui quando aprono la mappa. **{hash}**: solo chi arriva da un link che termina con **#** e il nome di quest'area, un link che condividi o l'uscita di un'altra mappa.",
+            name: "Questo è il nome che segue il **#**, e quello che propongono le uscite delle altre mappe. Rendilo unico, senza spazi.",
+        },
+        exit: {
+            title: "Una porta verso un'altra mappa",
+            open: "Fai clic qui per portare le persone su un'altra mappa quando entrano.",
+            map: "Scegli la mappa in cui vanno.",
+            startArea:
+                "Poi dove arrivano: la sua area di partenza predefinita o una delle sue aree di partenza con nome.",
+        },
+        tooltip: {
+            title: "Un messaggio all'ingresso",
+            open: "Fai clic qui per mostrare un'informazione a chi entra.",
+            text: "Scrivila qui. Scegli per quanto tempo resta sullo schermo, oppure lasciala visibile.",
+        },
+        focusable: {
+            title: "Inquadra tutta l'area",
+            open: "Fai clic qui perché la vista si adatti a tutta l'area quando qualcuno entra: per un palco o un tavolo riunioni.",
+            margin: "Lascia un po' di spazio intorno all'area, così si vedono anche i bordi.",
+        },
+        podium: {
+            title: "Parla a tutto un pubblico",
+            open: "Fai clic qui per trasformarla in un podio: chi ci sta sopra parla a tutti quelli nell'area del pubblico corrispondente.",
+            name: "Dagli un nome. Poi fai clic sull'area del suo pubblico sulla mappa, oppure disegnala.",
+            audience: "Fai clic qui per trasformare quest'area nel pubblico.",
+            link: "Scegli il podio in questo elenco: tutti in quest'area sentiranno chi ci sta sopra.",
+        },
+        rights: {
+            title: "Scegli chi può entrare",
+            open: "Fai clic qui per scegliere chi può entrare in quest'area e chi può modificarla.",
+            edit: "**{edit}**: i membri con uno di questi tag possono posizionare, modificare o rimuovere oggetti in quest'area, anche se normalmente non hanno accesso all'editor della mappa.",
+            access: "**{access}**: solo i membri con uno di questi tag possono entrare nell'area. Lascialo vuoto per far entrare tutti.",
+        },
     },
     chat: {
         add: {

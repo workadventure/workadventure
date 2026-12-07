@@ -2,6 +2,7 @@
     import { SvelteMap } from "svelte/reactivity";
     import type { ListenerMegaphonePropertyData } from "@workadventure/map-editor";
     import { SpeakerMegaphonePropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
     import { LL } from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -84,6 +85,7 @@
         <span>
             <Select
                 id="speakerZoneSelector"
+                {@attach onboarding("mapEditor.audience.podium")}
                 label={$LL.mapEditor.properties.listenerMegaphone.nameLabel()}
                 bind:value={property.speakerZoneName}
                 onchange={onValueChange}

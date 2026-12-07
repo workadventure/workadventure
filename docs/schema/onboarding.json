@@ -596,6 +596,126 @@
         },
         {
           "type": "string",
+          "const": "mapEditor.areaName",
+          "description": "Name field of an area (in its options)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.meetingRoom",
+          "description": "Meeting Room button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.name",
+          "description": "Room Name field of a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.options",
+          "description": "More Options button of a meeting room (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.muted",
+          "description": "Start with microphone muted switch, in the more options of a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.desk",
+          "description": "Personal area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.desk.claimMode",
+          "description": "Access claim mode list of a personal area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.silent",
+          "description": "Silent button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.start",
+          "description": "Start area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.start.type",
+          "description": "Start position type list of a start area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.exit",
+          "description": "Exit area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.exit.map",
+          "description": "Exit map list of an exit area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.exit.startArea",
+          "description": "Start area list of an exit area, once a map is chosen"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.tooltip",
+          "description": "Info bubble button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tooltip.text",
+          "description": "Text field of an info bubble"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.focusable",
+          "description": "Focusable button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.focusable.margin",
+          "description": "Zoom Margin field of a focusable area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.podium",
+          "description": "Podium button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.podium.name",
+          "description": "Name field of a podium"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.audience",
+          "description": "Audience button (in the options of an area that is not a podium)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.audience.podium",
+          "description": "Podium Name list of an audience"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.rights",
+          "description": "Add rights button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.rights.edit",
+          "description": "Edition rights field of an area with rights"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.rights.access",
+          "description": "Access rights field of an area with rights"
+        },
+        {
+          "type": "string",
           "const": "tutorial.simulatedUser",
           "description": "Video of the tutorial's fake user"
         }
@@ -725,6 +845,56 @@
           "type": "string",
           "const": "wa.mapEditor.searchable",
           "description": "Tip: listing an object in Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.areaTool",
+          "description": "Tip: drawing an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.meetingRoom",
+          "description": "Tip: making an area a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.desk",
+          "description": "Tip: making an area a desk"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.silent",
+          "description": "Tip: making an area silent"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.start",
+          "description": "Tip: making an area a start area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.exit",
+          "description": "Tip: making an area an exit to another map"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.tooltip",
+          "description": "Tip: showing an info bubble in an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.focusable",
+          "description": "Tip: making the view frame an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.podium",
+          "description": "Tip: a podium and its audience"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.rights",
+          "description": "Tip: choosing who can enter or edit an area"
         },
         {
           "type": "string",

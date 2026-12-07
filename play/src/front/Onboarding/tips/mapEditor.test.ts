@@ -16,8 +16,36 @@ vi.mock("../../Stores/MapEditorStore", () => ({
     mapEditorSelectedEntityPrefabStore: (stores.prefab = writable<unknown>()),
 }));
 
-const { fileTip, linkTip, searchableTip, selectObjectTip, soundTip, uploadTip } = await import("./mapEditor");
-const tips = [selectObjectTip, uploadTip, linkTip, fileTip, soundTip, searchableTip];
+const {
+    areaToolTip,
+    deskTip,
+    exitTip,
+    fileTip,
+    focusableTip,
+    linkTip,
+    meetingRoomTip,
+    podiumTip,
+    rightsTip,
+    searchableTip,
+    selectObjectTip,
+    silentTip,
+    soundTip,
+    startTip,
+    tooltipTip,
+    uploadTip,
+} = await import("./mapEditor");
+const areaTours = [
+    meetingRoomTip,
+    deskTip,
+    silentTip,
+    startTip,
+    exitTip,
+    tooltipTip,
+    focusableTip,
+    podiumTip,
+    rightsTip,
+];
+const tips = [selectObjectTip, uploadTip, linkTip, fileTip, soundTip, searchableTip, areaToolTip, ...areaTours];
 
 /** A map with this many objects. */
 function mapWith(objects: number) {
@@ -31,7 +59,13 @@ function mapWith(objects: number) {
 }
 
 /** Why the tip starts or not, for someone who has come for 40 days and used these. */
-function reason(tip: OnboardingItem, used: string[] = [], days = 40, isTouch = false) {
+function reason(
+    tip: OnboardingItem,
+    used: string[] = [],
+    days = 40,
+    isTouch = false,
+    visible = (_anchor: string) => true,
+) {
     const ctx: OnboardingContext = {
         now: new Date(2026, 11, 4, 12, 0),
         tags: [],
@@ -39,7 +73,7 @@ function reason(tip: OnboardingItem, used: string[] = [], days = 40, isTouch = f
         isTouch,
         quietPeriodMinutes: 60,
         startDelayOver: true,
-        anchorVisible: () => true,
+        anchorVisible: visible,
     };
     const state = { ...newState(new Date(2026, 11, 4 - days)), used };
     return decide([tip], state, ctx).reasons[tip.id];
@@ -60,6 +94,16 @@ describe("map editor tips", () => {
         [searchableTip, 3],
         [fileTip, 4],
         [soundTip, 6],
+        [areaToolTip, 3],
+        [meetingRoomTip, 4],
+        [deskTip, 4],
+        [silentTip, 6],
+        [startTip, 6],
+        [exitTip, 8],
+        [tooltipTip, 8],
+        [focusableTip, 10],
+        [podiumTip, 12],
+        [rightsTip, 12],
     ])("$id starts from day %s", (tip, day) => {
         expect(reason(tip, [], day - 1)).toBe("tooEarly");
         expect(reason(tip, [], day)).toBe("starts");
@@ -73,6 +117,8 @@ describe("map editor tips", () => {
         [fileTip, "mapEditor.property.file"],
         [soundTip, "mapEditor.property.sound"],
         [searchableTip, "mapEditor.searchable"],
+        [areaToolTip, "mapEditor.tool.area"],
+        [silentTip, "mapEditor.property.silent"],
     ])("$id is skipped by a use of the feature", (tip, used) => {
         expect(reason(tip, [used])).toBe("used");
     });
@@ -94,5 +140,31 @@ describe("map editor tips", () => {
     it("about Searchable names the Explore the room button", () => {
         const step = searchableTip.steps[0];
         expect(step.type === "popover" && step.text()).toBe("in Explore");
+    });
+
+    it.each(areaTours)(
+        "$id goes from the button of the option into its form, and never starts once it was added",
+        (tip) => {
+            const [button] = tip.steps;
+            expect(button.type === "popover" && button.advance).toBe("click");
+            expect(tip.when?.onAnchor).toBe(button.type === "popover" ? button.anchor : undefined);
+            // An area without the option shows its button, not its form.
+            const onlyButtons = (anchor: string) => anchor.startsWith("mapEditor.property.");
+            expect(reason(tip, [], 40, false, onlyButtons)).toBe("starts");
+            const used = button.type === "popover" ? [button.anchor] : [];
+            expect(reason(tip, used, 40, false, onlyButtons)).not.toBe("starts");
+        },
+    );
+
+    it("about the podium waits for the user to go to another area, and points at its Audience button there", () => {
+        const steps = podiumTip.steps.map((step) => (step.type === "popover" ? [step.anchor, step.advance] : []));
+        expect(steps).toEqual([
+            ["mapEditor.property.podium", "click"],
+            ["mapEditor.podium.name", "leave"],
+            ["mapEditor.property.audience", "click"],
+            ["mapEditor.audience.podium", undefined],
+        ]);
+        const audience = podiumTip.steps[2];
+        expect(audience.type === "popover" && audience.waitMs).toBeGreaterThanOrEqual(60_000);
     });
 });
