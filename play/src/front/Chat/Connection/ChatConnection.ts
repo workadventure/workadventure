@@ -1,4 +1,4 @@
-import type { Readable, Writable } from "svelte/store";
+import { derived, readable, type Readable, type Writable } from "svelte/store";
 import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { MatrixClient, StateEvents } from "matrix-js-sdk";
@@ -257,6 +257,8 @@ export interface ChatRoomMembershipManagement {
 
 export interface ChatRoomNotificationControl {
     readonly areNotificationsMuted: Readable<boolean>;
+    /** It notified the user 5 times within a minute during this visit (see `NOISY_COUNT`): a tip suggests muting it. */
+    readonly noisy?: Readable<boolean>;
     readonly unmuteNotification: () => Promise<void>;
     readonly muteNotification: () => Promise<void>;
 }
@@ -735,6 +737,13 @@ export function hasChatRoomNotificationControl(
         typeof candidate.muteNotification === "function" &&
         typeof candidate.unmuteNotification === "function"
     );
+}
+
+/** The conversation notified the user a lot (see `noisy`) and still notifies: a tip suggests muting it. */
+export function stillNoisy(conversation: ChatConversation | undefined): Readable<boolean> {
+    return hasChatRoomNotificationControl(conversation) && conversation.noisy
+        ? derived([conversation.noisy, conversation.areNotificationsMuted], ([noisy, muted]) => noisy && !muted)
+        : readable(false);
 }
 
 export function hasProximityChatSidePanel(

@@ -6,6 +6,7 @@
     import { gameManager } from "../../Phaser/Game/GameManager";
     import type { GameScene } from "../../Phaser/Game/GameScene";
     import { gameSceneStore } from "../../Stores/GameSceneStore";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import {
         getInviteEntryPoint,
         invitePreferencesStore,
@@ -95,13 +96,7 @@
     function updateInputFieldValue() {
         const input = document.getElementById("input-share-link");
         if (input) {
-            const value = getLink();
-            // Report the option, not the link it produces: the event records whether
-            // walk-to-me is on. The link carries the entry point and, when the option
-            // is on, the player's coordinates — none of which this event is about.
-            analyticsClient.trackAdminEvent("invite.walk_link_option_changed", { value: walkAutomatically });
-
-            (input as HTMLInputElement).value = value;
+            (input as HTMLInputElement).value = getLink();
         }
     }
 
@@ -215,13 +210,16 @@
                 </Select>
             </div>
         {/if}
-        <label for="walkto" class="flex cursor-pointer items-center relative">
+        <label for="walkto" {@attach onboarding("invite.walkToMe")} class="flex cursor-pointer items-center relative">
             <InputSwitch
                 id="walkto"
                 bind:value={walkAutomatically}
                 onchange={() => {
                     syncWalkAutomaticallyToStore(walkAutomatically);
                     updateInputFieldValue();
+                    // Report the option, not the link it produces: the link carries the entry point and, when the
+                    // option is on, the player's coordinates, none of which this event is about.
+                    analyticsClient.trackAdminEvent("invite.walk_link_option_changed", { value: walkAutomatically });
                 }}
                 label={$LL.menu.invite.walkAutomaticallyToPosition()}
             />

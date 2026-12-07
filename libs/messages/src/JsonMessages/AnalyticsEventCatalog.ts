@@ -284,6 +284,24 @@ const joinRankProperty = z
  * Without it these rows say a camera was turned off somewhere, by someone, and cannot
  * be placed on the meeting they belong to.
  */
+/** Where an onboarding item is and how far the user got. */
+const onboardingItemProperties = z.object({
+  itemId: z
+    .string()
+    .max(100)
+    .describe("The onboarding item's id. Built-in ids start with `wa.`."),
+  source: z
+    .enum(["builtin", "world"])
+    .describe(
+      "Where the item comes from: WorkAdventure itself, or the world's own onboarding config.",
+    ),
+  step: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("The step the event happened on, from 0."),
+});
+
 const meetingActionProperties = z.object({
   meetingId: z
     .string()
@@ -946,6 +964,12 @@ export const ANALYTICS_EVENTS = {
         .string()
         .nullable()
         .describe("Group the room belongs to, when it has one."),
+      client: z
+        .enum(["browser", "pwa", "desktop"])
+        .optional()
+        .describe(
+          "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app. Absent from a page loaded before 1.36.",
+        ),
     }),
     description: "The user entered a room.",
   }),
@@ -1781,6 +1805,53 @@ export const ANALYTICS_EVENTS = {
     description: "The user confirmed their Woka during onboarding.",
   }),
 
+  "onboarding.item_started": event({
+    properties: onboardingItemProperties.extend({
+      trigger: z
+        .enum(["auto", "help"])
+        .describe(
+          "auto: the scheduler started it. help: the user picked it in the Help menu.",
+        ),
+    }),
+    description:
+      "An onboarding item (a tour of a feature, a tip) appeared. `step` is the first step shown.",
+  }),
+
+  "onboarding.item_done": event({
+    properties: onboardingItemProperties,
+    description:
+      "The user went through every step of an onboarding item. `step` is the last one.",
+  }),
+
+  "onboarding.item_dismissed": event({
+    properties: onboardingItemProperties,
+    description:
+      "The user closed an onboarding item before its end, with × or Esc. `step` is the one they closed.",
+  }),
+
+  "onboarding.opted_out": event({
+    properties: onboardingItemProperties.partial().extend({
+      from: z
+        .enum(["tip", "help"])
+        .describe(
+          'tip: the user picked "Stop showing tips" in a tip, which `itemId`, `source` and `step` name. help: the user turned "Show tips automatically" off in the Help menu.',
+        ),
+    }),
+    description:
+      "The user turned automatic tips off. Announcements still show.",
+  }),
+
+  "onboarding.anchor_missing": event({
+    properties: onboardingItemProperties.extend({
+      anchor: z
+        .string()
+        .max(100)
+        .describe("The UI element the step points at."),
+    }),
+    description:
+      "An onboarding step's target did not appear within 10 s, so the item stopped. A renamed or removed anchor shows up here.",
+  }),
+
   "feedback.opened": event({
     properties: z.object({ feedbackSource: feedbackSourceField }),
     description: "The user opened the feedback form.",
@@ -2130,6 +2201,11 @@ export const ANALYTICS_EVENTS = {
     properties: meetingActionProperties,
     description: "A moderator removed a participant.",
   }),
+  "meeting.annotation.started": event({
+    properties: meetingActionProperties,
+    description:
+      "The user started drawing on a shared screen, theirs or someone else's.",
+  }),
   "meeting.participant.pinned": event({
     properties: meetingActionProperties,
     description: "The user pinned a participant's video.",
@@ -2223,10 +2299,15 @@ export const ANALYTICS_EVENTS = {
   ),
   "settings.opened": signal("The user opened the settings."),
   "settings.speaker.selected": signal("The user opened the speaker picker."),
+  "status.chosen": signal(
+    "The user chose a status other than Online in the profile menu.",
+  ),
   "user.business_card.opened": signal(
     "The user opened someone's business card.",
   ),
-  "user.follow_requested": signal("The user asked to follow someone."),
+  "user.follow_requested": signal(
+    "The user asked the people in their conversation to follow them.",
+  ),
   "user.go_to_clicked": signal("The user jumped to someone's position."),
   "user.report.clicked": signal("The user reported someone."),
   "user.woka_menu.opened": signal("The user opened the Woka context menu."),

@@ -59,6 +59,7 @@
 <ChatMenu
     label={$LL.chat.a11y.optionsFor({ name: parentName || $LL.chat.rooms() })}
     dataTestId={`openOptionToCreateRoomOrFolder${parentName}`}
+    anchor={folder ? undefined : "chat.roomsMenu"}
     buttonClass="m-0 p-1 rounded-lg hover:bg-white/10 aspect-square flex items-center justify-center"
     menuClass="bg-contrast/50 backdrop-blur-md rounded-md overflow-hidden z-50 w-max end-4 top-10 p-1"
 >
@@ -68,12 +69,14 @@
             IconComponent={IconMessage}
             title={folder ? $LL.chat.createRoom.title() : $LL.chat.createRoom.rootTitle()}
             onclick={closeMenuAndOpenCreateRoom}
+            anchor={folder ? undefined : "chat.createRoom"}
         />
         <RoomOption
             dataTestId={`openCreateFolderModalButton${parentName}`}
             IconComponent={IconFolder}
             title={$LL.chat.createFolder.title()}
             onclick={openCreateSpace}
+            anchor={folder ? undefined : "chat.createFolder"}
         />
     {/if}
     <!-- Everyone sees the folder's members, as for a room; inviting and moderating are offered to those allowed. -->

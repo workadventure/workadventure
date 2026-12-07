@@ -1,5 +1,11 @@
 import { isAxiosError } from "axios";
-import type { CameraBackgroundData, LegalsData, OpidWokaNamePolicy, RecordingData } from "@workadventure/messages";
+import type {
+    CameraBackgroundData,
+    LegalsData,
+    MetaTagManifestIcon,
+    OpidWokaNamePolicy,
+    RecordingData,
+} from "@workadventure/messages";
 import { isMapDetailsData, isRoomRedirect, ErrorApiData } from "@workadventure/messages";
 import {
     CONTACT_URL,
@@ -42,6 +48,7 @@ export class Room {
     private _wamUrl: string | undefined;
     private readonly _search: URLSearchParams;
     private _contactPage: string | undefined;
+    private _onboardingUrl: string | undefined;
     private _group: string | null = null;
     private _expireOn: Date | undefined;
     private _canReport = false;
@@ -80,11 +87,12 @@ export class Room {
     private _provideDefaultWokaName: "no" | "random" | "fix" | "fix-plus-random-numbers" = "no";
     private _provideDefaultWokaTexture: "no" | "random" | "fix" = "no";
     private _skipCameraPage: boolean = false;
-    private _bypassPwa: boolean = false;
+    private _bypassApp: boolean = false;
     private _defaultCameraPrivacySettings: boolean = Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
     private _defaultMicrophonePrivacySettings: boolean = Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
     private _recording: RecordingData | undefined;
     private _cameraBackgrounds: CameraBackgroundData[] | undefined;
+    private _manifestIcons: MetaTagManifestIcon[] = [];
 
     private constructor(private roomUrl: URL) {
         this.id = roomUrl.pathname;
@@ -184,6 +192,7 @@ export class Room {
                 this._opidLogoutRedirectUrl =
                     data.opidLogoutRedirectUrl || new URL("logout", ABSOLUTE_PUSHER_URL).toString();
                 this._contactPage = data.contactPage || CONTACT_URL;
+                this._onboardingUrl = data.onboardingUrl ?? undefined;
                 if (data.expireOn) {
                     this._expireOn = new Date(data.expireOn);
                 }
@@ -234,13 +243,14 @@ export class Room {
                 this._provideDefaultWokaName = data.provideDefaultWokaName ?? "no";
                 this._provideDefaultWokaTexture = data.provideDefaultWokaTexture ?? "no";
                 this._skipCameraPage = data.skipCameraPage ?? false;
-                this._bypassPwa = data.bypassPwa ?? false;
+                this._bypassApp = data.bypassApp ?? data.bypassPwa ?? false;
                 this._defaultCameraPrivacySettings =
                     data.defaultCameraPrivacySettings ?? Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
                 this._defaultMicrophonePrivacySettings =
                     data.defaultMicrophonePrivacySettings ?? Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
                 this._recording = data.recording ?? undefined;
                 this._cameraBackgrounds = data.cameraBackgrounds;
+                this._manifestIcons = data.metatags?.manifestIcons ?? [];
 
                 return new MapDetail(data.mapUrl, data.wamUrl);
             } else if (errorApiDataChecking.success) {
@@ -325,6 +335,10 @@ export class Room {
 
     get contactPage(): string | undefined {
         return this._contactPage;
+    }
+
+    get onboardingUrl(): string | undefined {
+        return this._onboardingUrl;
     }
 
     get group(): string | null {
@@ -504,9 +518,9 @@ export class Room {
         return this._skipCameraPage;
     }
 
-    /** When true (admin / map API), never show the Web App install flow. */
-    get bypassPwa(): boolean {
-        return this._bypassPwa;
+    /** When true (admin / map API), never offer to install an app: the desktop app on a computer, the web app elsewhere. */
+    get bypassApp(): boolean {
+        return this._bypassApp;
     }
 
     /** Default for the camera privacy setting ("keep camera enabled when the tab is away") until the user sets their own preference. */
@@ -526,5 +540,10 @@ export class Room {
     /** The camera background images sent by the admin; undefined means the built-in images. */
     get cameraBackgrounds(): CameraBackgroundData[] | undefined {
         return this._cameraBackgrounds;
+    }
+
+    /** The PWA icons of a white-label world (none for the others). */
+    get manifestIcons(): MetaTagManifestIcon[] {
+        return this._manifestIcons;
     }
 }

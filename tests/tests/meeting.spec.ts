@@ -89,6 +89,16 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
         await using userBob = await getPage(browser, "Bob", publicTestMapUrl("tests/E2E/empty.json", "meeting"));
 
+        // An error message the pusher or the back sends is not shown on screen, only logged by RoomConnection.
+        const serverErrors: string[] = [];
+        for (const p of [page, userBob]) {
+            p.on("console", (msg) => {
+                if (msg.type() === "error" && msg.text().includes("An error occurred server side")) {
+                    serverErrors.push(msg.text());
+                }
+            });
+        }
+
         // Move user in and out as fast as possible
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
@@ -98,15 +108,13 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(200);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(500);
         await Map.teleportToPosition(userBob, 0, 0);
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
 
         // Really fast now
         await evaluateScript(userBob, async () => {
@@ -122,8 +130,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             });
         });
 
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
         await evaluateScript(userBob, async () => {
             await WA.player.teleport(160, 160);
             await WA.player.teleport(0, 0);
@@ -138,14 +145,14 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await WA.player.teleport(0, 0);
             return;
         });
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
 
         // Let's wait a bit for all the events to be processed
         await userBob.waitForTimeout(2000);
 
         await expect(page.locator("#cameras-container").getByText("Bob")).toBeHidden();
         await expect(userBob.locator("#cameras-container").getByText("Alice")).toBeHidden();
+        expect(serverErrors).toEqual([]);
     });
 
     test("Meeting, chat should remain closed after user closes it intentionally @nofirefox", async ({ browser }) => {

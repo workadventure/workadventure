@@ -3,6 +3,7 @@
     import { chatVisibilityStore } from "../../Stores/ChatStore";
     import { navChat } from "../Stores/ChatStore";
     import { LL } from "../../../i18n/i18n-svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconX, IconSearch, IconSettings } from "@wa-icons";
 
     interface Props {
@@ -59,6 +60,7 @@
                     type="button"
                     class="p-3 mt-2 rounded-2xl hover:bg-white/10 transition-all flex items-center justify-center text-white aspect-square w-12 h-12 shrink-0"
                     onclick={openMatrixSettings}
+                    {@attach onboarding("chat.settings")}
                     aria-label={$LL.chat.matrixSettings.title()}
                     title={$LL.chat.matrixSettings.title()}
                 >
@@ -126,6 +128,7 @@
                 type="button"
                 class="p-3 hover:bg-white/10 rounded aspect-square w-12 h-12 relative z-50 shrink-0"
                 onclick={openMatrixSettings}
+                {@attach onboarding("chat.settings")}
                 aria-label={$LL.chat.matrixSettings.title()}
                 title={$LL.chat.matrixSettings.title()}
             >

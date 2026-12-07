@@ -69,6 +69,7 @@ const th: NativeStrings = {
     "menu.file": "ไฟล์",
     "menu.newTab": "แท็บใหม่",
     "menu.closeTab": "ปิดแท็บ",
+    "menu.reload": "โหลดใหม่",
     "menu.nextTab": "แท็บถัดไป",
     "menu.previousTab": "แท็บก่อนหน้า",
     "menu.showTabBar": "แสดงแถบแท็บ",

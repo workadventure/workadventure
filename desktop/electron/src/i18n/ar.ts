@@ -67,6 +67,7 @@ const ar: NativeStrings = {
     "menu.file": "ملف",
     "menu.newTab": "علامة تبويب جديدة",
     "menu.closeTab": "إغلاق علامة التبويب",
+    "menu.reload": "إعادة التحميل",
     "menu.nextTab": "علامة التبويب التالية",
     "menu.previousTab": "علامة التبويب السابقة",
     "menu.showTabBar": "إظهار شريط علامات التبويب",

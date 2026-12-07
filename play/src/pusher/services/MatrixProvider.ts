@@ -219,20 +219,6 @@ class MatrixProvider {
         });
     }
 
-    async setNewMatrixPassword(matrixUserId: string, password: string): Promise<void> {
-        await this.ensureAdminRateLimitOverridden();
-        const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.put(`_synapse/admin/v2/users/${matrixUserId}`, {
-            logout_devices: false,
-            password,
-        });
-        if (response.status === 200) {
-            return;
-        } else {
-            throw new Error("Failed with status " + response.status);
-        }
-    }
-
     async createRoomForArea(): Promise<string> {
         await this.ensureAdminRateLimitOverridden();
         const roomAreaFolderID = MATRIX_DOMAIN ? await this.getRoomAreaFolderID() : undefined;
