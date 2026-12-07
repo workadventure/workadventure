@@ -85,6 +85,37 @@ export default {
             text: "Wählen Sie ein Objekt aus dieser Liste und klicken Sie dann auf die Karte, um es zu platzieren.",
         },
     },
+    conversation: {
+        background: {
+            title: "Verbergen Sie, was hinter Ihnen ist",
+            open: "Klicken Sie auf diesen Pfeil, um Ihre Kameraeinstellungen zu öffnen.",
+            text: "Klicken Sie auf **{background}**, um Ihren Hintergrund unscharf zu machen oder durch ein Bild zu ersetzen.",
+        },
+        annotate: {
+            title: "Auf dem geteilten Bildschirm zeichnen",
+            text: "Klicken Sie auf den Stift, um auf etwas zu zeigen oder zu zeichnen. Alle im Gespräch sehen es live.",
+        },
+        raiseHand: {
+            title: "Ums Wort bitten",
+            text: "Klicken Sie auf diese Schaltfläche, um die Hand zu heben, ohne jemanden zu unterbrechen. Alle sehen, wer als Nächstes dran ist.",
+            audience:
+                "Klicken Sie auf diese Schaltfläche, um die Hand zu heben. Die sprechende Person sieht es und kann Ihnen das Wort erteilen.",
+        },
+        invite: {
+            title: "Fehlt noch jemand?",
+            open: "Klicken Sie hier, um zu sehen, wer an diesem Gespräch teilnimmt.",
+            text: "Klicken Sie auf **{invite}** und wählen Sie jemanden aus der Liste. Nimmt die Person an, kommt sie zu Ihnen.",
+        },
+        recording: {
+            title: "Dieses Gespräch festhalten",
+            text: "Klicken Sie auf diese Schaltfläche, um es aufzunehmen. Alle erfahren, dass die Aufnahme begonnen hat.",
+        },
+        follow: {
+            title: "Andere herumführen",
+            text: "Klicken Sie auf diese Schaltfläche oder drücken Sie {keys}. Wer zustimmt, läuft mit Ihnen mit.",
+            textWithoutKey: "Klicken Sie auf diese Schaltfläche. Wer zustimmt, läuft mit Ihnen mit.",
+        },
+    },
     presence: {
         status: {
             title: "Sie müssen sich konzentrieren?",

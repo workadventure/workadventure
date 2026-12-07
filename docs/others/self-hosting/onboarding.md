@@ -199,6 +199,11 @@ first dot says where it is.
 | `actionBar.emoji` | Emoji reactions button |
 | `actionBar.lockBubble` | Lock conversation button (in a conversation) |
 | `actionBar.pictureInPicture` | Picture-in-picture button (in a conversation) |
+| `actionBar.mediaSettings` | Camera and microphone settings arrow (in a conversation) |
+| `actionBar.participants` | Participants button (in a conversation) |
+| `actionBar.raiseHand` | Raise your hand button (in a conversation) |
+| `actionBar.follow` | Follow button (in a conversation) |
+| `actionBar.recording` | Recording button (in a conversation, for users who can start one) |
 
 **Tools menu** (`mapMenu`)
 
@@ -222,6 +227,24 @@ first dot says where it is.
 | `profileMenu.doNotDisturb` | Do not disturb status (in the profile menu) |
 | `profileMenu.companion` | Companion entry (in the profile menu) |
 | `profileMenu.woka` | Woka entry (in the profile menu) |
+
+**Camera and microphone settings (in a conversation)** (`mediaSettings`)
+
+| Anchor | |
+|---|---|
+| `mediaSettings.background` | Camera background tab (in the camera and microphone settings) |
+
+**Participants menu** (`participantMenu`)
+
+| Anchor | |
+|---|---|
+| `participantMenu.invite` | Invite entry (in the participants menu) |
+
+**Conversation** (`conversation`)
+
+| Anchor | |
+|---|---|
+| `conversation.annotate` | Annotation button of an enlarged screen share |
 
 **Map editor** (`mapEditor`)
 

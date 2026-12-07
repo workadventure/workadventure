@@ -336,6 +336,46 @@
         },
         {
           "type": "string",
+          "const": "actionBar.mediaSettings",
+          "description": "Camera and microphone settings arrow (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.participants",
+          "description": "Participants button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.raiseHand",
+          "description": "Raise your hand button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.follow",
+          "description": "Follow button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.recording",
+          "description": "Recording button (in a conversation, for users who can start one)"
+        },
+        {
+          "type": "string",
+          "const": "mediaSettings.background",
+          "description": "Camera background tab (in the camera and microphone settings)"
+        },
+        {
+          "type": "string",
+          "const": "participantMenu.invite",
+          "description": "Invite entry (in the participants menu)"
+        },
+        {
+          "type": "string",
+          "const": "conversation.annotate",
+          "description": "Annotation button of an enlarged screen share"
+        },
+        {
+          "type": "string",
           "const": "mapMenu.editMap",
           "description": "Map editor entry (in the Tools menu), for users who can edit the map"
         },
@@ -425,6 +465,21 @@
         },
         {
           "type": "string",
+          "const": "mediaSettings",
+          "description": "Camera and microphone settings (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "participantMenu",
+          "description": "Participants menu"
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "Conversation"
+        },
+        {
+          "type": "string",
           "const": "mapEditor",
           "description": "Map editor"
         },
@@ -495,6 +550,36 @@
           "type": "string",
           "const": "wa.conversation.pictureInPicture",
           "description": "Tip: picture-in-picture"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.background",
+          "description": "Tip: camera background"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.annotate",
+          "description": "Tip: drawing on a shared screen"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.raiseHand",
+          "description": "Tip: raising one's hand"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.invite",
+          "description": "Tip: inviting someone to a conversation"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.recording",
+          "description": "Tip: recording a conversation"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.follow",
+          "description": "Tip: asking people to follow"
         }
       ]
     },

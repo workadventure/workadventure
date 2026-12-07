@@ -259,6 +259,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     }
 
     public sendFollowRequest() {
+        analyticsClient.trackAdminEvent("user.follow_requested");
         this.gameScene.connection?.emitFollowRequest();
         followRoleStore.set("leader");
         followStateStore.set("active");

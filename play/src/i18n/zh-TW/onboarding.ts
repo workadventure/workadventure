@@ -78,6 +78,36 @@ export default {
             text: "從清單中選擇一個物件，然後點擊地圖進行擺放。",
         },
     },
+    conversation: {
+        background: {
+            title: "隱藏您身後的環境",
+            open: "點選此箭頭以開啟攝影機設定。",
+            text: "點選 **{background}** 可模糊背景，或將其替換為圖片。",
+        },
+        annotate: {
+            title: "在分享畫面上繪圖",
+            text: "點選鉛筆，即可指出內容或繪圖。對話中的所有人都能即時看到。",
+        },
+        raiseHand: {
+            title: "請求發言",
+            text: "點選此按鈕舉手，不會打斷他人。所有人都能看到接下來輪到誰。",
+            audience: "點選此按鈕舉手。發言者會看到，並可以把發言權交給您。",
+        },
+        invite: {
+            title: "還缺誰嗎？",
+            open: "點選此處查看誰在此對話中。",
+            text: "點選 **{invite}**，並在清單中選擇一個人。對方接受後，就會走到您身邊。",
+        },
+        recording: {
+            title: "為此對話留下記錄",
+            text: "點選此按鈕進行錄製。所有人都會收到錄製已開始的提示。",
+        },
+        follow: {
+            title: "帶大家逛一逛",
+            text: "點選此按鈕，或按 {keys}。接受的人會跟您一起走。",
+            textWithoutKey: "點選此按鈕。接受的人會跟您一起走。",
+        },
+    },
     presence: {
         status: {
             title: "需要專注嗎？",

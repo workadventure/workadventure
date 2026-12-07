@@ -3,6 +3,7 @@
     import type { Readable } from "svelte/store";
     import { derived, get } from "svelte/store";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { isHandRaisedStore, requestedHandRaiseState } from "../../../Stores/RaiseHandStore";
     import { raiseHandSpacesStore } from "../../../Stores/RaiseHandAvailabilityStore";
@@ -112,6 +113,7 @@
 </script>
 
 <ActionBarButton
+    {@attach onboarding("actionBar.raiseHand")}
     onclick={onClick}
     classList="group/btn-raise-hand"
     disabledHelp={$openedMenuStore !== undefined}

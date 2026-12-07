@@ -11,6 +11,7 @@ import MeetingInvitationDeclinedToast from "../../Components/MeetingInvitation/M
 import MeetingInvitationAcceptedToast from "../../Components/MeetingInvitation/MeetingInvitationAcceptToast.svelte";
 import MeetingInvitationLimitToast from "../../Components/MeetingInvitation/MeetingInvitationLimitToast.svelte";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
+import { anchorUsed } from "../../Onboarding/OnboardingAnchors";
 
 const MEETING_INVITATION_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MEETING_INVITATION_MAX_REQUESTS = 50;
@@ -138,6 +139,8 @@ export class InviteManager {
 
         this.connection.emitMeetingInvitationRequest(receiverUserUuid, receiverUserId);
         analyticsClient.trackAdminEvent("invite.sent", { inviteType: "meeting" });
+        // Whoever invited someone, from here or from anywhere else, knows what that entry is for.
+        anchorUsed.next("participantMenu.invite");
         return true;
     }
 

@@ -17,6 +17,18 @@ const LOCK_TIP_ID = "wa.conversation.lockBubble";
 const STATUS_TIP_ID = "wa.presence.status";
 const SAY_TIP_ID = "wa.presence.sayThink";
 const EMOTES_TIP_ID = "wa.presence.emotes";
+const BACKGROUND_TIP_ID = "wa.conversation.background";
+const INVITE_TIP_ID = "wa.conversation.invite";
+const FOLLOW_TIP_ID = "wa.conversation.follow";
+/** The tips of a conversation. A test of one marks the others over: they start on buttons that show up together. */
+const CONVERSATION_TIPS = [
+    LOCK_TIP_ID,
+    "wa.conversation.screenShare",
+    "wa.conversation.pictureInPicture",
+    BACKGROUND_TIP_ID,
+    INVITE_TIP_ID,
+    FOLLOW_TIP_ID,
+];
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
 /** The draft of `maps/tests/e2e-onboarding.json`, the world's onboarding file set by `setWorldOnboarding()`. */
@@ -103,6 +115,26 @@ async function setWorldOnboarding(page: Page) {
 /** The Help menu shows its items by group, each closed: opens one. */
 async function openHelpGroup(page: Page, group: string) {
     await page.getByTestId(`onboarding-help-group-${group}`).locator("summary").click();
+}
+
+/**
+ * Day 24, when the last of the conversation tips can start: only `tip` is still to come. The ones about the status,
+ * emotes… wait for a free user. Then joins the bubble of the user standing at (5, 5).
+ */
+async function enterBubble(page: Page, tip: string) {
+    await reloadWithState(page, {
+        firstVisit: localDateDaysAgo(24),
+        items: overBut(undefined, [
+            TOUR_ID,
+            STATUS_TIP_ID,
+            SAY_TIP_ID,
+            EMOTES_TIP_ID,
+            "wa.presence.companion",
+            ...CONVERSATION_TIPS.filter((id) => id !== tip),
+        ]),
+        used: [],
+    });
+    await Map.teleportToPosition(page, 5 * 32, 5 * 32);
 }
 
 /** Starts the user's onboarding over, as if their first visit to the world was `days` ago. */
@@ -306,6 +338,66 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
         await expect(popover).toContainText("Lock your conversation", { timeout: 30_000 });
         await expect.poll(async () => (await readOnboardingState(page))?.requested).toBeUndefined();
+    });
+
+    test("The background tour goes through the camera settings, which its popover does not close", async ({
+        browser,
+        browserName,
+        request,
+    }) => {
+        // Firefox in CI has no WebGL2: the device cannot run the effects, and the tip never starts.
+        test.skip(browserName === "firefox", "No WebGL2 for the background effects");
+        await resetWamMaps(request);
+        await using bob = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // The arrow below the camera, then a tab of the panel it opens.
+        await enterBubble(page, BACKGROUND_TIP_ID);
+        await expect(popover).toContainText("Click this arrow", { timeout: 70_000 });
+        await page.getByTestId("media-settings-toggle-button").click();
+        await expect(popover).toContainText("Click Camera background");
+        await popover.locator("h3").click();
+        await expect(page.getByTestId("background-settings-tab")).toHaveAttribute("data-onboarding-highlight");
+        await page.getByTestId("background-settings-tab").click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[BACKGROUND_TIP_ID]?.status).toBe("done");
+    });
+
+    test("The tours of a conversation go through the panels they open, which their popover does not close", async ({
+        browser,
+        request,
+    }) => {
+        test.slow();
+        await resetWamMaps(request);
+        await using bob = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // The invitation: the participants button, then an entry of its menu.
+        await enterBubble(page, INVITE_TIP_ID);
+        await expect(popover).toContainText("see who is in this conversation", { timeout: 70_000 });
+        await page.getByTestId("participant-menu").click();
+        await expect(popover).toContainText("Click Invite a user");
+        await popover.locator("h3").click();
+        await page.getByTestId("participant-invite-user").click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[INVITE_TIP_ID]?.status).toBe("done");
+
+        // Following: the shortcut the tip tells does the same as its button.
+        await enterBubble(page, FOLLOW_TIP_ID);
+        await expect(popover).toContainText("or press F", { timeout: 70_000 });
+        await page.keyboard.press("f");
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[FOLLOW_TIP_ID]?.status).toBe("done");
     });
 
     test("The status tour goes through the profile menu, which its popover does not close", async ({

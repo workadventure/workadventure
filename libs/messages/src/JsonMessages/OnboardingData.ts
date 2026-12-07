@@ -25,6 +25,30 @@ export const BuiltinOnboardingAnchor = z.union([
     .literal("actionBar.pictureInPicture")
     .describe("Picture-in-picture button (in a conversation)"),
   z
+    .literal("actionBar.mediaSettings")
+    .describe("Camera and microphone settings arrow (in a conversation)"),
+  z
+    .literal("actionBar.participants")
+    .describe("Participants button (in a conversation)"),
+  z
+    .literal("actionBar.raiseHand")
+    .describe("Raise your hand button (in a conversation)"),
+  z.literal("actionBar.follow").describe("Follow button (in a conversation)"),
+  z
+    .literal("actionBar.recording")
+    .describe(
+      "Recording button (in a conversation, for users who can start one)",
+    ),
+  z
+    .literal("mediaSettings.background")
+    .describe("Camera background tab (in the camera and microphone settings)"),
+  z
+    .literal("participantMenu.invite")
+    .describe("Invite entry (in the participants menu)"),
+  z
+    .literal("conversation.annotate")
+    .describe("Annotation button of an enlarged screen share"),
+  z
     .literal("mapMenu.editMap")
     .describe(
       "Map editor entry (in the Tools menu), for users who can edit the map",
@@ -56,6 +80,11 @@ export const OnboardingAnchorArea = z.union([
   z.literal("mapMenu").describe("Tools menu"),
   z.literal("emojiMenu").describe("Emoji menu"),
   z.literal("profileMenu").describe("Profile menu"),
+  z
+    .literal("mediaSettings")
+    .describe("Camera and microphone settings (in a conversation)"),
+  z.literal("participantMenu").describe("Participants menu"),
+  z.literal("conversation").describe("Conversation"),
   z.literal("mapEditor").describe("Map editor"),
   z.literal("tutorial").describe("Tutorial"),
 ]);
@@ -115,6 +144,18 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.conversation.pictureInPicture")
     .describe("Tip: picture-in-picture"),
+  z.literal("wa.conversation.background").describe("Tip: camera background"),
+  z
+    .literal("wa.conversation.annotate")
+    .describe("Tip: drawing on a shared screen"),
+  z.literal("wa.conversation.raiseHand").describe("Tip: raising one's hand"),
+  z
+    .literal("wa.conversation.invite")
+    .describe("Tip: inviting someone to a conversation"),
+  z
+    .literal("wa.conversation.recording")
+    .describe("Tip: recording a conversation"),
+  z.literal("wa.conversation.follow").describe("Tip: asking people to follow"),
 ]);
 export type BuiltinTourId = z.infer<typeof BuiltinTourId>;
 
