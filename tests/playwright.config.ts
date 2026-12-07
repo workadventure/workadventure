@@ -35,7 +35,7 @@ const config: PlaywrightTestConfig = {
         /* Maximum time each action such as `click()` can take. Defaults to 0 (no limit). */
         actionTimeout: 20_000,
         /* Base URL to use in actions like `await page.goto('/')`. */
-        baseURL: process.env.PLAY_URL ?? "http://play.workadventure.localhost/",
+        baseURL: process.env.PLAY_URL || "http://play.workadventure.localhost/",
 
         /*
          * Keep a trace of the attempt that actually FAILED. See https://playwright.dev/docs/trace-viewer
