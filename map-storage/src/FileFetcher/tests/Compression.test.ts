@@ -1,3 +1,4 @@
+import { EventEmitter } from "events";
 import * as fs from "fs";
 import * as http from "http";
 import type { AddressInfo } from "net";
@@ -7,12 +8,13 @@ import { Readable } from "stream";
 import { brotliDecompressSync, gunzipSync } from "zlib";
 import { S3ServiceException, type S3 } from "@aws-sdk/client-s3";
 import express from "express";
+import type { NextFunction, Request, Response } from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DiskFileSystem } from "../../Upload/DiskFileSystem";
 import { S3FileSystem } from "../../Upload/S3FileSystem";
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import { mime } from "../../Services/Mime";
-import { compressFiles, negotiateEncoding } from "../Compression";
+import { compressFiles, isCompressibleContentType, negotiateEncoding } from "../Compression";
 
 vi.mock("../../Services/MapListService", () => ({
     MapListService: { CACHE_NAME: "__cache.json" },
@@ -37,6 +39,16 @@ const files: Record<string, Buffer> = {
     "map/tiny.json": small,
     "map/logo.png": png,
 };
+
+function decompress(body: Buffer, encoding: string | undefined): Buffer {
+    if (encoding === "br") {
+        return brotliDecompressSync(body);
+    }
+    if (encoding === "gzip") {
+        return gunzipSync(body);
+    }
+    return body;
+}
 
 interface RawResponse {
     status: number;
@@ -174,9 +186,7 @@ describe.each([
 
         expect(res.status).toBe(200);
         expect(res.headers["content-encoding"]).toBe(expected);
-        const decoded =
-            expected === "br" ? brotliDecompressSync(res.body) : expected === "gzip" ? gunzipSync(res.body) : res.body;
-        expect(decoded.equals(tmj)).toBe(true);
+        expect(decompress(res.body, expected).equals(tmj)).toBe(true);
     });
 
     it("compresses a .wam, which is JSON, like a .tmj", async () => {
@@ -298,6 +308,216 @@ describe("compressFiles on 304 responses with pre-set Content-Length", () => {
     });
 });
 
+describe("compressFiles edge cases", () => {
+    let port = 0;
+    let server: http.Server;
+    let endCallbackWritableFinished = false;
+
+    beforeAll(() => {
+        const app = express();
+        app.use(compressFiles);
+        app.get("/no-transform", (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Cache-Control", "public, no-transform");
+            res.send(tmj);
+        });
+        app.get("/pre-encoded", (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Content-Encoding", "gzip");
+            res.send(tmj);
+        });
+        app.get("/with-vary", (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Vary", "Origin");
+            res.send(tmj);
+        });
+        app.post("/post-json", (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.send(tmj);
+        });
+        app.get("/write-head", (_req, res) => {
+            res.writeHead(200, {
+                "Content-Type": "application/json",
+                "Content-Length": String(tmj.length),
+            });
+            res.end(tmj);
+        });
+        app.get("/end-callback", (_req, res) => {
+            endCallbackWritableFinished = false;
+            res.setHeader("Content-Type", "application/json");
+            res.end(tmj.toString("utf8"), "utf8", () => {
+                endCallbackWritableFinished = res.writableFinished;
+            });
+        });
+        server = app.listen(0);
+        port = (server.address() as AddressInfo).port;
+    });
+    afterAll(() => {
+        server.close();
+    });
+
+    it("skips compression when Cache-Control includes no-transform", async () => {
+        const res = await request(port, "/no-transform", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBeUndefined();
+        expect(res.headers["vary"]).toContain("Accept-Encoding");
+        expect(res.body.equals(tmj)).toBe(true);
+    });
+
+    it("skips compression when Content-Encoding is already set", async () => {
+        const res = await request(port, "/pre-encoded", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBe("gzip");
+        expect(res.body.equals(tmj)).toBe(true);
+    });
+
+    it("preserves existing Vary values alongside Accept-Encoding", async () => {
+        const res = await request(port, "/with-vary", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBe("br");
+        expect(res.headers["vary"]).toContain("Origin");
+        expect(res.headers["vary"]).toContain("Accept-Encoding");
+        expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
+    });
+
+    it("does not touch non-GET/HEAD requests", async () => {
+        const res = await request(port, "/post-json", { "Accept-Encoding": "br" }, "POST");
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBeUndefined();
+        expect(res.headers["vary"]).toBeUndefined();
+        expect(res.body.equals(tmj)).toBe(true);
+    });
+
+    it("respects headers passed directly to res.writeHead", async () => {
+        const res = await request(port, "/write-head", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBe("br");
+        expect(res.headers["content-length"]).toBeUndefined();
+        expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
+    });
+
+    it("compresses string payloads in res.end and invokes the callback after finish", async () => {
+        const res = await request(port, "/end-callback", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBe("br");
+        expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
+        expect(endCallbackWritableFinished).toBe(true);
+    });
+
+    it("does not unpause a paused encoder on its own drain while downstream is congested", async () => {
+        type StoredHeaderValue = number | string | readonly string[];
+        const emitter = new EventEmitter();
+        const headers = new Map<string, StoredHeaderValue>();
+        const receivedChunks: Buffer[] = [];
+        let congested = true;
+        let writes = 0;
+
+        const fakeRes = Object.assign(emitter, {
+            statusCode: 200,
+            headersSent: false,
+            getHeader(name: string): StoredHeaderValue | undefined {
+                return headers.get(name.toLowerCase());
+            },
+            setHeader(name: string, value: StoredHeaderValue): Response {
+                headers.set(name.toLowerCase(), value);
+                return fakeRes as unknown as Response;
+            },
+            removeHeader(name: string): void {
+                headers.delete(name.toLowerCase());
+            },
+            vary(field: string): Response {
+                const current = headers.get("vary");
+                const existing = Array.isArray(current) ? current.join(", ") : String(current ?? "");
+                const values = existing
+                    .split(",")
+                    .map((item) => item.trim())
+                    .filter((item) => item !== "");
+                if (!values.some((item) => item.toLowerCase() === field.toLowerCase())) {
+                    headers.set("vary", [...values, field].join(", "));
+                }
+                return fakeRes as unknown as Response;
+            },
+            writeHead(statusCode: number): Response {
+                fakeRes.statusCode = statusCode;
+                fakeRes.headersSent = true;
+                return fakeRes as unknown as Response;
+            },
+            write(chunk: unknown): boolean {
+                writes += 1;
+                if (Buffer.isBuffer(chunk)) {
+                    receivedChunks.push(Buffer.from(chunk));
+                } else if (typeof chunk === "string") {
+                    receivedChunks.push(Buffer.from(chunk));
+                }
+                return !congested;
+            },
+            end(chunk?: unknown): Response {
+                if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+                    fakeRes.write(chunk);
+                }
+                fakeRes.emit("finish");
+                return fakeRes as unknown as Response;
+            },
+            destroy(error?: Error): Response {
+                if (error) {
+                    fakeRes.emit("error", error);
+                }
+                fakeRes.emit("close");
+                return fakeRes as unknown as Response;
+            },
+        });
+
+        const res = fakeRes as unknown as Response;
+        const req = {
+            method: "GET",
+            path: "/map/office.json",
+            headers: {},
+            get: (name: string) => (name.toLowerCase() === "accept-encoding" ? "gzip" : undefined),
+        } as unknown as Request;
+        const next: NextFunction = vi.fn();
+
+        compressFiles(req, res, next);
+        expect(next).toHaveBeenCalledOnce();
+
+        const randomPrefix = Buffer.allocUnsafe(32_000);
+        let state = 1;
+        for (let i = 0; i < randomPrefix.length; i++) {
+            state = (state * 1664525 + 1013904223) >>> 0;
+            randomPrefix[i] = (state >>> 24) & 0xff;
+        }
+        const payload = Buffer.concat([randomPrefix, Buffer.alloc(64_000, "a")]);
+
+        let drainEvents = 0;
+        res.on("drain", () => {
+            drainEvents += 1;
+        });
+        res.setHeader("Content-Type", "application/json");
+        res.write(payload);
+
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 50);
+        });
+        expect(drainEvents).toBeGreaterThanOrEqual(1);
+        expect(writes).toBe(1);
+
+        const finished = new Promise<void>((resolve) => {
+            res.once("finish", () => resolve());
+        });
+        congested = false;
+        res.emit("drain");
+        res.end();
+        await finished;
+
+        expect(gunzipSync(Buffer.concat(receivedChunks)).equals(payload)).toBe(true);
+    });
+});
+
 describe("negotiateEncoding", () => {
     it.each([
         [undefined, undefined],
@@ -310,12 +530,19 @@ describe("negotiateEncoding", () => {
     ])("%s gives %s", (header, expected) => {
         expect(negotiateEncoding(header)).toBe(expected);
     });
+
+    it("parses malformed quality parameters in linear time without backtracking", () => {
+        const start = performance.now();
+        expect(negotiateEncoding(`br;q=${"1".repeat(12_000)}x`)).toBe("br");
+        expect(performance.now() - start).toBeLessThan(100);
+    });
 });
 
 describe("map file types", () => {
     it("are served as a type the middleware compresses", () => {
         for (const name of [
             "a.tmj",
+            "a.tsj",
             "a.wam",
             "a.json",
             "a.mjs",
@@ -326,7 +553,12 @@ describe("map file types", () => {
             "a.xml",
             "a.txt",
         ]) {
-            expect(mime.getType(name), name).toBeTruthy();
+            expect(isCompressibleContentType(mime.getType(name) ?? undefined), name).toBe(true);
         }
+        expect(isCompressibleContentType("application/ld+json")).toBe(true);
+        expect(isCompressibleContentType("application/atom+xml")).toBe(true);
+        expect(isCompressibleContentType(mime.getType("a.png") ?? undefined)).toBe(false);
+        expect(isCompressibleContentType(mime.getType("a.woff2") ?? undefined)).toBe(false);
+        expect(isCompressibleContentType(undefined)).toBe(false);
     });
 });
