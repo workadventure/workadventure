@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 
-import type { ICreateClientOpts, MatrixClient, SecretStorage } from "matrix-js-sdk";
+import type { AccessTokens, ICreateClientOpts, MatrixClient, SecretStorage } from "matrix-js-sdk";
 import { createClient, IndexedDBCryptoStore, IndexedDBStore, MatrixError } from "matrix-js-sdk";
 
 import type { SecretStorageKeyDescriptionAesV1 } from "matrix-js-sdk/lib/secret-storage";
@@ -54,6 +54,8 @@ export interface MatrixLocalUserStore {
 
     setMatrixAccessTokenExpireDate(AccessTokenExpireDate: Date): void;
 
+    getMatrixAccessTokenExpireDate(): Date | null;
+
     getName(): string | null;
 }
 
@@ -96,6 +98,9 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
             throw new Error("UserUUID is undefined, this is not supposed to happen.");
         }
 
+        // A refresh token keeps a session alive indefinitely: never restore one that another user opened.
+        await this.dropSessionOfAnotherUser();
+
         // The login token, if the page landed with one, was already exchanged (see exchangeLoginToken()): the
         // session to restore is the stored one.
         const {
@@ -128,6 +133,7 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
             userId: matrixUserId,
             accessToken: accessToken,
             refreshToken: refreshToken ?? undefined,
+            tokenRefreshFunction: this.refreshAccessToken.bind(this),
             store: matrixStore,
             cryptoStore: matrixCryptoStore,
             cryptoCallbacks: {
@@ -164,8 +170,9 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
     /**
      * Swaps the login token Synapse's SSO flow hands the page for a Matrix session, and stores that session.
      *
-     * The token is single use and lives two minutes, so it is spent as soon as the page lands with it, and it is
-     * never stored: a stored token outlived its two minutes, was shared by every tab and replayed by each of them.
+     * The token is single use and short-lived (two minutes with Synapse, 30 seconds with MAS), so it is spent as soon
+     * as the page lands with it, and it is never stored: a stored token outlived its lifetime, was shared by every
+     * tab and replayed by each of them.
      *
      * When the homeserver refuses the token, this throws an InvalidLoginTokenError straight away. When it does not
      * answer, the token was most likely never spent, so the exchange is retried a few times first.
@@ -176,7 +183,7 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
         } catch (e) {
             const [retryDelayMs, ...nextRetryDelaysMs] = retryDelaysMs;
             if (e instanceof InvalidLoginTokenError || retryDelayMs === undefined) {
-                this.dropSessionOfAnotherUser();
+                await this.dropSessionOfAnotherUser();
                 throw e;
             }
             console.warn("Unable to exchange the Matrix login token, retrying", e);
@@ -188,15 +195,70 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
     }
 
     /**
-     * Once the exchange gives up, the chat falls back on the session this browser already holds. On a shared browser,
-     * that can be the session of the previous WorkAdventure user (their token expired, and the next user logged in
-     * without a logout clearing it): keep it only if the current user opened it.
+     * On a shared browser, the stored session can be the previous WorkAdventure user's (their token expired, and the
+     * next user logged in without a logout clearing it): keep it only if the current user opened it. The other
+     * user's session is logged out first, so that its refresh token cannot be used again.
      */
-    private dropSessionOfAnotherUser(): void {
+    private async dropSessionOfAnotherUser(): Promise<void> {
         const owner = this.localUserStore.getMatrixSessionOwner();
-        if (!owner || owner !== this.localUserStore.getLocalUser()?.uuid) {
-            this.localUserStore.clearMatrixSession();
+        if (owner && owner === this.localUserStore.getLocalUser()?.uuid) {
+            return;
         }
+        const accessToken = this.localUserStore.getMatrixAccessToken();
+        if (accessToken) {
+            try {
+                await this._createClient({ baseUrl: this.baseUrl, accessToken, localTimeoutMs: 10_000 }).logout();
+            } catch (e) {
+                console.warn("Unable to log out the Matrix session of another user", e);
+            }
+        }
+        this.localUserStore.clearMatrixSession();
+    }
+
+    /**
+     * The tokenRefreshFunction of the Matrix client. The homeserver invalidates a refresh token once used, and every
+     * tab shares the stored session: a lock makes the tabs refresh one at a time, and a tab whose refresh token was
+     * already rotated by another one takes the stored tokens instead of spending a dead one.
+     */
+    private async refreshAccessToken(refreshToken: string): Promise<AccessTokens> {
+        const refresh = () => this.refreshStoredAccessToken(refreshToken);
+        // navigator.locks only exists in secure contexts: without it, tabs may race, as they did before.
+        if (!navigator.locks) {
+            return refresh();
+        }
+        return await navigator.locks.request("wa-matrix-refresh", refresh);
+    }
+
+    private async refreshStoredAccessToken(refreshToken: string): Promise<AccessTokens> {
+        const storedRefreshToken = this.localUserStore.getMatrixRefreshToken();
+        const storedAccessToken = this.localUserStore.getMatrixAccessToken();
+        if (storedRefreshToken && storedAccessToken && storedRefreshToken !== refreshToken) {
+            return {
+                accessToken: storedAccessToken,
+                refreshToken: storedRefreshToken,
+                expiry: this.localUserStore.getMatrixAccessTokenExpireDate() ?? undefined,
+            };
+        }
+
+        let response;
+        try {
+            response = await this._createClient({ baseUrl: this.baseUrl, localTimeoutMs: 10_000 }).refreshToken(
+                refreshToken,
+            );
+        } catch (e) {
+            if (e instanceof MatrixError && (e.httpStatus === 401 || e.errcode === "M_UNKNOWN_TOKEN")) {
+                // The session is gone for good: only a new Matrix login can open another one.
+                this.localUserStore.clearMatrixSession();
+                throw new MissingMatrixCredentialsError("The Matrix refresh token was refused");
+            }
+            throw e;
+        }
+
+        const expiry = new Date(Date.now() + response.expires_in_ms);
+        this.localUserStore.setMatrixAccessToken(response.access_token);
+        this.localUserStore.setMatrixRefreshToken(response.refresh_token);
+        this.localUserStore.setMatrixAccessTokenExpireDate(expiry);
+        return { accessToken: response.access_token, refreshToken: response.refresh_token, expiry };
     }
 
     private async loginWithToken(loginToken: string): Promise<void> {
@@ -210,6 +272,8 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
                 type: "m.login.token",
                 token: loginToken,
                 initial_device_display_name: "WorkAdventure",
+                // Ignored by a homeserver without refresh tokens, which then returns a non-expiring access token.
+                refresh_token: true,
             });
         } catch (e) {
             if (e instanceof MatrixError) {
