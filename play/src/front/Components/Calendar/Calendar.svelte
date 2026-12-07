@@ -30,6 +30,10 @@
     let days = $derived(buildAgenda($calendarEventsStore.values(), now));
     let next = $derived(nextMeeting($calendarEventsStore.values(), now));
     let inProgress = $derived(meetingsInProgress($calendarEventsStore.values(), now));
+    // Once the agenda mixes several calendars, each meeting says which one it comes from.
+    let showCalendar = $derived(
+        new Set([...$calendarEventsStore.values()].map((event) => event.calendarName).filter(Boolean)).size > 1,
+    );
 
     let sections: HTMLElement[] = $state([]);
 
@@ -66,6 +70,8 @@
                 <span class="text-sm text-contrast-200">
                     {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
                 </span>
+                <!-- What the agenda covers, always in sight: the user must not believe it mirrors their calendar app. -->
+                <span class="text-sm text-contrast-200">{$LL.externalModule.calendar.scope()}</span>
             </div>
             <ButtonClose onclick={closeCalendar} />
         </header>
@@ -81,9 +87,14 @@
 
         {#if inProgress.length > 1}
             <!-- We cannot tell which one the user is in: offer them all rather than pick one. -->
-            <CalendarMeetingsInProgress events={inProgress} />
+            <CalendarMeetingsInProgress events={inProgress} {showCalendar} />
         {:else if next}
-            <CalendarNextMeeting event={next} overlaps={overlapsWith(next, $calendarEventsStore.values())} {now} />
+            <CalendarNextMeeting
+                event={next}
+                overlaps={overlapsWith(next, $calendarEventsStore.values())}
+                {now}
+                {showCalendar}
+            />
         {/if}
 
         {#if days.length > 0}
@@ -130,9 +141,15 @@
                         <!-- Finished meetings are not listed: the ones in progress show how far along they are. -->
                         {#each day.items as item (item.kind === "overlap" ? `overlap-${item.events[0].id}` : item.event.id)}
                             {#if item.kind === "overlap"}
-                                <CalendarOverlapGroup start={item.start} end={item.end} events={item.events} {now} />
+                                <CalendarOverlapGroup
+                                    start={item.start}
+                                    end={item.end}
+                                    events={item.events}
+                                    {now}
+                                    {showCalendar}
+                                />
                             {:else}
-                                <CalendarEventRow event={item.event} long={item.kind === "long"} {now} />
+                                <CalendarEventRow event={item.event} long={item.kind === "long"} {now} {showCalendar} />
                             {/if}
                         {/each}
                     </section>

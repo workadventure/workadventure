@@ -99,7 +99,14 @@ export function childWindowOptions(url: string, frameName: string): BrowserWindo
             backgroundColor: "#00000000",
         };
     return kind === "mini-window"
-        ? { ...common, resizable: true, backgroundColor: "#1b1b29" }
+        ? {
+              ...common,
+              resizable: true,
+              backgroundColor: "#1b1b29",
+              // A panel on macOS: an ordinary window on every desktop made macOS activate another app when
+              // the user came back to WA's desktop, leaving WA behind it.
+              ...(process.platform === "darwin" ? { type: "panel" } : {}),
+          }
         : // The bar sizes itself to its content (the pill, a menu, the source picker): only that shows.
           { ...common, resizable: false, transparent: true, hasShadow: false, backgroundColor: "#00000000" };
 }
