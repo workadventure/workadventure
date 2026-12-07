@@ -85,6 +85,41 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             text: "Chọn một đối tượng trong danh sách này, rồi nhấp vào bản đồ để đặt nó.",
         },
     },
+    presence: {
+        status: {
+            title: "Cần tập trung?",
+            open: "Mở menu này để thay đổi trạng thái của bạn.",
+            text: "Nhấp vào **{doNotDisturb}**. Sẽ không còn ai có thể bắt đầu trò chuyện với bạn nữa!",
+        },
+        sayThink: {
+            title: "Nói hoặc nghĩ điều gì đó",
+            open: "Nhấp vào nút này để viết tin nhắn phía trên Woka của bạn.",
+            say: {
+                title: "Nói mà không cần micrô",
+                text: "Nhấp vào **{say}**, hoặc nhấn <kbd>{enter}</kbd>, rồi nhập nội dung. Mọi người nhìn thấy Woka của bạn đều có thể đọc được.",
+            },
+            think: {
+                title: "Để lại một suy nghĩ",
+                text: "Nhấp vào **{think}**, hoặc nhấn <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Suy nghĩ sẽ ở trên đầu bạn cho đến khi bạn di chuyển.",
+            },
+        },
+        emotes: {
+            title: "Phản ứng bằng biểu cảm",
+            open: "Nhấp vào nút này để xem các biểu cảm của bạn.",
+            pick: "Chọn một biểu cảm để phản ứng. Các phím từ <kbd>{first}</kbd> đến <kbd>{last}</kbd> cũng có tác dụng tương tự.",
+            edit: "Nhấp vào **{edit}** để chọn bất kỳ biểu cảm nào khác.",
+        },
+        companion: {
+            title: "Mang theo một thú đồng hành",
+            open: "Bạn yêu mèo và chó? Mở menu này để chọn một thú cưng.",
+            text: "Nhấp vào **{companion}** và chọn thú đồng hành của bạn. Nó sẽ theo Woka của bạn đi khắp nơi.",
+        },
+        woka: {
+            title: "Thay đổi diện mạo",
+            open: "Diện mạo Woka của bạn không cố định. Mở menu này để thay đổi.",
+            text: "Nhấp vào **{woka}** bất cứ khi nào bạn muốn có diện mạo mới.",
+        },
+    },
 };
 
 export default onboarding;

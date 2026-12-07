@@ -89,4 +89,39 @@ export default {
             text: "Pick an object in this list, then click on the map to place it.",
         },
     },
+    presence: {
+        status: {
+            title: "Need to focus?",
+            open: "Open this menu to change your status.",
+            text: "Click **{doNotDisturb}**. Nobody can start a conversation with you anymore!",
+        },
+        sayThink: {
+            title: "Say or think something",
+            open: "Click this button to write a message above your Woka.",
+            say: {
+                title: "Say something without a microphone",
+                text: "Click **{say}**, or press <kbd>{enter}</kbd>, and type. Everyone who sees your Woka can read it.",
+            },
+            think: {
+                title: "Leave a thought",
+                text: "Click **{think}**, or press <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. A thought stays above your head until you move.",
+            },
+        },
+        emotes: {
+            title: "React with an emote",
+            open: "Click this button to see your emotes.",
+            pick: "Pick an emote to react. Keys <kbd>{first}</kbd> to <kbd>{last}</kbd> do the same.",
+            edit: "Click **{edit}** to choose any other emote.",
+        },
+        companion: {
+            title: "Take a companion with you",
+            open: "Love cats and dogs? Open this menu to choose a pet.",
+            text: "Click **{companion}** and pick yours. It follows your Woka everywhere.",
+        },
+        woka: {
+            title: "Change your look",
+            open: "Your Woka's look is not final. Open this menu to change it.",
+            text: "Click **{woka}** any time you want a new look.",
+        },
+    },
 } satisfies Translation["onboarding"];

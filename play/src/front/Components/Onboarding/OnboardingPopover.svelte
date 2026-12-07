@@ -32,7 +32,8 @@
     aria-labelledby={title ? titleId : undefined}
     aria-label={title ? undefined : $LL.onboarding.tips.label()}
     data-testid="onboarding-popover"
-    class="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-lg bg-contrast/80 p-3 text-white shadow-lg"
+    data-onboarding-popover
+    class="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-lg bg-contrast/80 p-3 text-white shadow-lg backdrop-blur-md"
 >
     <div class="flex items-center gap-2">
         <span class="text-xxs font-bold uppercase tracking-widest text-pop-yellow">
@@ -65,7 +66,7 @@
     {#if title}
         <h3 id={titleId} class="m-0 text-base font-bold leading-tight">{title}</h3>
     {/if}
-    <div class="text-sm leading-snug">{@html html}</div>
+    <div class="onboarding-text text-sm leading-snug">{@html html}</div>
     <OnboardingMedia {image} {video} />
     <div class="flex items-center gap-2">
         {#if onOptOut}

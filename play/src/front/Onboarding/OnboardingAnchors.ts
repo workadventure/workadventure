@@ -17,6 +17,12 @@ export const anchorClicked = new Subject<OnboardingAnchor>();
  */
 export const anchorUsed = new Subject<OnboardingAnchor>();
 
+/** A press or a click in a tip that points into a menu. It is not outside that menu, and must not close it. */
+export function inOnboardingPopover(event: Event): boolean {
+    // The path, not the target's ancestors: the click may already have removed the popover.
+    return event.composedPath().some((node) => node instanceof Element && node.hasAttribute("data-onboarding-popover"));
+}
+
 /** Ticks each time an anchor appears or goes away. Read the nodes with `anchorNode()`. */
 export const anchorsChanged = writable(0);
 

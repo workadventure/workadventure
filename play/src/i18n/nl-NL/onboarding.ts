@@ -83,4 +83,39 @@ export default {
             text: "Kies een object uit deze lijst en klik dan op de kaart om het te plaatsen.",
         },
     },
+    presence: {
+        status: {
+            title: "Even concentreren?",
+            open: "Open dit menu om je status te wijzigen.",
+            text: "Klik op **{doNotDisturb}**. Niemand kan nu nog een gesprek met je beginnen!",
+        },
+        sayThink: {
+            title: "Iets zeggen of denken",
+            open: "Klik op deze knop om een bericht boven je Woka te schrijven.",
+            say: {
+                title: "Zeg iets zonder microfoon",
+                text: "Klik op **{say}**, of druk op <kbd>{enter}</kbd>, en typ. Iedereen die je Woka ziet, kan het lezen.",
+            },
+            think: {
+                title: "Laat een gedachte achter",
+                text: "Klik op **{think}**, of druk op <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Een gedachte blijft boven je hoofd tot je beweegt.",
+            },
+        },
+        emotes: {
+            title: "Reageer met een emote",
+            open: "Klik op deze knop om je emotes te zien.",
+            pick: "Kies een emote om te reageren. De toetsen <kbd>{first}</kbd> tot en met <kbd>{last}</kbd> doen hetzelfde.",
+            edit: "Klik op **{edit}** om een andere emote te kiezen.",
+        },
+        companion: {
+            title: "Neem een metgezel mee",
+            open: "Hou je van katten en honden? Open dit menu om een huisdier te kiezen.",
+            text: "Klik op **{companion}** en kies de jouwe. Hij volgt je Woka overal.",
+        },
+        woka: {
+            title: "Verander je uiterlijk",
+            open: "Het uiterlijk van je Woka ligt niet vast. Open dit menu om het te veranderen.",
+            text: "Klik op **{woka}** wanneer je er anders uit wilt zien.",
+        },
+    },
 } satisfies Translation["onboarding"];

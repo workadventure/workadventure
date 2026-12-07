@@ -97,6 +97,12 @@ export interface OnboardingItem {
     /** Built-in items only: ends the item as done when it turns true. Already true, the item is skipped. */
     doneWhen?: Readable<boolean>;
     /**
+     * Built-in items only: while false, the item does not start by itself, and does not hold back the next ones. Unlike
+     * `audience`, it does not release the items that come `after` this one, nor hide it from the Help menu, which
+     * ignores it. Checked when the scheduler looks (every minute, and each time a target appears or goes away).
+     */
+    startWhen?: Readable<boolean>;
+    /**
      * Built-in items only: the item is skipped, without using up the quiet period, once the user used any of these;
      * used while it shows, it ends as done.
      */
@@ -246,6 +252,7 @@ export type Reason =
     | "used"
     | "doneAlready"
     | "laterAnnouncement"
+    | "startWhen"
     | "anotherItemStarts"
     | "demoted"
     | "quietPeriod"
@@ -334,6 +341,10 @@ export function decide(
         if (start?.kind === "announcement" && item.kind === "announcement") {
             skip.push(item.id);
             return "laterAnnouncement";
+        }
+        // Before `start` is taken: an item that cannot start now leaves its turn to the next one.
+        if (item.startWhen && !get(item.startWhen)) {
+            return "startWhen";
         }
         if (start) {
             return demoted(item) ? "demoted" : "anotherItemStarts";

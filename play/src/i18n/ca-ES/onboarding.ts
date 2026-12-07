@@ -84,4 +84,39 @@ export default {
             text: "Tria un objecte d'aquesta llista i fes clic al mapa per col·locar-lo.",
         },
     },
+    presence: {
+        status: {
+            title: "Necessites concentrar-te?",
+            open: "Obre aquest menú per canviar el teu estat.",
+            text: "Fes clic a **{doNotDisturb}**. Ja ningú podrà iniciar una conversa amb tu!",
+        },
+        sayThink: {
+            title: "Dir o pensar alguna cosa",
+            open: "Fes clic en aquest botó per escriure un missatge sobre el teu Woka.",
+            say: {
+                title: "Digues alguna cosa sense micròfon",
+                text: "Fes clic a **{say}**, o prem <kbd>{enter}</kbd>, i escriu. Tothom qui veu el teu Woka ho pot llegir.",
+            },
+            think: {
+                title: "Deixa un pensament",
+                text: "Fes clic a **{think}**, o prem <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Un pensament es queda sobre el teu cap fins que et mous.",
+            },
+        },
+        emotes: {
+            title: "Reacciona amb una emoticona",
+            open: "Fes clic en aquest botó per veure les teves emoticones.",
+            pick: "Tria una emoticona per reaccionar. Les tecles <kbd>{first}</kbd> a <kbd>{last}</kbd> fan el mateix.",
+            edit: "Fes clic a **{edit}** per triar qualsevol altra emoticona.",
+        },
+        companion: {
+            title: "Emporta't un company",
+            open: "T'agraden els gats i els gossos? Obre aquest menú per triar una mascota.",
+            text: "Fes clic a **{companion}** i tria el teu. Segueix el teu Woka a tot arreu.",
+        },
+        woka: {
+            title: "Canvia el teu aspecte",
+            open: "L'aspecte del teu Woka no és definitiu. Obre aquest menú per canviar-lo.",
+            text: "Fes clic a **{woka}** sempre que vulguis canviar d'aspecte.",
+        },
+    },
 } satisfies Translation["onboarding"];
