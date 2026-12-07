@@ -156,13 +156,17 @@ jobs:
           # Also runs the desktop app tests (*.electron.ts), whose other users are Chromium pages: this job
           # ends long before the longest ones, so they add no wall time, and no other job pays for them.
           - browser: webkit chromium
-            parameters: --project=webkit
+            # TEMPORARY: repeat the Matrix specs to tell WebKit limits from flakes. Revert before merging.
+            parameters: --project=webkit tests/chat/matrix --repeat-each=5 --retries=0
             project: webkit
             shard: 1
             nbShards: 1
             renderer: headless
             ignoreTags: "@nowebkit|@nodesktop"
             electron: true
+            # Safari drops the Secure cookies of the chat's Matrix login over http (Synapse 1.141+), so WebKit
+            # runs on the https stack (docker-compose.https.yaml). The other browsers keep covering http.
+            https: true
           - browser: chromium
             parameters: --project=mobilechromium
             project: mobilechromium
@@ -231,6 +235,11 @@ jobs:
           pactl info
       - name: 'Setup .env file'
         run: cp .env.template .env
+      - name: Create the https certificate
+        if: ${{ matrix.https }}
+        run: |
+          sudo apt-get install --yes mkcert libnss3-tools
+          ./contrib/dev-certs/generate.sh
       - uses: rlespinasse/github-slug-action@4.2.3
       - name: Display pulled version
         run: echo "Pulling images with tag ${DOCKER_TAG}"
@@ -258,6 +267,7 @@ jobs:
           sed -i "s/LIVEKIT_API_SECRET=/LIVEKIT_API_SECRET=12345678901234567890123456789012/g" .env
           sed -i "s/#MAX_DISPLAYED_VIDEOS=16/MAX_DISPLAYED_VIDEOS=6/g" .env
           sed -i "s/ENABLE_TUTORIAL=true/ENABLE_TUTORIAL=false/g" .env
+          if [ "${{ matrix.https }}" = "true" ]; then sed -i "s/LIVEKIT_HOST=http:/LIVEKIT_HOST=https:/g" .env; fi
         env:
           KLAXOON_CLIENT_ID: ${{ secrets.KLAXOON_CLIENT_ID }}
 
@@ -295,7 +305,7 @@ jobs:
           docker image load --input /tmp/map-storage.tar.gz
           docker image ls -a
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml up -d --scale egress=2
+        run: docker compose -f docker-compose.yaml ${{ matrix.https && '-f docker-compose.https.yaml' || '' }} -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ${{ matrix.https && '-f docker-compose.livekit.https.yaml' || '' }} up -d --scale egress=2
 
         
       - name: Upload test-map
@@ -332,6 +342,11 @@ jobs:
           FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
           # Secrets are withheld from forks AND from Dependabot PRs, so test for the secret itself.
           NO_KLAXOON_SECRET: ${{ secrets.KLAXOON_CLIENT_ID == '' }}
+          # https for play, maps and map-storage alike (the convention of the helm and single-domain runs)
+          MAP_STORAGE_PROTOCOL: ${{ matrix.https && 'https' || 'http' }}
+          PLAY_URL: ${{ matrix.https && 'https://play.workadventure.localhost' || '' }}
+          MATRIX_PUBLIC_URI: ${{ matrix.https && 'https://matrix.workadventure.localhost' || '' }}
+          NODE_EXTRA_CA_CERTS: ${{ matrix.https && format('{0}/contrib/dev-certs/certs/rootCA.pem', github.workspace) || '' }}
       - name: Run the desktop app tests
         # Even when the browser tests failed: those say nothing about the desktop app.
         if: ${{ !cancelled() && matrix.electron }}
@@ -344,13 +359,13 @@ jobs:
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
           FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - name: Display docker compose logs on failure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml logs
+        run: docker compose -f docker-compose.yaml ${{ matrix.https && '-f docker-compose.https.yaml' || '' }} -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ${{ matrix.https && '-f docker-compose.livekit.https.yaml' || '' }} logs
         if: failure()
       - name: Display containers state
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ps
+        run: docker compose -f docker-compose.yaml ${{ matrix.https && '-f docker-compose.https.yaml' || '' }} -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ${{ matrix.https && '-f docker-compose.livekit.https.yaml' || '' }} ps
         if: failure()
       - name: Side-load docker compose logs in the playwright report
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml logs > tests/playwright-report/docker-compose.log
+        run: docker compose -f docker-compose.yaml ${{ matrix.https && '-f docker-compose.https.yaml' || '' }} -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ${{ matrix.https && '-f docker-compose.livekit.https.yaml' || '' }} logs > tests/playwright-report/docker-compose.log
         if: failure()
       - uses: actions/upload-artifact@v4
         if: always()

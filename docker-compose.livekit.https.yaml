@@ -1,0 +1,6 @@
+# With docker-compose.https.yaml and docker-compose.livekit.yaml: serves LiveKit over https too.
+# Also set LIVEKIT_HOST=https://livekit.workadventure.localhost in .env.
+services:
+  livekit:
+    labels:
+      - "traefik.http.routers.livekit.entryPoints=web,websecure"

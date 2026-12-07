@@ -46,7 +46,7 @@ async function openMatrixChat(page: Page): Promise<string> {
     return (await page.evaluate(() => localStorage.getItem("matrixUserId"))) ?? "";
 }
 
-test.describe("Matrix chat read marker @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat read marker @oidc @matrix", () => {
     test("a message received while the conversation is open is read", async ({ browser }) => {
         const suffix = Date.now().toString(36);
         const bob = await matrixApi.createUser(`read_bob_${suffix}`, "Read Bob");

@@ -73,7 +73,7 @@ async function openMatrixChat(page: Page) {
     return getMyUserId(page);
 }
 
-test.describe("Matrix chat mentions @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat mentions @oidc @matrix", () => {
     test("sends a member picked after @ the way Element sends a mention", async ({ browser }) => {
         const suffix = Date.now().toString(36);
         const bob = await matrixApi.createUser(`mention_bob_${suffix}`, "Mention Bob");

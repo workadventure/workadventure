@@ -6,7 +6,8 @@
 #   open https://play.workadventure.localhost/
 #
 # http keeps working on port 80. The OIDC mock stays on http: its issuer URL does not change.
-# With docker-compose.livekit.yaml, also set LIVEKIT_HOST=https://livekit.workadventure.localhost in .env.
+# With docker-compose.livekit.yaml, also add -f docker-compose.livekit.https.yaml and set
+# LIVEKIT_HOST=https://livekit.workadventure.localhost in .env.
 services:
   reverse-proxy:
     ports:

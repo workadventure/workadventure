@@ -11,7 +11,7 @@ const ADMIN = "@admin:matrix.workadventure.localhost";
 
 test.setTimeout(120000);
 
-test.describe("chat moderation @matrix @nowebkit", () => {
+test.describe("chat moderation @matrix", () => {
     test.beforeEach(
         "Ignore tests on webkit because of issue with camera and microphone",
 

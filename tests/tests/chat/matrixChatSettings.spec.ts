@@ -49,7 +49,7 @@ async function openRoomSettings(page: Page, roomName: string): Promise<void> {
     await expect(page.getByTestId("roomSidePanelSettings")).toBeVisible();
 }
 
-test.describe("chat room settings @matrix @nowebkit", () => {
+test.describe("chat room settings @matrix", () => {
     test.beforeEach(
         "Ignore tests on webkit because of issue with camera and microphone",
         async ({ browserName, request }) => {
