@@ -46,6 +46,7 @@ export default {
     help: {
         inConversation: "在对话中可用",
         inMapEditor: "在地图编辑器中可用",
+        inUserList: "在用户列表中可用",
         notHere: "此处暂不可用",
         remindMe: "提醒我",
         showTips: "自动显示提示",
@@ -106,6 +107,34 @@ export default {
             title: "带大家逛一逛",
             text: "点击此按钮，或按 {keys}。接受的人会跟您一起走。",
             textWithoutKey: "点击此按钮。接受的人会跟您一起走。",
+        },
+    },
+    navigation: {
+        openMenu: "点击此处打开 **{menu}** 菜单。",
+        talkTo: {
+            title: "去找某人",
+            open: "点击某人名字旁边的 ⋯。",
+            text: "**{talkTo}** 会带您走到对方身边。**{locate}** 会显示对方在哪里。",
+        },
+        invite: {
+            title: "请某人来找您",
+            open: "点击某人的名字，即可在地图上看到对方并打开其菜单。",
+            text: "点击 **{invite}**：对方会收到通知，接受后就会走到您身边。",
+        },
+        walkToDesk: {
+            title: "回到您的办公桌",
+            text: "点击 **{desk}** 或按 {keys}，即可从任何地方回到您的办公桌。",
+            textWithoutKey: "点击 **{desk}**，即可从任何地方回到您的办公桌。",
+        },
+        shareLink: {
+            title: "把某人带到您身边",
+            open: "点击 **{share}** 获取此地图的链接。",
+            text: "复制链接前请先开启此选项：打开链接的人会直接走到您身边。",
+        },
+        explorerSearch: {
+            title: "查找地点",
+            open: "点击此处探索此地图。",
+            text: "输入房间或物品的名称，即可在地图上找到它。",
         },
     },
     presence: {

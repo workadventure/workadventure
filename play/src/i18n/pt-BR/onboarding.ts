@@ -52,6 +52,7 @@ export default {
     help: {
         inConversation: "Durante uma conversa",
         inMapEditor: "No editor de mapa",
+        inUserList: "Na lista de usuários",
         notHere: "Indisponível aqui no momento",
         remindMe: "Lembrar-me",
         showTips: "Mostrar dicas automaticamente",
@@ -112,6 +113,34 @@ export default {
             title: "Mostre o lugar às pessoas",
             text: "Clique neste botão ou pressione {keys}. Quem aceitar anda com você.",
             textWithoutKey: "Clique neste botão. Quem aceitar anda com você.",
+        },
+    },
+    navigation: {
+        openMenu: "Clique aqui para abrir o menu **{menu}**.",
+        talkTo: {
+            title: "Vá ver alguém",
+            open: "Clique em ⋯ ao lado do nome de alguém.",
+            text: "**{talkTo}** leva você até a pessoa. **{locate}** mostra onde ela está.",
+        },
+        invite: {
+            title: "Chame alguém para vir até você",
+            open: "Clique no nome de alguém para ver a pessoa no mapa e abrir o menu dela.",
+            text: "Clique em **{invite}**: a pessoa recebe uma notificação e, se aceitar, vem até você.",
+        },
+        walkToDesk: {
+            title: "De volta à sua mesa",
+            text: "Clique em **{desk}** ou pressione {keys} para voltar à sua mesa de qualquer lugar.",
+            textWithoutKey: "Clique em **{desk}** para voltar à sua mesa de qualquer lugar.",
+        },
+        shareLink: {
+            title: "Traga alguém até você",
+            open: "Clique em **{share}** para obter um link para este mapa.",
+            text: "Ative esta opção antes de copiar o link: quem abrir vai direto até você.",
+        },
+        explorerSearch: {
+            title: "Encontre um lugar",
+            open: "Clique aqui para explorar este mapa.",
+            text: "Digite o nome de uma sala ou de um objeto para encontrá-lo no mapa.",
         },
     },
     presence: {

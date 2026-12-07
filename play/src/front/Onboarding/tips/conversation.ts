@@ -14,9 +14,8 @@ import { requestedMegaphoneStore } from "../../Stores/MegaphoneStore";
 import { videoStreamElementsStore } from "../../Stores/PeerStore";
 import { isHandRaisedStore } from "../../Stores/RaiseHandStore";
 import { requestedScreenSharingState } from "../../Stores/ScreenSharingStore";
-import { bindingKeys, shortcutsStore } from "../../Stores/ShortcutsStore";
-import { touchScreenManager } from "../../Touch/TouchScreenManager";
 import type { BuiltinOnboardingItem } from "../onboardingRules";
+import { shortcutKeys } from "../shortcutKeys";
 
 /** Tips about what a conversation offers. Each starts on its button, which only shows in a conversation. */
 
@@ -190,15 +189,8 @@ export const followTip: BuiltinOnboardingItem = {
             title: () => get(LL).onboarding.conversation.follow.title(),
             text: () => {
                 const ll = get(LL).onboarding.conversation.follow;
-                const binding = get(shortcutsStore).follow;
-                if (!binding || touchScreenManager.primaryTouchDevice) {
-                    return ll.textWithoutKey();
-                }
-                // A key can be a character that Markdown or HTML reads as its own.
-                const escape = (key: string) =>
-                    key.replace(/[^\p{L}\p{N}]/gu, (character) => `&#${character.codePointAt(0)};`);
-                const keys = bindingKeys(binding, get(LL).menu.shortcuts.keyNames.shift());
-                return ll.text({ keys: keys.map((key) => `<kbd>${escape(key)}</kbd>`).join(" + ") });
+                const keys = shortcutKeys("follow");
+                return keys ? ll.text({ keys }) : ll.textWithoutKey();
             },
             video: "./static/Videos/Follow.mp4",
         },

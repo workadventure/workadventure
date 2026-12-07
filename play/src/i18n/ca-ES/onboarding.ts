@@ -52,6 +52,7 @@ export default {
     help: {
         inConversation: "Durant una conversa",
         inMapEditor: "A l'editor de mapes",
+        inUserList: "A la llista d'usuaris",
         notHere: "No disponible aquí ara mateix",
         remindMe: "Recorda-m'ho",
         showTips: "Mostra els consells automàticament",
@@ -113,6 +114,34 @@ export default {
             title: "Ensenya el lloc als altres",
             text: "Fes clic en aquest botó o prem {keys}. Els qui acceptin caminaran amb tu.",
             textWithoutKey: "Fes clic en aquest botó. Els qui acceptin caminaran amb tu.",
+        },
+    },
+    navigation: {
+        openMenu: "Fes clic aquí per obrir el menú **{menu}**.",
+        talkTo: {
+            title: "Ves a veure algú",
+            open: "Fes clic a ⋯ al costat del nom d'algú.",
+            text: "**{talkTo}** et porta fins a aquesta persona. **{locate}** et mostra on és.",
+        },
+        invite: {
+            title: "Demana a algú que s'uneixi a tu",
+            open: "Fes clic al nom d'algú per veure'l al mapa i obrir el seu menú.",
+            text: "Fes clic a **{invite}**: rebrà una notificació i, si accepta, vindrà fins a tu.",
+        },
+        walkToDesk: {
+            title: "Torna al teu escriptori",
+            text: "Fes clic a **{desk}** o prem {keys} per tornar al teu escriptori des de qualsevol lloc.",
+            textWithoutKey: "Fes clic a **{desk}** per tornar al teu escriptori des de qualsevol lloc.",
+        },
+        shareLink: {
+            title: "Fes que algú vingui fins a tu",
+            open: "Fes clic a **{share}** per obtenir un enllaç a aquest mapa.",
+            text: "Activa aquesta opció abans de copiar l'enllaç: qui l'obri anirà directament fins a tu.",
+        },
+        explorerSearch: {
+            title: "Troba un lloc",
+            open: "Fes clic aquí per explorar aquest mapa.",
+            text: "Escriu el nom d'una sala o d'un objecte per trobar-lo al mapa.",
         },
     },
     presence: {
