@@ -455,8 +455,11 @@ jobs:
           RENDERER_MODE: auto
           # Read by tests/utils/containers.ts when a test restarts a container.
           OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      - name: Display the logs of the Matrix services on failure
+        run: docker compose $COMPOSE_FILES logs synapse mas mas-init play
+        if: failure()
       - name: Side-load docker compose logs in the playwright report
-        run: docker compose $COMPOSE_FILES logs > tests/playwright-report/docker-compose.log
+        run: mkdir -p tests/playwright-report && docker compose $COMPOSE_FILES logs > tests/playwright-report/docker-compose.log
         if: failure()
       - uses: actions/upload-artifact@v4
         if: always()
