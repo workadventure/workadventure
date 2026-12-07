@@ -483,6 +483,16 @@ export class GameManager {
      * a URL, and a top-level navigation, so that the pusher can set the cookie /matrix-callback reads.
      */
     public startMatrixLogin(): void {
+        // The desktop app opens MAS in the system browser (will-redirect), so the login token would never come
+        // back to the app. Its sign-in, which the app sends to the system browser too, brings it back through the
+        // loopback: sign in again instead.
+        if (window.WAD?.desktop) {
+            const loginUrl = connectionManager.loadOpenIDScreen(true);
+            if (loginUrl) {
+                window.location.assign(loginUrl);
+            }
+            return;
+        }
         const authToken = localUserStore.getAuthToken();
         if (!authToken) {
             return;
@@ -546,7 +556,8 @@ export class GameManager {
                 // Start the Matrix login once per tab on our own: if it comes back without a session (MAS down,
                 // page left on the confirmation screen), the "reconnect" prompt lets the user retry instead of
                 // looping on redirections.
-                if (sessionStorage.getItem(MATRIX_LOGIN_ATTEMPTED_KEY) === null) {
+                // Not in the desktop app: there, signing in opens the system browser, so it waits for a click.
+                if (!window.WAD?.desktop && sessionStorage.getItem(MATRIX_LOGIN_ATTEMPTED_KEY) === null) {
                     this.startMatrixLogin();
                     return;
                 }
