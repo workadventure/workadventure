@@ -1,0 +1,5 @@
+# End-to-end tests with Matrix authentication delegated to MAS, on top of docker-compose.e2e.yml and docker-compose.mas.yaml:
+# the production image of play starts with `npm run start`, not with the `npm run dev` of docker-compose.mas.yaml.
+services:
+  play:
+    command: ["sh", "-c", "until [ -s /mas-token/token ]; do sleep 1; done; MATRIX_ADMIN_ACCESS_TOKEN=$$(cat /mas-token/token) exec npm run start"]
