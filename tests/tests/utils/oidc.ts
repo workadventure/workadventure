@@ -7,15 +7,23 @@ import { dismissNoBrowserSoundInfoToast } from "./doNotDisturbInfoToast";
 // for oidcLogin to work on mobile you must open the burger menu before calling this function
 export async function oidcLogin(page: Page, userName = "User1", password = "pwd") {
     await page.getByRole("button", { name: "Login" }).click();
-    await page.fill("#Input_Username", userName, {
-        timeout: 40_000,
-    });
-    await page.fill("#Input_Password", password);
+    const usernameInput = page.locator("#Input_Username");
+    // With MAS, a logout does not end the OIDC mock session: logging in again skips its form and goes straight to MAS.
+    const withMas = Boolean(process.env.MATRIX_ADMIN_ACCESS_TOKEN);
+    if (withMas) {
+        await expect(usernameInput.or(masContinueButton(page)).first()).toBeVisible({ timeout: 40_000 });
+    }
+    if (!withMas || (await usernameInput.isVisible())) {
+        await usernameInput.fill(userName, {
+            timeout: 40_000,
+        });
+        await page.fill("#Input_Password", password);
 
-    await page.click('button:has-text("Login")', {
-        // Give ample time for login to occur
-        timeout: 50000,
-    });
+        await page.click('button:has-text("Login")', {
+            // Give ample time for login to occur
+            timeout: 50000,
+        });
+    }
 
     await passMasScreens(page);
 
@@ -37,7 +45,7 @@ export async function oidcLogin(page: Page, userName = "User1", password = "pwd"
 async function passMasScreens(page: Page) {
     const mainLayout = page.locator("#main-layout");
     const createAccount = page.getByRole("button", { name: "Create Account", exact: true });
-    const continueButton = page.getByRole("button", { name: "Continue", exact: true });
+    const continueButton = masContinueButton(page);
     for (let screen = 0; screen < 2; screen++) {
         await expect(mainLayout.or(createAccount).or(continueButton).first()).toBeVisible({ timeout: 50_000 });
         if (await mainLayout.isVisible()) {
@@ -45,6 +53,10 @@ async function passMasScreens(page: Page) {
         }
         await ((await createAccount.isVisible()) ? createAccount : continueButton).click();
     }
+}
+
+function masContinueButton(page: Page) {
+    return page.getByRole("button", { name: "Continue", exact: true });
 }
 
 export async function oidcLogout(page: Page) {
