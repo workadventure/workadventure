@@ -205,6 +205,7 @@ first dot says where it is.
 | `actionBar.raiseHand` | Raise your hand button (in a conversation) |
 | `actionBar.follow` | Follow button (in a conversation) |
 | `actionBar.recording` | Recording button (in a conversation, for users who can start one) |
+| `actionBar.musicVolume` | Volume of the ambient sound (under its volume button) |
 | `actionBar.invite` | Share button |
 
 **Tools menu** (`mapMenu`)
@@ -232,6 +233,14 @@ first dot says where it is.
 | `profileMenu.doNotDisturb` | Do not disturb status (in the profile menu) |
 | `profileMenu.companion` | Companion entry (in the profile menu) |
 | `profileMenu.woka` | Woka entry (in the profile menu) |
+| `profileMenu.settings` | All settings entry (in the profile menu) |
+
+**Settings** (`settings`)
+
+| Anchor | |
+|---|---|
+| `settings.awayCamera` | "Keep camera active in away mode" switch (in the settings) |
+| `settings.notifications` | Notifications switch (in the settings) |
 
 **Camera and microphone settings (in a conversation)** (`mediaSettings`)
 

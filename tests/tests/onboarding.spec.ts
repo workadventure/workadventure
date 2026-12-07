@@ -9,7 +9,7 @@ import EntityEditor from "./utils/map-editor/entityEditor";
 import { resetWamMaps } from "./utils/map-editor/uploader";
 import { evaluateScript } from "./utils/scripting";
 import { isMobile } from "./utils/isMobile";
-import { map_storage_url, maps_test_url } from "./utils/urls";
+import { map_storage_url, maps_test_url, publicTestMapUrl } from "./utils/urls";
 import setFrontEnvVars from "./utils/setFrontEnvVars";
 
 test.use({
@@ -52,6 +52,11 @@ const AT_LOAD = [TUTORIAL_ID, ANNOUNCEMENT_ID];
 const ADMIN_TIPS = ["announcement", "goLive", "megaphoneSetup", "recordingSettings"].map(
     (name) => `wa.worldAdmin.${name}`,
 );
+/**
+ * Tips that start at a moment any test can bring about: back from another window (another page of the test takes the
+ * focus), or a map that plays a sound. Marked over like `AT_LOAD`.
+ */
+const MOMENT_TIPS = ["awayMode", "notifications", "blockAmbient"].map((name) => `wa.app.${name}`);
 
 interface OnboardingState {
     firstVisit: string;
@@ -74,10 +79,10 @@ async function readOnboardingState(page: Page): Promise<OnboardingState | undefi
     });
 }
 
-/** The `AT_LOAD` and `ADMIN_TIPS` items but `except`, and the `others`, recorded as done. */
+/** The `AT_LOAD`, `ADMIN_TIPS` and `MOMENT_TIPS` items but `except`, and the `others`, recorded as done. */
 function overBut(except?: string, others: string[] = []): OnboardingState["items"] {
     const at = new Date().toISOString();
-    const ids = [...[...AT_LOAD, ...ADMIN_TIPS].filter((id) => id !== except), ...others];
+    const ids = [...[...AT_LOAD, ...ADMIN_TIPS, ...MOMENT_TIPS].filter((id) => id !== except), ...others];
     return Object.fromEntries(ids.map((id) => [id, { status: "done", at }]));
 }
 
@@ -627,6 +632,35 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await popover.getByRole("button", { name: "Got it" }).click();
         await expect(popover).toBeHidden();
         await expect(composer).toBeVisible();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[tipId]?.status).toBe("done");
+    });
+
+    test("The tip about the sound of a map shows on its volume, which opens when the sound starts", async ({
+        browser,
+    }) => {
+        await using page = await getPage(browser, "Admin1", publicTestMapUrl("tests/E2E/audio.json", "onboarding"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // Day 2, when it can start. The furniture tour and the status tip, due by then, are over.
+        const tipId = "wa.app.blockAmbient";
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(2),
+            items: overBut(tipId, [TOUR_ID, STATUS_TIP_ID]),
+            used: [],
+        });
+        // Into the area that plays a sound.
+        await evaluateScript(page, async () => {
+            await WA.onInit();
+            await WA.player.teleport(240, 144);
+        });
+        await expect(popover).toContainText("This place plays music or sound", { timeout: 70_000 });
+        await expect(page.getByRole("slider")).toBeVisible();
+        await popover.getByRole("button", { name: "Got it" }).click();
+        await expect(popover).toBeHidden();
+        await expect(page.getByRole("slider")).toBeVisible();
         await expect.poll(async () => (await readOnboardingState(page))?.items[tipId]?.status).toBe("done");
     });
 

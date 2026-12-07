@@ -421,6 +421,26 @@
         },
         {
           "type": "string",
+          "const": "profileMenu.settings",
+          "description": "All settings entry (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "settings.awayCamera",
+          "description": "\"Keep camera active in away mode\" switch (in the settings)"
+        },
+        {
+          "type": "string",
+          "const": "settings.notifications",
+          "description": "Notifications switch (in the settings)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.musicVolume",
+          "description": "Volume of the ambient sound (under its volume button)"
+        },
+        {
+          "type": "string",
           "const": "actionBar.invite",
           "description": "Share button"
         },
@@ -805,6 +825,11 @@
         },
         {
           "type": "string",
+          "const": "settings",
+          "description": "Settings"
+        },
+        {
+          "type": "string",
           "const": "mediaSettings",
           "description": "Camera and microphone settings (in a conversation)"
         },
@@ -1120,6 +1145,21 @@
           "type": "string",
           "const": "wa.worldAdmin.recordingSettings",
           "description": "Tip: choosing who can record (for admins and editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.awayMode",
+          "description": "Tip: keeping the camera on in away mode"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.notifications",
+          "description": "Tip: turning on browser notifications"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.blockAmbient",
+          "description": "Tip: the volume of a map's music, and blocking it"
         }
       ]
     },
