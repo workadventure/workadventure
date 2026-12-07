@@ -6,13 +6,14 @@ import type { GameScene } from "../Phaser/Game/GameScene";
 import { decide, newState } from "./onboardingRules";
 import type { OnboardingContext, OnboardingItem, OnboardingState, OnboardingStep, Reason } from "./onboardingRules";
 import type { ItemRun } from "./ItemRunner";
+import type { StepView } from "./stepKinds";
 import type { HelpItem } from "./OnboardingScheduler";
 
 // The runner's steps, without a DOM: each started step is recorded with its run.
-const started: { anchor: string; run: ItemRun; stopped: boolean }[] = [];
+const started: { anchor: string; run: ItemRun; view: StepView; stopped: boolean }[] = [];
 vi.mock("./stepKinds", () => ({
-    startStep: (step: OnboardingStep, run: ItemRun) => {
-        const entry = { anchor: step.type === "popover" ? step.anchor : step.type, run, stopped: false };
+    startStep: (step: OnboardingStep, run: ItemRun, view: StepView) => {
+        const entry = { anchor: step.type === "popover" ? step.anchor : step.type, run, view, stopped: false };
         started.push(entry);
         return () => (entry.stopped = true);
     },
@@ -234,6 +235,21 @@ describe("decide, with used events and reasons", () => {
         expect(decide([tour("a"), tour("b")], bSeen, ctx())).toMatchObject({ skip: [], start: { id: "a" } });
     });
 
+    it("leaves its turn to the next item while startWhen is false, and starts once it turns true", () => {
+        const startWhen = writable(false);
+        const items = [tour("a", { startWhen }), tour("b")];
+        expect(decide(items, state(), ctx())).toMatchObject({ skip: [], start: { id: "b" } });
+        startWhen.set(true);
+        expect(decide(items, state(), ctx()).start?.id).toBe("a");
+        // Already used: skipped, whatever startWhen says.
+        startWhen.set(false);
+        const used = tour("a", { startWhen, skipIfUsed: ["actionBar.chat"] });
+        expect(decide([used], state({ used: ["actionBar.chat"] }), ctx()).skip).toEqual(["a"]);
+        // `after` waits for it: the item is not over.
+        const after = tour("b", { when: { after: "a" } });
+        expect(decide([tour("a", { startWhen }), after], state(), ctx()).reasons.b).toBe("waitingForAfter");
+    });
+
     // Keyed by `Reason`: a reason without a case does not compile. Item "x" gets the reason.
     const cases: Record<Reason, [OnboardingItem[], Partial<OnboardingState>, Partial<OnboardingContext>]> = {
         seen: [[tour("x")], { items: { x: { status: "done", at: hoursAgo(1) } } }, {}],
@@ -248,6 +264,7 @@ describe("decide, with used events and reasons", () => {
         used: [[tour("x", { skipIfUsed: ["actionBar.chat"] })], { used: ["actionBar.chat"] }, {}],
         doneAlready: [[tour("x", { doneWhen: writable(true) })], {}, {}],
         laterAnnouncement: [[announcement("a"), announcement("x")], {}, {}],
+        startWhen: [[tour("x", { startWhen: writable(false) })], {}, {}],
         anotherItemStarts: [[tour("a"), tour("x")], {}, {}],
         demoted: [[tour("x"), tour("a")], { interrupted: { x: 2 } }, {}],
         quietPeriod: [[tour("x")], { lastAutoStartAt: hoursAgo(0) }, {}],
@@ -334,6 +351,29 @@ describe("runItem", () => {
         });
         run(item, ["chat.matrix_folder.created"]);
         expect(started.map((s) => s.anchor)).toEqual(["mapMenu.editMap"]);
+    });
+
+    it("is dismissed by Escape, but not by one typed in a field", () => {
+        const { ends } = run(threeSteps);
+        const input = document.body.appendChild(document.createElement("input"));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        expect(ends).toEqual([]);
+        input.remove();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        expect(ends).toEqual([["dismissed", 0]]);
+    });
+
+    it("still counts a step that showed once the user used what it is about", () => {
+        const item = tour("t", {
+            steps: [{ ...threeSteps.steps[0], skipIfUsed: "actionBar.mapMenu" }, threeSteps.steps[1]],
+        });
+        const used: string[] = [];
+        run(item, used);
+        expect(started[0].view).toEqual({ position: 1, total: 2 });
+        // The click on the target, which the first step asks for.
+        used.push("actionBar.mapMenu");
+        started[0].run.complete();
+        expect(started[1].view).toEqual({ position: 2, total: 2 });
     });
 
     it("goes back to the latest earlier step on screen when the target goes away", () => {

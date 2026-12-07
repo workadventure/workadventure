@@ -78,4 +78,39 @@ export default {
             text: "從清單中選擇一個物件，然後點擊地圖進行擺放。",
         },
     },
+    presence: {
+        status: {
+            title: "需要專注嗎？",
+            open: "開啟此選單以變更您的狀態。",
+            text: "點選 **{doNotDisturb}**。這樣就沒有人能與您開始對話了！",
+        },
+        sayThink: {
+            title: "說或想點什麼",
+            open: "點選此按鈕，在您的 Woka 上方寫一則訊息。",
+            say: {
+                title: "不用麥克風也能說話",
+                text: "點選 **{say}** 或按 <kbd>{enter}</kbd>，然後輸入內容。所有看得到您 Woka 的人都能讀到。",
+            },
+            think: {
+                title: "留下一個想法",
+                text: "點選 **{think}** 或按 <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>。在您移動之前，想法會一直留在您的頭頂。",
+            },
+        },
+        emotes: {
+            title: "用表情做出回應",
+            open: "點選此按鈕查看您的表情。",
+            pick: "選擇一個表情來做出回應。按 <kbd>{first}</kbd> 到 <kbd>{last}</kbd> 鍵也可以。",
+            edit: "點選 **{edit}** 選擇任何其他表情。",
+        },
+        companion: {
+            title: "帶上一位夥伴",
+            open: "喜歡貓和狗嗎？開啟此選單選擇一隻寵物。",
+            text: "點選 **{companion}** 並選擇您的夥伴。它會跟著您的 Woka 到處走。",
+        },
+        woka: {
+            title: "換個造型",
+            open: "您的 Woka 造型並非一成不變。開啟此選單即可變更。",
+            text: "想換個新造型時，隨時點選 **{woka}**。",
+        },
+    },
 } satisfies Translation["onboarding"];

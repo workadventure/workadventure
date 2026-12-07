@@ -206,6 +206,23 @@ first dot says where it is.
 |---|---|
 | `mapMenu.editMap` | Map editor entry (in the Tools menu), for users who can edit the map |
 
+**Emoji menu** (`emojiMenu`)
+
+| Anchor | |
+|---|---|
+| `emojiMenu.firstEmote` | First emote (in the emoji menu) |
+| `emojiMenu.edit` | Edit button (in the emoji menu) |
+| `emojiMenu.say` | Say button (in the emoji menu) |
+| `emojiMenu.think` | Think button (in the emoji menu) |
+
+**Profile menu** (`profileMenu`)
+
+| Anchor | |
+|---|---|
+| `profileMenu.doNotDisturb` | Do not disturb status (in the profile menu) |
+| `profileMenu.companion` | Companion entry (in the profile menu) |
+| `profileMenu.woka` | Woka entry (in the profile menu) |
+
 **Map editor** (`mapEditor`)
 
 | Anchor | |

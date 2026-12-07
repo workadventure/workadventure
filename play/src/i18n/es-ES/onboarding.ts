@@ -84,4 +84,39 @@ export default {
             text: "Elige un objeto de esta lista y haz clic en el mapa para colocarlo.",
         },
     },
+    presence: {
+        status: {
+            title: "¿Necesitas concentrarte?",
+            open: "Abre este menú para cambiar tu estado.",
+            text: "Haz clic en **{doNotDisturb}**. ¡Ya nadie podrá iniciar una conversación contigo!",
+        },
+        sayThink: {
+            title: "Decir o pensar algo",
+            open: "Haz clic en este botón para escribir un mensaje sobre tu Woka.",
+            say: {
+                title: "Di algo sin micrófono",
+                text: "Haz clic en **{say}**, o pulsa <kbd>{enter}</kbd>, y escribe. Todos los que ven tu Woka pueden leerlo.",
+            },
+            think: {
+                title: "Deja un pensamiento",
+                text: "Haz clic en **{think}**, o pulsa <kbd>{ctrl}</kbd> + <kbd>{enter}</kbd>. Un pensamiento permanece sobre tu cabeza hasta que te mueves.",
+            },
+        },
+        emotes: {
+            title: "Reacciona con un emoticono",
+            open: "Haz clic en este botón para ver tus emoticonos.",
+            pick: "Elige un emoticono para reaccionar. Las teclas <kbd>{first}</kbd> a <kbd>{last}</kbd> hacen lo mismo.",
+            edit: "Haz clic en **{edit}** para elegir cualquier otro emoticono.",
+        },
+        companion: {
+            title: "Llévate un compañero",
+            open: "¿Te gustan los gatos y los perros? Abre este menú para elegir una mascota.",
+            text: "Haz clic en **{companion}** y elige el tuyo. Sigue a tu Woka a todas partes.",
+        },
+        woka: {
+            title: "Cambia tu aspecto",
+            open: "El aspecto de tu Woka no es definitivo. Abre este menú para cambiarlo.",
+            text: "Haz clic en **{woka}** siempre que quieras cambiar de aspecto.",
+        },
+    },
 } satisfies Translation["onboarding"];

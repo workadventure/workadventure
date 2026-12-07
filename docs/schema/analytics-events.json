@@ -1879,6 +1879,17 @@
       }
     },
     {
+      "title": "status.chosen",
+      "properties": {
+        "eventName": {
+          "const": "status.chosen"
+        },
+        "properties": {
+          "$ref": "#/$defs/status.chosen"
+        }
+      }
+    },
+    {
       "title": "status.dwell",
       "properties": {
         "eventName": {
@@ -2197,6 +2208,7 @@
               "settings.picture_in_picture.changed",
               "settings.request_follow.changed",
               "settings.speaker.selected",
+              "status.chosen",
               "status.dwell",
               "user.business_card.opened",
               "user.connected",
@@ -5398,6 +5410,13 @@
       "additionalProperties": true,
       "description": "The user opened the speaker picker.",
       "title": "settings.speaker.selected"
+    },
+    "status.chosen": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true,
+      "description": "The user chose a status other than Online in the profile menu.",
+      "title": "status.chosen"
     },
     "status.dwell": {
       "type": "object",

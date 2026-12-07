@@ -16,8 +16,11 @@ The onboarding engine lives in `play/src/front/Onboarding/` (rules, scheduler, r
 4. Add its i18n keys in every locale (`npm run i18n:check` fails otherwise; see `i18n.md`).
 5. Give it an item-level `skipIfUsed` with the analytics event the front sends when the feature is used, so that
    people who already use it never see it. `OnboardingWiring.test.ts` fails if the front never sends that event. Fix
-   or add the event in the same change if its meaning does not fit.
-6. Run `npm run export-json-schema` in `libs/messages`, and commit `docs/schema/` and the self-hosting guide it
+   or add the event in the same change if its meaning does not fit. In a tour about two features, put it on each step:
+   on the item, either use would skip the whole tour.
+6. If it must not interrupt a conversation, give it a `startWhen` (see `tips/presence.ts`). It applies to automatic
+   starts only: the Help menu ignores it.
+7. Run `npm run export-json-schema` in `libs/messages`, and commit `docs/schema/` and the self-hosting guide it
    rewrites.
 
 **Removing a tip:** remove its id from `BuiltinTourId` too; the sync test in `worldOnboarding.test.ts` says so.
@@ -47,7 +50,7 @@ notes.
 ## Tip text
 
 Tip text does not hard-code UI labels, shortcut keys or URLs: it takes them as i18n parameters, and links to
-`docs/user/*` for details, so that a UI change does not leave a tip stating something false.
+`docs/user/*` for details, so that a UI change does not leave a tip stating something false. A key is written `<kbd>{enter}</kbd>`.
 
 ## Debugging
 

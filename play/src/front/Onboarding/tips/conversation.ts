@@ -26,7 +26,8 @@ export const screenShareTip: BuiltinOnboardingItem = {
     id: "wa.conversation.screenShare",
     kind: "tour",
     title: () => get(LL).onboarding.screenSharing.title(),
-    when: { minDaysSinceFirstVisit: 1, onAnchor: "actionBar.screenShare" },
+    // Most people find this one by themselves: whoever shared their screen before day 3 never sees it.
+    when: { minDaysSinceFirstVisit: 3, onAnchor: "actionBar.screenShare" },
     steps: [
         {
             type: "popover",
