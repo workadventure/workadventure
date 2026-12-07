@@ -458,6 +458,40 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect.poll(async () => (await readOnboardingState(page))?.items[TALK_TO_TIP_ID]?.status).toBe("done");
     });
 
+    test("The tour about starting a discussion goes through the menu of the room list, which its popover does not close", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // Day 9, when it can start. The tips due at load by then are over, and so is the one about an invitation: it
+        // starts in the same list, if another test left one there.
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(9),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, SHARE_LINK_TIP_ID, "wa.chat.invitation"]),
+            used: [],
+        });
+        await chatUtils.open(page, false);
+        await expect(popover).toContainText("Click here to start a new discussion", { timeout: 70_000 });
+        await page.getByTestId("openOptionToCreateRoomOrFolder").click();
+        await expect(popover).toContainText("for a topic or a team");
+        const createRoom = page.getByTestId("openCreateRoomModalButton");
+        await expect(createRoom).toHaveAttribute("data-onboarding-highlight");
+        await popover.locator("h3").click();
+        await expect(createRoom).toBeVisible();
+
+        await createRoom.click();
+        await expect(popover).toBeHidden();
+        await expect
+            .poll(async () => (await readOnboardingState(page))?.items["wa.chat.createRoom"]?.status)
+            .toBe("done");
+    });
+
     test("The status tour goes through the profile menu, which its popover does not close", async ({
         browser,
         request,

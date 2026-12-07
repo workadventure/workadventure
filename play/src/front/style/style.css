@@ -821,6 +821,11 @@ div.emoji-picker {
     @apply inline-block rounded border border-b-2 border-solid border-white/20 bg-white/15 px-1.5 font-mono text-xs font-bold leading-5 text-white;
 }
 
+/* A link in the text of a tip or an announcement: it opens in a new tab (renderMarkdown.ts). */
+.onboarding-text a {
+    @apply text-light-blue underline;
+}
+
 /* The highlight on its way from the previous step's target to the next one (stepKinds.ts). */
 .onboarding-highlight-glide {
     position: fixed;

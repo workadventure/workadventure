@@ -17,6 +17,11 @@ export const BuiltinOnboardingAnchor = z.union([
   z.literal("actionBar.microphone").describe("Microphone button"),
   z.literal("actionBar.screenShare").describe("Screen sharing button"),
   z.literal("actionBar.chat").describe("Chat button"),
+  z
+    .literal("actionBar.noisyChat")
+    .describe(
+      "Chat button, while the chat is closed on a discussion that notified 5 times within a minute",
+    ),
   z.literal("actionBar.emoji").describe("Emoji reactions button"),
   z
     .literal("actionBar.lockBubble")
@@ -86,11 +91,62 @@ export const BuiltinOnboardingAnchor = z.union([
     .literal("wokaMenu.invite")
     .describe("Invite button (in the menu of someone's Woka)"),
   z
+    .literal("wokaMenu.message")
+    .describe("Send a message button (in the menu of someone's Woka)"),
+  z
     .literal("userList.actions")
     .describe("⋯ button of someone on this map (in the user list)"),
   z
     .literal("userList.talkTo")
     .describe("Talk To entry (in the ⋯ menu of the user list)"),
+  z
+    .literal("userList.message")
+    .describe("Send a message button of someone (in the user list)"),
+  z
+    .literal("chat.invitation")
+    .describe(
+      "Invitation from someone who wants to write to the user (in the room list of the chat)",
+    ),
+  z
+    .literal("chat.add")
+    .describe('"+" next to the message field of a discussion'),
+  z
+    .literal("chat.addPanel")
+    .describe('What the "+" next to the message field opens'),
+  z
+    .literal("chat.roomsMenu")
+    .describe("⋯ of the Rooms section (in the chat's room list)"),
+  z
+    .literal("chat.createRoom")
+    .describe("Create a room entry (in the ⋯ of the Rooms section)"),
+  z
+    .literal("chat.createFolder")
+    .describe("Create a folder entry (in the ⋯ of the Rooms section)"),
+  z
+    .literal("chat.noisyRoom")
+    .describe(
+      "Side panel button of an open discussion that notified 5 times within a minute",
+    ),
+  z
+    .literal("chat.mute")
+    .describe("Mute (in the ⋯ of a discussion, or in its side panel)"),
+  z
+    .literal("chat.roomPanel")
+    .describe(
+      "Side panel button of a group discussion with 2 members or fewer, for those who can invite to it",
+    ),
+  z
+    .literal("chat.invite")
+    .describe("Invite button (in the side panel of a discussion)"),
+  z.literal("chat.settings").describe("Chat settings button"),
+  z
+    .literal("chat.advanced")
+    .describe("Advanced section (in the chat settings)"),
+  z
+    .literal("chat.server")
+    .describe(
+      "Address of the chat server (in the Advanced section of the chat settings)",
+    ),
   z
     .literal("userList.locate")
     .describe("Locate entry (in the ⋯ menu of the user list)"),
@@ -117,6 +173,7 @@ export const OnboardingAnchorArea = z.union([
   z.literal("invite").describe("Share panel"),
   z.literal("explorer").describe("Explore the room"),
   z.literal("userList").describe("User list"),
+  z.literal("chat").describe("Chat"),
   z.literal("wokaMenu").describe("Menu of someone's Woka"),
   z.literal("conversation").describe("Conversation"),
   z.literal("mapEditor").describe("Map editor"),
@@ -203,6 +260,26 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.navigation.explorerSearch")
     .describe("Tip: finding a place in Explore the room"),
+  z
+    .literal("wa.chat.add")
+    .describe('Tip: what the "+" next to the message field offers'),
+  z
+    .literal("wa.chat.invitation")
+    .describe("Tip: the first invitation from someone who wants to write"),
+  z
+    .literal("wa.chat.directMessage")
+    .describe("Tip: writing to someone from the user list"),
+  z
+    .literal("wa.chat.wokaMessage")
+    .describe("Tip: writing to someone from the menu of their Woka"),
+  z.literal("wa.chat.createRoom").describe("Tip: creating a chat room"),
+  z.literal("wa.chat.mute").describe("Tip: muting a busy discussion"),
+  z
+    .literal("wa.chat.inviteMembers")
+    .describe("Tip: inviting people to a discussion"),
+  z
+    .literal("wa.chat.phone")
+    .describe("Tip: getting the chat's messages on a phone"),
 ]);
 export type BuiltinTourId = z.infer<typeof BuiltinTourId>;
 

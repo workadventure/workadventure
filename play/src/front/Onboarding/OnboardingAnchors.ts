@@ -61,6 +61,10 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
             return ll.inConversation();
         case "userList":
             return ll.inUserList();
+        case "chat":
+            return ll.inChat();
+        case "wokaMenu":
+            return ll.inWokaMenu();
         default:
             return ll.notHere();
     }

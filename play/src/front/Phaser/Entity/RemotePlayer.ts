@@ -243,6 +243,7 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 actionName: get(LL).chat.userList.sendMessage(),
                 protected: false,
                 priority: 2,
+                onboardingAnchor: "wokaMenu.message",
                 style: "bg-white/10 hover:bg-white/30",
                 callback: () => {
                     // Track the opened chat action

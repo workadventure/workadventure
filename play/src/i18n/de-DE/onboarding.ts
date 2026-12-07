@@ -54,6 +54,8 @@ export default {
         inConversation: "Während eines Gesprächs",
         inMapEditor: "Im Karteneditor",
         inUserList: "In der Benutzerliste",
+        inChat: "Im Chat",
+        inWokaMenu: "Wenn Sie auf der Karte auf jemanden klicken",
         notHere: "Hier gerade nicht verfügbar",
         remindMe: "Erinnern",
         showTips: "Tipps automatisch anzeigen",
@@ -115,6 +117,47 @@ export default {
             title: "Andere herumführen",
             text: "Klicken Sie auf diese Schaltfläche oder drücken Sie {keys}. Wer zustimmt, läuft mit Ihnen mit.",
             textWithoutKey: "Klicken Sie auf diese Schaltfläche. Wer zustimmt, läuft mit Ihnen mit.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Mehr als Worte teilen",
+            open: "Klicken Sie hier, um zu sehen, was Sie sonst noch teilen können.",
+            text: "Senden Sie eine Datei, starten Sie eine Umfrage oder öffnen Sie ein gemeinsames Dokument oder Whiteboard für alle in dieser Diskussion.",
+            bubble: "Senden Sie eine Datei, starten Sie eine Umfrage, sammeln Sie die Fragen der Gruppe oder öffnen Sie ein gemeinsames Dokument oder Whiteboard für alle hier.",
+        },
+        invitation: {
+            title: "Jemand möchte mit Ihnen chatten",
+            text: "Diese Person möchte Ihnen schreiben. Klicken Sie auf **{accept}**, um ihre Nachrichten zu lesen und zu antworten: Die Unterhaltung bleibt in Ihrem Chat erhalten. Klicken Sie auf ✕, um abzulehnen.",
+        },
+        directMessage: {
+            title: "Schreiben Sie jedem",
+            userList:
+                "Klicken Sie hier, um eine Unterhaltung mit dieser Person zu beginnen. Anders als der Chat einer Blase bleibt sie erhalten: Sie beide finden sie später im Chat wieder.",
+            wokaMenu:
+                "Klicken Sie auf **{sendMessage}**, um eine Unterhaltung mit dieser Person zu beginnen. Anders als der Chat einer Blase bleibt sie erhalten: Sie beide finden sie später im Chat wieder.",
+        },
+        createRoom: {
+            title: "Eine Diskussion starten",
+            open: "Klicken Sie hier, um eine neue Diskussion zu starten.",
+            text: "**{createRoom}** für ein Thema oder ein Team: Anders als im Chat einer Blase bleiben die Nachrichten erhalten. **{createFolder}**, um Diskussionen zu gruppieren.",
+        },
+        mute: {
+            title: "Eine lebhafte Diskussion?",
+            open: "Eine Diskussion benachrichtigt Sie sehr oft. Klicken Sie hier, um sie zu öffnen.",
+            panel: "Klicken Sie hier, um ihre Benachrichtigungen auszuschalten.",
+            text: "Klicken Sie auf **{mute}**: Die Nachrichten bleiben hier, ohne Benachrichtigungen.",
+        },
+        inviteMembers: {
+            title: "Holen Sie Leute dazu",
+            open: "Klicken Sie hier, um zu sehen, wer an dieser Diskussion teilnimmt.",
+            text: "Klicken Sie auf **{invite}**, um Personen hinzuzufügen.",
+        },
+        phone: {
+            title: "Ihre Nachrichten auf dem Telefon",
+            open: "Öffnen Sie die Chat-Einstellungen.",
+            advanced: "Klicken Sie auf **{advanced}**, um die Adresse Ihres Chat-Servers zu sehen.",
+            text: "Installieren Sie Element auf Ihrem Telefon und melden Sie sich dann bei diesem Server an. Siehe die [vollständige Dokumentation]({url}).",
         },
     },
     navigation: {

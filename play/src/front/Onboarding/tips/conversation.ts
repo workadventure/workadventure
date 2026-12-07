@@ -22,7 +22,7 @@ import { shortcutKeys } from "../shortcutKeys";
 /** On stage (the floor given included), a tip distracts. In a screen share, everyone sees it. */
 const offStage = derived([isSpeakerStore, requestedMegaphoneStore], ([speaker, megaphone]) => !speaker && !megaphone);
 
-const notPresenting = derived([offStage, requestedScreenSharingState], ([off, sharing]) => off && !sharing);
+export const notPresenting = derived([offStage, requestedScreenSharingState], ([off, sharing]) => off && !sharing);
 
 /** With a menu open, a click a tour asks for could close it. On a small screen, the buttons are in the profile menu. */
 const noMenu = derived(

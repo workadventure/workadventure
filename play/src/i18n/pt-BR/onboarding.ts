@@ -53,6 +53,8 @@ export default {
         inConversation: "Durante uma conversa",
         inMapEditor: "No editor de mapa",
         inUserList: "Na lista de usuários",
+        inChat: "No chat",
+        inWokaMenu: "Quando você clica em alguém no mapa",
         notHere: "Indisponível aqui no momento",
         remindMe: "Lembrar-me",
         showTips: "Mostrar dicas automaticamente",
@@ -113,6 +115,47 @@ export default {
             title: "Mostre o lugar às pessoas",
             text: "Clique neste botão ou pressione {keys}. Quem aceitar anda com você.",
             textWithoutKey: "Clique neste botão. Quem aceitar anda com você.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Compartilhe mais do que palavras",
+            open: "Clique aqui para ver o que mais você pode compartilhar.",
+            text: "Envie um arquivo, crie uma enquete ou abra um documento ou um quadro branco compartilhado com todos nesta conversa.",
+            bubble: "Envie um arquivo, crie uma enquete, reúna as perguntas do grupo ou abra um documento ou um quadro branco compartilhado com todos aqui.",
+        },
+        invitation: {
+            title: "Alguém quer conversar com você",
+            text: "Esta pessoa quer escrever para você. Clique em **{accept}** para ler as mensagens dela e responder: a conversa fica guardada no seu chat. Clique em ✕ para recusar.",
+        },
+        directMessage: {
+            title: "Escreva para qualquer pessoa",
+            userList:
+                "Clique aqui para começar uma conversa com esta pessoa. Ao contrário do chat de uma bolha, ela fica guardada: vocês vão encontrá-la no chat depois.",
+            wokaMenu:
+                "Clique em **{sendMessage}** para começar uma conversa com esta pessoa. Ao contrário do chat de uma bolha, ela fica guardada: vocês vão encontrá-la no chat depois.",
+        },
+        createRoom: {
+            title: "Comece uma discussão",
+            open: "Clique aqui para começar uma nova discussão.",
+            text: "**{createRoom}** para um assunto ou uma equipe: ao contrário do chat de uma bolha, as mensagens ficam guardadas. **{createFolder}** para agrupar discussões.",
+        },
+        mute: {
+            title: "Uma discussão muito movimentada?",
+            open: "Uma discussão envia muitas notificações para você. Clique aqui para abri-la.",
+            panel: "Clique aqui para desativar as notificações dela.",
+            text: "Clique em **{mute}**: as mensagens continuam aqui, sem notificações.",
+        },
+        inviteMembers: {
+            title: "Traga mais pessoas",
+            open: "Clique aqui para ver quem está nesta discussão.",
+            text: "Clique em **{invite}** para adicionar pessoas.",
+        },
+        phone: {
+            title: "Suas mensagens no celular",
+            open: "Abra as configurações do chat.",
+            advanced: "Clique em **{advanced}** para ver o endereço do seu servidor de chat.",
+            text: "Instale o Element no seu celular e entre neste servidor. Veja a [documentação completa]({url}).",
         },
     },
     navigation: {
