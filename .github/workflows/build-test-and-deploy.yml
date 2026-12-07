@@ -156,7 +156,8 @@ jobs:
           # Also runs the desktop app tests (*.electron.ts), whose other users are Chromium pages: this job
           # ends long before the longest ones, so they add no wall time, and no other job pays for them.
           - browser: webkit chromium
-            parameters: --project=webkit
+            # TEMPORARY: repeat the Matrix specs to tell WebKit limits from flakes. Revert before merging.
+            parameters: --project=webkit tests/chat/matrix --repeat-each=5 --retries=0
             project: webkit
             shard: 1
             nbShards: 1
