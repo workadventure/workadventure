@@ -12,7 +12,6 @@ import type {
     PositionMessage,
     SayMessage,
     SetPlayerDetailsMessage,
-    SubMessage,
     UserJoinedMessage,
     UserJoinedZoneMessage,
     UserMovedMessage,
@@ -21,7 +20,7 @@ import type {
 } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
-import { encodeOnce } from "../services/BatchFrame";
+import { encodeBatchEntry, type EncodedBatchEntry } from "../services/BatchFrame";
 
 export interface ZoneEventListener {
     onUserEnters(user: UserDescriptor, listener: PusherWebSocket): void;
@@ -37,12 +36,12 @@ export interface ZoneEventListener {
 }
 
 /*
- * A zone event reaches every socket that watches the zone, so the sub-message a descriptor sends for it is built and
- * encoded once and handed to all of them (see encodeOnce). A descriptor keeps it until the state it is made of changes.
+ * A zone event reaches every socket that watches the zone, so the batch entry a descriptor sends for it is built and
+ * encoded once and handed to all of them (see encodeBatchEntry). A descriptor keeps it until the state it is made of changes.
  */
 export class UserDescriptor {
-    private userJoinedSubMessage: SubMessage | undefined;
-    private userMovedSubMessage: SubMessage | undefined;
+    private userJoinedBatchEntry: EncodedBatchEntry | undefined;
+    private userMovedBatchEntry: EncodedBatchEntry | undefined;
 
     private constructor(
         public readonly userId: number,
@@ -90,8 +89,8 @@ export class UserDescriptor {
             throw new Error("Missing position");
         }
         this.position = position;
-        this.userJoinedSubMessage = undefined;
-        this.userMovedSubMessage = undefined;
+        this.userJoinedBatchEntry = undefined;
+        this.userMovedBatchEntry = undefined;
     }
 
     public updateDetails(playerDetails: SetPlayerDetailsMessage): void {
@@ -122,7 +121,7 @@ export class UserDescriptor {
         if (playerDetails.chatID !== undefined) {
             this.chatID = playerDetails.chatID;
         }
-        this.userJoinedSubMessage = undefined;
+        this.userJoinedBatchEntry = undefined;
     }
 
     public toUserJoinedMessage(): UserJoinedMessage {
@@ -151,24 +150,24 @@ export class UserDescriptor {
         };
     }
 
-    public toUserJoinedSubMessage(): SubMessage {
-        this.userJoinedSubMessage ??= encodeOnce({
+    public toUserJoinedBatchEntry(): EncodedBatchEntry {
+        this.userJoinedBatchEntry ??= encodeBatchEntry({
             message: { $case: "userJoinedMessage", userJoinedMessage: this.toUserJoinedMessage() },
         });
-        return this.userJoinedSubMessage;
+        return this.userJoinedBatchEntry;
     }
 
-    public toUserMovedSubMessage(): SubMessage {
-        this.userMovedSubMessage ??= encodeOnce({
+    public toUserMovedBatchEntry(): EncodedBatchEntry {
+        this.userMovedBatchEntry ??= encodeBatchEntry({
             message: { $case: "userMovedMessage", userMovedMessage: this.toUserMovedMessage() },
         });
-        return this.userMovedSubMessage;
+        return this.userMovedBatchEntry;
     }
 }
 
 export class GroupDescriptor {
-    private groupUpdateSubMessage: SubMessage | undefined;
-    private groupUsersUpdateSubMessage: SubMessage | undefined;
+    private groupUpdateBatchEntry: EncodedBatchEntry | undefined;
+    private groupUsersUpdateBatchEntry: EncodedBatchEntry | undefined;
 
     private constructor(
         public readonly groupId: number,
@@ -190,13 +189,13 @@ export class GroupDescriptor {
         this.groupSize = groupDescriptor.groupSize;
         this.position = groupDescriptor.position;
         this.locked = groupDescriptor.locked;
-        this.groupUpdateSubMessage = undefined;
+        this.groupUpdateBatchEntry = undefined;
     }
 
     public updateUsers(userIds: number[]): void {
         this._userIds = userIds;
-        this.groupUpdateSubMessage = undefined;
-        this.groupUsersUpdateSubMessage = undefined;
+        this.groupUpdateBatchEntry = undefined;
+        this.groupUsersUpdateBatchEntry = undefined;
     }
 
     public toGroupUpdateMessage(): GroupUpdateMessage {
@@ -212,49 +211,27 @@ export class GroupDescriptor {
         };
     }
 
-    public toGroupUpdateSubMessage(): SubMessage {
-        this.groupUpdateSubMessage ??= encodeOnce({
+    public toGroupUpdateBatchEntry(): EncodedBatchEntry {
+        this.groupUpdateBatchEntry ??= encodeBatchEntry({
             message: { $case: "groupUpdateMessage", groupUpdateMessage: this.toGroupUpdateMessage() },
         });
-        return this.groupUpdateSubMessage;
+        return this.groupUpdateBatchEntry;
     }
 
-    public toGroupUsersUpdateSubMessage(): SubMessage {
-        this.groupUsersUpdateSubMessage ??= encodeOnce({
+    public toGroupUsersUpdateBatchEntry(): EncodedBatchEntry {
+        this.groupUsersUpdateBatchEntry ??= encodeBatchEntry({
             message: {
                 $case: "groupUsersUpdateMessage",
                 groupUsersUpdateMessage: { groupId: this.groupId, userIds: this._userIds },
             },
         });
-        return this.groupUsersUpdateSubMessage;
+        return this.groupUsersUpdateBatchEntry;
     }
 
     public get userIds(): number[] {
         return this._userIds;
     }
 }
-
-/**
- * The sub-messages that say a user or a group is gone depend on its id alone. A zone sends one to each of its
- * sockets in a row, so it is enough to remember the last one.
- */
-function rememberLast<K, V>(build: (key: K) => V): (key: K) => V {
-    let last: { key: K; value: V } | undefined;
-    return (key) => {
-        if (last === undefined || last.key !== key) {
-            last = { key, value: build(key) };
-        }
-        return last.value;
-    };
-}
-
-export const userLeftSubMessage = rememberLast((userId: number) =>
-    encodeOnce({ message: { $case: "userLeftMessage", userLeftMessage: { userId } } }),
-);
-
-export const groupDeleteSubMessage = rememberLast((groupId: number) =>
-    encodeOnce({ message: { $case: "groupDeleteMessage", groupDeleteMessage: { groupId } } }),
-);
 
 interface ZoneDescriptor {
     x: number;

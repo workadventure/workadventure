@@ -62,13 +62,7 @@ import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { PusherRoom } from "../models/PusherRoom";
 import type { BackConnection } from "../models/Websocket/SocketData";
 
-import {
-    groupDeleteSubMessage,
-    userLeftSubMessage,
-    type GroupDescriptor,
-    type UserDescriptor,
-    type ZoneEventListener,
-} from "../models/Zone";
+import type { GroupDescriptor, UserDescriptor, ZoneEventListener } from "../models/Zone";
 import type { AdminConnection, AdminSocketData } from "../models/Websocket/AdminSocketData";
 import { EMBEDDED_DOMAINS_WHITELIST, FRONT_URL, GRPC_MAX_MESSAGE_SIZE, SECRET_KEY } from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
@@ -87,6 +81,7 @@ import { matrixProvider } from "./MatrixProvider";
 import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
 import { analyticsTimedEventTracker, CONNECTION_SESSION_HANDLE } from "./AnalyticsTimedEventTracker";
+import { encodeBatchEntry, type EncodedBatchEntry } from "./BatchFrame";
 import { isFrameable } from "./EmbeddableHeaders";
 
 const debug = Debug("socket");
@@ -114,6 +109,8 @@ export class SocketManager implements ZoneEventListener {
     // Rooms whose init() has not resolved yet, so concurrent getOrCreateRoom calls share one instance.
     private creatingRooms: Map<string, Promise<PusherRoom>> = new Map<string, Promise<PusherRoom>>();
     private spaces: Map<string, SpaceInterface> = new Map<string, SpaceInterface>();
+    private lastUserLeftEntry: { userId: number; entry: EncodedBatchEntry } | undefined;
+    private lastGroupDeleteEntry: { groupId: number; entry: EncodedBatchEntry } | undefined;
 
     constructor(private _spaceConnection = new SpaceConnection()) {
         clientEventsEmitter.registerToClientJoin((clientUUid: string, roomId: string) => {
@@ -697,7 +694,7 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onGroupUsersUpdated(group: GroupDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch(group.toGroupUsersUpdateSubMessage());
+        listener.emitInBatch(group.toGroupUsersUpdateBatchEntry());
     }
 
     onEmote(emoteMessage: EmoteEventMessage, listener: PusherWebSocket): void {
@@ -1045,19 +1042,19 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onUserEnters(user: UserDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch(user.toUserJoinedSubMessage());
+        listener.emitInBatch(user.toUserJoinedBatchEntry());
     }
 
     public onUserMoves(user: UserDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch(user.toUserMovedSubMessage());
+        listener.emitInBatch(user.toUserMovedBatchEntry());
     }
 
     public onUserLeaves(userId: number, listener: PusherWebSocket): void {
-        listener.emitInBatch(userLeftSubMessage(userId));
+        listener.emitInBatch(this.getUserLeftEntry(userId));
     }
 
     public onGroupEnters(group: GroupDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch(group.toGroupUpdateSubMessage());
+        listener.emitInBatch(group.toGroupUpdateBatchEntry());
     }
 
     public onGroupMoves(group: GroupDescriptor, listener: PusherWebSocket): void {
@@ -1065,7 +1062,27 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onGroupLeaves(groupId: number, listener: PusherWebSocket): void {
-        listener.emitInBatch(groupDeleteSubMessage(groupId));
+        listener.emitInBatch(this.getGroupDeleteEntry(groupId));
+    }
+
+    private getUserLeftEntry(userId: number): EncodedBatchEntry {
+        if (this.lastUserLeftEntry?.userId !== userId) {
+            this.lastUserLeftEntry = {
+                userId,
+                entry: encodeBatchEntry({ message: { $case: "userLeftMessage", userLeftMessage: { userId } } }),
+            };
+        }
+        return this.lastUserLeftEntry.entry;
+    }
+
+    private getGroupDeleteEntry(groupId: number): EncodedBatchEntry {
+        if (this.lastGroupDeleteEntry?.groupId !== groupId) {
+            this.lastGroupDeleteEntry = {
+                groupId,
+                entry: encodeBatchEntry({ message: { $case: "groupDeleteMessage", groupDeleteMessage: { groupId } } }),
+            };
+        }
+        return this.lastGroupDeleteEntry.entry;
     }
 
     public getTokenExpiredMessage(): ServerToClientMessage {
