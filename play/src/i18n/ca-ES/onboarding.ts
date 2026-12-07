@@ -84,6 +84,37 @@ export default {
             text: "Tria un objecte d'aquesta llista i fes clic al mapa per col·locar-lo.",
         },
     },
+    conversation: {
+        background: {
+            title: "Amaga el que tens darrere",
+            open: "Fes clic en aquesta fletxa per obrir la configuració de la càmera.",
+            text: "Fes clic a **{background}** per difuminar el teu fons o substituir-lo per una imatge.",
+        },
+        annotate: {
+            title: "Dibuixa a la pantalla compartida",
+            text: "Fes clic al llapis per assenyalar alguna cosa o dibuixar. Tothom a la conversació ho veu en directe.",
+        },
+        raiseHand: {
+            title: "Demana la paraula",
+            text: "Fes clic en aquest botó per aixecar la mà sense interrompre. Tothom veu a qui li toca.",
+            audience:
+                "Fes clic en aquest botó per aixecar la mà. La persona que parla la veu i et pot donar la paraula.",
+        },
+        invite: {
+            title: "Falta algú?",
+            open: "Fes clic aquí per veure qui hi ha en aquesta conversació.",
+            text: "Fes clic a **{invite}** i tria algú de la llista. Quan accepti, vindrà fins a tu.",
+        },
+        recording: {
+            title: "Guarda un registre d'aquesta conversació",
+            text: "Fes clic en aquest botó per enregistrar-la. Tothom rep l'avís que l'enregistrament ha començat.",
+        },
+        follow: {
+            title: "Ensenya el lloc als altres",
+            text: "Fes clic en aquest botó o prem {keys}. Els qui acceptin caminaran amb tu.",
+            textWithoutKey: "Fes clic en aquest botó. Els qui acceptin caminaran amb tu.",
+        },
+    },
     presence: {
         status: {
             title: "Necessites concentrar-te?",

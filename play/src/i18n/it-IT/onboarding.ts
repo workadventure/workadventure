@@ -85,6 +85,36 @@ export default {
             text: "Scegli un oggetto da questo elenco, poi fai clic sulla mappa per posizionarlo.",
         },
     },
+    conversation: {
+        background: {
+            title: "Nascondi ciò che hai alle spalle",
+            open: "Fai clic su questa freccia per aprire le impostazioni della fotocamera.",
+            text: "Fai clic su **{background}** per sfocare lo sfondo o sostituirlo con un'immagine.",
+        },
+        annotate: {
+            title: "Disegna sullo schermo condiviso",
+            text: "Fai clic sulla matita per indicare qualcosa o disegnare. Tutti nella conversazione lo vedono in diretta.",
+        },
+        raiseHand: {
+            title: "Chiedi la parola",
+            text: "Fai clic su questo pulsante per alzare la mano senza interrompere. Tutti vedono a chi tocca.",
+            audience: "Fai clic su questo pulsante per alzare la mano. Chi sta parlando la vede e può darti la parola.",
+        },
+        invite: {
+            title: "Manca qualcuno?",
+            open: "Fai clic qui per vedere chi partecipa a questa conversazione.",
+            text: "Fai clic su **{invite}** e scegli qualcuno dall'elenco. Appena accetta, ti raggiunge.",
+        },
+        recording: {
+            title: "Conserva una traccia di questa conversazione",
+            text: "Fai clic su questo pulsante per registrarla. Tutti vengono avvisati che la registrazione è iniziata.",
+        },
+        follow: {
+            title: "Fai da guida agli altri",
+            text: "Fai clic su questo pulsante o premi {keys}. Chi accetta cammina con te.",
+            textWithoutKey: "Fai clic su questo pulsante. Chi accetta cammina con te.",
+        },
+    },
     presence: {
         status: {
             title: "Hai bisogno di concentrarti?",

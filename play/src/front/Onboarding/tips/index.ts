@@ -1,5 +1,15 @@
 import type { BuiltinOnboardingItem } from "../onboardingRules";
-import { lockBubbleTip, pictureInPictureTip, screenShareTip } from "./conversation";
+import {
+    annotateTip,
+    backgroundTip,
+    followTip,
+    inviteTip,
+    lockBubbleTip,
+    pictureInPictureTip,
+    raiseHandTip,
+    recordingTip,
+    screenShareTip,
+} from "./conversation";
 import { furnitureTip } from "./mapEditor";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
 
@@ -14,7 +24,14 @@ export const tips: BuiltinOnboardingItem[] = [
     sayThinkTip,
     companionTip,
     wokaTip,
+    // In a conversation: the rarest occasion first.
+    annotateTip,
+    recordingTip,
+    raiseHandTip,
     lockBubbleTip,
     pictureInPictureTip,
+    backgroundTip,
+    inviteTip,
+    followTip,
     screenShareTip,
 ];

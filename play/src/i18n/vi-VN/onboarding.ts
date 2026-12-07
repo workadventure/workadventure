@@ -85,6 +85,37 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             text: "Chọn một đối tượng trong danh sách này, rồi nhấp vào bản đồ để đặt nó.",
         },
     },
+    conversation: {
+        background: {
+            title: "Ẩn những gì phía sau bạn",
+            open: "Nhấp vào mũi tên này để mở cài đặt camera.",
+            text: "Nhấp vào **{background}** để làm mờ nền của bạn hoặc thay bằng một hình ảnh.",
+        },
+        annotate: {
+            title: "Vẽ lên màn hình được chia sẻ",
+            text: "Nhấp vào bút chì để chỉ vào thứ gì đó hoặc vẽ. Mọi người trong cuộc trò chuyện đều thấy ngay lập tức.",
+        },
+        raiseHand: {
+            title: "Xin phát biểu",
+            text: "Nhấp vào nút này để giơ tay mà không ngắt lời ai. Mọi người đều thấy đến lượt ai.",
+            audience:
+                "Nhấp vào nút này để giơ tay. Người đang phát biểu sẽ thấy và có thể trao quyền phát biểu cho bạn.",
+        },
+        invite: {
+            title: "Thiếu ai đó?",
+            open: "Nhấp vào đây để xem ai đang ở trong cuộc trò chuyện này.",
+            text: "Nhấp vào **{invite}** và chọn một người trong danh sách. Khi chấp nhận, họ sẽ đi đến chỗ bạn.",
+        },
+        recording: {
+            title: "Lưu lại cuộc trò chuyện này",
+            text: "Nhấp vào nút này để ghi lại. Mọi người đều được báo rằng việc ghi đã bắt đầu.",
+        },
+        follow: {
+            title: "Dẫn mọi người đi tham quan",
+            text: "Nhấp vào nút này hoặc nhấn {keys}. Những ai chấp nhận sẽ đi cùng bạn.",
+            textWithoutKey: "Nhấp vào nút này. Những ai chấp nhận sẽ đi cùng bạn.",
+        },
+    },
     presence: {
         status: {
             title: "Cần tập trung?",
