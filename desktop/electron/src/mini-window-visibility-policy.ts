@@ -10,7 +10,9 @@
  *                      focus is in one of the app's own windows.
  *   Accepted false     An alt-tab longer than 400 ms (opens, closes on return); a click into a small
  *   positives          window while WA stays visible; switching apps with the keyboard while the
- *                      pointer sits on WA's screen, toward an app on another screen.
+ *                      pointer sits on WA's screen, toward an app on another screen; dragging WA's
+ *                      title bar in native Wayland mode (GNOME takes the focus for the drag, and the
+ *                      app gets no move event to tell it from leaving; X11 mode keeps the focus).
  *   Placement          During the user's own screen share: see share-surfaces-policy. Out of the
  *                      capture while sharing.
  *   Opening by hand    PiP button, tray, shortcut: always, on the screen under the pointer.
