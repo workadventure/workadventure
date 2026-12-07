@@ -85,6 +85,7 @@ export default {
         placeObject: {
             title: "Col·loca mobles",
             text: "Tria un objecte d'aquesta llista i fes clic al mapa per col·locar-lo.",
+            move: "Per moure't pel mapa, arrossega'l amb el botó del mig del ratolí, o mantén premuda la tecla <kbd>{space}</kbd> mentre fas clic i arrossegues.",
         },
     },
     conversation: {
@@ -116,6 +117,32 @@ export default {
             title: "Ensenya el lloc als altres",
             text: "Fes clic en aquest botó o prem {keys}. Els qui acceptin caminaran amb tu.",
             textWithoutKey: "Fes clic en aquest botó. Els qui acceptin caminaran amb tu.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Els objectes poden fer més",
+            text: "Fes clic a un objecte del mapa per afegir-hi un enllaç, un fitxer o un so.",
+        },
+        upload: {
+            title: "Les teves pròpies imatges",
+            text: "Posa el teu logotip, un cartell o una foto al mapa: deixa anar una imatge aquí, o fes clic per triar-ne una.",
+        },
+        link: {
+            title: "Obre un lloc web des del mapa",
+            text: "Fes clic aquí perquè aquest objecte o aquesta àrea obri un lloc web o un document: una pissarra compartida, un formulari, la teva intranet.",
+        },
+        file: {
+            title: "Comparteix un document",
+            text: "Fes clic aquí perquè aquest objecte o aquesta àrea obri un fitxer, com ara un PDF o una imatge.",
+        },
+        sound: {
+            title: "Afegeix un so",
+            text: "Fes clic aquí per reproduir un so o música.",
+        },
+        searchable: {
+            title: "Fàcil de trobar",
+            text: "Activa aquesta opció perquè aquest objecte o aquesta àrea es pugui trobar pel seu nom a **{explore}**.",
         },
     },
     chat: {

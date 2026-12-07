@@ -305,6 +305,12 @@ first dot says where it is.
 | `mapEditor.tool.entity` | Furniture tool |
 | `mapEditor.tool.exploration` | Explore the room tool |
 | `mapEditor.entityList` | Object list |
+| `mapEditor.upload` | Zone to upload an image, under the object list |
+| `mapEditor.objectOptions` | Options of an object, open once it is clicked on the map |
+| `mapEditor.property.link` | Open Link button (in the options of an object or an area) |
+| `mapEditor.property.file` | Open file button (in the options of an object or an area) |
+| `mapEditor.property.sound` | Play Audio File button (in the options of an object or an area) |
+| `mapEditor.searchable` | Searchable in the exploration mode switch (in the options of an object or an area) |
 
 **Tutorial** (`tutorial`)
 

@@ -62,7 +62,18 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                 this.gameScene.getCameraManager().panBy(deltaX * scale.x, deltaY * scale.y);
             },
         });
+        // Space held in the map editor: the cursor shows that a press pans the map. On blur, Phaser releases the key
+        // without an "up" event.
+        const updatePanCursor = () =>
+            this.panShortcut.setReady(this.spaceKey?.isDown === true && get(mapEditorModeStore));
+        const clearPanCursor = () => this.panShortcut.setReady(false);
+        this.spaceKey?.on("down", updatePanCursor).on("up", updatePanCursor);
+        gameScene.game.events.on(Phaser.Core.Events.BLUR, clearPanCursor);
+        const unsubscribeMapEditorMode = mapEditorModeStore.subscribe(updatePanCursor);
         gameScene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+            this.spaceKey?.off("down", updatePanCursor).off("up", updatePanCursor);
+            gameScene.game.events.off(Phaser.Core.Events.BLUR, clearPanCursor);
+            unsubscribeMapEditorMode();
             this.pointerCapture.destroy();
             this.panShortcut.destroy();
         });

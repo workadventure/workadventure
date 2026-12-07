@@ -20,7 +20,7 @@ import {
     phoneTip,
     wokaMessageTip,
 } from "./chat";
-import { furnitureTip } from "./mapEditor";
+import { fileTip, furnitureTip, linkTip, searchableTip, selectObjectTip, soundTip, uploadTip } from "./mapEditor";
 import { explorerSearchTip, inviteToJoinTip, shareLinkTip, talkToTip, walkToDeskTip } from "./navigation";
 import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./presence";
 
@@ -30,6 +30,13 @@ import { companionTip, emotesTip, sayThinkTip, statusTip, wokaTip } from "./pres
  */
 export const tips: BuiltinOnboardingItem[] = [
     furnitureTip,
+    // In the map editor: the object list, then the options of an object or an area.
+    selectObjectTip,
+    uploadTip,
+    linkTip,
+    searchableTip,
+    fileTip,
+    soundTip,
     // They start when the user opens the user list.
     talkToTip,
     inviteToJoinTip,

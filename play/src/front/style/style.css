@@ -1019,3 +1019,11 @@ div.emoji-picker {
     70%  { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 14px)  rgba(255,240,180, 0); }
     100% { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0); }
 }
+
+/* The map pan shortcut (MapPanShortcut.ts), over the cursors Phaser sets on the canvas when it hovers an object. */
+canvas[data-map-pan="ready"] {
+    cursor: grab !important;
+}
+canvas[data-map-pan="panning"] {
+    cursor: grabbing !important;
+}

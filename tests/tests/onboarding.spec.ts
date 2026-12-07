@@ -3,6 +3,8 @@ import Map from "./utils/map";
 import Menu from "./utils/menu";
 import { getPage } from "./utils/auth";
 import chatUtils from "./utils/chat";
+import MapEditor from "./utils/mapeditor";
+import AreaEditor from "./utils/map-editor/areaEditor";
 import { resetWamMaps } from "./utils/map-editor/uploader";
 import { evaluateScript } from "./utils/scripting";
 import { isMobile } from "./utils/isMobile";
@@ -184,6 +186,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await page.getByTestId("map-menu").click();
         await page.getByRole("button", { name: "Map editor" }).click();
         await expect(popover).toContainText("Place furniture");
+        await expect(popover).toContainText("drag it with the middle mouse button");
         await popover.getByTestId("onboarding-popover-next").click();
         await expect(popover).toBeHidden();
         await expect.poll(async () => (await readOnboardingState(page))?.items[TOUR_ID]?.status).toBe("done");
@@ -489,6 +492,38 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect(popover).toBeHidden();
         await expect
             .poll(async () => (await readOnboardingState(page))?.items["wa.chat.createRoom"]?.status)
+            .toBe("done");
+    });
+
+    test("The tip about links starts in the options of an area, as it does in those of an object", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // Day 2, when it can start. The furniture tour and the status tip, due by then, are over, and so is the tip
+        // about clicking an object, which starts when the map editor opens on a map with objects.
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(2),
+            items: overBut(undefined, [TOUR_ID, STATUS_TIP_ID, "wa.mapEditor.selectObject"]),
+            used: [],
+        });
+        await Menu.openMapEditor(page);
+        await MapEditor.openAreaEditor(page);
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 3 * 32, y: 4 * 32 });
+        await expect(popover).toContainText("open a website or a document", { timeout: 70_000 });
+        const link = page.getByTestId("openWebsite").first();
+        await expect(link).toHaveAttribute("data-onboarding-highlight");
+
+        await link.click();
+        await expect(popover).toBeHidden();
+        await expect
+            .poll(async () => (await readOnboardingState(page))?.items["wa.mapEditor.link"]?.status)
             .toBe("done");
     });
 

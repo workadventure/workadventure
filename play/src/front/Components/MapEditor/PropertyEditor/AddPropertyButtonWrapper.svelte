@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { AreaDataPropertiesKeys, EntityDataPropertiesKeys } from "@workadventure/map-editor";
+    import type { OnboardingAnchor } from "@workadventure/messages";
     import youtubeSvg from "../../images/applications/icon_youtube.svg";
     import klaxoonSvg from "../../images/applications/icon_klaxoon.svg";
     import googleDriveSvg from "../../images/applications/icon_google_drive.svg";
@@ -42,9 +43,11 @@
         isActive?: boolean;
         disabled?: boolean;
         onclick?: (event: MouseEvent) => void;
+        /** For a tip. The options of an object and of an area pass it, not the filters of Explore the room. */
+        anchor?: OnboardingAnchor;
     }
 
-    let { property, subProperty = undefined, isActive = false, disabled = false, onclick }: Props = $props();
+    let { property, subProperty = undefined, isActive = false, disabled = false, onclick, anchor }: Props = $props();
 
     const applicationManager = gameManager.getCurrentGameScene().applicationManager;
 
@@ -199,6 +202,7 @@
             onclick?.(event);
         }}
         testId="playAudio"
+        {anchor}
         {disabled}
         img={IconFileMusic}
     />
@@ -212,6 +216,7 @@
             onclick?.(event);
         }}
         testId="openWebsite"
+        {anchor}
         {disabled}
         img={IconLink}
     />
@@ -416,6 +421,7 @@
         descriptionText={$LL.mapEditor.properties.openFile.description()}
         style={`z-index: 180;${isActive ? "background-color: #4156f6;" : ""}`}
         testId="openFile"
+        {anchor}
         {disabled}
         onclick={(event) => {
             onclick?.(event);
