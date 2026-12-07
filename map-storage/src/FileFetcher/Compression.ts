@@ -25,6 +25,9 @@ const GZIP_LEVEL = 6;
 /** Under this size, the headers and the encoder cost more than they save. */
 const MIN_COMPRESSIBLE_BYTES = 1024;
 
+const QUALITY_PARAM_PATTERN = /^q\s*=\s*(\d+(?:\.\d+)?|\.\d+)$/i;
+const NO_TRANSFORM_PATTERN = /(^|,)\s*no-transform\s*(,|$)/i;
+
 const COMPRESSIBLE_TYPES = new Set([
     "application/json",
     "application/xml",
@@ -45,6 +48,17 @@ export function isCompressibleContentType(contentType: string | undefined): bool
     return COMPRESSIBLE_TYPES.has(type) || type.endsWith("+json") || type.endsWith("+xml");
 }
 
+function parseQuality(parameters: string[]): number {
+    let weight = 1;
+    for (const parameter of parameters) {
+        const match = QUALITY_PARAM_PATTERN.exec(parameter.trim());
+        if (match?.[1] !== undefined) {
+            weight = Number(match[1]);
+        }
+    }
+    return weight;
+}
+
 /**
  * The encoding to answer an Accept-Encoding header with: the best weighted one we support, `br` before `gzip` on a
  * tie. An encoding weighted 0 is refused, `*` stands for the ones that are not named. No match: undefined (identity).
@@ -57,17 +71,9 @@ export function negotiateEncoding(acceptEncoding: string | undefined): ContentEn
     for (const part of acceptEncoding.split(",")) {
         const [name, ...parameters] = part.split(";");
         const coding = name?.trim().toLowerCase();
-        if (!coding) {
-            continue;
+        if (coding) {
+            weights.set(coding, parseQuality(parameters));
         }
-        let weight = 1;
-        for (const parameter of parameters) {
-            const match = /^\s*q\s*=\s*(\d*\.?\d+)\s*$/i.exec(parameter);
-            if (match?.[1] !== undefined) {
-                weight = Number(match[1]);
-            }
-        }
-        weights.set(coding, weight);
     }
 
     let best: ContentEncoding | undefined;
@@ -82,18 +88,6 @@ export function negotiateEncoding(acceptEncoding: string | undefined): ContentEn
     return best;
 }
 
-function appendVary(res: Response, field: string): void {
-    const current = res.getHeader("Vary");
-    const values = (Array.isArray(current) ? current.join(",") : String(current ?? ""))
-        .split(",")
-        .map((value) => value.trim())
-        .filter((value) => value !== "");
-    if (values.includes("*") || values.some((value) => value.toLowerCase() === field.toLowerCase())) {
-        return;
-    }
-    res.setHeader("Vary", [...values, field].join(", "));
-}
-
 /** A compressed body is not byte-identical to the file, so its validator must be weak. */
 function weakenEtag(res: Response): void {
     const etag = res.getHeader("ETag");
@@ -102,8 +96,16 @@ function weakenEtag(res: Response): void {
     }
 }
 
+type RawWriteHead = (statusCode: number, ...args: unknown[]) => Response;
 type RawWrite = (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown) => boolean;
 type RawEnd = (chunk?: unknown, encodingOrCallback?: unknown, callback?: unknown) => Response;
+type HeaderValue = Parameters<Response["setHeader"]>[1];
+type CompressionStream = BrotliCompress | Gzip;
+
+interface CompressionPlan {
+    encoding: ContentEncoding;
+    sizeHint: number;
+}
 
 /**
  * The type the file is served with. A 304 has none when `send` answered it (it drops the `Content-*` headers), so
@@ -117,6 +119,124 @@ function servedContentType(req: Request, res: Response): string | undefined {
     return mime.getType(path.extname(req.path)) ?? undefined;
 }
 
+function applyWriteHeadHeaders(res: Response, headers: object): void {
+    if (Array.isArray(headers)) {
+        for (let i = 0; i + 1 < headers.length; i += 2) {
+            res.setHeader(String(headers[i]), headers[i + 1] as HeaderValue);
+        }
+        return;
+    }
+    for (const [name, value] of Object.entries(headers)) {
+        res.setHeader(name, value as HeaderValue);
+    }
+}
+
+/** Decides, once, just before the headers go out. Returns the compression plan to apply to the body, if any. */
+function prepareCompression(
+    req: Request,
+    res: Response,
+    encoding: ContentEncoding | undefined,
+): CompressionPlan | undefined {
+    // Errors, 206 (Range) and redirects are left as they are; a 304 only needs the validators of a 200.
+    if (res.statusCode !== 200 && res.statusCode !== 304) {
+        return undefined;
+    }
+    if (!isCompressibleContentType(servedContentType(req, res))) {
+        return undefined;
+    }
+    // Whatever the client accepts, the answer depends on it.
+    res.vary("Accept-Encoding");
+
+    if (!encoding || req.headers.range !== undefined || res.getHeader("Content-Encoding") !== undefined) {
+        return undefined;
+    }
+    if (NO_TRANSFORM_PATTERN.test(String(res.getHeader("Cache-Control") ?? ""))) {
+        return undefined;
+    }
+    const contentLengthHeader = res.getHeader("Content-Length");
+    const contentLength = contentLengthHeader !== undefined ? Number(contentLengthHeader) : Number.NaN;
+    if (contentLength < MIN_COMPRESSIBLE_BYTES) {
+        return undefined;
+    }
+
+    weakenEtag(res);
+    res.removeHeader("Content-Length");
+    res.removeHeader("Accept-Ranges");
+    if (res.statusCode === 304) {
+        return undefined;
+    }
+    res.setHeader("Content-Encoding", encoding);
+    return { encoding, sizeHint: Number.isFinite(contentLength) ? contentLength : 0 };
+}
+
+function createCompressionStream({ encoding, sizeHint }: CompressionPlan): CompressionStream {
+    if (encoding === "br") {
+        return createBrotliCompress({
+            params: {
+                [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+                [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
+                [constants.BROTLI_PARAM_SIZE_HINT]: sizeHint,
+            },
+        });
+    }
+    return createGzip({ level: GZIP_LEVEL });
+}
+
+function attachEncoder(res: Response, plan: CompressionPlan, rawWrite: RawWrite, rawEnd: RawEnd): CompressionStream {
+    const stream = createCompressionStream(plan);
+    let forwardingDrain = false;
+    stream.on("data", (chunk: Buffer) => {
+        if (!rawWrite(chunk)) {
+            stream.pause();
+        }
+    });
+    stream.on("drain", () => {
+        forwardingDrain = true;
+        try {
+            res.emit("drain");
+        } finally {
+            forwardingDrain = false;
+        }
+    });
+    stream.on("end", () => {
+        rawEnd();
+    });
+    stream.on("error", (error) => {
+        res.destroy(error);
+    });
+    // Account for our "drain" and "close" listeners on the response (see S3FileSystem.serveStaticFile).
+    res.setMaxListeners(res.getMaxListeners() + 2);
+    res.on("drain", () => {
+        if (!forwardingDrain) {
+            stream.resume();
+        }
+    });
+    res.once("close", () => stream.destroy());
+    return stream;
+}
+
+function endThroughEncoder(
+    encoder: CompressionStream,
+    res: Response,
+    chunk?: unknown,
+    encodingOrCallback?: unknown,
+    callback?: unknown,
+): void {
+    const onFinish = [chunk, encodingOrCallback, callback].find((arg): arg is () => void => typeof arg === "function");
+    if (onFinish) {
+        res.once("finish", onFinish);
+    }
+    if (chunk === undefined || chunk === null || typeof chunk === "function") {
+        encoder.end();
+        return;
+    }
+    if (typeof encodingOrCallback === "string") {
+        encoder.end(chunk, encodingOrCallback as BufferEncoding);
+        return;
+    }
+    encoder.end(chunk);
+}
+
 /** A request can cross several routes that all carry the middleware: the response is wrapped once. */
 const wrappedResponses = new WeakSet<Response>();
 
@@ -128,141 +248,46 @@ export function compressFiles(req: Request, res: Response, next: NextFunction): 
     wrappedResponses.add(res);
 
     const encoding = negotiateEncoding(req.get("Accept-Encoding"));
-    // Called back with the response as `this`, below.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const rawWriteHead = res.writeHead as (statusCode: number, ...args: unknown[]) => Response;
+    const rawWriteHead = res.writeHead.bind(res) as RawWriteHead;
     const rawWrite = res.write.bind(res) as RawWrite;
     const rawEnd = res.end.bind(res) as RawEnd;
-    let encoder: BrotliCompress | Gzip | undefined;
-    /** The file size, when the back end told it: lets Brotli size its window. */
-    let sizeHint = 0;
+    let encoder: CompressionStream | undefined;
 
-    /** Decides, once, just before the headers go out. Returns the encoding to apply to the body, if any. */
-    function decide(): ContentEncoding | undefined {
-        // Errors, 206 (Range) and redirects are left as they are; a 304 only needs the validators of a 200.
-        if (res.statusCode !== 200 && res.statusCode !== 304) {
-            return undefined;
-        }
-        if (!isCompressibleContentType(servedContentType(req, res))) {
-            return undefined;
-        }
-        // Whatever the client accepts, the answer depends on it.
-        appendVary(res, "Accept-Encoding");
-
-        if (!encoding || req.headers.range !== undefined || res.getHeader("Content-Encoding") !== undefined) {
-            return undefined;
-        }
-        if (/(^|,)\s*no-transform\s*(,|$)/i.test(String(res.getHeader("Cache-Control") ?? ""))) {
-            return undefined;
-        }
-        const length = Number(res.getHeader("Content-Length"));
-        if (res.getHeader("Content-Length") !== undefined && length < MIN_COMPRESSIBLE_BYTES) {
-            return undefined;
-        }
-
-        weakenEtag(res);
-        res.removeHeader("Content-Length");
-        res.removeHeader("Accept-Ranges");
-        sizeHint = Number.isFinite(length) ? length : 0;
-        if (res.statusCode === 304) {
-            return undefined;
-        }
-        res.setHeader("Content-Encoding", encoding);
-        return encoding;
-    }
-
-    function startEncoder(chosen: ContentEncoding): void {
-        encoder =
-            chosen === "br"
-                ? createBrotliCompress({
-                      params: {
-                          [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
-                          [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
-                          [constants.BROTLI_PARAM_SIZE_HINT]: sizeHint,
-                      },
-                  })
-                : createGzip({ level: GZIP_LEVEL });
-        const stream = encoder;
-        stream.on("data", (chunk: Buffer) => {
-            if (!rawWrite(chunk)) {
-                stream.pause();
-            }
-        });
-        stream.on("drain", () => res.emit("drain"));
-        stream.on("end", () => {
-            rawEnd();
-        });
-        stream.on("error", (error) => {
-            res.destroy(error);
-        });
-        // One more "close" listener on the response (see S3FileSystem.serveStaticFile, which counts them).
-        res.setMaxListeners(res.getMaxListeners() + 2);
-        res.on("drain", () => stream.resume());
-        res.once("close", () => stream.destroy());
-    }
-
-    res.writeHead = function (this: Response, statusCode: number, ...args: unknown[]): Response {
+    res.writeHead = function (statusCode: number, ...args: unknown[]): Response {
         res.writeHead = rawWriteHead;
-        // Headers handed to writeHead win over setHeader: make them visible to decide().
+        // Headers handed to writeHead win over setHeader: make them visible to prepareCompression().
         const last = args[args.length - 1];
         if (last !== null && typeof last === "object") {
-            const entries: [unknown, unknown][] = [];
-            if (Array.isArray(last)) {
-                for (let i = 0; i + 1 < last.length; i += 2) {
-                    entries.push([last[i], last[i + 1]]);
-                }
-            } else {
-                entries.push(...Object.entries(last));
-            }
-            for (const [name, value] of entries) {
-                res.setHeader(String(name), value as string);
-            }
+            applyWriteHeadHeaders(res, last);
             args.pop();
         }
         res.statusCode = statusCode;
-        const chosen = decide();
-        if (chosen && req.method === "GET") {
-            startEncoder(chosen);
+        const plan = prepareCompression(req, res, encoding);
+        if (plan && req.method === "GET") {
+            encoder = attachEncoder(res, plan, rawWrite, rawEnd);
         }
-        return rawWriteHead.call(this, statusCode, ...args);
+        return rawWriteHead(statusCode, ...args);
     } as typeof res.writeHead;
 
     res.write = function (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown): boolean {
         if (!res.headersSent) {
             res.writeHead(res.statusCode);
         }
-        if (encoder) {
-            return encoder.write(chunk, encodingOrCallback as BufferEncoding, callback as () => void);
+        if (!encoder) {
+            return rawWrite(chunk, encodingOrCallback, callback);
         }
-        return rawWrite(chunk, encodingOrCallback, callback);
+        return encoder.write(chunk, encodingOrCallback as BufferEncoding, callback as () => void);
     } as typeof res.write;
 
     res.end = function (chunk?: unknown, encodingOrCallback?: unknown, callback?: unknown): Response {
         if (!res.headersSent) {
             res.writeHead(res.statusCode);
         }
-        if (encoder) {
-            const done = [encodingOrCallback, callback].find((arg) => typeof arg === "function") as
-                | (() => void)
-                | undefined;
-            if (done) {
-                res.once("finish", done);
-            }
-            if (typeof chunk === "function") {
-                res.once("finish", chunk as () => void);
-                encoder.end();
-            } else if (chunk !== undefined && chunk !== null) {
-                if (typeof encodingOrCallback === "string") {
-                    encoder.end(chunk, encodingOrCallback as BufferEncoding);
-                } else {
-                    encoder.end(chunk);
-                }
-            } else {
-                encoder.end();
-            }
-            return res;
+        if (!encoder) {
+            return rawEnd(chunk, encodingOrCallback, callback);
         }
-        return rawEnd(chunk, encodingOrCallback, callback);
+        endThroughEncoder(encoder, res, chunk, encodingOrCallback, callback);
+        return res;
     } as typeof res.end;
 
     next();
