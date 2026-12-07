@@ -17,6 +17,8 @@ export async function oidcLogin(page: Page, userName = "User1", password = "pwd"
         timeout: 50000,
     });
 
+    await passMasScreens(page);
+
     // Dismiss the duplicate user connected modal if it is shown
     await dismissDuplicateUserConnectedModalIfShown(page);
     // Dismiss the do not disturb info toast if it is shown
@@ -25,6 +27,24 @@ export async function oidcLogin(page: Page, userName = "User1", password = "pwd"
     await expect(page.locator("#main-layout")).toBeVisible({
         timeout: 50_000,
     });
+}
+
+/**
+ * With Matrix authentication delegated to MAS (docker-compose.mas.yaml), the Matrix sign-in that follows the OpenID
+ * login can stop on two MAS pages: "Create Account" the first time someone signs in, then "Continue to <client>?".
+ * Without MAS, the game shows up and this returns at once.
+ */
+async function passMasScreens(page: Page) {
+    const mainLayout = page.locator("#main-layout");
+    const createAccount = page.getByRole("button", { name: "Create Account", exact: true });
+    const continueButton = page.getByRole("button", { name: "Continue", exact: true });
+    for (let screen = 0; screen < 2; screen++) {
+        await expect(mainLayout.or(createAccount).or(continueButton).first()).toBeVisible({ timeout: 50_000 });
+        if (await mainLayout.isVisible()) {
+            return;
+        }
+        await ((await createAccount.isVisible()) ? createAccount : continueButton).click();
+    }
 }
 
 export async function oidcLogout(page: Page) {

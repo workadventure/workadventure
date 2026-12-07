@@ -359,6 +359,108 @@ jobs:
           path: tests/playwright-report/
           retention-days: 30
 
+  # The chat tests again, with Matrix authentication delegated to MAS (docker-compose.mas.yaml), as production will run
+  # after the migration. Informative while production still runs Synapse's own login: it does not fail the workflow.
+  # Once production runs MAS, this becomes the only chat job and Synapse's legacy login (oidc_providers, jwt_config,
+  # the pusher's MATRIX_ADMIN_PASSWORD login) leaves the stack and the other jobs.
+  end-to-end-tests-mas:
+    name: "End to end chat tests with MAS"
+    continue-on-error: true
+    needs:
+      - build-play
+      - build-back
+      - build-maps
+      - build-map-storage
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+    steps:
+      - uses: actions/checkout@v2
+      - uses: actions/setup-node@v3
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            libs/room-api-clients/room-api-client-js/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+        working-directory: tests
+      - name: Install Playwright
+        run: npx playwright install --with-deps chromium
+        working-directory: tests
+      - name: 'Setup .env file'
+        run: cp .env.template .env
+      - name: "Install Room Api client dependencies"
+        run: npm ci
+        working-directory: "libs/room-api-clients/room-api-client-js"
+      - name: "Build Room Api client proto files"
+        run: npm run ts-proto
+        working-directory: "libs/room-api-clients/room-api-client-js"
+      - name: Fill .env file
+        run: |
+          sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
+          sed -i "s/MAP_STORAGE_API_TOKEN=/MAP_STORAGE_API_TOKEN=MYAWESOMEKEY/g" .env
+          sed -i "s/OPENID_PROMPT=/OPENID_PROMPT=login/g" .env
+          sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
+          sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=http:\/\/livekit.workadventure.localhost/g" .env
+          sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env
+          sed -i "s/LIVEKIT_API_SECRET=/LIVEKIT_API_SECRET=12345678901234567890123456789012/g" .env
+          sed -i "s/ENABLE_TUTORIAL=true/ENABLE_TUTORIAL=false/g" .env
+      - name: Download artifact
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: play
+          path: /tmp
+      - name: Download artifact
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: back
+          path: /tmp
+      - name: Download artifact
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: maps
+          path: /tmp
+      - name: Download artifact
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: map-storage
+          path: /tmp
+      - name: Load images
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+        run: |
+          docker image load --input /tmp/play.tar.gz
+          docker image load --input /tmp/back.tar.gz
+          docker image load --input /tmp/maps.tar.gz
+          docker image load --input /tmp/map-storage.tar.gz
+      - name: Start WorkAdventure with MAS
+        run: docker compose $COMPOSE_FILES up -d --scale egress=2
+      - name: Upload test-map
+        run: sleep 5 && npm run upload-test-map
+        working-directory: map-storage
+      - name: Run the chat tests
+        run: npm run test -- --project=chromium tests/chat tests/userlist.spec.ts --grep-invert "@slow|@nodesktop"
+        working-directory: tests
+        env:
+          RENDERER_MODE: auto
+          # Read by tests/utils/containers.ts when a test restarts a container.
+          OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      - name: Side-load docker compose logs in the playwright report
+        run: docker compose $COMPOSE_FILES logs > tests/playwright-report/docker-compose.log
+        if: failure()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-mas
+          path: tests/playwright-report/
+          retention-days: 30
+
   # Disabled: git.thecodingmachine.com is now only reachable through a VPN, so GitHub runners cannot trigger or
   # poll the SaaS pipeline (the trigger gets a non-JSON response and the job fails in a few seconds).
   # Uncomment if the GitLab instance becomes reachable from GitHub Actions again.
