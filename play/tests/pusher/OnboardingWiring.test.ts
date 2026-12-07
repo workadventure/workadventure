@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ANALYTICS_EVENT_CATALOG, BuiltinOnboardingAnchor } from "@workadventure/messages";
 import { builtinItems } from "../../src/front/Onboarding/builtinItems";

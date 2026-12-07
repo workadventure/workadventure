@@ -91,12 +91,15 @@ export default defineConfig(({ mode }) => {
             matrixStaysLazy,
             tailwindcss(),
             noiseSuppressionAudioWorkletVitePlugin(),
-            nodePolyfills({
-                include: ["events", "buffer"],
-                globals: {
-                    Buffer: true,
-                },
-            }),
+            // Not in tests: Node needs none of them, and the plugin replaces Node's own modules (`node:fs` comes back
+            // empty in a test) and takes 7 s to scan Phaser.
+            mode !== "test" &&
+                nodePolyfills({
+                    include: ["events", "buffer"],
+                    globals: {
+                        Buffer: true,
+                    },
+                }),
             svelte({
                 preprocess: vitePreprocess(),
                 onwarn(warning, defaultHandler) {
@@ -127,7 +130,16 @@ export default defineConfig(({ mode }) => {
             },
         },
         test: {
-            environment: "jsdom",
+            // Starting jsdom takes about 1 s per test file, so a test that needs a DOM asks for it:
+            // `// @vitest-environment jsdom` on its first line.
+            environment: "node",
+            server: {
+                deps: {
+                    // Vitest inlines every `*.esm.js`, and transforming the 9 MB of Phaser takes about 25 s. Node can load
+                    // it as it is.
+                    external: [/\/node_modules\/phaser\//],
+                },
+            },
             globals: true,
             setupFiles: ["./tests/setup/vitest.setup.ts"],
             coverage: {
