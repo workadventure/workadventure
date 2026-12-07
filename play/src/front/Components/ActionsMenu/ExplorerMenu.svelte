@@ -9,12 +9,6 @@
     import LL from "../../../i18n/i18n-svelte";
     import { IconFocusCentered, IconMapSearch, IconMinus, IconPlus } from "@wa-icons";
 
-    interface Props {
-        mapEditorRightOffset?: number;
-    }
-
-    let { mapEditorRightOffset = 0 }: Props = $props();
-
     // Keep click and long-press as the same gesture: a press always starts with one smooth zoom step,
     // then turns into continuous zoom if the user keeps the pointer down.
     const ZOOM_HOLD_DELAY = 180;
@@ -117,9 +111,10 @@
 
 <svelte:window onblur={stopZoom} />
 
+<!-- In the corner of the map (#main-layout-main), not of the window: a co-website, the side panel or the map editor
+     never end up under it. -->
 <div
-    class="fixed bottom-2 mobile:bottom-24 bg-contrast/80 rounded pointer-events-auto p-1 backdrop-blur hover:bg-contrast/100"
-    style:right={`calc(${mapEditorRightOffset}px + 0.5rem)`}
+    class="absolute right-2 bottom-2 bg-contrast/80 rounded pointer-events-auto p-1 backdrop-blur hover:bg-contrast/100"
     data-testid="actions-explorer"
 >
     <div class="flex flex-col justify-center gap-2">
