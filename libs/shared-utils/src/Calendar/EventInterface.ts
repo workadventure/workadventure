@@ -21,6 +21,11 @@ export interface CalendarEventInterface {
             isWorkAdventure?: boolean;
         };
     };
+    /**
+     * Name of the calendar holding this meeting, for modules that read several calendars of the account.
+     * Shown on the meeting once the agenda holds meetings from more than one calendar.
+     */
+    calendarName?: string;
 }
 
 /**
