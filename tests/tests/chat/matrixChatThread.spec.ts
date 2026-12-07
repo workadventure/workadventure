@@ -48,7 +48,7 @@ async function openSelectedThreadPanelOnMobile(page: Page) {
     await expect(page.getByTestId("threadPanelTimeline")).toBeVisible();
 }
 
-test.describe("Matrix chat threads @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat threads @oidc @matrix", () => {
     test.beforeEach(async ({ request, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
         await resetWamMaps(request);

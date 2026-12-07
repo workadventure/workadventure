@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { evaluateScript } from "./utils/scripting";
 import Map from "./utils/map";
-import { publicTestMapUrl } from "./utils/urls";
+import { maps_test_url, publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobile } from "./utils/isMobile";
 import Menu from "./utils/menu";
@@ -230,11 +230,15 @@ test.describe("Scripting audio streams @nomobile @nofirefox @nowebkit", () => {
         await expect(alice.getByTestId("screenShareButton")).toBeVisible({ timeout: 120_000 }); // Wait for the audio stream to be ready
 
         // Test play sound scripting
-        await evaluateScript(bob, async () => {
-            window.meeting.playSound("http://maps.workadventure.localhost/tests/Audience.mp3").catch((err) => {
-                console.error(err);
-            });
-        });
+        await evaluateScript(
+            bob,
+            async (soundUrl) => {
+                window.meeting.playSound(soundUrl).catch((err) => {
+                    console.error(err);
+                });
+            },
+            maps_test_url + "Audience.mp3",
+        );
 
         // Test listen to sound scripting
         await hasAudioStream(alice, 0.2);

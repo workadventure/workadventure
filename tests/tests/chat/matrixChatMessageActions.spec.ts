@@ -24,7 +24,7 @@ async function openRoomWithAMessage(page: Page, message: string) {
     await expect(page.getByText(message)).toBeVisible();
 }
 
-test.describe("Matrix chat message actions @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat message actions @oidc @matrix", () => {
     test.beforeEach(async ({ request, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
         await resetWamMaps(request);

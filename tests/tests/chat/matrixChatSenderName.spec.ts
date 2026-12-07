@@ -25,7 +25,7 @@ function authHeaders(token: string) {
     return { headers: { Authorization: `Bearer ${token}` } };
 }
 
-test.describe("Matrix chat sender names @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat sender names @oidc @matrix", () => {
     // With lazy-loaded members, someone who only speaks in older history is not in the room's current state:
     // their name has to come from the state at the time of their message, not from the current member list.
     test("shows the name of a sender who only appears in older history", async ({ browser }) => {

@@ -100,7 +100,7 @@ async function moveAwayFromProximityChat(page: Page, x: number, y: number) {
     await Map.teleportToPosition(page, x, y);
 }
 
-test.describe("Matrix chat polls @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat polls @oidc @matrix", () => {
     test.beforeEach(async ({ request, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
         await resetWamMaps(request);
