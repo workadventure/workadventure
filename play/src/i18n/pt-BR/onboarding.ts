@@ -143,6 +143,62 @@ export default {
             title: "Fácil de encontrar",
             text: "Ative esta opção para que este objeto ou esta área possa ser encontrado pelo nome em **{explore}**.",
         },
+        areaTool: {
+            title: "Crie lugares, não só decoração",
+            text: "Clique aqui, depois desenhe uma área no mapa e escolha o que acontece nela: uma sala de reunião, uma mesa, um canto tranquilo…",
+        },
+        meetingRoom: {
+            title: "Uma sala de reunião",
+            open: "Clique aqui para transformar esta área em uma sala de reunião: todos que estiverem dentro entram na mesma reunião, onde quer que estejam.",
+            name: "Se quiser, dê um nome à sala. Pessoas em duas áreas diferentes com o mesmo nome de sala participam da mesma reunião.",
+            options: "Clique aqui para mais opções.",
+            muted: "Útil em uma sala de reunião grande, com muitos participantes: quem entra fica com o microfone desligado e não interrompe quem está falando.",
+        },
+        desk: {
+            title: "Mesas para sua equipe",
+            open: "Clique aqui para transformá-la em uma mesa que alguém pode ter como sua. Quando você tem uma mesa, ela vira seu ponto de partida.",
+            claimMode:
+                "**{dynamic}**: qualquer pessoa com as tags permitidas pode reivindicá-la. **{static}**: você escolhe a quem ela pertence.",
+        },
+        silent: {
+            title: "Uma área silenciosa",
+            open: "Quando alguém está em uma área silenciosa, ninguém pode começar uma conversa com essa pessoa lá dentro: as pessoas vêm aqui para se concentrar.",
+        },
+        start: {
+            title: "Onde as pessoas chegam",
+            open: "Clique aqui para que as pessoas cheguem nesta área.",
+            type: "**{default}**: as pessoas chegam aqui ao abrir o mapa. **{hash}**: só quem chega por um link que termina com **#** e o nome desta área, um link que você compartilha ou a saída de outro mapa.",
+            name: "Este é o nome que vem depois do **#**, e o que as saídas de outros mapas oferecem. Use um nome único, sem espaços.",
+        },
+        exit: {
+            title: "Uma porta para outro mapa",
+            open: "Clique aqui para levar as pessoas para outro mapa quando elas entrarem.",
+            map: "Escolha o mapa para onde elas vão.",
+            startArea: "Depois, onde elas chegam: a área de início padrão ou uma das áreas de início com nome.",
+        },
+        tooltip: {
+            title: "Uma mensagem na entrada",
+            open: "Clique aqui para mostrar uma informação para quem entra.",
+            text: "Escreva aqui. Escolha por quanto tempo ela fica na tela, ou deixe-a visível.",
+        },
+        focusable: {
+            title: "Enquadre a área inteira",
+            open: "Clique aqui para que a visão dê zoom na área inteira quando alguém entrar: para um palco ou uma mesa de reunião.",
+            margin: "Deixe um pouco de espaço em volta da área, para que as bordas também apareçam.",
+        },
+        podium: {
+            title: "Fale para toda uma audiência",
+            open: "Clique aqui para transformá-la em um pódio: quem estiver nele fala com todos na área de audiência correspondente.",
+            name: "Dê um nome a ele. Depois clique na área da audiência no mapa, ou desenhe-a.",
+            audience: "Clique aqui para transformar esta área na audiência.",
+            link: "Escolha o pódio nesta lista: todos nesta área passam a ouvir quem estiver nele.",
+        },
+        rights: {
+            title: "Escolha quem entra",
+            open: "Clique aqui para escolher quem pode entrar nesta área e quem pode alterá-la.",
+            edit: "**{edit}**: membros com uma destas tags podem colocar, alterar ou remover objetos nesta área, mesmo que normalmente não tenham acesso ao editor de mapas.",
+            access: "**{access}**: só membros com uma destas tags podem entrar na área. Deixe vazio para permitir a entrada de todos.",
+        },
     },
     chat: {
         add: {

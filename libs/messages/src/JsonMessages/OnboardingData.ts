@@ -177,6 +177,78 @@ export const BuiltinOnboardingAnchor = z.union([
       "Searchable in the exploration mode switch (in the options of an object or an area)",
     ),
   z
+    .literal("mapEditor.areaName")
+    .describe("Name field of an area (in its options)"),
+  z
+    .literal("mapEditor.property.meetingRoom")
+    .describe("Meeting Room button (in the options of an area)"),
+  z
+    .literal("mapEditor.meetingRoom.name")
+    .describe("Room Name field of a meeting room"),
+  z
+    .literal("mapEditor.meetingRoom.options")
+    .describe(
+      "More Options button of a meeting room (in the options of an area)",
+    ),
+  z
+    .literal("mapEditor.meetingRoom.muted")
+    .describe(
+      "Start with microphone muted switch, in the more options of a meeting room",
+    ),
+  z
+    .literal("mapEditor.property.desk")
+    .describe("Personal area button (in the options of an area)"),
+  z
+    .literal("mapEditor.desk.claimMode")
+    .describe("Access claim mode list of a personal area"),
+  z
+    .literal("mapEditor.property.silent")
+    .describe("Silent button (in the options of an area)"),
+  z
+    .literal("mapEditor.property.start")
+    .describe("Start area button (in the options of an area)"),
+  z
+    .literal("mapEditor.start.type")
+    .describe("Start position type list of a start area"),
+  z
+    .literal("mapEditor.property.exit")
+    .describe("Exit area button (in the options of an area)"),
+  z.literal("mapEditor.exit.map").describe("Exit map list of an exit area"),
+  z
+    .literal("mapEditor.exit.startArea")
+    .describe("Start area list of an exit area, once a map is chosen"),
+  z
+    .literal("mapEditor.property.tooltip")
+    .describe("Info bubble button (in the options of an area)"),
+  z.literal("mapEditor.tooltip.text").describe("Text field of an info bubble"),
+  z
+    .literal("mapEditor.property.focusable")
+    .describe("Focusable button (in the options of an area)"),
+  z
+    .literal("mapEditor.focusable.margin")
+    .describe("Zoom Margin field of a focusable area"),
+  z
+    .literal("mapEditor.property.podium")
+    .describe("Podium button (in the options of an area)"),
+  z.literal("mapEditor.podium.name").describe("Name field of a podium"),
+  z
+    .literal("mapEditor.property.audience")
+    .describe(
+      "Audience button (in the options of an area that is not a podium)",
+    ),
+  z
+    .literal("mapEditor.audience.podium")
+    .describe("Podium Name list of an audience"),
+  z
+    .literal("mapEditor.property.rights")
+    .describe("Add rights button (in the options of an area)"),
+  z
+    .literal("mapEditor.rights.edit")
+    .describe("Edition rights field of an area with rights"),
+  z
+    .literal("mapEditor.rights.access")
+    .describe("Access rights field of an area with rights"),
+  z
     .literal("tutorial.simulatedUser")
     .describe("Video of the tutorial's fake user"),
 ]);
@@ -263,6 +335,26 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.mapEditor.searchable")
     .describe("Tip: listing an object in Explore the room"),
+  z.literal("wa.mapEditor.areaTool").describe("Tip: drawing an area"),
+  z
+    .literal("wa.mapEditor.meetingRoom")
+    .describe("Tip: making an area a meeting room"),
+  z.literal("wa.mapEditor.desk").describe("Tip: making an area a desk"),
+  z.literal("wa.mapEditor.silent").describe("Tip: making an area silent"),
+  z.literal("wa.mapEditor.start").describe("Tip: making an area a start area"),
+  z
+    .literal("wa.mapEditor.exit")
+    .describe("Tip: making an area an exit to another map"),
+  z
+    .literal("wa.mapEditor.tooltip")
+    .describe("Tip: showing an info bubble in an area"),
+  z
+    .literal("wa.mapEditor.focusable")
+    .describe("Tip: making the view frame an area"),
+  z.literal("wa.mapEditor.podium").describe("Tip: a podium and its audience"),
+  z
+    .literal("wa.mapEditor.rights")
+    .describe("Tip: choosing who can enter or edit an area"),
   z.literal("wa.presence.status").describe("Tip: setting a status"),
   z.literal("wa.presence.sayThink").describe("Tip: saying and thinking"),
   z.literal("wa.presence.emotes").describe("Tip: emotes"),

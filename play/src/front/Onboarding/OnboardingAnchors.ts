@@ -6,6 +6,8 @@ import { LL } from "../../i18n/i18n-svelte";
 
 /** The visible nodes of each anchor. A node that is mounted but clipped or hidden is not in here. */
 const visibleNodes = new Map<OnboardingAnchor, Set<HTMLElement>>();
+/** The mounted nodes of each anchor, visible or not, for `revealAnchor()`. */
+const mountedNodes = new Map<OnboardingAnchor, Set<HTMLElement>>();
 
 /** Every click on an anchor, before the element's own handlers. It completes the step that points at the anchor. */
 export const anchorClicked = new Subject<OnboardingAnchor>();
@@ -88,6 +90,36 @@ function setVisible(anchor: OnboardingAnchor, node: HTMLElement, visible: boolea
 }
 
 /**
+ * Scrolls a mounted node of the anchor into view, in the closest container the user can scroll, and tells whether it
+ * did: a form opens at the bottom of a long panel, like the options of an area. Never a container that clips on
+ * purpose, like the row of the action bar that keeps the buttons that do not fit.
+ */
+export function revealAnchor(anchor: OnboardingAnchor): boolean {
+    let scrolled = false;
+    for (const node of mountedNodes.get(anchor) ?? []) {
+        // From the inside out: a container can hold the node and be clipped by the one around it.
+        for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+            const { overflowY } = getComputedStyle(parent);
+            if (overflowY !== "auto" && overflowY !== "scroll") {
+                continue;
+            }
+            // Some room around it, for the popover's arrow and the highlight.
+            const margin = 24;
+            const nodeBox = node.getBoundingClientRect();
+            const parentBox = parent.getBoundingClientRect();
+            if (nodeBox.bottom > parentBox.bottom) {
+                parent.scrollTop += nodeBox.bottom - parentBox.bottom + margin;
+                scrolled = true;
+            } else if (nodeBox.top < parentBox.top) {
+                parent.scrollTop -= parentBox.top - nodeBox.top + margin;
+                scrolled = true;
+            }
+        }
+    }
+    return scrolled;
+}
+
+/**
  * Names a UI element for onboarding: `{@attach onboarding("mapEditor.tool.entity")}`.
  *
  * Svelte runs an attachment inside an effect, so this one reads no reactive state: it would be torn down and
@@ -103,6 +135,14 @@ export function onboarding(anchor: OnboardingAnchor): Attachment<HTMLElement> {
         };
         // Capture: the element's handler may close the menu that holds it, and the next step waits for this click.
         node.addEventListener("click", onClick, { capture: true });
+        let mounted = mountedNodes.get(anchor);
+        if (!mounted) {
+            mounted = new Set();
+            mountedNodes.set(anchor, mounted);
+        }
+        mounted.add(node);
+        // A step that waits for this anchor can scroll it into view.
+        anchorsChanged.update((n) => n + 1);
 
         // Mounted is not visible: the action bar keeps the buttons that do not fit mounted in a clipped row.
         // With the viewport as root, the observer accounts for clipping by overflow-hidden ancestors and display: none.
@@ -120,6 +160,7 @@ export function onboarding(anchor: OnboardingAnchor): Attachment<HTMLElement> {
 
         return () => {
             node.removeEventListener("click", onClick, { capture: true });
+            mountedNodes.get(anchor)?.delete(node);
             observer?.disconnect();
             setVisible(anchor, node, false);
         };

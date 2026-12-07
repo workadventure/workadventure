@@ -565,12 +565,14 @@
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="personalAreaPropertyData"
+                    anchor="mapEditor.property.desk"
                     onclick={() => onAddProperty("personalAreaPropertyData")}
                 />
             {/if}
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="restrictedRightsPropertyData"
+                    anchor="mapEditor.property.rights"
                     onclick={() => onAddProperty("restrictedRightsPropertyData")}
                 />
             {/if}
@@ -579,6 +581,7 @@
             {#if !hasSilentProperty}
                 <AddPropertyButtonWrapper
                     property="silent"
+                    anchor="mapEditor.property.silent"
                     onclick={() => {
                         onAddProperty("silent");
                     }}
@@ -587,6 +590,7 @@
             {#if !hasLivekitRoomProperty}
                 <AddPropertyButtonWrapper
                     property="livekitRoomProperty"
+                    anchor="mapEditor.property.meetingRoom"
                     onclick={() => {
                         onAddProperty("livekitRoomProperty");
                     }}
@@ -596,6 +600,7 @@
             {#if !hasSpeakerMegaphoneProperty}
                 <AddPropertyButtonWrapper
                     property="speakerMegaphone"
+                    anchor="mapEditor.property.podium"
                     onclick={() => {
                         onAddProperty("speakerMegaphone");
                     }}
@@ -605,6 +610,7 @@
             {#if !hasListenerMegaphoneProperty}
                 <AddPropertyButtonWrapper
                     property="listenerMegaphone"
+                    anchor={hasSpeakerMegaphoneProperty ? undefined : "mapEditor.property.audience"}
                     onclick={() => {
                         onAddProperty("listenerMegaphone");
                     }}
@@ -614,6 +620,7 @@
             {#if !hasStartProperty}
                 <AddPropertyButtonWrapper
                     property="start"
+                    anchor="mapEditor.property.start"
                     onclick={() => {
                         onAddProperty("start");
                     }}
@@ -622,6 +629,7 @@
             {#if !hasExitProperty}
                 <AddPropertyButtonWrapper
                     property="exit"
+                    anchor="mapEditor.property.exit"
                     onclick={() => {
                         onAddProperty("exit");
                     }}
@@ -666,6 +674,7 @@
             {#if !hasFocusableProperty}
                 <AddPropertyButtonWrapper
                     property="focusable"
+                    anchor="mapEditor.property.focusable"
                     onclick={() => {
                         onAddProperty("focusable");
                     }}
@@ -682,6 +691,7 @@
             {#if !hasTooltipPropertyData}
                 <AddPropertyButtonWrapper
                     property="tooltipPropertyData"
+                    anchor="mapEditor.property.tooltip"
                     onclick={() => {
                         onAddProperty("tooltipPropertyData");
                     }}
@@ -832,6 +842,7 @@
 
         <Input
             id="objectName"
+            {@attach onboarding("mapEditor.areaName")}
             label={$LL.mapEditor.areaEditor.nameLabel()}
             type="text"
             placeholder={$LL.mapEditor.areaEditor.nameLabelPlaceholder()}

@@ -40,8 +40,14 @@ export interface PopoverStep extends StepBase, StepContent {
     type: "popover";
     anchor: OnboardingAnchor;
     side?: "top" | "right" | "bottom" | "left";
-    /** A click on the anchor always completes the step. "next" also shows a Next button, "click" does not. */
-    advance?: "next" | "click";
+    /**
+     * A click on the anchor always completes the step. "next" also shows a Next button, "click" does not. Built-in
+     * items only: "leave" shows Next too, and also completes the step when its anchor goes away, where another step
+     * goes back. For a step that sends the user elsewhere: to another area of the map editor.
+     */
+    advance?: "next" | "click" | "leave";
+    /** Built-in items only: how long the step waits for its anchor to show before the item stops. 10 s by default. */
+    waitMs?: number;
 }
 
 /** Built-in items only: waits for the avatar to move. */

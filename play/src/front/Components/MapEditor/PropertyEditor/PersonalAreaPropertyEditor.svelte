@@ -2,6 +2,7 @@
     import { onMount } from "svelte";
     import type { PersonalAreaPropertyData } from "@workadventure/map-editor";
     import { PersonalAreaAccessClaimMode } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import Select from "../../Input/Select.svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import InputRoomTags from "../../Input/InputRoomTags.svelte";
@@ -179,6 +180,7 @@
                         <div>
                             <Select
                                 id="accessClaimMode"
+                                {@attach onboarding("mapEditor.desk.claimMode")}
                                 dataTestId="accessClaimMode"
                                 label={$LL.mapEditor.properties.personalAreaPropertyData.accessClaimMode()}
                                 bind:value={property.accessClaimMode}

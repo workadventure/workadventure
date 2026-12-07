@@ -145,6 +145,62 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             title: "Dễ tìm",
             text: "Bật tùy chọn này để có thể tìm đối tượng hoặc khu vực này theo tên trong **{explore}**.",
         },
+        areaTool: {
+            title: "Tạo nơi chốn, không chỉ trang trí",
+            text: "Nhấp vào đây, rồi vẽ một khu vực trên bản đồ và chọn điều gì xảy ra trong đó: phòng họp, bàn làm việc, góc yên tĩnh…",
+        },
+        meetingRoom: {
+            title: "Phòng họp",
+            open: "Nhấp vào đây để biến khu vực này thành phòng họp: mọi người bên trong cùng tham gia một cuộc họp, dù đứng ở đâu.",
+            name: "Bạn có thể đặt tên cho phòng. Những người ở hai khu vực khác nhau có cùng tên phòng sẽ ở chung một cuộc họp.",
+            options: "Nhấp vào đây để xem thêm tùy chọn.",
+            muted: "Hữu ích trong phòng họp lớn có nhiều người tham gia: người vào phòng sẽ tắt micro và không làm gián đoạn người đang nói.",
+        },
+        desk: {
+            title: "Bàn làm việc cho nhóm của bạn",
+            open: "Nhấp vào đây để biến nó thành bàn làm việc mà một người có thể sở hữu. Khi bạn có bàn làm việc, đó sẽ là điểm xuất phát của bạn.",
+            claimMode:
+                "**{dynamic}**: bất kỳ ai có thẻ được cho phép đều có thể nhận làm của mình. **{static}**: bạn chọn chủ sở hữu.",
+        },
+        silent: {
+            title: "Một vùng yên tĩnh",
+            open: "Khi ai đó ở trong khu vực yên lặng, không ai có thể bắt đầu cuộc trò chuyện với họ trong đó: mọi người đến đây để tập trung.",
+        },
+        start: {
+            title: "Nơi mọi người đến",
+            open: "Nhấp vào đây để mọi người đến khu vực này.",
+            type: "**{default}**: mọi người đến đây khi mở bản đồ. **{hash}**: chỉ những người vào bằng liên kết kết thúc bằng **#** và tên của khu vực này, như liên kết bạn chia sẻ hoặc lối ra của một bản đồ khác.",
+            name: "Đây là tên đứng sau **#**, và là tên mà lối ra của các bản đồ khác cho chọn. Hãy đặt tên duy nhất, không có khoảng trắng.",
+        },
+        exit: {
+            title: "Cánh cửa sang bản đồ khác",
+            open: "Nhấp vào đây để đưa mọi người sang bản đồ khác khi họ bước vào.",
+            map: "Chọn bản đồ họ sẽ đến.",
+            startArea: "Sau đó chọn nơi họ đến: khu vực bắt đầu mặc định, hoặc một khu vực bắt đầu có tên.",
+        },
+        tooltip: {
+            title: "Lời nhắn khi bước vào",
+            open: "Nhấp vào đây để hiển thị thông tin cho người bước vào.",
+            text: "Viết nội dung ở đây. Chọn thời gian hiển thị trên màn hình, hoặc để nó luôn hiển thị.",
+        },
+        focusable: {
+            title: "Hiển thị toàn bộ khu vực",
+            open: "Nhấp vào đây để khung nhìn thu phóng hiển thị toàn bộ khu vực khi có người bước vào: dành cho sân khấu hoặc bàn họp.",
+            margin: "Chừa một chút khoảng trống quanh khu vực để các cạnh cũng được hiển thị.",
+        },
+        podium: {
+            title: "Nói với cả khán giả",
+            open: "Nhấp vào đây để biến nó thành bục phát biểu: ai đứng trên đó sẽ nói với mọi người trong khu vực khán giả tương ứng.",
+            name: "Đặt tên cho nó. Sau đó nhấp vào khu vực khán giả trên bản đồ, hoặc vẽ một khu vực mới.",
+            audience: "Nhấp vào đây để biến khu vực này thành khán giả.",
+            link: "Chọn bục phát biểu trong danh sách này: mọi người trong khu vực này sẽ nghe được người đứng trên đó.",
+        },
+        rights: {
+            title: "Chọn ai được vào",
+            open: "Nhấp vào đây để chọn ai có thể vào khu vực này, và ai có thể thay đổi nó.",
+            edit: "**{edit}**: thành viên có một trong các thẻ này có thể đặt, thay đổi hoặc xóa đối tượng trong khu vực này, ngay cả khi bình thường họ không dùng được trình chỉnh sửa bản đồ.",
+            access: "**{access}**: chỉ thành viên có một trong các thẻ này mới vào được khu vực. Để trống để ai cũng vào được.",
+        },
     },
     chat: {
         add: {

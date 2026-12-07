@@ -154,6 +154,71 @@ export default {
             // {explore}: the name of the Explore the room button.
             text: "Turn this on to make this object or zone searchable by its name in **{explore}**.",
         },
+        areaTool: {
+            title: "Make places, not just decor",
+            text: "Click here, then draw a zone on the map and choose what happens in it: a meeting room, a desk, a quiet corner…",
+        },
+        // The tours of the options of an area: "open" points at the button of the option, the others at its form.
+        meetingRoom: {
+            title: "A meeting room",
+            open: "Click here to make this area a meeting room: everyone inside joins the same meeting, wherever they stand.",
+            // The room name field.
+            name: "Optionally name the room. People in two different zones with the same room name are part of the same meeting.",
+            options: "Click here for more options.",
+            // The "Start with microphone muted" switch, in the dialog of the more options.
+            muted: "Useful in a large meeting room with many participants: people who join have their microphone off, and do not interrupt the speaker.",
+        },
+        desk: {
+            title: "Desks for your team",
+            open: "Click here to turn it into a desk that someone can own. When you own a desk, the desk becomes your starting point.",
+            // {dynamic}, {static}: the two choices of the list.
+            claimMode:
+                "**{dynamic}**: anyone with the allowed tags can claim it as their own. **{static}**: you choose its owner.",
+        },
+        silent: {
+            title: "A quiet zone",
+            open: "When someone is in a silent zone, nobody can start a conversation inside with them: people come here to focus.",
+        },
+        start: {
+            title: "Where people arrive",
+            open: "Click here to make people arrive in this zone.",
+            // {default}, {hash}: the two choices of the list.
+            type: "**{default}**: people arrive here when they open the map. **{hash}**: only people coming through a link that ends with **#** and the name of this zone, from a link you share or from the exit of another map.",
+            // The name field of the area.
+            name: "This is the name that comes after the **#**, and the one that exits of other maps offer. Make it unique, without spaces.",
+        },
+        exit: {
+            title: "A door to another map",
+            open: "Click here to take people to another map when they walk in.",
+            map: "Choose the map they go to.",
+            startArea: "Then where they arrive on it: its default start area, or one of its named start areas.",
+        },
+        tooltip: {
+            title: "A message on the way in",
+            open: "Click here to show some information to the people who walk in.",
+            text: "Write it here. Choose how long it stays on screen, or keep it there.",
+        },
+        focusable: {
+            title: "Frame the whole zone",
+            open: "Click here so that the view zooms to the whole zone when someone walks in: for a stage or a meeting table.",
+            margin: "Leave some room around the zone, so that its edges show too.",
+        },
+        podium: {
+            title: "Speak to a whole audience",
+            open: "Click here to make it a podium: whoever stands on it speaks to everyone in its matching audience zone.",
+            // The name field of the podium. The tour goes on in another area.
+            name: "Give it a name. Then click the zone of its audience on the map, or draw it.",
+            audience: "Click here to make this zone the audience.",
+            // The list of podiums, in the options of the audience.
+            link: "Pick the podium in this list: everyone in this zone then hears whoever stands on it.",
+        },
+        rights: {
+            title: "Choose who gets in",
+            open: "Click here to choose who can enter this zone, and who can change it.",
+            // {edit}, {access}: the titles of the two fields.
+            edit: "**{edit}**: members with one of these tags can place, change or remove objects in this zone, even if they normally don't have access to the map editor.",
+            access: "**{access}**: only members with one of these tags can enter the zone. Leave it empty to allow everyone in.",
+        },
     },
     chat: {
         add: {
