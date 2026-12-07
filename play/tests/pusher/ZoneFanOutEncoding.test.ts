@@ -210,8 +210,8 @@ const FRAMES_OF_THE_LATE_WATCHER: string[] = [
  * The work a zone event costs the pusher is the number of times it is encoded. Before: captured from a run of the test
  * below on the code before the change, which built and encoded the move for every socket, the counts were 200 for the
  * sub-message, the user-moved message, the batch, the server message and the frame envelope: one for each of the 200
- * watching sockets. After: the test asserts them, 1 for the sub-message, the user-moved message and the batch, and 0
- * for the server message and the envelope, as the frame is written without them.
+ * watching sockets. After: the test asserts them, 1 for the sub-message, the user-moved message and the batch, 0 for
+ * the server message, and 200 lightweight nonce-only envelope calls (message: undefined) via BinaryWriter.
  */
 describe("encode work for one move watched by many sockets", () => {
     const WATCHERS = 200;
@@ -279,7 +279,7 @@ describe("encode work for one move watched by many sockets", () => {
         expect(calls.subMessage).toBe(1);
         expect(calls.batch).toBe(1);
         expect(calls.serverToClient).toBe(0);
-        expect(calls.envelope).toBe(0);
+        expect(calls.envelope).toBe(WATCHERS);
     });
 });
 

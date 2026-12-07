@@ -4,13 +4,12 @@ import {
     PusherToFrontWebSocketMessage,
     type ServerToClientMessage,
     type ClientToServerMessage,
-    type SubMessage,
 } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { CLIENT_DISCONNECTION_RETENTION_MS } from "../enums/EnvironmentVariable";
 import { NoncedMessageStore } from "../../common/NoncedMessageStore";
 import type { SocketData } from "../models/Websocket/SocketData";
-import { encodeBatchFrame } from "./BatchFrame";
+import { encodeBatchFrame, type BatchEntry } from "./BatchFrame";
 
 export type RawSocket = WebSocket<SocketData>;
 
@@ -23,7 +22,7 @@ export class PusherWebSocket {
     private keepAliveInterval: NodeJS.Timeout | undefined;
     private batchTimeout: NodeJS.Timeout | undefined;
     private pingBackpressured = false;
-    private batchedMessages: SubMessage[] = [];
+    private batchedMessages: BatchEntry[] = [];
     private nextOutgoingNonce = 1;
     private lastSentNonce = 0;
     private waitingForDrain = false;
@@ -62,7 +61,7 @@ export class PusherWebSocket {
         }
     }
 
-    public emitInBatch(payload: SubMessage): void {
+    public emitInBatch(payload: BatchEntry): void {
         this.batchedMessages.push(payload);
 
         if (this.batchTimeout) {
