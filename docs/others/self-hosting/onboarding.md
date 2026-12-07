@@ -213,6 +213,8 @@ first dot says where it is.
 |---|---|
 | `mapMenu.editMap` | Map editor entry (in the Tools menu), for users who can edit the map |
 | `mapMenu.myDesk` | Walk to my desk entry (in the Tools menu), for users who have a desk |
+| `mapMenu.announcement` | Send an announcement entry (in the Tools menu), for world admins |
+| `mapMenu.goLive` | Go live entry (in the Tools menu), for users who can use the megaphone |
 
 **Emoji menu** (`emojiMenu`)
 
@@ -335,12 +337,32 @@ first dot says where it is.
 | `mapEditor.property.rights` | Add rights button (in the options of an area) |
 | `mapEditor.rights.edit` | Edition rights field of an area with rights |
 | `mapEditor.rights.access` | Access rights field of an area with rights |
+| `mapEditor.tool.settings` | Configure my room tool, for users with full map editor rights |
+| `mapEditor.settings.megaphone` | Megaphone tab (in Configure my room) |
+| `mapEditor.settings.recording` | Recording tab (in Configure my room), for admins and editors |
+| `mapEditor.megaphone.enabled` | Switch that turns the megaphone on (in Configure my room) |
+| `mapEditor.megaphone.scope` | Scope list of the megaphone (in Configure my room) |
+| `mapEditor.megaphone.rights` | Rights field of the megaphone (in Configure my room) |
+| `mapEditor.recording.rights` | Rights field of the recording settings (in Configure my room) |
 
 **Tutorial** (`tutorial`)
 
 | Anchor | |
 |---|---|
 | `tutorial.simulatedUser` | Video of the tutorial's fake user |
+
+**Send an announcement window** (`announcement`)
+
+| Anchor | |
+|---|---|
+| `announcement.audience` | Who receives it? (in Send an announcement) |
+| `announcement.place` | Place to join list (in Send an announcement) |
+
+**Go live window** (`goLive`)
+
+| Anchor | |
+|---|---|
+| `goLive.start` | Go live button (in the Go live window) |
 
 <!-- anchors:end -->
 

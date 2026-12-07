@@ -12,6 +12,7 @@
     import { userIsAdminStore, userIsEditorStore } from "../../Stores/GameStore";
     import ButtonClose from "../Input/ButtonClose.svelte";
     import Button from "../UI/Button.svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import Megaphone from "./ConfigureMyRoom/Megaphone.svelte";
     import RecordingSettings from "./ConfigureMyRoom/RecordingSettings.svelte";
     import RoomSettings from "./ConfigureMyRoom/RoomSettings.svelte";
@@ -91,6 +92,7 @@
                         <!-- svelte-ignore a11y_click_events_have_key_events -->
                         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
                         <li
+                            {@attach onboarding("mapEditor.settings.megaphone")}
                             class:selected={$mapEditorWamSettingsEditorToolCurrentMenuItemStore ===
                                 WAM_SETTINGS_EDITOR_TOOL_MENU_ITEM.Megaphone}
                             onclick={() =>
@@ -104,6 +106,7 @@
                             <!-- svelte-ignore a11y_click_events_have_key_events -->
                             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
                             <li
+                                {@attach onboarding("mapEditor.settings.recording")}
                                 class:selected={$mapEditorWamSettingsEditorToolCurrentMenuItemStore ===
                                     WAM_SETTINGS_EDITOR_TOOL_MENU_ITEM.Recording}
                                 onclick={() =>

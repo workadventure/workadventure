@@ -306,4 +306,30 @@ export default {
             text: "Fes clic a **{woka}** sempre que vulguis canviar d'aspecte.",
         },
     },
+    worldAdmin: {
+        openTab: "Obre la configuració de **{tab}**.",
+        announcement: {
+            title: "Enviar un anunci",
+            open: "Escriu a tothom alhora: fes clic aquí per enviar un anunci.",
+            audience: "Tria qui el rep: les persones d'aquesta sala, o totes les sales del món.",
+            place: "Per reunir la gent, tria una àrea amb nom: l'anunci tindrà un botó que els hi porta.",
+        },
+        goLive: {
+            title: "Parla a tothom",
+            open: "Fes clic aquí per parlar a tothom alhora amb el megàfon, siguin on siguin al mapa.",
+            start: "Emet en directe quan estiguis a punt: tothom qui apareix a **{whoHears}** et veu i et sent. N'hi ha prou amb un micròfon, la càmera és opcional.",
+        },
+        megaphoneSetup: {
+            title: "Configura el megàfon",
+            open: "Vols adreçar-te a tothom alhora, per a una reunió general o un esdeveniment? Fes clic aquí per configurar el megàfon.",
+            enable: "Activa el megàfon.",
+            scope: "Tria qui sent una emissió: les persones d'aquesta sala, o de totes les sales del món.",
+            rights: "Tria qui pot emetre en directe. Si ho deixes buit, tothom pot: afegeix una etiqueta, **admin** per exemple, per reservar-ho a qui la tingui. Després desa: **{goLive}** apareix al seu menú **{menu}**.",
+        },
+        recordingSettings: {
+            title: "Tria qui pot enregistrar",
+            open: "Fes clic aquí per triar qui pot enregistrar les converses d'aquesta sala.",
+            rights: "Ara per ara, qualsevol persona connectada pot enregistrar una conversa. Afegeix una etiqueta, **admin** per exemple, per reservar l'enregistrament a qui la tingui, i després desa.",
+        },
+    },
 } satisfies Translation["onboarding"];

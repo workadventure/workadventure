@@ -306,6 +306,32 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             text: "Nhấp vào **{woka}** bất cứ khi nào bạn muốn có diện mạo mới.",
         },
     },
+    worldAdmin: {
+        openTab: "Mở phần cài đặt **{tab}**.",
+        announcement: {
+            title: "Gửi thông báo",
+            open: "Viết cho mọi người cùng lúc: nhấp vào đây để gửi thông báo.",
+            audience: "Chọn ai nhận được: những người trong phòng này, hoặc mọi phòng của thế giới.",
+            place: "Để tập hợp mọi người, hãy chọn một khu vực có tên: thông báo sẽ có một nút đưa họ đến đó.",
+        },
+        goLive: {
+            title: "Nói với mọi người",
+            open: "Nhấp vào đây để nói với mọi người cùng lúc bằng loa phóng thanh, dù họ ở đâu trên bản đồ.",
+            start: "Phát trực tiếp khi bạn sẵn sàng: mọi người dưới **{whoHears}** đều thấy và nghe bạn. Chỉ cần micrô là đủ, camera là tùy chọn.",
+        },
+        megaphoneSetup: {
+            title: "Thiết lập loa phóng thanh",
+            open: "Bạn muốn nói với mọi người cùng lúc, cho một buổi họp toàn thể hay một sự kiện? Nhấp vào đây để thiết lập loa phóng thanh.",
+            enable: "Bật loa phóng thanh.",
+            scope: "Chọn ai nghe được buổi phát trực tiếp: những người trong phòng này, hoặc trong mọi phòng của thế giới.",
+            rights: "Chọn ai có thể phát trực tiếp. Để trống thì ai cũng có thể: thêm một thẻ, ví dụ **admin**, để chỉ dành cho họ. Sau đó lưu lại: **{goLive}** sẽ hiện trong menu **{menu}** của họ.",
+        },
+        recordingSettings: {
+            title: "Chọn ai có thể ghi hình",
+            open: "Nhấp vào đây để chọn ai có thể ghi hình các cuộc trò chuyện trong phòng này.",
+            rights: "Hiện tại, bất kỳ ai đã đăng nhập đều có thể ghi hình một cuộc trò chuyện. Thêm một thẻ, ví dụ **admin**, để chỉ họ mới được ghi hình, rồi lưu lại.",
+        },
+    },
 };
 
 export default onboarding;

@@ -60,6 +60,7 @@
             tools.push(entityEditorTool);
             tools.push({
                 toolName: EditorToolName.WAMSettingsEditor,
+                anchor: "mapEditor.tool.settings",
                 iconComponent: IconSettings,
                 tooltiptext: $LL.mapEditor.sideBar.configureMyRoom(),
             });
