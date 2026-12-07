@@ -53,6 +53,8 @@ export default {
         inConversation: "Durant una conversa",
         inMapEditor: "A l'editor de mapes",
         inUserList: "A la llista d'usuaris",
+        inChat: "Al xat",
+        inWokaMenu: "Quan fas clic a algú al mapa",
         notHere: "No disponible aquí ara mateix",
         remindMe: "Recorda-m'ho",
         showTips: "Mostra els consells automàticament",
@@ -114,6 +116,47 @@ export default {
             title: "Ensenya el lloc als altres",
             text: "Fes clic en aquest botó o prem {keys}. Els qui acceptin caminaran amb tu.",
             textWithoutKey: "Fes clic en aquest botó. Els qui acceptin caminaran amb tu.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Comparteix més que paraules",
+            open: "Fes clic aquí per veure què més pots compartir.",
+            text: "Envia un fitxer, comença una enquesta o obre un document o una pissarra compartits amb tothom en aquesta conversa.",
+            bubble: "Envia un fitxer, comença una enquesta, recull les preguntes del grup o obre un document o una pissarra compartits amb tothom qui és aquí.",
+        },
+        invitation: {
+            title: "Algú vol xatejar amb tu",
+            text: "Aquesta persona et vol escriure. Fes clic a **{accept}** per llegir els seus missatges i respondre: la conversa es conserva al teu xat. Fes clic a ✕ per rebutjar-la.",
+        },
+        directMessage: {
+            title: "Escriu a qui vulguis",
+            userList:
+                "Fes clic aquí per començar una conversa amb aquesta persona. A diferència del xat d'una bombolla, es conserva: la trobareu més tard al xat.",
+            wokaMenu:
+                "Fes clic a **{sendMessage}** per començar una conversa amb aquesta persona. A diferència del xat d'una bombolla, es conserva: la trobareu més tard al xat.",
+        },
+        createRoom: {
+            title: "Comença una conversa",
+            open: "Fes clic aquí per començar una conversa nova.",
+            text: "**{createRoom}** per a un tema o un equip: a diferència del xat d'una bombolla, els seus missatges es conserven. **{createFolder}** per agrupar converses.",
+        },
+        mute: {
+            title: "Una conversa massa activa?",
+            open: "Una conversa t'envia moltes notificacions. Fes clic aquí per obrir-la.",
+            panel: "Fes clic aquí per desactivar-ne les notificacions.",
+            text: "Fes clic a **{mute}**: els seus missatges es queden aquí, sense notificacions.",
+        },
+        inviteMembers: {
+            title: "Fes entrar més gent",
+            open: "Fes clic aquí per veure qui hi ha en aquesta conversa.",
+            text: "Fes clic a **{invite}** per afegir-hi persones.",
+        },
+        phone: {
+            title: "Els teus missatges al mòbil",
+            open: "Obre la configuració del xat.",
+            advanced: "Fes clic a **{advanced}** per veure l'adreça del teu servidor de xat.",
+            text: "Instal·la Element al mòbil i després inicia la sessió en aquest servidor. Consulta la [documentació completa]({url}).",
         },
     },
     navigation: {

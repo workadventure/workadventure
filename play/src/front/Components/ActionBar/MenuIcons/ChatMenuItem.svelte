@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { derived } from "svelte/store";
     import { navChat } from "../../../Chat/Stores/ChatStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import MessageCircleIcon from "../../Icons/MessageCircleIcon.svelte";
@@ -11,6 +12,7 @@
     import { chatNotificationStore } from "../../../Stores/ProximityNotificationStore";
     import { matrixUnreadMessagesCountStore } from "../../../Chat/Stores/UnreadMessagesCountStore";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
+    import { stillNoisy } from "../../../Chat/Connection/ChatConnection";
 
     interface Props {
         last?: boolean;
@@ -19,6 +21,9 @@
     }
 
     let { last = undefined, chatEnabledInAdmin = false, onclick }: Props = $props();
+
+    // Each notification selects its discussion while the chat is closed: this button opens it. A tip suggests muting it.
+    const selectedNoisy = derived(selectedRoomStore, (room, set) => stillNoisy(room).subscribe(set), false);
 
     const proximityChatRoomManager = gameManager.getCurrentGameScene().proximityChatRoomManager;
     const unreadMessagesCount = proximityChatRoomManager.unreadMessagesCount;
@@ -52,6 +57,7 @@
 
 <ActionBarButton
     {@attach onboarding("actionBar.chat")}
+    {@attach !$chatVisibilityStore && $selectedNoisy && onboarding("actionBar.noisyChat")}
     onclick={() => {
         toggleChat();
         navChat.switchToChat();

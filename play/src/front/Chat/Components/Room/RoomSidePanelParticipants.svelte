@@ -16,6 +16,7 @@
     import SelectMatrixUser from "../SelectMatrixUser.svelte";
     import { rovingFocus } from "../roomRowKeyboard";
     import { membersFocusRequestStore } from "../../Stores/RoomSidePanelStore";
+    import { anchorUsed } from "../../../Onboarding/OnboardingAnchors";
     import RoomSidePanelParticipantRow from "./RoomSidePanelParticipantRow.svelte";
     import MemberActionsMenu from "./MemberActionsMenu.svelte";
     import { IconLoader } from "@wa-icons";
@@ -75,6 +76,8 @@
             if (result.status === "rejected") console.error(result.reason);
         });
         if (failed.length < invitations.length) {
+            // Whoever invited people here, however they got here, knows the Invite button of the side panel.
+            anchorUsed.next("chat.invite");
             notificationPlayingStore.playNotification($LL.chat.manageRoomUsers.sendInvitationsSuccessNotification());
         }
         if (failed.length > 0) {

@@ -53,6 +53,8 @@ export default {
         inConversation: "During a conversation",
         inMapEditor: "In the map editor",
         inUserList: "In the user list",
+        inChat: "In the chat",
+        inWokaMenu: "When you click someone on the map",
         notHere: "Not available here right now",
         remindMe: "Remind me",
         showTips: "Show tips automatically",
@@ -113,6 +115,47 @@ export default {
             title: "Show people around",
             text: "Click this button, or press {keys}. Those who accept walk with you.",
             textWithoutKey: "Click this button. Those who accept walk with you.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Share more than words",
+            open: "Click here to see what else you can share.",
+            text: "Send a file, start a poll, or open a shared document or whiteboard for everyone in this discussion.",
+            bubble: "Send a file, start a poll, collect the group's questions, or open a shared document or whiteboard for everyone here.",
+        },
+        invitation: {
+            title: "Someone wants to chat",
+            text: "This person wants to write to you. Click **{accept}** to read their messages and answer: the conversation is kept in your chat. Click ✕ to decline.",
+        },
+        directMessage: {
+            title: "Write to anyone",
+            userList:
+                "Click here to start a conversation with them. Unlike the chat of a bubble, it is kept: you will both find it in the chat later.",
+            wokaMenu:
+                "Click **{sendMessage}** to start a conversation with them. Unlike the chat of a bubble, it is kept: you will both find it in the chat later.",
+        },
+        createRoom: {
+            title: "Start a discussion",
+            open: "Click here to start a new discussion.",
+            text: "**{createRoom}** for a topic or a team: unlike the chat of a bubble, its messages are kept. **{createFolder}** to group discussions.",
+        },
+        mute: {
+            title: "A busy discussion?",
+            open: "A discussion notifies you a lot. Click here to open it.",
+            panel: "Click here to turn off its notifications.",
+            text: "Click **{mute}**: its messages stay here, without notifications.",
+        },
+        inviteMembers: {
+            title: "Bring people in",
+            open: "Click here to see who is in this discussion.",
+            text: "Click **{invite}** to add people to it.",
+        },
+        phone: {
+            title: "Your messages on your phone",
+            open: "Open the chat settings.",
+            advanced: "Click **{advanced}** to see the address of your chat server.",
+            text: "Install Element on your phone, then sign in on this server. See the [full documentation]({url}).",
         },
     },
     navigation: {

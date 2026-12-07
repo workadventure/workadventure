@@ -321,6 +321,11 @@
         },
         {
           "type": "string",
+          "const": "actionBar.noisyChat",
+          "description": "Chat button, while the chat is closed on a discussion that notified 5 times within a minute"
+        },
+        {
+          "type": "string",
           "const": "actionBar.emoji",
           "description": "Emoji reactions button"
         },
@@ -451,6 +456,11 @@
         },
         {
           "type": "string",
+          "const": "wokaMenu.message",
+          "description": "Send a message button (in the menu of someone's Woka)"
+        },
+        {
+          "type": "string",
           "const": "userList.actions",
           "description": "⋯ button of someone on this map (in the user list)"
         },
@@ -458,6 +468,76 @@
           "type": "string",
           "const": "userList.talkTo",
           "description": "Talk To entry (in the ⋯ menu of the user list)"
+        },
+        {
+          "type": "string",
+          "const": "userList.message",
+          "description": "Send a message button of someone (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "chat.invitation",
+          "description": "Invitation from someone who wants to write to the user (in the room list of the chat)"
+        },
+        {
+          "type": "string",
+          "const": "chat.add",
+          "description": "\"+\" next to the message field of a discussion"
+        },
+        {
+          "type": "string",
+          "const": "chat.addPanel",
+          "description": "What the \"+\" next to the message field opens"
+        },
+        {
+          "type": "string",
+          "const": "chat.roomsMenu",
+          "description": "⋯ of the Rooms section (in the chat's room list)"
+        },
+        {
+          "type": "string",
+          "const": "chat.createRoom",
+          "description": "Create a room entry (in the ⋯ of the Rooms section)"
+        },
+        {
+          "type": "string",
+          "const": "chat.createFolder",
+          "description": "Create a folder entry (in the ⋯ of the Rooms section)"
+        },
+        {
+          "type": "string",
+          "const": "chat.noisyRoom",
+          "description": "Side panel button of an open discussion that notified 5 times within a minute"
+        },
+        {
+          "type": "string",
+          "const": "chat.mute",
+          "description": "Mute (in the ⋯ of a discussion, or in its side panel)"
+        },
+        {
+          "type": "string",
+          "const": "chat.roomPanel",
+          "description": "Side panel button of a group discussion with 2 members or fewer, for those who can invite to it"
+        },
+        {
+          "type": "string",
+          "const": "chat.invite",
+          "description": "Invite button (in the side panel of a discussion)"
+        },
+        {
+          "type": "string",
+          "const": "chat.settings",
+          "description": "Chat settings button"
+        },
+        {
+          "type": "string",
+          "const": "chat.advanced",
+          "description": "Advanced section (in the chat settings)"
+        },
+        {
+          "type": "string",
+          "const": "chat.server",
+          "description": "Address of the chat server (in the Advanced section of the chat settings)"
         },
         {
           "type": "string",
@@ -537,6 +617,11 @@
           "type": "string",
           "const": "userList",
           "description": "User list"
+        },
+        {
+          "type": "string",
+          "const": "chat",
+          "description": "Chat"
         },
         {
           "type": "string",
@@ -675,6 +760,46 @@
           "type": "string",
           "const": "wa.navigation.explorerSearch",
           "description": "Tip: finding a place in Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.add",
+          "description": "Tip: what the \"+\" next to the message field offers"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.invitation",
+          "description": "Tip: the first invitation from someone who wants to write"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.directMessage",
+          "description": "Tip: writing to someone from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.wokaMessage",
+          "description": "Tip: writing to someone from the menu of their Woka"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.createRoom",
+          "description": "Tip: creating a chat room"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.mute",
+          "description": "Tip: muting a busy discussion"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.inviteMembers",
+          "description": "Tip: inviting people to a discussion"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.phone",
+          "description": "Tip: getting the chat's messages on a phone"
         }
       ]
     },

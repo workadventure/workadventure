@@ -52,6 +52,8 @@ export default {
         inConversation: "Tijdens een gesprek",
         inMapEditor: "In de kaarteditor",
         inUserList: "In de gebruikerslijst",
+        inChat: "In de chat",
+        inWokaMenu: "Als je op iemand op de kaart klikt",
         notHere: "Hier nu niet beschikbaar",
         remindMe: "Herinner me",
         showTips: "Tips automatisch tonen",
@@ -112,6 +114,47 @@ export default {
             title: "Leid mensen rond",
             text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
             textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
+        },
+    },
+    chat: {
+        add: {
+            title: "Deel meer dan woorden",
+            open: "Klik hier om te zien wat je nog meer kunt delen.",
+            text: "Stuur een bestand, start een peiling, of open een gedeeld document of whiteboard voor iedereen in deze discussie.",
+            bubble: "Stuur een bestand, start een peiling, verzamel de vragen van de groep, of open een gedeeld document of whiteboard voor iedereen hier.",
+        },
+        invitation: {
+            title: "Iemand wil met je chatten",
+            text: "Deze persoon wil je een bericht sturen. Klik op **{accept}** om de berichten te lezen en te antwoorden: het gesprek blijft bewaard in je chat. Klik op ✕ om te weigeren.",
+        },
+        directMessage: {
+            title: "Schrijf naar iedereen",
+            userList:
+                "Klik hier om een gesprek met deze persoon te beginnen. Anders dan de chat van een bel blijft het bewaard: jullie vinden het later allebei terug in de chat.",
+            wokaMenu:
+                "Klik op **{sendMessage}** om een gesprek met deze persoon te beginnen. Anders dan de chat van een bel blijft het bewaard: jullie vinden het later allebei terug in de chat.",
+        },
+        createRoom: {
+            title: "Start een discussie",
+            open: "Klik hier om een nieuwe discussie te starten.",
+            text: "**{createRoom}** voor een onderwerp of een team: anders dan in de chat van een bel blijven de berichten bewaard. **{createFolder}** om discussies te groeperen.",
+        },
+        mute: {
+            title: "Een drukke discussie?",
+            open: "Een discussie stuurt je veel meldingen. Klik hier om die te openen.",
+            panel: "Klik hier om de meldingen ervan uit te zetten.",
+            text: "Klik op **{mute}**: de berichten blijven hier, zonder meldingen.",
+        },
+        inviteMembers: {
+            title: "Haal mensen erbij",
+            open: "Klik hier om te zien wie er in deze discussie zit.",
+            text: "Klik op **{invite}** om mensen toe te voegen.",
+        },
+        phone: {
+            title: "Je berichten op je telefoon",
+            open: "Open de chatinstellingen.",
+            advanced: "Klik op **{advanced}** om het adres van je chatserver te zien.",
+            text: "Installeer Element op je telefoon en log daarna in op deze server. Bekijk de [volledige documentatie]({url}).",
         },
     },
     navigation: {
