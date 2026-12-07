@@ -105,8 +105,8 @@ export const SKIP_CAMERA_PAGE: boolean = env.SKIP_CAMERA_PAGE ?? false;
 export const DEFAULT_CAMERA_PRIVACY_SETTINGS: boolean = env.DEFAULT_CAMERA_PRIVACY_SETTINGS ?? false;
 /** Initial value of the microphone privacy setting for users who have not set their own preference. */
 export const DEFAULT_MICROPHONE_PRIVACY_SETTINGS: boolean = env.DEFAULT_MICROPHONE_PRIVACY_SETTINGS ?? true;
-/** When true, map details include bypassPwa so the play client never shows the Web App install screen. */
-export const BYPASS_PWA: boolean = env.BYPASS_PWA ?? false;
+/** When true, map details include bypassApp so the play client never offers to install an app. */
+export const BYPASS_APP: boolean = env.BYPASS_APP ?? env.BYPASS_PWA ?? false;
 export const PROVIDE_DEFAULT_WOKA_NAME: "no" | "random" | "fix" | "fix-plus-random-numbers" | undefined =
     env.PROVIDE_DEFAULT_WOKA_NAME;
 export const PROVIDE_DEFAULT_WOKA_TEXTURE: "no" | "random" | "fix" | undefined = env.PROVIDE_DEFAULT_WOKA_TEXTURE;
@@ -262,7 +262,7 @@ export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     DEFAULT_WOKA_NAME,
     DEFAULT_WOKA_TEXTURE,
     SKIP_CAMERA_PAGE,
-    BYPASS_PWA,
+    BYPASS_APP,
     PROVIDE_DEFAULT_WOKA_NAME,
     PROVIDE_DEFAULT_WOKA_TEXTURE,
     ENABLE_TUTORIAL,

@@ -87,7 +87,7 @@ export class Room {
     private _provideDefaultWokaName: "no" | "random" | "fix" | "fix-plus-random-numbers" = "no";
     private _provideDefaultWokaTexture: "no" | "random" | "fix" = "no";
     private _skipCameraPage: boolean = false;
-    private _bypassPwa: boolean = false;
+    private _bypassApp: boolean = false;
     private _defaultCameraPrivacySettings: boolean = Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
     private _defaultMicrophonePrivacySettings: boolean = Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
     private _recording: RecordingData | undefined;
@@ -243,7 +243,7 @@ export class Room {
                 this._provideDefaultWokaName = data.provideDefaultWokaName ?? "no";
                 this._provideDefaultWokaTexture = data.provideDefaultWokaTexture ?? "no";
                 this._skipCameraPage = data.skipCameraPage ?? false;
-                this._bypassPwa = data.bypassPwa ?? false;
+                this._bypassApp = data.bypassApp ?? data.bypassPwa ?? false;
                 this._defaultCameraPrivacySettings =
                     data.defaultCameraPrivacySettings ?? Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
                 this._defaultMicrophonePrivacySettings =
@@ -518,9 +518,9 @@ export class Room {
         return this._skipCameraPage;
     }
 
-    /** When true (admin / map API), never show the Web App install flow. */
-    get bypassPwa(): boolean {
-        return this._bypassPwa;
+    /** When true (admin / map API), never offer to install an app: the desktop app on a computer, the web app elsewhere. */
+    get bypassApp(): boolean {
+        return this._bypassApp;
     }
 
     /** Default for the camera privacy setting ("keep camera enabled when the tab is away") until the user sets their own preference. */
