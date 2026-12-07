@@ -85,6 +85,7 @@ export default {
         placeObject: {
             title: "Place furniture",
             text: "Pick an object in this list, then click on the map to place it.",
+            move: "To look around the map, drag it with the middle mouse button, or hold <kbd>{space}</kbd> while you click and drag.",
         },
     },
     conversation: {
@@ -115,6 +116,32 @@ export default {
             title: "Show people around",
             text: "Click this button, or press {keys}. Those who accept walk with you.",
             textWithoutKey: "Click this button. Those who accept walk with you.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Objects can do more",
+            text: "Click an object on the map to give it a link, a file or a sound.",
+        },
+        upload: {
+            title: "Your own images",
+            text: "Put your logo, a poster or a photo on the map: drop an image here, or click to choose one.",
+        },
+        link: {
+            title: "Open a website from the map",
+            text: "Click here to make this object or area open a website or a document: a shared board, a form, your intranet.",
+        },
+        file: {
+            title: "Share a document",
+            text: "Click here to make this object or area open a file, such as a PDF or an image.",
+        },
+        sound: {
+            title: "Add a sound",
+            text: "Click here to play a sound or music.",
+        },
+        searchable: {
+            title: "Easy to find",
+            text: "Turn this on to make this object or zone searchable by its name in **{explore}**.",
         },
     },
     chat: {

@@ -155,6 +155,28 @@ export const BuiltinOnboardingAnchor = z.union([
   z.literal("mapEditor.tool.exploration").describe("Explore the room tool"),
   z.literal("mapEditor.entityList").describe("Object list"),
   z
+    .literal("mapEditor.upload")
+    .describe("Zone to upload an image, under the object list"),
+  z
+    .literal("mapEditor.objectOptions")
+    .describe("Options of an object, open once it is clicked on the map"),
+  z
+    .literal("mapEditor.property.link")
+    .describe("Open Link button (in the options of an object or an area)"),
+  z
+    .literal("mapEditor.property.file")
+    .describe("Open file button (in the options of an object or an area)"),
+  z
+    .literal("mapEditor.property.sound")
+    .describe(
+      "Play Audio File button (in the options of an object or an area)",
+    ),
+  z
+    .literal("mapEditor.searchable")
+    .describe(
+      "Searchable in the exploration mode switch (in the options of an object or an area)",
+    ),
+  z
     .literal("tutorial.simulatedUser")
     .describe("Video of the tutorial's fake user"),
 ]);
@@ -223,6 +245,24 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.mapEditor.furniture")
     .describe("Map editor: placing furniture (for map editors)"),
+  z
+    .literal("wa.mapEditor.upload")
+    .describe("Tip: uploading an image as an object"),
+  z
+    .literal("wa.mapEditor.selectObject")
+    .describe("Tip: clicking an object to open its options"),
+  z
+    .literal("wa.mapEditor.link")
+    .describe("Tip: making an object or an area open a website"),
+  z
+    .literal("wa.mapEditor.file")
+    .describe("Tip: making an object or an area open a file"),
+  z
+    .literal("wa.mapEditor.sound")
+    .describe("Tip: making an object or an area play a sound"),
+  z
+    .literal("wa.mapEditor.searchable")
+    .describe("Tip: listing an object in Explore the room"),
   z.literal("wa.presence.status").describe("Tip: setting a status"),
   z.literal("wa.presence.sayThink").describe("Tip: saying and thinking"),
   z.literal("wa.presence.emotes").describe("Tip: emotes"),

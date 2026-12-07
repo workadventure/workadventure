@@ -84,6 +84,7 @@ export default {
         placeObject: {
             title: "Meubels plaatsen",
             text: "Kies een object uit deze lijst en klik dan op de kaart om het te plaatsen.",
+            move: "Om rond te kijken, sleep je de kaart met de middelste muisknop, of houd je <kbd>{space}</kbd> ingedrukt terwijl je klikt en sleept.",
         },
     },
     conversation: {
@@ -114,6 +115,32 @@ export default {
             title: "Leid mensen rond",
             text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
             textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Objecten kunnen meer",
+            text: "Klik op een object op de kaart om er een link, een bestand of een geluid aan toe te voegen.",
+        },
+        upload: {
+            title: "Je eigen afbeeldingen",
+            text: "Zet je logo, een poster of een foto op de kaart: sleep hier een afbeelding naartoe, of klik om er een te kiezen.",
+        },
+        link: {
+            title: "Open een website vanaf de kaart",
+            text: "Klik hier om dit object of dit gebied een website of een document te laten openen: een gedeeld bord, een formulier, je intranet.",
+        },
+        file: {
+            title: "Deel een document",
+            text: "Klik hier om dit object of dit gebied een bestand te laten openen, zoals een pdf of een afbeelding.",
+        },
+        sound: {
+            title: "Voeg een geluid toe",
+            text: "Klik hier om een geluid of muziek af te spelen.",
+        },
+        searchable: {
+            title: "Makkelijk te vinden",
+            text: "Zet dit aan om dit object of dit gebied op naam vindbaar te maken in **{explore}**.",
         },
     },
     chat: {

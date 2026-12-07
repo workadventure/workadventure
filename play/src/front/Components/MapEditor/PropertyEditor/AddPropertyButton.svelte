@@ -1,7 +1,9 @@
 <script lang="ts">
     import { fade } from "svelte/transition";
+    import type { OnboardingAnchor } from "@workadventure/messages";
     import type { WorkAdventureComponent } from "../../../../types/component";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
     interface Props {
         headerText?: string;
@@ -11,9 +13,10 @@
         disabled?: boolean;
         onclick?: (event: MouseEvent) => void;
         testId?: string;
+        anchor?: OnboardingAnchor;
     }
 
-    let { headerText, descriptionText, img, style, disabled = false, onclick, testId }: Props = $props();
+    let { headerText, descriptionText, img, style, disabled = false, onclick, testId, anchor }: Props = $props();
 
     let isHovered = $state(false);
 
@@ -48,6 +51,7 @@
     border border-solid border-white/25 text-gray-500 rounded-lg relative flex-col m-[0.25rem_0.125rem]"
     use:floatingUiRef
     data-testid={testId}
+    {@attach anchor && !disabled && onboarding(anchor)}
     {style}
     onclick={(event) => {
         if (disabled) return;

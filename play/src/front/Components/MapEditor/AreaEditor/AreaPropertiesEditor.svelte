@@ -16,6 +16,7 @@
     import { mapEditorSelectedAreaPreviewStore } from "../../../Stores/MapEditorStore";
     import { MATRIX_PUBLIC_URI, PUSHER_URL } from "../../../Enum/EnvironmentVariable";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { anchorUsed, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import JitsiRoomPropertyEditor from "../PropertyEditor/JitsiRoomPropertyEditor.svelte";
     import PlayAudioPropertyEditor from "../PropertyEditor/PlayAudioPropertyEditor.svelte";
     import OpenWebsitePropertyEditor from "../PropertyEditor/OpenWebsitePropertyEditor.svelte";
@@ -413,6 +414,10 @@
     function onAddProperty(type: AreaDataPropertiesKeys, subtype?: string) {
         if ($mapEditorSelectedAreaPreviewStore) {
             analyticsClient.trackAdminEvent("map_editor.property.added", { name: type || "unknown", type: "area" });
+            if (type === "openWebsite" && subtype !== undefined) {
+                // An app opens a website too: what the tip about links is about.
+                anchorUsed.next("mapEditor.property.link");
+            }
             const property = getPropertyFromType(type, subtype);
             $mapEditorSelectedAreaPreviewStore.addProperty(property);
 
@@ -430,6 +435,7 @@
     function onAddSpecificProperty(app: ApplicationDefinitionInterface) {
         if (!$mapEditorSelectedAreaPreviewStore) return;
         analyticsClient.trackAdminEvent("map_editor.property.added", { name: app.name, type: "area" });
+        anchorUsed.next("mapEditor.property.link");
         const property: OpenWebsitePropertyData = {
             id: uuid(),
             type: "openWebsite",
@@ -624,6 +630,7 @@
             {#if !hasplayAudioProperty}
                 <AddPropertyButtonWrapper
                     property="playAudio"
+                    anchor="mapEditor.property.sound"
                     onclick={() => {
                         onAddProperty("playAudio");
                     }}
@@ -726,6 +733,7 @@
         <div class="properties-buttons flex flex-row flex-wrap mt-2">
             <AddPropertyButtonWrapper
                 property="openWebsite"
+                anchor="mapEditor.property.link"
                 onclick={() => {
                     onAddProperty("openWebsite");
                 }}
@@ -733,6 +741,7 @@
 
             <AddPropertyButtonWrapper
                 property="openFile"
+                anchor="mapEditor.property.file"
                 onclick={() => {
                     onAddProperty("openFile");
                 }}
@@ -855,12 +864,14 @@
             {/if}
         </div>
 
-        <InputSwitch
-            id="searchable"
-            label={$LL.mapEditor.areaEditor.areaSerchable()}
-            bind:value={areaSearchable}
-            onchange={onUpdateAreaSearchable}
-        />
+        <div {@attach !areaSearchable && areaName.trim() !== "" && onboarding("mapEditor.searchable")}>
+            <InputSwitch
+                id="searchable"
+                label={$LL.mapEditor.areaEditor.areaSerchable()}
+                bind:value={areaSearchable}
+                onchange={onUpdateAreaSearchable}
+            />
+        </div>
 
         <div class="properties-container flex flex-col gap-8 p-1">
             <!-- Keyed by area too: a copied area can share property ids with its original, and the property

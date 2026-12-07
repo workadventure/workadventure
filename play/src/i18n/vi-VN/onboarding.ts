@@ -86,6 +86,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         placeObject: {
             title: "Đặt đồ nội thất",
             text: "Chọn một đối tượng trong danh sách này, rồi nhấp vào bản đồ để đặt nó.",
+            move: "Để xem quanh bản đồ, hãy kéo bằng nút chuột giữa, hoặc giữ <kbd>{space}</kbd> trong khi nhấp và kéo.",
         },
     },
     conversation: {
@@ -117,6 +118,32 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             title: "Dẫn mọi người đi tham quan",
             text: "Nhấp vào nút này hoặc nhấn {keys}. Những ai chấp nhận sẽ đi cùng bạn.",
             textWithoutKey: "Nhấp vào nút này. Những ai chấp nhận sẽ đi cùng bạn.",
+        },
+    },
+    mapEditor: {
+        selectObject: {
+            title: "Đối tượng làm được nhiều hơn",
+            text: "Nhấp vào một đối tượng trên bản đồ để gắn cho nó một liên kết, một tệp hoặc một âm thanh.",
+        },
+        upload: {
+            title: "Hình ảnh của riêng bạn",
+            text: "Đặt logo, áp phích hoặc ảnh của bạn lên bản đồ: thả một hình ảnh vào đây, hoặc nhấp để chọn.",
+        },
+        link: {
+            title: "Mở trang web từ bản đồ",
+            text: "Nhấp vào đây để đối tượng hoặc khu vực này mở một trang web hoặc tài liệu: bảng dùng chung, biểu mẫu, mạng nội bộ của bạn.",
+        },
+        file: {
+            title: "Chia sẻ tài liệu",
+            text: "Nhấp vào đây để đối tượng hoặc khu vực này mở một tệp, chẳng hạn PDF hoặc hình ảnh.",
+        },
+        sound: {
+            title: "Thêm âm thanh",
+            text: "Nhấp vào đây để phát âm thanh hoặc nhạc.",
+        },
+        searchable: {
+            title: "Dễ tìm",
+            text: "Bật tùy chọn này để có thể tìm đối tượng hoặc khu vực này theo tên trong **{explore}**.",
         },
     },
     chat: {
