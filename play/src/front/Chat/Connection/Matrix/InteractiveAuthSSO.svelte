@@ -7,7 +7,9 @@
     import { INTERACTIVE_AUTH_PHASE } from "./InteractiveAuthPhase";
 
     interface Props {
-        authSessionId: string;
+        authSessionId?: string;
+        /** Opened instead of Synapse's SSO fallback page, for a stage whose page the server gives (MAS). */
+        authUrl?: string;
         matrixClient: MatrixClient;
         onPhaseChange: (nextStage: INTERACTIVE_AUTH_PHASE) => void;
         onCancel: () => void;
@@ -17,6 +19,7 @@
 
     let {
         authSessionId,
+        authUrl = undefined,
         matrixClient,
         onPhaseChange,
         onCancel,
@@ -25,10 +28,10 @@
     }: Props = $props();
 
     $effect(() => {
-        if (!authSessionId) throw new Error("This UIA flow requires an authSessionId");
+        if (!authUrl && !authSessionId) throw new Error("This UIA flow requires an authSessionId");
     });
 
-    let ssoUrl = $derived(matrixClient.getFallbackAuthUrl(AuthType.Sso, authSessionId));
+    let ssoUrl = $derived(authUrl ?? matrixClient.getFallbackAuthUrl(AuthType.Sso, authSessionId ?? ""));
     let popupWindow: Window | null = null;
     let phase = $state(INTERACTIVE_AUTH_PHASE.PRE_AUTH);
 
