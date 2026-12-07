@@ -1,10 +1,13 @@
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack } from "svelte";
-    import { get, readable } from "svelte/store";
+    import { derived, get, readable } from "svelte/store";
     import { defaultColor } from "@workadventure/shared-utils";
     import { getChatInteraction } from "../../ChatInteractionContext";
     import { gameManager } from "../../../Phaser/Game/GameManager";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import {
+        hasChatRoomModeration,
+        stillNoisy,
         hasProximityChatSidePanel,
         type ChatConversation,
         type ChatMessage,
@@ -191,6 +194,16 @@
         }
     });
     let roomSidePanelToggleIsOpen = $derived($roomSidePanelStore.isOpen ?? false);
+    // A group discussion that nobody else has joined yet, and that the user can invite to: a tip suggests inviting.
+    let inviteWorthyStore = $derived(
+        hasChatRoomModeration(room) && room.joinedMemberCount && !room.id.startsWith("proximity:")
+            ? derived(
+                  [room.type, room.joinedMemberCount, room.hasPermissionTo("invite")],
+                  ([type, members, canInvite]) => type === "multiple" && members <= 2 && canInvite,
+              )
+            : readable(false),
+    );
+    let noisyStore = $derived(stillNoisy(room));
     let roomName = $derived(room?.name);
     let roomTypeStore = $derived(room.type);
     let avatarColorStore = $derived(room.avatarFallbackColor);
@@ -893,6 +906,8 @@
                                 ? 'bg-white/10'
                                 : ''}"
                             data-testid="toggleRoomSidePanelButton"
+                            {@attach $inviteWorthyStore && onboarding("chat.roomPanel")}
+                            {@attach $noisyStore && onboarding("chat.noisyRoom")}
                             title={roomSidePanelToggleIsOpen
                                 ? $LL.chat.roomPanel.toggleClose()
                                 : $LL.chat.roomPanel.toggleOpen()}

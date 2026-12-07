@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { planMessageNotification, type IncomingMessage } from "./MessageNotificationPolicy";
+import {
+    NOISY_COUNT,
+    planMessageNotification,
+    recentNotifications,
+    type IncomingMessage,
+} from "./MessageNotificationPolicy";
 
 const roomMessage: IncomingMessage = {
     chatVisible: false,
@@ -56,5 +61,24 @@ describe("planMessageNotification", () => {
         expect(
             planMessageNotification({ ...roomMessage, muted: true, mentionsMe: true, chatVisible: true }).banner,
         ).toBe(true);
+    });
+});
+
+describe("recentNotifications", () => {
+    /** How many notifications are in the window after one every `gap` ms, `count` times. */
+    function inWindow(count: number, gap: number) {
+        let times: number[] = [];
+        for (let i = 0; i < count; i++) {
+            times = recentNotifications(times, i * gap);
+        }
+        return times.length;
+    }
+
+    it("makes a conversation noisy with 5 notifications within a minute", () => {
+        expect(inWindow(NOISY_COUNT, 14_000)).toBe(NOISY_COUNT);
+    });
+
+    it("forgets the notifications older than a minute", () => {
+        expect(inWindow(20, 16_000)).toBeLessThan(NOISY_COUNT);
     });
 });

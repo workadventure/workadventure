@@ -24,6 +24,7 @@
     import { megaphoneCanBeUsedStore } from "../../../Stores/MegaphoneStore";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { EditorToolName } from "../../../Phaser/Game/MapEditor/MapEditorModeManager";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
     import {
         IconMapSearch,
@@ -103,8 +104,8 @@
     }
 
     async function goToPersonalDesk() {
-        // Close the menu
-        openedMenuStore.close("profileMenu");
+        // The Tools menu, or on a narrow screen the menu that holds its entries.
+        openedMenuStore.closeAll();
 
         // Walk to the personal desk using the GameScene method
         try {
@@ -133,9 +134,7 @@
 
             // Send analytics event
             analyticsClient.trackAdminEvent("personal_desk.unclaimed");
-
-            // Close the menu
-            openedMenuStore.close("profileMenu");
+            openedMenuStore.closeAll();
         } catch (error) {
             console.error("Error while unclaiming personal desk", error);
             warningMessageStore.addWarningMessage($LL.actionbar.personalDesk.errorUnclaiming(), { closable: true });
@@ -145,6 +144,7 @@
 
 {#if $mapEditorMenuVisibleStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.editMap")}
         onclick={toggleMapEditorMode}
         label={$LL.actionbar.mapEditor()}
         state={$mapEditorModeStore && !$mapExplorationModeStore ? "active" : "normal"}
@@ -174,6 +174,7 @@
 <!-- Each entry only for those allowed to use it, rather than a window of greyed-out buttons. -->
 {#if $userIsAdminStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.announcement")}
         onclick={() => toggleGlobalCommunication("text")}
         label={$LL.actionbar.sendAnnouncement()}
         state={$showModalGlobalComminucationVisibilityStore === "text" ? "active" : "normal"}
@@ -184,6 +185,7 @@
 {/if}
 {#if $megaphoneCanBeUsedStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.goLive")}
         onclick={() => toggleGlobalCommunication("live")}
         label={$LL.actionbar.goLive()}
         state={$showModalGlobalComminucationVisibilityStore === "live" ? "active" : "normal"}
@@ -194,6 +196,7 @@
 {/if}
 {#if $personalAreaDataStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.myDesk")}
         dataTestId="go-to-personal-desk-button"
         label={$LL.actionbar.personalDesk.label()}
         onclick={goToPersonalDesk}

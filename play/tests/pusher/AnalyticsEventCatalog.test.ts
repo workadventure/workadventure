@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -15,142 +13,13 @@ import {
 } from "@workadventure/messages";
 // Deliberately not re-exported through the barrel — see AnalyticsPostHogKeys.ts.
 import { POSTHOG_EVENT_KEYS } from "@workadventure/messages/src/JsonMessages/AnalyticsPostHogKeys";
+import { extractEmittedEventNames, extractTimedEventRequests } from "./analyticsEmitterSources";
 
 /** Reads the `properties` sub-schema off a catalog entry. */
 function propertiesOf(schema: z.ZodDiscriminatedUnionOption<"eventName">): z.ZodTypeAny {
     const shape = schema.shape as unknown as { properties: z.ZodTypeAny };
 
     return shape.properties;
-}
-
-/**
- * The source of every file that names an event which ends up stored.
- *
- * Read with fs rather than `import.meta.glob`: as `?raw` modules, these ~1300 files go
- * through Vite one by one, which takes 12 s instead of a fraction of one.
- *
- * The whole of `src/front`, because that is where the names live now. AnalyticsClient
- * used to carry one method per event, so scraping that single file found every name;
- * those methods went into their call sites and the literals went with them.
- *
- * `src/front/external-modules/` is empty here and symlinked to the SaaS repo's own
- * external-modules/ when the two are checked out together. `readdirSync` does not follow
- * the links, and there is nothing to gain by reading them: the events those modules emit
- * are the ones listed in EMITTED_FROM_EXTERNAL_MODULES below.
- */
-const SRC = resolve(import.meta.dirname, "../../src");
-const EMITTER_SOURCES = Object.fromEntries(
-    [
-        ...readdirSync(join(SRC, "front"), { recursive: true, encoding: "utf8" })
-            .filter((file) => /\.(ts|svelte)$/.test(file))
-            .map((file) => join(SRC, "front", file)),
-        join(SRC, "pusher/services/AnalyticsEventsQueue.ts"),
-    ].map((file) => [file, readFileSync(file, "utf8")]),
-);
-
-/**
- * The pusher's queue names its events in object literals rather than through
- * `trackAdminEvent`, so it needs a pattern of its own — and that pattern has to stay
- * scoped here. Let it loose over `src/front` and it matches TimedAnalyticsEvent.ts,
- * whose `timed_event.open`/`.close` are control frames the handler intercepts and
- * never enqueues: catalogued they are not, and emitted they are not either.
- */
-const QUEUE_SOURCES = Object.entries(EMITTER_SOURCES)
-    .filter(([path]) => path.includes("AnalyticsEventsQueue"))
-    .map(([, source]) => source);
-
-/**
- * Emitted from the other repository.
- *
- * The SaaS repo's `external-modules/` reaches analyticsClient for the Teams and
- * Discord integrations, and these two events have no caller on this side. Nothing
- * here can read that source, so without naming them the catalog reads as documenting
- * two dead entries.
- */
-const EMITTED_FROM_EXTERNAL_MODULES = ["external_module.opened", "external_module.chat_band.clicked"];
-
-/**
- * Emitted from `back/`, a separate package whose sources are not read here.
- *
- * These are the rows the back emits as the authority on a space session — a meeting
- * or a broadcast: it owns the space, so it is the only party that can say a session
- * happened once rather than once per participant.
- * See back/src/Model/SessionAnalytics.ts.
- */
-const EMITTED_FROM_BACK = ["meeting.participation.ended"];
-
-/**
- * The names the front asks the pusher to time, e.g. openTimedEvent("area.dwell", …).
- *
- * Both spellings: the literal used to sit on the low-level `openTimedAnalyticsEvent`
- * because one client method called it by name, and now every name is passed to
- * `openTimedEvent` from the code that owns the interval. Matching only the first is
- * how this check went vacuous the day that method left — which the size guard below
- * caught, and is the reason it is there.
- */
-function extractTimedEventRequests(): Set<string> {
-    const names = new Set<string>();
-    for (const source of Object.values(EMITTER_SOURCES)) {
-        for (const [, name] of source.matchAll(/openTimed(?:Analytics)?Event\(\s*"([a-z][a-z0-9_.]*)"/g)) {
-            names.add(name);
-        }
-    }
-
-    return names;
-}
-
-/**
- * Every event name the code can actually produce.
- *
- * Regex over the sources, because the names are literals at call sites rather than
- * a registry — that is the whole reason this check has to exist. Note `\s*` after
- * the opening paren: prettier moves the name onto its own line as soon as a call
- * grows, and a regex demanding `("` silently matches almost nothing.
- */
-function extractEmittedEventNames(): Set<string> {
-    // Exact, not scraped: every interval the tracker emits, plus the row some of
-    // them emit when they OPEN. None of these appear as a literal at an emit site —
-    // the tracker emits whatever it was asked to hold, and reads the rest off the
-    // catalog entry. Sessions are the reason this covers more than the
-    // client-openable set.
-    const names = new Set<string>();
-    for (const eventName of Object.keys(ANALYTICS_EVENT_CATALOG)) {
-        const timed = timedAnalyticsEventDefinition(eventName);
-        if (!timed) {
-            continue;
-        }
-        names.add(eventName);
-        if (timed.opensWith) {
-            names.add(timed.opensWith);
-        }
-    }
-
-    for (const name of [...EMITTED_FROM_EXTERNAL_MODULES, ...EMITTED_FROM_BACK]) {
-        names.add(name);
-    }
-
-    for (const source of Object.values(EMITTER_SOURCES)) {
-        for (const [, name] of source.matchAll(
-            /(?:trackAdminEvent|openTimedAnalyticsEvent)\(\s*"([a-z][a-z0-9_.]*)"/g,
-        )) {
-            names.add(name);
-        }
-        // trackAdminEvent(!$mapEditorModeStore ? "map_editor.opened" : "map_editor.closed")
-        for (const [, whenTrue, whenFalse] of source.matchAll(
-            /trackAdminEvent\(\s*[^"()]+\?\s*"([a-z][a-z0-9_.]*)"\s*:\s*"([a-z][a-z0-9_.]*)"/g,
-        )) {
-            names.add(whenTrue);
-            names.add(whenFalse);
-        }
-    }
-
-    for (const source of QUEUE_SOURCES) {
-        for (const [, name] of source.matchAll(/eventName:\s*"([a-z][a-z0-9_.]*)"/g)) {
-            names.add(name);
-        }
-    }
-
-    return names;
 }
 
 describe("AnalyticsEventCatalog", () => {

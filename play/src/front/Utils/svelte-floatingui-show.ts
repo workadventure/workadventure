@@ -3,6 +3,7 @@ import { arrow, autoUpdate, computePosition, flip, limitShift, offset, shift } f
 import { writable } from "svelte/store";
 import { v4 } from "uuid";
 import type { WorkAdventureComponent, WorkAdventureComponentProps } from "../../types/component";
+import { inOnboardingPopover } from "../Onboarding/OnboardingAnchors";
 import type { ArrowAction, ContentAction } from "./svelte-floatingui";
 
 export const floatingUiComponents = writable(
@@ -69,7 +70,11 @@ export function showFloatingUi(
         if (closeOnClickOutside) {
             clickOutsideHandler = (e: MouseEvent | TouchEvent) => {
                 const target = e.target as Node;
-                if (referenceNode.contains(target) || (contentNode && contentNode.contains(target))) {
+                if (
+                    referenceNode.contains(target) ||
+                    (contentNode && contentNode.contains(target)) ||
+                    inOnboardingPopover(e)
+                ) {
                     return;
                 }
                 close();
@@ -117,7 +122,14 @@ export function showFloatingUi(
     const updatePosition = () => {
         if (referenceNode && contentNode) {
             const middlewares = [
-                flip(),
+                flip(
+                    // By default, flip() only tries the opposite side. On a phone, there is no room on either side of a
+                    // target: below, then. Only when both sides lack room: shift() corrects an overflow at the top or
+                    // bottom. Top and bottom placements stay as they are: a tall menu must not jump to the side.
+                    /^(left|right)/.test(options?.placement ?? "")
+                        ? { fallbackAxisSideDirection: "end", crossAxis: "alignment" }
+                        : undefined,
+                ),
                 shift({ padding: 5, limiter: limitShift() }),
                 offset({ mainAxis: offsetMainAxis }),
             ];

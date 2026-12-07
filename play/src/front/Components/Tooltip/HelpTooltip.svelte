@@ -37,7 +37,7 @@
   text and icons), so it has nothing to lose by letting clicks through.
 -->
 <div
-    class="sm:block pointer-events-none absolute p-1.5 {hasImage && hasDesc
+    class="help-tooltip sm:block pointer-events-none absolute p-1.5 {hasImage && hasDesc
         ? 'w-64'
         : 'min-w-[128px] text-center'} z-[500] text-white rounded-lg top-[70px] -start-2 transform before:content-[''] before:absolute before:w-full before:h-full before:z-1 before:start-0 before:top-0 before:rounded-lg before:bg-contrast/80 before:backdrop-blur after:content-[''] after:absolute after:z-0 after:w-full after:bg-transparent after:h-full after:-top-4 after:-start-0"
     in:fly={{ delay: delayBeforeAppear, y: 40, duration: 150 }}

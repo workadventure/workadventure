@@ -80,3 +80,18 @@ describe("map invite copy confirmation", () => {
         expect(trackEvent).not.toHaveBeenCalled();
     });
 });
+
+describe("walk-to-me option", () => {
+    it("is reported by its own switch only, not by the entry point one", async () => {
+        await show(vi.fn().mockResolvedValue(undefined));
+        const entryPoint = document.querySelector<HTMLInputElement>("#showZoneSelect");
+        const walk = document.querySelector<HTMLInputElement>("#walkto");
+        if (!entryPoint || !walk) throw new Error("Missing switches");
+        entryPoint.click();
+        await tick();
+        expect(trackEvent).not.toHaveBeenCalled();
+        walk.click();
+        await tick();
+        expect(trackEvent).toHaveBeenCalledWith("invite.walk_link_option_changed", { value: true });
+    });
+});

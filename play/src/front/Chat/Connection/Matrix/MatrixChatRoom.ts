@@ -79,7 +79,7 @@ import { computeReadReceipts, getReadState } from "../ReadReceipts";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { addPendingMention, chatMessageBannerStore } from "../../Stores/ChatMessageBannerStore";
-import { planMessageNotification } from "../../MessageNotificationPolicy";
+import { NOISY_COUNT, planMessageNotification, recentNotifications } from "../../MessageNotificationPolicy";
 import { getMatrixMessageContent, type MentionCandidate, ROOM_MENTION } from "../../Mentions";
 import { gameManager, GameSceneNotFoundError } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -127,6 +127,9 @@ export class MatrixChatRoom
     readonly hasUnreadMessages: Writable<boolean>;
     readonly unreadNotificationCount: Writable<number>;
     readonly hasUnreadMentions: Writable<boolean>;
+    readonly noisy = writable(false);
+    /** The times of the recent notifications, for `noisy`. */
+    private notificationTimes: number[] = [];
     readonly lastMessagePreview: Readable<ChatMessagePreview | undefined>;
     readonly lastMessageTimestampStore: Readable<number>;
     readonly readReceipts: Readable<ChatReadReceipts>;
@@ -223,6 +226,13 @@ export class MatrixChatRoom
                 mentionsMe,
                 direct,
             });
+            // What the user hears or sees in the app. A browser notification only shows while the tab has no focus.
+            if (plan.sound || plan.toast || plan.banner) {
+                this.notificationTimes = recentNotifications(this.notificationTimes, Date.now());
+                if (this.notificationTimes.length >= NOISY_COUNT) {
+                    this.noisy.set(true);
+                }
+            }
             if (plan.sound && localUserStore.getChatSounds()) {
                 try {
                     gameManager.getCurrentGameScene().playSound("new-message");

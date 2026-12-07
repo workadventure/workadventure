@@ -229,6 +229,7 @@
         IconComponent={$areNotificationsMuted ? IconUnMute : IconMute}
         title={$areNotificationsMuted ? $LL.chat.roomMenu.unmuteRoom() : $LL.chat.roomMenu.muteRoom()}
         onclick={closeMenuAndSetMuteStatus}
+        anchor={$areNotificationsMuted ? undefined : "chat.mute"}
     />
 
     <RoomOption

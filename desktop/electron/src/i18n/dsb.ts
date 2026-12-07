@@ -73,6 +73,7 @@ const dsb: NativeStrings = {
     "menu.file": "Dataja",
     "menu.newTab": "Nowy rejtarik",
     "menu.closeTab": "Rejtarik zacyniś",
+    "menu.reload": "Znowego zacytaś",
     "menu.nextTab": "Pśiducy rejtarik",
     "menu.previousTab": "Pśedchadny rejtarik",
     "menu.showTabBar": "Rejtarikowu lajstu pokazaś",
