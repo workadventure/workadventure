@@ -92,10 +92,12 @@ test.describe("Matrix chat media @oidc @matrix @nowebkit", () => {
         await using page = await getPage(browser, "Alice", Map.url("empty"));
         test.skip(isMobile(page), "The room list layout differs on mobile");
 
-        // Every media request must go through the authenticated endpoint, with the access token.
+        // Every media read must go through the authenticated endpoint, with the access token. Uploads are left out:
+        // spec v1.11 keeps them on /_matrix/media/v3/upload, and the client uploads its own Woka avatar on login.
         const mediaRequests: { url: string; authorization: string | undefined }[] = [];
         page.on("request", (request) => {
-            if (request.url().includes("/_matrix/") && request.url().includes("/media/")) {
+            const url = request.url();
+            if (url.includes("/_matrix/") && url.includes("/media/") && !url.includes("/media/v3/upload")) {
                 mediaRequests.push({ url: request.url(), authorization: request.headers()["authorization"] });
             }
         });
