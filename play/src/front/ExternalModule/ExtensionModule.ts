@@ -1,6 +1,6 @@
 import type { AvailabilityStatus, ExternalModuleMessage, OauthRefreshToken } from "@workadventure/messages";
 import type { Readable, Updater } from "svelte/store";
-import type { CalendarEventInterface, TodoListInterface } from "@workadventure/shared-utils";
+import type { CalendarEventInterface, CalendarSourceInterface, TodoListInterface } from "@workadventure/shared-utils";
 import type { AreaData, AreaDataProperties } from "@workadventure/map-editor";
 import type { Observable } from "rxjs";
 import { z } from "zod";
@@ -37,6 +37,13 @@ export interface ExtensionModuleOptions {
     ) => Promise<OauthRefreshToken>;
     spaceRegistry?: SpaceRegistryInterface;
     calendarEventsStoreUpdate?: (this: void, updater: Updater<Map<string, CalendarEventInterface>>) => void;
+    /** Publishes the calendars of the user's account, so the agenda can list them and the user pick the ones shown. */
+    calendarSourcesStoreUpdate?: (this: void, updater: Updater<Map<string, CalendarSourceInterface>>) => void;
+    /**
+     * The user's choice of calendars (see isCalendarShown). A module reads only the calendars shown, and reads again
+     * when the choice changes.
+     */
+    calendarSelectionStore?: Readable<Record<string, boolean>>;
     todoListStoreUpdate?: (this: void, updater: Updater<Map<string, TodoListInterface>>) => void;
     openErrorScreen?(error: Error): void;
     logoutCallback?(): void;

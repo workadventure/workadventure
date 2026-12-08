@@ -120,6 +120,11 @@ const externalModule: BaseTranslation = {
         meetingCount: "{count} {{reunião|reuniões}}",
         noMeetings: "Nenhuma reunião nos próximos 7 dias",
         scope: "Próximos 7 dias · somente leitura",
+        calendarsShown: "{shown} de {total} agendas",
+        chooseCalendars: "Escolher as agendas exibidas",
+        primaryCalendar: "Agenda principal",
+        defaultSelectionHelp:
+            "Por padrão: sua agenda principal e as agendas que pertencem a você. As dos colegas ficam ocultas até você marcá-las. Sua escolha fica salva neste dispositivo.",
         days: "Dias",
         meetingsInProgress: "{count} reuniões em andamento",
         inProgressCount: "{count} em andamento",
