@@ -15,14 +15,29 @@ services:
       interval: 2s
       retries: 30
 
+  # MAS's templates with our change to the compat SSO page (contrib/mas/templates.sh): no "Continue" click when the
+  # login goes back to the pusher.
+  mas-templates:
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0-debug
+    entrypoint: ["/busybox/sh", "/mas/templates.sh", "/mas-templates"]
+    user: "0" # writes the templates volume
+    environment:
+      PUSHER_URL: http://play.workadventure.localhost
+    volumes:
+      - ./contrib/mas:/mas:ro
+      - mas-templates:/mas-templates
+
   mas:
     image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
     command: ["server", "--config", "/mas/config.yaml"]
     volumes:
       - ./contrib/mas:/mas:ro
+      - mas-templates:/mas-templates:ro
     depends_on:
       mas-postgres:
         condition: service_healthy
+      mas-templates:
+        condition: service_completed_successfully
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.mas.rule=Host(`auth.workadventure.localhost`)"
@@ -72,4 +87,5 @@ services:
 
 volumes:
   mas-postgres:
+  mas-templates:
   mas-token:

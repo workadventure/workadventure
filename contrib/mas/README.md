@@ -26,8 +26,11 @@ Differences you will notice in the chat:
 
 - The first time someone signs in, MAS shows an "Import your data / Create Account" page that creates their MAS
   account. The following sign-ins skip it.
-- After signing in with the OIDC mock, MAS shows a confirmation page ("Continue to http://play.workadventure.localhost/?")
-  before going back to WorkAdventure.
+- MAS would show a confirmation page ("Continue to http://play.workadventure.localhost/?") before going back to
+  WorkAdventure. The `mas-templates` service (`templates.sh`) copies MAS's templates and makes that page submit itself
+  when the login goes back to the pusher's `/matrix-callback`, so there is no extra click; any other redirect keeps the
+  page. After a MAS upgrade, check that `pages/sso.html` still ends with `{% endblock content %}` and still has the
+  "Continue" form first.
 - MAS does not add a number to a username that is already taken, as Synapse does: a second account whose email has the
   same local part is refused with "User exists". The accounts of the OIDC mock all have distinct emails (`User1` is
   `user1@example.com`, `UserMatrix` is `john.doe@example.com`).

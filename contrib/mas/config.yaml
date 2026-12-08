@@ -125,3 +125,6 @@ upstream_oauth2:
       email:
         action: suggest
         template: "{{ user.email }}"
+templates:
+  # Filled by templates.sh (the mas-templates service): MAS templates plus our compat SSO change.
+  path: /mas-templates
