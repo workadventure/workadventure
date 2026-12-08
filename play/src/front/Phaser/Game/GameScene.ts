@@ -222,6 +222,10 @@ import { GameMapFrontWrapper } from "./GameMap/GameMapFrontWrapper";
 import { gameManager } from "./GameManager";
 import { EmoteManager } from "./EmoteManager";
 import { EntityAudioManager } from "./EntityAudioManager";
+import { OpenWebsitePropertyHandler } from "./PropertyHandlers/OpenWebsitePropertyHandler";
+import { OpenFilePropertyHandler } from "./PropertyHandlers/OpenFilePropertyHandler";
+import { JitsiRoomPropertyHandler } from "./PropertyHandlers/JitsiRoomPropertyHandler";
+import { PlayAudioPropertyHandler } from "./PropertyHandlers/PlayAudioPropertyHandler";
 import { OutlineManager } from "./UI/OutlineManager";
 import { soundManager } from "./SoundManager";
 import { SharedVariablesManager } from "./SharedVariablesManager";
@@ -372,6 +376,16 @@ export class GameScene extends DirtyScene {
     private mapTransitioning = false; //used to prevent transitions happening at the same time.
     private emoteManager!: EmoteManager;
     private entityAudioManager!: EntityAudioManager;
+    /**
+     * What the properties that both areas and entities can hold do. An area runs them while the player is in it,
+     * an entity when the player activates it.
+     */
+    public readonly propertyHandlers = {
+        openWebsite: new OpenWebsitePropertyHandler(this),
+        openFile: new OpenFilePropertyHandler(this),
+        jitsiRoomProperty: new JitsiRoomPropertyHandler(this),
+        playAudio: new PlayAudioPropertyHandler(this),
+    };
     private cameraManager!: CameraManager;
     private mapEditorModeManager: MapEditorModeManager | undefined;
     private entitiesCollectionsManager!: EntitiesCollectionsManager;

@@ -1326,10 +1326,6 @@ export class GameMapFrontWrapper {
         return this.entitiesManager.getActivatableEntities();
     }
 
-    public handleEntityActionTrigger(): void {
-        this.triggerAllProperties();
-    }
-
     /**
      * Parse map-editor AreaData to ITiledMapObject format in order to handle properties changes
      */
@@ -1538,8 +1534,7 @@ export class GameMapFrontWrapper {
 
     /**
      * Return properties attached to the given tile key (properties from the Tiled tile layer + properties attached
-     * to the tileset tile + properties attached to the activated entities (if any) + properties attached to the dynamic
-     * areas.
+     * to the tileset tile + properties attached to the dynamic areas.
      */
     private getProperties(key: number): Map<string, string | boolean | number> {
         const properties = new Map<string, string | boolean | number>();
@@ -1561,13 +1556,6 @@ export class GameMapFrontWrapper {
                 for (const [key, value] of dynamicAreasProperties) {
                     properties.set(key, value);
                 }
-            }
-        }
-
-        // CHECK FOR ENTITIES PROPERTIES
-        if (this.entitiesManager) {
-            for (const [key, value] of this.entitiesManager.getProperties()) {
-                properties.set(key, value);
             }
         }
 
@@ -1782,7 +1770,6 @@ export class GameMapFrontWrapper {
     }
 
     public close() {
-        this.entitiesManager.close();
         this.areasManager?.destroy();
     }
 }
