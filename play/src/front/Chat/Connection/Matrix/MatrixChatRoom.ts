@@ -91,6 +91,7 @@ import { chatVisibilityStore } from "../../../Stores/ChatStore";
 import type { UserProviderMerger } from "../../UserProviderMerger/UserProviderMerger";
 import { waitForGameSceneStore } from "../../../Stores/GameSceneStore";
 import { ProximityChatRoom } from "../Proximity/ProximityChatRoom";
+import { mediaPictureStore } from "./MatrixMediaResolver";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatLightPoll } from "./MatrixChatLightPoll";
 import { MatrixChatPoll } from "./MatrixChatPoll";
@@ -294,9 +295,11 @@ export class MatrixChatRoom
         this.unreadNotificationCount = writable(matrixRoom.getUnreadNotificationCount());
         this.hasUnreadMentions = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight) > 0);
         this.unreadHighlightCount = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight));
-        const roomAvatarStore: PictureStore = readable(
-            matrixRoom.getAvatarUrl(matrixRoom.client.baseUrl, 24, 24, "scale") ?? undefined,
-        );
+        const roomAvatarStore: PictureStore = mediaPictureStore(matrixRoom.client, matrixRoom.getMxcAvatarUrl(), {
+            width: 24,
+            height: 24,
+            method: "scale",
+        });
         // No disposeCallback here (unlike the thread reply store): this store is append-only and mutated in
         // place. handleNewMessage / readEventsToAddMessagesAndReactions skip events already present, so an
         // instance is never swapped out during the room's life. A disposeCallback firing on a same-id
@@ -473,7 +476,6 @@ export class MatrixChatRoom
                     matrixAvatarProfile.resolveAvatarUrl(
                         this.directRoomPeerAvatarMember!.userId,
                         this.directRoomPeerAvatarMember!,
-                        this.matrixRoom.client.baseUrl,
                         this.matrixRoom.client,
                         get(this.userProviderMergerStore),
                     ),
@@ -1087,11 +1089,7 @@ export class MatrixChatRoom
         }
         const merger = get(this.userProviderMergerStore);
         const members = this.matrixRoom.getMembers().map((member) => {
-            const wrappedMember = new MatrixChatRoomMember(
-                member,
-                this.matrixRoom.client.baseUrl,
-                this.matrixRoom.client,
-            );
+            const wrappedMember = new MatrixChatRoomMember(member, this.matrixRoom.client);
             if (merger) {
                 wrappedMember.setUserProviderMergerContext(merger);
             }
@@ -1510,7 +1508,7 @@ export class MatrixChatRoom
         // A re-emitted membership event for an already-known member must not append a
         // duplicate wrapper: stores deriving from this list count members.
         if (!get(this.members).some((existingMember) => existingMember.id === member.userId)) {
-            const newWrapper = new MatrixChatRoomMember(member, this.matrixRoom.client.baseUrl, this.matrixRoom.client);
+            const newWrapper = new MatrixChatRoomMember(member, this.matrixRoom.client);
             const merger = get(this.userProviderMergerStore);
             if (merger) {
                 newWrapper.setUserProviderMergerContext(merger);

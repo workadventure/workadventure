@@ -19,7 +19,7 @@ const client = { getUser: () => null, getUserId: () => "@me:x" } as unknown as M
 describe("MatrixChatRoomMember typing", () => {
     it("clears typing after a stop event", () => {
         const roomMember = new RoomMember("!r", "@bob:x");
-        const member = new MatrixChatRoomMember(roomMember, "", client);
+        const member = new MatrixChatRoomMember(roomMember, client);
         roomMember.setTypingEvent(typing("@bob:x"));
         expect(get(member.isTypingInformation)).not.toBeNull();
         roomMember.setTypingEvent(typing());
@@ -29,13 +29,13 @@ describe("MatrixChatRoomMember typing", () => {
     it("shows a member who is already typing when created", () => {
         const roomMember = new RoomMember("!r", "@bob:x");
         roomMember.setTypingEvent(typing("@bob:x"));
-        const member = new MatrixChatRoomMember(roomMember, "", client);
+        const member = new MatrixChatRoomMember(roomMember, client);
         expect(get(member.isTypingInformation)).not.toBeNull();
     });
 
     it("clears typing when the state is replaced (gappy sync) while typing", () => {
         const roomMember = new RoomMember("!r", "@bob:x");
-        const member = new MatrixChatRoomMember(roomMember, "", client);
+        const member = new MatrixChatRoomMember(roomMember, client);
         roomMember.setTypingEvent(typing("@bob:x"));
 
         // refreshLiveTimeline / limited sync: a fresh RoomMember, typing=false, and the room calls rebind().
