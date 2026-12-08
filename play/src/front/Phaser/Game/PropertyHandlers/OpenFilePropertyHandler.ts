@@ -15,6 +15,7 @@ import {
 import FilePopup from "../../../Components/PopUp/FilePopup.svelte";
 import PopUpTab from "../../../Components/PopUp/PopUpTab.svelte";
 import type { OpenCoWebsite } from "../GameMapPropertiesListener";
+import type { AreaContext } from "./AreaPropertyHandler";
 import { CoWebsitePropertyHandler } from "./CoWebsitePropertyHandler";
 
 export class OpenFilePropertyHandler extends CoWebsitePropertyHandler<OpenFilePropertyData> {
@@ -31,7 +32,11 @@ export class OpenFilePropertyHandler extends CoWebsitePropertyHandler<OpenFilePr
         this.openEntityCoWebsite(property, url);
     }
 
-    public async onEnter(
+    public onEnter(property: OpenFilePropertyData, { areaData }: AreaContext, abortSignal: AbortSignal): void {
+        this.enter(property, areaData, abortSignal).catch((error) => console.error("Error opening file:", error));
+    }
+
+    private async enter(
         initialProperty: OpenFilePropertyData,
         areaData: AreaData,
         abortSignal: AbortSignal,
