@@ -137,8 +137,8 @@ function prepareCompression(
     res: Response,
     encoding: ContentEncoding | undefined,
 ): CompressionPlan | undefined {
-    // Errors, 206 (Range) and redirects are left as they are; a 304 only needs the validators of a 200.
-    if (res.statusCode !== 200 && res.statusCode !== 304) {
+    // Errors and redirects are left as they are; 206 and 304 still carry the Vary header of a 200.
+    if (res.statusCode !== 200 && res.statusCode !== 206 && res.statusCode !== 304) {
         return undefined;
     }
     if (!isCompressibleContentType(servedContentType(req, res))) {
@@ -147,7 +147,12 @@ function prepareCompression(
     // Whatever the client accepts, the answer depends on it.
     res.vary("Accept-Encoding");
 
-    if (!encoding || req.headers.range !== undefined || res.getHeader("Content-Encoding") !== undefined) {
+    if (
+        res.statusCode === 206 ||
+        !encoding ||
+        req.headers.range !== undefined ||
+        res.getHeader("Content-Encoding") !== undefined
+    ) {
         return undefined;
     }
     if (NO_TRANSFORM_PATTERN.test(String(res.getHeader("Cache-Control") ?? ""))) {
@@ -184,34 +189,42 @@ function createCompressionStream({ encoding, sizeHint }: CompressionPlan): Compr
 
 function attachEncoder(res: Response, plan: CompressionPlan, rawWrite: RawWrite, rawEnd: RawEnd): CompressionStream {
     const stream = createCompressionStream(plan);
-    let forwardingDrain = false;
+    const rawEmit = res.emit.bind(res);
+    // Keep the two drain channels separate: socket drains resume the encoder without waking the upstream
+    // producer, while encoder drains are forwarded to upstream listeners on `res`.
+    res.emit = function (event: string | symbol, ...args: unknown[]): boolean {
+        if (event === "drain") {
+            stream.resume();
+            return true;
+        }
+        return rawEmit(event, ...args);
+    } as typeof res.emit;
+    const restoreEmit = () => {
+        res.emit = rawEmit;
+    };
+
     stream.on("data", (chunk: Buffer) => {
         if (!rawWrite(chunk)) {
             stream.pause();
         }
     });
     stream.on("drain", () => {
-        forwardingDrain = true;
-        try {
-            res.emit("drain");
-        } finally {
-            forwardingDrain = false;
-        }
+        rawEmit("drain");
     });
     stream.on("end", () => {
+        restoreEmit();
         rawEnd();
     });
     stream.on("error", (error) => {
+        restoreEmit();
         res.destroy(error);
     });
-    // Account for our "drain" and "close" listeners on the response (see S3FileSystem.serveStaticFile).
-    res.setMaxListeners(res.getMaxListeners() + 2);
-    res.on("drain", () => {
-        if (!forwardingDrain) {
-            stream.resume();
-        }
+    // One more "close" listener on the response (see S3FileSystem.serveStaticFile, which counts them).
+    res.setMaxListeners(res.getMaxListeners() + 1);
+    res.once("close", () => {
+        restoreEmit();
+        stream.destroy();
     });
-    res.once("close", () => stream.destroy());
     return stream;
 }
 
