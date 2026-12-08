@@ -320,7 +320,12 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await EntityEditor.addProperty(page, "openWebsite");
         const link = maps_test_url + "iframe.php";
-        await page.getByPlaceholder("https://workadventu.re").first().fill(link);
+        const linkInput = page.getByPlaceholder("https://workadventu.re").first();
+        await linkInput.fill(link);
+        // Leaving the field checks the link, which disables the field and moves the form around until it is done.
+        // Left to the click on the switch, it would move the switch away between the press and the release.
+        await linkInput.blur();
+        await expect(linkInput).toBeEnabled();
         // The checkbox itself is visually hidden (a forced click on it lands outside its label): click the switch.
         await page.getByTestId("newTab").click();
         await expect(page.locator("#newTab")).toBeChecked();
