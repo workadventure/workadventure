@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
-import type { AreaData, OpenWebsitePropertyData } from "@workadventure/map-editor";
+import type { OpenWebsitePropertyData } from "@workadventure/map-editor";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { scriptUtils } from "../../../Api/ScriptUtils";
 import type { CowebsiteOpenedAnalyticsContext } from "../../../Administration/CowebsiteAnalyticsProperties";
@@ -15,6 +15,7 @@ import {
 import PopupCowebsite from "../../../Components/PopUp/PopupCowebsite.svelte";
 import PopUpTab from "../../../Components/PopUp/PopUpTab.svelte";
 import type { OpenCoWebsite } from "../GameMapPropertiesListener";
+import type { AreaContext } from "./AreaPropertyHandler";
 import { CoWebsitePropertyHandler } from "./CoWebsitePropertyHandler";
 
 export class OpenWebsitePropertyHandler extends CoWebsitePropertyHandler<OpenWebsitePropertyData> {
@@ -30,7 +31,7 @@ export class OpenWebsitePropertyHandler extends CoWebsitePropertyHandler<OpenWeb
         this.openEntityCoWebsite(property, new URL(property.link));
     }
 
-    public onEnter(property: OpenWebsitePropertyData, areaData?: AreaData): void {
+    public onEnter(property: OpenWebsitePropertyData, { areaData }: AreaContext): void {
         if (!property.link) {
             return;
         }
@@ -72,8 +73,8 @@ export class OpenWebsitePropertyHandler extends CoWebsitePropertyHandler<OpenWeb
         const analyticsContext: CowebsiteOpenedAnalyticsContext = {
             targetUrl: this.toCanonicalCowebsiteTargetUrl(link),
             triggerProperty: "openWebsite",
-            areaId: areaData?.id,
-            areaName: areaData?.name,
+            areaId: areaData.id,
+            areaName: areaData.name,
         };
 
         if (showPopup) {
