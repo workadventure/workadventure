@@ -762,8 +762,8 @@ ingress:
   rewritePathSuffix: "(/|$)(.*)"
 
 redis:
-  # Set to false to use your own Redis (or Valkey): set REDIS_HOST (and REDIS_PORT if needed) in commonEnv, or in
-  # back.env and play.env.
+  # Set to false to run your own Redis (or Valkey) in place of this one. It must be reachable at
+  # "<release>-redis-master", the host the back and play use.
   enabled: true
   architecture: standalone
   image:
