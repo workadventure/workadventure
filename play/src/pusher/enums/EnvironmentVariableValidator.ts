@@ -555,7 +555,16 @@ export const EnvironmentVariables = z.object({
     MATRIX_API_URI: z.string().optional().describe("Matrix homeserver API URI (internal)"),
     MATRIX_PUBLIC_URI: z.string().optional().describe("Matrix homeserver public URI"),
     MATRIX_ADMIN_USER: z.string().optional().describe("Matrix administrator username"),
-    MATRIX_ADMIN_PASSWORD: z.string().optional().describe("Matrix administrator password"),
+    MATRIX_ADMIN_PASSWORD: z
+        .string()
+        .optional()
+        .describe("Matrix administrator password. Not used when MATRIX_ADMIN_ACCESS_TOKEN is set."),
+    MATRIX_ADMIN_ACCESS_TOKEN: z
+        .string()
+        .optional()
+        .describe(
+            "Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Required once Synapse delegates its authentication (MAS), where password login is not available.",
+        ),
     MATRIX_DOMAIN: z.string().optional().describe("Matrix server domain"),
     EMBEDLY_KEY: z.string().optional().describe("Embedly API key for rich link previews"),
     GRPC_MAX_MESSAGE_SIZE: PositiveIntAsString.optional()

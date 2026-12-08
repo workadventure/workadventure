@@ -108,6 +108,8 @@ MATRIX_DOMAIN=
 # A valid Matrix user that will be used to create rooms and invite users.
 MATRIX_ADMIN_USER=
 MATRIX_ADMIN_PASSWORD=
+# Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
+#MATRIX_ADMIN_ACCESS_TOKEN=
 ```
 
 #### With the Helm chart
@@ -130,7 +132,34 @@ play:
     MATRIX_ADMIN_USER: ""
   secretEnv:
     MATRIX_ADMIN_PASSWORD: ""
+    # Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
+    # MATRIX_ADMIN_ACCESS_TOKEN: ""
 ```
+
+#### Using an access token instead of a password
+
+By default, WorkAdventure logs in as `MATRIX_ADMIN_USER` with `MATRIX_ADMIN_PASSWORD` and caches the token it gets.
+If you set `MATRIX_ADMIN_ACCESS_TOKEN`, WorkAdventure uses this token as is and never logs in. The password is then not needed.
+
+You need the token if your Synapse delegates its authentication to the
+[Matrix Authentication Service](https://element-hq.github.io/matrix-authentication-service/) (MAS):
+password login is no longer available to WorkAdventure in that case.
+
+To issue a token:
+
+- **Without MAS**, log in once as the admin user and keep the `access_token` from the response:
+
+  ```bash
+  curl -X POST https://matrix.example.com/_matrix/client/v3/login \
+    -H 'Content-Type: application/json' \
+    -d '{"type":"m.login.password","identifier":{"type":"m.id.user","user":"admin"},"password":"...","initial_device_display_name":"workadventure-services"}'
+  ```
+
+  Do not ask for a refresh token: the access token must not expire.
+- **With MAS**, use `mas-cli manage issue-compatibility-token <admin user> <device id> --yes-i-want-to-grant-synapse-admin-privileges`.
+
+If the token is revoked (for instance by logging out its device), WorkAdventure logs an error mentioning
+`MATRIX_ADMIN_ACCESS_TOKEN` and every Matrix call fails until you set a new token and restart.
 
 ## Custom Matrix homeservers (not the reference Synapse setup)
 
