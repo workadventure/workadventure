@@ -12,6 +12,8 @@ import { AreasPropertiesListener } from "../../../../../src/front/Phaser/Game/Ma
 import { isListenerStore, isSpeakerStore } from "../../../../../src/front/Stores/MediaStore";
 
 vi.mock("@sentry/svelte", () => ({ captureException: vi.fn() }));
+// The real one pulls in the whole game (scene, chat, media) through import cycles.
+vi.mock("../../../../../src/front/Phaser/Game/GameManager", () => ({ gameManager: {} }));
 
 function createArea(id: string, properties: AreaDataProperty[]): AreaData {
     return { id, name: "", x: 0, y: 0, width: 32, height: 32, visible: true, properties };
