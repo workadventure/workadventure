@@ -123,6 +123,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "{count} {{reunió|reunions}}",
         noMeetings: "Cap reunió en els propers 7 dies",
         scope: "Propers 7 dies · només lectura",
+        calendarsShown: "{shown} de {total} calendaris",
+        chooseCalendars: "Tria els calendaris mostrats",
+        primaryCalendar: "Calendari principal",
+        defaultSelectionHelp:
+            "Per defecte: el teu calendari principal i els calendaris que et pertanyen. Els dels companys queden amagats fins que els marquis. La teva tria es desa en aquest dispositiu.",
         days: "Dies",
         meetingsInProgress: "{count} reunions en curs",
         inProgressCount: "{count} en curs",

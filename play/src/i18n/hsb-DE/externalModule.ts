@@ -122,6 +122,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "Zećělenja: {count}",
         noMeetings: "Žane zećělenja w přichodnych 7 dnjach",
         scope: "Přichodnych 7 dnjow · jenož čitać",
+        calendarsShown: "{shown} z {total} kalendrow",
+        chooseCalendars: "Pokazane kalendry wubrać",
+        primaryCalendar: "Hłowny kalender",
+        defaultSelectionHelp:
+            "Po standardźe: waš hłowny kalender a kalendry, kotrež wam słušeja. Kalendry kolegow wostanu schowane, doniž je njewubjerjeće. Waš wuběr wostanje na tutym graće.",
         days: "Dny",
         meetingsInProgress: "Běžace zećělenja: {count}",
         inProgressCount: "Běži: {count}",
