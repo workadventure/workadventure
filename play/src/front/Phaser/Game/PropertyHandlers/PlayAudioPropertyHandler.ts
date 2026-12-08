@@ -6,8 +6,9 @@ import {
     audioManagerVolumeStore,
 } from "../../../Stores/AudioManagerStore";
 import type { GameScene } from "../GameScene";
+import type { AreaPropertyHandler } from "./AreaPropertyHandler";
 
-export class PlayAudioPropertyHandler {
+export class PlayAudioPropertyHandler implements AreaPropertyHandler<PlayAudioPropertyData> {
     constructor(private readonly scene: GameScene) {}
 
     /**
@@ -25,7 +26,7 @@ export class PlayAudioPropertyHandler {
         audioManagerVisibilityStore.set("visible");
     }
 
-    public onUpdate(property: PlayAudioPropertyData): void {
+    public onUpdate(oldProperty: PlayAudioPropertyData, property: PlayAudioPropertyData): void {
         audioManagerFileStore.unloadAudio();
         audioManagerFileStore.playAudio(property.audioLink, this.scene.getMapUrl(), property.volume);
     }

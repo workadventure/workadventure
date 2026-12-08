@@ -8,9 +8,9 @@ import { writable } from "svelte/store";
  * (a proximity bubble, the room-level megaphone) have no option.
  *
  * They are plain writables in a module of their own, importing nothing but svelte/store: they are fed
- * by AreasPropertiesListener, which is part of the GameScene import graph, and a store in that graph
- * must not derive() from MediaStore at module level (it would evaluate against a half-initialised
- * MediaStore). The derived that combines them with the media state lives in RaiseHandAvailabilityStore.
+ * by the LiveKit meeting and megaphone area handlers, which are part of the GameScene import graph, and a
+ * store in that graph must not derive() from MediaStore at module level (it would evaluate against a
+ * half-initialised MediaStore). The derived that combines them with the media state lives in RaiseHandAvailabilityStore.
  */
 
 /** Set on entering a LiveKit meeting area, from its `livekitRoomConfig.raiseHandEnabled` option. */

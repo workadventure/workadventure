@@ -10,18 +10,23 @@ import { SimpleCoWebsite } from "../../../WebRtc/CoWebsite/SimpleCoWebsite";
 import { ON_ACTION_TRIGGER_ENTER } from "../../../WebRtc/LayoutManager";
 import type { OpenCoWebsite } from "../GameMapPropertiesListener";
 import type { GameScene } from "../GameScene";
+import type { AreaContext, AreaPropertyHandler } from "./AreaPropertyHandler";
 
 /**
  * What openWebsite and openFile have in common: both open a link in a new tab or in a cowebsite, and an area
  * holding one closes the cowebsite it opened when the player leaves it.
  */
-export abstract class CoWebsitePropertyHandler<Property extends OpenWebsitePropertyData | OpenFilePropertyData> {
+export abstract class CoWebsitePropertyHandler<
+    Property extends OpenWebsitePropertyData | OpenFilePropertyData,
+> implements AreaPropertyHandler<Property> {
     /** The cowebsites opened by the areas the player is in, by property id. */
     protected readonly openedByAreas = new Map<string, OpenCoWebsite>();
     /** The "press SPACE to open" popups shown by those areas, by property id. */
     protected readonly triggerPopups = new Map<string, string>();
 
     constructor(protected readonly scene: GameScene) {}
+
+    public abstract onEnter(property: Property, context: AreaContext, abortSignal: AbortSignal): void;
 
     public onLeave(property: Property): void {
         if (!property.link) {
