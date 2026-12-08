@@ -32,7 +32,6 @@ export class MatrixChatRoomMember implements ChatRoomMember {
 
     constructor(
         private roomMember: RoomMember,
-        private baseUrl: string,
         private matrixClient: MatrixClient,
     ) {
         this.id = roomMember.userId;
@@ -40,13 +39,7 @@ export class MatrixChatRoomMember implements ChatRoomMember {
         this.membership = writable(this.roomMember.membership);
         this.permissionLevel = writable(MatrixChatRoomMember.getPermissionLevel(this.roomMember.powerLevel));
         this.pictureStore = matrixAvatarProfile.createLazyAvatarStore(this.id, () =>
-            matrixAvatarProfile.resolveAvatarUrl(
-                this.id,
-                this.roomMember,
-                this.baseUrl,
-                this.matrixClient,
-                this.mergerContext,
-            ),
+            matrixAvatarProfile.resolveAvatarUrl(this.id, this.roomMember, this.matrixClient, this.mergerContext),
         );
         this.startHandlingChatRoomMemberEvents();
         this.onRoomMemberTyping(undefined, this.roomMember);

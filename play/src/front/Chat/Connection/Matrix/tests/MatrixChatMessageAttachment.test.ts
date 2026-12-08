@@ -1,15 +1,25 @@
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { get } from "svelte/store";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Deferred } from "@workadventure/shared-utils";
 import { MatrixChatMessage } from "../MatrixChatMessage";
-import { resolveAttachmentMediaFromEvent, resolveImageMediaFromEvent } from "../MatrixMediaResolver";
+import {
+    isMediaAuthEnabled,
+    resolveAttachmentMediaFromEvent,
+    resolveImageMediaFromEvent,
+} from "../MatrixMediaResolver";
 
 vi.mock("../MatrixChatUser", () => ({ chatUserFactoryFromEvent: () => undefined }));
 vi.mock("../MatrixMediaResolver", () => ({
     resolveImageMediaFromEvent: vi.fn(),
     resolveAttachmentMediaFromEvent: vi.fn(),
+    isMediaAuthEnabled: vi.fn(),
 }));
+
+beforeEach(() => {
+    vi.mocked(resolveAttachmentMediaFromEvent).mockReset();
+    vi.mocked(isMediaAuthEnabled).mockResolvedValue(false);
+});
 
 function createMessage(content: Record<string, unknown>): MatrixChatMessage {
     const event = {
@@ -83,5 +93,45 @@ describe("MatrixChatMessage attachment", () => {
         });
 
         await vi.waitFor(() => expect(get(message.attachment!.status)).toEqual({ state: "error", error: "decrypt" }));
+    });
+
+    describe("large unencrypted attachment", () => {
+        const bigVideo = {
+            msgtype: "m.video",
+            body: "talk.mp4",
+            url: "mxc://matrix.test/talk",
+            info: { mimetype: "video/mp4", size: 200 * 1024 * 1024 },
+        };
+        const resolved = {
+            sourceUrl: "blob:talk",
+            isEncrypted: false,
+            error: undefined,
+            cleanup: () => {},
+        };
+
+        it("waits for the user on a homeserver with authenticated media, then downloads", async () => {
+            vi.mocked(isMediaAuthEnabled).mockResolvedValue(true);
+            vi.mocked(resolveAttachmentMediaFromEvent).mockResolvedValue(resolved);
+
+            const message = createMessage(bigVideo);
+
+            const consent = message.attachment!.consent!;
+            await vi.waitFor(() => expect(get(consent.decision)).toBe("pending"));
+            expect(resolveAttachmentMediaFromEvent).not.toHaveBeenCalled();
+            expect(get(message.content).url).toBeUndefined();
+
+            await consent.accept();
+            await vi.waitFor(() => expect(get(message.content).url).toBe("blob:talk"));
+            expect(get(consent.decision)).toBe("accepted");
+        });
+
+        it("is resolved at once on a homeserver without authenticated media", async () => {
+            vi.mocked(resolveAttachmentMediaFromEvent).mockResolvedValue(resolved);
+
+            const message = createMessage(bigVideo);
+
+            await vi.waitFor(() => expect(get(message.content).url).toBe("blob:talk"));
+            expect(get(message.attachment!.consent!.decision)).toBe("accepted");
+        });
     });
 });
