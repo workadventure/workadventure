@@ -762,6 +762,9 @@ ingress:
   rewritePathSuffix: "(/|$)(.*)"
 
 redis:
+  # Set to false to use your own Redis (or Valkey): set REDIS_HOST (and REDIS_PORT if needed) in commonEnv, or in
+  # back.env and play.env.
+  enabled: true
   architecture: standalone
   image:
     repository: bitnamilegacy/redis
