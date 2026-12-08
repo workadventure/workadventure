@@ -1,0 +1,8 @@
+apiVersion: v2
+name: redis
+description: >-
+  One Redis server on the official image. Its objects are named and labelled like those of the Bitnami redis chart
+  (architecture standalone), so it takes over a Bitnami release in place: same StatefulSet, Services and volume.
+type: application
+version: 0.1.0
+appVersion: "7.0.15"

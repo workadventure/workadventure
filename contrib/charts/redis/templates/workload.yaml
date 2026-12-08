@@ -1,0 +1,130 @@
+{{- $statefulSet := eq .Values.kind "StatefulSet" }}
+{{- $persistent := and $statefulSet .Values.persistence.enabled }}
+apiVersion: apps/v1
+kind: {{ .Values.kind }}
+metadata:
+  name: {{ include "redis.fullname" . }}-master
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "redis.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: master
+  {{- if $statefulSet }}
+  serviceName: {{ include "redis.fullname" . }}-headless
+  updateStrategy:
+    type: RollingUpdate
+  {{- else }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "redis.labels" . | nindent 8 }}
+        app.kubernetes.io/component: master
+      annotations:
+        checksum/config: {{ .Values.config | sha256sum }}
+    spec:
+      # Explicit: the Bitnami chart set its own ServiceAccount, which this chart does not create. Left unset, Helm's
+      # merge keeps the old name and the pod cannot be created once that account is removed.
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      # uid 1001 owns the data written by the Bitnami image.
+      securityContext:
+        fsGroup: 1001
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: redis
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["sh", "-c"]
+          args:
+            {{- if .Values.auth.enabled }}
+            - exec redis-server /etc/redis/redis.conf --requirepass "$REDIS_PASSWORD"
+            {{- else }}
+            - exec redis-server /etc/redis/redis.conf
+            {{- end }}
+          {{- if .Values.auth.enabled }}
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | required "auth.existingSecret is required when auth.enabled is true" }}
+                  key: {{ .Values.auth.existingSecretPasswordKey }}
+            - name: REDISCLI_AUTH
+              value: "$(REDIS_PASSWORD)"
+          {{- end }}
+          ports:
+            - name: redis
+              containerPort: 6379
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -h 127.0.0.1 ping | grep -q PONG"]
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -h 127.0.0.1 ping | grep -q PONG"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/redis
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "redis.fullname" . }}-configuration
+        {{- if not $persistent }}
+        - name: redis-data
+          emptyDir: {}
+        {{- end }}
+  {{- if $persistent }}
+  # Same claim template as the Bitnami chart (name and labels): it cannot change on an existing StatefulSet, and its
+  # PVC redis-data-<fullname>-master-0 is the one the data is on.
+  volumeClaimTemplates:
+    - metadata:
+        name: redis-data
+        labels:
+          {{- include "redis.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: master
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size | quote }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+  {{- end }}

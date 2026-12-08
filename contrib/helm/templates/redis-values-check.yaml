@@ -1,0 +1,10 @@
+{{- /* Settings of the former Bitnami redis chart that the bundled chart no longer reads: stop with a clear message
+rather than fail later on an immutable StatefulSet field or an image that does not exist. */ -}}
+{{- if .Values.redis.enabled -}}
+{{- if hasKey .Values.redis "master" -}}
+{{- fail "redis.master.* belonged to the Bitnami redis chart: move redis.master.persistence.* to redis.persistence.* and redis.master.resources to redis.resources" -}}
+{{- end -}}
+{{- if contains "bitnami" (.Values.redis.image.repository | default "") -}}
+{{- fail "redis.image.repository points at a Bitnami image: the bundled chart runs the official redis image (see values.yaml)" -}}
+{{- end -}}
+{{- end -}}

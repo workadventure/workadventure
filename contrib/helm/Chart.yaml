@@ -25,8 +25,8 @@ appVersion: "0.0.9-dev1"
 
 dependencies:
   - name: redis
-    version: 17.11.7
-    repository: https://charts.bitnami.com/bitnami
+    version: 0.1.0
+    repository: file://../charts/redis
     condition: redis.enabled
   - name: common
     version: 2.x.x

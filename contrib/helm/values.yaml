@@ -761,13 +761,20 @@ ingress:
     nginx.ingress.kubernetes.io/rewrite-target: /$2
   rewritePathSuffix: "(/|$)(.*)"
 
+# A single Redis on the official image (chart in contrib/charts/redis). It replaced the Bitnami redis chart and keeps
+# its object names, so an existing release is taken over in place by `helm upgrade`: same StatefulSet
+# "<release>-redis-master" and same volume "redis-data-<release>-redis-master-0".
+# Settings from the Bitnami chart move as follows: redis.master.persistence.* -> redis.persistence.*,
+# redis.master.resources -> redis.resources; redis.architecture and redis.image.registry are gone.
 redis:
   # Set to false to run your own Redis (or Valkey) in place of this one. It must be reachable at
   # "<release>-redis-master", the host the back and play use.
   enabled: true
-  architecture: standalone
   image:
-    repository: bitnamilegacy/redis
-
-  auth:
-    enabled: false
+    repository: redis
+    # The version of the Bitnami image it replaces (bitnamilegacy/redis:7.0.11-debian-11-r20).
+    tag: "7.0.11"
+  persistence:
+    enabled: true
+    # The Bitnami chart's default. It cannot change on an existing install (StatefulSet volume claim template).
+    size: 8Gi
