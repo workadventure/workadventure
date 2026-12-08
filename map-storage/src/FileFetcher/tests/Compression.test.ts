@@ -217,7 +217,13 @@ describe.each([
 
         expect(res.status).toBe(rangeStatus);
         expect(res.headers["content-encoding"]).toBeUndefined();
+        expect(res.headers["vary"]).toContain("Accept-Encoding");
         expect(res.body.equals(rangeStatus === 206 ? tmj.subarray(0, 10) : tmj)).toBe(true);
+
+        const binaryRange = await request(port, "/map/logo.png", { "Accept-Encoding": "br", Range: "bytes=0-9" });
+        expect(binaryRange.status).toBe(rangeStatus);
+        expect(binaryRange.headers["content-encoding"]).toBeUndefined();
+        expect(binaryRange.headers["vary"]).toBeUndefined();
     });
 
     it("leaves a PNG alone", async () => {
@@ -410,7 +416,7 @@ describe("compressFiles edge cases", () => {
         expect(endCallbackWritableFinished).toBe(true);
     });
 
-    it("does not unpause a paused encoder on its own drain while downstream is congested", async () => {
+    it("isolates encoder drain from socket drain under downstream backpressure", async () => {
         type StoredHeaderValue = number | string | readonly string[];
         const emitter = new EventEmitter();
         const headers = new Map<string, StoredHeaderValue>();
@@ -509,8 +515,10 @@ describe("compressFiles edge cases", () => {
         const finished = new Promise<void>((resolve) => {
             res.once("finish", () => resolve());
         });
+        const drainsBeforeSocketDrain = drainEvents;
         congested = false;
         res.emit("drain");
+        expect(drainEvents).toBe(drainsBeforeSocketDrain);
         res.end();
         await finished;
 
