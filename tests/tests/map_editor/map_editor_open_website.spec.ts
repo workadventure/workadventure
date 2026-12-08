@@ -307,6 +307,34 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         expect(page.locator('iframe[src="https://app.klaxoon.com/join/KXEWMSE3NF2M"]').contentFrame()).toBeTruthy();
     });
 
+    test("Entity opening a website in a new tab opens it on every activation", async ({ browser, request }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
+
+        await Menu.openMapEditor(page);
+        await MapEditor.openEntityEditor(page);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+        await EntityEditor.clearEntitySelection(page);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+
+        await EntityEditor.addProperty(page, "openWebsite");
+        const link = maps_test_url + "iframe.php";
+        await page.getByPlaceholder("https://workadventu.re").first().fill(link);
+        // eslint-disable-next-line playwright/no-force-option
+        await page.locator("#newTab").check({ force: true });
+        await Menu.closeMapEditor(page);
+
+        // The second activation used to do nothing until the page was reloaded.
+        for (let i = 0; i < 2; i++) {
+            const popupPromise = page.waitForEvent("popup");
+            await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+            const popup = await popupPromise;
+            await expect(popup).toHaveURL(link);
+            await popup.close();
+        }
+    });
+
     // Create test for Google picker docs
     // test('Successfully open Google picker for docs', async ({ page, browser, request, browserName }) => {});
     // Create test for Google picker spreadsheet
