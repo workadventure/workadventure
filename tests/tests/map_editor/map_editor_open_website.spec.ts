@@ -321,8 +321,9 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await EntityEditor.addProperty(page, "openWebsite");
         const link = maps_test_url + "iframe.php";
         await page.getByPlaceholder("https://workadventu.re").first().fill(link);
-        // eslint-disable-next-line playwright/no-force-option
-        await page.locator("#newTab").check({ force: true });
+        // The checkbox itself is visually hidden (a forced click on it lands outside its label): click the switch.
+        await page.getByTestId("newTab").click();
+        await expect(page.locator("#newTab")).toBeChecked();
         await Menu.closeMapEditor(page);
 
         // The second activation used to do nothing until the page was reloaded.
