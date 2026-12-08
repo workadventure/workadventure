@@ -4,11 +4,9 @@ import { AreaDataProperties, EntityDataProperties, EntityDimensions, EntityPrefa
 import { withNewPropertyIds } from "@workadventure/map-editor/src/Utils";
 import type { Observable } from "rxjs";
 import { Subject } from "rxjs";
-import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import { z } from "zod";
 import * as Sentry from "@sentry/svelte";
-import { actionsMenuStore } from "../../../Stores/ActionsMenuStore";
 import {
     mapEditorEntityModeStore,
     mapEditorModeStore,
@@ -68,9 +66,6 @@ export class EntitiesManager extends EventEmitter {
     private entities: Map<string, Entity>;
     private activatableEntities: Entity[];
 
-    private properties: Map<string, string | boolean | number>;
-    private actionsMenuStoreUnsubscriber: Unsubscriber;
-
     /**
      * Firing on map change, containing newest collision grid array
      */
@@ -85,13 +80,6 @@ export class EntitiesManager extends EventEmitter {
         this.ctrlKey = this.scene.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.CTRL);
         this.entities = new Map<string, Entity>();
         this.activatableEntities = [];
-        this.properties = new Map<string, string | boolean | number>();
-
-        // clear properties immediately on every ActionsMenu change
-        this.actionsMenuStoreUnsubscriber = actionsMenuStore.subscribe((data) => {
-            this.clearProperties();
-            this.gameMapFrontWrapper.handleEntityActionTrigger();
-        });
 
         // When the GameScene is loaded (connection established, etc.), we update all entities
         this.scene.sceneReadyToStartPromise
@@ -209,10 +197,6 @@ export class EntitiesManager extends EventEmitter {
         }
     }
 
-    public getProperties(): Map<string, string | boolean | number> {
-        return this.properties;
-    }
-
     public clearAllEntitiesTint(): void {
         this.entities.forEach((entity) => entity.clearTint());
     }
@@ -282,14 +266,6 @@ export class EntitiesManager extends EventEmitter {
         entity.on(EntityEvent.Delete, () => {
             this.emit(EntitiesManagerEvent.DeleteEntity, entity);
         });
-        // get the type! Switch to rxjs?
-        entity.on(
-            EntityEvent.PropertyActivated,
-            (...datas: { propertyName: string; propertyValue: string | number | boolean }[]) => {
-                datas.forEach((data) => this.properties.set(data.propertyName, data.propertyValue));
-                this.gameMapFrontWrapper.handleEntityActionTrigger();
-            },
-        );
         entity.on(EntityEvent.Updated, (data: EntityData) => {
             this.emit(EntitiesManagerEvent.UpdateEntity, data);
         });
@@ -509,13 +485,5 @@ export class EntitiesManager extends EventEmitter {
 
     public getPointerOutEntityObservable(): Observable<Entity> {
         return this.pointerOutEntitySubject.asObservable();
-    }
-
-    public clearProperties(): void {
-        this.properties.clear();
-    }
-
-    public close() {
-        this.actionsMenuStoreUnsubscriber();
     }
 }
