@@ -1,13 +1,11 @@
 import * as Phaser from "phaser";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { GameScene } from "../Game/GameScene";
-import { waScaleManager, WaScaleManagerEvent } from "../Services/WaScaleManager";
 import { PLAYER_NAME_GAP, PLAYER_NAME_HEIGHT } from "./UsernameDisplaySizes";
 import { UsernameBadgeDisplay } from "./UsernameBadgeDisplay";
 import { UsernameRaisedHandDisplay } from "./UsernameRaisedHandDisplay";
 import { UsernameStatusDisplay } from "./UsernameStatusDisplay";
 
-const CORRECTION_RATE = 0.65; // When one game pixel is smaller than one screen pixel (zoomed-out), we zoom out the Woka name, but only up to CORRECTION_RATE. After that, the Woka name will stay at its current screen size even if we zoom out more (to keep the text readable)
 const USERNAME_FONT_FAMILY = "Roboto";
 const USERNAME_FONT_SIZE = 10;
 const USERNAME_FONT_WEIGHT = 500;
@@ -44,22 +42,13 @@ export class UsernameDisplay {
     private readonly playerNameElement: HTMLParagraphElement;
     private readonly playerName: string;
     private playerNameOutlineColor: number | undefined;
-    private displayScale: number;
     private readonly statusDisplay: UsernameStatusDisplay;
     private readonly megaphoneDisplay: UsernameBadgeDisplay;
     private readonly idleDisplay: UsernameBadgeDisplay;
     private readonly raisedHandDisplay: UsernameRaisedHandDisplay;
-
-    private readonly onZoomChanged = (zoomModifier: number): void => {
-        this.displayScale = this.getDisplayScale(zoomModifier);
-        // The ancestor scale we cancel in applyStyles()/applyTransform() is measured from the DOM
-        // layer, so invalidate it and re-apply at render time, once Phaser has updated the layer's
-        // transform for the new zoom. Applying immediately would measure the previous frame's scale.
-        this.gameScene.usernameDomLayer.invalidateAncestorScale();
-        this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
-            this.applyStyles();
-        });
-    };
+    // The dom scale the layout (font-size, padding, …) was last applied with. While the zoom keeps changing,
+    // UsernameDomLayer only calls applyTransform(), and the transform makes up the difference with the current zoom.
+    private appliedDomScale = 1;
     private toForeFront: boolean = false;
     private depth: number = 0;
 
@@ -71,7 +60,6 @@ export class UsernameDisplay {
         outlineColor: number | undefined,
     ) {
         this.playerName = playerName;
-        this.displayScale = this.getDisplayScale(waScaleManager.zoomModifier);
 
         this.playerNameOutlineColor = outlineColor;
         this.statusDisplay = new UsernameStatusDisplay();
@@ -97,7 +85,7 @@ export class UsernameDisplay {
         );
         this.updateUsernameBackgroundColor(outlineColor);
 
-        this.gameScene.usernameDomLayer.addUsername(this.element);
+        this.gameScene.usernameDomLayer.addUsername(this, this.element);
 
         // The immediate applyStyles() above may have measured the ancestor scale before Phaser
         // applied the layer transform for this frame. Re-apply once at render time so the initial
@@ -106,12 +94,6 @@ export class UsernameDisplay {
         this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
             this.applyStyles();
         });
-
-        this.scene.game.events.on(WaScaleManagerEvent.ZoomChanged, this.onZoomChanged);
-    }
-
-    private getDisplayScale(zoomModifier: number): number {
-        return Math.max(zoomModifier > 0 ? CORRECTION_RATE / zoomModifier : 1, 1);
     }
 
     public setPlayerNameOutlineColor(outlineColor: number | undefined): void {
@@ -163,12 +145,11 @@ export class UsernameDisplay {
     }
 
     public destroy(): void {
-        this.element.remove();
+        this.gameScene.usernameDomLayer.removeUsername(this, this.element);
         this.statusDisplay.destroy();
         this.megaphoneDisplay.destroy();
         this.idleDisplay.destroy();
         this.raisedHandDisplay.destroy();
-        this.scene.game.events.off(WaScaleManagerEvent.ZoomChanged, this.onZoomChanged);
     }
 
     private get gameScene(): GameScene {
@@ -184,7 +165,7 @@ export class UsernameDisplay {
     private getDomPosition(): Position {
         return {
             x: this.x,
-            y: this.y - (PLAYER_NAME_HEIGHT / 2) * this.displayScale,
+            y: this.y - (PLAYER_NAME_HEIGHT / 2) * this.gameScene.usernameDomLayer.getDisplayScale(),
         };
     }
 
@@ -237,8 +218,10 @@ export class UsernameDisplay {
         return Math.min(1 / this.gameScene.usernameDomLayer.getAncestorScale(), 1);
     }
 
-    private applyTransform(): void {
-        const scale = this.getTransformScale();
+    public applyTransform(): void {
+        // getTransformScale() × getDomScale() is the display scale, so this is getTransformScale() right after
+        // applyStyles(), and during a zoom it also carries the change of display scale the layout does not have yet.
+        const scale = this.gameScene.usernameDomLayer.getDisplayScale() / this.appliedDomScale;
         const position = this.getDomPosition();
         this.element.style.transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%) scale(${scale})`;
     }
@@ -251,11 +234,12 @@ export class UsernameDisplay {
         // the split: the parent Phaser DOM layer re-applies `ancestorScale`, which cancels the
         // `1/ancestorScale` the transform removed, leaving the rendered size at
         // `displayScale * ancestorScale` — unchanged from before this fix.
-        return this.displayScale / this.getTransformScale();
+        return this.gameScene.usernameDomLayer.getDisplayScale() / this.getTransformScale();
     }
 
-    private applyStyles(): void {
+    public applyStyles(): void {
         const domScale = this.getDomScale();
+        this.appliedDomScale = domScale;
         this.element.style.setProperty("--username-dom-scale", domScale.toString());
         this.element.style.height = `${PLAYER_NAME_HEIGHT * domScale}px`;
         this.element.style.gap = `${PLAYER_NAME_GAP * domScale}px`;
