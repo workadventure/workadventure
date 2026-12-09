@@ -151,4 +151,47 @@ describe("Layers flattener", () => {
         }
         expect(layers).toEqual(["Group 1/Group 3/Tile3", "Group 1/Group 3/Tile2", "Group 1/Group 2/Tile1"]);
     });
+
+    it("should apply the visibility and opacity of groups to the layers inside them, as Tiled does", () => {
+        const tile = (name: string, visible: boolean, opacity: number): ITiledMapLayer => ({
+            data: [0, 0, 0, 0],
+            height: 2,
+            id: 1,
+            name,
+            opacity,
+            type: "tilelayer",
+            visible,
+            width: 2,
+        });
+        const flatLayers = flattenGroupLayersMap({
+            height: 2,
+            infinite: false,
+            layers: [
+                { name: "Hidden", type: "group", visible: false, opacity: 1, layers: [tile("A", true, 1)] },
+                {
+                    name: "Faded",
+                    type: "group",
+                    visible: true,
+                    opacity: 0.5,
+                    layers: [
+                        { name: "Nested", type: "group", visible: true, opacity: 0.5, layers: [tile("B", true, 0.8)] },
+                    ],
+                },
+                tile("C", false, 1),
+            ],
+            orientation: "orthogonal",
+            tiledversion: "1.11.0",
+            tileheight: 32,
+            tilesets: [],
+            tilewidth: 32,
+            type: "map",
+            width: 2,
+        });
+
+        expect(flatLayers.map(({ name, visible, opacity }) => ({ name, visible, opacity }))).toEqual([
+            { name: "Hidden/A", visible: false, opacity: 1 },
+            { name: "Faded/Nested/B", visible: true, opacity: 0.2 },
+            { name: "C", visible: false, opacity: 1 },
+        ]);
+    });
 });
