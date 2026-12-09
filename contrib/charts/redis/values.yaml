@@ -1,0 +1,49 @@
+# One Redis server on the official image, replacing the Bitnami redis chart (frozen bitnamilegacy images).
+#
+# Its objects keep the names and labels of the Bitnami chart (architecture: standalone), so a Bitnami release is taken
+# over in place by `helm upgrade`, without copying data:
+#   - <fullname>-master: StatefulSet (or Deployment) and Service;
+#   - <fullname>-headless: headless Service;
+#   - redis-data-<fullname>-master-0: the volume.
+# The data stays in /data, read and written as uid 1001 like the Bitnami image.
+
+# Defaults as in Bitnami: the name is the chart name (or its alias), the full name is "<release>-<name>", or the
+# release name alone when it already contains the name.
+nameOverride: ""
+fullnameOverride: ""
+
+# StatefulSet, or Deployment (Bitnami's master.kind) for a Redis without persistence.
+kind: StatefulSet
+
+image:
+  repository: redis
+  # Redis 7.0 is the version of the Bitnami images it replaces: same version first, upgrades separately.
+  tag: "7.0.15"
+  pullPolicy: IfNotPresent
+
+auth:
+  # No password by default, as with the Bitnami chart's auth.enabled: false.
+  enabled: false
+  # The Secret holding the password. The Bitnami chart created "<fullname>" with the key "redis-password": pointing
+  # at it keeps the same password.
+  existingSecret: ""
+  existingSecretPasswordKey: redis-password
+
+# redis.conf. The Bitnami chart's defaults: AOF on, RDB snapshots off, FLUSHDB/FLUSHALL disabled.
+config: |
+  dir /data
+  appendonly yes
+  save ""
+  rename-command FLUSHDB ""
+  rename-command FLUSHALL ""
+
+persistence:
+  enabled: true
+  size: 1Gi
+  # Empty: the cluster's default storage class (the Bitnami chart set none either).
+  storageClass: ""
+
+resources: {}
+nodeSelector: {}
+affinity: {}
+tolerations: []
