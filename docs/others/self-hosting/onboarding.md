@@ -373,6 +373,12 @@ first dot says where it is.
 |---|---|
 | `goLive.start` | Go live button (in the Go live window) |
 
+**Desktop app's meeting bar (while sharing the screen)** (`meetingBar`)
+
+| Anchor | |
+|---|---|
+| `meetingBar.annotate` | Pencil of the desktop app's meeting bar |
+
 <!-- anchors:end -->
 
 The list grows with each release. The JSON Schema, [`docs/schema/onboarding.json`](../../schema/onboarding.json), has
