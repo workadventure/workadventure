@@ -55,6 +55,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         inUserList: "ในรายชื่อผู้ใช้",
         inChat: "ในแชท",
         inWokaMenu: "เมื่อคุณคลิกที่ใครสักคนบนแผนที่",
+        inMeetingBar: "บนแถบของแอปเดสก์ท็อป ขณะที่คุณแชร์หน้าจอ",
         notHere: "ไม่พร้อมใช้งานที่นี่ในขณะนี้",
         remindMe: "เตือนฉัน",
         showTips: "แสดงเคล็ดลับโดยอัตโนมัติ",
@@ -97,6 +98,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         annotate: {
             title: "วาดบนหน้าจอที่แชร์",
             text: "คลิกดินสอเพื่อชี้หรือวาด ทุกคนในการสนทนาจะเห็นแบบสด ๆ",
+        },
+        desktopAnnotate: {
+            title: "วาดบนสิ่งที่คุณแชร์",
+            text: "คลิกดินสอเพื่อชี้หรือวาดบนหน้าจอของคุณ ผู้ชมจะเห็นแบบสด ใช้ได้กับทั้งหน้าจอเท่านั้น หากคุณแชร์หน้าต่าง ให้เลือกหน้าจอใน **…** > **{switchShare}**",
         },
         raiseHand: {
             title: "ขอพูด",

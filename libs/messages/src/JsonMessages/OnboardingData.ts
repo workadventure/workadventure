@@ -301,6 +301,9 @@ export const BuiltinOnboardingAnchor = z.union([
   z
     .literal("tutorial.simulatedUser")
     .describe("Video of the tutorial's fake user"),
+  z
+    .literal("meetingBar.annotate")
+    .describe("Pencil of the desktop app's meeting bar"),
 ]);
 export type BuiltinOnboardingAnchor = z.infer<typeof BuiltinOnboardingAnchor>;
 
@@ -325,6 +328,9 @@ export const OnboardingAnchorArea = z.union([
   z.literal("tutorial").describe("Tutorial"),
   z.literal("announcement").describe("Send an announcement window"),
   z.literal("goLive").describe("Go live window"),
+  z
+    .literal("meetingBar")
+    .describe("Desktop app's meeting bar (while sharing the screen)"),
 ]);
 
 export const OnboardingAnchor = z
@@ -424,6 +430,9 @@ export const BuiltinTourId = z.union([
   z
     .literal("wa.conversation.annotate")
     .describe("Tip: drawing on a shared screen"),
+  z
+    .literal("wa.conversation.desktopAnnotate")
+    .describe("Tip: drawing on one's shared screen (desktop app)"),
   z.literal("wa.conversation.raiseHand").describe("Tip: raising one's hand"),
   z
     .literal("wa.conversation.invite")

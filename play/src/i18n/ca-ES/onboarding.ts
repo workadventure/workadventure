@@ -56,6 +56,7 @@ export default {
         inUserList: "A la llista d'usuaris",
         inChat: "Al xat",
         inWokaMenu: "Quan fas clic a algú al mapa",
+        inMeetingBar: "A la barra de l'app d'escriptori, mentre comparteixes la pantalla",
         notHere: "No disponible aquí ara mateix",
         remindMe: "Recorda-m'ho",
         showTips: "Mostra els consells automàticament",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "Dibuixa a la pantalla compartida",
             text: "Fes clic al llapis per assenyalar alguna cosa o dibuixar. Tothom a la conversació ho veu en directe.",
+        },
+        desktopAnnotate: {
+            title: "Dibuixa sobre el que comparteixes",
+            text: "Fes clic al llapis per assenyalar alguna cosa o dibuixar a la teva pantalla: qui mira ho veu en directe. Funciona en una pantalla sencera: si comparteixes una finestra, tria una pantalla a **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Demana la paraula",

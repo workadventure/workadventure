@@ -57,6 +57,7 @@ export default {
         inUserList: "Dans la liste des utilisateurs",
         inChat: "Dans le chat",
         inWokaMenu: "Quand vous cliquez sur quelqu'un sur la carte",
+        inMeetingBar: "Sur la barre de l'app de bureau, pendant que vous partagez votre écran",
         notHere: "Pas disponible ici pour le moment",
         remindMe: "Me le rappeler",
         showTips: "Afficher les astuces automatiquement",
@@ -99,6 +100,10 @@ export default {
         annotate: {
             title: "Dessinez sur l'écran partagé",
             text: "Cliquez sur le crayon pour montrer quelque chose ou dessiner. Tout le monde dans la conversation le voit en direct.",
+        },
+        desktopAnnotate: {
+            title: "Dessinez sur ce que vous partagez",
+            text: "Cliquez sur le crayon pour montrer quelque chose ou dessiner sur votre écran : ceux qui regardent le voient en direct. Cela fonctionne sur un écran entier : si vous partagez une fenêtre, choisissez un écran dans **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Demandez la parole",

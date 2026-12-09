@@ -56,6 +56,7 @@ export default {
         inUserList: "In the user list",
         inChat: "In the chat",
         inWokaMenu: "When you click someone on the map",
+        inMeetingBar: "W lejstwje desktopowego nałoženja, mjaztym až swóju wobrazowku źělijośo",
         notHere: "Not available here right now",
         remindMe: "Remind me",
         showTips: "Show tips automatically",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "Draw on the shared screen",
             text: "Click the pencil to point at something or draw. Everyone in the conversation sees it live.",
+        },
+        desktopAnnotate: {
+            title: "Kreslite na tom, což źělijośo",
+            text: "Klikniśo na pisak, aby na něco pokazali abo na swójej wobrazowce kreslili: wobglědowarje to live wiźe. To funkcioněrujo na cełej wobrazowce: jolic źělijośo wokno, wubjeŕśo wobrazowku pód **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Ask to speak",
