@@ -116,6 +116,11 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         meetingCount: "{count} 个会议",
         noMeetings: "未来 7 天没有会议",
         scope: "未来 7 天 · 只读",
+        calendarsShown: "{shown}/{total} 个日历",
+        chooseCalendars: "选择显示的日历",
+        primaryCalendar: "主日历",
+        defaultSelectionHelp:
+            "默认显示：你的主日历和你拥有的日历。同事的日历在你勾选前保持隐藏。你的选择保存在此设备上。",
         days: "日期",
         meetingsInProgress: "{count} 个会议进行中",
         inProgressCount: "{count} 个进行中",
