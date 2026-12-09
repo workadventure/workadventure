@@ -180,6 +180,7 @@ describe("Layers flattener", () => {
                 tile("C", false, 1),
             ],
             orientation: "orthogonal",
+            tiledversion: "1.11.0",
             tileheight: 32,
             tilesets: [],
             tilewidth: 32,
