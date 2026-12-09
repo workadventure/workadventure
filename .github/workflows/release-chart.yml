@@ -44,6 +44,15 @@ jobs:
       - name: Adding WorkAdventure repository
         run: helm repo add workadventure-charts https://charts.workadventu.re
 
+      # Also used outside this repository (WorkAdventure SaaS, matrix-workadventure), which pull it from
+      # charts.workadventu.re. --force overwrites the same version: bump its version on every change.
+      - name: Package and push the Redis chart
+        run: helm cm-push . --force workadventure-charts
+        working-directory: contrib/charts/redis
+        env:
+          HELM_REPO_USERNAME: workadventure
+          HELM_REPO_PASSWORD: ${{ secrets.HELM_REPO_PASSWORD }}
+
       - name: Package and push Helm chart
         run: helm cm-push . --force workadventure-charts
         working-directory: contrib/helm
