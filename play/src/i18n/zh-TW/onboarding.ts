@@ -50,6 +50,7 @@ export default {
         inUserList: "在使用者清單中可用",
         inChat: "在聊天中可用",
         inWokaMenu: "在地圖上點選某人時可用",
+        inMeetingBar: "分享螢幕時，在桌面應用程式的工具列上",
         notHere: "此處暫不可用",
         remindMe: "提醒我",
         showTips: "自動顯示提示",
@@ -92,6 +93,10 @@ export default {
         annotate: {
             title: "在分享畫面上繪圖",
             text: "點選鉛筆，即可指出內容或繪圖。對話中的所有人都能即時看到。",
+        },
+        desktopAnnotate: {
+            title: "在分享的內容上繪圖",
+            text: "點擊鉛筆即可在螢幕上指示或繪圖，觀看者會即時看到。僅適用於整個螢幕：如果你分享的是視窗，請在 **…** > **{switchShare}** 中選擇一個螢幕。",
         },
         raiseHand: {
             title: "請求發言",

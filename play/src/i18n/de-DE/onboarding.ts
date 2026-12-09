@@ -57,6 +57,7 @@ export default {
         inUserList: "In der Benutzerliste",
         inChat: "Im Chat",
         inWokaMenu: "Wenn Sie auf der Karte auf jemanden klicken",
+        inMeetingBar: "In der Leiste der Desktop-App, während du deinen Bildschirm teilst",
         notHere: "Hier gerade nicht verfügbar",
         remindMe: "Erinnern",
         showTips: "Tipps automatisch anzeigen",
@@ -99,6 +100,10 @@ export default {
         annotate: {
             title: "Auf dem geteilten Bildschirm zeichnen",
             text: "Klicken Sie auf den Stift, um auf etwas zu zeigen oder zu zeichnen. Alle im Gespräch sehen es live.",
+        },
+        desktopAnnotate: {
+            title: "Auf deiner Freigabe zeichnen",
+            text: "Klicke auf den Stift, um auf etwas zu zeigen oder auf deinem Bildschirm zu zeichnen: Die Zuschauer sehen es live. Das funktioniert auf einem ganzen Bildschirm: Wenn du ein Fenster teilst, wähle einen Bildschirm unter **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Ums Wort bitten",
