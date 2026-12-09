@@ -24,6 +24,7 @@ const EMOTES_TIP_ID = "wa.presence.emotes";
 const BACKGROUND_TIP_ID = "wa.conversation.background";
 const INVITE_TIP_ID = "wa.conversation.invite";
 const FOLLOW_TIP_ID = "wa.conversation.follow";
+const ANNOTATE_TIP_ID = "wa.conversation.annotate";
 const TALK_TO_TIP_ID = "wa.navigation.talkTo";
 /** From day 8, it starts at load out of a bubble: a test of another tip from that day marks it over. */
 const SHARE_LINK_TIP_ID = "wa.navigation.shareLink";
@@ -35,6 +36,9 @@ const CONVERSATION_TIPS = [
     BACKGROUND_TIP_ID,
     INVITE_TIP_ID,
     FOLLOW_TIP_ID,
+    ANNOTATE_TIP_ID,
+    "wa.conversation.recording",
+    "wa.conversation.raiseHand",
 ];
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
@@ -387,6 +391,46 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await page.getByTestId("background-settings-tab").click();
         await expect(popover).toBeHidden();
         await expect.poll(async () => (await readOnboardingState(page))?.items[BACKGROUND_TIP_ID]?.status).toBe("done");
+    });
+
+    test("The annotation tip shows on the pencil of a shared screen's tile, before the user draws", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using bob = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // The Help menu tells where its button shows up: on a screen share, not in any conversation.
+        await reloadWithState(page, { firstVisit: localDateDaysAgo(24), items: overBut(), used: [] });
+        await Menu.openMenu(page);
+        await page.getByRole("button", { name: "All settings" }).click();
+        await page.getByRole("button", { name: "Help & tutorials" }).click();
+        await openHelpGroup(page, "conversation");
+        await expect(page.getByTestId(`onboarding-help-${ANNOTATE_TIP_ID}`)).toContainText("During a screen share");
+        await page.locator("#closeMenu").click();
+
+        // The other tips of the bubble would start first.
+        await enterBubble(page, ANNOTATE_TIP_ID);
+        await page.getByTestId("screenShareButton").click();
+        await Menu.expectButtonState(page, "screenShareButton", "active");
+        await page.mouse.move(300, 300);
+
+        // On the tile's pencil, shown without hovering the tile, before anything is drawn.
+        const pencil = page.getByTestId("screenshare-annotate-button");
+        await expect(popover).toContainText("Draw on the shared screen", { timeout: 70_000 });
+        await expect(pencil).toHaveAttribute("data-onboarding-highlight");
+        await expect
+            .poll(() => pencil.evaluate((node) => getComputedStyle(node.parentElement as Element).opacity))
+            .toBe("1");
+        await pencil.click();
+        await expect(popover).toBeHidden();
+        await expect.poll(async () => (await readOnboardingState(page))?.items[ANNOTATE_TIP_ID]?.status).toBe("done");
     });
 
     test("The tours of a conversation go through the panels they open, which their popover does not close", async ({
