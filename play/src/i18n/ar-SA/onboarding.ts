@@ -51,6 +51,7 @@ export default {
     },
     help: {
         inConversation: "أثناء محادثة",
+        inScreenShare: "أثناء مشاركة الشاشة",
         inMapEditor: "في محرر الخريطة",
         inUserList: "في قائمة المستخدمين",
         inChat: "في الدردشة",

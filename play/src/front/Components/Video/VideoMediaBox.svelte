@@ -11,6 +11,7 @@
     import { LL } from "../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { meetingOf } from "../../Administration/CurrentMeeting";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import loaderImg from "../images/loader.svg";
     import { highlightFullScreen } from "../../Stores/ActionsCamStore";
     import { showFloatingUi } from "../../Utils/svelte-floatingui-show";
@@ -670,7 +671,7 @@
             !!annotationTargetUserId &&
             (isLocalUser || ($screenAnnotationEnabledStore.get(annotationTargetUserId) ?? false))}
         <div
-            class="absolute top-0 bottom-0 right-0 left-0 m-auto h-14 w-fit z-20 flex items-center justify-center gap-2 opacity-0 group-hover/screenshare:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all"
+            class="absolute top-0 bottom-0 right-0 left-0 m-auto h-14 w-fit z-20 flex items-center justify-center gap-2 opacity-0 group-hover/screenshare:opacity-100 has-[[data-onboarding-highlight]]:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all"
         >
             <button
                 class="full-screen-button h-14 w-14 p-4 rounded-lg bg-contrast/50 backdrop-blur hover:bg-white/10 cursor-pointer"
@@ -681,6 +682,7 @@
             </button>
             {#if canAnnotate}
                 <button
+                    {@attach onboarding("conversation.annotate")}
                     class="h-14 w-14 p-4 rounded-lg bg-contrast/50 backdrop-blur hover:bg-white/10 cursor-pointer"
                     data-testid="screenshare-annotate-button"
                     title={$LL.screenAnnotation.startAnnotating()}

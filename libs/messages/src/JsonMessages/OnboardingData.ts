@@ -52,7 +52,7 @@ export const BuiltinOnboardingAnchor = z.union([
     .describe("Invite entry (in the participants menu)"),
   z
     .literal("conversation.annotate")
-    .describe("Annotation button of an enlarged screen share"),
+    .describe("Pencil of a screen share, on its tile or enlarged, before drawing starts"),
   z
     .literal("mapMenu.editMap")
     .describe(
