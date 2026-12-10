@@ -123,8 +123,6 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         calendarsShown: "{shown} z {total} kalendrow",
         chooseCalendars: "Pokazane kalendry wubraś",
         primaryCalendar: "Głowny kalender",
-        defaultSelectionHelp:
-            "Pó standarźe: waš głowny kalender a kalendry, kótarež wam słušaju. Kalendry kolegow wóstanu schowane, až njejsćo je wubrał. Waš wuběrk wóstanjo na toś tom rědźe.",
         days: "Dny",
         meetingsInProgress: "Běžece ześělenja: {count}",
         inProgressCount: "Běžy: {count}",
