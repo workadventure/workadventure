@@ -12,6 +12,12 @@ import Vector2 = Phaser.Math.Vector2;
 import Linear = Phaser.Math.Linear;
 import Spline = Phaser.Curves.Spline;
 
+/** Angular samples of the radius (higher = smoother). */
+const SEGMENTS = 64;
+// cos and sin of each sample's angle, computed once: step() and drawSpline() run for every moving bubble on every frame.
+const SEGMENT_COS = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.cos((s / SEGMENTS) * Math.PI * 2));
+const SEGMENT_SIN = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.sin((s / SEGMENTS) * Math.PI * 2));
+
 /** A very small interface for whatever "player" object you use.
  *  Adapt or extend as needed. */
 export interface Avatar {
@@ -25,10 +31,7 @@ export class ConversationBubble extends Graphics {
     // ==== Tunables =========================================================
     private readonly R0 = MINIMUM_DISTANCE; // resting radius (px)
     private readonly lambda = 40; // fall-off distance for influence (px)
-    private readonly kInside = 2; // angular sharpness of the bump from players inside the bubble
-    private readonly kOutside = 20; // angular sharpness of the bump from players outside the bubble
     private readonly amp = 20; // max deformation per avatar (px)
-    private readonly segments = 64; // angular samples (higher = smoother)
     // The gap between a radius and its target shrinks by a factor e every easingTimeConstantMs, whatever the frame rate
     // (160 ms is the former 10% of the gap per frame at 60 fps). Easing per frame instead made a bubble animate for the
     // same number of frames at any frame rate: about 3 s at 9 fps, which kept the busiest frames busy.
@@ -47,7 +50,8 @@ export class ConversationBubble extends Graphics {
 
     // ==== Internal state ===================================================
     private center = new Vector2();
-    private radii = new Array<number>(this.segments).fill(this.R0);
+    private radii = new Array<number>(SEGMENTS).fill(this.R0);
+    private readonly targets = new Float64Array(SEGMENTS); // scratch for step()
     private gameScene: GameScene;
     private locked: boolean;
     private userIds: number[];
@@ -137,33 +141,29 @@ export class ConversationBubble extends Graphics {
         this.updateCenterFromInsideAvatars(avatars);
         const ease = 1 - Math.exp(-delta / this.easingTimeConstantMs);
 
-        // Per-avatar terms do not depend on the segment: compute them once, not once per segment.
-        const influences = avatars.map((av) => {
+        /* --- 1.  Target radius of each sample ---------------------------- */
+        // Avatar by avatar, so the per-avatar terms are computed once, not once per sample.
+        const targets = this.targets.fill(this.R0);
+        for (const av of avatars) {
             const dx = av.x - this.center.x;
             const dy = av.y - this.center.y;
-            // signed distance to the resting boundary
-            const dBoundary = Math.hypot(dx, dy) - this.R0;
-            // ±amp depending on whether avatar is inside or out
+            const distance = Math.hypot(dx, dy);
+            // Unit vector toward the avatar, so that cos(θ - φ) = cos θ · ux + sin θ · uy needs no atan2 or cos.
+            // An avatar right on the center points at angle 0, as atan2(0, 0) does.
+            const ux = distance > 0 ? dx / distance : 1;
+            const uy = distance > 0 ? dy / distance : 0;
+            // ±amp depending on whether the avatar is inside or out, fading with its distance to the resting boundary
             const A = av.inside ? +this.amp : -this.amp;
-            return {
-                φ: Math.atan2(dy, dx),
-                weight: ((A * Math.exp(-Math.abs(dBoundary) / this.lambda)) / avatars.length) * 2,
-                inside: av.inside,
-            };
-        });
-
-        /* --- 1.  Update radius samples ----------------------------------- */
-        for (let s = 0; s < this.segments; s++) {
-            const θ = (s / this.segments) * Math.PI * 2;
-            let targetR = this.R0;
-
-            for (const influence of influences) {
-                targetR += influence.weight * this.angularFalloff(θ - influence.φ, influence.inside);
+            const weight = ((A * Math.exp(-Math.abs(distance - this.R0) / this.lambda)) / avatars.length) * 2;
+            for (let s = 0; s < SEGMENTS; s++) {
+                targets[s] += weight * this.angularFalloff(SEGMENT_COS[s] * ux + SEGMENT_SIN[s] * uy, av.inside);
             }
+        }
 
-            /* --- 2.  Dampen changes with simple lerp for a jelly feel ---- */
-            this.radii[s] = Linear(this.radii[s], targetR, ease);
-            if (Math.abs(targetR - this.radii[s]) > this.stopAnimationThreshold) {
+        /* --- 2.  Dampen changes with simple lerp for a jelly feel -------- */
+        for (let s = 0; s < SEGMENTS; s++) {
+            this.radii[s] = Linear(this.radii[s], targets[s], ease);
+            if (Math.abs(targets[s] - this.radii[s]) > this.stopAnimationThreshold) {
                 this._isAnimating = true; // still visibly away from its target
             }
         }
@@ -210,10 +210,21 @@ export class ConversationBubble extends Graphics {
         this.gameScene.markDirty();
     }
 
-    /** Cosine lobe clamped to zero and sharpened by k. */
-    private angularFalloff(delta: number, isInside: boolean): number {
-        const c = Math.cos(delta);
-        return c <= 0 ? 0 : Math.pow(c, isInside ? this.kInside : this.kOutside);
+    /**
+     * Cosine lobe clamped to zero and sharpened: c² for an avatar inside the bubble (a wide bump), c²⁰ for an avatar
+     * outside (a narrow dent). Multiplications, not Math.pow: this runs for every sample of every avatar.
+     * @param c cos(θ - φ), θ being the sample's angle and φ the avatar's.
+     */
+    private angularFalloff(c: number, isInside: boolean): number {
+        if (c <= 0) {
+            return 0;
+        }
+        const c2 = c * c;
+        if (isInside) {
+            return c2;
+        }
+        const c4 = c2 * c2;
+        return c4 * c4 * c4 * c4 * c4; // c^20
     }
 
     private updateCenterFromInsideAvatars(avatars: Avatar[]): void {
@@ -251,14 +262,13 @@ export class ConversationBubble extends Graphics {
 
         // Convert polar samples to Cartesian points
         const pts: Vector2[] = [];
-        for (let s = 0; s < this.segments; s++) {
-            const θ = (s / this.segments) * Math.PI * 2;
+        for (let s = 0; s < SEGMENTS; s++) {
             const r = this.radii[s];
-            pts.push(new Vector2(r * Math.cos(θ), r * Math.sin(θ)));
+            pts.push(new Vector2(r * SEGMENT_COS[s], r * SEGMENT_SIN[s]));
         }
 
         // Create a spline and oversample for smoothness
-        const smooth = new Spline(pts).getSpacedPoints(this.segments * 2);
+        const smooth = new Spline(pts).getSpacedPoints(SEGMENTS * 2);
 
         this.clear();
 
