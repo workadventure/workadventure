@@ -30,13 +30,19 @@ export function shouldPreviewMessage(message: IncomingMiniWindowMessage): boolea
     return !message.muted || message.mentionsMe;
 }
 
-/** The chat button's badge: the unread messages, red when one of them mentions the user. */
-export function chatBadge(conversations: ReadonlyArray<{ unreadCount: number; highlightCount: number }>): {
-    count: number;
-    mention: boolean;
-} {
+/**
+ * The chat button's badge: the app's own count of unread Matrix messages (folders and invitations included), plus
+ * the bubble's; red when a conversation has an unread mention.
+ */
+export function chatBadge(
+    matrixUnread: number,
+    conversations: ReadonlyArray<{ kind: string; unreadCount: number; highlightCount: number }>,
+): { count: number; mention: boolean } {
     return {
-        count: conversations.reduce((total, c) => total + Math.max(c.unreadCount, c.highlightCount), 0),
+        count: conversations.reduce(
+            (total, c) => (c.kind === "nearby" ? total + Math.max(c.unreadCount, c.highlightCount) : total),
+            matrixUnread,
+        ),
         mention: conversations.some((c) => c.highlightCount > 0),
     };
 }

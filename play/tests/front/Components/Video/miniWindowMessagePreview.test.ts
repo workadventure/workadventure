@@ -42,19 +42,24 @@ describe("shouldPreviewMessage", () => {
 });
 
 describe("chatBadge", () => {
-    it("counts every unread message, red when one mentions the user", () => {
-        expect(chatBadge([])).toEqual({ count: 0, mention: false });
+    it("adds the bubble's unread messages to the app's Matrix count", () => {
+        expect(chatBadge(0, [])).toEqual({ count: 0, mention: false });
         expect(
-            chatBadge([
-                { unreadCount: 2, highlightCount: 0 },
-                { unreadCount: 1, highlightCount: 0 },
+            chatBadge(3, [
+                { kind: "nearby", unreadCount: 2, highlightCount: 0 },
+                { kind: "direct", unreadCount: 3, highlightCount: 0 },
             ]),
-        ).toEqual({ count: 3, mention: false });
-        expect(
-            chatBadge([
-                { unreadCount: 2, highlightCount: 1 },
-                { unreadCount: 0, highlightCount: 1 },
-            ]),
-        ).toEqual({ count: 3, mention: true });
+        ).toEqual({ count: 5, mention: false });
+    });
+
+    it("turns red when a conversation has an unread mention", () => {
+        expect(chatBadge(1, [{ kind: "room", unreadCount: 1, highlightCount: 1 }])).toEqual({
+            count: 1,
+            mention: true,
+        });
+        expect(chatBadge(0, [{ kind: "nearby", unreadCount: 1, highlightCount: 1 }])).toEqual({
+            count: 1,
+            mention: true,
+        });
     });
 });

@@ -21,6 +21,7 @@
     import CameraMenuItem from "../../ActionBar/MenuIcons/CameraMenuItem.svelte";
     import ScreenSharingMenuItem from "../../ActionBar/MenuIcons/ScreenSharingMenuItem.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { matrixUnreadMessagesCountStore } from "../../../Chat/Stores/UnreadMessagesCountStore";
     import {
         miniWindowAgendaStore,
         miniWindowMediaStore,
@@ -54,7 +55,7 @@
     // The app's ActionBarButtons in this window are compact: it is too small for the action bar's.
     setContext("compactActionBar", true);
 
-    const chat = createMiniWindowChat();
+    const chat = createMiniWindowChat(() => ownerDocument.hasFocus());
     onDestroy(() => chat.destroy());
     const conversations = chat.conversations;
     const chatStatus = chat.status;
@@ -75,7 +76,7 @@
     let selfName = $derived(users.find((user) => user.isSelf)?.name || $LL.desktop.miniWindow.you());
     let selfStatus = $derived(users.find((user) => user.isSelf)?.status ?? "online");
     // Every unread message, as the app's chat button counts them; red when one mentions the user.
-    let badge = $derived(chatBadge($conversations));
+    let badge = $derived(chatBadge($matrixUnreadMessagesCountStore, $conversations));
     let agenda = $derived($miniWindowAgendaStore);
     let soonMeeting = $derived(agenda?.meetings?.find((meeting) => meeting.soon));
     let shownConversation = $derived($selected && $selected.id === conversationId ? $selected : null);
@@ -105,7 +106,14 @@
 
     // The conversation on screen is read as messages come, and shows no preview.
     $effect(() => {
-        chat.setVisible(view === "chat" && inConversation ? conversationId : null);
+        const visible = view === "chat" && inConversation ? conversationId : null;
+        chat.setVisible(visible);
+        // Coming back to the window reads what came meanwhile in the conversation on screen.
+        const win = ownerDocument.defaultView;
+        if (visible === null || !win) return;
+        const onFocus = () => chat.setVisible(visible);
+        win.addEventListener("focus", onFocus);
+        return () => win.removeEventListener("focus", onFocus);
     });
 
     function openPreviewed(id: string) {

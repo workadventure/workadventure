@@ -277,7 +277,7 @@ function lastMessage(messages: readonly ChatMessage[]): { preview: string; at: n
  * The chat of the mini window: the bubble's proximity chat and the Matrix conversations, and the one that
  * is open. Made when the mini window opens, destroyed when it closes (every subscription goes with it).
  */
-export function createMiniWindowChat() {
+export function createMiniWindowChat(isLooking: () => boolean = () => true) {
     const unsubscribers: Unsubscriber[] = [];
     let connection: ChatConnectionInterface | undefined;
     let disposed = false;
@@ -293,7 +293,8 @@ export function createMiniWindowChat() {
     // The last message that arrived, and how many came after it while it showed.
     const preview = writable<(MiniWindowPreview & { more: number }) | null>(null);
     const openedAt = Date.now();
-    const lastMessageIds = new Map<string, string>();
+    // Every message acted on: a deleted last message brings back an older one, not news.
+    const seenMessageIds = new Set<string>();
     let nearbyUnread = 0;
     let nearbyMentions = 0;
 
@@ -304,13 +305,16 @@ export function createMiniWindowChat() {
         muted: boolean,
     ): void => {
         const id = conversation.conversationId;
-        if (!message || lastMessageIds.get(id) === message.id) return;
-        lastMessageIds.set(id, message.id);
+        if (!message || seenMessageIds.has(message.id)) return;
+        seenMessageIds.add(message.id);
+        // The bubble's "X joined" / "X left" lines are not messages.
+        if (!message.sender || message.type === "incoming" || message.type === "outcoming") return;
         const content = get(message.content);
         const mentionsMe = content.mentionsMe === true;
         const visible = get(visibleId) === id;
         const sentAt = message.date instanceof Date ? message.date.getTime() : 0;
-        if (visible && id !== NEARBY_CONVERSATION_ID) roomOf(id)?.setTimelineAsRead();
+        // Read as it comes only while the user is in the mini window: it may stay open while they are away.
+        if (visible && id !== NEARBY_CONVERSATION_ID && isLooking()) roomOf(id)?.setTimelineAsRead();
         if (id === NEARBY_CONVERSATION_ID && !visible && !message.isMyMessage && sentAt >= openedAt) {
             nearbyUnread++;
             if (mentionsMe) nearbyMentions++;
@@ -545,7 +549,7 @@ export function createMiniWindowChat() {
             name: string;
             room: ChatRoom;
         } | null>,
-        /** Open a conversation, marking it read (an explicit choice only). */
+        /** Open a conversation, marking it read: the user chose it. */
         open(id: string) {
             selectedId.set(id);
             if (id !== NEARBY_CONVERSATION_ID) roomOf(id)?.setTimelineAsRead();
