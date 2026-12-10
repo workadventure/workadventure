@@ -126,8 +126,6 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         calendarsShown: "{total}件中{shown}件のカレンダー",
         chooseCalendars: "表示するカレンダーを選択",
         primaryCalendar: "メインカレンダー",
-        defaultSelectionHelp:
-            "既定では、メインカレンダーとあなたが所有するカレンダーを表示します。同僚のカレンダーはチェックするまで非表示です。選択はこのデバイスに保存されます。",
         days: "日付",
         meetingsInProgress: "{count}件の会議が進行中",
         inProgressCount: "{count}件進行中",

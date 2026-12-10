@@ -121,8 +121,6 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         calendarsShown: "{shown}/{total} lịch",
         chooseCalendars: "Chọn các lịch hiển thị",
         primaryCalendar: "Lịch chính",
-        defaultSelectionHelp:
-            "Mặc định: lịch chính của bạn và các lịch bạn sở hữu. Lịch của đồng nghiệp bị ẩn cho đến khi bạn đánh dấu. Lựa chọn của bạn được lưu trên thiết bị này.",
         days: "Ngày",
         meetingsInProgress: "{count} cuộc họp đang diễn ra",
         inProgressCount: "{count} đang diễn ra",

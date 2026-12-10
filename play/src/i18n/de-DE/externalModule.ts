@@ -127,8 +127,6 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         calendarsShown: "{shown} von {total} Kalendern",
         chooseCalendars: "Angezeigte Kalender auswählen",
         primaryCalendar: "Hauptkalender",
-        defaultSelectionHelp:
-            "Standardmäßig: Ihr Hauptkalender und die Kalender, die Ihnen gehören. Kalender von Kollegen bleiben ausgeblendet, bis Sie sie ankreuzen. Ihre Auswahl wird auf diesem Gerät gespeichert.",
         days: "Tage",
         meetingsInProgress: "{count} Meetings laufen",
         inProgressCount: "{count} laufen",
