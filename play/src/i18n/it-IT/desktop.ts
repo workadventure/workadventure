@@ -103,7 +103,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         unreadMessages: "{count} messaggi non letti",
         previewMention: "{name} ti ha menzionato",
         reply: "Rispondi",
-        moreMessages: "+{count} altri",
+        moreMessages: "+{count} altr{{o|i}}",
         dismissPreview: "Chiudi",
         today: "Oggi",
         yesterday: "Ieri",
