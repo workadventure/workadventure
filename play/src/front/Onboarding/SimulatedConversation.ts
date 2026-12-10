@@ -15,6 +15,7 @@ const SIMULATED_USER_ID = 999999;
 const SPEED = WOKA_SPEED * 2.5;
 /** The bubble hides while the user walks away from the fake user, and shows again when they come back. */
 const BUBBLE_VISIBILITY_DISTANCE = MINIMUM_DISTANCE * 2.5;
+const BUBBLE_STEP_MS = 32;
 
 /** A fake user walks up to the player, opens a fake bubble and plays a video, until the returned function is called. */
 class SimulatedConversation {
@@ -112,13 +113,16 @@ class SimulatedConversation {
         const bubble = new ConversationBubble(this.scene, me.x, me.y - 30, false, [userId, SIMULATED_USER_ID]);
         this.bubble = bubble;
         this.bubbleInterval = setInterval(() => {
-            bubble.step([
-                { x: me.x, y: me.y, inside: true },
-                { x: player.x, y: player.y, inside: true },
-            ]);
+            bubble.step(
+                [
+                    { x: me.x, y: me.y, inside: true },
+                    { x: player.x, y: player.y, inside: true },
+                ],
+                BUBBLE_STEP_MS,
+            );
             bubble.setVisible(Math.hypot(me.x - player.x, me.y - 30 - player.y) <= BUBBLE_VISIBILITY_DISTANCE);
             this.scene.markDirty();
-        }, 32);
+        }, BUBBLE_STEP_MS);
         this.scene.playBubbleInSound();
         this.video = scriptingVideoStore.addVideo(
             `/static/Videos/onboarding/ia-generation-remoteoffice${Math.floor(Math.random() * 5) + 1}.mp4`,
