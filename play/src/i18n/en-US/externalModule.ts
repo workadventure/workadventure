@@ -124,8 +124,6 @@ const externalModule: BaseTranslation = {
         calendarsShown: "{shown:number} of {total:number} calendars",
         chooseCalendars: "Choose the calendars shown",
         primaryCalendar: "Main calendar",
-        defaultSelectionHelp:
-            "By default: your main calendar and the calendars you own. Colleagues' calendars stay hidden until you tick them. Your choice is kept on this device.",
         days: "Days",
         meetingsInProgress: "{count:number} meetings in progress",
         inProgressCount: "{count:number} in progress",
