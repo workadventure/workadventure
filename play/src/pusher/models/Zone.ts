@@ -12,6 +12,7 @@ import type {
     PositionMessage,
     SayMessage,
     SetPlayerDetailsMessage,
+    SubMessage,
     UserJoinedMessage,
     UserJoinedZoneMessage,
     UserMovedMessage,
@@ -35,6 +36,12 @@ export interface ZoneEventListener {
 }
 
 export class UserDescriptor {
+    /**
+     * The move sent to every player who sees this one, built once per position: in a crowd, one move goes to
+     * hundreds of sockets, and building it for each one was a large share of the pusher's CPU.
+     */
+    private movedSubMessage: SubMessage | undefined;
+
     private constructor(
         public readonly userId: number,
         private userUuid: string,
@@ -81,6 +88,7 @@ export class UserDescriptor {
             throw new Error("Missing position");
         }
         this.position = position;
+        this.movedSubMessage = undefined;
     }
 
     public updateDetails(playerDetails: SetPlayerDetailsMessage): void {
@@ -132,11 +140,17 @@ export class UserDescriptor {
         return userJoinedMessage;
     }
 
-    public toUserMovedMessage(): UserMovedMessage {
-        return {
-            userId: this.userId,
-            position: this.position,
+    public toUserMovedSubMessage(): SubMessage {
+        this.movedSubMessage ??= {
+            message: {
+                $case: "userMovedMessage",
+                userMovedMessage: {
+                    userId: this.userId,
+                    position: this.position,
+                },
+            },
         };
+        return this.movedSubMessage;
     }
 }
 

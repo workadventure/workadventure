@@ -1055,12 +1055,7 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onUserMoves(user: UserDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "userMovedMessage",
-                userMovedMessage: user.toUserMovedMessage(),
-            },
-        });
+        listener.emitInBatch(user.toUserMovedSubMessage());
     }
 
     public onUserLeaves(userId: number, listener: PusherWebSocket): void {
