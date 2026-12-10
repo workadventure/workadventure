@@ -86,6 +86,34 @@ function overBut(except?: string, others: string[] = []): OnboardingState["items
     return Object.fromEntries(ids.map((id) => [id, { status: "done", at }]));
 }
 
+/** The pages whose last load has its Matrix sync store worker running. */
+const matrixStoreWorkerStarted = new WeakSet<Page>();
+
+/**
+ * Playwright's Firefox crashes the tab ("Page crashed") when the page navigates while a large blob worker is still
+ * loading; stock Firefox does not. The worker of the Matrix sync store is one (about 1 MB), started a moment after the
+ * map loads: waits until matrix-js-sdk logs that it answers. Called right after a load: the page keeps only its last
+ * 200 console messages.
+ */
+async function waitForMatrixStoreWorker(page: Page) {
+    if (page.context().browser()?.browserType().name() !== "firefox" || matrixStoreWorkerStarted.has(page)) {
+        return;
+    }
+    await expect
+        .poll(
+            async () =>
+                (await page.consoleMessages({ filter: "since-navigation" })).some((message) =>
+                    message.text().includes("IndexedDB worker is ready"),
+                ),
+            {
+                message: "The worker of the Matrix sync store never started. Does this stack have a Matrix server?",
+                timeout: 30_000,
+            },
+        )
+        .toBe(true);
+    matrixStoreWorkerStarted.add(page);
+}
+
 /**
  * Replaces the user's onboarding state and `tutorialDone`, and reloads so that the front reads them. They are persisted
  * player variables: the reload is retried until the server has both.
@@ -101,8 +129,11 @@ async function reloadWithState(page: Page, state: OnboardingState, tutorialDone 
             },
             { state, tutorialDone },
         );
+        await waitForMatrixStoreWorker(page);
+        matrixStoreWorkerStarted.delete(page);
         await page.reload();
         await Menu.waitForMapLoad(page);
+        await waitForMatrixStoreWorker(page);
         // Both: a reload can land between the two writes.
         const saved = await evaluateScript(page, async () => {
             await WA.onInit();
