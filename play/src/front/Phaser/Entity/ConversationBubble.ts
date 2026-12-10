@@ -153,9 +153,12 @@ interface BubbleRenderer {
 /** Draws the bubble on the GPU using a fragment shader fed by a small radius data-texture. */
 class WebGLBubbleRenderer implements BubbleRenderer {
     private readonly scene: GameScene;
+    private readonly renderer: Phaser.Renderer.WebGL.WebGLRenderer;
     private readonly shader: Phaser.GameObjects.Shader;
     private readonly radiusTextureKey: string;
-    private readonly radiusTexture: Phaser.Textures.CanvasTexture | null;
+    private readonly radiusTexture: Phaser.Textures.Texture | null;
+    /** RGBA texels of the data texture: radius high byte in R, low byte in G, B = 0, A = 255. */
+    private readonly radiusBytes = new Uint8Array(SEGMENTS * 4);
     /** Radius encoding range in world units; radii are normalised to [0, 1] against this. */
     private readonly maxR: number;
     private readonly quadSize: number;
@@ -163,8 +166,9 @@ class WebGLBubbleRenderer implements BubbleRenderer {
     private locked = false;
     private static nextId = 0;
 
-    constructor(scene: GameScene, x: number, y: number) {
+    constructor(scene: GameScene, renderer: Phaser.Renderer.WebGL.WebGLRenderer, x: number, y: number) {
         this.scene = scene;
+        this.renderer = renderer;
 
         // Sized so the blob (radius <= R0 + amp*2) plus its outline always fits inside the quad.
         const quadHalf = MINIMUM_DISTANCE + BUBBLE_AMP * 2 + 2;
@@ -172,8 +176,13 @@ class WebGLBubbleRenderer implements BubbleRenderer {
         this.maxR = quadHalf;
 
         // One texture per bubble lifetime, updated in place each frame (no per-frame texture churn).
+        // It is made from a byte array, not a canvas: uploading a canvas costs a canvas copy plus a full
+        // texImage2D and the texture parameters on each refresh(), for 256 bytes.
+        for (let s = 0; s < SEGMENTS; s++) {
+            this.radiusBytes[s * 4 + 3] = 255;
+        }
         this.radiusTextureKey = `bubble_radii_${WebGLBubbleRenderer.nextId++}`;
-        this.radiusTexture = scene.textures.createCanvas(this.radiusTextureKey, SEGMENTS, 1);
+        this.radiusTexture = scene.textures.addUint8Array(this.radiusTextureKey, this.radiusBytes, SEGMENTS, 1);
         this.radiusTexture?.setFilter(Phaser.Textures.FilterMode.NEAREST);
 
         this.shader = scene.add.shader(
@@ -206,28 +215,27 @@ class WebGLBubbleRenderer implements BubbleRenderer {
 
     /** Encode the current radii into the SEGMENTSx1 data texture and re-upload it to the GPU. */
     private uploadRadii(): void {
-        const texture = this.radiusTexture;
-        if (!texture) {
+        const glTexture = this.radiusTexture?.source[0]?.glTexture;
+        if (!glTexture) {
             return;
         }
 
-        const imageData = texture.imageData;
-        const data = imageData.data;
+        const bytes = this.radiusBytes;
         const maxR = this.maxR;
 
         for (let s = 0; s < SEGMENTS; s++) {
             let n = this.radii[s] / maxR;
             n = n < 0 ? 0 : n > 1 ? 1 : n;
             const encoded = Math.round(n * 65535);
-            const i = s * 4;
-            data[i] = encoded >> 8; // high byte
-            data[i + 1] = encoded & 0xff; // low byte
-            data[i + 2] = 0;
-            data[i + 3] = 255;
+            bytes[s * 4] = encoded >> 8; // high byte
+            bytes[s * 4 + 1] = encoded & 0xff; // low byte
         }
 
-        texture.putData(imageData, 0, 0);
-        texture.refresh();
+        // Bound through Phaser's texture-unit tracker so that its cached bindings stay right. Phaser's
+        // flipY / premultiply unpack flags change nothing here: one row, and alpha is always 255.
+        const gl = this.renderer.gl;
+        this.renderer.glTextureUnits.bind(glTexture, 0);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SEGMENTS, 1, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
     }
 
     /** Push per-frame uniforms to the shader. Invoked by Phaser each render. */
@@ -363,7 +371,7 @@ export class ConversationBubble {
     private static createRenderer(scene: GameScene, x: number, y: number): BubbleRenderer {
         const renderer = scene.renderer;
         if (renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) {
-            return new WebGLBubbleRenderer(scene, x, y);
+            return new WebGLBubbleRenderer(scene, renderer, x, y);
         }
         if (renderer instanceof Phaser.Renderer.Canvas.CanvasRenderer) {
             return new GraphicsBubbleRenderer(scene, x, y);
