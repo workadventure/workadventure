@@ -89,8 +89,8 @@ export class PusherWebSocket {
         }
 
         const batch = this.batchedMessages;
-        this.sendFrame((nonce) => encodeBatchFrame(nonce, batch));
         this.resetBatch();
+        this.sendFrame((nonce) => encodeBatchFrame(nonce, batch));
     }
 
     public decodeIncomingMessage(payload: ArrayBuffer | ArrayBufferView): ClientToServerMessage | undefined {

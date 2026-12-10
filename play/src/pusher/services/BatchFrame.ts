@@ -14,13 +14,17 @@ const BATCH_MESSAGE_TAG = 0x0a; // ServerToClientMessage.batchMessage: field 1, 
 
 /**
  * Nominal wrapper around pre-encoded BatchMessage payload entry bytes so batch entries stay structurally distinct
- * from raw SubMessage objects.
+ * from raw SubMessage objects. Callers must not mutate `bytes`.
  */
 export class EncodedBatchEntry {
     public readonly bytes: Uint8Array;
 
-    public constructor(bytes: Uint8Array) {
+    private constructor(bytes: Uint8Array) {
         this.bytes = bytes;
+    }
+
+    public static fromSubMessage(subMessage: SubMessage): EncodedBatchEntry {
+        return new EncodedBatchEntry(BatchMessage.encode({ event: "", payload: [subMessage] }).finish());
     }
 }
 
@@ -28,10 +32,11 @@ export type BatchEntry = SubMessage | EncodedBatchEntry;
 
 /**
  * Encodes a sub-message shared across multiple sockets once as a BatchMessage entry.
- * The sub-message must not be modified afterwards.
+ * Serialization happens eagerly so later mutations to `subMessage` do not affect the returned entry; callers must not
+ * mutate `entry.bytes`.
  */
 export function encodeBatchEntry(subMessage: SubMessage): EncodedBatchEntry {
-    return new EncodedBatchEntry(BatchMessage.encode({ event: "", payload: [subMessage] }).finish());
+    return EncodedBatchEntry.fromSubMessage(subMessage);
 }
 
 /**

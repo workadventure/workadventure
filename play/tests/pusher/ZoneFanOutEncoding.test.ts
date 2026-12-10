@@ -9,6 +9,7 @@ import {
     PusherToFrontWebSocketMessage,
     ServerToClientMessage,
     SubMessage,
+    UserJoinedMessage,
     UserJoinedZoneMessage,
     UserLeftZoneMessage,
     UserMovedMessage,
@@ -265,12 +266,6 @@ describe("encode work for one move watched by many sockets", () => {
             serverToClient: spies.serverToClient.mock.calls.length,
             envelope: spies.envelope.mock.calls.length,
         };
-        const bytesPerSocket = watchers[0].sent[0].byteLength;
-        console.info(
-            `[zone fan-out] one move, W=${WATCHERS}: encode calls ${JSON.stringify(calls)}, ` +
-                `${bytesPerSocket} B per socket, ${watchers.reduce((sum, { sent }) => sum + sent[0].byteLength, 0)} B in all`,
-        );
-
         for (const { sent } of watchers) {
             expect(sent.map(casesOf)).toEqual([["userMovedMessage"]]);
             expect(toHex(sent[0])).toBe(toHex(watchers[0].sent[0]));
@@ -280,6 +275,29 @@ describe("encode work for one move watched by many sockets", () => {
         expect(calls.batch).toBe(1);
         expect(calls.serverToClient).toBe(0);
         expect(calls.envelope).toBe(WATCHERS);
+    });
+
+    it(`encodes user-left and group-delete sub-messages once across ${WATCHERS} watching sockets`, () => {
+        const { zone, watchers } = crowdedZone();
+        zone.handleGroupUpdateZone(group(3, 100, [MOVER_ID, 8]));
+        for (const { socket, sent } of watchers) {
+            socket.flushBatch();
+            sent.length = 0;
+        }
+
+        const spies = encoderSpies();
+        zone.handleUserLeftZone(UserLeftZoneMessage.fromPartial({ userId: MOVER_ID }));
+        zone.handleGroupLeftZone(GroupLeftZoneMessage.fromPartial({ groupId: 3 }));
+        for (const { socket } of watchers) {
+            socket.flushBatch();
+        }
+
+        for (const { sent } of watchers) {
+            expect(sent.map(casesOf)).toEqual([["userLeftMessage", "groupDeleteMessage"]]);
+            expect(toHex(sent[0])).toBe(toHex(watchers[0].sent[0]));
+        }
+        expect(spies.subMessage).toHaveBeenCalledTimes(2);
+        expect(spies.batch).toHaveBeenCalledTimes(2);
     });
 });
 
@@ -467,5 +485,53 @@ describe("zone events on the wire", () => {
         expect(replaced).toBe(true);
         expect(replacement.sent.map(toHex)).toEqual(first.sent.slice(1).map(toHex));
         expect(replacement.sent.map((frame) => PusherToFrontWebSocketMessage.decode(frame).nonce)).toEqual([2, 3, 4]);
+    });
+
+    it("encodes one join and one move when fromZone splits watching and newly entered sockets", () => {
+        const zone = new Zone(new SocketManager(), 1, 0);
+        const alreadySeeingSource = [watcher(1), watcher(2)];
+        const onlySeeingTarget = [watcher(3), watcher(4)];
+        for (const entry of alreadySeeingSource) {
+            entry.userData.listenedZones.add("0,0");
+            zone.startListening(entry.socket);
+        }
+        for (const entry of onlySeeingTarget) {
+            zone.startListening(entry.socket);
+        }
+
+        const userJoinedSpy = vi.spyOn(UserJoinedMessage, "encode");
+        const userMovedSpy = vi.spyOn(UserMovedMessage, "encode");
+
+        zone.handleUserJoinedZone({ ...userJoins(MOVER_ID, 350, 20), fromZone: { x: 0, y: 0 } });
+        for (const entry of [...alreadySeeingSource, ...onlySeeingTarget]) {
+            entry.socket.flushBatch();
+        }
+
+        for (const { sent } of alreadySeeingSource) {
+            expect(sent.map(casesOf)).toEqual([["userMovedMessage"]]);
+            expect(toHex(sent[0])).toBe(toHex(alreadySeeingSource[0].sent[0]));
+        }
+        for (const { sent } of onlySeeingTarget) {
+            expect(sent.map(casesOf)).toEqual([["userJoinedMessage"]]);
+            expect(toHex(sent[0])).toBe(toHex(onlySeeingTarget[0].sent[0]));
+        }
+        expect(userJoinedSpy).toHaveBeenCalledTimes(1);
+        expect(userMovedSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears the queued batch even if encoding throws during flushBatch", () => {
+        const client = watcher(1);
+
+        client.socket.emitInBatch({ message: { $case: "userLeftMessage", userLeftMessage: { userId: Number.NaN } } });
+        expect(() => client.socket.flushBatch()).toThrow();
+
+        client.socket.emitInBatch({ message: { $case: "userLeftMessage", userLeftMessage: { userId: 7 } } });
+        client.socket.flushBatch();
+
+        expect(client.sent).toHaveLength(1);
+        expect(PusherToFrontWebSocketMessage.decode(client.sent[0]).nonce).toBe(1);
+        expect(subMessagesOf(client.sent[0]).map(({ message }) => message)).toEqual([
+            { $case: "userLeftMessage", userLeftMessage: { userId: 7 } },
+        ]);
     });
 });
