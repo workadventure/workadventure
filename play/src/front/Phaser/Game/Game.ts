@@ -100,8 +100,10 @@ export class Game extends Phaser.Game {
             ) {
                 // @ts-ignore
                 if (typeof scene.isDirty === "function") {
+                    // A paused tween changes nothing on screen: counting it would redraw every frame for as long as it
+                    // exists (the walk destination marker keeps one, paused, for the whole game).
                     // @ts-ignore
-                    const isDirty = scene.isDirty() || scene.tweens.getTweens().length > 0;
+                    const isDirty = scene.isDirty() || scene.tweens.getTweens().some((tween) => tween.isPlaying());
                     if (isDirty) {
                         return true;
                     }
