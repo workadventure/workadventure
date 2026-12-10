@@ -121,8 +121,6 @@ const externalModule: DeepPartial<Translation["externalModule"]> = {
         calendarsShown: "{shown} من {total} تقويمات",
         chooseCalendars: "اختيار التقويمات المعروضة",
         primaryCalendar: "التقويم الرئيسي",
-        defaultSelectionHelp:
-            "افتراضيًا: تقويمك الرئيسي والتقويمات التي تملكها. تبقى تقويمات زملائك مخفية حتى تحددها. يُحفظ اختيارك على هذا الجهاز.",
         days: "الأيام",
         meetingsInProgress: "اجتماعات جارية: {count}",
         inProgressCount: "جارٍ الآن: {count}",

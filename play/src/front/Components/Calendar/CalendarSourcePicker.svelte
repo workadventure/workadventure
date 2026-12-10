@@ -23,7 +23,4 @@
             {/if}
         </label>
     {/each}
-    <p class="m-0 mt-1 text-xs leading-snug text-contrast-200">
-        {$LL.externalModule.calendar.defaultSelectionHelp()}
-    </p>
 </section>
