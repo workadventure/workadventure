@@ -318,8 +318,13 @@ describe("compressFiles edge cases", () => {
     let port = 0;
     let server: http.Server;
     let endCallbackWritableFinished = false;
+    let spaDir = "";
+    const spaHtml = Buffer.from(`<!doctype html><html><body>${"map-storage-ui ".repeat(200)}</body></html>`);
 
     beforeAll(() => {
+        spaDir = fs.mkdtempSync(path.join(os.tmpdir(), "map-storage-spa-"));
+        fs.writeFileSync(path.join(spaDir, "index.html"), spaHtml);
+
         const app = express();
         app.use(compressFiles);
         app.get("/no-transform", (_req, res) => {
@@ -348,6 +353,10 @@ describe("compressFiles edge cases", () => {
             });
             res.end(tmj);
         });
+        app.get("/write-head-array", (_req, res) => {
+            res.writeHead(200, ["Content-Type", "application/json", "Set-Cookie", "a=1", "Set-Cookie", "b=2"]);
+            res.end(tmj);
+        });
         app.get("/end-callback", (_req, res) => {
             endCallbackWritableFinished = false;
             res.setHeader("Content-Type", "application/json");
@@ -355,11 +364,16 @@ describe("compressFiles edge cases", () => {
                 endCallbackWritableFinished = res.writableFinished;
             });
         });
+        app.get("/ui-spa/{*splat}", (_req, res) => {
+            res.vary("Accept-Encoding");
+            res.sendFile("index.html", { root: spaDir });
+        });
         server = app.listen(0);
         port = (server.address() as AddressInfo).port;
     });
     afterAll(() => {
         server.close();
+        fs.rmSync(spaDir, { recursive: true, force: true });
     });
 
     it("skips compression when Cache-Control includes no-transform", async () => {
@@ -407,6 +421,15 @@ describe("compressFiles edge cases", () => {
         expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
     });
 
+    it("preserves repeated header names passed as a flat array to res.writeHead", async () => {
+        const res = await request(port, "/write-head-array", { "Accept-Encoding": "br" });
+
+        expect(res.status).toBe(200);
+        expect(res.headers["content-encoding"]).toBe("br");
+        expect(res.headers["set-cookie"]).toEqual(["a=1", "b=2"]);
+        expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
+    });
+
     it("compresses string payloads in res.end and invokes the callback after finish", async () => {
         const res = await request(port, "/end-callback", { "Accept-Encoding": "br" });
 
@@ -414,6 +437,27 @@ describe("compressFiles edge cases", () => {
         expect(res.headers["content-encoding"]).toBe("br");
         expect(brotliDecompressSync(res.body).equals(tmj)).toBe(true);
         expect(endCallbackWritableFinished).toBe(true);
+    });
+
+    it("preserves Vary: Accept-Encoding on both 200 and 304 for extensionless SPA fallback routes", async () => {
+        const first = await request(port, "/ui-spa/admin", { "Accept-Encoding": "br" });
+        const etag = first.headers["etag"];
+
+        expect(first.status).toBe(200);
+        expect(first.headers["content-encoding"]).toBe("br");
+        expect(first.headers["vary"]).toContain("Accept-Encoding");
+        expect(etag).toBeDefined();
+        expect(brotliDecompressSync(first.body).equals(spaHtml)).toBe(true);
+
+        const second = await request(port, "/ui-spa/admin", {
+            "Accept-Encoding": "br",
+            "If-None-Match": etag ?? "",
+        });
+
+        expect(second.status).toBe(304);
+        expect(second.body.length).toBe(0);
+        expect(second.headers["vary"]).toContain("Accept-Encoding");
+        expect(second.headers["content-encoding"]).toBeUndefined();
     });
 
     it("isolates encoder drain from socket drain under downstream backpressure", async () => {
@@ -506,10 +550,12 @@ describe("compressFiles edge cases", () => {
         res.setHeader("Content-Type", "application/json");
         res.write(payload);
 
-        await new Promise<void>((resolve) => {
-            setTimeout(resolve, 50);
+        await vi.waitFor(() => {
+            expect(drainEvents).toBeGreaterThanOrEqual(1);
         });
-        expect(drainEvents).toBeGreaterThanOrEqual(1);
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
         expect(writes).toBe(1);
 
         const finished = new Promise<void>((resolve) => {
@@ -535,6 +581,10 @@ describe("negotiateEncoding", () => {
         ["BR;Q=0.4, gzip;q=0.8", "gzip"],
         ["br;q=0", undefined],
         ["gzip;q=oops", "gzip"],
+        ["identity;q=1, gzip;q=0.1", undefined],
+        ["identity, gzip;q=0.5", undefined],
+        ["identity;q=0.2, gzip;q=0.5", "gzip"],
+        ["gzip, br, identity", "br"],
     ])("%s gives %s", (header, expected) => {
         expect(negotiateEncoding(header)).toBe(expected);
     });
