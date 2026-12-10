@@ -16,6 +16,7 @@ import (
 	"github.com/workadventure/workadventure/server-go/internal/core"
 	"github.com/workadventure/workadventure/server-go/internal/metrics"
 	pb "github.com/workadventure/workadventure/server-go/internal/pb/messages"
+	"github.com/workadventure/workadventure/server-go/internal/spacestate"
 )
 
 // spaceUserID is the id the front recomputes as roomUrl + "_" + userId.
@@ -372,6 +373,17 @@ func stateQuery(q *pb.SpaceStateQuery) any {
 		return core.AnswerQuestion{QuestionID: v.AnswerQuestion.GetQuestionId()}
 	case *pb.SpaceStateQuery_DeleteQuestion:
 		return core.DeleteQuestion{QuestionID: v.DeleteQuestion.GetQuestionId()}
+	case *pb.SpaceStateQuery_SetScreenAnnotationOthersAllowed:
+		return core.SetScreenAnnotationOthersAllowed{Allowed: v.SetScreenAnnotationOthersAllowed.GetAllowed()}
+	case *pb.SpaceStateQuery_UpsertScreenAnnotation:
+		if v.UpsertScreenAnnotation.GetElement() == nil {
+			return nil // "Missing annotation element"
+		}
+		return core.UpsertScreenAnnotation{Target: v.UpsertScreenAnnotation.GetTargetUserId(), Element: annotationElement(v.UpsertScreenAnnotation.GetElement())}
+	case *pb.SpaceStateQuery_RemoveScreenAnnotation:
+		return core.RemoveScreenAnnotation{Target: v.RemoveScreenAnnotation.GetTargetUserId(), ElementID: v.RemoveScreenAnnotation.GetElementId()}
+	case *pb.SpaceStateQuery_ClearScreenAnnotations:
+		return core.ClearScreenAnnotations{}
 	}
 	return nil
 }
@@ -500,4 +512,14 @@ func privateSpaceEvent(ev core.PrivateEvent) *pb.PrivateSpaceEvent {
 		return &p
 	}
 	panic("ws: unknown private space event")
+}
+
+// annotationElement is the state's element for a ScreenAnnotationElement: the space sets its author and date.
+func annotationElement(e *pb.ScreenAnnotationElement) spacestate.ScreenAnnotationElement {
+	points := make([]spacestate.ScreenAnnotationElementPointsElem, len(e.GetPoints()))
+	for i, p := range e.GetPoints() {
+		points[i] = spacestate.ScreenAnnotationElementPointsElem{X: float64(p.GetX()), Y: float64(p.GetY())}
+	}
+	return spacestate.ScreenAnnotationElement{ID: e.GetId(), Tool: spacestate.ScreenAnnotationElementTool(e.GetTool()),
+		Color: e.GetColor(), Width: float64(e.GetWidth()), Points: points}
 }

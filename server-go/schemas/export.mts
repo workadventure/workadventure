@@ -30,6 +30,7 @@ const targets: Record<string, { root: string; defs: Record<string, any> }> = {
             RecordingStatus: S.recordingStatusSchema, RecordingState: S.recordingStateSchema,
             ProximityPollAnswer: S.proximityPollAnswerSchema, ProximityPollVote: S.proximityPollVoteSchema,
             ProximityPoll: S.proximityPollSchema, ProximityQuestion: S.proximityQuestionSchema,
+            ScreenAnnotation: S.screenAnnotationSchema, ScreenAnnotationElement: S.screenAnnotationElementSchema,
         },
     },
     // The admin's answers, as the pusher checks them (play/src/pusher/services/AdminApi.ts).

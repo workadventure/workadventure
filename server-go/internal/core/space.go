@@ -517,10 +517,11 @@ func (s *spaceState) leave(id string) {
 	delete(s.members, id)
 	s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
 	s.toMembers(func(o *spaceMember) bool { return o.watching && s.visible(&o.user, &m.user) }, NewMsg(SpaceUserRemoved{Space: s.local, UserID: id}, true))
-	// RaiseHandManager: no ghost in the queue nor among the floor holders.
+	// RaiseHandManager: no ghost in the queue nor among the floor holders. ScreenAnnotationManager: nothing drawn on its share.
 	metrics.Ignore("space.updateState", s.updateState(func(st *spacestate.SpaceState) error {
 		st.RaisedHands = removeHand(st.RaisedHands, id)
 		st.FloorHolders = removeFloorHolder(st.FloorHolders, id)
+		forgetScreenAnnotations(st, id)
 		return nil
 	}))
 	s.evaluate()
@@ -619,6 +620,13 @@ func (s *spaceState) update(id string, from SpaceUser, mask, allowed []string, o
 	s.syncPresence(id)
 	if s.filter != FilterAllUsers && old.Megaphone != m.user.Megaphone && s.meeting != nil {
 		s.meeting.SetActive(id, m.user.Megaphone) // a speaker went on or off air
+	}
+	if old.ScreenSharingState && !m.user.ScreenSharingState {
+		// What was drawn on a share goes away with it.
+		metrics.Ignore("space.updateState", s.updateState(func(st *spacestate.SpaceState) error {
+			forgetScreenAnnotations(st, id)
+			return nil
+		}))
 	}
 	if old.Megaphone && !m.user.Megaphone {
 		// A floor holder who stops streaming no longer holds the floor.

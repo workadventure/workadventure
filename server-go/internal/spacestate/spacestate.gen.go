@@ -133,6 +133,52 @@ const RecordingStatusRecording RecordingStatus = "recording"
 const RecordingStatusStarting RecordingStatus = "starting"
 const RecordingStatusStopping RecordingStatus = "stopping"
 
+type ScreenAnnotation struct {
+	// Elements corresponds to the JSON schema field "elements".
+	Elements map[string]ScreenAnnotationElement `json:"elements"`
+
+	// OthersAllowed corresponds to the JSON schema field "othersAllowed".
+	OthersAllowed bool `json:"othersAllowed"`
+}
+
+type ScreenAnnotationElement struct {
+	// At corresponds to the JSON schema field "at".
+	At int `json:"at"`
+
+	// AuthorUserID corresponds to the JSON schema field "authorUserId".
+	AuthorUserID string `json:"authorUserId"`
+
+	// Color corresponds to the JSON schema field "color".
+	Color string `json:"color"`
+
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Points corresponds to the JSON schema field "points".
+	Points []ScreenAnnotationElementPointsElem `json:"points"`
+
+	// Tool corresponds to the JSON schema field "tool".
+	Tool ScreenAnnotationElementTool `json:"tool"`
+
+	// Width corresponds to the JSON schema field "width".
+	Width float64 `json:"width"`
+}
+
+type ScreenAnnotationElementPointsElem struct {
+	// X corresponds to the JSON schema field "x".
+	X float64 `json:"x"`
+
+	// Y corresponds to the JSON schema field "y".
+	Y float64 `json:"y"`
+}
+
+type ScreenAnnotationElementTool string
+
+const ScreenAnnotationElementToolArrow ScreenAnnotationElementTool = "arrow"
+const ScreenAnnotationElementToolLine ScreenAnnotationElementTool = "line"
+const ScreenAnnotationElementToolPen ScreenAnnotationElementTool = "pen"
+const ScreenAnnotationElementToolRect ScreenAnnotationElementTool = "rect"
+
 type SpaceKind string
 
 const SpaceKindArea SpaceKind = "area"
@@ -142,34 +188,7 @@ const SpaceKindSpeakerZone SpaceKind = "speaker_zone"
 
 type SpaceState struct {
 	// Annotations corresponds to the JSON schema field "annotations".
-	Annotations map[string]struct {
-		// Elements corresponds to the JSON schema field "elements".
-		Elements map[string]struct {
-			// At corresponds to the JSON schema field "at".
-			At int `json:"at"`
-
-			// AuthorUserID corresponds to the JSON schema field "authorUserId".
-			AuthorUserID string `json:"authorUserId"`
-
-			// Color corresponds to the JSON schema field "color".
-			Color string `json:"color"`
-
-			// ID corresponds to the JSON schema field "id".
-			ID string `json:"id"`
-
-			// Points corresponds to the JSON schema field "points".
-			Points []SpaceStateAnnotationsValueElementsValuePointsElem `json:"points"`
-
-			// Tool corresponds to the JSON schema field "tool".
-			Tool SpaceStateAnnotationsValueElementsValueTool `json:"tool"`
-
-			// Width corresponds to the JSON schema field "width".
-			Width float64 `json:"width"`
-		} `json:"elements"`
-
-		// OthersAllowed corresponds to the JSON schema field "othersAllowed".
-		OthersAllowed bool `json:"othersAllowed"`
-	} `json:"annotations,omitempty,omitzero"`
+	Annotations map[string]ScreenAnnotation `json:"annotations,omitempty,omitzero"`
 
 	// FloorHolders corresponds to the JSON schema field "floorHolders".
 	FloorHolders []FloorHolderEntry `json:"floorHolders"`
@@ -189,18 +208,3 @@ type SpaceState struct {
 	// Recording corresponds to the JSON schema field "recording".
 	Recording RecordingState `json:"recording"`
 }
-
-type SpaceStateAnnotationsValueElementsValuePointsElem struct {
-	// X corresponds to the JSON schema field "x".
-	X float64 `json:"x"`
-
-	// Y corresponds to the JSON schema field "y".
-	Y float64 `json:"y"`
-}
-
-type SpaceStateAnnotationsValueElementsValueTool string
-
-const SpaceStateAnnotationsValueElementsValueToolArrow SpaceStateAnnotationsValueElementsValueTool = "arrow"
-const SpaceStateAnnotationsValueElementsValueToolLine SpaceStateAnnotationsValueElementsValueTool = "line"
-const SpaceStateAnnotationsValueElementsValueToolPen SpaceStateAnnotationsValueElementsValueTool = "pen"
-const SpaceStateAnnotationsValueElementsValueToolRect SpaceStateAnnotationsValueElementsValueTool = "rect"
