@@ -2,6 +2,10 @@
 import * as Phaser from "phaser";
 import { SKIP_RENDER_OPTIMIZATIONS } from "../../Enum/EnvironmentVariable";
 import { ResizableScene } from "../Login/ResizableScene";
+import { countRender, isPerfFlagOn } from "../../Utils/PerfFlags";
+
+/** Minimum time between two game steps with the `cap60` perf flag: 60 steps (hence renders) per second at most. */
+const MIN_STEP_INTERVAL = 1000 / 60;
 
 /**
  * A specialization of the main Phaser Game scene.
@@ -13,6 +17,8 @@ import { ResizableScene } from "../Login/ResizableScene";
  */
 export class Game extends Phaser.Game {
     private _isDirty = false;
+    private nextStepTime = 0;
+    private skippedDelta = 0;
 
     constructor(GameConfig: Phaser.Types.Core.GameConfig) {
         super(GameConfig);
@@ -37,6 +43,22 @@ export class Game extends Phaser.Game {
             return;
         }
 
+        // Phaser's own `fps.limit` is not used: it hands its leftover time to the step and carries it over too, so the
+        // physics runs up to 40% too fast. Skipped frames add their delta up instead, and the next step gets exactly it.
+        // The 1 ms tolerance keeps a 60 Hz screen from dropping frames on timestamp jitter.
+        if (isPerfFlagOn("cap60")) {
+            if (time < this.nextStepTime - 1) {
+                this.skippedDelta += delta;
+                return;
+            }
+            this.nextStepTime =
+                time - this.nextStepTime > MIN_STEP_INTERVAL
+                    ? time + MIN_STEP_INTERVAL
+                    : this.nextStepTime + MIN_STEP_INTERVAL;
+        }
+        delta += this.skippedDelta;
+        this.skippedDelta = 0;
+
         const eventEmitter = this.events;
 
         //  Global Managers like Input and Sound update in the prestep
@@ -56,7 +78,8 @@ export class Game extends Phaser.Game {
         eventEmitter.emit(Phaser.Core.Events.POST_STEP, time, delta);
 
         // This "if" is the changed introduced by the new "Game" class to avoid rendering unnecessarily.
-        if (SKIP_RENDER_OPTIMIZATIONS || this.isDirty()) {
+        if (SKIP_RENDER_OPTIMIZATIONS || isPerfFlagOn("alwaysRender") || this.isDirty()) {
+            countRender();
             const renderer = this.renderer;
 
             //  Run the Pre-render (clearing the canvas, setting background colors, etc)
@@ -100,8 +123,10 @@ export class Game extends Phaser.Game {
             ) {
                 // @ts-ignore
                 if (typeof scene.isDirty === "function") {
+                    // A paused tween changes nothing on screen: counting it would redraw every frame for as long as it
+                    // exists (the walk destination marker keeps one, paused, for the whole game).
                     // @ts-ignore
-                    const isDirty = scene.isDirty() || scene.tweens.getTweens().length > 0;
+                    const isDirty = scene.isDirty() || scene.tweens.getTweens().some((tween) => tween.isPlaying());
                     if (isDirty) {
                         return true;
                     }

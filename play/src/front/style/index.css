@@ -23,3 +23,9 @@
 @source "../../../pip-layout-test.html";
 /* Gitignored, so Tailwind skips it unless registered explicitly (see play/.gitignore). */
 @source "../external-modules";
+
+/* `noBlur` perf flag (see Utils/PerfFlags.ts): the GPU blurs each element again whenever the game below it redraws. */
+.perf-no-blur * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
