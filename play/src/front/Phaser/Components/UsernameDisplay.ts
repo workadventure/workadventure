@@ -54,7 +54,7 @@ export class UsernameDisplay {
         this.displayScale = this.getDisplayScale(zoomModifier);
         // The ancestor scale we cancel in applyStyles()/applyTransform() is measured from the DOM
         // layer, so invalidate it and re-apply at render time, once Phaser has updated the layer's
-        // transform for the new zoom. Applying immediately would measure the previous frame's scale.
+        // transform for the new zoom. Applying immediately would use the previous frame's scale.
         this.gameScene.usernameDomLayer.invalidateAncestorScale();
         this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
             this.applyStyles();
@@ -99,10 +99,11 @@ export class UsernameDisplay {
 
         this.gameScene.usernameDomLayer.addUsername(this.element);
 
-        // The immediate applyStyles() above may have measured the ancestor scale before Phaser
-        // applied the layer transform for this frame. Re-apply once at render time so the initial
-        // scale is measured against the real on-screen transform.
-        this.gameScene.usernameDomLayer.invalidateAncestorScale();
+        // The immediate applyStyles() above used the last measured ancestor scale, which is stale
+        // until the layer re-measures it at render time (first username, or a zoom change not
+        // rendered yet). Re-apply once at render time. Do not invalidate here: adding a username
+        // does not change the layer's scale, and a re-measure per username forces a layout of every
+        // username (seconds per minute when walking through a crowd).
         this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
             this.applyStyles();
         });
