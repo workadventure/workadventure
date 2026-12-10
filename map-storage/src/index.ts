@@ -189,7 +189,7 @@ app.get(
         Promise.resolve(verifyJWT(req, res, next)).catch(next);
     },
     compressFiles,
-    proxyFiles(fileSystem),
+    proxyFiles(fileSystem, "private, no-store"),
 );
 
 app.use(compressFiles, proxyFiles(fileSystem));
@@ -198,6 +198,7 @@ app.use(compressFiles, proxyFiles(fileSystem));
 if (fs.existsSync("dist-ui")) {
     app.use("/ui", compressFiles, express.static("dist-ui"));
     app.get("/ui/{*splat}", compressFiles, (req, res, next) => {
+        res.vary("Accept-Encoding");
         res.sendFile("index.html", { root: "dist-ui" });
     });
 }

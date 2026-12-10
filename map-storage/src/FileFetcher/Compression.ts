@@ -76,6 +76,7 @@ export function negotiateEncoding(acceptEncoding: string | undefined): ContentEn
         }
     }
 
+    const identityWeight = weights.get("identity") ?? 0;
     let best: ContentEncoding | undefined;
     let bestWeight = 0;
     for (const encoding of SUPPORTED_ENCODINGS) {
@@ -85,7 +86,7 @@ export function negotiateEncoding(acceptEncoding: string | undefined): ContentEn
             bestWeight = weight;
         }
     }
-    return best;
+    return bestWeight >= identityWeight ? best : undefined;
 }
 
 /** A compressed body is not byte-identical to the file, so its validator must be weak. */
@@ -121,8 +122,20 @@ function servedContentType(req: Request, res: Response): string | undefined {
 
 function applyWriteHeadHeaders(res: Response, headers: object): void {
     if (Array.isArray(headers)) {
+        const grouped = new Map<string, { name: string; values: string[] }>();
         for (let i = 0; i + 1 < headers.length; i += 2) {
-            res.setHeader(String(headers[i]), headers[i + 1] as HeaderValue);
+            const name = String(headers[i]);
+            const key = name.toLowerCase();
+            const value = String(headers[i + 1]);
+            const entry = grouped.get(key);
+            if (entry) {
+                entry.values.push(value);
+            } else {
+                grouped.set(key, { name, values: [value] });
+            }
+        }
+        for (const { name, values } of grouped.values()) {
+            res.setHeader(name, values.length === 1 ? values[0] : values);
         }
         return;
     }
