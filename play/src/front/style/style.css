@@ -1008,11 +1008,57 @@ div.emoji-picker {
     /* By default, we hide the name and only start showing it when the full GameScene is shown */
     display: none;
 
-    &.talking {
-        animation: sonar_talking 0.5s ease-out infinite;
-    }
+    /*
+     * Talking: three arcs ")))" leave each end of the label, 0.32 s apart, fading in then out and growing as they go.
+     * Only transform and opacity are animated, so the compositor runs it without repainting. Each arc needs its own
+     * element to fade on its own: the label's ::before/::after are the first arcs, the ::before/::after of the two
+     * .username-sonar spans (which are not animated, as their opacity would fade their arcs) are the next two.
+     */
+    --sonar-color: 255, 255, 255;
     &.speaker {
-        animation: sonar_speaker 0.5s ease-out infinite;
+        --sonar-color: 255, 240, 180;
+    }
+    & > .username-sonar {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+    }
+    &.talking,
+    &.speaker {
+        &::before,
+        &::after,
+        & > .username-sonar::before,
+        & > .username-sonar::after {
+            content: "";
+            position: absolute;
+            top: 50%;
+            width: calc(var(--username-dom-scale, 1) * 3.93px);
+            height: calc(var(--username-dom-scale, 1) * 16px);
+            margin-top: calc(var(--username-dom-scale, 1) * -8px);
+            background: rgba(var(--sonar-color), 0.9);
+            mask: var(--sonar-arc) center / contain no-repeat;
+            pointer-events: none;
+            opacity: 0;
+            animation: sonar_right 2s linear infinite;
+            animation-delay: calc(var(--sonar-index, 0) * 0.32s);
+        }
+        & > .username-sonar {
+            --sonar-index: 1;
+        }
+        & > .username-sonar + .username-sonar {
+            --sonar-index: 2;
+        }
+        &::after,
+        & > .username-sonar::after {
+            --sonar-arc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3.93 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M0.65 1.65A8.98 8.98 0 0 1 0.65 14.35'/%3E%3C/svg%3E");
+            left: calc(100% - var(--username-dom-scale, 1) * 2px);
+        }
+        &::before,
+        & > .username-sonar::before {
+            --sonar-arc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3.93 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M3.28 1.65A8.98 8.98 0 0 0 3.28 14.35'/%3E%3C/svg%3E");
+            right: calc(100% - var(--username-dom-scale, 1) * 2px);
+            animation-name: sonar_left;
+        }
     }
 
     /*
@@ -1034,7 +1080,11 @@ div.emoji-picker {
 
 /* Still, and fully white, for those who ask for less motion */
 @media (prefers-reduced-motion: reduce) {
-    .username-display .username-idle use {
+    .username-display .username-idle use,
+    .username-display::before,
+    .username-display::after,
+    .username-display > .username-sonar::before,
+    .username-display > .username-sonar::after {
         animation: none;
     }
 }
@@ -1043,21 +1093,25 @@ div.emoji-picker {
   display: flex;
 }
 
-@keyframes sonar_talking {
-    0%   { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,255,255, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,255,255, 0.2); }
-    70%  { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,255,255, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 14px)  rgba(255,255,255, 0); }
-    100% { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,255,255, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,255,255, 0); }
+@keyframes sonar_right {
+    0%        { transform: translateX(0) scale(0.85); opacity: 0; }
+    7.5%, 37.5% { opacity: 0.5; }
+    15%, 30%  { opacity: 0.87; }
+    22.5%     { opacity: 1; }
+    45%, 100% { transform: translateX(calc(var(--username-dom-scale, 1) * 10px)) scale(1.4); opacity: 0; }
+}
+
+@keyframes sonar_left {
+    0%        { transform: translateX(0) scale(0.85); opacity: 0; }
+    7.5%, 37.5% { opacity: 0.5; }
+    15%, 30%  { opacity: 0.87; }
+    22.5%     { opacity: 1; }
+    45%, 100% { transform: translateX(calc(var(--username-dom-scale, 1) * -10px)) scale(1.4); opacity: 0; }
 }
 
 @keyframes username_idle {
     0%, 20%, 100% { opacity: 0.3; transform: scale(1); }
     6.67%         { opacity: 1;   transform: scale(1.15); }
-}
-
-@keyframes sonar_speaker {
-    0%   { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.2); }
-    70%  { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 14px)  rgba(255,240,180, 0); }
-    100% { box-shadow: 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0.4), 0 0 0 calc(var(--username-dom-scale, 1) * 1.5px) rgba(255,240,180, 0); }
 }
 
 /* The map pan shortcut (MapPanShortcut.ts), over the cursors Phaser sets on the canvas when it hovers an object. */

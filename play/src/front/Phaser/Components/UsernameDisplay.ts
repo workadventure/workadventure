@@ -32,6 +32,12 @@ function createIdleIcon(): SVGSVGElement {
     }
     return svg;
 }
+function createSonarSpan(): HTMLSpanElement {
+    const span = document.createElement("span");
+    span.className = "username-sonar";
+    return span;
+}
+
 const PLAYER_NAME_BACKGROUND_RADIUS = 8;
 const PLAYER_NAME_PADDING = 4;
 
@@ -94,6 +100,9 @@ export class UsernameDisplay {
             this.idleDisplay.element,
             this.megaphoneDisplay.element,
             this.raisedHandDisplay.element,
+            // Hosts of the 2nd and 3rd sound-wave arcs of a talking user (see .username-sonar in style.css)
+            createSonarSpan(),
+            createSonarSpan(),
         );
         this.updateUsernameBackgroundColor(outlineColor);
 
