@@ -52,6 +52,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
     },
     help: {
         inConversation: "Trong một cuộc trò chuyện",
+        inScreenShare: "Trong khi chia sẻ màn hình",
         inMapEditor: "Trong trình chỉnh sửa bản đồ",
         inUserList: "Trong danh sách người dùng",
         inChat: "Trong khung chat",

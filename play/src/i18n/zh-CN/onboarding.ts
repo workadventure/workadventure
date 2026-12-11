@@ -45,6 +45,7 @@ export default {
     },
     help: {
         inConversation: "在对话中可用",
+        inScreenShare: "在屏幕共享时可用",
         inMapEditor: "在地图编辑器中可用",
         inUserList: "在用户列表中可用",
         inChat: "在聊天中可用",

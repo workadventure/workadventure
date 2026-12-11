@@ -51,6 +51,7 @@ export default {
     },
     help: {
         inConversation: "会話中に使えます",
+        inScreenShare: "画面共有中に使えます",
         inMapEditor: "マップエディターで使えます",
         inUserList: "ユーザーリストで使えます",
         inChat: "チャットで使えます",

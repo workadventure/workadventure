@@ -50,6 +50,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
     },
     help: {
         inConversation: "ระหว่างการสนทนา",
+        inScreenShare: "ระหว่างการแชร์หน้าจอ",
         inMapEditor: "ในตัวแก้ไขแผนที่",
         inUserList: "ในรายชื่อผู้ใช้",
         inChat: "ในแชท",

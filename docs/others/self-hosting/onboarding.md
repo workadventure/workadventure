@@ -306,7 +306,7 @@ first dot says where it is.
 
 | Anchor | |
 |---|---|
-| `conversation.annotate` | Annotation button of an enlarged screen share |
+| `conversation.annotate` | Pencil of a screen share, on its tile or enlarged, before drawing starts |
 
 **Map editor** (`mapEditor`)
 

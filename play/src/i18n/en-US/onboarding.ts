@@ -52,6 +52,7 @@ export default {
     help: {
         // Where the target of an item shows up, under an item of the Help menu that cannot start here.
         inConversation: "During a conversation",
+        inScreenShare: "During a screen share",
         inMapEditor: "In the map editor",
         inUserList: "In the user list",
         inChat: "In the chat",
