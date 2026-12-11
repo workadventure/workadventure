@@ -1,7 +1,6 @@
 <script lang="ts">
     import type { ShowSasCallbacks, Verifier } from "matrix-js-sdk/lib/crypto-api";
     import { VerificationRequestEvent, VerifierEvent, VerificationPhase } from "matrix-js-sdk/lib/crypto-api";
-    import { VerificationMethod } from "matrix-js-sdk/lib/types";
     import { Deferred } from "@workadventure/shared-utils";
     import { asError } from "catch-unknown";
     import Popup from "../../../Components/Modal/Popup.svelte";
@@ -25,16 +24,11 @@
 
     async function acceptToStartVerification() {
         try {
-            await request.accept();
-
-            // startVerification() can reject (e.g. "startVerification(): other device is unknown" when the
-            // initiator's device keys are not cached yet). Keep it inside the try/catch so the failure is
-            // surfaced instead of becoming a silent unhandled rejection that leaves both devices stuck.
-            verifier = await request.startVerification(VerificationMethod.Sas);
-
             request.on(VerificationRequestEvent.Change, handleChangeVerificationRequestEvent);
-
-            verifier.on(VerifierEvent.ShowSas, handleVerifierEventShowSas);
+            // The device that asked starts the emoji comparison once we are ready: WA by itself, Element when its
+            // user picks emoji. Starting it here as well would cross its start, and the SDK cancels both (it allows
+            // one verification per user at a time).
+            await request.accept();
         } catch (error) {
             console.error("Failed to accept verification request:", error);
             console.error(asError(error).message);
@@ -69,16 +63,20 @@
             donePromise: doneDeferred.promise,
             isThisDeviceVerification: request.initiatedByMe,
         });
-
-        verifier.verify().catch((error) => {
-            console.error("error with verify ...", error);
-            errorLabel = $LL.chat.askStartVerificationModal.startFailed();
-            doneDeferred.reject();
-            verifier?.off(VerifierEvent.ShowSas, handleVerifierEventShowSas);
-            request.off(VerificationRequestEvent.Change, handleChangeVerificationRequestEvent);
-        });
     };
     const handleChangeVerificationRequestEvent = () => {
+        if (request.phase === VerificationPhase.Started && !verifier && request.verifier) {
+            verifier = request.verifier;
+            verifier.on(VerifierEvent.ShowSas, handleVerifierEventShowSas);
+            // Accepts their start: the emojis come once both devices have exchanged keys.
+            verifier.verify().catch((error) => {
+                console.error("error with verify ...", error);
+                errorLabel = $LL.chat.askStartVerificationModal.startFailed();
+                doneDeferred.reject();
+                verifier?.off(VerifierEvent.ShowSas, handleVerifierEventShowSas);
+                request.off(VerificationRequestEvent.Change, handleChangeVerificationRequestEvent);
+            });
+        }
         if (request.phase === VerificationPhase.Done) {
             doneDeferred.resolve();
             verifier?.off(VerifierEvent.ShowSas, handleVerifierEventShowSas);
