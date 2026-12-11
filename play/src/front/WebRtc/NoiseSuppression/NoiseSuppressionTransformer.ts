@@ -37,6 +37,9 @@ interface WorkletHandle {
 }
 
 const DTLN_SAMPLE_RATE = 16000;
+/** How long the context may stay suspended, sending silence, before we fall back to the raw microphone. */
+const SUSPENDED_FALLBACK_MS = 1000;
+
 export class NoiseSuppressionTransformer {
     public readonly engine: NoiseSuppressionEngine;
     private readonly audioContext: AudioContext;
@@ -49,6 +52,7 @@ export class NoiseSuppressionTransformer {
     private destinationNode: MediaStreamAudioDestinationNode | undefined;
     private outputTrack: MediaStreamTrack | undefined;
     private inputTrack: MediaStreamTrack | undefined;
+    private suspendedTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(options: NoiseSuppressionTransformerOptions) {
         this.engine = options.engine;
@@ -240,14 +244,27 @@ export class NoiseSuppressionTransformer {
 
     private readonly resumeIfSuspended = (): void => {
         if (this.audioContext.state !== "suspended" || !this.outputTrack) {
+            clearTimeout(this.suspendedTimer);
+            this.suspendedTimer = undefined;
             return;
         }
-        this.audioContext.resume().catch((error: unknown) => {
-            // Silence is worse than noise: give up so the controller falls back to the raw microphone.
-            console.warn("Could not resume the noise suppression AudioContext", error);
+        // Silence is worse than noise: give up so the controller falls back to the raw microphone, when resume()
+        // fails or when it never settles (a browser waiting for a user gesture leaves it pending).
+        const giveUp = (): void => {
             this.lastProcessorStatus = "error";
             this.onStatusChange?.({ status: "error", message: "Noise suppression was suspended by the browser." });
+        };
+        this.audioContext.resume().catch((error: unknown) => {
+            console.warn("Could not resume the noise suppression AudioContext", error);
+            giveUp();
         });
+        this.suspendedTimer ??= setTimeout(() => {
+            this.suspendedTimer = undefined;
+            if (this.audioContext.state === "suspended" && this.outputTrack) {
+                console.warn(`The noise suppression AudioContext stayed suspended for ${SUSPENDED_FALLBACK_MS} ms`);
+                giveUp();
+            }
+        }, SUSPENDED_FALLBACK_MS);
     };
 
     public async closeAndDestroy(): Promise<void> {
