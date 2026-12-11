@@ -40,7 +40,24 @@
 
     let isSmallScreen = $derived(actionBarWidth < 640);
 
+    // On a small bar, Tools goes straight to the burger menu: it would push out Login and the map's own
+    // buttons, which matter more there (the map editor is not available on mobile anyway).
+    let barMenuItems = $derived(
+        isSmallScreen ? $rightActionBarMenuItems.filter((item) => item.id !== "maps") : $rightActionBarMenuItems,
+    );
+    $effect(() => {
+        if (isSmallScreen) {
+            $rightActionBarMenuItems.find((item) => item.id === "maps")?.fallsInBurgerMenuStore.set(true);
+        }
+    });
+
+    // The right bar overflows on its left: the buttons that fall into the burger menu are always the leftmost ones,
+    // so the first button still shown is the one right after a hidden one. The "first" computed in the store from
+    // the list index cannot know that.
+    let hiddenItems: Record<string, boolean> = $state({});
+
     function onMenuItemVisibilityChange(isVisible: boolean, button: RightMenuItem) {
+        hiddenItems[button.id] = !isVisible;
         button.fallsInBurgerMenuStore.set(!isVisible);
     }
 </script>
@@ -148,7 +165,7 @@
                 <div id="action-wrapper" class="flex flex-1 justify-end gap-1 @md/actions:gap-2 @xl/actions:gap-4">
                     <div class="flex flex-row flex-0 gap-0">
                         {#if rightDiv}
-                            {#each $rightActionBarMenuItems as button, index (button.id)}
+                            {#each barMenuItems as button, index (button.id)}
                                 {@const ButtonComponent = button.component}
                                 <VisibilityChecker
                                     parent={rightDiv}
@@ -156,7 +173,9 @@
                                 >
                                     <ButtonComponent
                                         {...button.props}
-                                        classList={button.props.last && index !== $rightActionBarMenuItems.length - 1
+                                        first={button.props.first ||
+                                            (index > 0 && hiddenItems[barMenuItems[index - 1].id])}
+                                        classList={button.props.last && index !== barMenuItems.length - 1
                                             ? "me-1 @md/actions:me-2 @xl/actions:me-4"
                                             : ""}
                                     />
