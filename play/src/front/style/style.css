@@ -1018,7 +1018,9 @@ div.emoji-picker {
     &.speaker {
         --sonar-color: 255, 240, 180;
     }
+    /* Shown only for the full waves: even empty, 340 names' spans cost about 1 ms per frame when Wokas walk */
     & > .username-sonar {
+        display: none;
         position: absolute;
         inset: 0;
         pointer-events: none;
@@ -1043,6 +1045,7 @@ div.emoji-picker {
             animation-delay: calc(var(--sonar-index, 0) * 0.32s);
         }
         & > .username-sonar {
+            display: block;
             --sonar-index: 1;
         }
         & > .username-sonar + .username-sonar {
