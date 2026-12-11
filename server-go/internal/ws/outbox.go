@@ -63,11 +63,17 @@ func (q *moveQueue) reset() {
 // Positions are merged as they arrive (moveQueue), so a slow client gets the latest position of each player rather
 // than all of them. If the queue still fills up, the session is closed: the client reconnects from scratch.
 // It never grows past limit, unlike the unbounded resume buffer that let a TS pusher reach 2.2 GB.
+//
+// The writer is woken up only when it has something to do now: a direct message, or the first message of a batch.
+// While its batch timer runs (batching), later batched messages wait here and are taken when the timer fires, so a
+// busy zone costs one wake-up per batch instead of one per message. Past half the limit the writer is woken up anyway,
+// so that the limit still measures what a client fails to read, not what one batch holds.
 type outbox struct {
 	mu       sync.Mutex
 	q        moveQueue
 	limit    int
 	closed   bool
+	batching bool // the writer's batch timer runs: it takes the queue when the timer fires
 	wake     chan struct{}
 	overflow func()
 }
@@ -83,7 +89,7 @@ func (o *outbox) push(m *core.Msg) {
 		return
 	}
 	if o.q.replaces(m) {
-		// Its slot was queued with a wake-up the writer has not acted on yet: no new one needed.
+		// Its slot is already queued, so the writer will take it: no new wake-up needed.
 		o.q.push(m)
 		o.mu.Unlock()
 		metrics.CoalescedPositions.Inc()
@@ -98,10 +104,29 @@ func (o *outbox) push(m *core.Msg) {
 		return
 	}
 	o.q.push(m)
+	wake := !m.Batched || !o.batching || len(o.q.items) >= o.limit/2
 	o.mu.Unlock()
+	if wake {
+		o.signal()
+	}
+}
+
+func (o *outbox) signal() {
 	select {
 	case o.wake <- struct{}{}:
 	default:
+	}
+}
+
+// setBatching is called by the writer once it has handled what it took: whether its batch timer runs. A writer that
+// stops batching is woken up again for what was queued meanwhile without a wake-up.
+func (o *outbox) setBatching(on bool) {
+	o.mu.Lock()
+	o.batching = on
+	pending := !on && len(o.q.items) > 0
+	o.mu.Unlock()
+	if pending {
+		o.signal()
 	}
 }
 

@@ -181,21 +181,10 @@ func (s *Session) writeLoop() {
 		entries = entries[:0]
 		pending.reset()
 	}
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case <-timer.C:
-			armed = false
-			flush()
-			continue
-		case <-appPing.C:
-			pending.push(pingMsg)
-			flush()
-			continue
-		case <-s.out.wake:
-		}
+	// drain handles what the outbox holds. It reports false once the session must end.
+	drain := func() bool {
 		items = s.out.take(items)
+		defer clear(items)
 		for _, m := range items {
 			if m.Batched {
 				if pending.push(m) {
@@ -211,12 +200,33 @@ func (s *Session) writeLoop() {
 			flush()
 			if c, ok := closing(m); ok {
 				go s.destroy(statusSessionDestroyed, "Back lost: "+c.reason)
-				return
+				return false
 			}
 			payload := s.encodeDirect(m)
 			s.t.emit(s.ctx, func(n uint32) []byte { return directFrame(n, payload) })
 		}
-		clear(items)
+		return true
+	}
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-timer.C:
+			armed = false
+			// What the outbox kept for this batch joins it (outbox.batching).
+			if !drain() {
+				return
+			}
+			flush()
+		case <-appPing.C:
+			pending.push(pingMsg)
+			flush()
+		case <-s.out.wake:
+			if !drain() {
+				return
+			}
+		}
+		s.out.setBatching(armed)
 	}
 }
 

@@ -146,3 +146,53 @@ func TestResumeBudgetIsSharedAndGivenBack(t *testing.T) {
 		t.Fatal("without a buffer, only a client that missed nothing resumes")
 	}
 }
+
+// While the writer's batch timer runs, batched messages wait for it without waking it up; a direct message, a
+// queue half full, or a writer that stops batching with messages left still wake it.
+func TestTheWriterIsWokenOncePerBatch(t *testing.T) {
+	o := newOutbox(8, func() {})
+	woken := func() bool {
+		select {
+		case <-o.wake:
+			return true
+		default:
+			return false
+		}
+	}
+	o.push(moved(1, 1))
+	if !woken() {
+		t.Fatal("the first message of a batch wakes the writer")
+	}
+	o.take(nil)
+	o.setBatching(true)
+	o.push(moved(2, 1))
+	o.push(moved(3, 1))
+	if woken() {
+		t.Fatal("a batched message waits for the batch timer")
+	}
+	o.push(moved(4, 1))
+	o.push(moved(5, 1)) // 4 of 8
+	if !woken() {
+		t.Fatal("a queue half full wakes the writer")
+	}
+	o.take(nil)
+	o.push(core.NewMsg(core.UserLeft{UserID: 9}, false))
+	if !woken() {
+		t.Fatal("a direct message wakes the writer")
+	}
+	o.take(nil)
+	o.push(moved(6, 1))
+	if woken() {
+		t.Fatal("still batching")
+	}
+	o.setBatching(false)
+	if !woken() {
+		t.Fatal("a writer that stops batching is woken up for what is left")
+	}
+	o.take(nil)
+	o.setBatching(false)
+	o.push(moved(7, 1))
+	if !woken() {
+		t.Fatal("outside a batch, a batched message wakes the writer")
+	}
+}

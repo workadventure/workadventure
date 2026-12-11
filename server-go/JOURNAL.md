@@ -890,3 +890,21 @@ Décision de Yannis (via le socle) : les bibliothèques connues de l'écosystèm
 - `livekit.spec.ts` : 5 sur 5 ; `recording.spec.ts` : 4 sur 5, puis `:62` rejoué seul 2 sur 2. L'échec venait d'une egress lente à
   démarrer (la modale attend 10 s), comme au premier passage avec minio : c'est de l'instabilité, pas le SDK.
 - +104 / -190 lignes.
+
+### 11/12, le writer n'est plus réveillé à chaque message
+
+- Le profil du fan-out montrait ~60 % du CPU dans l'ordonnanceur : `outbox.push` réveillait le goroutine d'écriture à chaque message,
+  alors qu'il n'envoie qu'une trame par fenêtre de 100 ms.
+- Désormais, l'outbox sait si le minuteur de batch du writer tourne (`batching`). Pendant ce temps, les messages batchés attendent
+  dans l'outbox et le writer les prend quand le minuteur expire. Le writer est réveillé pour un message direct, pour le premier
+  message d'un batch, ou quand la file atteint la moitié de sa limite : la limite mesure toujours ce qu'un client ne lit pas.
+- Microbenchmark du fan-out (CPU en ms, médiane de 3, avant et après en alternance sur la même machine) :
+
+| | Mvts 300 (/s) | Mvts 700 (/s) | Arrivées 300 | Arrivées 700 |
+|---|---|---|---|---|
+| 10 cœurs, avant | 284 | 1 731 | 165 | 593 |
+| 10 cœurs, après | 79 | 330 | 108 | 412 |
+| 1 cœur, avant | 72 | 248 | 55 | 218 |
+| 1 cœur, après | 67 | 252 | 58 | 210 |
+
+- Sur un cœur rien ne change : le surcoût venait des réveils répartis entre cœurs. `go test -race ./...` passe.
