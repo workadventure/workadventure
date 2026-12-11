@@ -1,3 +1,4 @@
+import type { ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { publicTestMapUrl } from "./utils/urls";
 import { getPage, logIn } from "./utils/auth";
@@ -5,6 +6,17 @@ import Map from "./utils/map";
 import Menu from "./utils/menu";
 import { expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
 import { getMiniWindow, getWorldPage, isMiniWindowShown, launchDesktopApp } from "./utils/desktop";
+
+/**
+ * Hides WA, as when the user goes to work in another app. The app first shows and focuses its window once the world
+ * page has loaded, which can come after the login: shown or focused after the hide, WA would count as back. Wait for it.
+ */
+async function hideWa(app: ElectronApplication, page: Page): Promise<void> {
+    const mainWindow = await app.browserWindow(page);
+    await expect.poll(() => mainWindow.evaluate((window) => window.isVisible())).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+    await mainWindow.evaluate((window) => window.hide());
+}
 
 test("the mini window opens while WA is hidden and closes once the bubble ends", async ({ browser }) => {
     const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
@@ -20,7 +32,7 @@ test("the mini window opens while WA is hidden and closes once the bubble ends",
 
     // WA hidden. Not minimized: minimize() does nothing without a window manager, as under xvfb. Like a
     // minimized page, the world page then gets no animation frames (though it still says it is visible).
-    await (await app.browserWindow(alice)).evaluate((window) => window.hide());
+    await hideWa(app, alice);
     await expect.poll(() => isMiniWindowShown(app)).toBe(true);
     const gotFrame = alice.evaluate(
         () =>
@@ -47,7 +59,7 @@ test("a mini window opened by hand stays once the bubble ends", async ({ browser
     await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
     await expect.poll(() => isMiniWindowShown(app)).toBe(true);
     // Then the user goes to work in another app.
-    await (await app.browserWindow(alice)).evaluate((window) => window.hide());
+    await hideWa(app, alice);
 
     await using bob = await getPage(browser, "Bob", url);
     await Map.teleportToPosition(bob, 4 * 32 + 16, 4 * 32);
@@ -68,7 +80,7 @@ test("a visitor shown in the mini window does not end away mode; one click does"
     await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
     // Alice goes to work in another app before anyone comes: away mode. Without a window manager (xvfb), hiding
     // the window does not take the focus from the page: blur it ourselves.
-    await (await app.browserWindow(alice)).evaluate((window) => window.hide());
+    await hideWa(app, alice);
     await alice.evaluate(() => window.dispatchEvent(new Event("blur")));
 
     await using bob = await getPage(browser, "Bob", url);
@@ -102,7 +114,7 @@ test("turning a device on from the mini window ends away mode", async ({ browser
     // Alice turned her camera and microphone off herself, then went to work in another app: away mode.
     await Menu.turnOffCamera(alice);
     await Menu.turnOffMicrophone(alice);
-    await (await app.browserWindow(alice)).evaluate((window) => window.hide());
+    await hideWa(app, alice);
     await alice.evaluate(() => window.dispatchEvent(new Event("blur")));
 
     await using bob = await getPage(browser, "Bob", url);
