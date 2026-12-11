@@ -17,10 +17,18 @@ import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { CharacterLayerManager } from "../../../Phaser/Entity/CharacterLayerManager";
 import type { PlayerInterface } from "../../../Phaser/Game/PlayerInterface";
-import type { ChatConnectionInterface, ChatMessage, ChatRoom } from "../../../Chat/Connection/ChatConnection";
+import {
+    hasChatRoomNotificationControl,
+    type ChatConnectionInterface,
+    type ChatMessage,
+    type ChatRoom,
+} from "../../../Chat/Connection/ChatConnection";
+import { mentionsToPlainText } from "../../../Chat/Mentions";
+import { decodeHtmlEntities } from "../../../Chat/decodeHtmlEntities";
 import { buildMiniWindowAgenda, type MiniWindowAgenda } from "../../../Api/Desktop/MiniWindowAgenda";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { getColorHexOfStatus, getStatusLabel } from "../../../Utils/AvailabilityStatus";
+import { shouldPreviewMessage, type MiniWindowPreview } from "./miniWindowMessagePreview";
 
 /** The availability statuses the user picks, as the mini window's status dots name them. */
 export type MiniWindowStatus = "online" | "busy" | "back_in_a_moment" | "do_not_disturb";
@@ -269,7 +277,7 @@ function lastMessage(messages: readonly ChatMessage[]): { preview: string; at: n
  * The chat of the mini window: the bubble's proximity chat and the Matrix conversations, and the one that
  * is open. Made when the mini window opens, destroyed when it closes (every subscription goes with it).
  */
-export function createMiniWindowChat() {
+export function createMiniWindowChat(isLooking: () => boolean = () => true) {
     const unsubscribers: Unsubscriber[] = [];
     let connection: ChatConnectionInterface | undefined;
     let disposed = false;
@@ -280,6 +288,58 @@ export function createMiniWindowChat() {
     const status = writable<"connecting" | "online" | "unavailable">("connecting");
     const selectedId = writable<string | null>(null);
     const selected = writable<{ id: string; name: string; room: ChatRoom } | null>(null);
+    // The conversation on screen in the mini window: its messages are read as they come.
+    const visibleId = writable<string | null>(null);
+    // The last message that arrived, and how many came after it while it showed.
+    const preview = writable<(MiniWindowPreview & { more: number }) | null>(null);
+    const openedAt = Date.now();
+    // Every message acted on: a deleted last message brings back an older one, not news.
+    const seenMessageIds = new Set<string>();
+    let nearbyUnread = 0;
+    let nearbyMentions = 0;
+
+    /** Called with a conversation's last message each time its messages change: acts once per new message. */
+    const onLastMessage = (
+        conversation: Pick<MiniWindowPreview, "conversationId" | "kind" | "conversationName">,
+        message: ChatMessage | undefined,
+        muted: boolean,
+    ): void => {
+        const id = conversation.conversationId;
+        if (!message || seenMessageIds.has(message.id)) return;
+        seenMessageIds.add(message.id);
+        // The bubble's "X joined" / "X left" lines are not messages.
+        if (!message.sender || message.type === "incoming" || message.type === "outcoming") return;
+        const content = get(message.content);
+        const mentionsMe = content.mentionsMe === true;
+        const visible = get(visibleId) === id;
+        const sentAt = message.date instanceof Date ? message.date.getTime() : 0;
+        // Read as it comes only while the user is in the mini window: it may stay open while they are away.
+        if (visible && id !== NEARBY_CONVERSATION_ID && isLooking()) roomOf(id)?.setTimelineAsRead();
+        if (id === NEARBY_CONVERSATION_ID && !visible && !message.isMyMessage && sentAt >= openedAt) {
+            nearbyUnread++;
+            if (mentionsMe) nearbyMentions++;
+        }
+        const show = shouldPreviewMessage({
+            mine: message.isMyMessage,
+            sentAt,
+            since: openedAt,
+            visible,
+            muted,
+            mentionsMe,
+            doNotDisturb: get(requestedStatusStore) === AvailabilityStatus.DO_NOT_DISTURB,
+        });
+        if (!show) return;
+        const current = get(preview);
+        preview.set({
+            ...conversation,
+            senderName: message.sender?.username ?? "",
+            body: decodeHtmlEntities(mentionsToPlainText(content.body ?? "")),
+            mentionsMe,
+            more: current ? current.more + 1 : 0,
+        });
+    };
+    const mutedStore = (room: ChatRoom) =>
+        hasChatRoomNotificationControl(room) ? room.areNotificationsMuted : readable(false);
 
     const roomOf = (id: string): ChatRoom | undefined => {
         try {
@@ -352,7 +412,13 @@ export function createMiniWindowChat() {
                             const emit = () =>
                                 set(
                                     entries.map(({ room, kind }): MiniWindowConversation => {
-                                        const last = lastMessage(get(room.messages));
+                                        const messages = get(room.messages);
+                                        onLastMessage(
+                                            { conversationId: room.id, kind, conversationName: get(room.name) },
+                                            messages[messages.length - 1],
+                                            get(mutedStore(room)),
+                                        );
+                                        const last = lastMessage(messages);
                                         return {
                                             id: room.id,
                                             name: get(room.name),
@@ -414,19 +480,31 @@ export function createMiniWindowChat() {
                     roomUnsubscribe = manager.activeRoomStore.subscribe((room) => {
                         messagesUnsubscribe?.();
                         messagesUnsubscribe = undefined;
+                        // Another bubble, another conversation: its unread count starts over.
+                        nearbyUnread = 0;
+                        nearbyMentions = 0;
                         if (!room) {
                             nearby.set(null);
                         } else {
                             messagesUnsubscribe = room.messages.subscribe((messages) => {
                                 const last = lastMessage(messages);
+                                onLastMessage(
+                                    {
+                                        conversationId: NEARBY_CONVERSATION_ID,
+                                        kind: "nearby",
+                                        conversationName: get(LL).chat.proximity(),
+                                    },
+                                    messages[messages.length - 1],
+                                    get(room.areNotificationsMuted),
+                                );
                                 nearby.set({
                                     id: NEARBY_CONVERSATION_ID,
                                     name: get(LL).chat.proximity(),
                                     kind: "nearby",
                                     preview: last.preview,
                                     lastActivityAt: last.at,
-                                    unreadCount: 0,
-                                    highlightCount: 0,
+                                    unreadCount: nearbyUnread,
+                                    highlightCount: nearbyMentions,
                                     woka: get(currentPlayerWokaStore),
                                 });
                             });
@@ -447,12 +525,31 @@ export function createMiniWindowChat() {
     return {
         conversations,
         status: { subscribe: status.subscribe } as Readable<"connecting" | "online" | "unavailable">,
+        preview: { subscribe: preview.subscribe } as Readable<(MiniWindowPreview & { more: number }) | null>,
+        dismissPreview() {
+            preview.set(null);
+        },
+        /** The conversation on screen in the mini window, or null: it is read as messages arrive. */
+        setVisible(id: string | null) {
+            visibleId.set(id);
+            if (id === null) return;
+            if (get(preview)?.conversationId === id) preview.set(null);
+            if (id === NEARBY_CONVERSATION_ID) {
+                nearbyUnread = 0;
+                nearbyMentions = 0;
+                nearby.update((conversation) =>
+                    conversation ? { ...conversation, unreadCount: 0, highlightCount: 0 } : conversation,
+                );
+            } else {
+                roomOf(id)?.setTimelineAsRead();
+            }
+        },
         selected: { subscribe: selected.subscribe } as Readable<{
             id: string;
             name: string;
             room: ChatRoom;
         } | null>,
-        /** Open a conversation, marking it read (an explicit choice only). */
+        /** Open a conversation, marking it read: the user chose it. */
         open(id: string) {
             selectedId.set(id);
             if (id !== NEARBY_CONVERSATION_ID) roomOf(id)?.setTimelineAsRead();
