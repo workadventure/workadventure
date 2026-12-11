@@ -8,7 +8,6 @@ import type {
     EntityPrefab,
     WAMEntityData,
 } from "@workadventure/map-editor";
-import { GameMapProperties } from "@workadventure/map-editor";
 import { deepmergeInto } from "deepmerge-ts";
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
@@ -16,10 +15,6 @@ import type { ActionsMenuAction } from "../../Stores/ActionsMenuStore";
 import { actionsMenuStore } from "../../Stores/ActionsMenuStore";
 import { mapEditorModeStore } from "../../Stores/MapEditorStore";
 import { createColorStore } from "../../Stores/OutlineColorStore";
-import { getImageCoWebsiteTitle, ImageCoWebsite, isImageCoWebsiteUrl } from "../../WebRtc/CoWebsite/ImageCoWebsite";
-import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
-import { coWebsites } from "../../Stores/CoWebsiteStore";
-import { scriptUtils } from "../../Api/ScriptUtils";
 import type { ActivatableInterface } from "../Game/ActivatableInterface";
 import { GameScene } from "../Game/GameScene";
 import type { OutlineableInterface } from "../Game/OutlineableInterface";
@@ -34,11 +29,6 @@ export enum EntityEvent {
     Moved = "EntityEvent:Moved",
     Updated = "EntityEvent:Updated",
     Delete = "EntityEvent:Delete",
-    /**
-     * Any change done to this Entity properties. Adding new one, deleting or modifying existing one.
-     * We send whole array of properties with this event.
-     */
-    PropertyActivated = "EntityEvent:PropertyActivated",
 }
 
 export const DEFAULT_ACTIVABLE_RADIUS = 14;
@@ -414,30 +404,18 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
             return [];
         }
         const actions: ActionsMenuAction[] = [];
-        const properties = this.entityData.properties;
+        const handlers = (this.scene as GameScene).propertyHandlers;
 
-        for (const property of properties) {
+        for (const property of this.entityData.properties) {
             switch (property.type) {
                 //TODO: see if we add livekit here
                 case "jitsiRoomProperty": {
-                    const roomName = property.roomName;
-                    const roomConfig = property.jitsiRoomConfig;
                     actions.push({
                         actionName: property.buttonLabel ?? "",
                         protected: true,
                         priority: 1,
                         callback: () => {
-                            this.emit(
-                                EntityEvent.PropertyActivated,
-                                {
-                                    propertyName: GameMapProperties.JITSI_ROOM,
-                                    propertyValue: roomName,
-                                },
-                                {
-                                    propertyName: GameMapProperties.JITSI_CONFIG,
-                                    propertyValue: JSON.stringify(roomConfig),
-                                },
-                            );
+                            handlers.jitsiRoomProperty.activate(property);
                             actionsMenuStore.clear();
                         },
                     });
@@ -446,86 +424,34 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
                 case "openWebsite": {
                     // TODO add description to the empty interaction
                     if (!property.link) break;
-                    const link = property.link;
-                    const newTab = property.newTab;
                     actions.push({
                         actionName: property.buttonLabel ?? "",
                         protected: true,
                         priority: 1,
                         callback: () => {
-                            if (newTab) {
-                                // Not routed through EntityEvent.PropertyActivated: that path only reacts to
-                                // values that change, so the same link could not be opened twice in a row.
-                                scriptUtils.openTab(link);
-                            } else {
-                                const coWebsite = new SimpleCoWebsite(
-                                    new URL(link),
-                                    property.allowAPI,
-                                    property.policy,
-                                    property.width,
-                                    property.closable,
-                                );
-                                try {
-                                    coWebsites.add(coWebsite);
-                                } catch (error) {
-                                    console.error("Error during loading a co-website: " + coWebsite.getUrl(), error);
-                                }
-                            }
+                            handlers.openWebsite.activate(property);
                             actionsMenuStore.clear();
                         },
                     });
                     break;
                 }
                 case "playAudio": {
-                    const playAudioProperty = property;
                     actions.push({
                         actionName: property.buttonLabel ?? "",
                         protected: true,
                         priority: 1,
-                        callback: () => {
-                            // Not routed through EntityEvent.PropertyActivated: that path only
-                            // reacts to values that change, so the same sound could not be played
-                            // twice in a row, and it carries the URL alone, losing the volume.
-                            (this.scene as GameScene).getEntityAudioManager().play(this.entityId, playAudioProperty);
-                        },
+                        callback: () => handlers.playAudio.activate(this.entityId, property),
                     });
                     break;
                 }
                 case "openFile": {
                     if (!property.link) break;
-                    const newTab = property.newTab;
                     actions.push({
                         actionName: property.buttonLabel ?? "",
                         protected: true,
                         priority: 1,
                         callback: async () => {
-                            const answer = await (this.scene as GameScene).connection?.queryMapStorageJwtToken();
-                            const link = property.link + (answer && answer.jwt ? `?token=${answer.jwt}` : "");
-
-                            if (newTab) {
-                                scriptUtils.openTab(link);
-                            } else {
-                                const url = new URL(link);
-                                const coWebsite = isImageCoWebsiteUrl(url)
-                                    ? new ImageCoWebsite(
-                                          url,
-                                          property.name ?? getImageCoWebsiteTitle(url),
-                                          property.width,
-                                          property.closable,
-                                      )
-                                    : new SimpleCoWebsite(
-                                          url,
-                                          false, // No need for API in file viewer
-                                          property.policy,
-                                          property.width,
-                                          property.closable,
-                                      );
-                                try {
-                                    coWebsites.add(coWebsite);
-                                } catch (error) {
-                                    console.error("Error during loading a co-website: " + coWebsite.getUrl(), error);
-                                }
-                            }
+                            await handlers.openFile.activate(property);
                             actionsMenuStore.clear();
                         },
                     });
