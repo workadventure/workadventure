@@ -134,6 +134,33 @@ describe("encodeBatchFrame", () => {
         expect(encodeSubMessage).toHaveBeenCalledTimes(4);
     });
 
+    it("writes the bytes of the generated codec for large batches of shared and unshared sub-messages", () => {
+        // Deterministic pseudo-random sizes and arrangements, so a failure can be replayed.
+        let seed = 7153;
+        const random = (max: number): number => {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+            return seed % max;
+        };
+        for (let frame = 0; frame < 50; frame += 1) {
+            const raw = Array.from({ length: random(400) }, () =>
+                random(3) === 0 ? error("x".repeat(random(3_000))) : userLeft(random(1_000_000)),
+            );
+            const payload: BatchEntry[] = raw.map((subMessage) =>
+                random(4) === 0 ? subMessage : encodeBatchEntry(subMessage),
+            );
+            const nonce = random(2_147_483_647);
+
+            expectSameBytes(encodeBatchFrame(nonce, payload), generatedFrame(nonce, raw));
+        }
+    });
+
+    it("returns a frame that owns a buffer of exactly its size", () => {
+        const frame = encodeBatchFrame(3, [encodeBatchEntry(userLeft(1)), userLeft(2)]);
+
+        expect(frame.byteOffset).toBe(0);
+        expect(frame.buffer.byteLength).toBe(frame.byteLength);
+    });
+
     it("builds a frame that the frames built after it do not change", () => {
         const subMessage = encodeBatchEntry(userLeft(42));
         const first = encodeBatchFrame(1, [subMessage]);
