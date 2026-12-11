@@ -97,6 +97,9 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
             throw new Error("UserUUID is undefined, this is not supposed to happen.");
         }
 
+        // On a shared browser, never restore the session another WorkAdventure user opened.
+        await this.dropSessionOfAnotherUser();
+
         // The login token, if the page landed with one, was already exchanged (see exchangeLoginToken()): the
         // session to restore is the stored one.
         const {
@@ -165,8 +168,9 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
     /**
      * Swaps the login token Synapse's SSO flow hands the page for a Matrix session, and stores that session.
      *
-     * The token is single use and lives two minutes, so it is spent as soon as the page lands with it, and it is
-     * never stored: a stored token outlived its two minutes, was shared by every tab and replayed by each of them.
+     * The token is single use and short-lived (two minutes with Synapse, 30 seconds with MAS), so it is spent as soon
+     * as the page lands with it, and it is never stored: a stored token outlived its lifetime, was shared by every
+     * tab and replayed by each of them.
      *
      * When the homeserver refuses the token, this throws an InvalidLoginTokenError straight away. When it does not
      * answer, the token was most likely never spent, so the exchange is retried a few times first.
@@ -177,7 +181,7 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
         } catch (e) {
             const [retryDelayMs, ...nextRetryDelaysMs] = retryDelaysMs;
             if (e instanceof InvalidLoginTokenError || retryDelayMs === undefined) {
-                this.dropSessionOfAnotherUser();
+                await this.dropSessionOfAnotherUser();
                 throw e;
             }
             console.warn("Unable to exchange the Matrix login token, retrying", e);
@@ -189,15 +193,24 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
     }
 
     /**
-     * Once the exchange gives up, the chat falls back on the session this browser already holds. On a shared browser,
-     * that can be the session of the previous WorkAdventure user (their token expired, and the next user logged in
-     * without a logout clearing it): keep it only if the current user opened it.
+     * On a shared browser, the stored session can be the previous WorkAdventure user's (their token expired, and the
+     * next user logged in without a logout clearing it): keep it only if the current user opened it. The other
+     * user's session is logged out first, so that its device and token do not outlive it.
      */
-    private dropSessionOfAnotherUser(): void {
+    private async dropSessionOfAnotherUser(): Promise<void> {
         const owner = this.localUserStore.getMatrixSessionOwner();
-        if (!owner || owner !== this.localUserStore.getLocalUser()?.uuid) {
-            this.localUserStore.clearMatrixSession();
+        if (owner && owner === this.localUserStore.getLocalUser()?.uuid) {
+            return;
         }
+        const accessToken = this.localUserStore.getMatrixAccessToken();
+        if (accessToken) {
+            try {
+                await this._createClient({ baseUrl: this.baseUrl, accessToken, localTimeoutMs: 10_000 }).logout();
+            } catch (e) {
+                console.warn("Unable to log out the Matrix session of another user", e);
+            }
+        }
+        this.localUserStore.clearMatrixSession();
     }
 
     private async loginWithToken(loginToken: string): Promise<void> {
