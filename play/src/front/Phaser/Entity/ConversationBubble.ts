@@ -29,8 +29,11 @@ export class ConversationBubble extends Graphics {
     private readonly kOutside = 20; // angular sharpness of the bump from players outside the bubble
     private readonly amp = 20; // max deformation per avatar (px)
     private readonly segments = 64; // angular samples (higher = smoother)
-    private readonly speed = 0.1; // If set to 1, the bubble size instantly matches the avatars position. Set between 0 and 1 to have a smooth transition.
-    private readonly stopAnimationThreshold = 0.1; // As long as one of the radii changes more than this value, the bubble is considered animating.
+    // The gap between a radius and its target shrinks by a factor e every easingTimeConstantMs, whatever the frame rate
+    // (160 ms is the former 10% of the gap per frame at 60 fps). Easing per frame instead made a bubble animate for the
+    // same number of frames at any frame rate: about 3 s at 9 fps, which kept the busiest frames busy.
+    private readonly easingTimeConstantMs = 160;
+    private readonly stopAnimationThreshold = 1; // As long as one of the radii is further than this from its target (px), the bubble is considered animating.
     private readonly influenceRadius = this.R0 + this.lambda * 2;
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
     // Still frames before the shape is baked into a texture. A Graphics re-triangulates its path on every
@@ -124,11 +127,15 @@ export class ConversationBubble extends Graphics {
         return undefined; // not an avatar to be considered
     }
 
-    /** Call once per frame with the avatars that might affect this bubble. */
-    public step(avatars: Avatar[]): void {
+    /**
+     * Call once per frame with the avatars that might affect this bubble.
+     * @param delta The time elapsed since the previous frame, in ms.
+     */
+    public step(avatars: Avatar[], delta: number): void {
         this._needsStep = false;
         this._isAnimating = false; // reset animation state
         this.updateCenterFromInsideAvatars(avatars);
+        const ease = 1 - Math.exp(-delta / this.easingTimeConstantMs);
 
         // Per-avatar terms do not depend on the segment: compute them once, not once per segment.
         const influences = avatars.map((av) => {
@@ -155,12 +162,10 @@ export class ConversationBubble extends Graphics {
             }
 
             /* --- 2.  Dampen changes with simple lerp for a jelly feel ---- */
-            const newRadius = Linear(this.radii[s], targetR, this.speed);
-            if (Math.abs(newRadius - this.radii[s]) > this.stopAnimationThreshold) {
-                this._isAnimating = true; // mark as animating if there's a significant change
+            this.radii[s] = Linear(this.radii[s], targetR, ease);
+            if (Math.abs(targetR - this.radii[s]) > this.stopAnimationThreshold) {
+                this._isAnimating = true; // still visibly away from its target
             }
-            this.radii[s] = newRadius;
-            //this.radii[s] = targetR;
         }
 
         /* --- 3.  Redraw -------------------------------------------------- */

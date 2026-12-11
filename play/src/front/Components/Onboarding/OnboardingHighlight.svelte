@@ -197,6 +197,7 @@
 
     /** Distance threshold: hide bubble when user is farther than this (px). Show when back within range. */
     const BUBBLE_VISIBILITY_DISTANCE = MINIMUM_DISTANCE * 2.5;
+    const BUBBLE_STEP_MS = 32; // ~30fps
 
     function ensureUpdateInterval() {
         // Create update interval if it doesn't exist (for simulated player movement and bubble animation)
@@ -211,7 +212,7 @@
                         { x: currentPlayer.x, y: currentPlayer.y, inside: true },
                         { x: simulatedRemotePlayer.x, y: simulatedRemotePlayer.y, inside: true },
                     ];
-                    sharedBubble.step(avatars); // Animate the bubble
+                    sharedBubble.step(avatars, BUBBLE_STEP_MS); // Animate the bubble
 
                     // Hide bubble when user moves out of range, show when they come back close
                     const dx = currentPlayer.x - simulatedRemotePlayer.x;
@@ -221,7 +222,7 @@
 
                     scene.markDirty();
                 }
-            }, 32); // ~30fps
+            }, BUBBLE_STEP_MS);
         }
     }
 

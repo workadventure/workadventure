@@ -1534,7 +1534,7 @@ export class GameScene extends DirtyScene {
         // If a user close to a bubble has moved, we need to recompute that bubble shape.
         for (const group of this.groups.values()) {
             if (group.needsStep || group.isAnimating || conversationBubblesToUpdate.has(group)) {
-                group.step(this.getConversationBubbleAvatars(group));
+                group.step(this.getConversationBubbleAvatars(group), delta);
             } else {
                 group.rest();
             }
