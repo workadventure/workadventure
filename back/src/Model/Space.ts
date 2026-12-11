@@ -834,8 +834,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public getUser(spaceUserId: string): SpaceUser | undefined {
-        // The users of each pusher are already keyed by id: one hash lookup per pusher, instead of flattening every
-        // user of the space into a new array for each call (a 1000-listener invitation burst made 999 such scans).
         for (const users of this.users.values()) {
             const user = users.get(spaceUserId);
             if (user) {
