@@ -32,6 +32,12 @@ function createIdleIcon(): SVGSVGElement {
     }
     return svg;
 }
+function createSonarSpan(): HTMLSpanElement {
+    const span = document.createElement("span");
+    span.className = "username-sonar";
+    return span;
+}
+
 const PLAYER_NAME_BACKGROUND_RADIUS = 8;
 const PLAYER_NAME_PADDING = 4;
 
@@ -61,6 +67,7 @@ export class UsernameDisplay {
         });
     };
     private toForeFront: boolean = false;
+    private talking = false;
     private depth: number = 0;
 
     constructor(
@@ -94,6 +101,9 @@ export class UsernameDisplay {
             this.idleDisplay.element,
             this.megaphoneDisplay.element,
             this.raisedHandDisplay.element,
+            // Hosts of the 2nd and 3rd sound-wave arcs of a talking user (see .username-sonar in style.css)
+            createSonarSpan(),
+            createSonarSpan(),
         );
         this.updateUsernameBackgroundColor(outlineColor);
 
@@ -165,6 +175,10 @@ export class UsernameDisplay {
 
     public destroy(): void {
         this.element.remove();
+        if (this.talking) {
+            this.talking = false;
+            this.gameScene.usernameDomLayer.countTalker(false);
+        }
         this.statusDisplay.destroy();
         this.megaphoneDisplay.destroy();
         this.idleDisplay.destroy();
@@ -271,6 +285,14 @@ export class UsernameDisplay {
     }
 
     public setTalking(talking: boolean, isSpeaker: boolean): void {
+        if (talking !== this.talking) {
+            this.talking = talking;
+            const manyTalkers = this.gameScene.usernameDomLayer.countTalker(talking);
+            if (talking) {
+                // Decided once per talk, so that the waves do not change while the user talks
+                this.element.classList.toggle("sonar-light", manyTalkers);
+            }
+        }
         if (talking) {
             this.element.classList.add(isSpeaker ? "speaker" : "talking");
         } else {
