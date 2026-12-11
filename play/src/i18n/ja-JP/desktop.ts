@@ -52,6 +52,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         identify: "画面を識別",
         identifying: "共有したい画面をクリックしてください。",
         identifyError: "画面を識別できませんでした。",
+        shareAudio: "コンピューターの音声を共有",
         cancel: "キャンセル",
     },
     miniWindow: {
