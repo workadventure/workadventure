@@ -1059,6 +1059,22 @@ div.emoji-picker {
             right: calc(100% - var(--username-dom-scale, 1) * 2px);
             animation-name: sonar_left;
         }
+        /* Many talkers (see MANY_TALKERS in UsernameDomLayer.ts): one ")))" image per side, 3 layers instead of 8 */
+        &.sonar-light {
+            & > .username-sonar {
+                display: none;
+            }
+            &::before,
+            &::after {
+                width: calc(var(--username-dom-scale, 1) * 9px);
+            }
+            &::after {
+                --sonar-arc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M0.87 4.5A6 6 0 0 1 0.87 11.5M3.31 2.75A9 9 0 0 1 3.31 13.25M5.75 1A12 12 0 0 1 5.75 15'/%3E%3C/svg%3E");
+            }
+            &::before {
+                --sonar-arc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 16' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M8.13 4.5A6 6 0 0 0 8.13 11.5M5.69 2.75A9 9 0 0 0 5.69 13.25M3.25 1A12 12 0 0 0 3.25 15'/%3E%3C/svg%3E");
+            }
+        }
     }
 
     /*
