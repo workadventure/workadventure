@@ -97,7 +97,6 @@
     "vitest-websocket-mock": "^0.5.0"
   },
   "dependencies": {
-    "@16bits/nes.css": "^2.3.2",
     "@anatine/zod-openapi": "^2.2.8",
     "@aws-sdk/client-s3": "^3.1054.0",
     "@aws-sdk/s3-request-presigner": "^3.1054.0",

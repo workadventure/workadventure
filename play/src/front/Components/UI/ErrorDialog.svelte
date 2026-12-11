@@ -29,7 +29,9 @@
     }
 </script>
 
-<div class="error-div is-dark is-rounded flex flex-col items-center justify-center">
+<div
+    class="error-div flex flex-col items-center justify-center rounded-3xl bg-contrast/75 p-6 text-white backdrop-blur-md"
+>
     <h2 class="is-error title">{$LL.error.errorDialog.title()}</h2>
     <div class="body">
         {#each $errorStore as error (error.id)}
