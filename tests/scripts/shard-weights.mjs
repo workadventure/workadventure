@@ -13,37 +13,45 @@
  * Usage:
  *   node scripts/shard-weights.mjs [runId]      # default: latest build-test-and-deploy run
  *
+ * Pass the id of a recent run based on master: the latest run may come from an old release branch.
+ *
  * Needs `gh` authenticated, and the Room API client built, or `--list` cannot import room-api.spec:
  *   (cd ../libs/room-api-clients/room-api-client-js && npm ci && npm run ts-proto)
+ * room-api.spec also wants ROOM_API_SECRET_KEY set in ../.env (any value).
  */
 import { execFileSync } from "node:child_process";
 
 /** project -> [shards, grep-invert] — must match the workflow matrix. */
 const PROJECTS = {
-    chromium: [5, "@slow|@nodesktop"],
-    firefox: [4, "@slow|@nofirefox|@nodesktop"],
-    mobilechromium: [2, "@slow|@nomobile"],
+    chromium: [11, "@slow|@nodesktop"],
+    firefox: [7, "@slow|@nofirefox|@nodesktop"],
+    mobilechromium: [3, "@slow|@nomobile"],
+    mobilefirefox: [2, "@slow|@nomobile|@nofirefox"],
 };
 
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 
-/** Per-project, per-file test time (seconds) from a finished CI run's logs. */
+/**
+ * A test is keyed by its titles, not its file, so its timing follows it when a spec file is split, and without its
+ * tags, so tagging it (say @nomobile) does not lose its timing either.
+ */
+const testKey = (project, titles) => `${project}\t${titles.replace(/\s*@\w+/g, "")}`;
+
+/** Per-project, per-test time (seconds) from a finished CI run's logs. */
 function durations(runId) {
     const jobs = JSON.parse(sh("gh", ["run", "view", runId, "--json", "jobs"])).jobs.filter((j) =>
         j.name.startsWith("End to end tests with"),
     );
     const out = new Map();
-    // The list reporter prints: [project] › path/to/file.spec.ts:12:5 › title (1.2s)
-    // Units scale with the value: 900ms, 12.3s, 2.0m. Missing "m" silently zeroes the SLOWEST
-    // tests, which is precisely backwards for balancing — keep all three.
-    const line = /\[(\w+)\] › (\S+\.spec\.ts):\d+:\d+ › .*?\((\d+(?:\.\d+)?)(ms|s|m)\)/g;
+    // The list reporter prints: [project] › path/to/file.spec.ts:12:5 › describe › title (1.2s), with
+    // " (retry #1)" before the time of a retry. Units scale with the value: 900ms, 12.3s, 2.0m. Missing "m"
+    // silently zeroes the SLOWEST tests, which is precisely backwards for balancing — keep all three.
+    const line = /\[(\w+)\] › \S+\.spec\.ts:\d+:\d+ › (.*?)(?: \(retry #\d+\))? \((\d+(?:\.\d+)?)(ms|s|m)\)/g;
     const scale = { ms: 1 / 1000, s: 1, m: 60 };
     for (const job of jobs) {
         const log = sh("gh", ["run", "view", "--job", String(job.databaseId), "--log"]);
-        for (const [, project, file, n, unit] of log.matchAll(line)) {
-            // The reporter prints paths from the repo root ("tests/x.spec.ts"); --list prints them
-            // relative to testDir ("x.spec.ts"). Normalise or every lookup silently misses.
-            const key = `${project}\t${file.replace(/^tests\//, "")}`;
+        for (const [, project, titles, n, unit] of log.matchAll(line)) {
+            const key = testKey(project, titles);
             out.set(key, (out.get(key) ?? 0) + Number(n) * scale[unit]);
         }
     }
@@ -51,16 +59,21 @@ function durations(runId) {
     return out;
 }
 
-/** Spec files in Playwright's shard order, with how many tests each contributes. */
-function listGroups(project, ignore) {
+/** Spec files in Playwright's shard order, with how many tests each contributes and how long they take. */
+function listGroups(project, ignore, seconds) {
     const log = sh("npm", [
         "run", "test-prod-like", "--silent", "--",
         `--project=${project}`, "--grep-invert", ignore, "--list",
     ]);
     const groups = [];
-    for (const [, file] of log.matchAll(new RegExp(`\\[${project}\\] › (\\S+\\.spec\\.ts):`, "g"))) {
-        if (groups.at(-1)?.file !== file) groups.push({ file, tests: 0 });
-        groups.at(-1).tests++;
+    const line = new RegExp(`\\[${project}\\] › (\\S+\\.spec\\.ts):\\d+:\\d+ › (.*\\S)`, "g");
+    for (const [, file, titles] of log.matchAll(line)) {
+        if (groups.at(-1)?.file !== file) groups.push({ file, tests: 0, seconds: 0, untimed: 0 });
+        const group = groups.at(-1);
+        const time = seconds.get(testKey(project, titles));
+        group.tests++;
+        group.seconds += time ?? 0;
+        if (time === undefined) group.untimed++;
     }
     return groups;
 }
@@ -97,15 +110,13 @@ console.log(`Reading test durations from run ${runId}...\n`);
 const seconds = durations(runId);
 
 for (const [project, [shards, ignore]] of Object.entries(PROJECTS)) {
-    const groups = listGroups(project, ignore).map((g) => ({
-        ...g,
-        seconds: seconds.get(`${project}\t${g.file}`) ?? 0,
-    }));
-    const missing = groups.filter((g) => !g.seconds);
-    if (missing.length > groups.length / 2) {
+    const groups = listGroups(project, ignore, seconds);
+    const tests = groups.reduce((a, g) => a + g.tests, 0);
+    const untimed = groups.filter((g) => g.untimed);
+    if (untimed.reduce((a, g) => a + g.untimed, 0) > tests / 2) {
         throw new Error(
-            `${project}: no timing for ${missing.length}/${groups.length} spec files. The run's log ` +
-                `paths probably no longer match --list output; weights would be meaningless.`,
+            `${project}: no timing for most of its ${tests} tests. The run's log titles probably no longer ` +
+                `match --list output; weights would be meaningless.`,
         );
     }
     const blocks = partition(groups, shards);
@@ -114,6 +125,9 @@ for (const [project, [shards, ignore]] of Object.entries(PROJECTS)) {
     console.log(`${project} x${shards}`);
     console.log(`  shardWeights: "${weights.join(":")}"`);
     console.log(`  predicted: ${times.map((t) => `${t.toFixed(0)}s`).join(" ")} (max ${Math.max(...times).toFixed(0)}s)`);
-    if (missing.length) console.log(`  note: no timing for ${missing.map((g) => g.file).join(", ")} — treated as 0s`);
+    if (untimed.length) {
+        // Tests skipped at runtime print no time, and new ones have none yet.
+        console.log(`  note: no timing, treated as 0s: ${untimed.map((g) => `${g.file} (${g.untimed})`).join(", ")}`);
+    }
     console.log();
 }
