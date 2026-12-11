@@ -644,11 +644,6 @@ div.emoji-picker {
                                     supported by Chrome, Edge, Opera and Firefox */
 }
 
-/* TODO: remove once https://github.com/nostalgic-css/NES.css/pull/482 is released */
-.nes-container.is-rounded {
-    border-image-repeat: stretch;
-}
-
 .emoji-picker__overlay {
     z-index: 200 !important;
 }
