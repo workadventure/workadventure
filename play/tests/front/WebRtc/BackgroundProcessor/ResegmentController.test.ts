@@ -23,21 +23,22 @@ describe("ResegmentController", () => {
         // A single fast checkpoint is not enough to come back down...
         expect(checkpoint(controller, 2, 3)).toBe(3);
         // ...and a neutral one in between resets the streak.
-        expect(checkpoint(controller, 10, 4)).toBe(3);
+        expect(checkpoint(controller, 25, 4)).toBe(3);
         expect(checkpoint(controller, 2, 5)).toBe(3);
         expect(checkpoint(controller, 2, 6)).toBe(2);
     });
 
-    it("clamps to [1, 4]", () => {
+    it("clamps to [2, 4] and comes back down once the GPU is free again", () => {
         const controller = new ResegmentController(0);
         for (let i = 1; i <= 10; i++) {
             checkpoint(controller, 100, i);
         }
         expect(controller.getInterval()).toBe(4);
+        // A mean the fence can really report: it never reads near 0.
         for (let i = 11; i <= 30; i++) {
-            checkpoint(controller, 1, i);
+            checkpoint(controller, 12, i);
         }
-        expect(controller.getInterval()).toBe(1);
+        expect(controller.getInterval()).toBe(2);
     });
 
     it("averages the samples of a checkpoint window", () => {

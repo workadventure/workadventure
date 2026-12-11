@@ -31,7 +31,7 @@ export type BackgroundEffectSample = {
     transport: "insertable-streams" | "image-bitmap";
     delegate: "GPU" | "CPU";
     model: "general" | "landscape";
-    meanSegmentationMs: number;
+    meanSegmentationMs: number | null;
     fps: number;
     resegmentInterval: number;
     hardwareConcurrency: number;
