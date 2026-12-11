@@ -378,6 +378,12 @@ export class MatrixSecurity {
                         if (ownUserId) {
                             await crypto.getUserDeviceInfo([ownUserId], true);
                         }
+                        // The other device may have sent its start during that download (a WA device accepting
+                        // the request starts at once). Starting a second SAS now would make the SDK cancel both:
+                        // it allows one verification per user at a time. The Started branch takes theirs.
+                        if (verificationRequest.phase !== VerificationPhase.Ready) {
+                            return;
+                        }
                         if (!verificationRequest.otherPartySupportsMethod(VerificationMethod.Sas)) {
                             throw new Error("the other device does not support SAS verification");
                         }
