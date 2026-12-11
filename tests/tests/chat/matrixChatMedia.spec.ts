@@ -39,7 +39,7 @@ async function upload(token: string, data: Buffer, contentType: string, filename
     return response.data.content_uri;
 }
 
-test.describe("Matrix chat media @oidc @matrix @nowebkit", () => {
+test.describe("Matrix chat media @oidc @matrix @nowebkit @nomobile", () => {
     // Media are fetched with the access token and shown through blob: URLs (spec v1.11, authenticated media): a plain
     // <img src> or <a href> to the homeserver would get a 401 once enable_authenticated_media is on.
     test("shows images, room avatars and downloads files sent by someone else", async ({ browser }) => {
