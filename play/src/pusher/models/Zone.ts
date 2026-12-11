@@ -20,6 +20,7 @@ import type {
 } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
+import { encodeBatchEntry, type EncodedBatchEntry } from "../services/BatchFrame";
 
 export interface ZoneEventListener {
     onUserEnters(user: UserDescriptor, listener: PusherWebSocket): void;
@@ -34,7 +35,14 @@ export interface ZoneEventListener {
     onPlayerDetailsUpdated(playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage, listener: PusherWebSocket): void;
 }
 
+/*
+ * A zone event reaches every socket that watches the zone, so the batch entry a descriptor sends for it is built and
+ * encoded once and handed to all of them (see encodeBatchEntry). A descriptor keeps it until the state it is made of changes.
+ */
 export class UserDescriptor {
+    private userJoinedBatchEntry: EncodedBatchEntry | undefined;
+    private userMovedBatchEntry: EncodedBatchEntry | undefined;
+
     private constructor(
         public readonly userId: number,
         private userUuid: string,
@@ -81,6 +89,8 @@ export class UserDescriptor {
             throw new Error("Missing position");
         }
         this.position = position;
+        this.userJoinedBatchEntry = undefined;
+        this.userMovedBatchEntry = undefined;
     }
 
     public updateDetails(playerDetails: SetPlayerDetailsMessage): void {
@@ -111,6 +121,7 @@ export class UserDescriptor {
         if (playerDetails.chatID !== undefined) {
             this.chatID = playerDetails.chatID;
         }
+        this.userJoinedBatchEntry = undefined;
     }
 
     public toUserJoinedMessage(): UserJoinedMessage {
@@ -138,9 +149,26 @@ export class UserDescriptor {
             position: this.position,
         };
     }
+
+    public toUserJoinedBatchEntry(): EncodedBatchEntry {
+        this.userJoinedBatchEntry ??= encodeBatchEntry({
+            message: { $case: "userJoinedMessage", userJoinedMessage: this.toUserJoinedMessage() },
+        });
+        return this.userJoinedBatchEntry;
+    }
+
+    public toUserMovedBatchEntry(): EncodedBatchEntry {
+        this.userMovedBatchEntry ??= encodeBatchEntry({
+            message: { $case: "userMovedMessage", userMovedMessage: this.toUserMovedMessage() },
+        });
+        return this.userMovedBatchEntry;
+    }
 }
 
 export class GroupDescriptor {
+    private groupUpdateBatchEntry: EncodedBatchEntry | undefined;
+    private groupUsersUpdateBatchEntry: EncodedBatchEntry | undefined;
+
     private constructor(
         public readonly groupId: number,
         private groupSize: number | undefined,
@@ -161,10 +189,13 @@ export class GroupDescriptor {
         this.groupSize = groupDescriptor.groupSize;
         this.position = groupDescriptor.position;
         this.locked = groupDescriptor.locked;
+        this.groupUpdateBatchEntry = undefined;
     }
 
     public updateUsers(userIds: number[]): void {
         this._userIds = userIds;
+        this.groupUpdateBatchEntry = undefined;
+        this.groupUsersUpdateBatchEntry = undefined;
     }
 
     public toGroupUpdateMessage(): GroupUpdateMessage {
@@ -178,6 +209,23 @@ export class GroupDescriptor {
             locked: this.locked,
             userIds: this._userIds,
         };
+    }
+
+    public toGroupUpdateBatchEntry(): EncodedBatchEntry {
+        this.groupUpdateBatchEntry ??= encodeBatchEntry({
+            message: { $case: "groupUpdateMessage", groupUpdateMessage: this.toGroupUpdateMessage() },
+        });
+        return this.groupUpdateBatchEntry;
+    }
+
+    public toGroupUsersUpdateBatchEntry(): EncodedBatchEntry {
+        this.groupUsersUpdateBatchEntry ??= encodeBatchEntry({
+            message: {
+                $case: "groupUsersUpdateMessage",
+                groupUsersUpdateMessage: { groupId: this.groupId, userIds: this._userIds },
+            },
+        });
+        return this.groupUsersUpdateBatchEntry;
     }
 
     public get userIds(): number[] {
