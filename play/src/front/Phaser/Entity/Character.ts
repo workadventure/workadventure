@@ -83,7 +83,11 @@ export abstract class Character extends Container implements OutlineableInterfac
     protected pathWalkingSpeed?: number;
     private currentPathSegmentDistanceFromStart = 0;
     private pathFollowingResolve?: (result: PathFollowResult) => void;
-    private readonly syncDisplayPositionWithPhysics = (): void => {
+    /**
+     * Physics moves the container without going through setPosition: follow it with the depth and the name.
+     * Only the local player has a moving body (velocity, colliders), so only Player registers this on POST_UPDATE.
+     */
+    protected readonly syncDisplayPositionWithPhysics = (): void => {
         this.setDepthIfNeeded(this.y + 16);
         this.updateUsernameDisplayPosition();
     };
@@ -225,7 +229,6 @@ export abstract class Character extends Container implements OutlineableInterfac
         this.setSize(CHARACTER_BODY_WIDTH, CHARACTER_BODY_HEIGHT);
         body.setSize(CHARACTER_BODY_WIDTH, CHARACTER_BODY_HEIGHT); //edit the hitbox to better match the character model
         body.setOffset(CHARACTER_BODY_OFFSET_X, CHARACTER_BODY_OFFSET_Y);
-        this.scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
         this.setDepthIfNeeded(this.y + 16);
     }
 
@@ -366,6 +369,9 @@ export abstract class Character extends Container implements OutlineableInterfac
             }
             const sprite = new Sprite(this.scene, 0, 0, texture, frame);
             this.add(sprite);
+            // Phaser calls preUpdate on every active sprite of the update list each frame: only let it run while an
+            // animation plays (the idle one completes after ~0.2 s). playAnimation() activates the sprite again.
+            sprite.on(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.setActive(false));
             getPlayerAnimations(texture).forEach((d) => {
                 if (!this.scene.anims.exists(d.key)) {
                     this.scene.anims.create({
@@ -397,6 +403,7 @@ export abstract class Character extends Container implements OutlineableInterfac
             } else if (!moving) {
                 sprite.anims.play(texture + "-" + directionStr + "-" + PlayerAnimationTypes.Idle, true);
             }
+            sprite.setActive(true);
         }
     }
 
