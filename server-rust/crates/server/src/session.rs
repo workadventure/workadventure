@@ -289,9 +289,8 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                 Frame::Sub(entry) => subs.push(entry),
                 Frame::Direct(body) => {
                     if !subs.is_empty() {
-                        let batch = wire::batch_body(&std::mem::take(&mut subs));
                         nonce += 1;
-                        let env = wire::envelope(nonce, &batch);
+                        let env = wire::batch_envelope(nonce, &std::mem::take(&mut subs));
                         store.add(nonce, env.clone(), std::time::Instant::now());
                         send_frame(&mut sink, env).await;
                     }
@@ -303,9 +302,8 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
             }
         }
         if !subs.is_empty() {
-            let batch = wire::batch_body(&std::mem::take(&mut subs));
             nonce += 1;
-            let env = wire::envelope(nonce, &batch);
+            let env = wire::batch_envelope(nonce, &std::mem::take(&mut subs));
             store.add(nonce, env.clone(), std::time::Instant::now());
             send_frame(&mut sink, env).await;
         }

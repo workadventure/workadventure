@@ -13,7 +13,7 @@ pub(super) fn variable_frame((area, property, key): VarKey, value: String) -> Fr
 
 /// Encodes each event once, then hands the bytes to every recipient.
 pub(super) struct Fanout<'a> {
-    pub(super) sessions: &'a mut HashMap<UserId, Arc<Session>>,
+    pub(super) sessions: &'a mut Sessions,
     pub(super) joining: Option<Arc<Session>>,
     /// The area variables a joining user gets in roomJoinedMessage.
     pub(super) variables: Vec<pb::AreaPropertyVariableMessage>,
@@ -26,7 +26,7 @@ pub(super) struct Fanout<'a> {
 }
 
 impl<'a> Fanout<'a> {
-    pub(super) fn new(sessions: &'a mut HashMap<UserId, Arc<Session>>) -> Self {
+    pub(super) fn new(sessions: &'a mut Sessions) -> Self {
         Self {
             sessions,
             joining: None,
@@ -133,7 +133,7 @@ pub(super) fn deliver(
     map: &Option<MapFile>,
     variables: &mut AreaVariables,
     room: &Room,
-    sessions: &mut HashMap<UserId, Arc<Session>>,
+    sessions: &mut Sessions,
     url: &str,
 ) {
     use pb::sub_message::Message as Sub;

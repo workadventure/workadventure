@@ -40,10 +40,16 @@ pub fn answer_error(id: i32, message: impl Into<String>) -> Frame {
     answer(id, pb::answer_message::Answer::Error(pb::ErrorMessage { message: message.into() }))
 }
 
-/// `ServerToClientMessage{batchMessage{event: "", payload}}` from pre-encoded payload entries.
-pub fn batch_body(entries: &[Bytes]) -> Bytes {
+/// `PusherToFrontWebSocketMessage{nonce, message: ServerToClientMessage{batchMessage{event: "", payload}}}` from
+/// pre-encoded payload entries, written straight into the frame: the entries are copied once per recipient.
+pub fn batch_envelope(nonce: u32, entries: &[Bytes]) -> Bytes {
     let batch_len: usize = entries.iter().map(Bytes::len).sum();
-    let mut buf = BytesMut::with_capacity(batch_len + 6);
+    let body_len = 1 + encoded_len_varint(batch_len as u64) + batch_len;
+    let mut buf = BytesMut::with_capacity(body_len + 12);
+    encode_key(1, WireType::Varint, &mut buf);
+    encode_varint(u64::from(nonce), &mut buf);
+    encode_key(2, WireType::LengthDelimited, &mut buf);
+    encode_varint(body_len as u64, &mut buf);
     encode_key(1, WireType::LengthDelimited, &mut buf);
     encode_varint(batch_len as u64, &mut buf);
     for e in entries {
@@ -385,7 +391,7 @@ mod tests {
                 Frame::Direct(_) => unreachable!(),
             })
             .collect();
-        let frame = envelope(7, &batch_body(&entries));
+        let frame = batch_envelope(7, &entries);
         let decoded = pb::PusherToFrontWebSocketMessage::decode(frame).unwrap();
         assert_eq!(decoded.nonce, 7);
         let Some(pb::server_to_client_message::Message::BatchMessage(batch)) = decoded.message.unwrap().message else {
@@ -397,6 +403,28 @@ mod tests {
             batch.payload[1].message,
             Some(pb::sub_message::Message::UserLeftMessage(pb::UserLeftMessage { user_id: 2 }))
         );
+    }
+
+    #[test]
+    fn a_batch_written_into_its_envelope_is_the_envelope_of_the_batch() {
+        let entries: Vec<Bytes> = (0..200)
+            .map(|id| match sub(pb::sub_message::Message::UserLeftMessage(pb::UserLeftMessage { user_id: id })) {
+                Frame::Sub(b) => b,
+                Frame::Direct(_) => unreachable!(),
+            })
+            .collect();
+        let body = pb::ServerToClientMessage {
+            message: Some(pb::server_to_client_message::Message::BatchMessage(pb::BatchMessage {
+                event: String::new(),
+                payload: (0..200)
+                    .map(|id| pb::SubMessage {
+                        message: Some(pb::sub_message::Message::UserLeftMessage(pb::UserLeftMessage { user_id: id })),
+                    })
+                    .collect(),
+            })),
+        }
+        .encode_to_vec();
+        assert_eq!(batch_envelope(300, &entries), envelope(300, &body));
     }
 
     #[test]

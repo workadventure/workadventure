@@ -27,6 +27,9 @@ use crate::session::Session;
 use crate::session::SessionInfo;
 use crate::wire;
 
+/// The room's sessions by user id. FxHash: the fan-out looks a recipient up for every delivery, and the ids are ours.
+type Sessions = rustc_hash::FxHashMap<UserId, Arc<Session>>;
+
 mod admin;
 mod fanout;
 mod map_file;
@@ -224,7 +227,7 @@ fn set_variable(
     vars: &mut RoomVariables,
     app: &AppState,
     url: &str,
-    sessions: &HashMap<UserId, Arc<Session>>,
+    sessions: &Sessions,
     listeners: &mut Listeners<String>,
     writer: Writer<'_>,
     name: &str,
@@ -257,7 +260,7 @@ fn tell_admins(admins: &mut Vec<tokio::sync::mpsc::Sender<String>>, event: &str)
         .retain(|tx| !matches!(tx.try_send(event.to_owned()), Err(tokio::sync::mpsc::error::TrySendError::Closed(_))));
 }
 
-fn send_follow(messages: Vec<FollowMsg>, sessions: &HashMap<UserId, Arc<Session>>) {
+fn send_follow(messages: Vec<FollowMsg>, sessions: &Sessions) {
     use pb::server_to_client_message::Message as Top;
     for m in messages {
         let (to, frame) = match m {
@@ -325,7 +328,7 @@ struct RoomActor {
     version: i32,
     invitations: Invitations,
     items: std::collections::BTreeMap<i32, String>,
-    sessions: HashMap<UserId, Arc<Session>>,
+    sessions: Sessions,
     groups_seen: u64,
     group_gauge: i64,
     registry: Arc<ActorRegistry<RoomCmd>>,
@@ -371,7 +374,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     if let Some(wam) = map.as_ref().and_then(|m| m.wam.as_ref()) {
         variables.track(wam.areas(), std::iter::empty());
     }
-    let sessions: HashMap<UserId, Arc<Session>> = HashMap::new();
+    let sessions: Sessions = Sessions::default();
     let groups_seen = 0u64;
     let group_gauge = 0i64;
 

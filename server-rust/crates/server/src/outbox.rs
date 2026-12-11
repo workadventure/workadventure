@@ -16,11 +16,12 @@
 //! A replaced move only ever jumps over moves of *other* users, which commute: any other frame is a barrier
 //! that stops coalescing, so a move can never overtake the join or leave of the same user.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
 use tokio::sync::Notify;
 
 use crate::budget::Budget;
@@ -76,7 +77,7 @@ struct State {
     /// Sequence number of `frames[0]`.
     head_seq: u64,
     /// Pending position update of each mover since the last barrier, by sequence number.
-    moves: HashMap<i32, u64>,
+    moves: FxHashMap<i32, u64>,
     has_direct: bool,
     closed: Option<CloseReason>,
 }
@@ -169,7 +170,7 @@ impl Outbox {
         st.frames = VecDeque::new();
         self.budget.sub(st.bytes);
         st.bytes = 0;
-        st.moves = HashMap::new();
+        st.moves = FxHashMap::default();
     }
 
     pub fn close(&self, reason: CloseReason) {

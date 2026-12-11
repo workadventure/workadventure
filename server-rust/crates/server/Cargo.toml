@@ -26,6 +26,8 @@ axum.workspace = true
 base64 = "0.22"
 bytes.workspace = true
 dashmap.workspace = true
+# FxHash for the hot maps keyed by internal ids (no attacker-chosen keys): SipHash was the top cost of the fan-out.
+rustc-hash = "2"
 form_urlencoded = "1"
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

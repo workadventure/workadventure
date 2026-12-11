@@ -747,3 +747,20 @@ a6de39cab) : **51 contrôles sur 51**, deux fois de suite.
 La bannière du premier passage commence quand la socket TS se ferme (+27,7 s du scénario) et finit à +34,3 s, alors
 que le pod Rust ne répond à `/ping` qu'à +33,2 s : pendant tout ce temps, les joueurs ne parlaient qu'au TS en
 train de s'arrêter. Une fois sur deux : arrêt du TS, pas un défaut Rust. Ni rechargement ni reconnexion à zéro.
+
+## 11/12 — fan-out : FxHash et une seule copie du batch par trame
+
+- Le profil du fan-out montrait SipHash en tête sur le thread de la salle : la table qui fusionne les positions en attente
+  (`outbox.rs`) et la recherche du destinataire dans les sessions de la salle. Les clés sont nos propres identifiants,
+  sans entrée choisie par un attaquant : les deux tables passent en `FxHashMap` (`rustc-hash`, déjà dans l'arbre de
+  dépendances). Les sessions de la salle ont désormais un alias `Sessions`.
+- Chaque trame batchée copiait deux fois le batch par destinataire : `batch_body`, puis `envelope` derrière le nonce.
+  `wire::batch_envelope` écrit l'enveloppe, l'en-tête du batch et les entrées dans un seul buffer : une copie et une
+  allocation de moins par connexion et par flush. Un test vérifie que les octets sont identiques à l'ancien assemblage.
+- Microbenchmark du fan-out (CPU en ms, médiane de 3, avant et après en alternance sur la même machine) :
+
+| | Mvts 300 (/s) | Mvts 700 (/s) | Arrivées 300 | Arrivées 700 |
+|---|---|---|---|---|
+| avant | 54,5 | 261,6 | 37,7 | 193,7 |
+| après | 48,0 | 236,2 | 34,2 | 171,4 |
+| écart | −12 % | −10 % | −9 % | −12 % |

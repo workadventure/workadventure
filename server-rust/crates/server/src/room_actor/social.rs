@@ -6,7 +6,7 @@ impl RoomActor {
     pub(super) async fn social(&mut self, session: Arc<Session>, act: Social) {
         use pb::server_to_client_message::Message as Top;
         let Some(me) = session.user_id().filter(|id| self.sessions.contains_key(id)) else { return };
-        let direct = |to: UserId, sessions: &HashMap<UserId, Arc<Session>>, m: Top| {
+        let direct = |to: UserId, sessions: &Sessions, m: Top| {
             if let Some(s) = sessions.get(&to) {
                 s.push(wire::direct(m));
             }
