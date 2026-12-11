@@ -44,6 +44,7 @@
     import MaxUsersInAreaPropertyEditor from "../PropertyEditor/MaxUsersInAreaPropertyEditor.svelte";
     import LockableAreaPropertyEditor from "../PropertyEditor/LockableAreaPropertyEditor.svelte";
     import { getAreaMapEditors, hasMeetingProperty } from "../../../Rules/MeetingRules";
+    import { keepUnsavedEdits } from "./keepUnsavedEdits";
 
     let properties: AreaDataProperties = $state([]);
     let areaName = $state("");
@@ -71,9 +72,13 @@
 
     const ROOM_AREA_PUSHER_URL = new URL("roomArea", PUSHER_URL).toString();
 
+    // The area's properties as the panel last read them (see keepUnsavedEdits).
+    let lastReadProperties: AreaDataProperties = [];
+
     let selectedAreaPreviewUnsubscriber = mapEditorSelectedAreaPreviewStore.subscribe((currentAreaPreview) => {
         if (currentAreaPreview) {
-            properties = structuredClone(currentAreaPreview.getProperties());
+            properties = keepUnsavedEdits(currentAreaPreview.getProperties(), lastReadProperties, properties);
+            lastReadProperties = structuredClone(currentAreaPreview.getProperties());
             areaName = currentAreaPreview.getAreaData().name;
             const descriptionProperty = $mapEditorSelectedAreaPreviewStore
                 ?.getProperties()
