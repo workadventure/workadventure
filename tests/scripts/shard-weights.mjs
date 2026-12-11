@@ -11,9 +11,10 @@
  * boundaries — and the boundaries can be placed to balance DURATION instead of count.
  *
  * Usage:
- *   node scripts/shard-weights.mjs [runId]      # default: latest build-test-and-deploy run
+ *   node scripts/shard-weights.mjs [runId...]   # default: latest build-test-and-deploy run
  *
- * Pass the id of a recent run based on master: the latest run may come from an old release branch.
+ * Pass the ids of 2-3 recent runs based on master: the times are averaged, and the latest run may come
+ * from an old release branch.
  *
  * Needs `gh` authenticated, and the Room API client built, or `--list` cannot import room-api.spec:
  *   (cd ../libs/room-api-clients/room-api-client-js && npm ci && npm run ts-proto)
@@ -102,12 +103,19 @@ function partition(groups, n) {
     return blocks;
 }
 
-const runId = process.argv[2] ?? String(
+const runIds = process.argv.length > 2 ? process.argv.slice(2) : [String(
     JSON.parse(sh("gh", ["run", "list", "--workflow=build-test-and-deploy.yml",
         "--status=success", "--limit=1", "--json", "databaseId"]))[0].databaseId,
-);
-console.log(`Reading test durations from run ${runId}...\n`);
-const seconds = durations(runId);
+)];
+console.log(`Reading test durations from run(s) ${runIds.join(", ")}...\n`);
+// Each job gets a VM of its own, and one VM runs all its tests up to 25% slower than another: averaging several
+// runs keeps the weights from following that noise.
+const runs = runIds.map(durations);
+const seconds = new Map();
+for (const key of new Set(runs.flatMap((run) => [...run.keys()]))) {
+    const times = runs.map((run) => run.get(key)).filter((time) => time !== undefined);
+    seconds.set(key, times.reduce((a, t) => a + t, 0) / times.length);
+}
 
 for (const [project, [shards, ignore]] of Object.entries(PROJECTS)) {
     const groups = listGroups(project, ignore, seconds);

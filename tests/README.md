@@ -111,13 +111,14 @@ Those weights are a snapshot of one CI run's timings, so they drift as tests are
 changed. **Regenerate them after adding or substantially changing tests:**
 
 ```bash
-node scripts/shard-weights.mjs <runId>    # a recent run based on master
-node scripts/shard-weights.mjs            # or the latest successful run, whatever its branch
+node scripts/shard-weights.mjs <runId> <runId>...   # recent runs based on master, averaged
+node scripts/shard-weights.mjs                      # or the latest successful run, whatever its branch
 ```
 
 It reads per-test durations from a finished run's logs and prints a `shardWeights` line per
 project; copy each into the matching matrix entries. Durations are matched by test title, so
-they survive moving a test to another file or changing its tags. It needs `gh` authenticated and the
+they survive moving a test to another file or changing its tags. Pass two or three runs: one job's VM can
+run all its tests 25% slower than another's, and a single run bakes that noise into the weights. It needs `gh` authenticated and the
 room-api client built (see [Build room-api-clients](#build-room-api-clients)) and
 `ROOM_API_SECRET_KEY` set in `../.env`, otherwise `--list` cannot import `room-api.spec.ts`.
 

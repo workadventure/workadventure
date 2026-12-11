@@ -83,24 +83,24 @@ jobs:
         include:
           # One line per shard. Shard counts and weights come from tests/scripts/shard-weights.mjs: keep its PROJECTS
           # in step with the counts here, and paste its weights here after adding or substantially changing tests.
-          - { project: chromium, shard: 1, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 2, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 3, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 4, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 5, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 6, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 7, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 8, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 9, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 10, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: chromium, shard: 11, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "52:19:16:18:19:25:62:36:15:30:9" }
-          - { project: firefox, shard: 1, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 2, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 3, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 4, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 5, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 6, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
-          - { project: firefox, shard: 7, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:19:16:32:25:82:33" }
+          - { project: chromium, shard: 1, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 2, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 3, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 4, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 5, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 6, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 7, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 8, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 9, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 10, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 11, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: firefox, shard: 1, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 2, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 3, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 4, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 5, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 6, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 7, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
           # Also runs the desktop app tests (*.electron.ts), whose other users are Chromium pages. That makes it one of the
           # longest jobs: split Electron into its own job if the browser shards get much shorter.
           - { project: webkit, shard: 1, nbShards: 1, browser: webkit chromium, renderer: headless, ignoreTags: "@nowebkit|@nodesktop", electron: true }
