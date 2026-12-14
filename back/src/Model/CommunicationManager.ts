@@ -324,23 +324,11 @@ export class CommunicationManager implements ICommunicationManager {
      */
     private async evaluateAndHandleTransition(user: SpaceUser): Promise<void> {
         // Wait for any ongoing transition to complete
-        console.log("DIAG evaluate: waiting for lock", this.space.getSpaceName(), user.spaceUserId);
         await this.orchestrator.waitForTransitionLock();
         await this.transitionIfNeeded(user);
     }
 
     private async transitionIfNeeded(user: SpaceUser, livekitCredentials?: LivekitCredentialsResponse): Promise<void> {
-        // DIAGNOSTIC (temporary)
-        console.log("DIAG transitionIfNeeded", {
-            space: this.space.getSpaceName(),
-            current: this.lifecycleManager.getCurrentState().communicationType,
-            users: this.space.getAllUsers().length,
-            cpuLimited: this.space.getAllUsers().filter((u) => u.cpuLimited).length,
-            worldMax: this.world.maxUsersForWebRTC,
-            envMax: MAX_USERS_FOR_WEBRTC,
-            should: this.shouldTransition(),
-            next: this.nextStateType(),
-        });
         if (!this.shouldTransition()) {
             return;
         }
@@ -412,22 +400,18 @@ export class CommunicationManager implements ICommunicationManager {
             const nextState = await this.orchestrator.executeImmediateTransition(type, context);
 
             if (!nextState) {
-                console.log("DIAG immediate transition: no state (aborted)", this.space.getSpaceName());
                 return;
             }
 
             // Final validation before setting state
             if (!this.shouldTransition()) {
-                console.log("DIAG immediate transition: final validation failed", this.space.getSpaceName());
                 return;
             }
 
             const expectedNextType = this.nextStateType();
             if (expectedNextType && nextState.communicationType !== expectedNextType) {
-                console.log("DIAG immediate transition: type mismatch", this.space.getSpaceName(), expectedNextType);
                 return;
             }
-            console.log("DIAG immediate transition: switching to", nextState.communicationType, this.space.getSpaceName());
 
             // transitionTo() swaps the current state and dispatches the switch synchronously, then awaits init().
             const transition = this.lifecycleManager.transitionTo(nextState);

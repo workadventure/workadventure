@@ -131,9 +131,6 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
     const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window_livekit");
     await using app = await launchDesktopApp(url);
     const alice = await getWorldPage(app);
-    // DIAGNOSTIC (temporary): Alice's console, printed if the bubble does not reach LiveKit.
-    const aliceConsole: string[] = [];
-    alice.on("console", (message) => aliceConsole.push(`${new Date().toISOString()} ${message.text()}`));
     await logIn(alice, "Alice");
     await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
     // Four users: the bubble goes to LiveKit (MAX_USERS_FOR_WEBRTC is 3 in dev and CI). Only Bob's camera, later.
@@ -144,32 +141,7 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
         await Menu.turnOffCamera(page);
         await Map.teleportToPosition(page, 4 * 32 + 16, 4 * 32);
     }
-    try {
-        await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
-    } catch (error) {
-        const state = await alice.evaluate(async () => {
-            let frames = 0;
-            const count = () => {
-                frames++;
-                requestAnimationFrame(count);
-            };
-            requestAnimationFrame(count);
-            await new Promise((resolve) => {
-                setTimeout(resolve, 2000);
-            });
-            return {
-                framesIn2s: frames,
-                visibility: document.visibilityState,
-                focus: document.hasFocus(),
-                webRtc: window.e2eHooks.getWebRtcConnectionsCount(),
-                livekit: window.e2eHooks.getLivekitConnectionsCount(),
-                size: [window.innerWidth, window.innerHeight],
-            };
-        });
-        console.log("DIAG alice state", JSON.stringify(state));
-        console.log("DIAG alice console\n" + aliceConsole.slice(-150).join("\n"));
-        throw error;
-    }
+    await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
 
     // The mini window, opened by hand: the meeting moves into it.
     await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
