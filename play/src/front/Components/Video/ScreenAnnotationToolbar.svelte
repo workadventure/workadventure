@@ -1,6 +1,7 @@
 <script lang="ts">
     import { presenterToolStore, type ActivePresenterTool } from "../../Stores/PresenterEffectStore";
     import { LL } from "../../../i18n/i18n-svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { screenAnnotationManager } from "../../Space/ScreenAnnotation/ScreenAnnotationManager";
     import {
         ANNOTATION_COLORS,
@@ -97,6 +98,7 @@
     data-testid="annotation-toolbar"
 >
     <button
+        {@attach onboarding("conversation.annotate")}
         type="button"
         class="{baseButton} aria-pressed:bg-danger aria-pressed:hover:bg-danger-600"
         data-testid="annotation-toggle"

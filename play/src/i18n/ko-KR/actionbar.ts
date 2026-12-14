@@ -23,6 +23,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     editCamMic: "카메라 / 마이크 설정",
     allSettings: "모든 설정",
     installPwa: "웹 앱 설치",
+    installDesktopApp: "데스크톱 앱 설치",
     sendAnnouncement: "공지 보내기",
     goLive: "라이브 시작",
     desktop: {

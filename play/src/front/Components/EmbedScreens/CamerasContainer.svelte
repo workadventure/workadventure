@@ -436,9 +436,13 @@
         camerasContainer.scrollBy({ top: step, behavior: "smooth" });
     }
 
-    // In picture-in-picture the container lives in another window, where bind:clientWidth no longer reports.
+    // Measured from the container's own window: in picture-in-picture it lives in another window, where
+    // bind:clientWidth no longer reports. Observe again on each move: back in this window, bind:clientWidth
+    // stays silent if the size did not change while away, which left the picture-in-picture size in place.
     $effect(() => {
-        if (!$activePictureInPictureStore || !camerasContainer) return;
+        // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+        $activePictureInPictureStore;
+        if (!camerasContainer) return;
         return observeElementSize(camerasContainer, (width, height) => {
             containerWidth = width;
             camerasContainerHeight = height;

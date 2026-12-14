@@ -72,6 +72,7 @@ const en = {
     "menu.file": "File",
     "menu.newTab": "New tab",
     "menu.closeTab": "Close tab",
+    "menu.reload": "Reload",
     "menu.nextTab": "Next tab",
     "menu.previousTab": "Previous tab",
     "menu.showTabBar": "Show tab bar",

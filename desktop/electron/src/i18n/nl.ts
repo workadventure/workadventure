@@ -73,6 +73,7 @@ const nl: NativeStrings = {
     "menu.file": "Bestand",
     "menu.newTab": "Nieuw tabblad",
     "menu.closeTab": "Tabblad sluiten",
+    "menu.reload": "Opnieuw laden",
     "menu.nextTab": "Volgend tabblad",
     "menu.previousTab": "Vorig tabblad",
     "menu.showTabBar": "Tabbladbalk tonen",

@@ -73,6 +73,7 @@ const ca: NativeStrings = {
     "menu.file": "Fitxer",
     "menu.newTab": "Pestanya nova",
     "menu.closeTab": "Tanca la pestanya",
+    "menu.reload": "Torna a carregar",
     "menu.nextTab": "Pestanya següent",
     "menu.previousTab": "Pestanya anterior",
     "menu.showTabBar": "Mostra la barra de pestanyes",

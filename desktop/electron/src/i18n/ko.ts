@@ -70,6 +70,7 @@ const ko: NativeStrings = {
     "menu.file": "파일",
     "menu.newTab": "새 탭",
     "menu.closeTab": "탭 닫기",
+    "menu.reload": "새로고침",
     "menu.nextTab": "다음 탭",
     "menu.previousTab": "이전 탭",
     "menu.showTabBar": "탭 표시줄 보기",

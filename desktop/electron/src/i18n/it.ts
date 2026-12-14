@@ -73,6 +73,7 @@ const it: NativeStrings = {
     "menu.file": "File",
     "menu.newTab": "Nuova scheda",
     "menu.closeTab": "Chiudi scheda",
+    "menu.reload": "Ricarica",
     "menu.nextTab": "Scheda successiva",
     "menu.previousTab": "Scheda precedente",
     "menu.showTabBar": "Mostra la barra delle schede",

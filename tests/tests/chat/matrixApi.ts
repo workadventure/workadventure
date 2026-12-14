@@ -125,6 +125,19 @@ class MatrixApi {
         }
     }
 
+    /**
+     * The Matrix user that a user of the OIDC mock signed in as. UserMatrix and User1 share an e-mail, which gives the
+     * localpart: the first of them to sign in to Matrix gets @john.doe, the other one @john.doe1.
+     */
+    public async getUserIdOfOidcSubject(subject: string): Promise<string> {
+        await this.ensureAdminAccessToken();
+        const response = await axios.get<{ user_id: string }>(
+            `${matrix_server_url}/_synapse/admin/v1/auth_providers/oidc-oidc-server-mock/users/${subject}`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.user_id;
+    }
+
     private getAuthenticatedHeader() {
         return { headers: { Authorization: `Bearer ${this.adminLoginToken}` } };
     }

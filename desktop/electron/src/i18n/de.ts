@@ -76,6 +76,7 @@ const de: NativeStrings = {
     "menu.file": "Datei",
     "menu.newTab": "Neuer Tab",
     "menu.closeTab": "Tab schließen",
+    "menu.reload": "Neu laden",
     "menu.nextTab": "Nächster Tab",
     "menu.previousTab": "Vorheriger Tab",
     "menu.showTabBar": "Tableiste anzeigen",

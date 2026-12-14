@@ -74,6 +74,7 @@ const vi: NativeStrings = {
     "menu.file": "Tệp",
     "menu.newTab": "Tab mới",
     "menu.closeTab": "Đóng tab",
+    "menu.reload": "Tải lại",
     "menu.nextTab": "Tab tiếp theo",
     "menu.previousTab": "Tab trước",
     "menu.showTabBar": "Hiện thanh tab",

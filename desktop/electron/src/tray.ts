@@ -14,6 +14,7 @@ import { onShortcutsChange } from "./shortcuts";
 import { openSettingsWindow } from "./settings-window";
 import { OFFLINE_DOT_COLOR, TRAY_ICON_PATH, TRAY_ICON_SIZE, drawStatusDot } from "./tray-icon";
 import { detectTray } from "./close-to-tray";
+import { getActiveWorldIcon, onTabsChange } from "./tab-manager";
 
 let tray: Tray | undefined;
 
@@ -23,23 +24,27 @@ function trayStatus(): DesktopStatus {
 }
 
 // The last image drawn. The colors come from the page, so only one is kept.
-let trayImage: { color: number; image: NativeImage } | undefined;
+let trayImage: { color: number; worldIcon: NativeImage | undefined; image: NativeImage } | undefined;
 
 /**
- * The tray image for a dot color: the cup, with the status dot drawn over its 1x and 2x pixels. Not a
- * template image, which would flatten the colored dot to monochrome.
+ * The tray image for a dot color: the cup, or the active world's own icon scaled down, with the status
+ * dot drawn over its 1x and 2x pixels. Not a template image, which would flatten the colored dot to
+ * monochrome.
  */
 function drawTrayStatusImage(color: number): NativeImage {
-    if (trayImage?.color !== color) {
+    const worldIcon = getActiveWorldIcon();
+    if (trayImage?.color !== color || trayImage.worldIcon !== worldIcon) {
         const cup = nativeImage.createFromPath(TRAY_ICON_PATH);
         const image = nativeImage.createEmpty();
         for (const scaleFactor of [1, 2]) {
-            const buffer = cup.toBitmap({ scaleFactor });
-            drawStatusDot(buffer, scaleFactor, color);
             const size = TRAY_ICON_SIZE * scaleFactor;
+            const buffer = worldIcon
+                ? worldIcon.resize({ width: size, height: size, quality: "best" }).toBitmap()
+                : cup.toBitmap({ scaleFactor });
+            drawStatusDot(buffer, scaleFactor, color);
             image.addRepresentation({ scaleFactor, width: size, height: size, buffer });
         }
-        trayImage = { color, image };
+        trayImage = { color, worldIcon, image };
     }
     return trayImage.image;
 }
@@ -183,6 +188,8 @@ export function createTray() {
     updateTrayIcon();
     updateTrayContextMenu();
     onWorldHistoryChange(updateTrayContextMenu);
+    // The active world's own icon replaces the cup.
+    onTabsChange(updateTrayIcon);
     // The microphone and camera items show their shortcuts.
     onShortcutsChange(updateTrayContextMenu);
     // Presence (status / mic / camera) drives both the status dot and the quick-action

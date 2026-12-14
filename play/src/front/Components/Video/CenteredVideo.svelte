@@ -79,9 +79,13 @@
     let videoRatio: number = $state(0);
     let container: HTMLDivElement | undefined = $state();
 
-    // In picture-in-picture the video lives in another window, where bind:clientWidth no longer reports.
+    // Measured from the video's own window: in picture-in-picture it lives in another window, where
+    // bind:clientWidth no longer reports. Observe again on each move: back in this window, bind:clientWidth
+    // stays silent if the size did not change while away, which left the picture-in-picture size in place.
     $effect(() => {
-        if (!$activePictureInPictureStore || !container) return;
+        // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+        $activePictureInPictureStore;
+        if (!container) return;
         return observeElementSize(container, (width, height) => {
             containerWidth = width;
             containerHeight = height;

@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
+    import { muteMediaStreamStore } from "../../Stores/MuteMediaStreamStore";
     import { presenterEffectsStore } from "../../Stores/PresenterEffectStore";
     import { observeElementSize } from "./PictureInPicture/childWindow";
 
@@ -28,7 +29,9 @@
     });
 
     let activeEffect = $derived($presenterEffectsStore.get(targetUserId));
-    let streamValue = $derived(stream ? $stream : undefined);
+    // The loupe's <video> gets the video tracks only, like the tile's (see WebRtcVideo)
+    let videoStream = $derived(stream ? muteMediaStreamStore(stream) : undefined);
+    let streamValue = $derived(videoStream ? $videoStream : undefined);
 
     // Short fading trail for the laser: keep the most recent positions and ramp their opacity.
     const TRAIL_LENGTH = 8;

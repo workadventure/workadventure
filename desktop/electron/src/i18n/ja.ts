@@ -73,6 +73,7 @@ const ja: NativeStrings = {
     "menu.file": "ファイル",
     "menu.newTab": "新しいタブ",
     "menu.closeTab": "タブを閉じる",
+    "menu.reload": "再読み込み",
     "menu.nextTab": "次のタブ",
     "menu.previousTab": "前のタブ",
     "menu.showTabBar": "タブバーを表示",

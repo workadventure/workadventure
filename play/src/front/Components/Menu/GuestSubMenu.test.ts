@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, tick, unmount } from "svelte";
 import { loadLocale } from "../../../i18n/i18n-util.sync";
@@ -77,5 +78,20 @@ describe("map invite copy confirmation", () => {
         await tick();
         expect(button.classList.contains("btn-success")).toBe(false);
         expect(trackEvent).not.toHaveBeenCalled();
+    });
+});
+
+describe("walk-to-me option", () => {
+    it("is reported by its own switch only, not by the entry point one", async () => {
+        await show(vi.fn().mockResolvedValue(undefined));
+        const entryPoint = document.querySelector<HTMLInputElement>("#showZoneSelect");
+        const walk = document.querySelector<HTMLInputElement>("#walkto");
+        if (!entryPoint || !walk) throw new Error("Missing switches");
+        entryPoint.click();
+        await tick();
+        expect(trackEvent).not.toHaveBeenCalled();
+        walk.click();
+        await tick();
+        expect(trackEvent).toHaveBeenCalledWith("invite.walk_link_option_changed", { value: true });
     });
 });

@@ -73,6 +73,7 @@ const hsb: NativeStrings = {
     "menu.file": "Dataja",
     "menu.newTab": "Nowy rajtark",
     "menu.closeTab": "Rajtark začinić",
+    "menu.reload": "Znowa začitać",
     "menu.nextTab": "Přichodny rajtark",
     "menu.previousTab": "Předchadny rajtark",
     "menu.showTabBar": "Lajstu rajtarkow pokazać",

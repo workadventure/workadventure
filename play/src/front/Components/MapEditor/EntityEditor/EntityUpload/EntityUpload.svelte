@@ -9,6 +9,7 @@
     import { localUserStore } from "../../../../Connection/LocalUserStore";
     import { mapEditorEntityUploadEventStore, selectCategoryStore } from "../../../../Stores/MapEditorStore";
     import CustomEntityEditionForm from "../CustomEntityEditionForm/CustomEntityEditionForm.svelte";
+    import { anchorUsed, onboarding } from "../../../../Onboarding/OnboardingAnchors";
     import { IconCloudUpload } from "@wa-icons";
 
     let files: FileList | undefined = $state(undefined);
@@ -67,6 +68,8 @@
             tagUploadInProcess =
                 customEditedEntity.tags && customEditedEntity.tags.length > 0 ? customEditedEntity.tags[0] : BASIC_TYPE;
 
+            // Dropped on this zone, an image is uploaded without a click on it.
+            anchorUsed.next("mapEditor.upload");
             mapEditorEntityUploadEventStore.set({
                 id: generatedId,
                 file: fileAsUint8Array,
@@ -144,6 +147,7 @@
                 dropZoneRef?.classList.remove("border-cyan-400");
             }}
             bind:this={dropZoneRef}
+            {@attach onboarding("mapEditor.upload")}
             class="hover:cursor-pointer h-32 flex flex-col border border-dashed rounded-md items-center justify-center bg-white/10"
         >
             <input

@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.0.0-beta.11](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.10...desktop-v2.0.0-beta.11) (2026-12-07)
+
+
+### Features
+
+* **desktop:** add a Reload shortcut (Cmd/Ctrl+R) for the active tab ([#7118](https://github.com/workadventure/workadventure/issues/7118)) ([2efb2cb](https://github.com/workadventure/workadventure/commit/2efb2cb0007a546b00b2666baabe3b68a4b3acac))
+* **desktop:** show a white-label world's own icon ([468cf34](https://github.com/workadventure/workadventure/commit/468cf34f833b43512e3622e21151d9ee19825485))
+
+
+### Bug Fixes
+
+* **desktop:** keep WA in front when coming back to its macOS desktop during a meeting ([#7139](https://github.com/workadventure/workadventure/issues/7139)) ([21d9fa1](https://github.com/workadventure/workadventure/commit/21d9fa1cc38b6fd8b19b5fff80c66fdb64698d86))
+* **desktop:** open the mini window when the focus leaves the app during a meeting ([835008b](https://github.com/workadventure/workadventure/commit/835008b5ba204c0fbab60731eb2941c9e4d8cfe2))
+* **desktop:** run the dev app in X11 mode, like the packaged app ([36e21e0](https://github.com/workadventure/workadventure/commit/36e21e093af057c091db83b2e2207040a27bc38f))
+* **desktop:** stop downloading a world icon at the size limit ([7377cf0](https://github.com/workadventure/workadventure/commit/7377cf031ae955bc6a4c2cea62e1c4899669e6a8))
+
 ## [2.0.0-beta.10](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.9...desktop-v2.0.0-beta.10) (2026-11-27)
 
 

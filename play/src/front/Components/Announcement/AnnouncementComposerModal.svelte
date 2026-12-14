@@ -10,6 +10,7 @@
     import ButtonClose from "../Input/ButtonClose.svelte";
     import Select from "../Input/Select.svelte";
     import Button from "../UI/Button.svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import AnnouncementCard from "./AnnouncementCard.svelte";
     import { IconAlertTriangle, IconMapPin, IconMessageShare, IconSend } from "@wa-icons";
 
@@ -85,7 +86,7 @@
 
         <div class="flex flex-col gap-4 p-4 pt-2">
             <!-- The audience first: it is the heaviest choice. -->
-            <section>
+            <section {@attach onboarding("announcement.audience")}>
                 <h3 class="text-sm uppercase text-white/60 mb-2">{$LL.megaphone.announcement.audience()}</h3>
                 <div class="flex gap-2" role="radiogroup">
                     <button
@@ -113,7 +114,7 @@
                 <TextGlobalMessage bind:handleSending={handleSendText} onchange={(value) => (delta = value)} />
             </section>
 
-            <section>
+            <section {@attach onboarding("announcement.place")}>
                 <h3 class="text-sm uppercase text-white/60 mb-2 flex items-center gap-1">
                     <IconMapPin font-size="16" />
                     {$LL.megaphone.announcement.place()}

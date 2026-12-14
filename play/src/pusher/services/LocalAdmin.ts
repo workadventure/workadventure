@@ -23,7 +23,7 @@ import {
     SKIP_CAMERA_PAGE,
     DEFAULT_CAMERA_PRIVACY_SETTINGS,
     DEFAULT_MICROPHONE_PRIVACY_SETTINGS,
-    BYPASS_PWA,
+    BYPASS_APP,
     PROVIDE_DEFAULT_WOKA_NAME,
     PROVIDE_DEFAULT_WOKA_TEXTURE,
     TLDRAW_ENABLED,
@@ -55,12 +55,13 @@ import {
     MATRIX_API_URI,
     MATRIX_ADMIN_USER,
     MATRIX_ADMIN_PASSWORD,
+    MATRIX_ADMIN_ACCESS_TOKEN,
     MATRIX_DOMAIN,
+    ONBOARDING_URL,
 } from "../enums/EnvironmentVariable";
 import type { FetchMemberDataByUuidResponse } from "./AdminApi";
 import type { AdminInterface } from "./AdminInterface";
 import { localWokaService } from "./LocalWokaService";
-import { MetaTagsDefaultValue } from "./MetaTagsBuilder";
 import { localCompanionService } from "./LocalCompanionSevice";
 import type { ShortMapDescription, ShortMapDescriptionList } from "./ShortMapDescription";
 import type { WorldChatMembersData } from "./WorldChatMembersData";
@@ -325,19 +326,20 @@ class LocalAdmin implements AdminInterface {
             enableSay: ENABLE_SAY,
             enableIssueReport: ENABLE_ISSUE_REPORT,
             enableMatrixChat: Boolean(
-                MATRIX_PUBLIC_URI && MATRIX_API_URI && MATRIX_ADMIN_USER && MATRIX_ADMIN_PASSWORD && MATRIX_DOMAIN,
+                MATRIX_PUBLIC_URI &&
+                MATRIX_API_URI &&
+                MATRIX_ADMIN_USER &&
+                (MATRIX_ADMIN_PASSWORD || MATRIX_ADMIN_ACCESS_TOKEN) &&
+                MATRIX_DOMAIN,
             ),
             defaultWokaName: DEFAULT_WOKA_NAME || undefined,
             defaultWokaTexture: DEFAULT_WOKA_TEXTURE || undefined,
             skipCameraPage: SKIP_CAMERA_PAGE,
             defaultCameraPrivacySettings: DEFAULT_CAMERA_PRIVACY_SETTINGS,
             defaultMicrophonePrivacySettings: DEFAULT_MICROPHONE_PRIVACY_SETTINGS,
-            bypassPwa: BYPASS_PWA,
+            bypassApp: BYPASS_APP,
             provideDefaultWokaName: PROVIDE_DEFAULT_WOKA_NAME,
             provideDefaultWokaTexture: PROVIDE_DEFAULT_WOKA_TEXTURE,
-            metatags: {
-                ...MetaTagsDefaultValue,
-            },
             recording: {
                 buttonState: isRecordingConfigured ? "enabled" : "hidden",
                 disabledReason: null,
@@ -345,6 +347,7 @@ class LocalAdmin implements AdminInterface {
             metadata: {
                 enableTutorial: ENABLE_TUTORIAL,
             },
+            onboardingUrl: ONBOARDING_URL,
         });
     }
 

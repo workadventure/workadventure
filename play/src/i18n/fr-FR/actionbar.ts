@@ -24,6 +24,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     editCamMic: "Caméra / micro",
     allSettings: "Tous les paramètres",
     installPwa: "Installer l'application web",
+    installDesktopApp: "Installer l’application de bureau",
     sendAnnouncement: "Envoyer une annonce",
     goLive: "Passer en direct",
     desktop: {

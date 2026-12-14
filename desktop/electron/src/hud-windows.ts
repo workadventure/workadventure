@@ -1,4 +1,4 @@
-import { BrowserWindow, app, screen } from "electron";
+import { BrowserWindow, screen } from "electron";
 import ElectronLog from "electron-log";
 import settings from "./settings";
 import { MINI_WINDOW_MIN_HEIGHT, MINI_WINDOW_MIN_WIDTH, miniWindowPlacement } from "./mini-window-placement-policy";
@@ -112,16 +112,12 @@ export function setUpHudWindow(kind: HudKind, newWindow: BrowserWindow): void {
         }
     }
     try {
-        // On macOS, showing over full-screen apps switches the app to a Dock-less process, which hides the
-        // Dock icon and drops the Dock tile of every minimized window (dock.show() brings the icon back,
-        // not the tiles). So the mini window only does it while no WA window is minimized: WA left on
-        // another desktop or behind a full-screen app is exactly when the mini window must follow there.
-        const skipTransformProcessType =
-            kind === "mini-window" && BrowserWindow.getAllWindows().some((window) => window.isMinimized());
+        // On macOS, showing over full-screen apps switches the app to a Dock-less process and back, which
+        // drops the Dock tile of every minimized window and makes macOS activate another app when the user
+        // comes back to WA's desktop, leaving WA behind it. The mini window is a panel there
+        // (child-windows), which floats over full-screen apps on its own: it never needs the switch.
+        const skipTransformProcessType = kind === "mini-window";
         newWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType });
-        if (kind === "mini-window" && !skipTransformProcessType) {
-            app.dock?.show().catch((error) => ElectronLog.debug("dock.show failed", error));
-        }
     } catch (error) {
         ElectronLog.debug(`HUD ${kind} setVisibleOnAllWorkspaces failed`, error);
     }

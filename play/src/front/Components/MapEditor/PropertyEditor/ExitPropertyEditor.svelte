@@ -5,6 +5,7 @@
     import { WAMFileFormat } from "@workadventure/map-editor";
     import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
     import axios from "axios";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import Select from "../../Input/Select.svelte";
@@ -104,6 +105,7 @@
             <div>
                 <Select
                     id="exitMapSelector"
+                    {@attach onboarding("mapEditor.exit.map")}
                     label={$LL.mapEditor.properties.exit.exitMap()}
                     bind:value={property.url}
                     onchange={(value: unknown) => {
@@ -125,6 +127,7 @@
                 <div>
                     <Select
                         id="startAreaNameSelector"
+                        {@attach onboarding("mapEditor.exit.startArea")}
                         label={$LL.mapEditor.properties.exit.defaultStartArea()}
                         bind:value={property.areaName}
                         onchange={() => {

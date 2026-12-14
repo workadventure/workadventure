@@ -23,6 +23,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     editCamMic: "แก้ไขกล้อง / ไมค์",
     allSettings: "การตั้งค่าทั้งหมด",
     installPwa: "ติดตั้งเว็บแอป",
+    installDesktopApp: "ติดตั้งแอปเดสก์ท็อป",
     sendAnnouncement: "ส่งประกาศ",
     goLive: "เริ่มถ่ายทอดสด",
     mapEditor: "ตัวแก้ไขแผนที่",

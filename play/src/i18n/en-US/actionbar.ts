@@ -22,6 +22,7 @@ const actionbar: BaseTranslation = {
     editCamMic: "Edit cam / mic",
     allSettings: "All settings",
     installPwa: "Install Web App",
+    installDesktopApp: "Install the desktop app",
     sendAnnouncement: "Send an announcement",
     goLive: "Go live",
     desktop: {

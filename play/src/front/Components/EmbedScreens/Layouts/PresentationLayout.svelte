@@ -26,9 +26,13 @@
     let containerHeight = $state(0);
     let layoutElement: HTMLDivElement | undefined = $state();
 
-    // In picture-in-picture the layout lives in another window, where bind:clientWidth no longer reports.
+    // Measured from the layout's own window: in picture-in-picture it lives in another window, where
+    // bind:clientWidth no longer reports. Observe again on each move: back in this window, bind:clientWidth
+    // stays silent if the size did not change while away, which left the picture-in-picture size in place.
     $effect(() => {
-        if (!inPictureInPicture || !layoutElement) return;
+        // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+        inPictureInPicture;
+        if (!layoutElement) return;
         return observeElementSize(layoutElement, (width, height) => {
             containerWidth = width;
             containerHeight = height;

@@ -38,3 +38,12 @@ export function planMessageNotification(message: IncomingMessage): MessageNotifi
     const important = message.mentionsMe || message.direct;
     return { sound: important, toast: false, banner: important, browser: true };
 }
+
+/** A conversation that notifies this many times within `NOISY_WINDOW_MS` is noisy: a tip suggests muting it. */
+export const NOISY_COUNT = 5;
+export const NOISY_WINDOW_MS = 60_000;
+
+/** The times of a conversation's notifications still in the window, with the one at `now`. */
+export function recentNotifications(times: readonly number[], now: number): number[] {
+    return [...times.filter((time) => now - time < NOISY_WINDOW_MS), now];
+}

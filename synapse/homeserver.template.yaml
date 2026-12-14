@@ -10,7 +10,7 @@
 # each option, go to docs/usage/configuration/config_documentation.md or
 # https://matrix-org.github.io/synapse/latest/usage/configuration/config_documentation.html
 server_name: "matrix.workadventure.localhost"
-public_baseurl: http://matrix.workadventure.localhost/
+public_baseurl: ${WA_SCHEME}://matrix.workadventure.localhost/
 pid_file: /data/homeserver.pid
 listeners:
   - port: 8008
@@ -75,8 +75,8 @@ oidc_providers:
 
 sso:
   client_whitelist:
-    - http://pusher.workadventure.localhost/
-    - http://play.workadventure.localhost/
+    - ${WA_SCHEME}://pusher.workadventure.localhost/
+    - ${WA_SCHEME}://play.workadventure.localhost/
 
 
 enable_registration: true

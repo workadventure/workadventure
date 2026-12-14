@@ -14,6 +14,7 @@ import { initialSyncAwareFetch } from "./MatrixInitialSyncFetch";
 // Inline worker (bundled as a same-origin blob) that drives matrix-js-sdk's IndexedDB store off the
 // main thread. See matrixIndexedDbWorker.ts for why the entry script and `?worker&inline` are needed.
 import MatrixIndexedDbWorker from "./matrixIndexedDbWorker?worker&inline";
+import { clearMediaCache } from "./MatrixMediaResolver";
 import { modals } from "@wa-modals";
 
 window.Buffer = Buffer;
@@ -345,6 +346,7 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
         this.clientClosed = true;
         if (this.client) {
             this.client.stopClient();
+            clearMediaCache(this.client);
         }
     }
 }

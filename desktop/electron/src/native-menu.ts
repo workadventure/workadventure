@@ -3,7 +3,7 @@ import ElectronLog from "electron-log";
 
 import { createWindow, getWindow, openWorldTab } from "./window";
 import { getPinnedWorlds, getRecentWorlds, onWorldHistoryChange } from "./world-history";
-import { closeActiveTab, closeInactiveTabs, cycleTab, getTabs } from "./tab-manager";
+import { closeActiveTab, closeInactiveTabs, cycleTab, getActiveWorldContents, getTabs } from "./tab-manager";
 import { setTabStripVisible } from "./tab-strip";
 import settings from "./settings";
 import { t } from "./i18n";
@@ -183,6 +183,12 @@ export function createNativeApplicationMenu(): void {
                     label: t("menu.closeTab"),
                     accelerator: "CmdOrCtrl+W",
                     click: closeActiveTab,
+                },
+                {
+                    // Bypasses the HTTP cache so a redeployed world serves its new code without restarting the app.
+                    label: t("menu.reload"),
+                    accelerator: "CmdOrCtrl+R",
+                    click: () => getActiveWorldContents()?.reloadIgnoringCache(),
                 },
                 {
                     label: t("menu.nextTab"),
