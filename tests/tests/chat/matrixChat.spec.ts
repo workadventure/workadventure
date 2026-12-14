@@ -166,13 +166,11 @@ test.describe("Matrix chat tests @oidc @matrix @nowebkit", () => {
         await expect(page.getByTestId("excalidrawApplicationButton")).toBeAttached();
         await expect(page.getByTestId("cardsApplicationButton")).toBeAttached();
 
-        // Add Youtube application
-        await page.getByTestId("klaxoonApplicationButton").click();
-
-        // check if the iframe activity picker is opened
+        // Add Klaxoon application: its activity picker opens in a popup. The context closes it at the end: closing it
+        // here sometimes never returns on mobile Chromium.
         const popupPromise = page.waitForEvent("popup");
+        await page.getByTestId("klaxoonApplicationButton").click();
         await popupPromise;
-        await (await popupPromise).close();
 
         // Enter the link
         await page.getByTestId("applicationInputLink").click();
