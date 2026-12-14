@@ -110,7 +110,8 @@ services:
 
   synapse:
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8008" ]
+      # The marker comes from synapse/start.sh once the admin is registered: the tests log in as the admin.
+      test: [ "CMD-SHELL", "test -f /tmp/admin-registered && curl -f http://localhost:8008" ]
       interval: 5s
       timeout: 5s
       start_period: 3s
