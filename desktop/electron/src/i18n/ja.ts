@@ -120,6 +120,10 @@ const ja: NativeStrings = {
     "settings.closeToTray": "ウィンドウを閉じても WorkAdventure を実行したままにする",
     "settings.closeToTrayHint":
         "ワールドに残ったままになります。終了するには、システムトレイの WorkAdventure アイコンを使用してください。",
+    "settings.miniWindowOnTop": "ミニウィンドウを他のウィンドウより手前に表示する",
+    "settings.miniWindowOnTopHint": "オフにすると、他のウィンドウに隠れることがあります。",
+    "settings.miniWindowOnTopWayland":
+        "ネイティブ Wayland では、ウィンドウを他のアプリより手前に表示し続けることはできません。使用するには、ウィンドウモードで互換モード (X11) を選択してください。",
     "settings.windowMode": "ウィンドウモード",
     "settings.windowModeX11": "互換モード (X11)、推奨",
     "settings.windowModeX11Description":

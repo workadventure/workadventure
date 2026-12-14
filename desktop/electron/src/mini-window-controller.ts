@@ -334,7 +334,10 @@ export function openMiniWindow(): void {
     dismissed = false;
     // An open mini window becomes one opened by hand: it stays when WA shows again.
     opened = "manual";
-    getHudWindow("mini-window")?.showInactive();
+    const miniWindow = getHudWindow("mini-window");
+    miniWindow?.showInactive();
+    // Not kept on top (settings), it may be under other windows.
+    miniWindow?.moveTop();
     updateMiniWindow();
 }
 

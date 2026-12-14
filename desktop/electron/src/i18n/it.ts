@@ -119,6 +119,10 @@ const it: NativeStrings = {
     "settings.showTabBarHint": "La barra delle schede compare quando sono aperte più schede.",
     "settings.closeToTray": "Mantieni WorkAdventure aperto quando chiudo la finestra",
     "settings.closeToTrayHint": "Resti nel tuo mondo. Per uscire, usa l’icona di WorkAdventure nell’area di notifica.",
+    "settings.miniWindowOnTop": "Tieni la mini finestra sopra le altre finestre",
+    "settings.miniWindowOnTopHint": "Se disattivato, le altre finestre possono coprirla.",
+    "settings.miniWindowOnTopWayland":
+        "Wayland nativo non può tenere una finestra sopra le altre app. Per usarlo, scegli Compatibilità (X11) in Modalità finestre.",
     "settings.windowMode": "Modalità finestre",
     "settings.windowModeX11": "Compatibilità (X11), consigliata",
     "settings.windowModeX11Description":
