@@ -83,14 +83,6 @@ export abstract class Character extends Container implements OutlineableInterfac
     protected pathWalkingSpeed?: number;
     private currentPathSegmentDistanceFromStart = 0;
     private pathFollowingResolve?: (result: PathFollowResult) => void;
-    /**
-     * Physics moves the container without going through setPosition: follow it with the depth and the name.
-     * Only the local player has a moving body (velocity, colliders), so only Player registers this on POST_UPDATE.
-     */
-    protected readonly syncDisplayPositionWithPhysics = (): void => {
-        this.setDepthIfNeeded(this.y + 16);
-        this.updateUsernameDisplayPosition();
-    };
 
     /**
      * A deferred promise that resolves when the texture of the character is actually displayed.
@@ -262,7 +254,7 @@ export abstract class Character extends Container implements OutlineableInterfac
         });
     }
 
-    private setDepthIfNeeded(depth: number): void {
+    protected setDepthIfNeeded(depth: number): void {
         if (this.depth !== depth) {
             this.setDepth(depth);
             this.usernameDisplay?.setPlayerDepth(depth);
@@ -602,7 +594,6 @@ export abstract class Character extends Container implements OutlineableInterfac
     destroy(): void {
         this.usernameDisplay?.destroy();
         if (this.scene) {
-            this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
             for (const sprite of this.sprites.values()) {
                 this.scene.sys.updateList.remove(sprite);
             }
