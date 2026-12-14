@@ -3,7 +3,7 @@ import { publicTestMapUrl } from "./utils/urls";
 import { getPage, logIn } from "./utils/auth";
 import Map from "./utils/map";
 import Menu from "./utils/menu";
-import { expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
+import { expectLivekitConnectionsCountToBe, expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
 import { getMiniWindow, getWorldPage, isMiniWindowShown, launchDesktopApp } from "./utils/desktop";
 
 test("the mini window opens while WA is hidden and closes once the bubble ends", async ({ browser }) => {
@@ -124,4 +124,49 @@ test("turning a device on from the mini window ends away mode", async ({ browser
 
     await header.getByTestId("microphone-button").click();
     await expect(header.getByTestId("microphone-button")).not.toHaveClass(/bg-danger/);
+});
+
+test("a camera turned on in a LiveKit meeting plays in the mini window while WA is hidden", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window_livekit");
+    await using app = await launchDesktopApp(url);
+    const alice = await getWorldPage(app);
+    await logIn(alice, "Alice");
+    await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+    // The mini window, opened by hand before the meeting: the meeting shows in it when the bubble starts.
+    await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
+    await expect.poll(() => isMiniWindowShown(app)).toBe(true);
+
+    // Four users: the bubble goes to LiveKit (MAX_USERS_FOR_WEBRTC is 3 in dev and CI). Only Bob's camera, later.
+    await using bob = await getPage(browser, "Bob", url);
+    await using carol = await getPage(browser, "Carol", url);
+    await using dave = await getPage(browser, "Dave", url);
+    for (const page of [bob, carol, dave]) {
+        await Menu.turnOffCamera(page);
+        await Map.teleportToPosition(page, 4 * 32 + 16, 4 * 32);
+    }
+    await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
+
+    // Then WA goes to the background. Hiding the window does not hide the page without a window manager (xvfb):
+    // emulate it, as LiveKit pauses the videos of a hidden page.
+    await (await app.browserWindow(alice)).evaluate((window) => window.hide());
+    await alice.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    // Bob turns his camera on while Alice only sees the mini window.
+    await Menu.turnOnCamera(bob);
+    const miniWindow = await getMiniWindow(app);
+    const bobVideo = miniWindow.locator(".group\\/screenshare").filter({ hasText: "Bob" }).locator("video");
+    await expect(bobVideo).toBeAttached({ timeout: 30_000 });
+    const framesInOneSecond = () =>
+        bobVideo.evaluate(async (video: HTMLVideoElement) => {
+            const before = video.getVideoPlaybackQuality().totalVideoFrames;
+            await new Promise((resolve) => {
+                setTimeout(resolve, 1000);
+            });
+            return video.getVideoPlaybackQuality().totalVideoFrames - before;
+        });
+    await expect.poll(framesInOneSecond, { timeout: 30_000 }).toBeGreaterThan(5);
 });
