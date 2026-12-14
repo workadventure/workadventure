@@ -109,19 +109,7 @@ export class Companion extends Container {
                 Math.min(Math.abs(yDist * 2.5), speed) * yDir,
             );
 
-            if (Math.abs(xDist) > Math.abs(yDist)) {
-                if (xDist < 0) {
-                    this.direction = PositionMessage_Direction.LEFT;
-                } else {
-                    this.direction = PositionMessage_Direction.RIGHT;
-                }
-            } else {
-                if (yDist < 0) {
-                    this.direction = PositionMessage_Direction.UP;
-                } else {
-                    this.direction = PositionMessage_Direction.DOWN;
-                }
-            }
+            this.direction = ProtobufClientUtils.directionFromDelta(xDist, yDist);
         }
 
         this.setDepth(this.y);
