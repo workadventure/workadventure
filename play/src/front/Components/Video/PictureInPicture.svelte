@@ -191,6 +191,7 @@
                 },
                 set videoHost(element) {
                     miniWindowProps.videoHost = element;
+                    if (element && meetingWanted) showMeetingInMiniWindow(true);
                 },
             }),
             {
@@ -203,7 +204,10 @@
         );
     }
 
+    let meetingWanted = false;
+
     function showMeetingInMiniWindow(show: boolean) {
+        meetingWanted = show;
         const host = miniWindowProps.videoHost;
         if (show && host) {
             host.append(divElement);
