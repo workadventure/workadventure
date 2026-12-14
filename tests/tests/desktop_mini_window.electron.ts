@@ -133,7 +133,9 @@ function nativeDump(pid: number): void {
         try {
             return execSync(command, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
         } catch (error) {
-            return `failed: ${String(error)}`;
+            // gdb exits with an error when the raw stack read reaches unmapped memory: keep what it printed.
+            const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+            return `failed: ${String(error)}\n${stdout}${stderr}`;
         }
     };
     console.log(
@@ -214,8 +216,8 @@ for (const attempt of Array.from({ length: 36 }, (_, index) => index + 1)) {
         const alice = await getWorldPage(app);
         await logIn(alice, "Alice");
         // Enabled before the hang: once the page stops answering, Debugger.enable never returns.
-        // Odd attempts only: an attached debugger might change what happens.
-        const cdp = attempt % 2 === 1 ? await alice.context().newCDPSession(alice) : undefined;
+        // Every hang so far happened with the debugger attached: attach it on every attempt.
+        const cdp: CDPSession | undefined = await alice.context().newCDPSession(alice);
         if (cdp) {
             await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
         }
