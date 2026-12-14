@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
@@ -10,6 +11,14 @@ import { clickCoordinates } from "../utils/gameCoordinates";
 import { isMobile } from "../utils/isMobile";
 
 test.setTimeout(240_000); // Fix Webkit that can take more than 60s
+
+// Samples the panel now (the page also samples it every 20 ms) and returns every name it showed so far.
+function recordShownAreaNames(page: Page): Promise<(string | null)[]> {
+    return page.evaluate(() =>
+        (window as unknown as { recordShownAreaNames: () => (string | null)[] }).recordShownAreaNames(),
+    );
+}
+
 test.use({
     baseURL: map_storage_url,
 });
@@ -47,16 +56,19 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await page2.getByPlaceholder("MyArea").blur();
         await page2.keyboard.press("Delete");
         await expect(page2.getByPlaceholder("MyArea")).toBeHidden();
+        // A background page may run the timer only once a second: sample before the panel is right again.
+        await recordShownAreaNames(page);
 
         // Admin2 renames area X last: once Admin1 shows the new name, it has received all the commands above.
         await clickCoordinates(page2, { x: 2.5 * 32, y: 6.5 * 32 });
         await AreaEditor.setAreaName(page2, "Area X renamed");
         await expect(page.getByPlaceholder("MyArea")).toHaveValue("Area X renamed");
 
-        // Sample once more: a background page may run the timer only once a second.
-        const shownAreaNames = await page.evaluate(() =>
-            (window as unknown as { recordShownAreaNames: () => (string | null)[] }).recordShownAreaNames(),
-        );
-        expect(shownAreaNames).toEqual(["Area X", "Area X renamed"]);
+        expect(await recordShownAreaNames(page)).toEqual(["Area X", "Area X renamed"]);
+
+        // Deleting the area Admin1 has open does close its panel.
+        await page2.getByPlaceholder("MyArea").blur();
+        await page2.keyboard.press("Delete");
+        await expect(page.getByPlaceholder("MyArea")).toBeHidden();
     });
 });
