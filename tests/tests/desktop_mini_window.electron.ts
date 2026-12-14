@@ -137,15 +137,17 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
     await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
     await expect.poll(() => isMiniWindowShown(app)).toBe(true);
 
-    // Four users: the bubble goes to LiveKit (MAX_USERS_FOR_WEBRTC is 3 in dev and CI). Only Bob's camera, later.
+    // Five users: the bubble goes to LiveKit (at 4 or 5 users depending on the machine, as in livekit.spec.ts).
+    // Only Bob's camera, later.
     await using bob = await getPage(browser, "Bob", url);
     await using carol = await getPage(browser, "Carol", url);
     await using dave = await getPage(browser, "Dave", url);
-    for (const page of [bob, carol, dave]) {
+    await using eve = await getPage(browser, "Eve", url);
+    for (const page of [bob, carol, dave, eve]) {
         await Menu.turnOffCamera(page);
         await Map.teleportToPosition(page, 4 * 32 + 16, 4 * 32);
     }
-    await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
+    await expectLivekitConnectionsCountToBe(alice, 4, 60_000);
 
     // Then WA goes to the background. Hiding the window does not hide the page without a window manager (xvfb):
     // emulate it, as LiveKit pauses the videos of a hidden page.
