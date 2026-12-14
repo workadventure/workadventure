@@ -130,6 +130,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
         working-directory: tests
+      - name: Drop the runner's Microsoft apt repository
+        # Playwright's --with-deps runs apt-get update, which fails when packages.microsoft.com answers 403. No job
+        # here installs anything from it.
+        run: sudo grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm -f
       - name: Install Playwright
         # The Chromium project also launches Firefox users (livekit_video_layers.spec.ts, @nomobile)
         run: npx playwright install --with-deps ${{ matrix.browser }} ${{ matrix.project == 'chromium' && 'firefox' || '' }}
@@ -454,6 +458,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
         working-directory: tests
+      - name: Drop the runner's Microsoft apt repository
+        # Playwright's --with-deps runs apt-get update, which fails when packages.microsoft.com answers 403. No job
+        # here installs anything from it.
+        run: sudo grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm -f
       - name: Install Playwright
         run: npx playwright install --with-deps chromium
         working-directory: tests
@@ -849,6 +857,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
         working-directory: tests
+      - name: Drop the runner's Microsoft apt repository
+        # Playwright's --with-deps runs apt-get update, which fails when packages.microsoft.com answers 403. No job
+        # here installs anything from it.
+        run: sudo grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm -f
       - name: Install Playwright
         run: npx playwright install --with-deps chromium
         working-directory: tests
