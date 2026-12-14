@@ -113,6 +113,10 @@ const ar: NativeStrings = {
     "settings.showTabBarHint": "يظهر شريط علامات التبويب عند فتح عدة علامات تبويب.",
     "settings.closeToTray": "إبقاء WorkAdventure قيد التشغيل عند إغلاق نافذته",
     "settings.closeToTrayHint": "تبقى في عالمك. للإنهاء، استخدم أيقونة WorkAdventure في علبة النظام.",
+    "settings.miniWindowOnTop": "إبقاء النافذة المصغّرة فوق النوافذ الأخرى",
+    "settings.miniWindowOnTopHint": "عند إيقافه، يمكن أن تغطيها النوافذ الأخرى.",
+    "settings.miniWindowOnTopWayland":
+        "لا يمكن لـ Wayland الأصلي إبقاء نافذة فوق التطبيقات الأخرى. لاستخدام ذلك، اختر التوافق (X11) في وضع النوافذ.",
     "settings.windowMode": "وضع النوافذ",
     "settings.windowModeX11": "التوافق (X11)، موصى به",
     "settings.windowModeX11Description":

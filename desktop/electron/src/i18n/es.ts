@@ -120,6 +120,10 @@ const es: NativeStrings = {
     "settings.closeToTray": "Mantener WorkAdventure abierto al cerrar su ventana",
     "settings.closeToTrayHint":
         "Sigues en tu mundo. Para salir, usa el icono de WorkAdventure en la bandeja del sistema.",
+    "settings.miniWindowOnTop": "Mantener la miniventana por encima de las demás ventanas",
+    "settings.miniWindowOnTopHint": "Si está desactivado, otras ventanas pueden taparla.",
+    "settings.miniWindowOnTopWayland":
+        "Wayland nativo no puede mantener una ventana por encima de otras aplicaciones. Para usarlo, elige Compatibilidad (X11) en Modo de ventanas.",
     "settings.windowMode": "Modo de ventanas",
     "settings.windowModeX11": "Compatibilidad (X11), recomendado",
     "settings.windowModeX11Description":

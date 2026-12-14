@@ -9,6 +9,7 @@ import {
     X11_RESTART_ARG,
     restartArgs,
     restartCommand,
+    runningWindowMode,
     startupWindowModeAction,
     windowModeApplies,
     windowModeState,
@@ -17,6 +18,9 @@ import {
 /** Linux under Wayland: the window mode setting (window-mode-policy), its restart and its startup check. */
 
 export const windowModeAvailable = windowModeApplies(process.platform, process.env);
+
+/** Native Wayland: no window can stay on top of other apps' windows. */
+export const runsNativeWayland = windowModeAvailable && runningWindowMode(process.argv) === "wayland";
 
 export function getWindowModeState(): DesktopWindowModeState {
     return windowModeState({

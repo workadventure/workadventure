@@ -122,6 +122,10 @@ const fr: NativeStrings = {
     "settings.closeToTray": "Garder WorkAdventure ouvert quand je ferme sa fenêtre",
     "settings.closeToTrayHint":
         "Vous restez dans votre monde. Pour quitter, utilisez l’icône WorkAdventure de la zone de notification.",
+    "settings.miniWindowOnTop": "Garder la mini-fenêtre au-dessus des autres fenêtres",
+    "settings.miniWindowOnTopHint": "Si l’option est désactivée, les autres fenêtres peuvent la recouvrir.",
+    "settings.miniWindowOnTopWayland":
+        "Wayland natif ne peut pas garder une fenêtre au-dessus des autres applications. Pour l’utiliser, choisissez Compatibilité (X11) dans Mode des fenêtres.",
     "settings.windowMode": "Mode des fenêtres",
     "settings.windowModeX11": "Compatibilité (X11), recommandé",
     "settings.windowModeX11Description":

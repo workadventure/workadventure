@@ -123,6 +123,10 @@ const de: NativeStrings = {
     "settings.closeToTray": "WorkAdventure weiterlaufen lassen, wenn ich das Fenster schließe",
     "settings.closeToTrayHint":
         "Sie bleiben in Ihrer Welt. Zum Beenden verwenden Sie das WorkAdventure-Symbol im Infobereich.",
+    "settings.miniWindowOnTop": "Mini-Fenster über anderen Fenstern halten",
+    "settings.miniWindowOnTopHint": "Wenn deaktiviert, können andere Fenster es verdecken.",
+    "settings.miniWindowOnTopWayland":
+        "Natives Wayland kann kein Fenster über anderen Apps halten. Wähle dafür Kompatibilität (X11) unter Fenstermodus.",
     "settings.windowMode": "Fenstermodus",
     "settings.windowModeX11": "Kompatibilität (X11), empfohlen",
     "settings.windowModeX11Description":

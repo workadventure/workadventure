@@ -8,3 +8,4 @@ WorkAdventure gets new features. Find all the tips and these notes again, or tur
 ### Also in this release
 
 - On a computer, install the desktop app from your profile menu
+- In the desktop app, choose whether the mini window stays on top of other windows

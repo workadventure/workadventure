@@ -120,6 +120,10 @@ const nl: NativeStrings = {
     "settings.closeToTray": "WorkAdventure laten draaien wanneer ik het venster sluit",
     "settings.closeToTrayHint":
         "Je blijft in je wereld. Gebruik het WorkAdventure-pictogram in het systeemvak om af te sluiten.",
+    "settings.miniWindowOnTop": "Minivenster boven andere vensters houden",
+    "settings.miniWindowOnTopHint": "Als dit uit staat, kunnen andere vensters het bedekken.",
+    "settings.miniWindowOnTopWayland":
+        "Native Wayland kan een venster niet boven andere apps houden. Kies hiervoor Compatibiliteit (X11) bij Venstermodus.",
     "settings.windowMode": "Venstermodus",
     "settings.windowModeX11": "Compatibiliteit (X11), aanbevolen",
     "settings.windowModeX11Description":
