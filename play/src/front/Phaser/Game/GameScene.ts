@@ -1682,6 +1682,13 @@ export class GameScene extends DirtyScene {
         }
         if (update.updated.showVoiceIndicator) {
             character.toggleTalk(update.player.showVoiceIndicator);
+            if (
+                update.player.showVoiceIndicator &&
+                this.currentPlayerGroupId !== undefined &&
+                this.groups.get(this.currentPlayerGroupId)?.containsUserId(update.player.userId)
+            ) {
+                this.CurrentPlayer.faceTowards(character.x, character.y);
+            }
         }
         if (update.updated.sayMessage) {
             character.say(update.player.sayMessage?.message ?? "", update.player.sayMessage?.type ?? 0);
