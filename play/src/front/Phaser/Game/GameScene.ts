@@ -403,6 +403,7 @@ export class GameScene extends DirtyScene {
     private lastCameraEvent: WasCameraUpdatedEvent | undefined;
     private firstCameraUpdateSent = false;
     private currentPlayerGroupId?: number;
+    private faceBubbleTimeout: ReturnType<typeof setTimeout> | undefined;
     private showVoiceIndicatorChangeMessageSent = false;
     private jitsiDominantSpeaker = false;
     private jitsiParticipantsCount = 0;
@@ -1654,6 +1655,7 @@ export class GameScene extends DirtyScene {
             return;
         }
         group.updateUsers(userIds);
+        if (groupId === this.currentPlayerGroupId) this.scheduleFaceBubble();
     }
 
     doUpdatePlayerDetails(update: PlayerDetailsUpdate): void {
@@ -1682,13 +1684,6 @@ export class GameScene extends DirtyScene {
         }
         if (update.updated.showVoiceIndicator) {
             character.toggleTalk(update.player.showVoiceIndicator);
-            if (
-                update.player.showVoiceIndicator &&
-                this.currentPlayerGroupId !== undefined &&
-                this.groups.get(this.currentPlayerGroupId)?.containsUserId(update.player.userId)
-            ) {
-                this.CurrentPlayer.faceTowards(character.x, character.y);
-            }
         }
         if (update.updated.sayMessage) {
             character.say(update.player.sayMessage?.message ?? "", update.player.sayMessage?.type ?? 0);
@@ -4302,8 +4297,10 @@ ${escapedMessage}
     }
 
     private handleCurrentPlayerHasMovedEvent(event: HasPlayerMovedInterface): void {
+        const stoppedWalking = this.lastMoveEventSent.moving && !event.moving;
         //listen event to share position of user
         this.pushPlayerPosition(event);
+        if (stoppedWalking && this.currentPlayerGroupId !== undefined) this.scheduleFaceBubble();
         this.gameMapFrontWrapper.setPosition(event.x, event.y);
         this.activatablesManager.updateActivatableObjectsDistances([
             ...Array.from(this.MapPlayersByKey.values()),
@@ -4635,6 +4632,39 @@ ${escapedMessage}
             this.currentTick + POSITION_DELAY,
         );
         this.playersPositionInterpolator.updatePlayerPosition(player.userId, playerMovement);
+        if (!message.position.moving && this.isInCurrentBubble(message.userId)) this.scheduleFaceBubble();
+    }
+
+    private isInCurrentBubble(userId: number): boolean {
+        if (this.currentPlayerGroupId === undefined) return false;
+        return this.groups.get(this.currentPlayerGroupId)?.containsUserId(userId) ?? false;
+    }
+
+    /**
+     * Turns the current player towards the other members of its bubble (their barycenter), so a conversation
+     * looks like one. Debounced: positions of remote players are interpolated over POSITION_DELAY, and several
+     * players joining at once should give a single turn.
+     */
+    private scheduleFaceBubble(): void {
+        clearTimeout(this.faceBubbleTimeout);
+        this.faceBubbleTimeout = setTimeout(() => {
+            const userId = this.connection?.getUserId();
+            const group =
+                this.currentPlayerGroupId !== undefined ? this.groups.get(this.currentPlayerGroupId) : undefined;
+            // The scene may have been shut down in the meantime.
+            if (!group || !this.CurrentPlayer.scene) return;
+            let x = 0;
+            let y = 0;
+            let count = 0;
+            for (const id of group.getUserIds()) {
+                const player = id === userId ? undefined : this.MapPlayersByKey.get(id);
+                if (!player) continue;
+                x += player.x;
+                y += player.y;
+                count++;
+            }
+            if (count > 0) this.CurrentPlayer.faceTowards(x / count, y / count);
+        }, POSITION_DELAY + 100);
     }
 
     private shareGroupPosition(groupPositionMessage: GroupCreatedUpdatedMessageInterface) {
@@ -4658,6 +4688,7 @@ ${escapedMessage}
 
         if (this.currentPlayerGroupId === groupPositionMessage.groupId) {
             currentPlayerGroupLockStateStore.set(groupPositionMessage.locked);
+            this.scheduleFaceBubble();
         }
 
         // TODO: keep a reference to the group sprite in the conversationBubble

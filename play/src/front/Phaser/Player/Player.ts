@@ -26,7 +26,6 @@ export class Player extends Character {
     private readonly unsubscribeVisibilityStore: Unsubscriber;
     private readonly destinationMarker: WalkDestinationMarker;
     private isMoving = false;
-    private lastFaceTowardsAt = 0;
 
     constructor(
         Scene: GameScene,
@@ -85,14 +84,14 @@ export class Player extends Character {
     }
 
     /**
-     * Turns the woka (without moving) to look at a point, e.g. the bubble member who starts speaking.
-     * Throttled so overlapping speakers don't make it spin.
+     * Turns the woka (without moving) to look at a point, e.g. the other members of its bubble.
+     * The new direction is shared like a manual rotation.
      */
     public faceTowards(x: number, y: number): void {
-        const now = Date.now();
-        if (this.isMoving || this.pathToFollow || now - this.lastFaceTowardsAt < 1000) return;
+        if (this.isMoving || this.pathToFollow) return;
         const dx = x - this.x;
         const dy = y - this.y;
+        if (dx === 0 && dy === 0) return;
         const direction =
             Math.abs(dx) > Math.abs(dy)
                 ? dx > 0
@@ -102,7 +101,6 @@ export class Player extends Character {
                   ? PositionMessage_Direction.DOWN
                   : PositionMessage_Direction.UP;
         if (direction === this._lastDirection) return;
-        this.lastFaceTowardsAt = now;
         this._lastDirection = direction;
         this.emit(hasMovedEventName, { moving: false, direction, x: this.x, y: this.y });
         this.companion?.setTarget(this.x, this.y, direction);
