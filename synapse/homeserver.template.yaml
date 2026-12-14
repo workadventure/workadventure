@@ -113,3 +113,9 @@ rc_login:
 rc_room_creation:
   per_second: 10
   burst_count: 10000
+# Every createRoom also draws on rc_message (Synapse applies both limiters), as does each sent event. Its default
+# (10 at once, then one every 5 s) is spent by the end-to-end tests, which act as the same few users, so a room
+# creation failed with "Too many requests".
+rc_message:
+  per_second: 10
+  burst_count: 10000

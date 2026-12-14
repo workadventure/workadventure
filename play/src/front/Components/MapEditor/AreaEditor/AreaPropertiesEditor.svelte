@@ -309,7 +309,7 @@
                     id,
                     type,
                     name: areasName.size > 0 ? `MySpeakerZone${areasName.size + 1}` : "MySpeakerZone1",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     seeAttendees: false,
                 };
             }
@@ -325,7 +325,7 @@
                     id,
                     type,
                     speakerZoneName: areasName.size == 1 ? [...areasName.keys()][0] : "",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     allowTalking: false,
                     raiseHandEnabled: true,
                 };
