@@ -304,26 +304,6 @@
         </div>
 
         <div class="flex items-center gap-1.5 justify-self-end max-[400px]:gap-0.5">
-            <button
-                class="{iconButton} hover:bg-white/10"
-                type="button"
-                title={$LL.desktop.miniWindow.backToApp()}
-                aria-label={$LL.desktop.miniWindow.backToApp()}
-                onclick={() => windows.focusMain()}
-            >
-                <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    ><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path
-                        d="M9 11l-4 4l4 4m-4 -4h11a4 4 0 0 0 0 -8h-1"
-                    /></svg
-                >
-            </button>
             <!-- At the default width (340px), the name does not fit with the close button: the dot alone says the
                  status, the menu still opens on it. -->
             <button
@@ -353,6 +333,26 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                     aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg
+                >
+            </button>
+            <button
+                class="{iconButton} hover:bg-white/10"
+                type="button"
+                title={$LL.desktop.miniWindow.backToApp()}
+                aria-label={$LL.desktop.miniWindow.backToApp()}
+                onclick={() => windows.focusMain()}
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    ><path d="M3 17a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1z" /><path
+                        d="M4 12v-6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6"
+                    /><path d="M12 8h4v4m0 -4l-5 5" /></svg
                 >
             </button>
             <button
