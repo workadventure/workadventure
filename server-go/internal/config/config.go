@@ -101,39 +101,40 @@ type Config struct {
 	SkipCameraPage                   bool
 	DefaultCameraPrivacySettings     bool
 	DefaultMicrophonePrivacySettings bool
-	BypassPWA                        bool
-	ProvideDefaultWokaName           string
-	ProvideDefaultWokaTexture        string
-	OpidWokaNamePolicy               string
-	EnableChat                       bool
-	EnableChatUpload                 bool
-	EnableChatOnlineList             bool
-	EnableChatDisconnectedList       bool
-	EnableSay                        bool
-	EnableIssueReport                bool
-	EnableTutorial                   bool
-	MatrixEnabled                    bool
-	GoogleDrivePickerClientID        string
-	RecordingConfigured              bool
-	RecordingS3                      RecordingS3
-	AllowedCORSOrigin                string
-	MatrixPublicURI                  string
-	Matrix                           Matrix   // the Synapse admin, when MatrixEnabled
-	Jitsi                            Jitsi    // JITSI_URL, JITSI_ISS, SECRET_JITSI_KEY: the server-wide Jitsi, unless the admin gives one
-	BBB                              BBB      // BBB_URL, BBB_SECRET
-	MapStorageAPIToken               string   // MAP_STORAGE_API_TOKEN: map-storage's calls to /roomArea and the resourceUrls
-	WhitelistedResourceURLs          []string // WHITELISTED_RESOURCE_URLS: the origins a resourceUrl may point to, PUSHER_URL's besides
-	ProfileScreenProvider            string   // OPENID_PROFILE_SCREEN_PROVIDER, else ADMIN_URL/profile: where /profile-callback sends the browser
-	AutologinURL                     string   // AUTOLOGIN_URL, else ADMIN_URL/workadventure/login: where ?access_key= goes
-	StunServer                       string
-	TurnServer                       string
-	TurnUser                         string
-	TurnPassword                     string
-	TurnStaticAuthSecret             string
-	ServerName                       string
-	ServerMotd                       string
-	ServerIcon                       string
-	NodeEnv                          string
+	// BypassApp: never offer to install an app, the desktop one or the web app (BYPASS_APP, formerly BYPASS_PWA).
+	BypassApp                  bool
+	ProvideDefaultWokaName     string
+	ProvideDefaultWokaTexture  string
+	OpidWokaNamePolicy         string
+	EnableChat                 bool
+	EnableChatUpload           bool
+	EnableChatOnlineList       bool
+	EnableChatDisconnectedList bool
+	EnableSay                  bool
+	EnableIssueReport          bool
+	EnableTutorial             bool
+	MatrixEnabled              bool
+	GoogleDrivePickerClientID  string
+	RecordingConfigured        bool
+	RecordingS3                RecordingS3
+	AllowedCORSOrigin          string
+	MatrixPublicURI            string
+	Matrix                     Matrix   // the Synapse admin, when MatrixEnabled
+	Jitsi                      Jitsi    // JITSI_URL, JITSI_ISS, SECRET_JITSI_KEY: the server-wide Jitsi, unless the admin gives one
+	BBB                        BBB      // BBB_URL, BBB_SECRET
+	MapStorageAPIToken         string   // MAP_STORAGE_API_TOKEN: map-storage's calls to /roomArea and the resourceUrls
+	WhitelistedResourceURLs    []string // WHITELISTED_RESOURCE_URLS: the origins a resourceUrl may point to, PUSHER_URL's besides
+	ProfileScreenProvider      string   // OPENID_PROFILE_SCREEN_PROVIDER, else ADMIN_URL/profile: where /profile-callback sends the browser
+	AutologinURL               string   // AUTOLOGIN_URL, else ADMIN_URL/workadventure/login: where ?access_key= goes
+	StunServer                 string
+	TurnServer                 string
+	TurnUser                   string
+	TurnPassword               string
+	TurnStaticAuthSecret       string
+	ServerName                 string
+	ServerMotd                 string
+	ServerIcon                 string
+	NodeEnv                    string
 
 	// Sentry is where the server reports its errors. DSN is SENTRY_DSN_PUSHER, as on the play container this server
 	// replaces, else SENTRY_DSN, as on the back; empty: no reporting.
@@ -179,6 +180,7 @@ type vars struct {
 	AutologinURL                     string  `env:"AUTOLOGIN_URL"`
 	BBBSecret                        string  `env:"BBB_SECRET"`
 	BBBURL                           string  `env:"BBB_URL"`
+	BypassApp                        *bool   `env:"BYPASS_APP"`
 	BypassPWA                        bool    `env:"BYPASS_PWA"`
 	CacheControl                     string  `env:"CACHE_CONTROL" envDefault:"public, s-max-age=10"`
 	CardsEnabled                     bool    `env:"CARDS_ENABLED"`
@@ -415,6 +417,11 @@ func firstNonEmpty(values ...string) string {
 
 func parse(environ map[string]string) (*Config, error) {
 	v, errs := readVars(environ)
+	// BYPASS_PWA is the former name of BYPASS_APP: read only when BYPASS_APP is not set.
+	bypassApp := v.BypassPWA
+	if v.BypassApp != nil {
+		bypassApp = *v.BypassApp
+	}
 	c := &Config{
 		HTTPPort:                     v.PusherHTTPPort,
 		WSPort:                       v.PusherWSPort,
@@ -486,7 +493,7 @@ func parse(environ map[string]string) (*Config, error) {
 		SkipCameraPage:                   v.SkipCameraPage,
 		DefaultCameraPrivacySettings:     v.DefaultCameraPrivacySettings,
 		DefaultMicrophonePrivacySettings: v.DefaultMicrophonePrivacySettings,
-		BypassPWA:                        v.BypassPWA,
+		BypassApp:                        bypassApp,
 		ProvideDefaultWokaName:           oneOf(&errs, "PROVIDE_DEFAULT_WOKA_NAME", v.ProvideDefaultWokaName, "no", "random", "fix", "fix-plus-random-numbers"),
 		ProvideDefaultWokaTexture:        oneOf(&errs, "PROVIDE_DEFAULT_WOKA_TEXTURE", v.ProvideDefaultWokaTexture, "no", "random", "fix"),
 		EnableChat:                       v.EnableChat,
@@ -662,7 +669,7 @@ func frontEnv(v *vars, c *Config, environ map[string]string) FrontEnv {
 		DefaultWokaName:                c.DefaultWokaName,
 		DefaultWokaTexture:             c.DefaultWokaTexture,
 		SkipCameraPage:                 c.SkipCameraPage,
-		BypassPWA:                      c.BypassPWA,
+		BypassApp:                      c.BypassApp,
 		ProvideDefaultWokaName:         optional(c.ProvideDefaultWokaName),
 		ProvideDefaultWokaTexture:      optional(c.ProvideDefaultWokaTexture),
 		EnableTutorial:                 c.EnableTutorial,
@@ -744,7 +751,7 @@ type FrontEnv struct {
 	DefaultWokaName                string   `json:"DEFAULT_WOKA_NAME"`
 	DefaultWokaTexture             string   `json:"DEFAULT_WOKA_TEXTURE"`
 	SkipCameraPage                 bool     `json:"SKIP_CAMERA_PAGE"`
-	BypassPWA                      bool     `json:"BYPASS_PWA"`
+	BypassApp                      bool     `json:"BYPASS_APP"`
 	ProvideDefaultWokaName         *string  `json:"PROVIDE_DEFAULT_WOKA_NAME,omitempty"`
 	ProvideDefaultWokaTexture      *string  `json:"PROVIDE_DEFAULT_WOKA_TEXTURE,omitempty"`
 	EnableTutorial                 bool     `json:"ENABLE_TUTORIAL"`

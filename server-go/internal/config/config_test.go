@@ -127,3 +127,31 @@ func TestTheFrontGetsNoUploaderURL(t *testing.T) {
 		t.Fatalf("the front env still announces an uploader: %s", b)
 	}
 }
+
+// BYPASS_APP took over from BYPASS_PWA (90ad896006): the old name is read only when the new one is not set, and the
+// front only gets the new one.
+func TestBypassAppFallsBackToItsFormerName(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want bool
+	}{
+		{map[string]string{}, false},
+		{map[string]string{"BYPASS_PWA": "true"}, true},
+		{map[string]string{"BYPASS_APP": "true"}, true},
+		{map[string]string{"BYPASS_APP": "false", "BYPASS_PWA": "true"}, false},
+		{map[string]string{"BYPASS_APP": "", "BYPASS_PWA": "true"}, true},
+	} {
+		tc.env["SECRET_KEY"] = "s"
+		c, err := parse(tc.env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := envMap(t, c.FrontEnv)
+		if c.BypassApp != tc.want || env["BYPASS_APP"] != tc.want {
+			t.Errorf("%v: BypassApp %v, window.env %v, want %v", tc.env, c.BypassApp, env["BYPASS_APP"], tc.want)
+		}
+		if _, ok := env["BYPASS_PWA"]; ok {
+			t.Errorf("%v: the front no longer reads BYPASS_PWA", tc.env)
+		}
+	}
+}
