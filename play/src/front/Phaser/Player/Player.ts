@@ -30,6 +30,14 @@ export class Player extends Character {
     private isMoving = false;
     /** Set by a manual rotation, so that facing the bubble doesn't undo it at the next small update. */
     private hasManualDirection = false;
+    /**
+     * Physics moves the container without going through setPosition: follow it with the depth and the name.
+     * Only the local player has a moving body (velocity, colliders), so remote players do not need this.
+     */
+    private readonly syncDisplayPositionWithPhysics = (): void => {
+        this.setDepthIfNeeded(this.y + 16);
+        this.updateUsernameDisplayPosition();
+    };
 
     constructor(
         Scene: GameScene,
@@ -317,6 +325,7 @@ export class Player extends Character {
     }
 
     destroy(): void {
+        this.scene?.events.off(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
         this.unsubscribeVisibilityStore();
         this.destinationMarker.destroy();
         super.destroy();
