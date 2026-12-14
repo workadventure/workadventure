@@ -1,4 +1,5 @@
-import type { ElectronApplication, Page } from "@playwright/test";
+import { execSync } from "node:child_process";
+import type { CDPSession, ElectronApplication, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { publicTestMapUrl } from "./utils/urls";
 import { getPage, logIn } from "./utils/auth";
@@ -125,32 +126,45 @@ interface PausedEvent {
         url: string;
         location: { scriptId: string; lineNumber: number; columnNumber?: number };
     }[];
-    asyncStackTrace?: AsyncTrace;
 }
 
-interface AsyncTrace {
-    description?: string;
-    callFrames: { functionName: string; url: string; lineNumber: number; columnNumber: number }[];
-    parent?: AsyncTrace;
-}
-
-async function dumpRendererState(app: ElectronApplication, page: Page): Promise<void> {
-    const windows = await timeBoxed(
-        "main process windows",
-        app.evaluate(({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows().map((window) => ({
-                title: window.getTitle(),
-                visible: window.isVisible(),
-                focused: window.isFocused(),
-                crashed: window.webContents.isCrashed(),
-                url: window.webContents.getURL(),
+async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPSession): Promise<void> {
+    const contents = await timeBoxed(
+        "main process webContents",
+        app.evaluate(({ webContents }) =>
+            webContents.getAllWebContents().map((contents) => ({
+                id: contents.id,
+                type: contents.getType(),
+                url: contents.getURL(),
+                pid: contents.getOSProcessId(),
+                crashed: contents.isCrashed(),
+                throttled: contents.getBackgroundThrottling(),
+                frameRate: contents.getFrameRate(),
             })),
         ),
         5_000,
     );
-    console.log(`[diag] windows ${JSON.stringify(windows)}`);
-    const cdp = await page.context().newCDPSession(page);
-    await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
+    console.log(`[diag] webContents ${JSON.stringify(contents)}`);
+    const world = contents === "TIMEOUT" ? undefined : contents.find((entry) => entry.url === page.url());
+    if (world) {
+        const pid = String(world.pid);
+        const shell = (command: string) => {
+            try {
+                return execSync(command, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+            } catch (error) {
+                return `failed: ${String(error)}`;
+            }
+        };
+        console.log(
+            `[diag] threads of ${pid}:\n${shell(`for t in /proc/${pid}/task/*; do echo "$(cat $t/comm) $(sudo cat $t/wchan) $(cut -d' ' -f3 $t/stat)"; done`)}`,
+        );
+        console.log(
+            `[diag] maps of ${pid}:\n${shell(`grep -E 'r-xp' /proc/${pid}/maps | grep -v -E '\\.(pak|dat)$'`)}`,
+        );
+        console.log(
+            `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 40" 2>&1`)}`,
+        );
+    }
     const paused = new Promise<PausedEvent>((resolve) => {
         cdp.once("Debugger.paused", (event) => resolve(event as PausedEvent));
     });
@@ -169,16 +183,6 @@ async function dumpRendererState(app: ElectronApplication, page: Page): Promise<
             `[diag] frame ${frame.functionName || "(anonymous)"} ${frame.url}:${lineNumber}:${columnNumber} :: ${snippet}`,
         );
     }
-    let asyncTrace = event.asyncStackTrace;
-    while (asyncTrace) {
-        console.log(
-            `[diag] async ${asyncTrace.description ?? ""}: ${asyncTrace.callFrames
-                .slice(0, 8)
-                .map((frame) => `${frame.functionName}@${frame.url}:${frame.lineNumber}:${frame.columnNumber}`)
-                .join(" < ")}`,
-        );
-        asyncTrace = asyncTrace.parent;
-    }
 }
 
 for (const attempt of [1, 2, 3, 4, 5]) {
@@ -187,23 +191,30 @@ for (const attempt of [1, 2, 3, 4, 5]) {
         await using app = await launchDesktopApp(url);
         const alice = await getWorldPage(app);
         await logIn(alice, "Alice");
+        // Enabled before the hang: once the page stops answering, Debugger.enable never returns.
+        const cdp = await alice.context().newCDPSession(alice);
+        await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
         await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
         // Alice turned her camera and microphone off herself, then went to work in another app: away mode.
         await Menu.turnOffCamera(alice);
         await Menu.turnOffMicrophone(alice);
         await hideWa(app, alice);
-        await timeBoxed(
+        const ping = await timeBoxed(
             "evaluate 1 after hide",
             alice.evaluate(() => 1),
             5_000,
         );
+        if (ping === "TIMEOUT") {
+            await dumpRendererState(app, alice, cdp);
+            throw new Error("[diag] the page stopped answering after the hide");
+        }
         const blurred = await timeBoxed(
             "blur dispatch",
             alice.evaluate(() => window.dispatchEvent(new Event("blur"))),
             10_000,
         );
         if (blurred === "TIMEOUT") {
-            await dumpRendererState(app, alice);
+            await dumpRendererState(app, alice, cdp);
             throw new Error("[diag] blur dispatch hung");
         }
 

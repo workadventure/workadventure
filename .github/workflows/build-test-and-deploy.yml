@@ -134,6 +134,9 @@ jobs:
         # The Chromium project also launches Firefox users (livekit_video_layers.spec.ts, @nomobile)
         run: npx playwright install --with-deps ${{ matrix.browser }} ${{ matrix.project == 'chromium' && 'firefox' || '' }}
         working-directory: tests
+      - name: "[diag] gdb for the desktop app's hung renderer"
+        if: ${{ matrix.electron }}
+        run: which gdb || sudo apt-get install --yes gdb
       - name: Build the desktop app
         if: ${{ matrix.electron }}
         run: npm ci && npm run build
