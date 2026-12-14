@@ -403,6 +403,8 @@ export class GameScene extends DirtyScene {
     private lastCameraEvent: WasCameraUpdatedEvent | undefined;
     private firstCameraUpdateSent = false;
     private currentPlayerGroupId?: number;
+    private faceBubbleTimeout: ReturnType<typeof setTimeout> | undefined;
+    private faceBubbleOverridesManualDirection = false;
     private showVoiceIndicatorChangeMessageSent = false;
     private jitsiDominantSpeaker = false;
     private jitsiParticipantsCount = 0;
@@ -1654,6 +1656,7 @@ export class GameScene extends DirtyScene {
             return;
         }
         group.updateUsers(userIds);
+        if (groupId === this.currentPlayerGroupId) this.scheduleFaceBubble(true);
     }
 
     doUpdatePlayerDetails(update: PlayerDetailsUpdate): void {
@@ -4295,8 +4298,10 @@ ${escapedMessage}
     }
 
     private handleCurrentPlayerHasMovedEvent(event: HasPlayerMovedInterface): void {
+        const stoppedWalking = this.lastMoveEventSent.moving && !event.moving;
         //listen event to share position of user
         this.pushPlayerPosition(event);
+        if (stoppedWalking && this.currentPlayerGroupId !== undefined) this.scheduleFaceBubble(true);
         this.gameMapFrontWrapper.setPosition(event.x, event.y);
         this.activatablesManager.updateActivatableObjectsDistances([
             ...Array.from(this.MapPlayersByKey.values()),
@@ -4619,6 +4624,7 @@ ${escapedMessage}
 
         // We do not update the player position directly (because it is sent only every 200ms).
         // Instead we use the PlayersPositionInterpolator that will do a smooth animation over the next 200ms.
+        const movedFromCurrentPosition = message.position.x !== player.x || message.position.y !== player.y;
         const playerMovement = new PlayerMovement(
             { x: player.x, y: player.y },
             this.currentTick,
@@ -4628,6 +4634,47 @@ ${escapedMessage}
             this.currentTick + POSITION_DELAY,
         );
         this.playersPositionInterpolator.updatePlayerPosition(player.userId, playerMovement);
+        // A rotation on the spot sends a "not moving" position too: only a player who actually moved counts.
+        if (!message.position.moving && movedFromCurrentPosition && this.isInCurrentBubble(message.userId)) {
+            this.scheduleFaceBubble();
+        }
+    }
+
+    private isInCurrentBubble(userId: number): boolean {
+        if (this.currentPlayerGroupId === undefined) return false;
+        return this.groups.get(this.currentPlayerGroupId)?.containsUserId(userId) ?? false;
+    }
+
+    /**
+     * Turns the current player towards the other members of its bubble (their barycenter), so a conversation
+     * looks like one. Debounced: positions of remote players are interpolated over POSITION_DELAY, and several
+     * players joining at once should give a single turn.
+     * @param membershipChanged Someone joined or left the bubble, or the current player stopped walking in it: this
+     * overrides a direction the player chose by hand (see Player.rotate), other updates don't.
+     */
+    private scheduleFaceBubble(membershipChanged = false): void {
+        this.faceBubbleOverridesManualDirection ||= membershipChanged;
+        clearTimeout(this.faceBubbleTimeout);
+        this.faceBubbleTimeout = setTimeout(() => {
+            const override = this.faceBubbleOverridesManualDirection;
+            this.faceBubbleOverridesManualDirection = false;
+            const userId = this.connection?.getUserId();
+            const group =
+                this.currentPlayerGroupId !== undefined ? this.groups.get(this.currentPlayerGroupId) : undefined;
+            // The scene may have been shut down in the meantime.
+            if (!group || !this.CurrentPlayer.scene) return;
+            let x = 0;
+            let y = 0;
+            let count = 0;
+            for (const id of group.getUserIds()) {
+                const player = id === userId ? undefined : this.MapPlayersByKey.get(id);
+                if (!player) continue;
+                x += player.x;
+                y += player.y;
+                count++;
+            }
+            if (count > 0) this.CurrentPlayer.faceTowards(x / count, y / count, override);
+        }, POSITION_DELAY + 100);
     }
 
     private shareGroupPosition(groupPositionMessage: GroupCreatedUpdatedMessageInterface) {
@@ -4651,6 +4698,7 @@ ${escapedMessage}
 
         if (this.currentPlayerGroupId === groupPositionMessage.groupId) {
             currentPlayerGroupLockStateStore.set(groupPositionMessage.locked);
+            this.scheduleFaceBubble(!this.groups.has(groupPositionMessage.groupId));
         }
 
         // TODO: keep a reference to the group sprite in the conversationBubble

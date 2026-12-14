@@ -16,6 +16,7 @@ import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
 import { visibilityStore } from "../../Stores/VisibilityStore";
 import { passStatusToOnline } from "../../Rules/StatusRules/statusChangerFunctions";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { ProtobufClientUtils } from "../../Network/ProtobufClientUtils";
 import { WalkDestinationMarker } from "../Components/WalkDestinationMarker";
 
 export const hasMovedEventName = "hasMoved";
@@ -26,6 +27,8 @@ export class Player extends Character {
     private readonly unsubscribeVisibilityStore: Unsubscriber;
     private readonly destinationMarker: WalkDestinationMarker;
     private isMoving = false;
+    /** Set by a manual rotation, so that facing the bubble doesn't undo it at the next small update. */
+    private hasManualDirection = false;
 
     constructor(
         Scene: GameScene,
@@ -79,8 +82,29 @@ export class Player extends Character {
             y: this.y,
         });
         this._lastDirection = direction;
+        this.hasManualDirection = true;
         this.companion?.setTarget(this.x, this.y, this._lastDirection);
         this.playAnimation(this._lastDirection, false);
+    }
+
+    /**
+     * Turns the woka (without moving) to look at a point, e.g. the other members of its bubble.
+     * The new direction is shared like a manual rotation.
+     * @param overrideManualDirection Also turn if the player chose its direction by hand (see rotate).
+     */
+    public faceTowards(x: number, y: number, overrideManualDirection = false): void {
+        if (this.isMoving || this.pathToFollow) return;
+        if (this.hasManualDirection && !overrideManualDirection) return;
+        this.hasManualDirection = false;
+        const dx = x - this.x;
+        const dy = y - this.y;
+        if (dx === 0 && dy === 0) return;
+        const direction = ProtobufClientUtils.directionFromDelta(dx, dy);
+        if (direction === this._lastDirection) return;
+        this._lastDirection = direction;
+        this.emit(hasMovedEventName, { moving: false, direction, x: this.x, y: this.y });
+        this.companion?.setTarget(this.x, this.y, direction);
+        this.playAnimation(direction, false);
     }
 
     public sendFollowRequest() {
@@ -145,14 +169,7 @@ export class Player extends Character {
         const moving = x !== 0 || y !== 0;
 
         // Compute direction
-        let direction = this._lastDirection;
-        if (moving) {
-            if (Math.abs(x) > Math.abs(y)) {
-                direction = x < 0 ? PositionMessage_Direction.LEFT : PositionMessage_Direction.RIGHT;
-            } else {
-                direction = y < 0 ? PositionMessage_Direction.UP : PositionMessage_Direction.DOWN;
-            }
-        }
+        const direction = moving ? ProtobufClientUtils.directionFromDelta(x, y) : this._lastDirection;
 
         // Send movement events
         const emit = () => this.emit(hasMovedEventName, { moving, direction, x: this.x, y: this.y });
