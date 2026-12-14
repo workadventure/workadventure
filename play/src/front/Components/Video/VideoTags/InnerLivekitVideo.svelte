@@ -29,13 +29,34 @@
     let videoElement: HTMLVideoElement;
     let noVideoOutputDetector: NoVideoOutputDetector | undefined;
 
+    /**
+     * LiveKit only recognizes the browser's picture-in-picture. In another window of this page (the desktop mini
+     * window), the video counts as hidden as soon as WA is in the background, and the SFU pauses it: a frozen image.
+     * Tell LiveKit it is displayed there. detach() drops this declaration along with the element's own.
+     */
+    function declareDisplayInChildWindow() {
+        if (videoElement.ownerDocument === document) return;
+        remoteVideoTrack.observeElementInfo({
+            element: videoElement,
+            width: () => videoElement.clientWidth,
+            height: () => videoElement.clientHeight,
+            visible: true,
+            pictureInPicture: true,
+            visibilityChangedAt: undefined,
+            observe: () => {},
+            stopObserving: () => {},
+        });
+    }
+
     function refreshTrackAttachmentAfterPictureInPictureMove() {
         remoteVideoTrack.detach(videoElement);
         remoteVideoTrack.attach(videoElement);
+        declareDisplayInChildWindow();
     }
 
     onMount(() => {
         remoteVideoTrack.attach(videoElement);
+        declareDisplayInChildWindow();
 
         // Document PiP reparents the DOM after the first attach(); re-attach so LiveKit's
         // intersection / PiP heuristics run against the element in the PiP document when needed.
