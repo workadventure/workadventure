@@ -41,5 +41,11 @@ python -m synapse.app.homeserver \
     --report-stats=yes
 sudo chmod -R 777 /data
 
-sleep 10 && register_new_matrix_user -c /data/homeserver.yaml -u ${MATRIX_ADMIN_USER} -p ${MATRIX_ADMIN_PASSWORD} -a &
+# Registers the admin as soon as Synapse answers, then leaves a marker: the e2e healthcheck waits for it, so no test logs
+# in as the admin before it exists. On a restart the admin exists already and the registration fails: that is fine.
+(
+    until curl -sf http://localhost:8008/health > /dev/null; do sleep 1; done
+    register_new_matrix_user -c /data/homeserver.yaml -u ${MATRIX_ADMIN_USER} -p ${MATRIX_ADMIN_PASSWORD} -a || true
+    touch /tmp/admin-registered
+) &
 exec "/start.py"
