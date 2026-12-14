@@ -17,16 +17,6 @@ const error: DeepPartial<Translation["error"]> = {
     connectionRetry: {
         unableConnect: "Connexion au serveur perdue. Vous ne pourrez pas parler aux autres.",
     },
-    errorDialog: {
-        title: "Erreur 😱",
-        hasReportIssuesUrl:
-            "Si vous souhaitez obtenir de plus amples informations, vous pouvez contacter l'administrateur ou signaler un problème à l'adresse suivante :",
-        noReportIssuesUrl:
-            "Si vous souhaitez obtenir de plus amples informations, vous pouvez contacter l'administrateur du monde.",
-        messageFAQ: "Vous pouvez également consulter notre :",
-        reload: "Recharger",
-        close: "Fermer",
-    },
 };
 
 export default error;
