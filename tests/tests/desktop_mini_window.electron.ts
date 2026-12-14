@@ -141,7 +141,32 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
         await Menu.turnOffCamera(page);
         await Map.teleportToPosition(page, 4 * 32 + 16, 4 * 32);
     }
-    await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
+    try {
+        await expectLivekitConnectionsCountToBe(alice, 3, 60_000);
+    } catch (error) {
+        const state = await alice.evaluate(async () => {
+            let frames = 0;
+            const count = () => {
+                frames++;
+                requestAnimationFrame(count);
+            };
+            requestAnimationFrame(count);
+            await new Promise((resolve) => {
+                setTimeout(resolve, 2000);
+            });
+            return {
+                framesIn2s: frames,
+                visibility: document.visibilityState,
+                focus: document.hasFocus(),
+                webRtc: window.e2eHooks.getWebRtcConnectionsCount(),
+                livekit: window.e2eHooks.getLivekitConnectionsCount(),
+                size: [window.innerWidth, window.innerHeight],
+            };
+        });
+        console.log("DIAG alice state", JSON.stringify(state));
+        console.log("DIAG alice console\n" + aliceConsole.slice(-150).join("\n"));
+        throw error;
+    }
 
     // The mini window, opened by hand: the meeting moves into it.
     await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
