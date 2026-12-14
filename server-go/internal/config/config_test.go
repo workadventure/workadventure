@@ -155,3 +155,20 @@ func TestBypassAppFallsBackToItsFormerName(t *testing.T) {
 		}
 	}
 }
+
+// The front waits ONBOARDING_START_DELAY seconds in a world before a tip starts by itself (40546607b4): 30 by
+// default, 0 on a test stack.
+func TestTheFrontGetsTheOnboardingStartDelay(t *testing.T) {
+	for value, want := range map[string]float64{"": 30, "0": 0, "45": 45} {
+		c, err := parse(map[string]string{"SECRET_KEY": "s", "ONBOARDING_START_DELAY": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envMap(t, c.FrontEnv)["ONBOARDING_START_DELAY"]; got != want {
+			t.Errorf("ONBOARDING_START_DELAY=%q: window.env has %v, want %v", value, got, want)
+		}
+	}
+	if _, err := parse(map[string]string{"SECRET_KEY": "s", "ONBOARDING_START_DELAY": "soon"}); err == nil {
+		t.Error("a delay that is not a number must be refused at startup")
+	}
+}

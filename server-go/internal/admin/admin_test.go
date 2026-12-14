@@ -89,3 +89,22 @@ func TestLocalRoomDetailsCarryBypassApp(t *testing.T) {
 		t.Fatal("bypassPwa is the former name: the admin may still send it, this server does not")
 	}
 }
+
+// ONBOARDING_URL gives a self-hosted world its own tips and announcements: the room details name the file, and
+// leave the key out without one, so that the front only shows the built-in ones (fc1c267bbe).
+func TestLocalRoomDetailsNameTheOnboardingFile(t *testing.T) {
+	q := MapQuery{PlayURI: "http://play.test/_/global/maps.test/a.json"}
+	for _, u := range []string{"", "https://maps.test/onboarding.json"} {
+		l, err := NewLocal(&config.Config{OnboardingURL: u, FrontEnv: config.FrontEnv{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := l.mapDetails(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := d["onboardingUrl"]; ok != (u != "") || (ok && got != u) {
+			t.Errorf("ONBOARDING_URL=%q: onboardingUrl is %v (present: %v)", u, got, ok)
+		}
+	}
+}

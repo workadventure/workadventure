@@ -113,28 +113,30 @@ type Config struct {
 	EnableSay                  bool
 	EnableIssueReport          bool
 	EnableTutorial             bool
-	MatrixEnabled              bool
-	GoogleDrivePickerClientID  string
-	RecordingConfigured        bool
-	RecordingS3                RecordingS3
-	AllowedCORSOrigin          string
-	MatrixPublicURI            string
-	Matrix                     Matrix   // the Synapse admin, when MatrixEnabled
-	Jitsi                      Jitsi    // JITSI_URL, JITSI_ISS, SECRET_JITSI_KEY: the server-wide Jitsi, unless the admin gives one
-	BBB                        BBB      // BBB_URL, BBB_SECRET
-	MapStorageAPIToken         string   // MAP_STORAGE_API_TOKEN: map-storage's calls to /roomArea and the resourceUrls
-	WhitelistedResourceURLs    []string // WHITELISTED_RESOURCE_URLS: the origins a resourceUrl may point to, PUSHER_URL's besides
-	ProfileScreenProvider      string   // OPENID_PROFILE_SCREEN_PROVIDER, else ADMIN_URL/profile: where /profile-callback sends the browser
-	AutologinURL               string   // AUTOLOGIN_URL, else ADMIN_URL/workadventure/login: where ?access_key= goes
-	StunServer                 string
-	TurnServer                 string
-	TurnUser                   string
-	TurnPassword               string
-	TurnStaticAuthSecret       string
-	ServerName                 string
-	ServerMotd                 string
-	ServerIcon                 string
-	NodeEnv                    string
+	// OnboardingURL is the world's onboarding JSON (ONBOARDING_URL), fetched by the browsers; empty without one.
+	OnboardingURL             string
+	MatrixEnabled             bool
+	GoogleDrivePickerClientID string
+	RecordingConfigured       bool
+	RecordingS3               RecordingS3
+	AllowedCORSOrigin         string
+	MatrixPublicURI           string
+	Matrix                    Matrix   // the Synapse admin, when MatrixEnabled
+	Jitsi                     Jitsi    // JITSI_URL, JITSI_ISS, SECRET_JITSI_KEY: the server-wide Jitsi, unless the admin gives one
+	BBB                       BBB      // BBB_URL, BBB_SECRET
+	MapStorageAPIToken        string   // MAP_STORAGE_API_TOKEN: map-storage's calls to /roomArea and the resourceUrls
+	WhitelistedResourceURLs   []string // WHITELISTED_RESOURCE_URLS: the origins a resourceUrl may point to, PUSHER_URL's besides
+	ProfileScreenProvider     string   // OPENID_PROFILE_SCREEN_PROVIDER, else ADMIN_URL/profile: where /profile-callback sends the browser
+	AutologinURL              string   // AUTOLOGIN_URL, else ADMIN_URL/workadventure/login: where ?access_key= goes
+	StunServer                string
+	TurnServer                string
+	TurnUser                  string
+	TurnPassword              string
+	TurnStaticAuthSecret      string
+	ServerName                string
+	ServerMotd                string
+	ServerIcon                string
+	NodeEnv                   string
 
 	// Sentry is where the server reports its errors. DSN is SENTRY_DSN_PUSHER, as on the play container this server
 	// replaces, else SENTRY_DSN, as on the back; empty: no reporting.
@@ -208,6 +210,8 @@ type vars struct {
 	EnableReportIssuesMenu           bool    `env:"ENABLE_REPORT_ISSUES_MENU"`
 	EnableSay                        bool    `env:"ENABLE_SAY" envDefault:"true"`
 	EnableTutorial                   bool    `env:"ENABLE_TUTORIAL" envDefault:"true"`
+	OnboardingStartDelay             int     `env:"ONBOARDING_START_DELAY" envDefault:"30"`
+	OnboardingURL                    string  `env:"ONBOARDING_URL"`
 	EnableWebHook                    bool    `env:"ENABLE_WEB_HOOK" envDefault:"true"`
 	EntityCollectionURLs             string  `env:"ENTITY_COLLECTION_URLS"`
 	EraserEnabled                    bool    `env:"ERASER_ENABLED"`
@@ -503,6 +507,7 @@ func parse(environ map[string]string) (*Config, error) {
 		EnableSay:                        v.EnableSay,
 		EnableIssueReport:                v.EnableIssueReport,
 		EnableTutorial:                   v.EnableTutorial,
+		OnboardingURL:                    v.OnboardingURL,
 		GoogleDrivePickerClientID:        v.GoogleDrivePickerClientID,
 		ServerName:                       v.ServerName,
 		ServerMotd:                       v.ServerMotd,
@@ -673,6 +678,7 @@ func frontEnv(v *vars, c *Config, environ map[string]string) FrontEnv {
 		ProvideDefaultWokaName:         optional(c.ProvideDefaultWokaName),
 		ProvideDefaultWokaTexture:      optional(c.ProvideDefaultWokaTexture),
 		EnableTutorial:                 c.EnableTutorial,
+		OnboardingStartDelay:           v.OnboardingStartDelay,
 	}
 	return env
 }
@@ -755,6 +761,7 @@ type FrontEnv struct {
 	ProvideDefaultWokaName         *string  `json:"PROVIDE_DEFAULT_WOKA_NAME,omitempty"`
 	ProvideDefaultWokaTexture      *string  `json:"PROVIDE_DEFAULT_WOKA_TEXTURE,omitempty"`
 	EnableTutorial                 bool     `json:"ENABLE_TUTORIAL"`
+	OnboardingStartDelay           int      `json:"ONBOARDING_START_DELAY"` // seconds in a world before a tip starts by itself
 }
 
 // sentryDSN is SENTRY_DSN_FRONT as the pusher gives it: set but empty is "", which the front tells apart from unset

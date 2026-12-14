@@ -424,6 +424,7 @@ func (l *Local) mapDetails(q MapQuery) (map[string]any, error) {
 		"defaultWokaTexture":        c.DefaultWokaTexture,
 		"provideDefaultWokaName":    c.ProvideDefaultWokaName,
 		"provideDefaultWokaTexture": c.ProvideDefaultWokaTexture,
+		"onboardingUrl":             c.OnboardingURL,
 	} {
 		if v != "" {
 			details[k] = v
