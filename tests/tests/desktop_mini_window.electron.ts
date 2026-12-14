@@ -131,6 +131,9 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
     const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window_livekit");
     await using app = await launchDesktopApp(url);
     const alice = await getWorldPage(app);
+    // DIAGNOSTIC (temporary): Alice's console, printed if the bubble does not reach LiveKit.
+    const aliceConsole: string[] = [];
+    alice.on("console", (message) => aliceConsole.push(`${new Date().toISOString()} ${message.text()}`));
     await logIn(alice, "Alice");
     await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
     // Four users: the bubble goes to LiveKit (MAX_USERS_FOR_WEBRTC is 3 in dev and CI). Only Bob's camera, later.
