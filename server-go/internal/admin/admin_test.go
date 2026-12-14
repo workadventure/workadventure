@@ -108,3 +108,15 @@ func TestLocalRoomDetailsNameTheOnboardingFile(t *testing.T) {
 		}
 	}
 }
+
+// A world without an admin has no icon of its own: its room details carry no metatags, or the desktop app would
+// show the stock icon as the world's (468cf34f83). The page itself still gets the default tags.
+func TestLocalRoomDetailsCarryNoDefaultMetaTags(t *testing.T) {
+	d, err := local(t).mapDetails(MapQuery{PlayURI: "http://play.test/_/global/maps.test/a.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d["metatags"]; ok {
+		t.Fatalf("no metatags without an admin, got %v", d["metatags"])
+	}
+}

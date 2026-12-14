@@ -413,7 +413,6 @@ func (l *Local) mapDetails(q MapQuery) (map[string]any, error) {
 		"defaultCameraPrivacySettings":     c.DefaultCameraPrivacySettings,
 		"defaultMicrophonePrivacySettings": c.DefaultMicrophonePrivacySettings,
 		"bypassApp":                        c.BypassApp,
-		"metatags":                         DefaultMetaTags(),
 		"recording":                        map[string]any{"buttonState": buttonState, "disabledReason": nil},
 		"metadata":                         map[string]any{"enableTutorial": c.EnableTutorial},
 	} {
