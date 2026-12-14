@@ -27,7 +27,11 @@ type SystemBrowserUrls = { systemBrowserUrls: string[] };
  * `systemBrowser` instead, in one context for the app's lifetime, which keeps the identity provider's session from
  * sign-in to sign-out like the user's own browser.
  */
-export async function launchDesktopApp(url: string, systemBrowser?: Browser): Promise<DesktopApp> {
+export async function launchDesktopApp(
+    url: string,
+    systemBrowser?: Browser,
+    extraArgs: string[] = [],
+): Promise<DesktopApp> {
     // Its own settings, logins, logs and single-instance lock, in the test's output folder. HOME too: the
     // app registers itself as the workadventure:// handler, which writes to the user's desktop files.
     const home = test.info().outputPath("desktop-home");
@@ -49,6 +53,7 @@ export async function launchDesktopApp(url: string, systemBrowser?: Browser): Pr
             "--enable-unsafe-swiftshader",
             "--use-fake-ui-for-media-stream",
             "--use-fake-device-for-media-stream",
+            ...extraArgs,
             "workadventure://join?url=" + encodeURIComponent(url),
         ],
         cwd: desktopDir,

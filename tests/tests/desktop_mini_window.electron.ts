@@ -142,9 +142,11 @@ function nativeDump(pid: number): void {
         `[diag] threads of ${pid}:\n${shell(`for t in /proc/${pid}/task/*; do echo "$(cat $t/comm) $(sudo cat $t/wchan) $(cut -d' ' -f3 $t/stat)"; done`)}`,
     );
     console.log(`[diag] maps of ${pid}:\n${shell(`grep -E 'r-xp' /proc/${pid}/maps | grep -v -E '\\.(pak|dat)$'`)}`);
-    // The binary has almost no unwind tables: dump the main thread's raw stack, to find return addresses offline.
+    // The binary has almost no unwind tables: dump raw stacks, to find return addresses offline. The compositor
+    // thread first: the main thread's read runs into unmapped memory at the stack's end.
+    const compositor = `python [t.switch() for t in gdb.selected_inferior().threads() if t.name == "Compositor"]`;
     console.log(
-        `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 8" -ex "thread 1" -ex 'info registers rip rsp rbp' -ex 'x/4000gx $sp' 2>&1`)}`,
+        `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex '${compositor}' -ex 'echo [diag] compositor stack\\n' -ex 'info registers rip rsp rbp' -ex 'x/3000gx $sp' -ex "thread 1" -ex 'echo [diag] main stack\\n' -ex 'info registers rip rsp rbp' -ex 'x/4000gx $sp' 2>&1`)}`,
     );
 }
 
@@ -184,6 +186,18 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
         );
         console.log(`[diag] executeJavaScript result: ${JSON.stringify(viaMain)}`);
         nativeDump(world.pid);
+        // Is the page stuck only while hidden? Show the window without focusing it, then ask again.
+        const shown = await timeBoxed(
+            "showInactive",
+            app.browserWindow(page).then((window) => window.evaluate((browserWindow) => browserWindow.showInactive())),
+            5_000,
+        );
+        console.log(`[diag] showInactive: ${JSON.stringify(shown ?? "done")}`);
+        await timeBoxed(
+            "evaluate 1 after showInactive",
+            page.evaluate(() => 1),
+            15_000,
+        );
     }
     console.log(`[diag] debugger attached before the hang: ${String(cdp !== undefined)}`);
     if (!cdp) {
@@ -209,12 +223,32 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
     }
 }
 
-for (const attempt of Array.from({ length: 36 }, (_, index) => index + 1)) {
+for (const attempt of Array.from({ length: 80 }, (_, index) => index + 1)) {
     test(`turning a device on from the mini window ends away mode (diag ${attempt})`, async ({ browser }) => {
         const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
-        await using app = await launchDesktopApp(url);
+        // Even attempts: no best-effort tasks, which keeps the compositor's raster out of the background worker job.
+        const arm = attempt % 2 === 0 ? "no-best-effort" : "control";
+        console.log(`[diag] attempt ${attempt} arm ${arm}`);
+        await using app = await launchDesktopApp(
+            url,
+            undefined,
+            arm === "control" ? [] : ["--disable-best-effort-tasks"],
+        );
         const alice = await getWorldPage(app);
         await logIn(alice, "Alice");
+        if (attempt <= 2) {
+            const pid = await app.evaluate(
+                ({ webContents }, url) =>
+                    webContents
+                        .getAllWebContents()
+                        .find((contents) => contents.getURL() === url)
+                        ?.getOSProcessId(),
+                alice.url(),
+            );
+            console.log(
+                `[diag] renderer flag: ${execSync(`tr '\\0' '\\n' < /proc/${String(pid)}/cmdline | grep -c disable-best-effort-tasks || true`, { encoding: "utf8" }).trim()}`,
+            );
+        }
         // Enabled before the hang: once the page stops answering, Debugger.enable never returns.
         // Every hang so far happened with the debugger attached: attach it on every attempt.
         const cdp: CDPSession | undefined = await alice.context().newCDPSession(alice);
@@ -233,22 +267,7 @@ for (const attempt of Array.from({ length: 36 }, (_, index) => index + 1)) {
         );
         if (ping === "TIMEOUT") {
             await dumpRendererState(app, alice, cdp);
-            throw new Error("[diag] the page stopped answering after the hide");
-        }
-        if (attempt === 1) {
-            // A healthy renderer after the same hide, to compare its main thread's stack with a hung one.
-            const healthy = await app.evaluate(
-                ({ webContents }, url) =>
-                    webContents
-                        .getAllWebContents()
-                        .find((contents) => contents.getURL() === url)
-                        ?.getOSProcessId(),
-                alice.url(),
-            );
-            console.log("[diag] healthy renderer after the hide:");
-            if (healthy) {
-                nativeDump(healthy);
-            }
+            throw new Error(`[diag] the page stopped answering after the hide (${arm})`);
         }
         const blurred = await timeBoxed(
             "blur dispatch",
@@ -257,7 +276,7 @@ for (const attempt of Array.from({ length: 36 }, (_, index) => index + 1)) {
         );
         if (blurred === "TIMEOUT") {
             await dumpRendererState(app, alice, cdp);
-            throw new Error("[diag] blur dispatch hung");
+            throw new Error(`[diag] blur dispatch hung (${arm})`);
         }
 
         await using bob = await getPage(browser, "Bob", url);
