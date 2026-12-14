@@ -176,6 +176,9 @@ type MapDetailsData struct {
 	// "backgroundSceneImage".
 	BackgroundSceneImage MapDetailsDataBackgroundSceneImage `json:"backgroundSceneImage,omitempty,omitzero"`
 
+	// BypassApp corresponds to the JSON schema field "bypassApp".
+	BypassApp *bool `json:"bypassApp,omitempty,omitzero"`
+
 	// BypassPwa corresponds to the JSON schema field "bypassPwa".
 	BypassPwa *bool `json:"bypassPwa,omitempty,omitzero"`
 
@@ -267,6 +270,9 @@ type MapDetailsData struct {
 
 	// Modules corresponds to the JSON schema field "modules".
 	Modules interface{} `json:"modules,omitempty,omitzero"`
+
+	// OnboardingURL corresponds to the JSON schema field "onboardingUrl".
+	OnboardingURL MapDetailsDataOnboardingURL `json:"onboardingUrl,omitempty,omitzero"`
 
 	// OpidLogoutRedirectURL corresponds to the JSON schema field
 	// "opidLogoutRedirectUrl".
@@ -516,6 +522,8 @@ type MapDetailsDataMetatags_0ManifestIconsElem struct {
 	Type *string `json:"type,omitempty,omitzero"`
 }
 
+type MapDetailsDataOnboardingURL *string
+
 type MapDetailsDataOpidLogoutRedirectURL *string
 
 type MapDetailsDataOpidWokaNamePolicy_0_0_1 string
@@ -722,9 +730,9 @@ type MemberAccessGrantedCompanionTexture struct {
 
 type MemberAccessGrantedEmail *string
 
-type MemberAccessGrantedUsername *string
-
 type MemberAccessGrantedCompanionTexture_0 = CompanionDetail
+
+type MemberAccessGrantedUsername *string
 
 type MemberAccessGrantedVisitCardURL *string
 

@@ -490,6 +490,14 @@
       "string",
       "null"
      ]
+    },
+    "client": {
+     "type": "string",
+     "enum": [
+      "browser",
+      "pwa",
+      "desktop"
+     ]
     }
    },
    "required": [
@@ -2218,6 +2226,169 @@
    "additionalProperties": true
   }
  },
+ "onboarding.item_started": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "itemId": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "builtin",
+      "world"
+     ]
+    },
+    "step": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "trigger": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "help"
+     ]
+    }
+   },
+   "required": [
+    "itemId",
+    "source",
+    "step",
+    "trigger"
+   ],
+   "additionalProperties": true
+  }
+ },
+ "onboarding.item_done": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "itemId": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "builtin",
+      "world"
+     ]
+    },
+    "step": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "itemId",
+    "source",
+    "step"
+   ],
+   "additionalProperties": true
+  }
+ },
+ "onboarding.item_dismissed": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "itemId": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "builtin",
+      "world"
+     ]
+    },
+    "step": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "itemId",
+    "source",
+    "step"
+   ],
+   "additionalProperties": true
+  }
+ },
+ "onboarding.opted_out": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "itemId": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "builtin",
+      "world"
+     ]
+    },
+    "step": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "from": {
+     "type": "string",
+     "enum": [
+      "tip",
+      "help"
+     ]
+    }
+   },
+   "required": [
+    "from"
+   ],
+   "additionalProperties": true
+  }
+ },
+ "onboarding.anchor_missing": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "itemId": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "builtin",
+      "world"
+     ]
+    },
+    "step": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "anchor": {
+     "type": "string",
+     "maxLength": 100
+    }
+   },
+   "required": [
+    "itemId",
+    "source",
+    "step",
+    "anchor"
+   ],
+   "additionalProperties": true
+  }
+ },
  "feedback.opened": {
   "source": "front",
   "properties": {
@@ -3234,6 +3405,18 @@
    "additionalProperties": true
   }
  },
+ "meeting.annotation.started": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {
+    "meetingId": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  }
+ },
  "meeting.participant.pinned": {
   "source": "front",
   "properties": {
@@ -3550,6 +3733,14 @@
   }
  },
  "settings.speaker.selected": {
+  "source": "front",
+  "properties": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": true
+  }
+ },
+ "status.chosen": {
   "source": "front",
   "properties": {
    "type": "object",

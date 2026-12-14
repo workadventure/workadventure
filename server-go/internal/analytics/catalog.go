@@ -182,6 +182,13 @@ var catalog = map[string]string{
 	"user_list.opened":                             "front",
 	"websocket.reconnected":                        "front",
 	"websocket.reconnecting":                       "front",
+	"onboarding.item_started":                      "front",
+	"onboarding.item_done":                         "front",
+	"onboarding.item_dismissed":                    "front",
+	"onboarding.opted_out":                         "front",
+	"onboarding.anchor_missing":                    "front",
+	"meeting.annotation.started":                   "front",
+	"status.chosen":                                "front",
 }
 
 // Timed is a timed event (timedEvent()): the pusher measures the interval and writes one row when it closes.

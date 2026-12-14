@@ -491,6 +491,9 @@
         "defaultMicrophonePrivacySettings": {
           "type": "boolean"
         },
+        "bypassApp": {
+          "type": "boolean"
+        },
         "bypassPwa": {
           "type": "boolean"
         },
@@ -515,6 +518,12 @@
           "required": [
             "buttonState",
             "disabledReason"
+          ]
+        },
+        "onboardingUrl": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
