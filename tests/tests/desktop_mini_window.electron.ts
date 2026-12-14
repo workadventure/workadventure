@@ -128,6 +128,24 @@ interface PausedEvent {
     }[];
 }
 
+function nativeDump(pid: number): void {
+    const shell = (command: string) => {
+        try {
+            return execSync(command, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+        } catch (error) {
+            return `failed: ${String(error)}`;
+        }
+    };
+    console.log(
+        `[diag] threads of ${pid}:\n${shell(`for t in /proc/${pid}/task/*; do echo "$(cat $t/comm) $(sudo cat $t/wchan) $(cut -d' ' -f3 $t/stat)"; done`)}`,
+    );
+    console.log(`[diag] maps of ${pid}:\n${shell(`grep -E 'r-xp' /proc/${pid}/maps | grep -v -E '\\.(pak|dat)$'`)}`);
+    // The binary has almost no unwind tables: dump the main thread's raw stack, to find return addresses offline.
+    console.log(
+        `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 8" -ex "thread 1" -ex 'info registers rip rsp rbp' -ex 'x/4000gx $sp' 2>&1`)}`,
+    );
+}
+
 async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPSession | undefined): Promise<void> {
     const contents = await timeBoxed(
         "main process webContents",
@@ -147,23 +165,23 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
     console.log(`[diag] webContents ${JSON.stringify(contents)}`);
     const world = contents === "TIMEOUT" ? undefined : contents.find((entry) => entry.url === page.url());
     if (world) {
-        const pid = String(world.pid);
-        const shell = (command: string) => {
-            try {
-                return execSync(command, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
-            } catch (error) {
-                return `failed: ${String(error)}`;
-            }
-        };
-        console.log(
-            `[diag] threads of ${pid}:\n${shell(`for t in /proc/${pid}/task/*; do echo "$(cat $t/comm) $(sudo cat $t/wchan) $(cut -d' ' -f3 $t/stat)"; done`)}`,
+        // A second route to the renderer: if this answers while Playwright's evaluate does not, the renderer is fine.
+        const viaMain = await timeBoxed(
+            "executeJavaScript from the main process",
+            app.evaluate(
+                ({ webContents }, id) =>
+                    Promise.race([
+                        webContents.fromId(id)?.executeJavaScript("1"),
+                        new Promise((resolve) => {
+                            setTimeout(() => resolve("main-side timeout"), 4_000);
+                        }),
+                    ]),
+                world.id,
+            ),
+            6_000,
         );
-        console.log(
-            `[diag] maps of ${pid}:\n${shell(`grep -E 'r-xp' /proc/${pid}/maps | grep -v -E '\\.(pak|dat)$'`)}`,
-        );
-        console.log(
-            `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 40" 2>&1`)}`,
-        );
+        console.log(`[diag] executeJavaScript result: ${JSON.stringify(viaMain)}`);
+        nativeDump(world.pid);
     }
     console.log(`[diag] debugger attached before the hang: ${String(cdp !== undefined)}`);
     if (!cdp) {
@@ -189,7 +207,7 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
     }
 }
 
-for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+for (const attempt of Array.from({ length: 36 }, (_, index) => index + 1)) {
     test(`turning a device on from the mini window ends away mode (diag ${attempt})`, async ({ browser }) => {
         const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
         await using app = await launchDesktopApp(url);
@@ -214,6 +232,21 @@ for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
         if (ping === "TIMEOUT") {
             await dumpRendererState(app, alice, cdp);
             throw new Error("[diag] the page stopped answering after the hide");
+        }
+        if (attempt === 1) {
+            // A healthy renderer after the same hide, to compare its main thread's stack with a hung one.
+            const healthy = await app.evaluate(
+                ({ webContents }, url) =>
+                    webContents
+                        .getAllWebContents()
+                        .find((contents) => contents.getURL() === url)
+                        ?.getOSProcessId(),
+                alice.url(),
+            );
+            console.log("[diag] healthy renderer after the hide:");
+            if (healthy) {
+                nativeDump(healthy);
+            }
         }
         const blurred = await timeBoxed(
             "blur dispatch",
