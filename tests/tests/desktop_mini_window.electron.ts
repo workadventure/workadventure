@@ -105,35 +105,126 @@ test("a visitor shown in the mini window does not end away mode; one click does"
     await expect(ownTile.locator("video")).toBeVisible();
 });
 
-test("turning a device on from the mini window ends away mode", async ({ browser }) => {
-    const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
-    await using app = await launchDesktopApp(url);
-    const alice = await getWorldPage(app);
-    await logIn(alice, "Alice");
-    await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
-    // Alice turned her camera and microphone off herself, then went to work in another app: away mode.
-    await Menu.turnOffCamera(alice);
-    await Menu.turnOffMicrophone(alice);
-    await hideWa(app, alice);
-    await alice.evaluate(() => window.dispatchEvent(new Event("blur")));
+// DIAGNOSTIC ONLY (not for merge): find where the page hangs on the blur dispatch of the last test.
+async function timeBoxed<T>(label: string, promise: Promise<T>, ms: number): Promise<T | "TIMEOUT"> {
+    const start = Date.now();
+    const result = await Promise.race([
+        promise,
+        new Promise<"TIMEOUT">((resolve) => {
+            setTimeout(() => resolve("TIMEOUT"), ms);
+        }),
+    ]);
+    console.log(`[diag] ${label}: ${result === "TIMEOUT" ? "TIMEOUT" : "ok"} after ${Date.now() - start} ms`);
+    return result;
+}
 
-    await using bob = await getPage(browser, "Bob", url);
-    await Map.teleportToPosition(bob, 4 * 32 + 16, 4 * 32);
-    await expect.poll(() => isMiniWindowShown(app)).toBe(true);
-    const miniWindow = await getMiniWindow(app);
-    const ownStatus = miniWindow.getByTestId("mini-window-status").locator(".dot");
-    await expect(ownStatus).toHaveAttribute("data-status", "away");
-    await expect(miniWindow.getByTestId("mini-window-status")).toHaveAttribute("title", "Away");
-    // Nothing is paused: she turned both off herself.
-    await expect(miniWindow.getByTestId("away-paused-overlay")).toBeHidden();
+interface PausedEvent {
+    reason: string;
+    callFrames: {
+        functionName: string;
+        url: string;
+        location: { scriptId: string; lineNumber: number; columnNumber?: number };
+    }[];
+    asyncStackTrace?: AsyncTrace;
+}
 
-    // The header's buttons: the meeting layout shown below brings its own, hidden.
-    const header = miniWindow.locator("header");
-    await header.getByTestId("camera-button").click();
-    await expect(header.getByTestId("camera-button")).not.toHaveClass(/bg-danger/);
-    await expect(ownStatus).not.toHaveAttribute("data-status", "away");
-    await expect(miniWindow.locator(".group\\/screenshare").first().locator("video")).toBeVisible();
+interface AsyncTrace {
+    description?: string;
+    callFrames: { functionName: string; url: string; lineNumber: number; columnNumber: number }[];
+    parent?: AsyncTrace;
+}
 
-    await header.getByTestId("microphone-button").click();
-    await expect(header.getByTestId("microphone-button")).not.toHaveClass(/bg-danger/);
-});
+async function dumpRendererState(app: ElectronApplication, page: Page): Promise<void> {
+    const windows = await timeBoxed(
+        "main process windows",
+        app.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows().map((window) => ({
+                title: window.getTitle(),
+                visible: window.isVisible(),
+                focused: window.isFocused(),
+                crashed: window.webContents.isCrashed(),
+                url: window.webContents.getURL(),
+            })),
+        ),
+        5_000,
+    );
+    console.log(`[diag] windows ${JSON.stringify(windows)}`);
+    const cdp = await page.context().newCDPSession(page);
+    await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
+    const paused = new Promise<PausedEvent>((resolve) => {
+        cdp.once("Debugger.paused", (event) => resolve(event as PausedEvent));
+    });
+    cdp.send("Debugger.pause").catch((error: unknown) => console.log("[diag] pause failed", error));
+    const event = await timeBoxed("Debugger.paused", paused, 10_000);
+    if (event === "TIMEOUT") {
+        return;
+    }
+    console.log(`[diag] reason ${event.reason}`);
+    for (const frame of event.callFrames.slice(0, 25)) {
+        const { lineNumber, columnNumber = 0, scriptId } = frame.location;
+        const source = await timeBoxed("getScriptSource", cdp.send("Debugger.getScriptSource", { scriptId }), 5_000);
+        const line = source === "TIMEOUT" ? "" : (source.scriptSource.split("\n")[lineNumber] ?? "");
+        const snippet = line.slice(Math.max(0, columnNumber - 200), columnNumber + 200);
+        console.log(
+            `[diag] frame ${frame.functionName || "(anonymous)"} ${frame.url}:${lineNumber}:${columnNumber} :: ${snippet}`,
+        );
+    }
+    let asyncTrace = event.asyncStackTrace;
+    while (asyncTrace) {
+        console.log(
+            `[diag] async ${asyncTrace.description ?? ""}: ${asyncTrace.callFrames
+                .slice(0, 8)
+                .map((frame) => `${frame.functionName}@${frame.url}:${frame.lineNumber}:${frame.columnNumber}`)
+                .join(" < ")}`,
+        );
+        asyncTrace = asyncTrace.parent;
+    }
+}
+
+for (const attempt of [1, 2, 3, 4, 5]) {
+    test(`turning a device on from the mini window ends away mode (diag ${attempt})`, async ({ browser }) => {
+        const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
+        await using app = await launchDesktopApp(url);
+        const alice = await getWorldPage(app);
+        await logIn(alice, "Alice");
+        await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+        // Alice turned her camera and microphone off herself, then went to work in another app: away mode.
+        await Menu.turnOffCamera(alice);
+        await Menu.turnOffMicrophone(alice);
+        await hideWa(app, alice);
+        await timeBoxed(
+            "evaluate 1 after hide",
+            alice.evaluate(() => 1),
+            5_000,
+        );
+        const blurred = await timeBoxed(
+            "blur dispatch",
+            alice.evaluate(() => window.dispatchEvent(new Event("blur"))),
+            10_000,
+        );
+        if (blurred === "TIMEOUT") {
+            await dumpRendererState(app, alice);
+            throw new Error("[diag] blur dispatch hung");
+        }
+
+        await using bob = await getPage(browser, "Bob", url);
+        await Map.teleportToPosition(bob, 4 * 32 + 16, 4 * 32);
+        await expect.poll(() => isMiniWindowShown(app)).toBe(true);
+        const miniWindow = await getMiniWindow(app);
+        const ownStatus = miniWindow.getByTestId("mini-window-status").locator(".dot");
+        await expect(ownStatus).toHaveAttribute("data-status", "away");
+        await expect(miniWindow.getByTestId("mini-window-status")).toHaveAttribute("title", "Away");
+        // Nothing is paused: she turned both off herself.
+        await expect(miniWindow.getByTestId("away-paused-overlay")).toBeHidden();
+
+        // The header's buttons: the meeting layout shown below brings its own, hidden.
+        const header = miniWindow.locator("header");
+        await header.getByTestId("camera-button").click();
+        await expect(header.getByTestId("camera-button")).not.toHaveClass(/bg-danger/);
+        await expect(ownStatus).not.toHaveAttribute("data-status", "away");
+        await expect(miniWindow.locator(".group\\/screenshare").first().locator("video")).toBeVisible();
+
+        await header.getByTestId("microphone-button").click();
+        await expect(header.getByTestId("microphone-button")).not.toHaveClass(/bg-danger/);
+    });
+}
