@@ -186,6 +186,11 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
         );
         console.log(`[diag] executeJavaScript result: ${JSON.stringify(viaMain)}`);
         nativeDump(world.pid);
+        await timeBoxed(
+            "evaluate 1 after gdb, before any show",
+            page.evaluate(() => 1),
+            5_000,
+        );
         // Is the page stuck only while hidden? Show the window without focusing it, then ask again.
         const shown = await timeBoxed(
             "showInactive",
@@ -223,31 +228,22 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
     }
 }
 
-for (const attempt of Array.from({ length: 80 }, (_, index) => index + 1)) {
+for (const attempt of Array.from({ length: 140 }, (_, index) => index + 1)) {
     test(`turning a device on from the mini window ends away mode (diag ${attempt})`, async ({ browser }) => {
         const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
-        // Even attempts: no best-effort tasks, which keeps the compositor's raster out of the background worker job.
-        const arm = attempt % 2 === 0 ? "no-best-effort" : "control";
+        // Even attempts: background throttling off for the world view, so hiding the window does not hide the page.
+        const arm = attempt % 2 === 0 ? "no-throttling" : "control";
         console.log(`[diag] attempt ${attempt} arm ${arm}`);
-        await using app = await launchDesktopApp(
-            url,
-            undefined,
-            arm === "control" ? [] : ["--disable-best-effort-tasks"],
-        );
+        await using app = await launchDesktopApp(url);
         const alice = await getWorldPage(app);
         await logIn(alice, "Alice");
-        if (attempt <= 2) {
-            const pid = await app.evaluate(
-                ({ webContents }, url) =>
-                    webContents
-                        .getAllWebContents()
-                        .find((contents) => contents.getURL() === url)
-                        ?.getOSProcessId(),
-                alice.url(),
-            );
-            console.log(
-                `[diag] renderer flag: ${execSync(`tr '\\0' '\\n' < /proc/${String(pid)}/cmdline | grep -c disable-best-effort-tasks || true`, { encoding: "utf8" }).trim()}`,
-            );
+        if (arm === "no-throttling") {
+            await app.evaluate(({ webContents }, url) => {
+                webContents
+                    .getAllWebContents()
+                    .find((contents) => contents.getURL() === url)
+                    ?.setBackgroundThrottling(false);
+            }, alice.url());
         }
         // Enabled before the hang: once the page stops answering, Debugger.enable never returns.
         // Every hang so far happened with the debugger attached: attach it on every attempt.
@@ -269,6 +265,24 @@ for (const attempt of Array.from({ length: 80 }, (_, index) => index + 1)) {
             await dumpRendererState(app, alice, cdp);
             throw new Error(`[diag] the page stopped answering after the hide (${arm})`);
         }
+        // Did the lift take? Frames in one second while hidden, and what the page believes about its visibility.
+        const hidden = await timeBoxed(
+            "frames while hidden",
+            alice.evaluate(
+                () =>
+                    new Promise<string>((resolve) => {
+                        let frames = 0;
+                        const count = () => {
+                            frames++;
+                            requestAnimationFrame(count);
+                        };
+                        requestAnimationFrame(count);
+                        setTimeout(() => resolve(`${frames} frames, ${document.visibilityState}`), 1_000);
+                    }),
+            ),
+            5_000,
+        );
+        console.log(`[diag] while hidden (${arm}): ${JSON.stringify(hidden)}`);
         const blurred = await timeBoxed(
             "blur dispatch",
             alice.evaluate(() => window.dispatchEvent(new Event("blur"))),
@@ -298,5 +312,15 @@ for (const attempt of Array.from({ length: 80 }, (_, index) => index + 1)) {
 
         await header.getByTestId("microphone-button").click();
         await expect(header.getByTestId("microphone-button")).not.toHaveClass(/bg-danger/);
+
+        // Electron once left a view blank when it was shown again after a lift: check WA paints once back.
+        const mainWindow = await app.browserWindow(alice);
+        await mainWindow.evaluate((window) => window.show());
+        const painted = await timeBoxed(
+            "frame after show",
+            alice.evaluate(() => new Promise<number>((resolve) => requestAnimationFrame(resolve))),
+            5_000,
+        );
+        console.log(`[diag] frame after show (${arm}): ${painted === "TIMEOUT" ? "TIMEOUT" : "ok"}`);
     });
 }
