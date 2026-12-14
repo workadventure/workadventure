@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writable } from "svelte/store";
-import { decide, newState } from "../onboardingRules";
+import { decide, newState, stepAnchor } from "../onboardingRules";
 import type { OnboardingContext, OnboardingItem } from "../onboardingRules";
 
 const stores = vi.hoisted(() => ({}) as Record<"editor" | "scene" | "prefab", ReturnType<typeof writable<unknown>>>);
@@ -47,12 +47,14 @@ const areaTours = [
 ];
 const tips = [selectObjectTip, uploadTip, linkTip, fileTip, soundTip, searchableTip, areaToolTip, ...areaTours];
 
-/** A map with this many objects. */
-function mapWith(objects: number) {
+/** A map with this many objects, all at `x`, seen by a view that goes from 0 to 100. */
+function mapWith(objects: number, x = 10) {
+    const object = { getBounds: () => ({ x, y: 10, right: x + 10, bottom: 20 }) };
     return {
+        cameras: { main: { worldView: { x: 0, y: 0, right: 100, bottom: 100 } } },
         getGameMapFrontWrapper: () => ({
             getEntitiesManager: () => ({
-                getEntities: () => new Map(Array.from({ length: objects }, (_, i) => [i, {}])),
+                getEntities: () => new Map(Array.from({ length: objects }, (_, i) => [i, object])),
             }),
         }),
     };
@@ -129,12 +131,24 @@ describe("map editor tips", () => {
         expect(reason(tip)).toBe("notInAudience");
     });
 
-    it("about clicking an object waits for none to be picked in the list, on a map that has some", () => {
+    it("about clicking an object waits for none to be picked in the list, and for an object in the view", () => {
         stores.prefab.set({ id: "table" });
         expect(reason(selectObjectTip)).toBe("startWhen");
         stores.prefab.set(undefined);
         stores.scene.set(mapWith(0));
         expect(reason(selectObjectTip)).toBe("startWhen");
+        // The map has objects, further than the view shows: nothing to point at.
+        stores.scene.set(mapWith(3, 500));
+        expect(reason(selectObjectTip)).toBe("startWhen");
+    });
+
+    it("about clicking an object points at one on the map, not at the list, then at its options", () => {
+        expect(selectObjectTip.steps.map((step) => [step.type, step.type === "popover" && step.anchor])).toEqual([
+            ["mapObject", false],
+            ["popover", "mapEditor.objectOptions"],
+        ]);
+        // It starts where a click on the map selects an object, and goes back there when the options close.
+        expect(stepAnchor(selectObjectTip.steps[0])).toBe("mapEditor.entityList");
     });
 
     it("about Searchable names the Explore the room button", () => {

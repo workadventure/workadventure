@@ -7,10 +7,12 @@ import { gameManager } from "../Phaser/Game/GameManager";
 import type { GameScene } from "../Phaser/Game/GameScene";
 import { hasMovedEventName } from "../Phaser/Player/Player";
 import { silentStore } from "../Stores/MediaStore";
+import { mapEditorSelectedEntityPrefabStore, mapEditorSelectedEntityStore } from "../Stores/MapEditorStore";
 import OnboardingPopover from "../Components/Onboarding/OnboardingPopover.svelte";
 import OnboardingModal from "../Components/Onboarding/OnboardingModal.svelte";
 import MovementStepView from "../Components/Onboarding/Steps/MovementStep.svelte";
 import type {
+    MapObjectStep,
     ModalStep,
     MovementStep,
     OnboardingStep,
@@ -20,6 +22,7 @@ import type {
 import type { ItemRun } from "./ItemRunner";
 import { anchorClicked, anchorNode, anchorsChanged, revealAnchor } from "./OnboardingAnchors";
 import { startSimulatedConversation } from "./SimulatedConversation";
+import { objectsInView } from "./objectsInView";
 import { renderMarkdown, renderPages } from "./renderMarkdown";
 
 /** Where the step stands among the steps that show. */
@@ -299,6 +302,104 @@ const simulatedConversation: StepKind<SimulatedConversationStep> = (step, run, v
     return popover({ ...step, type: "popover", anchor: "tutorial.simulatedUser" }, run, view);
 };
 
+/** Around the object, so the ring does not cover its edges. */
+const MAP_OBJECT_MARGIN = 6;
+
+const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
+    const scene = gameManager.getCurrentGameScene();
+    const camera = scene.cameras.main;
+    const canvas = scene.game.canvas;
+    // Among the objects in the view, the closest to its middle: the one least likely to be under a panel.
+    // ponytail: chosen once. If the user moves the view, the popover follows it, off screen too.
+    const { centerX, centerY } = camera.worldView;
+    let target: Phaser.GameObjects.Image | undefined;
+    let closest = Infinity;
+    for (const entity of objectsInView(scene)) {
+        const center = entity.getCenter();
+        const distance = Phaser.Math.Distance.Squared(center.x, center.y, centerX, centerY);
+        if (distance < closest) {
+            closest = distance;
+            target = entity;
+        }
+    }
+    const pointed = target;
+    if (!pointed) {
+        // Started from the Help menu with no object in the view. Later: the runner does not know this step yet.
+        const timer = setTimeout(run.anchorMissing);
+        return () => clearTimeout(timer);
+    }
+
+    // What the popover points at and the ring is drawn on: an empty box over the object, which lets clicks through.
+    const marker = document.createElement("div");
+    marker.setAttribute(HIGHLIGHT_ATTRIBUTE, "");
+    Object.assign(marker.style, { position: "fixed", pointerEvents: "none", borderRadius: "8px" });
+    canvas.after(marker);
+    const place = () => {
+        if (!pointed.active) {
+            // Someone deleted it.
+            run.back();
+            return;
+        }
+        const page = canvas.getBoundingClientRect();
+        const scale = (page.width / canvas.width) * camera.zoom;
+        const box = pointed.getBounds();
+        Object.assign(marker.style, {
+            left: `${page.left + (box.x - camera.worldView.x) * scale - MAP_OBJECT_MARGIN}px`,
+            top: `${page.top + (box.y - camera.worldView.y) * scale - MAP_OBJECT_MARGIN}px`,
+            width: `${box.width * scale + 2 * MAP_OBJECT_MARGIN}px`,
+            height: `${box.height * scale + 2 * MAP_OBJECT_MARGIN}px`,
+        });
+    };
+    scene.events.on(Phaser.Scenes.Events.POST_UPDATE, place);
+    place();
+    const closePopover = showFloatingUi(
+        marker,
+        OnboardingPopover,
+        {
+            title: step.title?.(),
+            html: renderMarkdown(step.text()),
+            image: step.image,
+            video: step.video,
+            position: view.position,
+            total: view.total,
+            showNext: false,
+            onNext: run.complete,
+            onClose: run.dismiss,
+            onOptOut: run.optOut,
+        },
+        { placement: "top" },
+        12,
+    );
+
+    // Later, like above: the store calls back at once when an object is already selected.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = (action: () => void) => {
+        clearTimeout(timer);
+        timer = setTimeout(action, LOST_GRACE_MS);
+    };
+    const unsubscribeSelected = mapEditorSelectedEntityStore.subscribe((entity) => entity && later(run.complete));
+    // An object picked in the list: the next click on the map places one, and selects nothing.
+    const unsubscribePicked = mapEditorSelectedEntityPrefabStore.subscribe((prefab) => prefab && later(run.back));
+    // The object list went away with no object selected: another tool, or the map editor closed.
+    const unsubscribeAnchors = anchorsChanged.subscribe(() => {
+        if (!anchorNode("mapEditor.entityList") && !get(mapEditorSelectedEntityStore)) {
+            later(() => !anchorNode("mapEditor.entityList") && !get(mapEditorSelectedEntityStore) && run.back());
+        }
+    });
+
+    return () => {
+        unsubscribeSelected();
+        unsubscribePicked();
+        unsubscribeAnchors();
+        clearTimeout(timer);
+        scene.events.off(Phaser.Scenes.Events.POST_UPDATE, place);
+        closePopover();
+        // The ring glides from the object to its options.
+        lastHighlight = { rect: marker.getBoundingClientRect(), document: marker.ownerDocument, at: Date.now() };
+        marker.remove();
+    };
+};
+
 export function startStep(step: OnboardingStep, run: ItemRun, view: StepView): () => void {
     switch (step.type) {
         case "modal":
@@ -309,5 +410,7 @@ export function startStep(step: OnboardingStep, run: ItemRun, view: StepView): (
             return movement(step, run, view);
         case "simulatedConversation":
             return simulatedConversation(step, run, view);
+        case "mapObject":
+            return mapObject(step, run, view);
     }
 }

@@ -122,8 +122,9 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
     },
     mapEditor: {
         selectObject: {
-            title: "Đối tượng làm được nhiều hơn",
-            text: "Nhấp vào một đối tượng trên bản đồ để gắn cho nó một liên kết, một tệp hoặc một âm thanh.",
+            title: "Thêm liên kết cho một vật thể",
+            text: "Nhấp vào vật thể được khoanh ngay trên bản đồ. Danh sách dùng để đặt vật thể mới.",
+            options: "Thêm liên kết, tệp hoặc âm thanh tại đây. Ví dụ: chương trình trong ngày trên một tấm áp phích.",
         },
         upload: {
             title: "Hình ảnh của riêng bạn",

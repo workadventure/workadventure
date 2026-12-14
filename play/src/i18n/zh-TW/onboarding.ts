@@ -114,8 +114,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "物件還能做更多",
-            text: "點選地圖上的物件，為它加上連結、檔案或聲音。",
+            title: "為物件加上連結",
+            text: "請直接在地圖上點選被框出的物件。清單是用來放置新物件的。",
+            options: "在這裡加入連結、檔案或聲音。例如，在海報上放當天的議程。",
         },
         upload: {
             title: "您自己的圖片",

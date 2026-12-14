@@ -114,8 +114,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "物体还能做更多",
-            text: "点击地图上的物体，为它添加链接、文件或声音。",
+            title: "给物件添加链接",
+            text: "请直接在地图上点击被框出的物件。列表用于放置新物件。",
+            options: "在这里添加链接、文件或声音。例如，在海报上放当天的日程。",
         },
         upload: {
             title: "您自己的图片",

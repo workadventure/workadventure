@@ -129,8 +129,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Objects can do more",
-            text: "Click an object on the map to give it a link, a file or a sound.",
+            title: "Add a link to an object",
+            text: "Click the highlighted object on the map. The list is for placing new objects.",
+            options: "Add a link, a file or a sound here. A poster could open the day's schedule, for example.",
         },
         upload: {
             title: "Your own images",
