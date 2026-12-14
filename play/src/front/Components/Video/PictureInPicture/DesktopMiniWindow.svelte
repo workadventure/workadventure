@@ -340,7 +340,11 @@
                 type="button"
                 title={$LL.desktop.miniWindow.backToApp()}
                 aria-label={$LL.desktop.miniWindow.backToApp()}
-                onclick={() => windows.focusMain()}
+                onclick={() => {
+                    // Like the browser's "back to tab": the meeting goes back to the app too, however the window opened.
+                    windows.focusMain();
+                    windows.dismissMiniWindow();
+                }}
             >
                 <svg
                     viewBox="0 0 24 24"
