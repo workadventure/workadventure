@@ -128,7 +128,7 @@ interface PausedEvent {
     }[];
 }
 
-async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPSession): Promise<void> {
+async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPSession | undefined): Promise<void> {
     const contents = await timeBoxed(
         "main process webContents",
         app.evaluate(({ webContents }) =>
@@ -165,6 +165,10 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
             `[diag] gdb of ${pid}:\n${shell(`sudo gdb -p ${pid} -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 40" 2>&1`)}`,
         );
     }
+    console.log(`[diag] debugger attached before the hang: ${String(cdp !== undefined)}`);
+    if (!cdp) {
+        return;
+    }
     const paused = new Promise<PausedEvent>((resolve) => {
         cdp.once("Debugger.paused", (event) => resolve(event as PausedEvent));
     });
@@ -185,15 +189,18 @@ async function dumpRendererState(app: ElectronApplication, page: Page, cdp: CDPS
     }
 }
 
-for (const attempt of [1, 2, 3, 4, 5]) {
+for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     test(`turning a device on from the mini window ends away mode (diag ${attempt})`, async ({ browser }) => {
         const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
         await using app = await launchDesktopApp(url);
         const alice = await getWorldPage(app);
         await logIn(alice, "Alice");
         // Enabled before the hang: once the page stops answering, Debugger.enable never returns.
-        const cdp = await alice.context().newCDPSession(alice);
-        await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
+        // Odd attempts only: an attached debugger might change what happens.
+        const cdp = attempt % 2 === 1 ? await alice.context().newCDPSession(alice) : undefined;
+        if (cdp) {
+            await timeBoxed("Debugger.enable", cdp.send("Debugger.enable"), 5_000);
+        }
         await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
         // Alice turned her camera and microphone off herself, then went to work in another app: away mode.
         await Menu.turnOffCamera(alice);
