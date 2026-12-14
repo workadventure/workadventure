@@ -100,6 +100,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await using page2 = await getPage(browser, "Admin1", Map.url("empty"));
 
+        // A camera shows its own tile for a few seconds after joining. Closing it moves the map under the clicks below.
+        await Menu.turnOffCamera(page);
+        await Menu.turnOffCamera(page2);
+
         // open map editor
         await page.bringToFront();
         await Menu.openMapEditor(page);
@@ -123,12 +127,9 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // close object selector
         await Menu.closeMapEditor(page);
 
-        await page.getByTestId("cameras-container").waitFor({ state: "detached" });
-
         // click on the object and open popup on both pages
         await EntityEditor.moveAndClick(page, 4 * 32, 3.5 * 32);
 
-        await page2.getByTestId("cameras-container").waitFor({ state: "detached" });
         await EntityEditor.moveAndClick(page2, 4 * 32, 3.5 * 32);
 
         // Check if the cowebsite is opened
