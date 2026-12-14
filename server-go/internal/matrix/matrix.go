@@ -28,6 +28,8 @@ type Client struct {
 
 	shared Shared // Redis: the pods share one admin token (nil: each keeps its own)
 
+	fixedToken string // MATRIX_ADMIN_ACCESS_TOKEN: used as is, never renewed
+
 	mu        sync.Mutex
 	token     string
 	limited   bool   // the admin's rate limit is lifted
@@ -48,6 +50,14 @@ type Shared interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	Del(ctx context.Context, key string) error
 }
+
+// WithAccessToken makes the client use a token issued for the admin (MATRIX_ADMIN_ACCESS_TOKEN) instead of logging in
+// with the password: the only way once Synapse delegates its authentication (MAS), where password login is gone.
+// Nobody can renew such a token from here, so it is neither cached nor shared, and a rejection is final.
+func (c *Client) WithAccessToken(token string) *Client { c.fixedToken = token; return c }
+
+// ErrTokenRejected is Synapse refusing the configured admin token: someone has to issue a new one.
+var ErrTokenRejected = errors.New("the Matrix admin access token (MATRIX_ADMIN_ACCESS_TOKEN) was rejected: it was revoked or is invalid, issue a new one and redeploy")
 
 // ShareThrough makes the pods share one admin token, so that they do not each log in (a Synapse device each).
 func (c *Client) ShareThrough(s Shared) *Client { c.shared = s; return c }
@@ -72,6 +82,9 @@ func (e *Error) Error() string { return fmt.Sprintf("matrix: HTTP %d %s", e.Stat
 
 // accessToken is the admin's token: in memory, else the one the pods share, else a new login.
 func (c *Client) accessToken(ctx context.Context) (string, error) {
+	if c.fixedToken != "" {
+		return c.fixedToken, nil
+	}
 	c.loginLock.Lock()
 	defer c.loginLock.Unlock()
 	c.mu.Lock()
@@ -156,6 +169,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		var me *Error
 		if retried || !errors.As(err, &me) || (me.Status != http.StatusUnauthorized && me.Code != "M_UNKNOWN_TOKEN") {
 			return err
+		}
+		if c.fixedToken != "" {
+			return fmt.Errorf("%w: %w", ErrTokenRejected, err)
 		}
 		c.mu.Lock()
 		if c.token == t {

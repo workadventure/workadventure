@@ -247,6 +247,7 @@ type vars struct {
 	MapEditorAllowedUsers            string  `env:"MAP_EDITOR_ALLOWED_USERS"`
 	MapEditorAllowAllUsers           bool    `env:"MAP_EDITOR_ALLOW_ALL_USERS" envDefault:"true"`
 	MapStorageAPIToken               string  `env:"MAP_STORAGE_API_TOKEN"`
+	MatrixAdminAccessToken           string  `env:"MATRIX_ADMIN_ACCESS_TOKEN"`
 	MatrixAdminPassword              string  `env:"MATRIX_ADMIN_PASSWORD"`
 	MatrixAdminUser                  string  `env:"MATRIX_ADMIN_USER"`
 	MatrixAPIURI                     string  `env:"MATRIX_API_URI"`
@@ -514,7 +515,7 @@ func parse(environ map[string]string) (*Config, error) {
 		NodeEnv:                          v.NodeEnv,
 		AllowedCORSOrigin:                v.AllowedCORSOrigin,
 		MatrixPublicURI:                  v.MatrixPublicURI,
-		Matrix: Matrix{APIURI: v.MatrixAPIURI, AdminUser: v.MatrixAdminUser, AdminPassword: v.MatrixAdminPassword,
+		Matrix: Matrix{APIURI: v.MatrixAPIURI, AdminUser: v.MatrixAdminUser, AdminPassword: v.MatrixAdminPassword, AdminAccessToken: v.MatrixAdminAccessToken,
 			Domain: v.MatrixDomain},
 		MapStorageAPIToken:   v.MapStorageAPIToken,
 		Jitsi:                Jitsi{URL: v.JitsiURL, ISS: v.JitsiISS, Secret: v.SecretJitsiKey},
@@ -567,7 +568,7 @@ func parse(environ map[string]string) (*Config, error) {
 	// Recording needs the egress of a LiveKit server, besides the bucket.
 	c.RecordingConfigured = c.RecordingConfigured && c.LiveKitHost != "" && c.LiveKitAPIKey != "" && c.LiveKitAPISecret != ""
 	c.MatrixEnabled = v.MatrixPublicURI != "" && v.MatrixAPIURI != "" &&
-		v.MatrixAdminUser != "" && v.MatrixAdminPassword != "" && v.MatrixDomain != ""
+		v.MatrixAdminUser != "" && (v.MatrixAdminPassword != "" || v.MatrixAdminAccessToken != "") && v.MatrixDomain != ""
 
 	if c.SecretKey == "" {
 		errs = append(errs, "SECRET_KEY: required")
@@ -782,8 +783,9 @@ type Analytics struct {
 	MaxQueue, MaxBatch     int
 }
 
-// Matrix is the Synapse admin of the pusher (MATRIX_API_URI, MATRIX_ADMIN_USER, MATRIX_ADMIN_PASSWORD, MATRIX_DOMAIN).
-type Matrix struct{ APIURI, AdminUser, AdminPassword, Domain string }
+// Matrix is the Synapse admin of the pusher (MATRIX_API_URI, MATRIX_ADMIN_USER, MATRIX_DOMAIN, and
+// MATRIX_ADMIN_ACCESS_TOKEN or else MATRIX_ADMIN_PASSWORD).
+type Matrix struct{ APIURI, AdminUser, AdminPassword, AdminAccessToken, Domain string }
 
 type Jitsi struct{ URL, ISS, Secret string }
 type BBB struct{ URL, Secret string }

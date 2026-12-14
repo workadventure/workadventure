@@ -107,12 +107,16 @@ func variableStore(cfg *config.Config) store.Hash {
 	return store.NewRedis(net.JoinHostPort(cfg.RedisHost, strconv.Itoa(cfg.RedisPort)), cfg.RedisPassword)
 }
 
-// matrixClient is the Synapse admin of the chat, nil without Matrix. Its admin token is shared through Redis.
+// matrixClient is the Synapse admin of the chat, nil without Matrix. A token it logs in for is shared through
+// Redis; a configured one (MATRIX_ADMIN_ACCESS_TOKEN) is used as is.
 func matrixClient(cfg *config.Config, vars store.Hash) *matrix.Client {
 	if !cfg.MatrixEnabled {
 		return nil
 	}
 	m := matrix.New(cfg.Matrix.APIURI, cfg.Matrix.AdminUser, cfg.Matrix.AdminPassword, cfg.Matrix.Domain)
+	if cfg.Matrix.AdminAccessToken != "" {
+		return m.WithAccessToken(cfg.Matrix.AdminAccessToken)
+	}
 	if r, ok := vars.(*store.Redis); ok {
 		m.ShareThrough(r)
 	}

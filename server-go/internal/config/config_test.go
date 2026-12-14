@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"maps"
 	"net/netip"
 	"os"
 	"regexp"
@@ -170,5 +171,23 @@ func TestTheFrontGetsTheOnboardingStartDelay(t *testing.T) {
 	}
 	if _, err := parse(map[string]string{"SECRET_KEY": "s", "ONBOARDING_START_DELAY": "soon"}); err == nil {
 		t.Error("a delay that is not a number must be refused at startup")
+	}
+}
+
+// The Matrix chat is on with the admin's access token as well as with its password (003064ecb1).
+func TestMatrixIsEnabledByATokenOrAPassword(t *testing.T) {
+	base := map[string]string{"SECRET_KEY": "s", "MATRIX_PUBLIC_URI": "http://m", "MATRIX_API_URI": "http://m", "MATRIX_ADMIN_USER": "admin", "MATRIX_DOMAIN": "d"}
+	for secret, want := range map[string]bool{"": false, "MATRIX_ADMIN_PASSWORD": true, "MATRIX_ADMIN_ACCESS_TOKEN": true} {
+		env := maps.Clone(base)
+		if secret != "" {
+			env[secret] = "x"
+		}
+		c, err := parse(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.MatrixEnabled != want {
+			t.Errorf("with %q: MatrixEnabled is %v", secret, c.MatrixEnabled)
+		}
 	}
 }
