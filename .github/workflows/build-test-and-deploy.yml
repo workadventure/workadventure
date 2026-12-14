@@ -249,6 +249,13 @@ jobs:
           FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
           # Secrets are withheld from forks AND from Dependabot PRs, so test for the secret itself.
           NO_KLAXOON_SECRET: ${{ secrets.KLAXOON_CLIENT_ID == '' }}
+          # DIAGNOSTIC ONLY: Firefox's own output, to see why its tabs crash.
+          DEBUG: ${{ contains(matrix.project, 'firefox') && 'pw:browser' || '' }}
+      - name: "[diag] Kernel messages and memory"
+        if: ${{ always() && contains(matrix.project, 'firefox') }}
+        run: |
+          free -m
+          sudo dmesg -T | grep -i -E "oom|killed process|segfault|traps:|out of memory" | tail -50 || true
       - name: Run the desktop app tests
         # Even when the browser tests failed: those say nothing about the desktop app.
         if: ${{ !cancelled() && matrix.electron }}
