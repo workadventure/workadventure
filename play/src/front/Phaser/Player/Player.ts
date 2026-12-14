@@ -27,6 +27,8 @@ export class Player extends Character {
     private readonly unsubscribeVisibilityStore: Unsubscriber;
     private readonly destinationMarker: WalkDestinationMarker;
     private isMoving = false;
+    /** Set by a manual rotation, so that facing the bubble doesn't undo it at the next small update. */
+    private hasManualDirection = false;
 
     constructor(
         Scene: GameScene,
@@ -80,6 +82,7 @@ export class Player extends Character {
             y: this.y,
         });
         this._lastDirection = direction;
+        this.hasManualDirection = true;
         this.companion?.setTarget(this.x, this.y, this._lastDirection);
         this.playAnimation(this._lastDirection, false);
     }
@@ -87,9 +90,12 @@ export class Player extends Character {
     /**
      * Turns the woka (without moving) to look at a point, e.g. the other members of its bubble.
      * The new direction is shared like a manual rotation.
+     * @param overrideManualDirection Also turn if the player chose its direction by hand (see rotate).
      */
-    public faceTowards(x: number, y: number): void {
+    public faceTowards(x: number, y: number, overrideManualDirection = false): void {
         if (this.isMoving || this.pathToFollow) return;
+        if (this.hasManualDirection && !overrideManualDirection) return;
+        this.hasManualDirection = false;
         const dx = x - this.x;
         const dy = y - this.y;
         if (dx === 0 && dy === 0) return;
