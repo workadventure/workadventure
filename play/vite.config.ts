@@ -57,7 +57,8 @@ export default defineConfig(({ mode }) => {
             origin: env.ASSETS_URL || undefined,
             ws: {
                 // workaround for development in docker
-                clientPort: 80,
+                // 443 with the https dev stack (docker-compose.https.yaml)
+                clientPort: Number(env.VITE_HMR_CLIENT_PORT || 80),
                 // The dev module graph is served same-origin under the play host (see the
                 // `play-vite` Traefik router in docker-compose.yaml), so pin the HMR websocket to
                 // the Vite host explicitly. Otherwise the client opens the HMR socket against the
@@ -91,12 +92,15 @@ export default defineConfig(({ mode }) => {
             matrixStaysLazy,
             tailwindcss(),
             noiseSuppressionAudioWorkletVitePlugin(),
-            nodePolyfills({
-                include: ["events", "buffer"],
-                globals: {
-                    Buffer: true,
-                },
-            }),
+            // Not in tests: Node needs none of them, and the plugin replaces Node's own modules (`node:fs` comes back
+            // empty in a test) and takes 7 s to scan Phaser.
+            mode !== "test" &&
+                nodePolyfills({
+                    include: ["events", "buffer"],
+                    globals: {
+                        Buffer: true,
+                    },
+                }),
             svelte({
                 preprocess: vitePreprocess(),
                 onwarn(warning, defaultHandler) {
@@ -127,7 +131,16 @@ export default defineConfig(({ mode }) => {
             },
         },
         test: {
-            environment: "jsdom",
+            // Starting jsdom takes about 1 s per test file, so a test that needs a DOM asks for it:
+            // `// @vitest-environment jsdom` on its first line.
+            environment: "node",
+            server: {
+                deps: {
+                    // Vitest inlines every `*.esm.js`, and transforming the 9 MB of Phaser takes about 25 s. Node can load
+                    // it as it is.
+                    external: [/\/node_modules\/phaser\//],
+                },
+            },
             globals: true,
             setupFiles: ["./tests/setup/vitest.setup.ts"],
             coverage: {

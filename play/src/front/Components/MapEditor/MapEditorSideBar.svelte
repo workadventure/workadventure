@@ -2,6 +2,7 @@
     import { onDestroy, onMount } from "svelte";
     // import { createPopperActions } from "svelte-popperjs";
     import type { LocalizedString } from "typesafe-i18n";
+    import type { OnboardingAnchor } from "@workadventure/messages";
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { EditorToolName } from "../../Phaser/Game/MapEditor/MapEditorModeManager";
@@ -11,28 +12,32 @@
     import { isMediaBreakpointUp } from "../../Utils/BreakpointsUtils";
     import ArrowBarRight from "../Icons/ArrowBarRight.svelte";
     import type { WorkAdventureComponent } from "../../../types/component";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconX, IconTexture, IconLamp, IconMapSearch, IconSettings, IconTrash } from "@wa-icons";
 
     type SideBarTool = {
         toolName: EditorToolName;
+        anchor?: OnboardingAnchor;
         iconComponent: WorkAdventureComponent;
         tooltiptext: LocalizedString;
     };
 
     const direction = document.documentElement.getAttribute("dir") || "ltr";
 
-    const exploreTheRoomTool = {
+    const exploreTheRoomTool: SideBarTool = {
         toolName: EditorToolName.ExploreTheRoom,
+        anchor: "mapEditor.tool.exploration",
         iconComponent: IconMapSearch,
         tooltiptext: $LL.mapEditor.sideBar.exploreTheRoom(),
     };
 
-    const entityEditorTool = {
+    const entityEditorTool: SideBarTool = {
         toolName: EditorToolName.EntityEditor,
+        anchor: "mapEditor.tool.entity",
         iconComponent: IconLamp,
         tooltiptext: $LL.mapEditor.sideBar.entityEditor(),
     };
-    const trashEditorTool = {
+    const trashEditorTool: SideBarTool = {
         toolName: EditorToolName.TrashEditor,
         iconComponent: IconTrash,
         tooltiptext: $LL.mapEditor.sideBar.trashEditor(),
@@ -48,12 +53,14 @@
         if ($mapEditorActivated && !isMobile) {
             tools.push({
                 toolName: EditorToolName.AreaEditor,
+                anchor: "mapEditor.tool.area",
                 iconComponent: IconTexture,
                 tooltiptext: $LL.mapEditor.sideBar.areaEditor(),
             });
             tools.push(entityEditorTool);
             tools.push({
                 toolName: EditorToolName.WAMSettingsEditor,
+                anchor: "mapEditor.tool.settings",
                 iconComponent: IconSettings,
                 tooltiptext: $LL.mapEditor.sideBar.configureMyRoom(),
             });
@@ -104,7 +111,7 @@
         <div class="flex flex-col gap-1">
             <div class="close-window p-2 bg-contrast/80 rounded-2xl backdrop-blur-md">
                 <button
-                    class="p-3 hover:bg-white/10 rounded aspect-square w-12 m-0"
+                    class="p-3 hover:bg-white/10 rounded-lg aspect-square w-12 m-0"
                     data-testid="closeMapEditorButton"
                     onclick={(event) => {
                         event.preventDefault();
@@ -116,7 +123,7 @@
             </div>
             <div class="close-window p-2 bg-contrast/80 rounded-2xl backdrop-blur-md">
                 <button
-                    class="p-3 hover:bg-white/10 rounded aspect-square w-12 m-0"
+                    class="p-3 hover:bg-white/10 rounded-lg aspect-square w-12 m-0"
                     data-testid="hideMapEditorButton"
                     onclick={(event) => {
                         event.preventDefault();
@@ -140,10 +147,11 @@
                 {@const ToolIcon = tool.iconComponent}
                 <div class="tool-button relative">
                     <button
-                        class="peer p-3 aspect-square w-12 rounded {$mapEditorSelectedToolStore === tool.toolName
+                        class="peer p-3 aspect-square w-12 rounded-lg {$mapEditorSelectedToolStore === tool.toolName
                             ? 'bg-secondary'
                             : 'hover:bg-white/10'}"
                         id={tool.toolName}
+                        {@attach tool.anchor && onboarding(tool.anchor)}
                         class:active={$mapEditorSelectedToolStore === tool.toolName}
                         onclick={(event) => {
                             event.preventDefault();

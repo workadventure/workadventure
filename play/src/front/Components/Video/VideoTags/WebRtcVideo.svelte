@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { WebRtcStreamable } from "../../../Space/Streamable";
+    import { muteMediaStreamStore } from "../../../Stores/MuteMediaStreamStore";
     import InnerWebRtcVideo from "./InnerWebRtcVideo.svelte";
 
     interface Props {
@@ -26,7 +27,9 @@
         media,
     }: Props = $props();
 
-    let streamStore = $derived(media.streamStore);
+    // Video tracks only: AudioStreamWrapper plays the audio in the main window. A <video> holding a remote audio track,
+    // even muted, broke the page's WebRTC audio when it was in the desktop mini window (a child window).
+    let streamStore = $derived(muteMediaStreamStore(media.streamStore));
     let setDimensions = $derived(media.setDimensions);
 </script>
 

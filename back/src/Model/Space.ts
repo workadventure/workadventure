@@ -37,6 +37,7 @@ import type { ManagedRecordingState } from "./RecordingManager";
 import { RaiseHandManager } from "./RaiseHandManager";
 import { ProximityPollManager } from "./ProximityPollManager";
 import { ProximityQAManager } from "./ProximityQAManager";
+import { ScreenAnnotationManager } from "./ScreenAnnotationManager";
 
 const debug = Debug("space");
 
@@ -55,6 +56,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     private readonly raiseHandManager: RaiseHandManager;
     private readonly proximityPollManager: ProximityPollManager;
     private readonly proximityQAManager: ProximityQAManager;
+    private readonly screenAnnotationManager: ScreenAnnotationManager;
     private communicationManager: ICommunicationManager;
     private usersToNotify: Map<SpacesWatcher, Map<string, SpaceUser>>;
     // Number of users publishing at least one stream (camera, screen or microphone)
@@ -81,6 +83,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         this.raiseHandManager = new RaiseHandManager(this);
         this.proximityPollManager = new ProximityPollManager(this);
         this.proximityQAManager = new ProximityQAManager(this);
+        this.screenAnnotationManager = new ScreenAnnotationManager(this);
         debug(`${name} => created`);
     }
 
@@ -145,6 +148,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             const previous = { ...user };
             const updateValues = applyFieldMask(spaceUser, updateMask);
             deepmergeInto(user, updateValues);
+            // deepmergeInto appends arrays; characterTextures must replace the layer stack cleanly.
+            if (updateMask.includes("characterTextures")) {
+                user.characterTextures = [...spaceUser.characterTextures];
+            }
             this.userUpdated$.next({ user, previous });
 
             // Only the megaphone: `attendeesState` is the audience choosing to be seen,
@@ -517,7 +524,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public dispatchPrivateEvent(privateEvent: PrivateEvent) {
-        const sender = this.getAllUsers().find((user) => user.spaceUserId === privateEvent.senderUserId);
+        const sender = this.getUser(privateEvent.senderUserId);
         if (!sender) {
             // If the sender is the receiver, it means the message is sent from the server itself.
             // This is a special case, where (if the receiver is gone), we don't want to throw an error.
@@ -731,6 +738,26 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 return this.proximityQAManager.delete(sender, query.deleteQuestion.questionId);
             case "setKind":
                 return this.setKind(query.setKind.kind);
+            case "setScreenAnnotationOthersAllowed":
+                return this.screenAnnotationManager.setOthersAllowed(
+                    sender,
+                    query.setScreenAnnotationOthersAllowed.allowed,
+                );
+            case "upsertScreenAnnotation": {
+                const { targetUserId, element } = query.upsertScreenAnnotation;
+                if (!element) {
+                    throw new Error("Missing annotation element");
+                }
+                return this.screenAnnotationManager.upsert(sender, targetUserId, element);
+            }
+            case "removeScreenAnnotation":
+                return this.screenAnnotationManager.remove(
+                    sender,
+                    query.removeScreenAnnotation.targetUserId,
+                    query.removeScreenAnnotation.elementId,
+                );
+            case "clearScreenAnnotations":
+                return this.screenAnnotationManager.clear(sender);
             default: {
                 const _exhaustiveCheck: never = query;
                 throw new Error("Unknown space state query");
@@ -807,9 +834,13 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public getUser(spaceUserId: string): SpaceUser | undefined {
-        return Array.from(this.users.values())
-            .flatMap((users: Map<string, SpaceUser>) => Array.from(users.values()))
-            .find((user: SpaceUser) => user.spaceUserId === spaceUserId);
+        for (const users of this.users.values()) {
+            const user = users.get(spaceUserId);
+            if (user) {
+                return user;
+            }
+        }
+        return undefined;
     }
 
     public getSpaceName(): string {
@@ -880,6 +911,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         // The manager closes the session it owns.
         this.communicationManager.destroy();
         this.raiseHandManager.destroy();
+        this.screenAnnotationManager.destroy();
         this.userRemoved$.complete();
         this.userUpdated$.complete();
         debug(`${this.name} => destroyed`);

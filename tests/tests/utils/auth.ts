@@ -6,7 +6,7 @@ import Menu from "./menu";
 import { play_url } from "./urls";
 import { dismissPwaInstallScreenIfShown } from "./pwaInstall";
 import { dismissDuplicateUserConnectedModalIfShown } from "./duplicateUserModal";
-import { dismissNoBrowserSoundInfoToast } from "./doNotDisturbInfoToast";
+import { dismissNoBrowserSoundInfoToast, dismissNoMicrophoneSoundToast } from "./doNotDisturbInfoToast";
 
 /**
  * `getPage()` gives every page its own browser context, and nothing else ever closes those
@@ -64,6 +64,23 @@ function disposeWithContext(page: Page): Page {
     return page;
 }
 
+type UserName =
+    | "Alice"
+    | "Bob"
+    | "Charlie"
+    | "Eve"
+    | "Mallory"
+    | "Admin1"
+    | "Admin2"
+    | "Member1"
+    | "UserMatrix"
+    | "UserLogin1"
+    | "John"
+    | "UserMatrix2"
+    | "User1"
+    | "Carol"
+    | "Dave";
+
 function selectWoka(name: string): number {
     let res = 0;
     for (let i = 0; i < name.length; i++) {
@@ -89,37 +106,11 @@ function isJsonCreate(name: string): boolean {
     return (state.origins ?? []).some((entry) => entry.origin === new URL(play_url).origin);
 }
 
-async function createUser(
-    name:
-        | "Alice"
-        | "Bob"
-        | "Charlie"
-        | "Eve"
-        | "Mallory"
-        | "Admin1"
-        | "Admin2"
-        | "Member1"
-        | "UserMatrix"
-        | "UserLogin1"
-        | "John"
-        | "UserMatrix2"
-        | "User1"
-        | "Carol"
-        | "Dave",
-    browser: Browser,
-    url: string,
-    contextOptions?: BrowserContextOptions,
-): Promise<void> {
-    if (isJsonCreate(name)) {
-        return;
-    }
-    const context: BrowserContext = await browser.newContext(contextOptions);
-    const page: Page = await context.newPage();
-    const targetUrl = new URL(url, play_url).toString();
-
-    await page.goto(targetUrl);
-
-    // login
+/**
+ * Goes through the screens of a page that shows the login screen (name, Woka, camera and microphone) up to
+ * the map, then through the OpenID login of the users that have one.
+ */
+export async function logIn(page: Page, name: UserName): Promise<void> {
     const loginSceneNameInput = page.getByTestId("loginSceneNameInput");
     const loginSubmitButton = page.locator("button.loginSceneFormSubmit");
 
@@ -137,7 +128,7 @@ async function createUser(
     await expect(page.locator("h2", { hasText: "Turn on your camera and microphone" })).toBeVisible();
     // Save stores the selected devices only once both are chosen (same fix as PR #6776): clicking earlier leaves the
     // user with camera and microphone off.
-    if (browser.browserType().name() !== "webkit") {
+    if (page.context().browser()?.browserType().name() !== "webkit") {
         await expect(page.getByText("Turn off your camera")).toBeHidden();
         await expect(page.getByText("Turn off your microphone")).toBeHidden();
     }
@@ -146,9 +137,10 @@ async function createUser(
     await dismissDuplicateUserConnectedModalIfShown(page);
     await dismissPwaInstallScreenIfShown(page);
     await dismissNoBrowserSoundInfoToast(page);
-    await skipOnboardingWhenShown(page);
+    await dismissNoMicrophoneSoundToast(page);
+    await closeOnboardingWhenShown(page);
 
-    if (browser.browserType().name() !== "webkit") {
+    if (page.context().browser()?.browserType().name() !== "webkit") {
         await Menu.expectButtonState(page, "microphone-button", "normal");
         await Menu.expectButtonState(page, "camera-button", "normal");
     } else {
@@ -181,6 +173,23 @@ async function createUser(
         default:
             break;
     }
+}
+
+async function createUser(
+    name: UserName,
+    browser: Browser,
+    url: string,
+    contextOptions?: BrowserContextOptions,
+): Promise<void> {
+    if (isJsonCreate(name)) {
+        return;
+    }
+    const context: BrowserContext = await browser.newContext(contextOptions);
+    const page: Page = await context.newPage();
+    const targetUrl = new URL(url, play_url).toString();
+
+    await page.goto(targetUrl);
+    await logIn(page, name);
 
     await page.context().storageState({ path: "./.auth/" + name + ".json" });
 
@@ -201,27 +210,14 @@ async function waitForMatrixLogin(page: Page): Promise<void> {
 
 export async function getPage(
     browser: Browser,
-    name:
-        | "Alice"
-        | "Bob"
-        | "Charlie"
-        | "Eve"
-        | "Mallory"
-        | "Admin1"
-        | "Admin2"
-        | "Member1"
-        | "UserMatrix"
-        | "UserLogin1"
-        | "John"
-        | "UserMatrix2"
-        | "User1"
-        | "Carol"
-        | "Dave",
+    name: UserName,
     url: string,
     options: {
         pageCreatedHook?: (page: Page) => void | Promise<void>;
         /** Extra options for the page's context, e.g. a phone viewport with touch for one test. */
         contextOptions?: BrowserContextOptions;
+        /** Leave the tutorial, announcements and tips on screen. By default they are closed as soon as they show. */
+        keepOnboardingTips?: boolean;
     } = {},
 ): Promise<Page> {
     await createUser(name, browser, url, options.contextOptions);
@@ -245,21 +241,34 @@ export async function getPage(
     await dismissPwaInstallScreenIfShown(page, true);
     await dismissDuplicateUserConnectedModalIfShown(page, true);
     await dismissNoBrowserSoundInfoToast(page);
-    await skipOnboardingWhenShown(page);
+    await dismissNoMicrophoneSoundToast(page);
+    if (!options.keepOnboardingTips) {
+        await closeOnboardingWhenShown(page);
+    }
 
     await expect(page.getByTestId("microphone-button")).toBeVisible({ timeout: 120_000 });
     return disposeWithContext(page);
 }
 
-async function skipOnboardingWhenShown(page: Page) {
-    await page.addLocatorHandler(page.getByTestId("onboarding-button-welcome-skip"), async () => {
-        try {
-            await page.getByTestId("onboarding-button-welcome-skip").click();
-        } catch (e) {
-            if (e instanceof Error && e.message.includes("Target page, context or browser has been closed")) {
-                return;
+/**
+ * The tutorial and announcements open as a modal when the map loads. A user's onboarding state outlives the test (it is
+ * a persisted player variable), so a tour can also show up in any test from the user's second day on a long-lived
+ * stack. Closing them records them as dismissed, and they do not come back.
+ */
+async function closeOnboardingWhenShown(page: Page) {
+    for (const [shown, close] of [
+        ["onboarding-modal", "onboarding-modal-close"],
+        ["onboarding-popover", "onboarding-popover-close"],
+    ]) {
+        await page.addLocatorHandler(page.getByTestId(shown), async () => {
+            try {
+                await page.getByTestId(close).click();
+            } catch (e) {
+                if (e instanceof Error && e.message.includes("Target page, context or browser has been closed")) {
+                    return;
+                }
+                throw e;
             }
-            throw e;
-        }
-    });
+        });
+    }
 }

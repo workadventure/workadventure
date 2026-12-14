@@ -9,6 +9,7 @@
         mapEditorSelectedEntityStore,
     } from "../../../Stores/MapEditorStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { anchorUsed, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import LL from "../../../../i18n/i18n-svelte";
     import AddPropertyButtonWrapper from "../PropertyEditor/AddPropertyButtonWrapper.svelte";
     import PlayAudioPropertyEditor from "../PropertyEditor/PlayAudioPropertyEditor.svelte";
@@ -33,6 +34,8 @@
 
     let selectedEntityUnsubscriber = mapEditorSelectedEntityStore.subscribe((currentEntity) => {
         if (currentEntity) {
+            // What the tip about clicking a placed object is about.
+            anchorUsed.next("mapEditor.objectOptions");
             currentEntity.setEditColor(0x00ffff);
             properties = currentEntity.getProperties() ?? [];
             entityName = currentEntity.getEntityData().name ?? "";
@@ -55,6 +58,10 @@
     function onAddProperty(type: EntityDataPropertiesKeys, subtype?: string) {
         if ($mapEditorSelectedEntityStore) {
             analyticsClient.trackAdminEvent("map_editor.property.added", { name: type || "unknown", type: "entity" });
+            if (type === "openWebsite" && subtype !== undefined) {
+                // An app opens a website too: what the tip about links is about.
+                anchorUsed.next("mapEditor.property.link");
+            }
             const property = getPropertyFromType(type, subtype);
             $mapEditorSelectedEntityStore.addProperty(property);
 
@@ -66,6 +73,7 @@
     function onAddSpecificProperty(app: ApplicationDefinitionInterface) {
         if (!$mapEditorSelectedEntityStore) return;
         analyticsClient.trackAdminEvent("map_editor.property.added", { name: app.name, type: "entity" });
+        anchorUsed.next("mapEditor.property.link");
         const property: EntityDataProperty = {
             id: uuid(),
             type: "openWebsite",
@@ -281,7 +289,7 @@
 {#if $mapEditorSelectedEntityStore === undefined}
     {$LL.mapEditor.entityEditor.editInstructions()}
 {:else}
-    <div class="overflow-x-hidden overflow-y-auto">
+    <div class="overflow-x-hidden overflow-y-auto" {@attach onboarding("mapEditor.objectOptions")}>
         <div class="header-container">
             <h3>{$LL.mapEditor.entityEditor.editing({ name: $mapEditorSelectedEntityStore.getPrefab().name })}</h3>
         </div>
@@ -300,6 +308,7 @@
         <div class="properties-buttons flex flex-row m-2">
             <AddPropertyButtonWrapper
                 property="playAudio"
+                anchor="mapEditor.property.sound"
                 onclick={() => {
                     onAddProperty("playAudio");
                 }}
@@ -308,12 +317,14 @@
         <div class="properties-buttons flex flex-row flex-wrap m-2">
             <AddPropertyButtonWrapper
                 property="openWebsite"
+                anchor="mapEditor.property.link"
                 onclick={() => {
                     onAddProperty("openWebsite");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openFile"
+                anchor="mapEditor.property.file"
                 onclick={() => {
                     onAddProperty("openFile");
                 }}
@@ -430,12 +441,14 @@
             {/if}
         </div>
 
-        <InputSwitch
-            label={$LL.mapEditor.entityEditor.objectSearchable()}
-            id="searchable"
-            bind:value={entitySearchable}
-            onchange={onUpdateSearchable}
-        />
+        <div {@attach !entitySearchable && entityName.trim() !== "" && onboarding("mapEditor.searchable")}>
+            <InputSwitch
+                label={$LL.mapEditor.entityEditor.objectSearchable()}
+                id="searchable"
+                bind:value={entitySearchable}
+                onchange={onUpdateSearchable}
+            />
+        </div>
 
         <div class="properties-container flex flex-col gap-8 p-1">
             <!-- Keyed by entity too: a copied entity can share property ids with its original, and the property

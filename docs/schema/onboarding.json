@@ -1,0 +1,1221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.workadventu.re/docs/schema/onboarding.json",
+  "title": "WorkAdventure onboarding",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "quietPeriodMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10080,
+      "default": 60,
+      "description": "No item starts by itself within this many minutes of the last one that did. 0 leaves only one item at a time and the `after` delays."
+    },
+    "builtin": {
+      "type": "object",
+      "properties": {
+        "announcements": {
+          "type": "boolean",
+          "description": "false turns off every WorkAdventure announcement (the release notes)."
+        },
+        "disabledTours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BuiltinTourId"
+          },
+          "description": "The built-in tours this world turns off. The tutorial has its own switch."
+        },
+        "disabledGroups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OnboardingTipGroup"
+          },
+          "description": "The groups of built-in items this world turns off, including items later releases add to them. `announcement` does what `announcements: false` does; `tutorial` turns the tutorial off in this world."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The built-in content this world keeps. Everything is on by default."
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?!wa\\.).",
+            "description": "Unique and stable: what each user saw is recorded by id, so a new id shows the item again."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tour",
+              "announcement"
+            ],
+            "description": "A tour waits until the user has been in the world for a while. An announcement starts at load, and only the first pending one does."
+          },
+          "title": {
+            "$ref": "#/$defs/OnboardingText",
+            "description": "Its name in the Help menu. Defaults to the first title of its steps."
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Defaults to true. An unpublished item never starts by itself: only users with the admin tag see it, in the Help menu, to preview it."
+          },
+          "audience": {
+            "type": "object",
+            "properties": {
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The user has at least one of them."
+              },
+              "excludeTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The user has none of them."
+              },
+              "guests": {
+                "type": "boolean",
+                "description": "true: guests only. false: logged users only."
+              },
+              "touch": {
+                "type": "boolean",
+                "description": "true: touch devices only. false: the others."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Who gets the item. All conditions apply."
+          },
+          "when": {
+            "type": "object",
+            "properties": {
+              "minDaysSinceFirstVisit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Day 0 is the user's first visit to the world."
+              },
+              "maxDaysSinceFirstVisit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                ]
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "item": {
+                        "type": "string"
+                      },
+                      "minHours": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "item",
+                      "minHours"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "An item that must be over first (done, dismissed, skipped, or one that can never show to this user), and how long ago it ended."
+              },
+              "onAnchor": {
+                "$ref": "#/$defs/OnboardingAnchor",
+                "description": "Starts when this anchor appears instead of at load."
+              }
+            },
+            "additionalProperties": false
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "modal",
+                      "description": "Centered, with Next, or Got it on the last step. A --- line splits its text into pages."
+                    },
+                    "title": {
+                      "$ref": "#/$defs/OnboardingText",
+                      "description": "Text or Markdown, the same for everyone or by locale ({ \"en-US\": \"…\", \"fr-FR\": \"…\" }). A user gets their locale, then their language, then en-US, then the first one."
+                    },
+                    "text": {
+                      "$ref": "#/$defs/OnboardingText"
+                    },
+                    "image": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "An image above the text."
+                    },
+                    "video": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "A video above the text, muted and looping."
+                    },
+                    "skipIfUsed": {
+                      "$ref": "#/$defs/OnboardingAnchor",
+                      "description": "The step never shows to someone who already clicked this anchor."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "popover",
+                      "description": "Attached to `anchor`."
+                    },
+                    "anchor": {
+                      "$ref": "#/$defs/OnboardingAnchor"
+                    },
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "top",
+                        "right",
+                        "bottom",
+                        "left"
+                      ]
+                    },
+                    "advance": {
+                      "type": "string",
+                      "enum": [
+                        "next",
+                        "click"
+                      ],
+                      "description": "A click on the anchor always completes the step. \"next\" (the default) also shows a Next button, \"click\" does not."
+                    },
+                    "title": {
+                      "$ref": "#/$defs/OnboardingText",
+                      "description": "Text or Markdown, the same for everyone or by locale ({ \"en-US\": \"…\", \"fr-FR\": \"…\" }). A user gets their locale, then their language, then en-US, then the first one."
+                    },
+                    "text": {
+                      "$ref": "#/$defs/OnboardingText"
+                    },
+                    "image": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "An image above the text."
+                    },
+                    "video": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "A video above the text, muted and looping."
+                    },
+                    "skipIfUsed": {
+                      "$ref": "#/$defs/OnboardingAnchor",
+                      "description": "The step never shows to someone who already clicked this anchor."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "anchor",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "default": [],
+      "description": "The world's own items, in priority order, before the built-in ones."
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "description": "The onboarding of a WorkAdventure world. It is public: guests read it too, so nothing secret goes in it.",
+  "$defs": {
+    "OnboardingAnchor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BuiltinOnboardingAnchor"
+        },
+        {
+          "type": "string",
+          "pattern": "^actionBar\\.custom\\..+",
+          "description": "A button that a map script added with WA.ui.actionBar.addButton({ id }): actionBar.custom.<id>."
+        }
+      ],
+      "description": "A UI element the step points at."
+    },
+    "BuiltinOnboardingAnchor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "actionBar.mapMenu",
+          "description": "Tools menu button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.profileMenu",
+          "description": "Profile menu button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.camera",
+          "description": "Camera button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.microphone",
+          "description": "Microphone button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.screenShare",
+          "description": "Screen sharing button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.chat",
+          "description": "Chat button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.noisyChat",
+          "description": "Chat button, while the chat is closed on a discussion that notified 5 times within a minute"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.emoji",
+          "description": "Emoji reactions button"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.lockBubble",
+          "description": "Lock conversation button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.pictureInPicture",
+          "description": "Picture-in-picture button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.mediaSettings",
+          "description": "Camera and microphone settings arrow (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.participants",
+          "description": "Participants button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.raiseHand",
+          "description": "Raise your hand button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.follow",
+          "description": "Follow button (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.recording",
+          "description": "Recording button (in a conversation, for users who can start one)"
+        },
+        {
+          "type": "string",
+          "const": "mediaSettings.background",
+          "description": "Camera background tab (in the camera and microphone settings)"
+        },
+        {
+          "type": "string",
+          "const": "participantMenu.invite",
+          "description": "Invite entry (in the participants menu)"
+        },
+        {
+          "type": "string",
+          "const": "conversation.annotate",
+          "description": "Annotation button of an enlarged screen share"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.editMap",
+          "description": "Map editor entry (in the Tools menu), for users who can edit the map"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.firstEmote",
+          "description": "First emote (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.edit",
+          "description": "Edit button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.say",
+          "description": "Say button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu.think",
+          "description": "Think button (in the emoji menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.doNotDisturb",
+          "description": "Do not disturb status (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.companion",
+          "description": "Companion entry (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.woka",
+          "description": "Woka entry (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu.settings",
+          "description": "All settings entry (in the profile menu)"
+        },
+        {
+          "type": "string",
+          "const": "settings.awayCamera",
+          "description": "\"Keep camera active in away mode\" switch (in the settings)"
+        },
+        {
+          "type": "string",
+          "const": "settings.notifications",
+          "description": "Notifications switch (in the settings)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.musicVolume",
+          "description": "Volume of the ambient sound (under its volume button)"
+        },
+        {
+          "type": "string",
+          "const": "actionBar.invite",
+          "description": "Share button"
+        },
+        {
+          "type": "string",
+          "const": "invite.walkToMe",
+          "description": "\"Walk automatically to my position\" switch (in the Share panel)"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.myDesk",
+          "description": "Walk to my desk entry (in the Tools menu), for users who have a desk"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.announcement",
+          "description": "Send an announcement entry (in the Tools menu), for world admins"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu.goLive",
+          "description": "Go live entry (in the Tools menu), for users who can use the megaphone"
+        },
+        {
+          "type": "string",
+          "const": "announcement.audience",
+          "description": "Who receives it? (in Send an announcement)"
+        },
+        {
+          "type": "string",
+          "const": "announcement.place",
+          "description": "Place to join list (in Send an announcement)"
+        },
+        {
+          "type": "string",
+          "const": "goLive.start",
+          "description": "Go live button (in the Go live window)"
+        },
+        {
+          "type": "string",
+          "const": "explorer.open",
+          "description": "Explore the room button (bottom right, under the zoom)"
+        },
+        {
+          "type": "string",
+          "const": "explorer.search",
+          "description": "Search field of Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "userList.user",
+          "description": "Name of someone on this map (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "wokaMenu.invite",
+          "description": "Invite button (in the menu of someone's Woka)"
+        },
+        {
+          "type": "string",
+          "const": "wokaMenu.message",
+          "description": "Send a message button (in the menu of someone's Woka)"
+        },
+        {
+          "type": "string",
+          "const": "userList.actions",
+          "description": "⋯ button of someone on this map (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "userList.talkTo",
+          "description": "Talk To entry (in the ⋯ menu of the user list)"
+        },
+        {
+          "type": "string",
+          "const": "userList.message",
+          "description": "Send a message button of someone (in the user list)"
+        },
+        {
+          "type": "string",
+          "const": "chat.invitation",
+          "description": "Invitation from someone who wants to write to the user (in the room list of the chat)"
+        },
+        {
+          "type": "string",
+          "const": "chat.add",
+          "description": "\"+\" next to the message field of a discussion"
+        },
+        {
+          "type": "string",
+          "const": "chat.addPanel",
+          "description": "What the \"+\" next to the message field opens"
+        },
+        {
+          "type": "string",
+          "const": "chat.roomsMenu",
+          "description": "⋯ of the Rooms section (in the chat's room list)"
+        },
+        {
+          "type": "string",
+          "const": "chat.createRoom",
+          "description": "Create a room entry (in the ⋯ of the Rooms section)"
+        },
+        {
+          "type": "string",
+          "const": "chat.createFolder",
+          "description": "Create a folder entry (in the ⋯ of the Rooms section)"
+        },
+        {
+          "type": "string",
+          "const": "chat.noisyRoom",
+          "description": "Side panel button of an open discussion that notified 5 times within a minute"
+        },
+        {
+          "type": "string",
+          "const": "chat.mute",
+          "description": "Mute (in the ⋯ of a discussion, or in its side panel)"
+        },
+        {
+          "type": "string",
+          "const": "chat.roomPanel",
+          "description": "Side panel button of a group discussion with 2 members or fewer, for those who can invite to it"
+        },
+        {
+          "type": "string",
+          "const": "chat.invite",
+          "description": "Invite button (in the side panel of a discussion)"
+        },
+        {
+          "type": "string",
+          "const": "chat.settings",
+          "description": "Chat settings button"
+        },
+        {
+          "type": "string",
+          "const": "chat.advanced",
+          "description": "Advanced section (in the chat settings)"
+        },
+        {
+          "type": "string",
+          "const": "chat.server",
+          "description": "Address of the chat server (in the Advanced section of the chat settings)"
+        },
+        {
+          "type": "string",
+          "const": "userList.locate",
+          "description": "Locate entry (in the ⋯ menu of the user list)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tool.area",
+          "description": "Area tool"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tool.entity",
+          "description": "Furniture tool"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tool.exploration",
+          "description": "Explore the room tool"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.entityList",
+          "description": "Object list"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.upload",
+          "description": "Zone to upload an image, under the object list"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.objectOptions",
+          "description": "Options of an object, open once it is clicked on the map"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.link",
+          "description": "Open Link button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.file",
+          "description": "Open file button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.sound",
+          "description": "Play Audio File button (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.searchable",
+          "description": "Searchable in the exploration mode switch (in the options of an object or an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.areaName",
+          "description": "Name field of an area (in its options)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.meetingRoom",
+          "description": "Meeting Room button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.name",
+          "description": "Room Name field of a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.options",
+          "description": "More Options button of a meeting room (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.meetingRoom.muted",
+          "description": "Start with microphone muted switch, in the more options of a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.desk",
+          "description": "Personal area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.desk.claimMode",
+          "description": "Access claim mode list of a personal area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.silent",
+          "description": "Silent button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.start",
+          "description": "Start area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.start.type",
+          "description": "Start position type list of a start area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.exit",
+          "description": "Exit area button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.exit.map",
+          "description": "Exit map list of an exit area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.exit.startArea",
+          "description": "Start area list of an exit area, once a map is chosen"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.tooltip",
+          "description": "Info bubble button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tooltip.text",
+          "description": "Text field of an info bubble"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.focusable",
+          "description": "Focusable button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.focusable.margin",
+          "description": "Zoom Margin field of a focusable area"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.podium",
+          "description": "Podium button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.podium.name",
+          "description": "Name field of a podium"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.audience",
+          "description": "Audience button (in the options of an area that is not a podium)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.audience.podium",
+          "description": "Podium Name list of an audience"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.property.rights",
+          "description": "Add rights button (in the options of an area)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.rights.edit",
+          "description": "Edition rights field of an area with rights"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.rights.access",
+          "description": "Access rights field of an area with rights"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.tool.settings",
+          "description": "Configure my room tool, for users with full map editor rights"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.settings.megaphone",
+          "description": "Megaphone tab (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.settings.recording",
+          "description": "Recording tab (in Configure my room), for admins and editors"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.enabled",
+          "description": "Switch that turns the megaphone on (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.scope",
+          "description": "Scope list of the megaphone (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.megaphone.rights",
+          "description": "Rights field of the megaphone (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor.recording.rights",
+          "description": "Rights field of the recording settings (in Configure my room)"
+        },
+        {
+          "type": "string",
+          "const": "tutorial.simulatedUser",
+          "description": "Video of the tutorial's fake user"
+        }
+      ]
+    },
+    "OnboardingAnchorArea": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "actionBar",
+          "description": "Action bar"
+        },
+        {
+          "type": "string",
+          "const": "mapMenu",
+          "description": "Tools menu"
+        },
+        {
+          "type": "string",
+          "const": "emojiMenu",
+          "description": "Emoji menu"
+        },
+        {
+          "type": "string",
+          "const": "profileMenu",
+          "description": "Profile menu"
+        },
+        {
+          "type": "string",
+          "const": "settings",
+          "description": "Settings"
+        },
+        {
+          "type": "string",
+          "const": "mediaSettings",
+          "description": "Camera and microphone settings (in a conversation)"
+        },
+        {
+          "type": "string",
+          "const": "participantMenu",
+          "description": "Participants menu"
+        },
+        {
+          "type": "string",
+          "const": "invite",
+          "description": "Share panel"
+        },
+        {
+          "type": "string",
+          "const": "explorer",
+          "description": "Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "userList",
+          "description": "User list"
+        },
+        {
+          "type": "string",
+          "const": "chat",
+          "description": "Chat"
+        },
+        {
+          "type": "string",
+          "const": "wokaMenu",
+          "description": "Menu of someone's Woka"
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "Conversation"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor",
+          "description": "Map editor"
+        },
+        {
+          "type": "string",
+          "const": "tutorial",
+          "description": "Tutorial"
+        },
+        {
+          "type": "string",
+          "const": "announcement",
+          "description": "Send an announcement window"
+        },
+        {
+          "type": "string",
+          "const": "goLive",
+          "description": "Go live window"
+        }
+      ]
+    },
+    "OnboardingText": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Text or Markdown, the same for everyone or by locale ({ \"en-US\": \"…\", \"fr-FR\": \"…\" }). A user gets their locale, then their language, then en-US, then the first one."
+    },
+    "BuiltinTourId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "wa.mapEditor.furniture",
+          "description": "Map editor: placing furniture (for map editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.upload",
+          "description": "Tip: uploading an image as an object"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.selectObject",
+          "description": "Tip: clicking an object to open its options"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.link",
+          "description": "Tip: making an object or an area open a website"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.file",
+          "description": "Tip: making an object or an area open a file"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.sound",
+          "description": "Tip: making an object or an area play a sound"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.searchable",
+          "description": "Tip: listing an object in Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.areaTool",
+          "description": "Tip: drawing an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.meetingRoom",
+          "description": "Tip: making an area a meeting room"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.desk",
+          "description": "Tip: making an area a desk"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.silent",
+          "description": "Tip: making an area silent"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.start",
+          "description": "Tip: making an area a start area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.exit",
+          "description": "Tip: making an area an exit to another map"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.tooltip",
+          "description": "Tip: showing an info bubble in an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.focusable",
+          "description": "Tip: making the view frame an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.podium",
+          "description": "Tip: a podium and its audience"
+        },
+        {
+          "type": "string",
+          "const": "wa.mapEditor.rights",
+          "description": "Tip: choosing who can enter or edit an area"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.status",
+          "description": "Tip: setting a status"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.sayThink",
+          "description": "Tip: saying and thinking"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.emotes",
+          "description": "Tip: emotes"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.companion",
+          "description": "Tip: adding a companion"
+        },
+        {
+          "type": "string",
+          "const": "wa.presence.woka",
+          "description": "Tip: changing the Woka's look"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.lockBubble",
+          "description": "Tip: locking a conversation"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.screenShare",
+          "description": "Tip: sharing the screen"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.pictureInPicture",
+          "description": "Tip: picture-in-picture"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.background",
+          "description": "Tip: camera background"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.annotate",
+          "description": "Tip: drawing on a shared screen"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.raiseHand",
+          "description": "Tip: raising one's hand"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.invite",
+          "description": "Tip: inviting someone to a conversation"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.recording",
+          "description": "Tip: recording a conversation"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.follow",
+          "description": "Tip: asking people to follow"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.talkTo",
+          "description": "Tip: walking up to someone from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.invite",
+          "description": "Tip: inviting someone to join you, from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.walkToDesk",
+          "description": "Tip: walking to one's desk"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.shareLink",
+          "description": "Tip: a link that brings people to you"
+        },
+        {
+          "type": "string",
+          "const": "wa.navigation.explorerSearch",
+          "description": "Tip: finding a place in Explore the room"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.add",
+          "description": "Tip: what the \"+\" next to the message field offers"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.invitation",
+          "description": "Tip: the first invitation from someone who wants to write"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.directMessage",
+          "description": "Tip: writing to someone from the user list"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.wokaMessage",
+          "description": "Tip: writing to someone from the menu of their Woka"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.createRoom",
+          "description": "Tip: creating a chat room"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.mute",
+          "description": "Tip: muting a busy discussion"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.inviteMembers",
+          "description": "Tip: inviting people to a discussion"
+        },
+        {
+          "type": "string",
+          "const": "wa.chat.phone",
+          "description": "Tip: getting the chat's messages on a phone"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.announcement",
+          "description": "Tip: sending an announcement (for world admins)"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.goLive",
+          "description": "Tip: speaking to everyone with the megaphone"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.megaphoneSetup",
+          "description": "Tip: turning the megaphone on (for map editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.worldAdmin.recordingSettings",
+          "description": "Tip: choosing who can record (for admins and editors)"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.awayMode",
+          "description": "Tip: keeping the camera on in away mode"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.notifications",
+          "description": "Tip: turning on browser notifications"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.desktop",
+          "description": "Tip: getting the desktop app (on a computer)"
+        },
+        {
+          "type": "string",
+          "const": "wa.app.blockAmbient",
+          "description": "Tip: the volume of a map's music, and blocking it"
+        }
+      ]
+    },
+    "OnboardingTipGroup": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "tutorial",
+          "description": "First visit"
+        },
+        {
+          "type": "string",
+          "const": "announcement",
+          "description": "What's new"
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "Conversations"
+        },
+        {
+          "type": "string",
+          "const": "chat",
+          "description": "Chat"
+        },
+        {
+          "type": "string",
+          "const": "presence",
+          "description": "Status and expression"
+        },
+        {
+          "type": "string",
+          "const": "mapEditor",
+          "description": "Map editor"
+        },
+        {
+          "type": "string",
+          "const": "navigation",
+          "description": "Finding people and places"
+        },
+        {
+          "type": "string",
+          "const": "worldAdmin",
+          "description": "World admin tools"
+        },
+        {
+          "type": "string",
+          "const": "app",
+          "description": "App and settings"
+        }
+      ]
+    }
+  }
+}

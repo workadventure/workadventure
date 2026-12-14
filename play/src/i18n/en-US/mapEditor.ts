@@ -249,7 +249,7 @@ const mapEditor: BaseTranslation = {
         cards: {
             label: "Open Cards",
             description:
-                "Quickest and easyestsolution to share your knowledge in no time, online, on MS Teams and on mobile.",
+                "Quickest and easiest solution to share your knowledge in no time, online, on MS Teams and on mobile.",
             error: "Please enter a valid Cards URL",
             disabled: "Cards integration is disabled.",
             actionButtonLabel: "Open cards",
@@ -271,7 +271,7 @@ const mapEditor: BaseTranslation = {
             actionButtonLabel: "Start chatting",
         },
         tooltipPropertyData: {
-            label: "Info Bulle",
+            label: "Info bubble",
             description: "Add an information bubble to your area ℹ️",
             contentPlaceholder: "Write content here ✍️",
             duration: "Duration (in seconds) ⏱️",

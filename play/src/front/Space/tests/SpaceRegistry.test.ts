@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import * as Phaser from "phaser";
 globalThis.Phaser = Phaser;
 
@@ -57,6 +58,7 @@ vi.mock("../../Stores/ScreenSharingStore", () => {
         screenSharingConstraintsStore: writable({ video: false, audio: false }),
         screenSharingAvailableStore: writable(false),
         screenSharingLocalVideoBox: writable(undefined),
+        activeScreenShareSourceStore: writable(undefined),
         screenShareQualityStore: {
             subscribe: writable("recommended").subscribe,
             setQuality: vi.fn(),

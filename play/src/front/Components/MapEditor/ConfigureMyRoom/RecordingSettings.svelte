@@ -8,6 +8,7 @@
     import type { InputTagOption } from "../../Input/InputTagOption";
     import ButtonState from "../../Input/ButtonState.svelte";
     import { executeUpdateWAMSettings } from "../../../Phaser/Game/MapEditor/Commands/Facades";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { IconInfoCircle } from "@wa-icons";
 
     const oldRights: string[] = gameManager.getCurrentGameScene().wamFile?.settings?.recording?.rights ?? [];
@@ -73,7 +74,13 @@
     {#await ensureTags()}
         <PureLoader size={12} color="lighter-purple" customClass="h-full" />
     {:then tags}
-        <InputTags label={$LL.mapEditor.settings.recording.inputs.rights()} options={tags ?? []} bind:value={rights} />
+        <div {@attach onboarding("mapEditor.recording.rights")}>
+            <InputTags
+                label={$LL.mapEditor.settings.recording.inputs.rights()}
+                options={tags ?? []}
+                bind:value={rights}
+            />
+        </div>
         <p class="help-text">
             <IconInfoCircle font-size="18" />
             {$LL.mapEditor.settings.recording.inputs.rightsHelper()}

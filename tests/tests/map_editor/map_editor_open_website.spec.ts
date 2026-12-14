@@ -307,6 +307,40 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         expect(page.locator('iframe[src="https://app.klaxoon.com/join/KXEWMSE3NF2M"]').contentFrame()).toBeTruthy();
     });
 
+    test("Entity opening a website in a new tab opens it on every activation", async ({ browser, request }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
+
+        await Menu.openMapEditor(page);
+        await MapEditor.openEntityEditor(page);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+        await EntityEditor.clearEntitySelection(page);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+
+        await EntityEditor.addProperty(page, "openWebsite");
+        const link = maps_test_url + "iframe.php";
+        const linkInput = page.getByPlaceholder("https://workadventu.re").first();
+        await linkInput.fill(link);
+        // Leaving the field checks the link, which disables the field and moves the form around until it is done.
+        // Left to the click on the switch, it would move the switch away between the press and the release.
+        await linkInput.blur();
+        await expect(linkInput).toBeEnabled();
+        // The checkbox itself is visually hidden (a forced click on it lands outside its label): click the switch.
+        await page.getByTestId("newTab").click();
+        await expect(page.locator("#newTab")).toBeChecked();
+        await Menu.closeMapEditor(page);
+
+        // The second activation used to do nothing until the page was reloaded.
+        for (let i = 0; i < 2; i++) {
+            const popupPromise = page.waitForEvent("popup");
+            await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+            const popup = await popupPromise;
+            await expect(popup).toHaveURL(link);
+            await popup.close();
+        }
+    });
+
     // Create test for Google picker docs
     // test('Successfully open Google picker for docs', async ({ page, browser, request, browserName }) => {});
     // Create test for Google picker spreadsheet
