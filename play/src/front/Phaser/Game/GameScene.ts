@@ -215,7 +215,7 @@ import type { ChatConnectionInterface, ChatUser } from "../../Chat/Connection/Ch
 import { selectedRoomStore } from "../../Chat/Stores/SelectRoomStore";
 import { getCustomEntityCollectionUrl } from "../../Utils/MapStorageUrl";
 import { PLAYTEXT_NEW_MEDIA_DEVICE_PREFIX } from "../Entity/Character";
-import { type Avatar, ConversationBubble } from "../Entity/ConversationBubble";
+import { type Avatar, CONVERSATION_BUBBLE_INFLUENCE_RADIUS, ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { isInsidePersonalAreaStore } from "../../Stores/PersonalDeskStore";
 import { areaPropertyVariablesManagerStore } from "../../Stores/AreaPropertyVariablesStore";
@@ -318,7 +318,7 @@ export class GameScene extends DirtyScene {
     Objects!: Array<PhysicsSprite>;
     mapFile!: ITiledMap;
     wamFile!: WAMFileFormat;
-    groups: Map<number, ConversationBubble>;
+    groups: SpatialMap<number, ConversationBubble>;
     circleTexture!: CanvasTexture;
     circleRedTexture!: CanvasTexture;
     pendingEvents = new Queue<
@@ -473,7 +473,8 @@ export class GameScene extends DirtyScene {
         });
 
         this.Terrains = [];
-        this.groups = new Map<number, ConversationBubble>();
+        // Cells as wide as the influence radius: finding the bubbles around a position visits 3×3 cells.
+        this.groups = new SpatialMap<number, ConversationBubble>(CONVERSATION_BUBBLE_INFLUENCE_RADIUS);
 
         // TODO: How to get mapUrl from WAM here?
         if (_room.mapUrl) {
@@ -1504,6 +1505,7 @@ export class GameScene extends DirtyScene {
         }
         // Let's move all users
         const updatedPlayersPositions = this.playersPositionInterpolator.getUpdatedPositions(time);
+        // The bubbles that a moved Woka was or is close enough to reshape.
         const conversationBubblesToUpdate = new Set<ConversationBubble>();
         updatedPlayersPositions.forEach((moveEvent: HasPlayerMovedInterface, userId: number) => {
             this.dirty = true;
@@ -1513,30 +1515,29 @@ export class GameScene extends DirtyScene {
             }
             const previousPosition = { x: player.x, y: player.y };
             player.updatePosition(moveEvent);
-            this.addConversationBubblesAffectedByPlayerMove(
-                userId,
-                previousPosition,
-                player,
-                conversationBubblesToUpdate,
-            );
+            this.addConversationBubblesAround(previousPosition, conversationBubblesToUpdate);
+            this.addConversationBubblesAround(player, conversationBubblesToUpdate);
             // If the camera is following the player, we need to update the viewport
             if (this.cameraManager?.playerFollowing === player) {
                 this._sendViewportToServer();
             }
         });
 
+        let movedCurrentUserId: number | undefined;
         if (this.hasMovedThisFrame && currentPlayerPreviousPosition !== undefined) {
-            this.addConversationBubblesAffectedByPlayerMove(
-                this.connection?.getUserId(),
-                currentPlayerPreviousPosition,
-                this.CurrentPlayer,
-                conversationBubblesToUpdate,
-            );
+            this.addConversationBubblesAround(currentPlayerPreviousPosition, conversationBubblesToUpdate);
+            this.addConversationBubblesAround(this.CurrentPlayer, conversationBubblesToUpdate);
+            movedCurrentUserId = this.connection?.getUserId();
         }
 
-        // If a user close to a bubble has moved, we need to recompute that bubble shape.
+        // Recompute a bubble when a user moved close to it, or when one of its members moved, wherever it is.
         for (const group of this.groups.values()) {
-            if (group.needsStep || group.isAnimating || conversationBubblesToUpdate.has(group)) {
+            if (
+                group.needsStep ||
+                group.isAnimating ||
+                conversationBubblesToUpdate.has(group) ||
+                this.hasMovedMember(group, updatedPlayersPositions, movedCurrentUserId)
+            ) {
                 group.step(this.getConversationBubbleAvatars(group), delta);
             }
         }
@@ -1547,21 +1548,25 @@ export class GameScene extends DirtyScene {
         }
     }
 
-    private addConversationBubblesAffectedByPlayerMove(
-        userId: number | undefined,
-        previousPosition: PositionCoordinates,
-        currentPosition: PositionCoordinates,
-        conversationBubblesToUpdate: Set<ConversationBubble>,
-    ): void {
-        for (const group of this.groups.values()) {
-            if (
-                (userId !== undefined && group.containsUserId(userId)) ||
-                this.isPointInConversationBubbleInfluence(group, previousPosition) ||
-                this.isPointInConversationBubbleInfluence(group, currentPosition)
-            ) {
-                conversationBubblesToUpdate.add(group);
+    /** Adds the bubbles whose influence circle contains the position: every bubble has the same influence radius. */
+    private addConversationBubblesAround(position: PositionCoordinates, bubbles: Set<ConversationBubble>): void {
+        for (const group of this.groups.queryCircle(position.x, position.y, CONVERSATION_BUBBLE_INFLUENCE_RADIUS)) {
+            bubbles.add(group);
+        }
+    }
+
+    /** A member reshapes its bubble even from outside the influence circle. */
+    private hasMovedMember(
+        group: ConversationBubble,
+        movedRemoteUsers: ReadonlyMap<number, unknown>,
+        movedCurrentUserId: number | undefined,
+    ): boolean {
+        for (const userId of group.getUserIds()) {
+            if (userId === movedCurrentUserId || movedRemoteUsers.has(userId)) {
+                return true;
             }
         }
+        return false;
     }
 
     private getConversationBubbleAvatars(group: ConversationBubble): Avatar[] {
