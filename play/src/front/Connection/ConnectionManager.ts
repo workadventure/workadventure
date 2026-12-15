@@ -186,9 +186,13 @@ class ConnectionManager {
             }
         }
 
+        // The Matrix account this login asked for: the pusher reads it from the id_token (matrix_local_part).
+        const matrixLocalPart = urlParams.get("matrixLocalPart") ?? undefined;
+
         // Kept in memory only, and exchanged right after /me (see GameManager.exchangeMatrixLoginToken).
         //clean token of url
         urlParams.delete("matrixLoginToken");
+        urlParams.delete("matrixLocalPart");
         localUserStore.removeLegacyMatrixLoginToken();
 
         if (this.connexionType === GameConnexionTypes.login) {
@@ -264,7 +268,11 @@ class ConnectionManager {
                 }
             } else {
                 try {
-                    const response = await this.checkAuthUserConnexion(this.authToken, matrixLoginToken);
+                    const response = await this.checkAuthUserConnexion(
+                        this.authToken,
+                        matrixLoginToken,
+                        matrixLocalPart,
+                    );
                     if (response.status === "error") {
                         /*if (response.type === "retry") {
                             console.warn("Token expired, trying to login anonymously");
@@ -544,7 +552,7 @@ class ConnectionManager {
         return this.connexionType;
     }
 
-    private async checkAuthUserConnexion(token: string, matrixLoginToken: string | null) {
+    private async checkAuthUserConnexion(token: string, matrixLoginToken: string | null, matrixLocalPart?: string) {
         //set connected store for menu at false
         userIsConnected.set(false);
 
@@ -591,7 +599,7 @@ class ConnectionManager {
             gameManager.setMatrixServerUrl(undefined);
         }
         if (matrixLoginToken) {
-            gameManager.exchangeMatrixLoginToken(matrixLoginToken);
+            gameManager.exchangeMatrixLoginToken(matrixLoginToken, matrixLocalPart);
         }
 
         if (visitCardUrl) {

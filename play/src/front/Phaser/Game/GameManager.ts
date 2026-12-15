@@ -453,7 +453,7 @@ export class GameManager {
      * screens - or never, on a room where the chat is disabled. openChatConnection() waits for this, so the two never
      * race on a single-use token. Exchanging only creates a device: nothing here may ever call /logout.
      */
-    public exchangeMatrixLoginToken(loginToken: string): void {
+    public exchangeMatrixLoginToken(loginToken: string, expectedLocalPart?: string): void {
         const matrixServerUrl = this.getMatrixServerUrl() ?? MATRIX_PUBLIC_URI;
         if (!matrixServerUrl) {
             return;
@@ -461,7 +461,11 @@ export class GameManager {
         // A login token means a logged-in user, whose chat loads Matrix anyway: this only starts the download sooner.
         this.matrixLoginTokenExchange = import("../../Chat/Connection/Matrix/MatrixClientWrapper")
             .then(({ MatrixClientWrapper }) =>
-                new MatrixClientWrapper(matrixServerUrl, localUserStore).exchangeLoginToken(loginToken),
+                new MatrixClientWrapper(matrixServerUrl, localUserStore).exchangeLoginToken(
+                    loginToken,
+                    undefined,
+                    expectedLocalPart,
+                ),
             )
             .catch((e: unknown) => {
                 // The token is gone either way. initMatrixClient() then uses the session this browser already
