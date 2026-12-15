@@ -853,6 +853,11 @@ export class RoomConnection implements RoomConnection {
     };
 
     private cleanupConnection(isNormalClosure: boolean) {
+        // closeConnection() gets no close event back from WorkAdventureWebSocket: stop the ping timer here, or it
+        // fires on the closed connection 100 s later.
+        clearTimeout(this.timeout);
+        this.timeout = undefined;
+
         for (const callback of this.cleanupCallbacks.splice(0)) {
             callback();
         }
@@ -2084,7 +2089,11 @@ export class RoomConnection implements RoomConnection {
                 data: { manualPingDelayMs: manualPingDelay },
             });
             this.socket.close();
-            this.cleanupConnection(false);
+            // WorkAdventureWebSocket.close() detaches the listeners, so no close event comes back: handle it here,
+            // as a lost socket. Calling cleanupConnection alone never rejected roomConnectedPromise when the
+            // timeout hit before the room was connected, so ConnectionManager never retried.
+            // 1005 is what a native close() without code reports; 1006 would make ConnectionManager purge cookies.
+            this.handleSocketClose(new CloseEvent("close", { code: 1005, reason: "Ping timeout" }));
         }, manualPingDelay);
     }
 
