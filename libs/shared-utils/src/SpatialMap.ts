@@ -17,7 +17,7 @@ type SpatialMapEntry<T> = {
 export class SpatialMap<K, V extends Movable> implements ReadonlyMap<K, V> {
     public readonly [Symbol.toStringTag] = "SpatialMap";
 
-    private readonly cells = new Map<string, Map<K, SpatialMapEntry<V>>>();
+    private readonly cells = new Map<number, Map<K, SpatialMapEntry<V>>>();
     private readonly items = new Map<K, SpatialMapEntry<V>>();
 
     constructor(private readonly cellSize: number) {}
@@ -78,7 +78,8 @@ export class SpatialMap<K, V extends Movable> implements ReadonlyMap<K, V> {
         const maxCellX = this.getCellCoordinate(x + radius);
         const minCellY = this.getCellCoordinate(y - radius);
         const maxCellY = this.getCellCoordinate(y + radius);
-        const result = new Map<K, V>();
+        // Each entry lives in exactly one cell, so no entry can be found twice.
+        const result: V[] = [];
 
         for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
             for (let cellY = minCellY; cellY <= maxCellY; cellY++) {
@@ -87,17 +88,17 @@ export class SpatialMap<K, V extends Movable> implements ReadonlyMap<K, V> {
                     continue;
                 }
 
-                for (const [key, entry] of cell) {
+                for (const entry of cell.values()) {
                     const dx = entry.x - x;
                     const dy = entry.y - y;
                     if (dx * dx + dy * dy <= radiusSquared) {
-                        result.set(key, entry.value);
+                        result.push(entry.value);
                     }
                 }
             }
         }
 
-        return Array.from(result.values());
+        return result;
     }
 
     public set(key: K, value: V): this {
@@ -141,11 +142,16 @@ export class SpatialMap<K, V extends Movable> implements ReadonlyMap<K, V> {
         return Math.floor(value / this.cellSize);
     }
 
-    private getCellKey(x: number, y: number): string {
-        return `${x}:${y}`;
+    /**
+     * Packs the cell coordinates in one integer: a string key cost an allocation and a hash per visited cell, and a
+     * query visits up to (2 * radius / cellSize + 2)² cells. Exact for cell coordinates in [-32768, 32767]. Beyond
+     * that, distant cells can share a key, which only adds candidates: queryCircle still filters by exact distance.
+     */
+    private getCellKey(x: number, y: number): number {
+        return (x << 16) | (y & 0xffff);
     }
 
-    private getCellKeyFromPosition(x: number, y: number): string {
+    private getCellKeyFromPosition(x: number, y: number): number {
         return this.getCellKey(this.getCellCoordinate(x), this.getCellCoordinate(y));
     }
 
