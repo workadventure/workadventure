@@ -5,6 +5,7 @@ import { LL } from "../../i18n/i18n-svelte";
 import { showFloatingUi } from "../Utils/svelte-floatingui-show";
 import { gameManager } from "../Phaser/Game/GameManager";
 import type { GameScene } from "../Phaser/Game/GameScene";
+import type { Entity } from "../Phaser/ECS/Entity";
 import { hasMovedEventName } from "../Phaser/Player/Player";
 import { silentStore } from "../Stores/MediaStore";
 import { mapEditorSelectedEntityPrefabStore, mapEditorSelectedEntityStore } from "../Stores/MapEditorStore";
@@ -302,8 +303,8 @@ const simulatedConversation: StepKind<SimulatedConversationStep> = (step, run, v
     return popover({ ...step, type: "popover", anchor: "tutorial.simulatedUser" }, run, view);
 };
 
-/** Around the object, so the ring does not cover its edges. */
-const MAP_OBJECT_MARGIN = 6;
+/** The yellow of the objects the explorer points at. */
+const MAP_OBJECT_OUTLINE = 0xf9e82d;
 
 const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
     const scene = gameManager.getCurrentGameScene();
@@ -312,7 +313,7 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
     // Among the objects in the view, the closest to its middle: the one least likely to be under a panel.
     // ponytail: chosen once. If the user moves the view, the popover follows it, off screen too.
     const { centerX, centerY } = camera.worldView;
-    let target: Phaser.GameObjects.Image | undefined;
+    let target: Entity | undefined;
     let closest = Infinity;
     for (const entity of objectsInView(scene)) {
         const center = entity.getCenter();
@@ -329,10 +330,11 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
         return () => clearTimeout(timer);
     }
 
-    // What the popover points at and the ring is drawn on: an empty box over the object, which lets clicks through.
+    // The game outlines the object, like the ones the map editor points at.
+    pointed.setOnboardingOutlineColor(MAP_OBJECT_OUTLINE);
+    // What the popover points at: an empty box over the object, which lets clicks through.
     const marker = document.createElement("div");
-    marker.setAttribute(HIGHLIGHT_ATTRIBUTE, "");
-    Object.assign(marker.style, { position: "fixed", pointerEvents: "none", borderRadius: "8px" });
+    Object.assign(marker.style, { position: "fixed", pointerEvents: "none" });
     canvas.after(marker);
     const place = () => {
         if (!pointed.active) {
@@ -344,10 +346,10 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
         const scale = (page.width / canvas.width) * camera.zoom;
         const box = pointed.getBounds();
         Object.assign(marker.style, {
-            left: `${page.left + (box.x - camera.worldView.x) * scale - MAP_OBJECT_MARGIN}px`,
-            top: `${page.top + (box.y - camera.worldView.y) * scale - MAP_OBJECT_MARGIN}px`,
-            width: `${box.width * scale + 2 * MAP_OBJECT_MARGIN}px`,
-            height: `${box.height * scale + 2 * MAP_OBJECT_MARGIN}px`,
+            left: `${page.left + (box.x - camera.worldView.x) * scale}px`,
+            top: `${page.top + (box.y - camera.worldView.y) * scale}px`,
+            width: `${box.width * scale}px`,
+            height: `${box.height * scale}px`,
         });
     };
     scene.events.on(Phaser.Scenes.Events.POST_UPDATE, place);
@@ -394,7 +396,8 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
         clearTimeout(timer);
         scene.events.off(Phaser.Scenes.Events.POST_UPDATE, place);
         closePopover();
-        // The ring glides from the object to its options.
+        pointed.removeOnboardingOutlineColor();
+        // A ring glides from the object to its options.
         lastHighlight = { rect: marker.getBoundingClientRect(), document: marker.ownerDocument, at: Date.now() };
         marker.remove();
     };

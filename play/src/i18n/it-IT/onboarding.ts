@@ -121,8 +121,8 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Aggiungere un link a un oggetto",
-            text: "Clicca sull'oggetto evidenziato, direttamente sulla mappa. L'elenco serve a posizionare nuovi oggetti.",
+            title: "Rendere interattivo l'oggetto",
+            text: "Clicca sull'oggetto evidenziato sulla mappa. Potrai poi scegliere documenti, pagine web o suoni da associare a questo oggetto.",
             options: "Aggiungi qui un link, un file o un suono. Ad esempio, il programma della giornata su un poster.",
         },
         upload: {

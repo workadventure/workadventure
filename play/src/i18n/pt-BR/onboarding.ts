@@ -120,8 +120,8 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Adicionar um link a um objeto",
-            text: "Clique no objeto destacado, diretamente no mapa. A lista serve para colocar novos objetos.",
+            title: "Tornar o objeto interativo",
+            text: "Clique no objeto destacado no mapa. Depois, você poderá escolher documentos, páginas da web ou sons para anexar a este objeto.",
             options: "Adicione aqui um link, um arquivo ou um som. Por exemplo, a programação do dia em um cartaz.",
         },
         upload: {

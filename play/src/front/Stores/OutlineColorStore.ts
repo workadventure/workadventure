@@ -7,11 +7,20 @@ export function createColorStore() {
     let apiColor: number | undefined = undefined;
     let editColor: number | undefined = undefined;
     let pointedToEditColor: number | undefined = undefined;
+    let onboardingColor: number | undefined = undefined;
     let pointedByPointer: number | undefined = undefined;
     let pointedByCharacter: number | undefined = undefined;
 
     const updateColor = () => {
-        set(editColor ?? pointedToEditColor ?? pointedByPointer ?? pointedByCharacter ?? followColor ?? apiColor);
+        set(
+            editColor ??
+                pointedToEditColor ??
+                onboardingColor ??
+                pointedByPointer ??
+                pointedByCharacter ??
+                followColor ??
+                apiColor,
+        );
     };
 
     return {
@@ -34,6 +43,17 @@ export function createColorStore() {
 
         removePointedToEditColor() {
             pointedToEditColor = undefined;
+            updateColor();
+        },
+
+        /** Under the colors of the map editor: hovering and selecting the object still show. */
+        setOnboardingColor(color: number) {
+            onboardingColor = color;
+            updateColor();
+        },
+
+        removeOnboardingColor() {
+            onboardingColor = undefined;
             updateColor();
         },
 

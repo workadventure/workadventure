@@ -269,7 +269,8 @@ export function stepAnchor(step: OnboardingStep): OnboardingAnchor | undefined {
         case "popover":
             return step.anchor;
         case "mapObject":
-            // A click on the map selects an object while the object list shows, with no object picked in it.
+            // Not what the click opens: what must be on screen for the step to show. A click on the map selects an
+            // object only while the object list shows, with no object picked in it.
             return "mapEditor.entityList";
         default:
             return undefined;

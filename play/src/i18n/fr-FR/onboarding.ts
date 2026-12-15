@@ -121,8 +121,8 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Ajouter un lien à un objet",
-            text: "Cliquez sur l'objet entouré, directement sur la carte. La liste sert à poser de nouveaux objets.",
+            title: "Rendre l'objet interactif",
+            text: "Cliquez sur l'objet mis en évidence sur la carte. Vous pourrez ensuite choisir des documents, des pages web ou des sons à attacher à cet objet.",
             options:
                 "Ajoutez ici un lien, un fichier ou un son. Par exemple, le programme de la journée sur une affiche.",
         },

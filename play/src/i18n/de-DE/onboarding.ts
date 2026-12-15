@@ -122,8 +122,8 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Einem Objekt einen Link hinzufügen",
-            text: "Klicken Sie auf das markierte Objekt direkt auf der Karte. Die Liste dient dazu, neue Objekte zu platzieren.",
+            title: "Das Objekt interaktiv machen",
+            text: "Klicken Sie auf das markierte Objekt auf der Karte. Anschließend können Sie Dokumente, Webseiten oder Töne auswählen, die an dieses Objekt angehängt werden.",
             options:
                 "Fügen Sie hier einen Link, eine Datei oder einen Ton hinzu. Zum Beispiel das Tagesprogramm auf einem Plakat.",
         },
