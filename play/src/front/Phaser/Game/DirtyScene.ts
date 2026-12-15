@@ -81,8 +81,6 @@ export abstract class DirtyScene extends ResizableScene {
     }
 
     public markDirty(): void {
-        // Called once per stepped conversation bubble per frame: register one listener per frame, not one per call.
-        // Phaser's EventEmitter removes each fired once-listener by copying the whole POST_UPDATE listener list.
         if (this.dirtyOnNextPostUpdate) {
             return;
         }
