@@ -10,6 +10,7 @@
     import { HtmlUtils } from "../../../WebRtc/HtmlUtils";
     import { decodeHtmlEntities } from "../../decodeHtmlEntities";
     import MessageInput from "./MessageInput.svelte";
+    import { messageInputText } from "./messageInputText";
 
     const chatInteraction = getChatInteraction();
     const { edit: selectedChatMessageToEdit } = chatInteraction;
@@ -89,7 +90,7 @@
             size="sm"
             class="flex-1"
             dataTestId="saveMessageEditionButton"
-            disabled={saving}
+            disabled={saving || messageInputText(inputValue) === undefined}
             onclick={() => {
                 editMessage(inputValue).catch((error) => console.error(error));
             }}
