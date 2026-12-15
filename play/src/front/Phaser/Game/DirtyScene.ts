@@ -14,6 +14,7 @@ export abstract class DirtyScene extends ResizableScene {
     private physicsEnabled = false;
     private lastCameraOffsetX = 0;
     private lastCameraOffsetY = 0;
+    private dirtyOnNextPostUpdate = false;
 
     /**
      * Track all objects added to the scene and adds a callback each time an animation is added.
@@ -80,7 +81,16 @@ export abstract class DirtyScene extends ResizableScene {
     }
 
     public markDirty(): void {
-        this.events.once(Phaser.Scenes.Events.POST_UPDATE, () => (this.dirty = true));
+        // Called once per stepped conversation bubble per frame: register one listener per frame, not one per call.
+        // Phaser's EventEmitter removes each fired once-listener by copying the whole POST_UPDATE listener list.
+        if (this.dirtyOnNextPostUpdate) {
+            return;
+        }
+        this.dirtyOnNextPostUpdate = true;
+        this.events.once(Phaser.Scenes.Events.POST_UPDATE, () => {
+            this.dirtyOnNextPostUpdate = false;
+            this.dirty = true;
+        });
     }
 
     public onResize(): void {
