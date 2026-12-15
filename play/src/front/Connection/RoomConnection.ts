@@ -2092,7 +2092,7 @@ export class RoomConnection implements RoomConnection {
             // WorkAdventureWebSocket.close() detaches the listeners, so no close event comes back: handle it here,
             // as a lost socket. Calling cleanupConnection alone never rejected roomConnectedPromise when the
             // timeout hit before the room was connected, so ConnectionManager never retried.
-            // 1005 is what a native close() without code reports; 1006 would make ConnectionManager purge cookies.
+            // 1005 is what a native close() without code reports.
             this.handleSocketClose(new CloseEvent("close", { code: 1005, reason: "Ping timeout" }));
         }, manualPingDelay);
     }
