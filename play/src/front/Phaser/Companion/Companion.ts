@@ -31,6 +31,7 @@ export class Companion extends Container {
 
     private direction: PositionMessage_Direction;
     private animationType: PlayerAnimationTypes;
+    private playedAnimation: string | undefined;
     private readonly _pictureStore: Writable<string | undefined>;
     private texturePromise: CancelablePromise<string | void> | undefined;
 
@@ -112,7 +113,10 @@ export class Companion extends Container {
             this.direction = ProtobufClientUtils.directionFromDelta(xDist, yDist);
         }
 
-        this.setDepth(this.y);
+        // Setting the depth queues a sort of the whole display list, even with an unchanged value.
+        if (this.depth !== this.y) {
+            this.setDepth(this.y);
+        }
         this.playAnimation(this.direction, this.animationType);
     }
 
@@ -135,9 +139,15 @@ export class Companion extends Container {
     private playAnimation(direction: PositionMessage_Direction, type: PlayerAnimationTypes): void {
         if (this.invisible) return;
 
-        const directionStr = ProtobufClientUtils.toDirectionString(direction);
+        // step() calls this every 128 ms. Playing the one-frame idle animation again once it has completed would keep
+        // the sprite animating, so only play on a change.
+        const animation = `${ProtobufClientUtils.toDirectionString(direction)}-${type}`;
+        if (animation === this.playedAnimation) return;
+        this.playedAnimation = animation;
+
         for (const [resource, sprite] of this.sprites.entries()) {
-            sprite.play(`${resource}-${directionStr}-${type}`, true);
+            sprite.play(`${resource}-${animation}`, true);
+            sprite.setActive(true);
         }
     }
 
@@ -145,6 +155,9 @@ export class Companion extends Container {
         const sprite = new Sprite(this.scene, 0, 0, resource, frame);
 
         this.add(sprite);
+        // Phaser calls preUpdate on every active sprite of the update list each frame: only let it run while an
+        // animation plays. playAnimation() activates the sprite again.
+        sprite.on(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.setActive(false));
 
         this.getAnimations(resource).forEach((animation) => {
             if (!animation.key || !this.scene.anims.exists(animation.key)) {
