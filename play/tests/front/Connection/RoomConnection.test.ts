@@ -71,4 +71,26 @@ describe("RoomConnection", () => {
             nodeProcess.off("unhandledRejection", unhandledRejection);
         }
     });
+
+    it("rejects roomConnectedPromise when the ping times out before the room is connected", async () => {
+        vi.useFakeTimers();
+        try {
+            let transport: FakeWebSocket | undefined;
+            WorkAdventureWebSocket.setWebsocketFactory(() => {
+                transport = new FakeWebSocket();
+                return transport as unknown as WebSocket;
+            });
+            const connection = new RoomConnection(null, "http://play.test/_/global/map.json", [], null);
+            const connected = expect(connection.roomConnectedPromise).rejects.toBeInstanceOf(CloseEvent);
+            // The pusher accepts the socket, then never answers (it was restarting).
+            transport?.dispatchEvent(new Event("open"));
+
+            await vi.advanceTimersByTimeAsync(100_000);
+
+            // Without the rejection, ConnectionManager.connectToRoomSocket waited forever and never retried.
+            await connected;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
