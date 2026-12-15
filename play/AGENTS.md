@@ -25,6 +25,13 @@ npm run build
 
 Prefer checks over mutating commands during validation. Use `npm run lint-fix` and `npm run pretty` only when fixing files.
 
+The pre-commit hook (`lint-staged.config.js`) runs `eslint --fix` and `prettier --write` on the staged files and
+type-checks the whole project once: `svelte-check` when a `.svelte` file is staged, an incremental `tsc` otherwise. Do
+not run these checks yourself just before committing. `tsc` does not read `.svelte` files: run `npm run svelte-check`
+yourself when a `.ts`-only commit changes something a component uses, or when you need the result without committing.
+The hook's `svelte-check` does not fail on warnings; CI does. To watch for errors while you work, run
+`npm run svelte-check-watch`.
+
 Run a focused unit test once:
 
 ```bash
