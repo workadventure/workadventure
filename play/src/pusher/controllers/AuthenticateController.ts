@@ -475,7 +475,7 @@ export class AuthenticateController extends BaseHttpController {
                     });
                     res.cookie("desktopAuthCode", code, { ...OIDC_COOKIE_OPTIONS, secure: req.secure });
 
-                    const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
+                    const matrixCallbackUrl = this.getMatrixCallbackUrl(userInfo.matrix_local_part);
                     let redirectPath = "/_matrix/client/v3/login/sso/redirect";
                     if (userInfo.matrix_identity_provider) {
                         redirectPath += "/" + userInfo.matrix_identity_provider;
@@ -511,7 +511,7 @@ export class AuthenticateController extends BaseHttpController {
             if (matrixPublicUri) {
                 // TODO: check Matrix server login parameters to be sure we can connect
 
-                const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
+                const matrixCallbackUrl = this.getMatrixCallbackUrl(userInfo.matrix_local_part);
                 let redirectPath = "/_matrix/client/v3/login/sso/redirect";
                 if (userInfo.matrix_identity_provider) {
                     redirectPath += "/" + userInfo.matrix_identity_provider;
@@ -538,6 +538,19 @@ export class AuthenticateController extends BaseHttpController {
             res.redirect(playUri + "?token=" + encodeURIComponent(authToken));
             return;
         });
+    }
+
+    /**
+     * The URL the Matrix SSO login comes back to. With the expected localpart, a Matrix Authentication Service set up
+     * as in our MAS chart only skips its "Continue" page when its browser session is for this account: otherwise the
+     * page shows which account it would log in, instead of silently opening someone else's chat.
+     */
+    private getMatrixCallbackUrl(matrixLocalPart: string | undefined): string {
+        const url = new URL("/matrix-callback", PUSHER_URL);
+        if (matrixLocalPart) {
+            url.searchParams.set("localpart", matrixLocalPart);
+        }
+        return url.toString();
     }
 
     private getOpenIdCallbackErrorHtml(): string {
