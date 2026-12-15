@@ -274,8 +274,7 @@ import Pointer = Phaser.Input.Pointer;
 import Clamp = Phaser.Math.Clamp;
 
 const MOUSE_WHEEL_ZOOM_RATE = 0.5;
-// About the influence radius of a bubble (MINIMUM_DISTANCE, 64 by default, + 2 × 40 px of fall-off): a query then visits 4 to 9
-// cells instead of 25 to 36 with 64 px cells.
+// About the influence radius of a bubble (MINIMUM_DISTANCE, 64 by default, + 2 × 40 px of fall-off): a query visits 4 to 9 cells 
 const CONVERSATION_BUBBLE_SPATIAL_GRID_SIZE = 144;
 
 export interface GameSceneInitInterface {
@@ -1566,8 +1565,6 @@ export class GameScene extends DirtyScene {
     }
 
     private getConversationBubbleAvatars(group: ConversationBubble): Avatar[] {
-        // This runs for every stepped bubble on every frame: no intermediate Map. Members are added below whatever
-        // their distance, so they are skipped here to be counted once.
         const avatars: Avatar[] = [];
         for (const remotePlayer of this.remotePlayersSpatialIndex.queryCircle(
             group.x,
