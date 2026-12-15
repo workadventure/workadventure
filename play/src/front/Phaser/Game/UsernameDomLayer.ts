@@ -17,6 +17,7 @@ export class UsernameDomLayer {
     private readonly scaleProbe: HTMLDivElement;
     private ancestorScale = 1;
     private ancestorScaleStale = true;
+    private readonly callbacksAtNextRender = new Set<() => void>();
 
     constructor(private readonly scene: GameScene) {
         this.container = document.createElement("div");
@@ -38,9 +39,7 @@ export class UsernameDomLayer {
 
         this.domElement.pointerEvents = "none";
 
-        // Registered before any username exists, so it runs before the usernames' own RENDER listeners
-        // and they read the fresh value.
-        scene.events.on(Phaser.Scenes.Events.RENDER, this.measureAncestorScale);
+        scene.events.on(Phaser.Scenes.Events.RENDER, this.onRender);
     }
 
     public setVisible(visible: boolean): void {
@@ -69,10 +68,26 @@ export class UsernameDomLayer {
     }
 
     /**
+     * Runs the callback at the next render, after the ancestor scale is measured. A callback scheduled
+     * several times before that render runs once.
+     */
+    public runAtNextRender(callback: () => void): void {
+        this.callbacksAtNextRender.add(callback);
+    }
+
+    private readonly onRender = (): void => {
+        this.measureAncestorScale();
+        for (const callback of this.callbacksAtNextRender) {
+            callback();
+        }
+        this.callbacksAtNextRender.clear();
+    };
+
+    /**
      * Re-measures at most once per invalidation, at render time: Phaser has applied the layer's
      * transform for this frame by then. `getBoundingClientRect` may force a layout.
      */
-    private readonly measureAncestorScale = (): void => {
+    private measureAncestorScale(): void {
         if (!this.ancestorScaleStale) {
             return;
         }
@@ -83,10 +98,11 @@ export class UsernameDomLayer {
             this.ancestorScale = width / SCALE_PROBE_SIZE;
             this.ancestorScaleStale = false;
         }
-    };
+    }
 
     public destroy(): void {
-        this.scene.events.off(Phaser.Scenes.Events.RENDER, this.measureAncestorScale);
+        this.scene.events.off(Phaser.Scenes.Events.RENDER, this.onRender);
+        this.callbacksAtNextRender.clear();
         this.domElement.destroy();
     }
 }

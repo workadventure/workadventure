@@ -1,4 +1,3 @@
-import * as Phaser from "phaser";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { GameScene } from "../Game/GameScene";
 import { waScaleManager, WaScaleManagerEvent } from "../Services/WaScaleManager";
@@ -56,9 +55,7 @@ export class UsernameDisplay {
         // layer, so invalidate it and re-apply at render time, once Phaser has updated the layer's
         // transform for the new zoom. Applying immediately would use the previous frame's scale.
         this.gameScene.usernameDomLayer.invalidateAncestorScale();
-        this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
-            this.applyStyles();
-        });
+        this.gameScene.usernameDomLayer.runAtNextRender(this.applyStyles);
     };
     private toForeFront: boolean = false;
     private depth: number = 0;
@@ -104,9 +101,7 @@ export class UsernameDisplay {
         // rendered yet). Re-apply once at render time. Do not invalidate here: adding a username
         // does not change the layer's scale, and a re-measure per username forces a layout of every
         // username (seconds per minute when walking through a crowd).
-        this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
-            this.applyStyles();
-        });
+        this.gameScene.usernameDomLayer.runAtNextRender(this.applyStyles);
 
         this.scene.game.events.on(WaScaleManagerEvent.ZoomChanged, this.onZoomChanged);
     }
@@ -159,7 +154,7 @@ export class UsernameDisplay {
 
         this.x = x;
         this.y = y;
-        this.updateDomPosition();
+        this.gameScene.usernameDomLayer.runAtNextRender(this.applyTransform);
         return this;
     }
 
@@ -174,12 +169,6 @@ export class UsernameDisplay {
 
     private get gameScene(): GameScene {
         return this.scene;
-    }
-
-    private updateDomPosition(): void {
-        this.scene.events.once(Phaser.Scenes.Events.RENDER, () => {
-            this.applyTransform();
-        });
     }
 
     private getDomPosition(): Position {
@@ -238,11 +227,11 @@ export class UsernameDisplay {
         return Math.min(1 / this.gameScene.usernameDomLayer.getAncestorScale(), 1);
     }
 
-    private applyTransform(): void {
+    private readonly applyTransform = (): void => {
         const scale = this.getTransformScale();
         const position = this.getDomPosition();
         this.element.style.transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%) scale(${scale})`;
-    }
+    };
 
     private getDomScale(): number {
         // Layout scale for the name (font-size, padding, …). Dividing by the transform scale folds
@@ -255,7 +244,7 @@ export class UsernameDisplay {
         return this.displayScale / this.getTransformScale();
     }
 
-    private applyStyles(): void {
+    private readonly applyStyles = (): void => {
         const domScale = this.getDomScale();
         this.element.style.setProperty("--username-dom-scale", domScale.toString());
         this.element.style.height = `${PLAYER_NAME_HEIGHT * domScale}px`;
@@ -263,7 +252,7 @@ export class UsernameDisplay {
         this.element.style.padding = `0 ${PLAYER_NAME_PADDING * domScale}px`;
         this.element.style.borderRadius = `${PLAYER_NAME_BACKGROUND_RADIUS * domScale}px`;
         this.applyTransform();
-    }
+    };
 
     private updateUsernameBackgroundColor(color: number | undefined): void {
         this.element.style.background =
