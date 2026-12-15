@@ -9,3 +9,4 @@ WorkAdventure gets new features. Find all the tips and these notes again, or tur
 
 - On a computer, install the desktop app from your profile menu
 - In the desktop app, choose whether the mini window stays on top of other windows
+- WorkAdventure uses less CPU and battery, on high refresh rate screens and during meetings
