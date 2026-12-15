@@ -149,6 +149,7 @@ class OpenIDClient {
         locale: string;
         matrix_url: string | undefined;
         matrix_identity_provider: string | undefined;
+        matrix_local_part: string | undefined;
     }> {
         const fullUrl = req.url;
         const cookies = req.cookies;
@@ -193,6 +194,11 @@ class OpenIDClient {
                             ...userClaims(res),
                             matrix_url: res.matrix_url as string | undefined,
                             matrix_identity_provider: res.matrix_identity_provider as string | undefined,
+                            // Matrix localpart of the user, in the id_token when OPID_SCOPE includes "matrix"
+                            // (WorkAdventure admin). Lets the chat login refuse a session of another account.
+                            matrix_local_part: getMatrixLocalPart(
+                                tokenSet.id_token ? tokenSet.claims().matrix_local_part : undefined,
+                            ),
                         };
                     });
             });
@@ -311,3 +317,7 @@ function isExpiredTokenError(err: unknown): boolean {
 }
 
 export const openIDClient = new OpenIDClient();
+
+function getMatrixLocalPart(claim: unknown): string | undefined {
+    return typeof claim === "string" && claim !== "" ? claim : undefined;
+}

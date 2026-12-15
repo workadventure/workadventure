@@ -475,7 +475,7 @@ export class AuthenticateController extends BaseHttpController {
                     });
                     res.cookie("desktopAuthCode", code, { ...OIDC_COOKIE_OPTIONS, secure: req.secure });
 
-                    const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
+                    const matrixCallbackUrl = this.getMatrixCallbackUrl(userInfo.matrix_local_part);
                     let redirectPath = "/_matrix/client/v3/login/sso/redirect";
                     if (userInfo.matrix_identity_provider) {
                         redirectPath += "/" + userInfo.matrix_identity_provider;
@@ -511,7 +511,7 @@ export class AuthenticateController extends BaseHttpController {
             if (matrixPublicUri) {
                 // TODO: check Matrix server login parameters to be sure we can connect
 
-                const matrixCallbackUrl = new URL("/matrix-callback", PUSHER_URL).toString();
+                const matrixCallbackUrl = this.getMatrixCallbackUrl(userInfo.matrix_local_part);
                 let redirectPath = "/_matrix/client/v3/login/sso/redirect";
                 if (userInfo.matrix_identity_provider) {
                     redirectPath += "/" + userInfo.matrix_identity_provider;
@@ -538,6 +538,19 @@ export class AuthenticateController extends BaseHttpController {
             res.redirect(playUri + "?token=" + encodeURIComponent(authToken));
             return;
         });
+    }
+
+    /**
+     * The URL the Matrix SSO login comes back to. With the expected localpart, a Matrix Authentication Service set up
+     * as in our MAS chart only skips its "Continue" page when its browser session is for this account: otherwise the
+     * page shows which account it would log in, instead of silently opening someone else's chat.
+     */
+    private getMatrixCallbackUrl(matrixLocalPart: string | undefined): string {
+        const url = new URL("/matrix-callback", PUSHER_URL);
+        if (matrixLocalPart) {
+            url.searchParams.set("localpart", matrixLocalPart);
+        }
+        return url.toString();
     }
 
     private getOpenIdCallbackErrorHtml(): string {
@@ -576,7 +589,11 @@ export class AuthenticateController extends BaseHttpController {
             const query = validateQuery(
                 req,
                 res,
-                z.object({ loginToken: z.string(), chatRoomId: z.string().optional() }),
+                z.object({
+                    loginToken: z.string(),
+                    chatRoomId: z.string().optional(),
+                    localpart: z.string().optional(),
+                }),
             );
             if (query === undefined) {
                 return;
@@ -598,6 +615,9 @@ export class AuthenticateController extends BaseHttpController {
                 callbackUrl.searchParams.set("origin", new URL(PUSHER_URL).origin);
                 callbackUrl.searchParams.set("code", desktopAuthCode);
                 callbackUrl.searchParams.set("matrixLoginToken", query.loginToken);
+                if (query.localpart) {
+                    callbackUrl.searchParams.set("matrixLocalPart", query.localpart);
+                }
                 res.redirect(callbackUrl.toString());
                 return;
             }
@@ -611,6 +631,10 @@ export class AuthenticateController extends BaseHttpController {
             res.clearCookie("authToken");
             const playUriUrl = new URL(req.cookies.playUri);
             playUriUrl.searchParams.append("matrixLoginToken", query.loginToken);
+            // The front checks that the login token opens this account, and refuses another one.
+            if (query.localpart) {
+                playUriUrl.searchParams.append("matrixLocalPart", query.localpart);
+            }
 
             if (query.chatRoomId) {
                 playUriUrl.searchParams.append("chatRoomId", query.chatRoomId);

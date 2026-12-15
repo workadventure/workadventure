@@ -616,12 +616,13 @@ function ensureDesktopCallbackServer(): Promise<string> {
         // Present only when Matrix is configured: the one-shot Synapse login token the front exchanges
         // for a Matrix access token (carried through the Synapse SSO round-trip by the pusher).
         const matrixLoginToken = requestUrl.searchParams.get("matrixLoginToken") || undefined;
+        const matrixLocalPart = requestUrl.searchParams.get("matrixLocalPart") || undefined;
 
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         response.end(createDesktopCallbackPage(t("auth.signedIn"), t("auth.closeWindow"), nativeLocale()));
 
         bringAppToFront();
-        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken }).finally(
+        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken, matrixLocalPart }).finally(
             maybeStopDesktopCallbackServer
         );
     });
@@ -1144,7 +1145,12 @@ async function openDesktopAuthCallback(callback: DesktopAuthCallback) {
     try {
         const payload = await requestDesktopAuthExchange(callback.origin, callback.code);
         await loadDesktopTarget(
-            createRoomUrlWithAuthToken(payload.targetUrl, payload.token, callback.matrixLoginToken)
+            createRoomUrlWithAuthToken(
+                payload.targetUrl,
+                payload.token,
+                callback.matrixLoginToken,
+                callback.matrixLocalPart
+            )
         );
     } catch (error) {
         ElectronLog.warn("Failed to exchange desktop auth callback.", error);
