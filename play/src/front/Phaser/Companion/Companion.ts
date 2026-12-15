@@ -113,9 +113,11 @@ export class Companion extends Container {
             this.direction = ProtobufClientUtils.directionFromDelta(xDist, yDist);
         }
 
+        // Same rule as Character: the bottom of the 32 px frame, so that whoever stands lower is drawn on top.
         // Setting the depth queues a sort of the whole display list, even with an unchanged value.
-        if (this.depth !== this.y) {
-            this.setDepth(this.y);
+        const depth = this.y + 16;
+        if (this.depth !== depth) {
+            this.setDepth(depth);
         }
         this.playAnimation(this.direction, this.animationType);
     }
