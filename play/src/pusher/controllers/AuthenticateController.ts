@@ -589,7 +589,11 @@ export class AuthenticateController extends BaseHttpController {
             const query = validateQuery(
                 req,
                 res,
-                z.object({ loginToken: z.string(), chatRoomId: z.string().optional() }),
+                z.object({
+                    loginToken: z.string(),
+                    chatRoomId: z.string().optional(),
+                    localpart: z.string().optional(),
+                }),
             );
             if (query === undefined) {
                 return;
@@ -611,6 +615,9 @@ export class AuthenticateController extends BaseHttpController {
                 callbackUrl.searchParams.set("origin", new URL(PUSHER_URL).origin);
                 callbackUrl.searchParams.set("code", desktopAuthCode);
                 callbackUrl.searchParams.set("matrixLoginToken", query.loginToken);
+                if (query.localpart) {
+                    callbackUrl.searchParams.set("matrixLocalPart", query.localpart);
+                }
                 res.redirect(callbackUrl.toString());
                 return;
             }
@@ -624,6 +631,10 @@ export class AuthenticateController extends BaseHttpController {
             res.clearCookie("authToken");
             const playUriUrl = new URL(req.cookies.playUri);
             playUriUrl.searchParams.append("matrixLoginToken", query.loginToken);
+            // The front checks that the login token opens this account, and refuses another one.
+            if (query.localpart) {
+                playUriUrl.searchParams.append("matrixLocalPart", query.localpart);
+            }
 
             if (query.chatRoomId) {
                 playUriUrl.searchParams.append("chatRoomId", query.chatRoomId);
