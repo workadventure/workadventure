@@ -274,7 +274,7 @@ import Pointer = Phaser.Input.Pointer;
 import Clamp = Phaser.Math.Clamp;
 
 const MOUSE_WHEEL_ZOOM_RATE = 0.5;
-// About the influence radius of a bubble (MINIMUM_DISTANCE, 64 by default, + 2 × 40 px of fall-off): a query visits 4 to 9 cells 
+// About the influence radius of a bubble (MINIMUM_DISTANCE, 64 by default, + 2 × 40 px of fall-off): a query visits 4 to 9 cells
 const CONVERSATION_BUBBLE_SPATIAL_GRID_SIZE = 144;
 
 export interface GameSceneInitInterface {
