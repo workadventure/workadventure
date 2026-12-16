@@ -173,6 +173,7 @@ export class AuthenticateController extends BaseHttpController {
                 query.providerId,
                 query.providerScopes,
                 query.login_hint,
+                desktopCallbackUrl ? "true" : undefined,
             );
             res.cookie("playUri", query.playUri, {
                 ...OIDC_COOKIE_OPTIONS,
@@ -426,6 +427,23 @@ export class AuthenticateController extends BaseHttpController {
             const playUri = desktopTransaction?.playUri ?? req.cookies.playUri;
             if (!playUri) {
                 res.status(400).type("html").send(this.getOpenIdCallbackErrorHtml());
+                return;
+            }
+
+            // The user did not sign in: "Anonymous" on the WorkAdventure administration's login page
+            // (login_required), or declined at the provider (access_denied). Back to the world without a
+            // token; the desktop app learns it through its loopback, else the game would open in the browser.
+            if (req.query.error === "login_required" || req.query.error === "access_denied") {
+                res.clearCookie("playUri", { path: "/" });
+                res.clearCookie("desktopAuth", { path: "/" });
+                const desktopCallbackUrl = normalizeDesktopCallbackUrl(desktopTransaction?.callbackUrl);
+                if (desktopCallbackUrl) {
+                    const callbackUrl = new URL(desktopCallbackUrl);
+                    callbackUrl.searchParams.set("error", req.query.error);
+                    res.redirect(callbackUrl.toString());
+                    return;
+                }
+                res.redirect(playUri);
                 return;
             }
 
