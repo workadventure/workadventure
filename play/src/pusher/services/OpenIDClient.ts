@@ -15,6 +15,7 @@ import {
     OPID_ACCESS_TYPE,
     SECRET_KEY,
     OPID_TAGS_CLAIM,
+    OPID_CLIENT_REDIRECT_LOGOUT_URL,
 } from "../enums/EnvironmentVariable";
 
 const OIDC_COOKIE_OPTIONS = {
@@ -145,6 +146,7 @@ class OpenIDClient {
         sub: string;
         access_token: string;
         encrypted_refresh_token: string | undefined;
+        id_token: string | undefined;
         username: string;
         locale: string;
         matrix_url: string | undefined;
@@ -191,6 +193,7 @@ class OpenIDClient {
                             encrypted_refresh_token: tokenSet.refresh_token
                                 ? this.encrypt(tokenSet.refresh_token)
                                 : undefined,
+                            id_token: tokenSet.id_token,
                             ...userClaims(res),
                             matrix_url: res.matrix_url as string | undefined,
                             matrix_identity_provider: res.matrix_identity_provider as string | undefined,
@@ -217,6 +220,22 @@ class OpenIDClient {
         }
         await client.revoke(this.decrypt(encryptedRefreshToken), "refresh_token").catch((err) => {
             console.warn("Could not revoke the OpenID Connect refresh token on logout", err);
+        });
+    }
+
+    /**
+     * The provider's sign-out (OpenID Connect RP-Initiated Logout), if it has one: it sends the user back to
+     * /logout-callback with the state.
+     */
+    public async endSessionUrl(idTokenHint: string | undefined, state: string): Promise<string | undefined> {
+        const client = await this.initClient();
+        if (!client.issuer.metadata.end_session_endpoint) {
+            return undefined;
+        }
+        return client.endSessionUrl({
+            id_token_hint: idTokenHint,
+            post_logout_redirect_uri: OPID_CLIENT_REDIRECT_LOGOUT_URL,
+            state,
         });
     }
 
