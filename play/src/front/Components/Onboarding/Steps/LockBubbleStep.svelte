@@ -15,7 +15,7 @@
 
 <div class="fixed top-1/2 -right-10 transform -translate-x-14 -translate-y-1/2 z-[3001] pointer-events-auto">
     <div
-        class="bg-contrast/90 backdrop-blur-lg rounded-xl p-6 max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl border border-white/20"
+        class="bg-contrast/90 backdrop-blur-lg rounded-xl p-6 max-w-[min(64rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl border border-white/20"
         in:fly={{ y: 10, duration: 400 }}
     >
         <div class="space-y-4">
