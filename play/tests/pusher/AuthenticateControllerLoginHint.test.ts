@@ -14,6 +14,9 @@ vi.mock("../../src/pusher/services/AdminService", () => ({
 vi.mock("../../src/pusher/services/verifyDomain/VerifyDomainService", () => ({
     VerifyDomainService: { get: () => ({ verifyDomain: vi.fn().mockResolvedValue(true) }) },
 }));
+vi.mock("../../src/pusher/services/DesktopOidcTransactionService", () => ({
+    desktopOidcTransactionService: { createDesktopOidcTransaction: vi.fn() },
+}));
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 
 import { AuthenticateController } from "../../src/pusher/controllers/AuthenticateController";
@@ -79,5 +82,26 @@ describe("AuthenticateController /login-screen login_hint", () => {
         );
         expect(res.redirectedTo).toBe("https://idp.example.com/authorize");
         expect(mocks.authorizationUrl.mock.calls[0][7]).toBeUndefined();
+    });
+
+    // So that "Anonymous" on the WorkAdventure administration's login page goes back to the desktop app.
+    it.each([
+        [
+            "a desktop sign-in",
+            {
+                desktop: "true",
+                desktopCallbackUrl: "http://127.0.0.1:4242/auth/callback/" + "a".repeat(64) + "?state=S",
+            },
+            "true",
+        ],
+        ["a browser sign-in", {}, undefined],
+    ])("tells the provider about %s", async (_name, extra, desktop) => {
+        await loginScreen()(
+            {
+                query: { playUri: "https://play.example.com/@/acme/hq/lobby", ...extra },
+            } as unknown as Request,
+            fakeResponse() as unknown as Response,
+        );
+        expect(mocks.authorizationUrl.mock.calls[0][8]).toBe(desktop);
     });
 });
