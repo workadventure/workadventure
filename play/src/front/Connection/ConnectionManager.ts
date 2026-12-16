@@ -126,8 +126,15 @@ class ConnectionManager {
             window.location.assign("/login");
             return;
         }
-        // redirect to logout url
-        const redirectUrl = new URL(`${this._currentRoom.opidLogoutRedirectUrl}`, window.location.href);
+        // The pusher's sign-out, which takes the user through the world's own sign-out page if it has one (the
+        // administration's) and back. The desktop app runs it in the browser, where the sign-in ran.
+        const redirectUrl = new URL("logout", ABSOLUTE_PUSHER_URL);
+        const worldSignOutUrl = new URL(this._currentRoom.opidLogoutRedirectUrl, window.location.href);
+        if (worldSignOutUrl.toString() !== redirectUrl.toString()) {
+            worldSignOutUrl.searchParams.append("playUri", this._currentRoom.key);
+            worldSignOutUrl.searchParams.append("token", tokenTmp ?? "");
+            redirectUrl.searchParams.append("redirect", worldSignOutUrl.toString());
+        }
         redirectUrl.searchParams.append("playUri", this._currentRoom.key);
         redirectUrl.searchParams.append("token", tokenTmp ?? "");
 
