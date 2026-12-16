@@ -163,6 +163,7 @@ const ko: NativeStrings = {
     "auth.back": "뒤로",
     "auth.signedIn": "로그인되었습니다. WorkAdventure로 돌아가셔도 됩니다.",
     "auth.signedOut": "로그아웃되었습니다. WorkAdventure로 돌아가셔도 됩니다.",
+    "auth.backToApp": "WorkAdventure로 돌아가셔도 됩니다.",
     "auth.closeWindow": "이 창을 닫아도 됩니다.",
 
     "screenIdentify.clickToShare": "클릭하여 이 화면 공유 · {size}",

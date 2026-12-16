@@ -166,6 +166,7 @@ const ja: NativeStrings = {
     "auth.back": "戻る",
     "auth.signedIn": "サインインしました。WorkAdventure に戻れます。",
     "auth.signedOut": "サインアウトしました。WorkAdventure に戻れます。",
+    "auth.backToApp": "WorkAdventure に戻れます。",
     "auth.closeWindow": "このウィンドウは閉じてかまいません。",
 
     "screenIdentify.clickToShare": "クリックしてこの画面を共有 · {size}",

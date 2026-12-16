@@ -166,6 +166,7 @@ const es: NativeStrings = {
     "auth.back": "Volver",
     "auth.signedIn": "Sesión iniciada. Ya puedes volver a WorkAdventure.",
     "auth.signedOut": "Sesión cerrada. Ya puedes volver a WorkAdventure.",
+    "auth.backToApp": "Ya puedes volver a WorkAdventure.",
     "auth.closeWindow": "Ya puedes cerrar esta ventana.",
 
     "screenIdentify.clickToShare": "Haz clic para compartir esta pantalla · {size}",

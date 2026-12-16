@@ -151,6 +151,7 @@ const zhCN: NativeStrings = {
     "auth.back": "返回",
     "auth.signedIn": "已登录。你可以返回 WorkAdventure 了。",
     "auth.signedOut": "已退出登录。你可以返回 WorkAdventure 了。",
+    "auth.backToApp": "你可以返回 WorkAdventure 了。",
     "auth.closeWindow": "你可以关闭此窗口了。",
 
     "screenIdentify.clickToShare": "点击共享此屏幕 · {size}",

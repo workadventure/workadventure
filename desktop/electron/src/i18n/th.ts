@@ -158,6 +158,7 @@ const th: NativeStrings = {
     "auth.back": "ย้อนกลับ",
     "auth.signedIn": "ลงชื่อเข้าใช้แล้ว คุณกลับไปที่ WorkAdventure ได้เลย",
     "auth.signedOut": "ออกจากระบบแล้ว คุณกลับไปที่ WorkAdventure ได้เลย",
+    "auth.backToApp": "คุณกลับไปที่ WorkAdventure ได้เลย",
     "auth.closeWindow": "คุณปิดหน้าต่างนี้ได้",
 
     "screenIdentify.clickToShare": "คลิกเพื่อแชร์หน้าจอนี้ · {size}",

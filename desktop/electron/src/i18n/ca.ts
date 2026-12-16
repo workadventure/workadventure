@@ -166,6 +166,7 @@ const ca: NativeStrings = {
     "auth.back": "Enrere",
     "auth.signedIn": "Sessió iniciada. Ja pots tornar a WorkAdventure.",
     "auth.signedOut": "Sessió tancada. Ja pots tornar a WorkAdventure.",
+    "auth.backToApp": "Ja pots tornar a WorkAdventure.",
     "auth.closeWindow": "Ja pots tancar aquesta finestra.",
 
     "screenIdentify.clickToShare": "Fes clic per compartir aquesta pantalla · {size}",

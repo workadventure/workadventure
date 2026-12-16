@@ -167,6 +167,7 @@ const dsb: NativeStrings = {
     "auth.back": "Slědk",
     "auth.signedIn": "Pśizjawjony. Móžośo se k WorkAdventure wrośiś.",
     "auth.signedOut": "Wótzjawjony. Móžośo se k WorkAdventure wrośiś.",
+    "auth.backToApp": "Móžośo se k WorkAdventure wrośiś.",
     "auth.closeWindow": "Móžośo toś to wokno zacyniś.",
 
     "screenIdentify.clickToShare": "Klikniśo, aby toś tu wobrazowku źělili · {size}",
