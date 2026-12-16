@@ -84,6 +84,18 @@ const isUsingDeprecatedOpenIdVariables =
 export const OPID_SCOPE = env.OPENID_SCOPE || env.OPID_SCOPE || "openid email profile ";
 export const OPID_PROMPT =
     env.OPENID_PROMPT || env.OPID_PROMPT || (isUsingDeprecatedOpenIdVariables ? "login" : undefined);
+// When the user clicks "Login" (not when a world sends them to sign in on its own), the provider must ask them again
+// instead of signing them straight back in: after a sign-out, its session is still alive. Google does not support
+// "login"; Google and Microsoft show their account picker for "select_account".
+// ponytail: guessed from the issuer, OPENID_LOGIN_BUTTON_PROMPT sets the value a provider supports.
+const LOGIN_BUTTON_PROMPT =
+    env.OPENID_LOGIN_BUTTON_PROMPT ||
+    (/^https:\/\/(accounts\.google\.com|login\.microsoftonline\.com)\//.test(`${OPID_CLIENT_ISSUER}/`)
+        ? "select_account"
+        : "login");
+export const OPID_LOGIN_BUTTON_PROMPT = [...new Set(`${OPID_PROMPT ?? ""} ${LOGIN_BUTTON_PROMPT}`.split(" "))]
+    .filter(Boolean)
+    .join(" ");
 export const OPID_ACCESS_TYPE = env.OPENID_ACCESS_TYPE || undefined;
 export const OPID_USERNAME_CLAIM = env.OPENID_USERNAME_CLAIM || env.OPID_USERNAME_CLAIM || "username";
 export const OPID_LOCALE_CLAIM = env.OPENID_LOCALE_CLAIM || env.OPID_LOCALE_CLAIM || "locale";
