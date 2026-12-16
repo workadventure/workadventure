@@ -166,6 +166,7 @@ const pt: NativeStrings = {
     "auth.back": "Voltar",
     "auth.signedIn": "Login concluído. Você já pode voltar ao WorkAdventure.",
     "auth.signedOut": "Você saiu. Já pode voltar ao WorkAdventure.",
+    "auth.backToApp": "Você já pode voltar ao WorkAdventure.",
     "auth.closeWindow": "Você já pode fechar esta janela.",
 
     "screenIdentify.clickToShare": "Clique para compartilhar esta tela · {size}",

@@ -163,6 +163,7 @@ const en = {
     "auth.back": "Back",
     "auth.signedIn": "Signed in. You can go back to WorkAdventure.",
     "auth.signedOut": "Signed out. You can go back to WorkAdventure.",
+    "auth.backToApp": "You can go back to WorkAdventure.",
     "auth.closeWindow": "You can close this window.",
 
     "screenIdentify.clickToShare": "Click to share this screen · {size}",
