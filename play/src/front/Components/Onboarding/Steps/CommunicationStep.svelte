@@ -21,9 +21,9 @@
         : 'fixed top-1/2 -right-10 transform -translate-x-14 -translate-y-1/2'}"
 >
     <div
-        class="bg-contrast/90 backdrop-blur-lg rounded-xl p-4 sm:p-6 w-full max-w-lg shadow-2xl border border-white/20 {$isMobileOnboarding
+        class="bg-contrast/90 backdrop-blur-lg rounded-xl p-4 sm:p-6 w-full max-w-[min(64rem,calc(100vw-2rem))] shadow-2xl border border-white/20 {$isMobileOnboarding
             ? 'mx-auto max-h-[40vh] overflow-y-auto'
-            : ''}"
+            : 'max-h-[calc(100vh-2rem)] overflow-y-auto'}"
         in:fly={{ y: $isMobileOnboarding ? 10 : 10, duration: 400 }}
     >
         <div class="space-y-4">
@@ -34,7 +34,7 @@
                 {$LL.onboarding.communication.description()}
             </p>
             {#if $LL.onboarding.communication.video() && !$isMobileOnboarding}
-                <video autoplay muted loop playsinline class="w-full rounded-lg mb-4">
+                <video autoplay muted loop playsinline class="w-full max-h-[30vh] object-contain rounded-lg mb-4">
                     <source src={$LL.onboarding.communication.video()} type="video/mp4" />
                 </video>
             {/if}
