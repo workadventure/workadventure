@@ -273,6 +273,11 @@ export const EnvironmentVariables = z.object({
         "Policy for avatar naming: 'user_input', 'allow_override_opid', or 'force_opid'",
     ),
     OPENID_TAGS_CLAIM: z.string().optional().describe("JWT claim containing user tags/roles"),
+    OPENID_RP_INITIATED_LOGOUT: BoolAsString.optional()
+        .transform((val) => toBool(val, false))
+        .describe(
+            "Signing out of WorkAdventure also signs the user out of the OpenID provider (OpenID Connect RP-Initiated Logout), if it has an end_session_endpoint. Register PUSHER_URL/logout-callback at the provider as a post-logout redirect URI. Defaults to false",
+        ),
 
     DISABLE_ANONYMOUS: BoolAsString.optional()
         .transform((val) => toBool(val, false))

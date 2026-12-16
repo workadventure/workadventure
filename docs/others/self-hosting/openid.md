@@ -26,6 +26,16 @@ There are additional environment variables which can be used to configure the Op
 - `OPENID_SCOPE`: (*play container*): the OpenID scope identifiers to use (Default: openid email profile)
 - `OPENID_ACCESS_TYPE`: (*play container*): the `access_type` parameter to send on the authorization request. Set to `offline` to get a refresh token from Google-style providers (spec-compliant providers should instead add `offline_access` to `OPENID_SCOPE`). When a refresh token is obtained, WorkAdventure uses it to renew the access token instead of forcing the user to log in again once it expires.
 
+## Signing out
+
+By default, signing out of WorkAdventure leaves the user signed in to the OpenID Connect provider: the next login
+may then happen without asking anything.
+
+Set `OPENID_RP_INITIATED_LOGOUT=true` (*play container*) to also sign the user out of the provider, with
+[OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html). The provider must
+advertise an `end_session_endpoint`, and you must register this "post logout redirect URI" in the provider:
+`https://play.[your-domain]/logout-callback`.
+
 ## Complete flow
 
 For developers, here is the complete flow:

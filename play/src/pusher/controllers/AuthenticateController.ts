@@ -1,7 +1,7 @@
 import fs from "fs";
 import { v4 } from "uuid";
 import type { MeResponse } from "@workadventure/messages";
-import { MeRequest } from "@workadventure/messages";
+import { MeRequest, isMapDetailsData } from "@workadventure/messages";
 import { z } from "zod";
 import { errors } from "jose";
 import Mustache from "mustache";
@@ -14,7 +14,9 @@ import {
     DISABLE_ANONYMOUS,
     FRONT_URL,
     MATRIX_PUBLIC_URI,
+    OPID_CLIENT_ISSUER,
     OPID_CLIENT_REDIRECT_LOGOUT_URL,
+    OPID_RP_INITIATED_LOGOUT,
     PUSHER_URL,
 } from "../enums/EnvironmentVariable";
 import { adminService } from "../services/AdminService";
@@ -35,6 +37,14 @@ const OIDC_COOKIE_OPTIONS = {
     sameSite: "lax" as const,
     maxAge: 10 * 60 * 1000,
 };
+
+// The ID token of the sign-in, the id_token_hint of the provider's sign-out (OPID_RP_INITIATED_LOGOUT). Sent only to
+// /logout: the WebSocket's upgrade request would carry it too, and its headers are limited (a token that big is not
+// kept).
+const ID_TOKEN_COOKIE = "oidc_id_token";
+// PUSHER_URL may be relative, or empty when there is no OpenID provider.
+const ID_TOKEN_COOKIE_PATH = new URL(PUSHER_URL.replace(/\/*$/, "/logout"), "http://localhost").pathname;
+const ID_TOKEN_COOKIE_MAX_LENGTH = 3000;
 
 export class AuthenticateController extends BaseHttpController {
     private readonly redirectToMatrixFile: string;
@@ -439,6 +449,19 @@ export class AuthenticateController extends BaseHttpController {
                 res.send("An error occurred while connecting to OpenID Provider");
                 return;
             }
+            if (
+                OPID_RP_INITIATED_LOGOUT &&
+                userInfo.id_token &&
+                userInfo.id_token.length <= ID_TOKEN_COOKIE_MAX_LENGTH
+            ) {
+                res.cookie(ID_TOKEN_COOKIE, userInfo.id_token, {
+                    httpOnly: true,
+                    secure: req.secure,
+                    sameSite: "lax",
+                    path: ID_TOKEN_COOKIE_PATH,
+                    maxAge: 30 * 24 * 60 * 60 * 1000, // as the WorkAdventure token
+                });
+            }
             const email = userInfo.email || userInfo.sub;
             if (!email) {
                 throw new Error("No email in the response");
@@ -764,11 +787,19 @@ export class AuthenticateController extends BaseHttpController {
          */
         this.app.get("/logout-callback", async (req, res) => {
             debug(`AuthenticateController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            // Back from the world's own sign-out page, which /logout sent the user to.
+            // Back from the provider's sign-out or the world's own sign-out page, which /logout sent the user to.
             const playUri: unknown = req.cookies.playUri;
             const desktopCallbackUrl: unknown = req.cookies.desktopLogoutCallbackUrl;
+            const logoutState: unknown = req.cookies.logoutState;
             res.clearCookie("playUri");
             res.clearCookie("desktopLogoutCallbackUrl");
+            res.clearCookie("logoutState");
+
+            // The provider's sign-out sends back the state it was given.
+            if (logoutState !== undefined && logoutState !== req.query.state) {
+                res.redirect(FRONT_URL);
+                return;
+            }
 
             // Set by /logout, but the browser holds them: checked again.
             const verifyDomainService_ = VerifyDomainService.get(await adminService.getCapabilities());
@@ -776,9 +807,13 @@ export class AuthenticateController extends BaseHttpController {
                 res.redirect(FRONT_URL);
                 return;
             }
-            res.redirect(
-                typeof desktopCallbackUrl === "string" ? desktopLogoutRedirect(desktopCallbackUrl, playUri) : playUri,
-            );
+            if (typeof desktopCallbackUrl === "string") {
+                res.redirect(desktopLogoutRedirect(desktopCallbackUrl, playUri));
+                return;
+            }
+            // After the provider's sign-out, the page the world shows then, if it has one.
+            const afterLogoutUrl = logoutState !== undefined ? await getAfterLogoutUrl(playUri) : undefined;
+            res.redirect(afterLogoutUrl ?? playUri);
         });
     }
 
@@ -817,15 +852,34 @@ export class AuthenticateController extends BaseHttpController {
                 return;
             }
 
-            // An expired token still signs the user out. The provider's session is left alone on purpose: signing
-            // out of WorkAdventure must not sign the user out of Google or Microsoft.
+            // An expired token still signs the user out. The provider's session is left alone, unless
+            // OPID_RP_INITIATED_LOGOUT says otherwise: signing out of WorkAdventure must not sign the user out of
+            // Google or Microsoft.
             const authTokenData: AuthTokenData = await jwtTokenManager.verifyJWTToken(query.token, true);
             if (authTokenData.accessToken) {
                 await openIDClient.logoutUser(authTokenData.accessToken, authTokenData.encryptedRefreshToken);
             }
+            const logoutState = v4();
+            const idTokenHint: unknown = req.cookies[ID_TOKEN_COOKIE];
+            const endSessionUrl = OPID_RP_INITIATED_LOGOUT
+                ? await openIDClient.endSessionUrl(
+                      typeof idTokenHint === "string" ? idTokenHint : undefined,
+                      logoutState,
+                  )
+                : undefined;
 
-            // Back to the world: if it requires a sign-in, the user is sent to it; else they play anonymously.
-            if (!query.redirect) {
+            // The provider's sign-out, or else the world's own sign-out page (the administration's), in the browser
+            // that signed in: it sends the user back to /logout-callback (post_logout_redirect_uri), which goes on to
+            // the world or the desktop app.
+            let signOutUrl = endSessionUrl;
+            if (!signOutUrl && query.redirect) {
+                const redirect = new URL(query.redirect);
+                redirect.searchParams.set("post_logout_redirect_uri", OPID_CLIENT_REDIRECT_LOGOUT_URL);
+                signOutUrl = redirect.toString();
+            }
+
+            // Else back to the world: if it requires a sign-in, the user is sent to it; else they play anonymously.
+            if (!signOutUrl) {
                 res.redirect(
                     query.desktop === "true"
                         ? desktopLogoutRedirect(query.desktopCallbackUrl, query.playUri)
@@ -834,8 +888,6 @@ export class AuthenticateController extends BaseHttpController {
                 return;
             }
 
-            // The world's own sign-out page (the administration's), in the browser that signed in: it sends the
-            // user back to /logout-callback (post_logout_redirect_uri), which goes on to the world or the desktop app.
             const cookieOptions = {
                 httpOnly: true, // dont let browser javascript access cookie ever
                 secure: req.secure, // only use cookie over https
@@ -846,11 +898,32 @@ export class AuthenticateController extends BaseHttpController {
             } else {
                 res.clearCookie("desktopLogoutCallbackUrl");
             }
-            const redirect = new URL(query.redirect);
-            redirect.searchParams.set("post_logout_redirect_uri", OPID_CLIENT_REDIRECT_LOGOUT_URL);
-            res.redirect(redirect.toString());
+            if (endSessionUrl) {
+                res.clearCookie(ID_TOKEN_COOKIE, { path: ID_TOKEN_COOKIE_PATH });
+                res.cookie("logoutState", logoutState, cookieOptions);
+            }
+            res.redirect(signOutUrl);
         });
     }
+}
+
+/**
+ * The page the world sends the user to after the sign-out (its opidLogoutRedirectUrl), read from the admin and not
+ * from the browser, or /logout-callback would redirect anywhere. A sign-out page of the provider itself (the WorkAdventure
+ * administration's) is replaced by the provider's sign-out. The desktop app skips it: it goes back to the world.
+ */
+async function getAfterLogoutUrl(playUri: string): Promise<string | undefined> {
+    const mapDetails = isMapDetailsData.safeParse(
+        await adminService.fetchMapDetails(playUri).catch((e) => {
+            console.warn("Could not read the page to show after the sign-out", e);
+            return undefined;
+        }),
+    );
+    if (!mapDetails.success || !mapDetails.data.opidLogoutRedirectUrl) {
+        return undefined;
+    }
+    const url = new URL(mapDetails.data.opidLogoutRedirectUrl, playUri);
+    return url.origin === new URL(OPID_CLIENT_ISSUER).origin ? undefined : url.toString();
 }
 
 /** The end of the desktop app's sign-out: its loopback callback, which takes the app back to the world. */
