@@ -19,6 +19,7 @@ Then, you need to configure these environment variables:
 - `OPENID_CLIENT_ID` (*play container*): the ID of the OpenID client that you created in the OpenID Connect provider
 - `OPENID_CLIENT_SECRET` (*play container*): the secret of the OpenID client that you created in the OpenID Connect provider
 - `OPENID_PROMPT` (*play container*): whether the Authorization Server prompts the End-User for reauthentication and consent. Used as the [`prompt` parameter of the authentication request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest) (Default: empty)
+- `OPENID_LOGIN_BUTTON_PROMPT` (*play container*): the `prompt` parameter added when the user clicks the "Login" button, but not when a world requires a sign-in and sends them to it. Signing out of WorkAdventure does not sign the user out of the provider, so without it the next click on "Login" would sign them straight back in. (Default: `select_account` for Google, which does not support `login`, and Microsoft; `login` for other providers)
 
 There are additional environment variables which can be used to configure the OpenID login process further:
 - `OPENID_USERNAME_CLAIM` (*play container*): the claim attribute to be used as the username on login. (Default: username)

@@ -260,6 +260,12 @@ export const EnvironmentVariables = z.object({
         .optional()
         .describe("OAuth2 scopes to request (space-separated). Defaults to 'openid email profile'"),
     OPENID_PROMPT: z.string().optional().describe("OpenID Connect prompt parameter (e.g., 'login', 'consent')"),
+    OPENID_LOGIN_BUTTON_PROMPT: z
+        .string()
+        .optional()
+        .describe(
+            "OpenID Connect prompt parameter added when the user clicks the Login button (not when a world requires a sign-in), so the provider asks them again instead of signing them straight back in. Defaults to 'select_account' for Google and Microsoft, 'login' for other providers",
+        ),
     OPENID_ACCESS_TYPE: z
         .string()
         .optional()

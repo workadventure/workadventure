@@ -56,7 +56,8 @@ services:
       - INTERNAL_MAP_STORAGE_URL=http://map-storage:3000
       - PUBLIC_MAP_STORAGE_URL=https://${DOMAIN}/map-storage
       - START_ROOM_URL
-      - OPENID_PROMPT=login
+      - OPENID_PROMPT
+      - OPENID_LOGIN_BUTTON_PROMPT
       - OPENID_WOKA_NAME_POLICY
       - OPENID_CLIENT_ID
       - OPENID_CLIENT_SECRET

@@ -12,6 +12,7 @@ import {
     OPID_LOCALE_CLAIM,
     OPID_SCOPE,
     OPID_PROMPT,
+    OPID_LOGIN_BUTTON_PROMPT,
     OPID_ACCESS_TYPE,
     SECRET_KEY,
     OPID_TAGS_CLAIM,
@@ -106,7 +107,7 @@ class OpenIDClient {
 
             const loginUri = client.authorizationUrl({
                 scope: OPID_SCOPE,
-                prompt: OPID_PROMPT,
+                prompt: manuallyTriggered === "true" ? OPID_LOGIN_BUTTON_PROMPT : OPID_PROMPT,
                 access_type: OPID_ACCESS_TYPE,
                 state: state,
                 //nonce: nonce,
