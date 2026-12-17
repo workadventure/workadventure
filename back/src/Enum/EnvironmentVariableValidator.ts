@@ -64,8 +64,9 @@ export const EnvironmentVariables = z.object({
     GRPC_BIND_HOST: z
         .string()
         .optional()
+        .transform(emptyStringToUndefined)
         .describe(
-            "Bind host for the back gRPC server. Defaults to `[::]` (all IPv6 and IPv4 addresses). Set to `0.0.0.0` on hosts without IPv6 support.",
+            "Bind host for the back gRPC server. Defaults to `[::]` (all IPv6 and IPv4 addresses). Set to `0.0.0.0` if the kernel of the host has no IPv6, or the server fails to start. This server has no authentication: its port must not be reachable from outside your internal network, over IPv6 as well as IPv4.",
         ),
     MAX_PER_GROUP: PositiveIntAsString.optional()
         .or(z.string().max(0))
