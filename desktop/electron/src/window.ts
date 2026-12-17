@@ -869,7 +869,7 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
         height: windowState.height,
         autoHideMenuBar: true,
         show: false,
-        title: createDesktopWindowTitle(undefined, app.getVersion()),
+        title: createDesktopWindowTitle(),
         backgroundColor: "#0a1422",
         // Window / taskbar icon (Windows + Linux; macOS uses the dock icon). Matters mainly in dev —
         // packaged builds get the icon from the executable via electron-builder.
@@ -903,7 +903,7 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
         // alone until the map has loaded. The window and the Dock show its world's icon, if it has one.
         onTabsChange(() => {
             const activeTab = getTabs().find((tab) => tab.id === getActiveTabId());
-            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle, app.getVersion()));
+            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle));
             showWorldIcon(mainWindow, getActiveWorldIcon());
         });
     }
