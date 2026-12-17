@@ -350,7 +350,6 @@
         closeEmojiPicker?.();
         closeEmojiPicker = undefined;
         selectedChatChatMessageToReplyUnsubscriber();
-        if (chatInteraction.compact) chatInputFocusStore.set(false);
     });
 
     let closeEmojiPicker: (() => void) | undefined = undefined;
@@ -427,15 +426,17 @@
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
     }
 
+    // The desktop companion is another window: its keys never reach the game, and its input keeps the
+    // focus of that window when the user goes back to the map, so it must not hold the game's controls.
     function focusin(event: FocusEvent) {
         event.stopImmediatePropagation();
         event.preventDefault();
-        chatInputFocusStore.set(true);
+        if (!chatInteraction.compact) chatInputFocusStore.set(true);
     }
     function focusout(event: FocusEvent) {
         event.stopImmediatePropagation();
         event.preventDefault();
-        chatInputFocusStore.set(false);
+        if (!chatInteraction.compact) chatInputFocusStore.set(false);
         stopTyping();
     }
 

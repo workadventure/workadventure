@@ -4,6 +4,7 @@ import { publicTestMapUrl } from "./utils/urls";
 import { getPage, logIn } from "./utils/auth";
 import Map from "./utils/map";
 import Menu from "./utils/menu";
+import { evaluateScript } from "./utils/scripting";
 import { expectLivekitConnectionsCountToBe, expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
 import { getMiniWindow, getWorldPage, isMiniWindowShown, launchDesktopApp } from "./utils/desktop";
 
@@ -181,4 +182,33 @@ test("a camera turned on in a LiveKit meeting plays in the mini window while WA 
             return video.getVideoPlaybackQuality().totalVideoFrames - before;
         });
     await expect.poll(framesInOneSecond, { timeout: 30_000 }).toBeGreaterThan(5);
+});
+
+test("a message sent from the mini window does not freeze the map once the user is back on it", async ({ browser }) => {
+    const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window");
+    await using app = await launchDesktopApp(url);
+    const alice = await getWorldPage(app);
+    await logIn(alice, "Alice");
+    await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+    await using bob = await getPage(browser, "Bob", url);
+    await Map.teleportToPosition(bob, 4 * 32 + 16, 4 * 32);
+    await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
+
+    // Opened by hand, so it stays open when the user goes back to the map.
+    await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
+    await expect.poll(() => isMiniWindowShown(app)).toBe(true);
+    const miniWindow = await getMiniWindow(app);
+    await miniWindow.getByRole("button", { name: "Chat", exact: true }).click();
+    await miniWindow.getByTestId("messageInput").click();
+    await miniWindow.keyboard.type("hello from the mini window");
+    await miniWindow.keyboard.press("Enter");
+
+    // Back on the map, the mini window's input still has the focus of its own window: the arrows must move Alice.
+    await (await app.browserWindow(alice)).evaluate((window) => window.focus());
+    await alice.bringToFront();
+    const y = () => evaluateScript(alice, async () => (await WA.player.getPosition()).y);
+    const before = await y();
+    await alice.keyboard.down("ArrowDown");
+    await expect.poll(y).toBeGreaterThan(before + 32);
+    await alice.keyboard.up("ArrowDown");
 });
