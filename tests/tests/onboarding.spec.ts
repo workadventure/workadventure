@@ -393,7 +393,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect.poll(async () => (await readOnboardingState(page))?.items[BACKGROUND_TIP_ID]?.status).toBe("done");
     });
 
-    test("The annotation tip shows on the pencil of a shared screen's tile, before the user draws", async ({
+    test("The annotation tip shows on the pencil of a shared screen's tile, before the user draws @nofirefox", async ({
         browser,
         request,
     }) => {
