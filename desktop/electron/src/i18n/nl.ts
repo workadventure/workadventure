@@ -166,6 +166,7 @@ const nl: NativeStrings = {
     "auth.back": "Terug",
     "auth.signedIn": "Aangemeld. Je kunt teruggaan naar WorkAdventure.",
     "auth.signedOut": "Afgemeld. Je kunt teruggaan naar WorkAdventure.",
+    "auth.backToApp": "Je kunt teruggaan naar WorkAdventure.",
     "auth.closeWindow": "Je kunt dit venster sluiten.",
 
     "screenIdentify.clickToShare": "Klik om dit scherm te delen · {size}",

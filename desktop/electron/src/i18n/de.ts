@@ -172,6 +172,7 @@ const de: NativeStrings = {
     "auth.back": "Zurück",
     "auth.signedIn": "Angemeldet. Sie können zu WorkAdventure zurückkehren.",
     "auth.signedOut": "Abgemeldet. Sie können zu WorkAdventure zurückkehren.",
+    "auth.backToApp": "Sie können zu WorkAdventure zurückkehren.",
     "auth.closeWindow": "Sie können dieses Fenster schließen.",
 
     "screenIdentify.clickToShare": "Klicken, um diesen Bildschirm zu teilen · {size}",

@@ -94,6 +94,8 @@ type DesktopCallbackFlow = {
     kind: "auth" | "logout";
     // The sign-in or sign-out page's: its pusher, the only server the code is exchanged with.
     origin: string;
+    // Where a sign-in the user gave up on ("Anonymous") goes back to: the pending screen's Back.
+    returnUrl: string | undefined;
 };
 
 let mainWindow: BrowserWindow | undefined;
@@ -160,6 +162,7 @@ function registerDesktopCallbackFlow(kind: "auth" | "logout", pageUrl: string): 
         expiresAt: Date.now() + DESKTOP_CALLBACK_FLOW_TTL_MS,
         kind,
         origin: new URL(pageUrl).origin,
+        returnUrl: desktopBrowserFlowReturnUrl(pageUrl, getDesktopConfig()),
     };
     desktopCallbackFlows.set(flow.secret, flow);
     return flow;
@@ -605,6 +608,17 @@ function ensureDesktopCallbackServer(): Promise<string> {
 
         const callbackOrigin = requestUrl.searchParams.get("origin");
         const code = requestUrl.searchParams.get("code");
+        // No sign-in ("Anonymous" on the login page): back to the world without a token.
+        if (!code && requestUrl.searchParams.get("error")) {
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            response.end(createDesktopCallbackPage(t("auth.backToApp"), t("auth.closeWindow"), nativeLocale()));
+
+            bringAppToFront();
+            (flow.returnUrl ? loadDesktopTarget(flow.returnUrl) : loadLandingPage())
+                .catch((error) => ElectronLog.error("Could not leave the sign-in page.", error))
+                .finally(maybeStopDesktopCallbackServer);
+            return;
+        }
         // The pusher of the sign-in page, which the trusted world sent the user to: never another server.
         if (callbackOrigin !== flow.origin || !code) {
             ElectronLog.warn(`Rejected desktop sign-in callback from "${callbackOrigin}", expected "${flow.origin}".`);

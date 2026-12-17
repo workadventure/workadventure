@@ -167,6 +167,7 @@ const hsb: NativeStrings = {
     "auth.back": "Wróćo",
     "auth.signedIn": "Přizjewjeny. Móžeće so k WorkAdventure wróćić.",
     "auth.signedOut": "Wotzjewjeny. Móžeće so k WorkAdventure wróćić.",
+    "auth.backToApp": "Móžeće so k WorkAdventure wróćić.",
     "auth.closeWindow": "Móžeće tute wokno začinić.",
 
     "screenIdentify.clickToShare": "Klikńće, zo byšće tutu wobrazowku dźělili · {size}",

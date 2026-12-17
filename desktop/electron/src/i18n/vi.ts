@@ -165,6 +165,7 @@ const vi: NativeStrings = {
     "auth.back": "Quay lại",
     "auth.signedIn": "Đã đăng nhập. Bạn có thể quay lại WorkAdventure.",
     "auth.signedOut": "Đã đăng xuất. Bạn có thể quay lại WorkAdventure.",
+    "auth.backToApp": "Bạn có thể quay lại WorkAdventure.",
     "auth.closeWindow": "Bạn có thể đóng cửa sổ này.",
 
     "screenIdentify.clickToShare": "Nhấp để chia sẻ màn hình này · {size}",
