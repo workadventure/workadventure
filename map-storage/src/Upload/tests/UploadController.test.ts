@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import type { MapListService } from "../../Services/MapListService";
@@ -9,40 +10,85 @@ vi.mock("../../Enum/EnvironmentVariable", () => ({
     USE_DOMAIN_NAME_IN_PATH: true,
 }));
 vi.mock("../../Services/Authentication", () => ({ passportAuthenticator: vi.fn() }));
-vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: {} }));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock("../../MapsManager", () => ({ mapsManager: {} }));
 vi.mock("../../Services/axiosInstance", () => ({ _axios: {} }));
-vi.mock("p-limit", () => ({
-    default: () => Object.assign(vi.fn(), { activeCount: 0, pendingCount: 0 }),
-}));
 
 describe("UploadController", () => {
-    it.each(["put", "patch"] as const)(
-        "keys the %s limiter by storage path throughout its lifetime",
-        async (method) => {
-            const register = () => vi.fn<(_path: string | RegExp, ...handlers: RequestHandler[]) => void>();
-            const app = { put: register(), patch: register(), post: register(), get: register(), delete: register() };
-            const controller = new UploadController(
-                app as unknown as Express,
-                {} as FileSystemInterface,
-                {} as MapListService,
-            );
-            const limiters = controller["uploadLimiter"];
-            const lookup = vi.spyOn(limiters, "get");
-            const insert = vi.spyOn(limiters, "set");
-            const remove = vi.spyOn(limiters, "delete");
-            const handler = app[method].mock.calls[0].at(-1) as RequestHandler;
-            const req = {
-                path: "/map.wam",
-                hostname: "world.test",
-                headers: {},
-                is: () => false,
-            } as unknown as Request;
-
-            handler(req, {} as Response, vi.fn());
-            await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("world.test/map.wam"));
-            expect(insert).toHaveBeenCalledWith("world.test/map.wam", expect.any(Function));
-            expect(lookup).toHaveBeenCalledWith("world.test/map.wam");
+    it.each([
+        { method: "put", path: "/file.txt", body: { ok: true } },
+        {
+            method: "patch",
+            path: "/map.wam",
+            body: [
+                { op: "add", path: "/metadata/test", value: 0 },
+                { op: "replace", path: "/metadata/test", value: 1 },
+            ],
         },
-    );
+    ] as const)("serializes overlapping $method requests to $path", async ({ method, path, body }) => {
+        let active = 0;
+        let maxConcurrent = 0;
+        let release!: () => void;
+        const blocked = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const operation = vi.fn(async () => {
+            active++;
+            maxConcurrent = Math.max(maxConcurrent, active);
+            await blocked;
+            active--;
+        });
+        const fileSystem = {
+            writeStringAsFile: method === "put" ? operation : vi.fn().mockResolvedValue(undefined),
+            readFileAsString: async () => {
+                await operation();
+                return JSON.stringify({
+                    version: "1.0.0",
+                    mapUrl: "map",
+                    entities: {},
+                    entityCollections: [],
+                    areas: [],
+                });
+            },
+        };
+        const mapListService = { updateWAMFileInCache: vi.fn().mockResolvedValue(undefined) };
+        const register = () => vi.fn<(_path: string | RegExp, ...handlers: RequestHandler[]) => void>();
+        const app = { put: register(), patch: register(), post: register(), get: register(), delete: register() };
+        new UploadController(
+            app as unknown as Express,
+            fileSystem as unknown as FileSystemInterface,
+            mapListService as unknown as MapListService,
+        );
+        const handler = app[method].mock.calls[0].at(-1) as RequestHandler;
+        const req = {
+            path,
+            hostname: "world.test",
+            protocol: "http",
+            originalUrl: path,
+            url: `http://world.test${path}`,
+            headers: {},
+            header: () => undefined,
+            body,
+            is: () => false,
+        } as unknown as Request;
+        const res = { send: vi.fn(), json: vi.fn() };
+        const next = vi.fn();
+        const request = () => handler(req, res as unknown as Response, next);
+
+        request();
+        await vi.waitFor(() => expect(operation).toHaveBeenCalledTimes(1));
+        request();
+        await setImmediate();
+        expect(operation).toHaveBeenCalledTimes(1);
+        release();
+
+        const respond = method === "put" ? res.send : res.json;
+        await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+        if (method === "patch") {
+            expect(res.json.mock.calls).toEqual([[{ success: true }], [{ success: true }]]);
+        }
+        expect(next).not.toHaveBeenCalled();
+        expect(operation).toHaveBeenCalledTimes(2);
+        expect(maxConcurrent).toBe(1);
+    });
 });
