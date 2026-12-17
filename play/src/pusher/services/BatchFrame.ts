@@ -13,31 +13,18 @@ const MESSAGE_TAG = 0x12; // PusherToFrontWebSocketMessage.message: field 2, len
 const BATCH_MESSAGE_TAG = 0x0a; // ServerToClientMessage.batchMessage: field 1, length-delimited
 
 /**
- * Nominal wrapper around pre-encoded BatchMessage payload entry bytes so batch entries stay structurally distinct
- * from raw SubMessage objects. Callers must not mutate `bytes`.
+ * A sub-message shared across multiple sockets, encoded once as a BatchMessage entry. Serialization happens eagerly
+ * so later mutations to `subMessage` do not affect the entry. Callers must not mutate `bytes`.
  */
 export class EncodedBatchEntry {
     public readonly bytes: Uint8Array;
 
-    private constructor(bytes: Uint8Array) {
-        this.bytes = bytes;
-    }
-
-    public static fromSubMessage(subMessage: SubMessage): EncodedBatchEntry {
-        return new EncodedBatchEntry(BatchMessage.encode({ event: "", payload: [subMessage] }).finish());
+    public constructor(subMessage: SubMessage) {
+        this.bytes = BatchMessage.encode({ event: "", payload: [subMessage] }).finish();
     }
 }
 
 export type BatchEntry = SubMessage | EncodedBatchEntry;
-
-/**
- * Encodes a sub-message shared across multiple sockets once as a BatchMessage entry.
- * Serialization happens eagerly so later mutations to `subMessage` do not affect the returned entry; callers must not
- * mutate `entry.bytes`.
- */
-export function encodeBatchEntry(subMessage: SubMessage): EncodedBatchEntry {
-    return EncodedBatchEntry.fromSubMessage(subMessage);
-}
 
 /**
  * Assembles one socket's batch frame by writing its per-socket nonce envelope and copying any pre-encoded

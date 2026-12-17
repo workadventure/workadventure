@@ -20,7 +20,7 @@ import type {
 } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
-import { encodeBatchEntry, type EncodedBatchEntry } from "../services/BatchFrame";
+import { EncodedBatchEntry } from "../services/BatchFrame";
 
 export interface ZoneEventListener {
     onUserEnters(user: UserDescriptor, listener: PusherWebSocket): void;
@@ -37,7 +37,7 @@ export interface ZoneEventListener {
 
 /*
  * A zone event reaches every socket that watches the zone, so the batch entry a descriptor sends for it is built and
- * encoded once and handed to all of them (see encodeBatchEntry). A descriptor keeps it until the state it is made of changes.
+ * encoded once and handed to all of them (see EncodedBatchEntry). A descriptor keeps it until the state it is made of changes.
  */
 export class UserDescriptor {
     private userJoinedBatchEntry: EncodedBatchEntry | undefined;
@@ -151,14 +151,14 @@ export class UserDescriptor {
     }
 
     public toUserJoinedBatchEntry(): EncodedBatchEntry {
-        this.userJoinedBatchEntry ??= encodeBatchEntry({
+        this.userJoinedBatchEntry ??= new EncodedBatchEntry({
             message: { $case: "userJoinedMessage", userJoinedMessage: this.toUserJoinedMessage() },
         });
         return this.userJoinedBatchEntry;
     }
 
     public toUserMovedBatchEntry(): EncodedBatchEntry {
-        this.userMovedBatchEntry ??= encodeBatchEntry({
+        this.userMovedBatchEntry ??= new EncodedBatchEntry({
             message: { $case: "userMovedMessage", userMovedMessage: this.toUserMovedMessage() },
         });
         return this.userMovedBatchEntry;
@@ -212,14 +212,14 @@ export class GroupDescriptor {
     }
 
     public toGroupUpdateBatchEntry(): EncodedBatchEntry {
-        this.groupUpdateBatchEntry ??= encodeBatchEntry({
+        this.groupUpdateBatchEntry ??= new EncodedBatchEntry({
             message: { $case: "groupUpdateMessage", groupUpdateMessage: this.toGroupUpdateMessage() },
         });
         return this.groupUpdateBatchEntry;
     }
 
     public toGroupUsersUpdateBatchEntry(): EncodedBatchEntry {
-        this.groupUsersUpdateBatchEntry ??= encodeBatchEntry({
+        this.groupUsersUpdateBatchEntry ??= new EncodedBatchEntry({
             message: {
                 $case: "groupUsersUpdateMessage",
                 groupUsersUpdateMessage: { groupId: this.groupId, userIds: this._userIds },

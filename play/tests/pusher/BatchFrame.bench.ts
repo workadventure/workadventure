@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { bench, describe } from "vitest";
 import { AvailabilityStatus, PusherToFrontWebSocketMessage, type SubMessage } from "@workadventure/messages";
-import { encodeBatchEntry, encodeBatchFrame } from "../../src/pusher/services/BatchFrame";
+import { EncodedBatchEntry, encodeBatchFrame } from "../../src/pusher/services/BatchFrame";
 
 /**
  * Benchmarks zone batch fan-out encoding: baseline generated `PusherToFrontWebSocketMessage.encode` per watching
- * socket vs. `encodeBatchEntry` once per shared event + `encodeBatchFrame` per watching socket.
+ * socket vs. `new EncodedBatchEntry` once per shared event + `encodeBatchFrame` per watching socket.
  *
- * Every `BatchFrame` iteration includes the `encodeBatchEntry` cost for all events in that tick so cache creation
+ * Every `BatchFrame` iteration includes the `new EncodedBatchEntry` cost for all events in that tick so cache creation
  * is paid on every sample rather than amortized away.
  *
  * Run with `cd play && npx vitest bench --run tests/pusher/BatchFrame.bench.ts`.
@@ -110,7 +110,7 @@ function runBaselineTick(watchers: number, buildBatch: () => SubMessage[]): numb
 }
 
 function runBatchFrameTick(watchers: number, buildBatch: () => SubMessage[]): number {
-    const entries = buildBatch().map((subMessage) => encodeBatchEntry(subMessage));
+    const entries = buildBatch().map((subMessage) => new EncodedBatchEntry(subMessage));
     let totalBytes = 0;
     for (let socket = 1; socket <= watchers; socket += 1) {
         totalBytes += encodeBatchFrame(socket, entries).byteLength;
