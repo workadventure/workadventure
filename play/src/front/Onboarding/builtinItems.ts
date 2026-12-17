@@ -56,6 +56,7 @@ export const builtinItems: BuiltinOnboardingItem[] = [
     },
     // The newest release first: only the first pending announcement shows. A version is added here when it is
     // released, never by a feature PR (see docs/agent/release-notes.md).
+    releaseNotes("1.36"),
     releaseNotes("1.35"),
     ...tips,
 ];

@@ -42,13 +42,15 @@ const CONVERSATION_TIPS = [
 ];
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
+/** The newest release notes: marked over, so that the tests of `ANNOUNCEMENT_ID` see it. */
+const LATEST_ANNOUNCEMENT_ID = "wa.announcement.v1.36";
 /** The draft of `maps/tests/e2e-onboarding.json`, the world's onboarding file set by `setWorldOnboarding()`. */
 const WORLD_DRAFT_ID = "e2e-draft";
 /**
  * The built-in items that start by themselves at load. A test marks over the ones it does not test: one still pending
  * would start first and set off the quiet period. A new built-in announcement goes in here.
  */
-const AT_LOAD = [TUTORIAL_ID, ANNOUNCEMENT_ID];
+const AT_LOAD = [TUTORIAL_ID, LATEST_ANNOUNCEMENT_ID, ANNOUNCEMENT_ID];
 /**
  * The tips of the admins the tests log in as: from day 2, the announcement tip starts at load, and those of Configure my
  * room start when the map editor opens. Marked over like `AT_LOAD`.
