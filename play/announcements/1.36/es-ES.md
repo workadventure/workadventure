@@ -5,7 +5,6 @@ WorkAdventure ahora te muestra consejos breves sobre funciones que aún no has p
 ### También en esta versión
 
 - En una burbuja, los Wokas se giran para mirarse
-- Pantallas compartidas más nítidas en las reuniones grandes
 - Las salas del mundo en una cuadrícula en la que puedes buscar, y una lista de grabaciones rediseñada
 - En un ordenador, instala la aplicación de escritorio desde tu menú de perfil
 - En la aplicación de escritorio, elige si la miniventana se queda por encima de las demás ventanas

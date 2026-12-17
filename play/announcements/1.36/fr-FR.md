@@ -5,7 +5,6 @@ WorkAdventure vous montre désormais de courtes astuces sur les fonctionnalités
 ### Aussi dans cette version
 
 - Dans une bulle, les Wokas se tournent les uns vers les autres
-- Des partages d'écran plus nets dans les grandes réunions
 - Les salles du monde dans une grille où vous pouvez chercher, et une liste des enregistrements repensée
 - Sur un ordinateur, installez l'application de bureau depuis votre menu de profil
 - Dans l'application de bureau, choisissez si la mini-fenêtre reste au-dessus des autres fenêtres

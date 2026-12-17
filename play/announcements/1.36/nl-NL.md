@@ -5,7 +5,6 @@ WorkAdventure laat je nu korte tips zien over functies die je nog niet hebt gepr
 ### Ook in deze versie
 
 - In een bubbel draaien de Woka's zich naar elkaar toe
-- Scherpere schermdelingen in grote vergaderingen
 - De ruimtes van de wereld in een raster dat je kunt doorzoeken, en een vernieuwde lijst met opnames
 - Installeer op een computer de desktop-app via je profielmenu
 - Kies in de desktop-app of het minivenster boven andere vensters blijft
