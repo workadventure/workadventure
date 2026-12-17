@@ -80,7 +80,6 @@ class OpenIDClient {
         providerId: string | undefined,
         providerScopes: string[] | undefined,
         loginHint?: string,
-        desktop?: "true",
     ): Promise<{ loginUri: string; state: string; codeVerifier: string }> {
         return this.initClient().then((client) => {
             if (!OPID_SCOPE.includes("email") || !OPID_SCOPE.includes("openid")) {
@@ -121,9 +120,6 @@ class OpenIDClient {
                 providerScopes,
                 // Standard OIDC: the provider pre-fills the email on its login page.
                 login_hint: loginHint,
-                // A sign-in from the desktop app: the WorkAdventure administration then answers "Anonymous"
-                // with prompt=none (login_required), which /openid-callback hands back to the app.
-                desktop,
                 code_challenge,
                 code_challenge_method: "S256",
             });
