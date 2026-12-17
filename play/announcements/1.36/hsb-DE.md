@@ -8,7 +8,6 @@ WorkAdventure gets new features. Find all the tips and these notes again, or tur
 ### Also in this release
 
 - In a bubble, Wokas turn to face each other
-- Sharper screen shares in large meetings
 - The rooms of the world in a grid you can search, and a redesigned list of recordings
 - On a computer, install the desktop app from your profile menu
 - In the desktop app, choose whether the mini window stays on top of other windows

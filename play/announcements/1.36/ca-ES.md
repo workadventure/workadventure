@@ -5,7 +5,6 @@ WorkAdventure ara et mostra consells breus sobre funcions que encara no has prov
 ### També en aquesta versió
 
 - En una bombolla, els Wokas es giren per mirar-se
-- Pantalles compartides més nítides a les reunions grans
 - Les sales del món en una graella on pots cercar, i una llista d'enregistraments redissenyada
 - En un ordinador, instal·la l'aplicació d'escriptori des del menú del teu perfil
 - A l'aplicació d'escriptori, tria si la minifinestra es queda per sobre de les altres finestres

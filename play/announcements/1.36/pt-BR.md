@@ -5,7 +5,6 @@ O WorkAdventure agora mostra dicas curtas sobre recursos que você ainda não ex
 ### Também nesta versão
 
 - Em uma bolha, os Wokas se viram uns para os outros
-- Compartilhamentos de tela mais nítidos em reuniões grandes
 - As salas do mundo em uma grade com busca, e uma lista de gravações redesenhada
 - Em um computador, instale o aplicativo desktop pelo seu menu de perfil
 - No aplicativo desktop, escolha se a minijanela fica por cima das outras janelas

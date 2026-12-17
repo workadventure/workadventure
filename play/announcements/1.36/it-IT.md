@@ -5,7 +5,6 @@ WorkAdventure ora ti mostra brevi suggerimenti sulle funzioni che non hai ancora
 ### Anche in questa versione
 
 - In una bolla, i Woka si girano uno verso l'altro
-- Condivisioni dello schermo più nitide nelle riunioni numerose
 - Le stanze del mondo in una griglia in cui puoi cercare, e un elenco delle registrazioni ridisegnato
 - Su un computer, installa l'app desktop dal menu del tuo profilo
 - Nell'app desktop, scegli se la mini finestra resta sopra le altre finestre

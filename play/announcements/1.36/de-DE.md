@@ -5,7 +5,6 @@ WorkAdventure zeigt Ihnen jetzt kurze Tipps zu Funktionen, die Sie noch nicht au
 ### Außerdem in dieser Version
 
 - In einer Blase drehen sich die Wokas zueinander
-- Schärfere Bildschirmfreigaben in großen Besprechungen
 - Die Räume der Welt in einem durchsuchbaren Raster und eine neu gestaltete Liste der Aufnahmen
 - Installieren Sie auf einem Computer die Desktop-App über Ihr Profilmenü
 - Legen Sie in der Desktop-App fest, ob das Mini-Fenster über anderen Fenstern bleibt
