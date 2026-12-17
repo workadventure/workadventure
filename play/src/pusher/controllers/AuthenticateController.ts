@@ -173,7 +173,6 @@ export class AuthenticateController extends BaseHttpController {
                 query.providerId,
                 query.providerScopes,
                 query.login_hint,
-                desktopCallbackUrl ? "true" : undefined,
             );
             res.cookie("playUri", query.playUri, {
                 ...OIDC_COOKIE_OPTIONS,
@@ -432,7 +431,7 @@ export class AuthenticateController extends BaseHttpController {
 
             // The user did not sign in: "Anonymous" on the WorkAdventure administration's login page
             // (login_required), or declined at the provider (access_denied). Back to the world without a
-            // token; the desktop app learns it through its loopback, else the game would open in the browser.
+            // token, through the app's loopback for a desktop sign-in.
             if (req.query.error === "login_required" || req.query.error === "access_denied") {
                 res.clearCookie("playUri", { path: "/" });
                 res.clearCookie("desktopAuth", { path: "/" });
