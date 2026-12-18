@@ -295,8 +295,6 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
     const openedAt = Date.now();
     // Every message acted on: a deleted last message brings back an older one, not news.
     const seenMessageIds = new Set<string>();
-    let nearbyUnread = 0;
-    let nearbyMentions = 0;
 
     /** Called with a conversation's last message each time its messages change: acts once per new message. */
     const onLastMessage = (
@@ -314,11 +312,7 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
         const visible = get(visibleId) === id;
         const sentAt = message.date instanceof Date ? message.date.getTime() : 0;
         // Read as it comes only while the user is in the mini window: it may stay open while they are away.
-        if (visible && id !== NEARBY_CONVERSATION_ID && isLooking()) roomOf(id)?.setTimelineAsRead();
-        if (id === NEARBY_CONVERSATION_ID && !visible && !message.isMyMessage && sentAt >= openedAt) {
-            nearbyUnread++;
-            if (mentionsMe) nearbyMentions++;
-        }
+        if (visible && isLooking()) conversationRoom(id)?.setTimelineAsRead();
         const show = shouldPreviewMessage({
             mine: message.isMyMessage,
             sentAt,
@@ -356,12 +350,15 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
         }
     };
 
+    const conversationRoom = (id: string): ChatRoom | undefined =>
+        id === NEARBY_CONVERSATION_ID ? nearbyRoom() : roomOf(id);
+
     let selectedUnsubscribe: Unsubscriber | undefined;
     const streamSelected = () => {
         selectedUnsubscribe?.();
         selectedUnsubscribe = undefined;
         const id = get(selectedId);
-        const room = id === null ? undefined : id === NEARBY_CONVERSATION_ID ? nearbyRoom() : roomOf(id);
+        const room = id === null ? undefined : conversationRoom(id);
         if (!id || !room) {
             selected.set(null);
             return;
@@ -480,13 +477,18 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
                     roomUnsubscribe = manager.activeRoomStore.subscribe((room) => {
                         messagesUnsubscribe?.();
                         messagesUnsubscribe = undefined;
-                        // Another bubble, another conversation: its unread count starts over.
-                        nearbyUnread = 0;
-                        nearbyMentions = 0;
                         if (!room) {
                             nearby.set(null);
                         } else {
-                            messagesUnsubscribe = room.messages.subscribe((messages) => {
+                            // The room's own counters, the ones the main window's chat shows.
+                            const emit = () => {
+                                const messages = get(room.messages);
+                                const unreadCount = get(room.unreadNotificationCount);
+                                // The room counts a message after pushing it: read it here, once counted.
+                                if (unreadCount > 0 && get(visibleId) === NEARBY_CONVERSATION_ID && isLooking()) {
+                                    room.setTimelineAsRead();
+                                    return;
+                                }
                                 const last = lastMessage(messages);
                                 onLastMessage(
                                     {
@@ -503,11 +505,18 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
                                     kind: "nearby",
                                     preview: last.preview,
                                     lastActivityAt: last.at,
-                                    unreadCount: nearbyUnread,
-                                    highlightCount: nearbyMentions,
+                                    unreadCount,
+                                    // The room flags a mention without counting them: show its count as a mention, as the main window does.
+                                    highlightCount: get(room.hasUnreadMentions) ? unreadCount : 0,
                                     woka: get(currentPlayerWokaStore),
                                 });
-                            });
+                            };
+                            const roomUnsubscribers = [
+                                room.messages.subscribe(emit),
+                                room.unreadNotificationCount.subscribe(emit),
+                                room.hasUnreadMentions.subscribe(emit),
+                            ];
+                            messagesUnsubscribe = () => roomUnsubscribers.forEach((unsubscribe) => unsubscribe());
                         }
                         if (get(selectedId) === NEARBY_CONVERSATION_ID) streamSelected();
                     });
@@ -534,15 +543,7 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
             visibleId.set(id);
             if (id === null) return;
             if (get(preview)?.conversationId === id) preview.set(null);
-            if (id === NEARBY_CONVERSATION_ID) {
-                nearbyUnread = 0;
-                nearbyMentions = 0;
-                nearby.update((conversation) =>
-                    conversation ? { ...conversation, unreadCount: 0, highlightCount: 0 } : conversation,
-                );
-            } else {
-                roomOf(id)?.setTimelineAsRead();
-            }
+            conversationRoom(id)?.setTimelineAsRead();
         },
         selected: { subscribe: selected.subscribe } as Readable<{
             id: string;
@@ -552,7 +553,7 @@ export function createMiniWindowChat(isLooking: () => boolean = () => true) {
         /** Open a conversation, marking it read: the user chose it. */
         open(id: string) {
             selectedId.set(id);
-            if (id !== NEARBY_CONVERSATION_ID) roomOf(id)?.setTimelineAsRead();
+            conversationRoom(id)?.setTimelineAsRead();
             streamSelected();
         },
         /** Existing DM only: the compact surface never creates rooms. */
