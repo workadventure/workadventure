@@ -73,7 +73,10 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
     private inputVideo: HTMLVideoElement | null = null;
     private outputStream: MediaStream | null = null;
     private timeoutId: ReturnType<typeof setTimeout> | null = null;
+    // Bumped when the scheduled frame is cancelled, so that a worker tick already on its way is ignored.
+    private tickId = 0;
     private frameIntervalMs = 1000 / DEFAULT_FRAME_RATE;
+    private frameStartedAt = 0;
     private frameInFlight = false;
     private activeFrameId: number | null = null;
     private nextFrameId = 1;
@@ -186,6 +189,11 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
                 return;
             case "fatal":
                 this.fail(deserializeError(message.error));
+                return;
+            case "tick":
+                if (message.tickId === this.tickId) {
+                    this.processFrame();
+                }
                 return;
             case "stats":
                 if (this.statsUntilSample > 0 && this.config.mode !== "none" && --this.statsUntilSample === 0) {
@@ -430,7 +438,8 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
                 track.stop();
             }
         }
-        const outputStream = outputCanvas.captureStream(frameRate);
+        // No frame rate: the canvas is already drawn at the camera's, and Firefox drops frames when one is given.
+        const outputStream = outputCanvas.captureStream();
         this.outputStream = outputStream;
         for (const audioTrack of inputStream.getAudioTracks()) {
             outputStream.addTrack(audioTrack);
@@ -458,6 +467,7 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
         ) {
             return;
         }
+        this.frameStartedAt = performance.now();
         if (!outputCanvas.width || !outputCanvas.height || !inputVideo.videoWidth || inputVideo.readyState < 2) {
             this.scheduleNextFrame();
             return;
@@ -507,10 +517,18 @@ export class MediaPipeTasksVisionWorkerTransformer implements BackgroundTransfor
         if (this.closed || !this.processingEnabled || !this.outputStream || this.config.mode === "none") {
             return;
         }
-        this.timeoutId = setTimeout(() => this.processFrame(), this.frameIntervalMs);
+        // Counted from the start of the previous frame: its round trip through the worker is part of the interval.
+        const delayMs = Math.max(0, this.frameStartedAt + this.frameIntervalMs - performance.now());
+        if (document.hidden) {
+            // Browsers run the timers of a hidden page once per second at most, but not those of its workers.
+            this.postToWorker({ type: "schedule-tick", tickId: this.tickId, delayMs });
+            return;
+        }
+        this.timeoutId = setTimeout(() => this.processFrame(), delayMs);
     }
 
     private cancelScheduledFrame(): void {
+        this.tickId++;
         if (this.timeoutId) {
             clearTimeout(this.timeoutId);
             this.timeoutId = null;
