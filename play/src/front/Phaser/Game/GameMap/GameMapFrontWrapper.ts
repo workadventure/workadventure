@@ -1003,7 +1003,13 @@ export class GameMapFrontWrapper {
         if (yIndex >= height || yIndex < 0 || xIndex >= width || xIndex < 0) {
             return false;
         }
-        if (this.collisionGrid[yIndex][xIndex] !== 0) {
+        // MeetingRoom and PersonalDesk tiles only weigh on pathfinding
+        const tileType = this.collisionGrid[yIndex][xIndex];
+        if (
+            tileType !== PathTileType.Walkable &&
+            tileType !== PathTileType.MeetingRoom &&
+            tileType !== PathTileType.PersonalDesk
+        ) {
             return false;
         }
         return true;
