@@ -1,17 +1,32 @@
-## Die Desktop-App ist keine Beta mehr
+## Die Desktop-App ist für alle verfügbar!
 
-Wenn jemand zu Ihnen kommt, während Sie in einer anderen Anwendung arbeiten, öffnet sich ein Mini-Fenster mit dem Gespräch, über jeder Anwendung und auf jedem Bildschirm. Sie sehen sofort, wer da ist, und können antworten, ohne den richtigen Tab zu suchen. Die Desktop-App ist jetzt stabil: [Laden Sie sie herunter](https://workadventu.re/download/) für Windows, macOS oder Linux, oder installieren Sie sie über Ihr Profilmenü.
+Endlich! Sie können jetzt die WorkAdventure-Desktop-App für Windows, macOS oder Linux herunterladen und damit mit Ihren Kolleginnen und Kollegen in Verbindung bleiben, während Sie in anderen Anwendungen arbeiten.
+
+Im Vergleich zur bisherigen PWA (Progressive Web App) hat die Desktop-App einige Vorteile:
+
+- Sie kann **automatisch starten**, wenn Sie sich an Ihrem Computer anmelden, damit Sie kein Gespräch verpassen.
+- Sie kann **das „Bild-in-Bild“-Mini-Fenster öffnen**, über jeder Anwendung, sobald jemand in WorkAdventure zu Ihnen kommt, damit Sie antworten können, ohne den Tab zu wechseln.
+- Außerdem können Zuschauer auf dem Bildschirm, den die vortragende Person teilt, **Anmerkungen machen und zeichnen**.
+
+<a class="btn btn-secondary btn-lg" href="https://workadventu.re/download/"><span class="btn-label">Herunterladen</span></a>
+
+[![Das Mini-Fenster der Desktop-App über einer Präsentation](mini-window.webp)](https://workadventu.re/download/)
 
 ---
 
-## Tipps, wenn sie helfen
+## Tipps und „Neuigkeiten“
 
-WorkAdventure zeigt Ihnen jetzt kurze Tipps zu Funktionen, die Sie noch nicht ausprobiert haben, etwa auf einem geteilten Bildschirm zeichnen oder einen Bereich in einen Besprechungsraum verwandeln, genau dann, wenn sie nützlich sind. Auch dieses Fenster mit den Neuerungen ist neu: Es öffnet sich, wenn WorkAdventure neue Funktionen bekommt. Alle Tipps und diese Hinweise finden Sie wieder im Menü **Hilfe & Tutorials**, wo Sie die Tipps auch ausschalten können.
+WorkAdventure zeigt Ihnen jetzt kurze Tipps zu Funktionen, die Sie noch nicht ausprobiert haben, etwa auf einem geteilten Bildschirm zeichnen oder einen Bereich in einen Besprechungsraum verwandeln, genau dann, wenn sie nützlich sind.
+
+![Ein Tipp zeigt während eines Gesprächs auf die Schaltfläche zum Sperren](lock-tip.webp)
+
+Auch dieses Fenster mit den Neuigkeiten ist neu: Es öffnet sich, wenn WorkAdventure neue Funktionen bekommt.
+
+Sie möchten diese Tipps nicht sehen? Nutzer können auf die Schaltfläche „Keine Tipps mehr anzeigen“ klicken. Administratoren können diese Tipps für ihre Welt deaktivieren. Außerdem können sie eigene Tipps für ihre Nutzer erstellen.
 
 ### Außerdem in dieser Version
 
-- In einer Blase drehen sich die Wokas zueinander
-- Die Räume der Welt in einem durchsuchbaren Raster und eine neu gestaltete Liste der Aufnahmen
-- Legen Sie in der Desktop-App fest, ob das Mini-Fenster über anderen Fenstern bleibt
+- In einer Blase schauen sich die Wokas beim Reden an
+- Bessere Leistung in großen Welten
 
 Lesen Sie die [vollständigen Versionshinweise](https://workadventu.re/release/workadventure-1-36-stable-desktop-app-and-tips/) für alle Details.
