@@ -122,8 +122,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Los objetos pueden hacer más",
-            text: "Haz clic en un objeto del mapa para añadirle un enlace, un archivo o un sonido.",
+            title: "Hacer interactivo el objeto",
+            text: "Haga clic en el objeto resaltado en el mapa. Después podrá elegir documentos, páginas web o sonidos para adjuntar a este objeto.",
+            options: "Añada aquí un enlace, un archivo o un sonido. Por ejemplo, el programa del día en un cartel.",
         },
         upload: {
             title: "Tus propias imágenes",

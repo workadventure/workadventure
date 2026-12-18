@@ -122,8 +122,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Els objectes poden fer més",
-            text: "Fes clic a un objecte del mapa per afegir-hi un enllaç, un fitxer o un so.",
+            title: "Fer interactiu l'objecte",
+            text: "Feu clic a l'objecte ressaltat al mapa. Després podreu triar documents, pàgines web o sons per adjuntar a aquest objecte.",
+            options: "Afegiu aquí un enllaç, un fitxer o un so. Per exemple, el programa del dia en un cartell.",
         },
         upload: {
             title: "Les teves pròpies imatges",

@@ -261,6 +261,14 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
         this.outlineColorStore.removePointedToEditColor();
     }
 
+    public setOnboardingOutlineColor(color: number): void {
+        this.outlineColorStore.setOnboardingColor(color);
+    }
+
+    public removeOnboardingOutlineColor(): void {
+        this.outlineColorStore.removeOnboardingColor();
+    }
+
     public pointerOverOutline(color: number): void {
         this.outlineColorStore.pointerOver(color);
     }

@@ -5,12 +5,15 @@ import { LL } from "../../i18n/i18n-svelte";
 import { showFloatingUi } from "../Utils/svelte-floatingui-show";
 import { gameManager } from "../Phaser/Game/GameManager";
 import type { GameScene } from "../Phaser/Game/GameScene";
+import type { Entity } from "../Phaser/ECS/Entity";
 import { hasMovedEventName } from "../Phaser/Player/Player";
 import { silentStore } from "../Stores/MediaStore";
+import { mapEditorSelectedEntityPrefabStore, mapEditorSelectedEntityStore } from "../Stores/MapEditorStore";
 import OnboardingPopover from "../Components/Onboarding/OnboardingPopover.svelte";
 import OnboardingModal from "../Components/Onboarding/OnboardingModal.svelte";
 import MovementStepView from "../Components/Onboarding/Steps/MovementStep.svelte";
 import type {
+    MapObjectStep,
     ModalStep,
     MovementStep,
     OnboardingStep,
@@ -20,6 +23,7 @@ import type {
 import type { ItemRun } from "./ItemRunner";
 import { anchorClicked, anchorNode, anchorsChanged, revealAnchor } from "./OnboardingAnchors";
 import { startSimulatedConversation } from "./SimulatedConversation";
+import { objectsInView } from "./objectsInView";
 import { renderMarkdown, renderPages } from "./renderMarkdown";
 
 /** Where the step stands among the steps that show. */
@@ -299,6 +303,100 @@ const simulatedConversation: StepKind<SimulatedConversationStep> = (step, run, v
     return popover({ ...step, type: "popover", anchor: "tutorial.simulatedUser" }, run, view);
 };
 
+/** The yellow of the objects the explorer points at. */
+const MAP_OBJECT_OUTLINE = 0xf9e82d;
+
+const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
+    const scene = gameManager.getCurrentGameScene();
+    const camera = scene.cameras.main;
+    // Among the objects in the view, the closest to its middle: the one least likely to be under a panel.
+    // ponytail: chosen once. If the user moves the view, the popover follows it, off screen too.
+    const { centerX, centerY } = camera.worldView;
+    let target: Entity | undefined;
+    let closest = Infinity;
+    for (const entity of objectsInView(scene)) {
+        const center = entity.getCenter();
+        const distance = Phaser.Math.Distance.Squared(center.x, center.y, centerX, centerY);
+        if (distance < closest) {
+            closest = distance;
+            target = entity;
+        }
+    }
+    const pointed = target;
+    if (!pointed) {
+        // Started from the Help menu with no object in the view. Later: the runner does not know this step yet.
+        const timer = setTimeout(run.anchorMissing);
+        return () => clearTimeout(timer);
+    }
+
+    // The game outlines the object, like the ones the map editor points at.
+    pointed.setOnboardingOutlineColor(MAP_OBJECT_OUTLINE);
+    // What the popover points at: an empty box over the object, which lets clicks through. Phaser keeps it on the
+    // object when the camera moves or zooms.
+    // ponytail: placed once. If someone moves the object meanwhile, the popover stays where it was.
+    const box = pointed.getBounds();
+    const marker = document.createElement("div");
+    Object.assign(marker.style, { width: `${box.width}px`, height: `${box.height}px` });
+    const markerElement = scene.add.dom(box.x, box.y, marker).setOrigin(0, 0);
+    markerElement.pointerEvents = "none";
+    // Phaser places it at the next render, and the game renders only when something changed.
+    scene.markDirty();
+    const onDestroy = (_object: unknown, fromScene: boolean) => {
+        // Someone deleted it, rather than the scene shutting down on a change of map.
+        if (!fromScene) {
+            run.back();
+        }
+    };
+    pointed.once(Phaser.GameObjects.Events.DESTROY, onDestroy);
+    const closePopover = showFloatingUi(
+        marker,
+        OnboardingPopover,
+        {
+            title: step.title?.(),
+            html: renderMarkdown(step.text()),
+            image: step.image,
+            video: step.video,
+            position: view.position,
+            total: view.total,
+            showNext: false,
+            onNext: run.complete,
+            onClose: run.dismiss,
+            onOptOut: run.optOut,
+        },
+        { placement: "top" },
+        12,
+    );
+
+    // Later, like above: the store calls back at once when an object is already selected.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = (action: () => void) => {
+        clearTimeout(timer);
+        timer = setTimeout(action, LOST_GRACE_MS);
+    };
+    const unsubscribeSelected = mapEditorSelectedEntityStore.subscribe((entity) => entity && later(run.complete));
+    // An object picked in the list: the next click on the map places one, and selects nothing.
+    const unsubscribePicked = mapEditorSelectedEntityPrefabStore.subscribe((prefab) => prefab && later(run.back));
+    // The object list went away with no object selected: another tool, or the map editor closed.
+    const unsubscribeAnchors = anchorsChanged.subscribe(() => {
+        if (!anchorNode("mapEditor.entityList") && !get(mapEditorSelectedEntityStore)) {
+            later(() => !anchorNode("mapEditor.entityList") && !get(mapEditorSelectedEntityStore) && run.back());
+        }
+    });
+
+    return () => {
+        unsubscribeSelected();
+        unsubscribePicked();
+        unsubscribeAnchors();
+        clearTimeout(timer);
+        pointed.off(Phaser.GameObjects.Events.DESTROY, onDestroy);
+        closePopover();
+        pointed.removeOnboardingOutlineColor();
+        // A ring glides from the object to its options.
+        lastHighlight = { rect: marker.getBoundingClientRect(), document: marker.ownerDocument, at: Date.now() };
+        markerElement.destroy();
+    };
+};
+
 export function startStep(step: OnboardingStep, run: ItemRun, view: StepView): () => void {
     switch (step.type) {
         case "modal":
@@ -309,5 +407,7 @@ export function startStep(step: OnboardingStep, run: ItemRun, view: StepView): (
             return movement(step, run, view);
         case "simulatedConversation":
             return simulatedConversation(step, run, view);
+        case "mapObject":
+            return mapObject(step, run, view);
     }
 }

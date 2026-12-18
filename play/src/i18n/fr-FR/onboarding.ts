@@ -122,8 +122,10 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Les objets peuvent faire plus",
-            text: "Cliquez sur un objet de la carte pour lui ajouter un lien, un fichier ou un son.",
+            title: "Rendre l'objet interactif",
+            text: "Cliquez sur l'objet mis en évidence sur la carte. Vous pourrez ensuite choisir des documents, des pages web ou des sons à attacher à cet objet.",
+            options:
+                "Ajoutez ici un lien, un fichier ou un son. Par exemple, le programme de la journée sur une affiche.",
         },
         upload: {
             title: "Vos propres images",
