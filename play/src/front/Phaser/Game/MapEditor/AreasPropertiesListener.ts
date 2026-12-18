@@ -1,19 +1,14 @@
 import * as Phaser from "phaser";
-import { v4 as uuidv4 } from "uuid";
 import type {
     AreaData,
     AreaDataProperties,
     AreaDataProperty,
     FocusablePropertyData,
     TooltipPropertyData,
-    JitsiRoomPropertyData,
     ListenerMegaphonePropertyData,
     LockableAreaPropertyData,
     MatrixRoomPropertyData,
-    OpenFilePropertyData,
-    OpenWebsitePropertyData,
     PersonalAreaPropertyData,
-    PlayAudioPropertyData,
     SpeakerMegaphonePropertyData,
     LivekitRoomPropertyData,
     HighlightPropertyData,
@@ -28,17 +23,10 @@ import type { Member } from "@workadventure/messages";
 import { FilterType } from "@workadventure/messages";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import type { SpaceInterface } from "../../../Space/SpaceInterface";
-import { LL } from "../../../../i18n/i18n-svelte";
 import { analyticsClient } from "../../../Administration/AnalyticsClient";
-import { scriptUtils } from "../../../Api/ScriptUtils";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { Room } from "../../../Connection/Room";
-import { ADMIN_URL, JITSI_PRIVATE_MODE, JITSI_URL } from "../../../Enum/EnvironmentVariable";
-import {
-    audioManagerFileStore,
-    audioManagerVisibilityStore,
-    audioManagerVolumeStore,
-} from "../../../Stores/AudioManagerStore";
+import { ADMIN_URL } from "../../../Enum/EnvironmentVariable";
 import { chatVisibilityStore, chatZoneLiveStore } from "../../../Stores/ChatStore";
 /**
  * @DEPRECATED - This is the old way to show trigger message
@@ -47,7 +35,6 @@ import { chatVisibilityStore, chatZoneLiveStore } from "../../../Stores/ChatStor
 import {
     inJitsiStore,
     inLivekitStore,
-    inOpenWebsite,
     isListenerStore,
     isSpeakerStore,
     listenerWaitingMediaStore,
@@ -57,22 +44,10 @@ import {
     silentStore,
 } from "../../../Stores/MediaStore";
 import { externalMeetingEnded, externalMeetingStarted } from "../../../ExternalModule/ExternalMeetingAnalytics";
-import { jitsiMeetingEnded, jitsiMeetingStarted } from "../../../WebRtc/JitsiMeetingAnalytics";
 import { currentLiveStreamingSpaceStore, givenFloorSpaceStore } from "../../../Stores/MegaphoneStore";
 import { meetingRaiseHandStore, megaphoneRaiseHandSpacesStore } from "../../../Stores/RaiseHandZoneSettingsStore";
 import { notificationPlayingStore } from "../../../Stores/NotificationStore";
-import type { CoWebsite } from "../../../WebRtc/CoWebsite/CoWebsite";
-import { getImageCoWebsiteTitle, ImageCoWebsite, isImageCoWebsiteUrl } from "../../../WebRtc/CoWebsite/ImageCoWebsite";
-import { JitsiCoWebsite } from "../../../WebRtc/CoWebsite/JitsiCoWebsite";
-import { SimpleCoWebsite } from "../../../WebRtc/CoWebsite/SimpleCoWebsite";
-import { coWebsites } from "../../../Stores/CoWebsiteStore";
-import {
-    ON_ACTION_TRIGGER_BUTTON,
-    ON_ACTION_TRIGGER_ENTER,
-    ON_ICON_TRIGGER_BUTTON,
-} from "../../../WebRtc/LayoutManager";
 import { gameManager } from "../GameManager";
-import type { OpenCoWebsite } from "../GameMapPropertiesListener";
 import type { GameScene } from "../GameScene";
 import { mapEditorAskToClaimPersonalAreaStore } from "../../../Stores/MapEditorStore";
 import {
@@ -88,17 +63,11 @@ import type { Area } from "../../Entity/Area";
 import { extensionModuleStore } from "../../../Stores/GameSceneStore";
 import { type ChatRoom, hasChatRoomMembershipManagement } from "../../../Chat/Connection/ChatConnection";
 import { userIsConnected } from "../../../Stores/MenuStore";
-import { popupStore } from "../../../Stores/PopupStore";
 import { getMegaphoneSpaceFields } from "../../../Streaming/MegaphoneSpaceFields";
-import PopupCowebsite from "../../../Components/PopUp/PopupCowebsite.svelte";
-import JitsiPopup from "../../../Components/PopUp/PopUpJitsi.svelte";
-import PopUpTab from "../../../Components/PopUp/PopUpTab.svelte";
 import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
-import FilePopup from "../../../Components/PopUp/FilePopup.svelte";
 import { isInsidePersonalAreaStore } from "../../../Stores/PersonalDeskStore";
 import { currentPlayerLockableAreasStore, type LockableAreaEntry } from "../../../Stores/CurrentPlayerAreaLockStore";
 import { areaPropertyVariablesManagerStore } from "../../../Stores/AreaPropertyVariablesStore";
-import { touchScreenManager } from "../../../Touch/TouchScreenManager";
 
 import Rectangle = Phaser.Geom.Rectangle;
 import Color = Phaser.Display.Color;
@@ -134,19 +103,12 @@ export function getAreaProximitySpaceName(rawName: string, fallbackId: string): 
 export class AreasPropertiesListener {
     private scene: GameScene;
 
-    /**
-     * Opened by Areas only, per property
-     */
-    private openedCoWebsites = new Map<string, OpenCoWebsite>();
-    private coWebsitesActionTriggers = new Map<string, string>();
     private _isMicrophoneActiveBeforeLivekitRoom: boolean = false;
     private _isVideoActiveBeforeLivekitRoom: boolean = false;
     private _requestedMicrophoneStateSubscription: Unsubscriber | undefined;
     private _requestedCameraStateSubscription: Unsubscriber | undefined;
     private _areaPropertyVariablesSubscription: Unsubscriber | undefined;
     private _variableChangesSubscription: Unsubscriber | undefined;
-
-    private actionTriggerCallback: Map<string, () => void> = new Map<string, () => void>();
 
     /**
      * Tracks active megaphone zones the player is currently inside.
@@ -162,8 +124,11 @@ export class AreasPropertiesListener {
      */
     private enteredMatrixRoomIds = new Map<string, symbol>();
 
+    private readonly handlers: GameScene["propertyHandlers"];
+
     constructor(scene: GameScene) {
         this.scene = scene;
+        this.handlers = scene.propertyHandlers;
 
         // Subscribe to area property variable changes to update lock state store
         // We subscribe to the manager store to handle cases where the manager is set later
@@ -381,11 +346,11 @@ export class AreasPropertiesListener {
         this.abortControllers.set(property.id, abortController);
         switch (property.type) {
             case "openWebsite": {
-                this.handleOpenWebsitePropertyOnEnter(property, areaData);
+                this.handlers.openWebsite.onEnter(property, areaData);
                 break;
             }
             case "playAudio": {
-                this.handlePlayAudioPropertyOnEnter(property);
+                this.handlers.playAudio.onEnter(property);
                 break;
             }
             case "focusable": {
@@ -403,7 +368,7 @@ export class AreasPropertiesListener {
                 break;
             }
             case "jitsiRoomProperty": {
-                this.handleJitsiRoomPropertyOnEnter(property);
+                this.handlers.jitsiRoomProperty.onEnter(property);
                 break;
             }
             case "livekitRoomProperty": {
@@ -463,9 +428,9 @@ export class AreasPropertiesListener {
                 break;
             }
             case "openFile": {
-                this.handleOpenFileOnEnter(property, areaData, abortController.signal).catch((error) =>
-                    console.error("Error opening File:", error),
-                );
+                this.handlers.openFile
+                    .onEnter(property, areaData, abortController.signal)
+                    .catch((error) => console.error("Error opening File:", error));
                 break;
             }
 
@@ -495,12 +460,12 @@ export class AreasPropertiesListener {
 
         switch (type) {
             case "openWebsite": {
-                this.handleOpenWebsitePropertiesOnLeave(oldProperty);
-                this.handleOpenWebsitePropertyOnEnter(newProperty, area);
+                this.handlers.openWebsite.onLeave(oldProperty);
+                this.handlers.openWebsite.onEnter(newProperty, area);
                 break;
             }
             case "playAudio": {
-                this.handlePlayAudioPropertyOnUpdate(newProperty);
+                this.handlers.playAudio.onUpdate(newProperty);
                 break;
             }
             case "focusable": {
@@ -512,8 +477,8 @@ export class AreasPropertiesListener {
                 break;
             }
             case "jitsiRoomProperty": {
-                this.handleJitsiRoomPropertyOnLeave(oldProperty);
-                this.handleJitsiRoomPropertyOnEnter(newProperty);
+                this.handlers.jitsiRoomProperty.onLeave();
+                this.handlers.jitsiRoomProperty.onEnter(newProperty);
                 break;
             }
             case "livekitRoomProperty": {
@@ -581,10 +546,10 @@ export class AreasPropertiesListener {
                 break;
             }
             case "openFile": {
-                this.handleOpenFileOnLeave(oldProperty);
-                this.handleOpenFileOnEnter(newProperty, area, newAbortController.signal).catch((error) =>
-                    console.error("Error opening file:", error),
-                );
+                this.handlers.openFile.onLeave(oldProperty);
+                this.handlers.openFile
+                    .onEnter(newProperty, area, newAbortController.signal)
+                    .catch((error) => console.error("Error opening file:", error));
                 break;
             }
             case "silent":
@@ -603,11 +568,11 @@ export class AreasPropertiesListener {
 
         switch (property.type) {
             case "openWebsite": {
-                this.handleOpenWebsitePropertiesOnLeave(property);
+                this.handlers.openWebsite.onLeave(property);
                 break;
             }
             case "playAudio": {
-                this.handlePlayAudioPropertyOnLeave();
+                this.handlers.playAudio.onLeave();
                 break;
             }
             case "focusable": {
@@ -619,7 +584,7 @@ export class AreasPropertiesListener {
                 break;
             }
             case "jitsiRoomProperty": {
-                this.handleJitsiRoomPropertyOnLeave(property);
+                this.handlers.jitsiRoomProperty.onLeave();
                 break;
             }
             case "livekitRoomProperty": {
@@ -664,7 +629,7 @@ export class AreasPropertiesListener {
                 break;
             }
             case "openFile": {
-                this.handleOpenFileOnLeave(property);
+                this.handlers.openFile.onLeave(property);
                 break;
             }
             default: {
@@ -677,173 +642,6 @@ export class AreasPropertiesListener {
         const highlightProperty = area.properties?.find((property) => property.type === "highlight");
         if (highlightProperty) {
             this.handleHighlightPropertyOnEnter(area, highlightProperty);
-        }
-    }
-
-    private handlePlayAudioPropertyOnEnter(property: PlayAudioPropertyData): void {
-        // playAudioLoop is supposedly deprecated. Should we ignore it?
-        audioManagerFileStore.playAudio(property.audioLink, this.scene.getMapUrl(), property.volume);
-        audioManagerVisibilityStore.set("visible");
-    }
-
-    private handleOpenWebsitePropertyOnEnter(property: OpenWebsitePropertyData, areaData?: AreaData): void {
-        if (!property.link) {
-            return;
-        }
-
-        const actionId = "openWebsite-" + uuidv4();
-
-        if (property.newTab) {
-            const forceTrigger = localUserStore.getForceCowebsiteTrigger();
-            if (forceTrigger || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
-                this.coWebsitesActionTriggers.set(property.id, actionId);
-                let message = property.triggerMessage;
-                if (message === undefined) {
-                    message = touchScreenManager.detectPrimaryTouchDevice()
-                        ? get(LL).trigger.mobile.newTab()
-                        : get(LL).trigger.newTab();
-                }
-
-                popupStore.addPopup(
-                    PopUpTab,
-                    {
-                        message: message,
-                        click: () => {
-                            popupStore.removePopup(actionId);
-                            scriptUtils.openTab(property.link as string);
-                        },
-                        userInputManager: this.scene.userInputManager,
-                    },
-                    actionId,
-                );
-
-                // Create callback and play text message
-                // NEW CODE BEFORE REDESIGN. TODO: choose if we keep it
-                /*const callback = () => {
-                    scriptUtils.openTab(property.link as string), this.scene.CurrentPlayer.destroyText(actionId);
-                    this.scene.userInputManager.removeSpaceEventListener(callback);
-                    this.actionTriggerCallback.delete(actionId);
-                };
-                this.scene.CurrentPlayer.playText(actionId, `${message}`, -1, callback);
-                this.scene.userInputManager?.addSpaceEventListener(callback);
-                this.actionTriggerCallback.set(actionId, callback);*/
-
-                /**
-                 * @DEPRECATED - This is the old way to show trigger message
-                 layoutManagerActionStore.addAction({
-                 uuid: actionId,
-                 type: "message",
-                 message: message,
-                 click: () => {
-                 popupStore.removePopup(actionId);
-                 scriptUtils.openTab(property.link as string);
-                 },
-                 userInputManager: this.scene.userInputManager,
-                 });
-                 */
-            } else {
-                scriptUtils.openTab(property.link);
-            }
-            return;
-        }
-
-        if (this.openedCoWebsites.has(property.id)) {
-            return;
-        }
-
-        const coWebsiteOpen: OpenCoWebsite = {
-            actionId: actionId,
-        };
-
-        this.openedCoWebsites.set(property.id, coWebsiteOpen);
-
-        if (localUserStore.getForceCowebsiteTrigger() || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
-            let message = property.triggerMessage;
-            if (!message) {
-                message = touchScreenManager.detectPrimaryTouchDevice()
-                    ? get(LL).trigger.mobile.cowebsite()
-                    : get(LL).trigger.cowebsite();
-            }
-
-            this.coWebsitesActionTriggers.set(property.id, actionId);
-
-            popupStore.addPopup(
-                PopupCowebsite,
-                {
-                    message: message,
-                    click: () => {
-                        this.openCoWebsiteFunction(property, coWebsiteOpen, actionId, {
-                            targetUrl: this.toCanonicalCowebsiteTargetUrl(property.link ?? ""),
-                            triggerProperty: "openWebsite",
-                            areaId: areaData?.id,
-                            areaName: areaData?.name,
-                        });
-                    },
-                    userInputManager: this.scene.userInputManager,
-                },
-                actionId,
-            );
-
-            // Create callback and play text message
-            // TODO: This is the new popups before the new design. Choose if we keep it or not.
-            /*const callback = () => {
-                this.openCoWebsiteFunction(property, coWebsiteOpen, actionId);
-                this.scene.CurrentPlayer.destroyText(actionId);
-                this.scene.userInputManager.removeSpaceEventListener(callback);
-                this.actionTriggerCallback.delete(actionId);
-            };
-            this.scene.CurrentPlayer.playText(actionId, `${message}`, -1, callback);
-            this.scene.userInputManager?.addSpaceEventListener(callback);
-            this.actionTriggerCallback.set(actionId, callback);*/
-
-            /**
-             * @DEPRECATED - This is the old way to show trigger message
-             layoutManagerActionStore.addAction({
-             uuid: actionId,
-             type: "message",
-             message: message,
-             click: () => {
-             this.openCoWebsiteFunction(property, coWebsiteOpen, actionId);
-             },
-             userInputManager: this.scene.userInputManager,
-             },
-             actionId
-             );*/
-        } else if (property.trigger === ON_ICON_TRIGGER_BUTTON) {
-            let url = property.link ?? "";
-            try {
-                url = scriptUtils.getWebsiteUrl(property.link ?? "");
-            } catch (e) {
-                console.error("Error on getWebsiteUrl: ", e);
-            }
-            const coWebsite = new SimpleCoWebsite(
-                new URL(url, this.scene.mapUrlFile),
-                property.allowAPI,
-                property.policy,
-                property.width,
-                property.closable,
-                property.hideUrl,
-            );
-
-            coWebsiteOpen.coWebsite = coWebsite;
-
-            coWebsites.add(coWebsite, undefined, {
-                targetUrl: this.toCanonicalCowebsiteTargetUrl(property.link ?? ""),
-                triggerProperty: "openWebsite",
-                areaId: areaData?.id,
-                areaName: areaData?.name,
-            });
-
-            //user in zone to open cowesite with only icon
-            inOpenWebsite.set(true);
-        }
-        if (property.trigger == undefined || property.trigger === ON_ACTION_TRIGGER_ENTER) {
-            this.openCoWebsiteFunction(property, coWebsiteOpen, actionId, {
-                targetUrl: this.toCanonicalCowebsiteTargetUrl(property.link ?? ""),
-                triggerProperty: "openWebsite",
-                areaId: areaData?.id,
-                areaName: areaData?.name,
-            });
         }
     }
 
@@ -948,125 +746,6 @@ export class AreasPropertiesListener {
         this.scene.focusFx.setTargetDarkness(property.opacity);
         this.scene.focusFx.setTransitionDuration(property.duration);
         this.scene.focusFx.show();
-    }
-
-    private handleJitsiRoomPropertyOnEnter(property: JitsiRoomPropertyData): void {
-        const openJitsiRoomFunction = async () => {
-            const roomName = Jitsi.slugifyJitsiRoomName(property.roomName, this.scene.roomUrl, property.noPrefix);
-            let jitsiUrl = property.jitsiUrl;
-
-            let jwt: string | undefined;
-            if (JITSI_PRIVATE_MODE && !jitsiUrl) {
-                if (!this.scene.connection) {
-                    console.info("Cannot connect to Jitsi. No connection to Pusher server.");
-                    return;
-                }
-                const answer = await this.scene.connection.queryJitsiJwtToken(roomName);
-                jwt = answer.jwt;
-                jitsiUrl = answer.url;
-            }
-
-            jitsiUrl = jitsiUrl || JITSI_URL;
-            if (jitsiUrl === undefined) {
-                throw new Error("Missing JITSI_URL environment variable or jitsiUrl parameter in the map.");
-            }
-
-            if (!jitsiUrl.startsWith("http://") && !jitsiUrl.startsWith("https://")) {
-                jitsiUrl = `https://${jitsiUrl}`;
-            }
-
-            let parsedUrl: URL;
-            try {
-                parsedUrl = new URL(jitsiUrl);
-            } catch (error) {
-                console.error("Invalid Jitsi URL:", jitsiUrl, error);
-                throw new Error(`Invalid Jitsi URL: ${jitsiUrl}`, { cause: error });
-            }
-
-            inJitsiStore.set(true);
-            jitsiMeetingStarted(roomName);
-
-            const coWebsite = new JitsiCoWebsite(
-                parsedUrl,
-                property.width,
-                property.closable,
-                roomName,
-                gameManager.getPlayerName() ?? "unknown",
-                jwt,
-                property.jitsiRoomConfig,
-                undefined,
-                property.jitsiRoomAdminTag ?? null,
-            );
-
-            coWebsites.add(coWebsite);
-
-            analyticsClient.trackAdminEvent("meeting.area_entered", {
-                roomId: this.scene.roomUrl,
-                meetingProvider: "jitsi",
-            });
-
-            popupStore.removePopup("jitsi");
-            // TODO: this is the code to remove the new design popup before the "new design"
-            /*this.scene.CurrentPlayer.destroyText("jitsi");
-            const callback = this.actionTriggerCallback.get("jitsi");
-            if (callback) {
-                this.scene.userInputManager.removeSpaceEventListener(callback);
-                this.actionTriggerCallback.delete("jitsi");
-            }*/
-            /**
-             * @DEPRECATED - This is the old way to show trigger message
-             layoutManagerActionStore.removeAction("jitsi");
-             */
-        };
-
-        const forceTrigger = localUserStore.getForceCowebsiteTrigger();
-        if (forceTrigger || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
-            let message = property.triggerMessage;
-            if (message === undefined) {
-                message = touchScreenManager.detectPrimaryTouchDevice()
-                    ? get(LL).trigger.mobile.jitsiRoom()
-                    : get(LL).trigger.jitsiRoom();
-            }
-
-            popupStore.addPopup(
-                JitsiPopup,
-                {
-                    message: message,
-                    click: () => {
-                        openJitsiRoomFunction().catch((e) => console.error(e));
-                    },
-                    userInputManager: this.scene.userInputManager,
-                },
-                "jitsi",
-            );
-            //TODO: bode below is old "new design" popups before the new design. Choose i we keep it.
-            // Create callback and play text message
-            /*const callback = () => {
-                openJitsiRoomFunction().catch((e) => console.error(e));
-                this.scene.CurrentPlayer.destroyText("jitsi");
-                this.scene.userInputManager.removeSpaceEventListener(callback);
-                this.actionTriggerCallback.delete("jitsi");
-            };
-            this.scene.CurrentPlayer.playText("jitsi", `${message}`, -1, callback);
-            this.scene.userInputManager?.addSpaceEventListener(callback);
-            this.actionTriggerCallback.set("jitsi", callback);*/
-
-            /**
-             * @DEPRECATED - This is the old way to show trigger message
-             layoutManagerActionStore.addAction({
-             uuid: "jitsi",
-             type: "message",
-             message: message,
-             callback: () => {
-             openJitsiRoomFunction().catch((e) => console.error(e));
-             },
-             userInputManager: this.scene.userInputManager,
-             },
-             "jitsi"
-             );*/
-        } else {
-            openJitsiRoomFunction().catch((e) => console.error(e));
-        }
     }
 
     private async handleLivekitRoomPropertyOnEnter(
@@ -1263,69 +942,6 @@ export class AreasPropertiesListener {
         silentStore.setAreaSilent(true);
     }
 
-    private handleOpenWebsitePropertiesOnLeave(property: OpenWebsitePropertyData): void {
-        const openWebsiteProperty: string | null = property.link;
-
-        if (!openWebsiteProperty) {
-            return;
-        }
-
-        const coWebsiteOpen = this.openedCoWebsites.get(property.id);
-
-        if (coWebsiteOpen) {
-            const coWebsite = coWebsiteOpen.coWebsite;
-
-            if (coWebsite) {
-                coWebsites.remove(coWebsite);
-            }
-        }
-
-        this.openedCoWebsites.delete(property.id);
-
-        inOpenWebsite.set(false);
-
-        if (property.trigger == undefined || property.trigger === ON_ACTION_TRIGGER_ENTER) {
-            return;
-        }
-
-        const actionStore = get(popupStore);
-        const actionTriggerUuid = this.coWebsitesActionTriggers.get(property.id);
-        if (!actionTriggerUuid) {
-            return;
-        }
-
-        const action =
-            actionStore && actionStore.length > 0
-                ? actionStore.find((action) => action.uuid === actionTriggerUuid)
-                : undefined;
-
-        if (action) {
-            popupStore.removePopup(actionTriggerUuid);
-        }
-
-        this.scene.CurrentPlayer.destroyText(actionTriggerUuid);
-        const callback = this.actionTriggerCallback.get(actionTriggerUuid);
-        if (callback) {
-            this.scene.userInputManager.removeSpaceEventListener(callback);
-            this.actionTriggerCallback.delete(actionTriggerUuid);
-        }
-
-        /**
-         * @DEPRECATED - This is the old way to show trigger message
-         const actionStore = get(layoutManagerActionStore);
-         const action =
-         actionStore && actionStore.length > 0
-         ? actionStore.find((action) => action.uuid === actionTriggerUuid)
-         : undefined;
-
-         if (action) {
-         popupStore.removePopup(actionTriggerUuid);
-         }
-         */
-
-        this.coWebsitesActionTriggers.delete(property.id);
-    }
-
     private handleFocusablePropertiesOnLeave(property: FocusablePropertyData): void {
         if (!property) {
             return;
@@ -1342,35 +958,6 @@ export class AreasPropertiesListener {
 
     private handleSilentPropertyOnLeave(): void {
         silentStore.setAreaSilent(false);
-    }
-
-    private handlePlayAudioPropertyOnLeave(): void {
-        if (get(audioManagerFileStore) != "") audioManagerVolumeStore.stopSound(true);
-        if (get(audioManagerFileStore) != "") audioManagerFileStore.unloadAudio();
-        audioManagerVisibilityStore.set("hidden");
-    }
-
-    private handlePlayAudioPropertyOnUpdate(newProperty: PlayAudioPropertyData): void {
-        audioManagerFileStore.unloadAudio();
-        audioManagerFileStore.playAudio(newProperty.audioLink, this.scene.getMapUrl(), newProperty.volume);
-    }
-
-    private handleJitsiRoomPropertyOnLeave(property: JitsiRoomPropertyData): void {
-        popupStore.removePopup("jitsi");
-        // TODO: this is the code of the new old popups replaced by the new design. TODO: choose if we keep those.
-        /*this.scene.CurrentPlayer.destroyText("jitsi");
-        const callback = this.actionTriggerCallback.get("jitsi");
-        if (callback) {
-            this.scene.userInputManager.removeSpaceEventListener(callback);
-            this.actionTriggerCallback.delete("jitsi");
-        }*/
-        /**
-         * @DEPRECATED - This is the old way to show trigger message
-         layoutManagerActionStore.removeAction("jitsi");
-         */
-        coWebsites.keepOnly((coWebsite) => !(coWebsite instanceof JitsiCoWebsite));
-        inJitsiStore.set(false);
-        jitsiMeetingEnded();
     }
 
     private handlePersonalAreaPropertyOnLeave(property: PersonalAreaPropertyData, area?: Area): void {
@@ -1485,102 +1072,6 @@ export class AreasPropertiesListener {
         if (this.scene.connection && property.serverData?.matrixRoomId) {
             this.scene.connection.emitLeaveChatRoomArea(property.serverData.matrixRoomId);
         }
-    }
-
-    private openCoWebsiteFunction(
-        property: OpenWebsitePropertyData | OpenFilePropertyData,
-        coWebsiteOpen: OpenCoWebsite,
-        actionId: string,
-        analyticsContext: {
-            targetUrl?: string;
-            triggerProperty?: "openLink" | "openWebsite" | "other";
-            areaId?: string;
-            areaName?: string;
-        } = {},
-    ): void {
-        // Check URl and get the correct one
-        let urlStr = property.link ?? "";
-        try {
-            urlStr = scriptUtils.getWebsiteUrl(property.link ?? "");
-        } catch (e) {
-            console.error("Error on getWebsiteUrl: ", e);
-        }
-
-        let allowAPI = false;
-        if (property.type === "openWebsite") {
-            allowAPI = property.allowAPI ?? false;
-        }
-
-        // Create the co-website to be opened
-        const url = new URL(urlStr, this.scene.mapUrlFile);
-        const coWebsite =
-            property.type === "openFile" && isImageCoWebsiteUrl(url)
-                ? new ImageCoWebsite(
-                      url,
-                      property.name ?? getImageCoWebsiteTitle(url),
-                      property.width,
-                      property.closable,
-                      property.hideUrl,
-                  )
-                : new SimpleCoWebsite(
-                      url,
-                      allowAPI ?? false,
-                      property.policy,
-                      property.width,
-                      property.closable,
-                      property.hideUrl,
-                  );
-
-        coWebsiteOpen.coWebsite = coWebsite;
-
-        coWebsites.add(coWebsite, undefined, {
-            targetUrl: analyticsContext.targetUrl ?? url.toString(),
-            triggerProperty:
-                analyticsContext.triggerProperty ?? (property.type === "openFile" ? "openLink" : "openWebsite"),
-            areaId: analyticsContext.areaId,
-            areaName: analyticsContext.areaName,
-        });
-
-        this.loadCoWebsiteFunction(coWebsite, actionId);
-
-        //user in a zone with cowebsite opened or pressed SPACE to enter is a zone
-        inOpenWebsite.set(true);
-    }
-
-    private toCanonicalCowebsiteTargetUrl(link: string): string {
-        let normalizedLink = link;
-        try {
-            normalizedLink = scriptUtils.getWebsiteUrl(link);
-        } catch (error) {
-            console.error("Error on getWebsiteUrl: ", error);
-        }
-
-        return new URL(normalizedLink, this.scene.mapUrlFile).toString();
-    }
-
-    private loadCoWebsiteFunction(coWebsite: CoWebsite, actionId: string): void {
-        // TODO: this is the code of the old new popups
-        /*coWebsiteManager.loadCoWebsite(coWebsite).catch(() => {
-            console.error("Error during loading a co-website: " + coWebsite.getUrl());
-        });
-
-        this.scene.CurrentPlayer.destroyText(actionId);
-        const callback = this.actionTriggerCallback.get(actionId);
-        if (callback) {
-            this.scene.userInputManager.removeSpaceEventListener(callback);
-            this.actionTriggerCallback.delete(actionId);
-        }*/
-        /**
-         * @DEPRECATED - This is the old way to show trigger message
-         layoutManagerActionStore.removeAction(actionId);
-         */
-        // try {
-        //     coWebsiteManager.loadCoWebsite(coWebsite)
-        // }
-        // catch (e) {
-        //     console.error("Error during loading a co-website: " + coWebsite.getUrl(), e);
-        // };
-        popupStore.removePopup(actionId);
     }
 
     private async handleSpeakerMegaphonePropertyOnEnter(
@@ -1953,208 +1444,6 @@ export class AreasPropertiesListener {
         this.scene.CurrentPlayer.destroyText(property.id);
     }
 
-    private async handleOpenFileOnEnter(
-        initialProperty: OpenFilePropertyData,
-        areaData: AreaData,
-        abortSignal: AbortSignal,
-    ): Promise<void> {
-        if (!initialProperty.link) {
-            return;
-        }
-
-        if (!this.scene.connection) {
-            console.info("Cannot open file. No connection to Pusher server.");
-            return;
-        }
-
-        const property = {
-            ...initialProperty,
-        };
-
-        const answer = await this.scene.connection?.queryMapStorageJwtToken(abortSignal);
-
-        const url = new URL(initialProperty.link);
-        url.searchParams.set("token", answer.jwt);
-
-        property.link = url.toString();
-
-        const actionId = "openWebsite-" + uuidv4();
-
-        if (property.newTab) {
-            const forceTrigger = localUserStore.getForceCowebsiteTrigger();
-            if (forceTrigger || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
-                this.coWebsitesActionTriggers.set(property.id, actionId);
-                let message = property.triggerMessage;
-                if (message === undefined) {
-                    message = touchScreenManager.detectPrimaryTouchDevice()
-                        ? get(LL).trigger.mobile.newTab()
-                        : get(LL).trigger.newTab();
-                }
-
-                popupStore.addPopup(
-                    PopUpTab,
-                    {
-                        message: message,
-                        click: () => {
-                            popupStore.removePopup(actionId);
-                            scriptUtils.openTab(url.toString());
-                        },
-                        userInputManager: this.scene.userInputManager,
-                    },
-                    actionId,
-                );
-            } else {
-                scriptUtils.openTab(url.toString());
-            }
-            return;
-        }
-
-        if (this.openedCoWebsites.has(property.id)) {
-            return;
-        }
-
-        const coWebsiteOpen: OpenCoWebsite = {
-            actionId: actionId,
-        };
-
-        this.openedCoWebsites.set(property.id, coWebsiteOpen);
-
-        if (localUserStore.getForceCowebsiteTrigger() || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
-            let message = property.triggerMessage;
-            if (!message) {
-                message = touchScreenManager.detectPrimaryTouchDevice()
-                    ? get(LL).trigger.mobile.cowebsite()
-                    : get(LL).trigger.cowebsite();
-            }
-
-            this.coWebsitesActionTriggers.set(property.id, actionId);
-
-            popupStore.addPopup(
-                FilePopup,
-                {
-                    message: message,
-                    click: () => {
-                        this.openCoWebsiteFunction(property, coWebsiteOpen, actionId, {
-                            targetUrl: this.toCanonicalCowebsiteTargetUrl(initialProperty.link ?? ""),
-                            triggerProperty: "openLink",
-                            areaId: areaData.id,
-                            areaName: areaData.name,
-                        });
-                    },
-                    userInputManager: this.scene.userInputManager,
-                },
-                actionId,
-            );
-        } else if (property.trigger === ON_ICON_TRIGGER_BUTTON) {
-            let cowebsiteUrl = url.toString() ?? "";
-            try {
-                cowebsiteUrl = scriptUtils.getWebsiteUrl(url.toString() ?? "");
-            } catch (e) {
-                console.error("Error on getWebsiteUrl: ", e);
-            }
-            const imageUrl = new URL(cowebsiteUrl, this.scene.mapUrlFile);
-            const coWebsite = isImageCoWebsiteUrl(imageUrl)
-                ? new ImageCoWebsite(
-                      imageUrl,
-                      property.name ?? getImageCoWebsiteTitle(imageUrl),
-                      property.width,
-                      property.closable,
-                      property.hideUrl,
-                  )
-                : new SimpleCoWebsite(
-                      imageUrl,
-                      false,
-                      property.policy,
-                      property.width,
-                      property.closable,
-                      property.hideUrl,
-                  );
-
-            coWebsiteOpen.coWebsite = coWebsite;
-
-            coWebsites.add(coWebsite, undefined, {
-                targetUrl: this.toCanonicalCowebsiteTargetUrl(initialProperty.link ?? ""),
-                triggerProperty: "openLink",
-                areaId: areaData.id,
-                areaName: areaData.name,
-            });
-
-            //user in zone to open cowesite with only icon
-            inOpenWebsite.set(true);
-        }
-        if (property.trigger == undefined || property.trigger === ON_ACTION_TRIGGER_ENTER) {
-            this.openCoWebsiteFunction(property, coWebsiteOpen, actionId, {
-                targetUrl: this.toCanonicalCowebsiteTargetUrl(initialProperty.link ?? ""),
-                triggerProperty: "openLink",
-                areaId: areaData.id,
-                areaName: areaData.name,
-            });
-        }
-    }
-
-    private handleOpenFileOnLeave(property: OpenFilePropertyData): void {
-        const openWebsiteProperty: string | null = property.link;
-
-        if (!openWebsiteProperty) {
-            return;
-        }
-
-        const coWebsiteOpen = this.openedCoWebsites.get(property.id);
-
-        if (coWebsiteOpen) {
-            const coWebsite = coWebsiteOpen.coWebsite;
-
-            if (coWebsite) {
-                coWebsites.remove(coWebsite);
-            }
-        }
-
-        this.openedCoWebsites.delete(property.id);
-
-        inOpenWebsite.set(false);
-
-        if (property.trigger == undefined || property.trigger === ON_ACTION_TRIGGER_ENTER) {
-            return;
-        }
-
-        const actionStore = get(popupStore);
-        const actionTriggerUuid = this.coWebsitesActionTriggers.get(property.id);
-        if (!actionTriggerUuid) {
-            return;
-        }
-
-        const action =
-            actionStore && actionStore.length > 0
-                ? actionStore.find((action) => action.uuid === actionTriggerUuid)
-                : undefined;
-
-        if (action) {
-            popupStore.removePopup(actionTriggerUuid);
-        }
-
-        this.scene.CurrentPlayer.destroyText(actionTriggerUuid);
-        const callback = this.actionTriggerCallback.get(actionTriggerUuid);
-        if (callback) {
-            this.scene.userInputManager.removeSpaceEventListener(callback);
-            this.actionTriggerCallback.delete(actionTriggerUuid);
-        }
-
-        /**
-         * @DEPRECATED - This is the old way to show trigger message
-         const actionStore = get(layoutManagerActionStore);
-         const action =
-         actionStore && actionStore.length > 0
-         ? actionStore.find((action) => action.uuid === actionTriggerUuid)
-         : undefined;
-
-         if (action) {
-         popupStore.removePopup(actionTriggerUuid);
-         }
-         */
-
-        this.coWebsitesActionTriggers.delete(property.id);
-    }
-
     /**
      * Cleans up all subscriptions and resources.
      * Must be called when the AreasPropertiesListener is no longer needed to prevent memory leaks.
@@ -2189,20 +1478,9 @@ export class AreasPropertiesListener {
         }
         this.abortControllers.clear();
 
-        // Clean up action trigger callbacks
-        for (const callback of this.actionTriggerCallback.values()) {
-            this.scene.userInputManager.removeSpaceEventListener(callback);
-        }
-        this.actionTriggerCallback.clear();
-
-        // Clean up co-websites
-        for (const coWebsiteOpen of this.openedCoWebsites.values()) {
-            if (coWebsiteOpen.coWebsite) {
-                coWebsites.remove(coWebsiteOpen.coWebsite);
-            }
-        }
-        this.openedCoWebsites.clear();
-        this.coWebsitesActionTriggers.clear();
+        // Close the co-websites opened by areas
+        this.handlers.openWebsite.leaveAll();
+        this.handlers.openFile.leaveAll();
 
         // Reset lock-related stores
         currentPlayerLockableAreasStore.set([]);
