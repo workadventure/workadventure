@@ -53,6 +53,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         identify: "Bildschirme identifizieren",
         identifying: "Auf den Bildschirm klicken, der geteilt werden soll.",
         identifyError: "Die Bildschirme konnten nicht identifiziert werden.",
+        shareAudio: "Computerton teilen",
         cancel: "Abbrechen",
     },
     miniWindow: {
