@@ -377,7 +377,7 @@
         {
           "type": "string",
           "const": "conversation.annotate",
-          "description": "Annotation button of an enlarged screen share"
+          "description": "Pencil of a screen share, on its tile or enlarged, before drawing starts"
         },
         {
           "type": "string",
