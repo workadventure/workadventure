@@ -75,7 +75,6 @@
                     disabled={infinity}
                     bind:value={property.duration}
                     onchange={onValueChange}
-                    oninput={onValueChange}
                 />
             {/if}
         </span>

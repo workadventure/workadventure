@@ -86,7 +86,6 @@
         if (property.volume !== undefined) {
             HTMLAudioPlayer.volume = property.volume;
         }
-        onValueChange();
     }
 </script>
 
@@ -206,6 +205,7 @@
                             step={0.05}
                             bind:value={property.volume}
                             onchange={onRangeChange}
+                            oncommit={onValueChange}
                             buttonShape="square"
                         />
                     </div>

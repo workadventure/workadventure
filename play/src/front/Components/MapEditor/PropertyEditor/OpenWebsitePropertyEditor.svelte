@@ -808,7 +808,7 @@
                             label={$LL.mapEditor.properties.openWebsite.width()}
                             max={85}
                             bind:value={property.width}
-                            onchange={onValueChange}
+                            oncommit={onValueChange}
                             variant="secondary"
                             buttonShape="square"
                         />
