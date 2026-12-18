@@ -309,7 +309,6 @@ const MAP_OBJECT_OUTLINE = 0xf9e82d;
 const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
     const scene = gameManager.getCurrentGameScene();
     const camera = scene.cameras.main;
-    const canvas = scene.game.canvas;
     // Among the objects in the view, the closest to its middle: the one least likely to be under a panel.
     // ponytail: chosen once. If the user moves the view, the popover follows it, off screen too.
     const { centerX, centerY } = camera.worldView;
@@ -332,28 +331,23 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
 
     // The game outlines the object, like the ones the map editor points at.
     pointed.setOnboardingOutlineColor(MAP_OBJECT_OUTLINE);
-    // What the popover points at: an empty box over the object, which lets clicks through.
+    // What the popover points at: an empty box over the object, which lets clicks through. Phaser keeps it on the
+    // object when the camera moves or zooms.
+    // ponytail: placed once. If someone moves the object meanwhile, the popover stays where it was.
+    const box = pointed.getBounds();
     const marker = document.createElement("div");
-    Object.assign(marker.style, { position: "fixed", pointerEvents: "none" });
-    canvas.after(marker);
-    const place = () => {
-        if (!pointed.active) {
-            // Someone deleted it.
+    Object.assign(marker.style, { width: `${box.width}px`, height: `${box.height}px` });
+    const markerElement = scene.add.dom(box.x, box.y, marker).setOrigin(0, 0);
+    markerElement.pointerEvents = "none";
+    // Phaser places it at the next render, and the game renders only when something changed.
+    scene.markDirty();
+    const onDestroy = (_object: unknown, fromScene: boolean) => {
+        // Someone deleted it, rather than the scene shutting down on a change of map.
+        if (!fromScene) {
             run.back();
-            return;
         }
-        const page = canvas.getBoundingClientRect();
-        const scale = (page.width / canvas.width) * camera.zoom;
-        const box = pointed.getBounds();
-        Object.assign(marker.style, {
-            left: `${page.left + (box.x - camera.worldView.x) * scale}px`,
-            top: `${page.top + (box.y - camera.worldView.y) * scale}px`,
-            width: `${box.width * scale}px`,
-            height: `${box.height * scale}px`,
-        });
     };
-    scene.events.on(Phaser.Scenes.Events.POST_UPDATE, place);
-    place();
+    pointed.once(Phaser.GameObjects.Events.DESTROY, onDestroy);
     const closePopover = showFloatingUi(
         marker,
         OnboardingPopover,
@@ -394,12 +388,12 @@ const mapObject: StepKind<MapObjectStep> = (step, run, view) => {
         unsubscribePicked();
         unsubscribeAnchors();
         clearTimeout(timer);
-        scene.events.off(Phaser.Scenes.Events.POST_UPDATE, place);
+        pointed.off(Phaser.GameObjects.Events.DESTROY, onDestroy);
         closePopover();
         pointed.removeOnboardingOutlineColor();
         // A ring glides from the object to its options.
         lastHighlight = { rect: marker.getBoundingClientRect(), document: marker.ownerDocument, at: Date.now() };
-        marker.remove();
+        markerElement.destroy();
     };
 };
 
