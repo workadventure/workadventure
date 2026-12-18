@@ -17,6 +17,7 @@
         ChatThreadSummary,
     } from "../../Connection/ChatConnection";
     import { roomSidePanelStore, type RoomSidePanelSection } from "../../Stores/RoomSidePanelStore";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { confirmLeaveRoom } from "./confirmLeaveRoom";
     import {
         IconBellOff,
@@ -282,6 +283,7 @@
                     type="button"
                     class="m-0 flex items-center gap-2 rounded-lg border border-solid border-white/10 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/[0.08]"
                     data-testid="roomSidePanelHomeInvite"
+                    {@attach onboarding("chat.invite")}
                     onclick={openManageParticipantsModal}
                 >
                     <IconUserPlus font-size={17} />
@@ -293,6 +295,7 @@
                 type="button"
                 class="m-0 flex items-center gap-2 rounded-lg border border-solid border-white/10 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/[0.08]"
                 data-testid="roomSidePanelHomeMute"
+                {@attach !$areNotificationsMuted && onboarding("chat.mute")}
                 onclick={toggleMute}
             >
                 {#if $areNotificationsMuted}

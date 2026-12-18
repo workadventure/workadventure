@@ -1,0 +1,78 @@
+# Opt-in: serves the dev stack over https as well, with a certificate the browsers trust.
+# Needed for Safari: since Synapse 1.141, the chat's Matrix login sets Secure cookies, which Safari drops over http.
+#
+#   ./contrib/dev-certs/generate.sh        # once per machine (mkcert)
+#   docker compose -f docker-compose.yaml -f docker-compose.https.yaml up -d
+#   open https://play.workadventure.localhost/
+#
+# http keeps working on port 80. The OIDC mock stays on http: its issuer URL does not change.
+# With docker-compose.livekit.yaml, also set LIVEKIT_HOST=https://livekit.workadventure.localhost in .env.
+services:
+  reverse-proxy:
+    ports:
+      - "443:443"
+    command:
+      - --api.insecure=true
+      - --providers.docker
+      - --providers.docker.exposedbydefault=false
+      - --entryPoints.web.address=:80
+      - --entryPoints.websecure.address=:443
+      - --entryPoints.websecure.http.tls=true
+      - --providers.file.filename=/dev-certs-config/traefik-tls.yaml
+    volumes:
+      - ./contrib/dev-certs/certs:/dev-certs:ro
+      - ./contrib/dev-certs/traefik-tls.yaml:/dev-certs-config/traefik-tls.yaml:ro
+
+  play:
+    volumes:
+      - ./contrib/dev-certs/certs:/dev-certs:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /dev-certs/rootCA.pem
+      VITE_HMR_CLIENT_PORT: 443
+      ALLOWED_CORS_ORIGIN: "https://play.workadventure.localhost"
+      PUSHER_URL: https://play.workadventure.localhost
+      FRONT_URL: https://play.workadventure.localhost
+      ASSETS_URL: https://front.workadventure.localhost
+      ICON_URL: https://icon.workadventure.localhost
+      PUBLIC_MAP_STORAGE_URL: "https://map-storage.workadventure.localhost"
+      MATRIX_PUBLIC_URI: https://matrix.workadventure.localhost
+
+  maps:
+    environment:
+      FRONT_URL: https://play.workadventure.localhost
+    labels:
+      - "traefik.http.routers.maps.entryPoints=web,websecure,traefik"
+
+  back:
+    volumes:
+      - ./contrib/dev-certs/certs:/dev-certs:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /dev-certs/rootCA.pem
+      PLAY_URL: https://play.workadventure.localhost
+      PUBLIC_MAP_STORAGE_URL: "https://map-storage.workadventure.localhost"
+    labels:
+      - "traefik.http.routers.back.entryPoints=web,websecure"
+
+  map-storage:
+    volumes:
+      - ./contrib/dev-certs/certs:/dev-certs:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /dev-certs/rootCA.pem
+      PUSHER_URL: https://play.workadventure.localhost
+    labels:
+      - "traefik.http.routers.map-storage.entryPoints=web,websecure"
+      - "traefik.http.routers.map-storage-ui.entryPoints=web,websecure"
+
+  redisinsight:
+    labels:
+      - "traefik.http.routers.redisinsight.entryPoints=web,websecure"
+
+  icon:
+    labels:
+      - "traefik.http.routers.icon.entryPoints=web,websecure"
+
+  synapse:
+    environment:
+      WA_SCHEME: https
+    labels:
+      - "traefik.http.routers.matrix.entryPoints=web,websecure"

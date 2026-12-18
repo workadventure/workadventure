@@ -84,11 +84,24 @@ const isUsingDeprecatedOpenIdVariables =
 export const OPID_SCOPE = env.OPENID_SCOPE || env.OPID_SCOPE || "openid email profile ";
 export const OPID_PROMPT =
     env.OPENID_PROMPT || env.OPID_PROMPT || (isUsingDeprecatedOpenIdVariables ? "login" : undefined);
+// When the user clicks "Login" (not when a world sends them to sign in on its own), the provider must ask them again
+// instead of signing them straight back in: after a sign-out, its session is still alive. Google does not support
+// "login"; Google and Microsoft show their account picker for "select_account".
+// ponytail: guessed from the issuer, OPENID_LOGIN_BUTTON_PROMPT sets the value a provider supports.
+const LOGIN_BUTTON_PROMPT =
+    env.OPENID_LOGIN_BUTTON_PROMPT ||
+    (/^https:\/\/(accounts\.google\.com|login\.microsoftonline\.com)\//.test(`${OPID_CLIENT_ISSUER}/`)
+        ? "select_account"
+        : "login");
+export const OPID_LOGIN_BUTTON_PROMPT = [...new Set(`${OPID_PROMPT ?? ""} ${LOGIN_BUTTON_PROMPT}`.split(" "))]
+    .filter(Boolean)
+    .join(" ");
 export const OPID_ACCESS_TYPE = env.OPENID_ACCESS_TYPE || undefined;
 export const OPID_USERNAME_CLAIM = env.OPENID_USERNAME_CLAIM || env.OPID_USERNAME_CLAIM || "username";
 export const OPID_LOCALE_CLAIM = env.OPENID_LOCALE_CLAIM || env.OPID_LOCALE_CLAIM || "locale";
 export const OPID_WOKA_NAME_POLICY = env.OPENID_WOKA_NAME_POLICY || env.OPID_WOKA_NAME_POLICY || "user_input";
 export const OPID_TAGS_CLAIM = env.OPENID_TAGS_CLAIM || env.OPID_TAGS_CLAIM || "tags";
+export const OPID_RP_INITIATED_LOGOUT: boolean = env.OPENID_RP_INITIATED_LOGOUT;
 export const DISABLE_ANONYMOUS: boolean = env.DISABLE_ANONYMOUS;
 export const PROMETHEUS_AUTHORIZATION_TOKEN = env.PROMETHEUS_AUTHORIZATION_TOKEN;
 export const PROMETHEUS_PORT = env.PROMETHEUS_PORT === env.PUSHER_HTTP_PORT ? 0 : env.PROMETHEUS_PORT;
@@ -105,8 +118,8 @@ export const SKIP_CAMERA_PAGE: boolean = env.SKIP_CAMERA_PAGE ?? false;
 export const DEFAULT_CAMERA_PRIVACY_SETTINGS: boolean = env.DEFAULT_CAMERA_PRIVACY_SETTINGS ?? false;
 /** Initial value of the microphone privacy setting for users who have not set their own preference. */
 export const DEFAULT_MICROPHONE_PRIVACY_SETTINGS: boolean = env.DEFAULT_MICROPHONE_PRIVACY_SETTINGS ?? true;
-/** When true, map details include bypassPwa so the play client never shows the Web App install screen. */
-export const BYPASS_PWA: boolean = env.BYPASS_PWA ?? false;
+/** When true, map details include bypassApp so the play client never offers to install an app. */
+export const BYPASS_APP: boolean = env.BYPASS_APP ?? env.BYPASS_PWA ?? false;
 export const PROVIDE_DEFAULT_WOKA_NAME: "no" | "random" | "fix" | "fix-plus-random-numbers" | undefined =
     env.PROVIDE_DEFAULT_WOKA_NAME;
 export const PROVIDE_DEFAULT_WOKA_TEXTURE: "no" | "random" | "fix" | undefined = env.PROVIDE_DEFAULT_WOKA_TEXTURE;
@@ -172,6 +185,7 @@ export const MATRIX_API_URI: string | undefined = env.MATRIX_API_URI
     : env.MATRIX_API_URI;
 export const MATRIX_ADMIN_USER: string | undefined = env.MATRIX_ADMIN_USER;
 export const MATRIX_ADMIN_PASSWORD: string | undefined = env.MATRIX_ADMIN_PASSWORD;
+export const MATRIX_ADMIN_ACCESS_TOKEN: string | undefined = env.MATRIX_ADMIN_ACCESS_TOKEN;
 export const MATRIX_DOMAIN: string | undefined = env.MATRIX_DOMAIN;
 
 export const ENABLE_SAY: boolean = env.ENABLE_SAY;
@@ -186,6 +200,8 @@ export const LIVEKIT_PIXEL_DENSITY: number = env.LIVEKIT_PIXEL_DENSITY;
 export const ENABLE_ISSUE_REPORT: boolean = env.ENABLE_ISSUE_REPORT;
 // Tutorial settings
 export const ENABLE_TUTORIAL: boolean = env.ENABLE_TUTORIAL ?? true;
+export const ONBOARDING_START_DELAY: number = env.ONBOARDING_START_DELAY;
+export const ONBOARDING_URL: string | undefined = env.ONBOARDING_URL || undefined;
 export const ANALYTICS_FLUSH_INTERVAL_MS: number = env.ANALYTICS_FLUSH_INTERVAL_MS;
 export const ANALYTICS_TIMEOUT_MS: number = env.ANALYTICS_TIMEOUT_MS;
 export const ANALYTICS_MAX_QUEUE_SIZE: number = env.ANALYTICS_MAX_QUEUE_SIZE;
@@ -260,9 +276,10 @@ export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     DEFAULT_WOKA_NAME,
     DEFAULT_WOKA_TEXTURE,
     SKIP_CAMERA_PAGE,
-    BYPASS_PWA,
+    BYPASS_APP,
     PROVIDE_DEFAULT_WOKA_NAME,
     PROVIDE_DEFAULT_WOKA_TEXTURE,
     ENABLE_TUTORIAL,
+    ONBOARDING_START_DELAY,
 };
 export const GRPC_MAX_MESSAGE_SIZE = env.GRPC_MAX_MESSAGE_SIZE;

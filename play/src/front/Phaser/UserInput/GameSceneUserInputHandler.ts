@@ -7,7 +7,7 @@ import type { UserInputHandlerInterface } from "../../Interfaces/UserInputHandle
 import type { GameScene } from "../Game/GameScene";
 import { mapEditorModeStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
 import { isActivatable } from "../Game/ActivatableInterface";
-import { mapManagerActivated } from "../../Stores/MenuStore";
+import { activeSecondaryZoneActionBarStore, mapManagerActivated } from "../../Stores/MenuStore";
 import { displayEmote, isEmoteIndex } from "../../Stores/EmoteStore";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { navChat } from "../../Chat/Stores/ChatStore";
@@ -19,6 +19,7 @@ import { followRoleStore, followStateStore, followUsersStore } from "../../Store
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { isKeyFromInteractiveElement } from "../../Utils/isKeyFromInteractiveElement";
 import { findShortcutAction } from "../../Stores/ShortcutsStore";
+import { anchorClicked, anchorUsed } from "../../Onboarding/OnboardingAnchors";
 import { waScaleManager } from "../Services/WaScaleManager";
 import { MapDragPointerCapture } from "./MapDragPointerCapture";
 import { MapDragGesture } from "./MapDragGesture";
@@ -61,7 +62,18 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                 this.gameScene.getCameraManager().panBy(deltaX * scale.x, deltaY * scale.y);
             },
         });
+        // Space held in the map editor: the cursor shows that a press pans the map. On blur, Phaser releases the key
+        // without an "up" event.
+        const updatePanCursor = () =>
+            this.panShortcut.setReady(this.spaceKey?.isDown === true && get(mapEditorModeStore));
+        const clearPanCursor = () => this.panShortcut.setReady(false);
+        this.spaceKey?.on("down", updatePanCursor).on("up", updatePanCursor);
+        gameScene.game.events.on(Phaser.Core.Events.BLUR, clearPanCursor);
+        const unsubscribeMapEditorMode = mapEditorModeStore.subscribe(updatePanCursor);
         gameScene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+            this.spaceKey?.off("down", updatePanCursor).off("up", updatePanCursor);
+            gameScene.game.events.off(Phaser.Core.Events.BLUR, clearPanCursor);
+            unsubscribeMapEditorMode();
             this.pointerCapture.destroy();
             this.panShortcut.destroy();
         });
@@ -258,6 +270,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     }
 
     public sendFollowRequest() {
+        analyticsClient.trackAdminEvent("user.follow_requested");
         this.gameScene.connection?.emitFollowRequest();
         followRoleStore.set("leader");
         followStateStore.set("active");
@@ -302,6 +315,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
         switch (findShortcutAction(event)) {
             case "toggleMapEditor": {
                 if (get(mapManagerActivated) == false) return event;
+                anchorUsed.next("mapMenu.editMap");
                 mapEditorModeStore.switchMode(!get(mapEditorModeStore));
                 break;
             }
@@ -310,6 +324,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                 break;
             }
             case "openChat":
+                anchorUsed.next("actionBar.chat");
                 this.handleKeyC();
                 break;
             case "openUserList":
@@ -346,11 +361,14 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             case "Digit4":
             case "Digit5":
             case "Digit6": {
+                // The emoji menu handles these keys while it is open: the emote would be sent twice.
+                if (get(activeSecondaryZoneActionBarStore) === "emote") break;
                 // Extract the digit from event.code (e.g., "Digit1" -> 1)
                 const digit = event.code.replace("Digit", "");
                 const emoteIndex = Number.parseInt(digit, 10);
 
                 if (isEmoteIndex(emoteIndex)) {
+                    anchorUsed.next("actionBar.emoji");
                     displayEmote(emoteIndex);
                 } else {
                     console.warn(`Invalid emote index: ${emoteIndex}`);
@@ -385,6 +403,8 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             return;
         }
         popupStore.addPopup(SayPopUp, { type: this.controlKeyisPressed ? "think" : "say" }, "say");
+        // The shortcut does what the tour that shows these two buttons asks for.
+        anchorClicked.next(this.controlKeyisPressed ? "emojiMenu.think" : "emojiMenu.say");
         if (this.controlKeyisPressed) {
             analyticsClient.trackAdminEvent("bubble.think.opened");
         } else {

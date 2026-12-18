@@ -186,7 +186,12 @@ import { UserProviderMerger } from "../../Chat/UserProviderMerger/UserProviderMe
 import { AdminUserProvider } from "../../Chat/UserProvider/AdminUserProvider";
 import { ExtensionModuleStatusSynchronization } from "../../Rules/StatusRules/ExtensionModuleStatusSynchronization";
 import { resetAllStatusStoreExcept } from "../../Rules/StatusRules/statusChangerFunctions";
-import { calendarEventsStore, isActivatedStore as isCalendarActiveStore } from "../../Stores/CalendarStore";
+import {
+    allCalendarEventsStore,
+    calendarSelectionStore,
+    calendarSourcesStore,
+    isActivatedStore as isCalendarActiveStore,
+} from "../../Stores/CalendarStore";
 import { isActivatedStore as isTodoListActiveStore, todoListsStore } from "../../Stores/TodoListStore";
 import { externalSvelteComponentService } from "../../Stores/Utils/externalSvelteComponentService";
 import type { ExtensionModule } from "../../ExternalModule/ExtensionModule";
@@ -210,7 +215,7 @@ import type { ChatConnectionInterface, ChatUser } from "../../Chat/Connection/Ch
 import { selectedRoomStore } from "../../Chat/Stores/SelectRoomStore";
 import { getCustomEntityCollectionUrl } from "../../Utils/MapStorageUrl";
 import { PLAYTEXT_NEW_MEDIA_DEVICE_PREFIX } from "../Entity/Character";
-import { type Avatar, ConversationBubble } from "../Entity/ConversationBubble";
+import { type Avatar, CONVERSATION_BUBBLE_INFLUENCE_RADIUS, ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { isInsidePersonalAreaStore } from "../../Stores/PersonalDeskStore";
 import { areaPropertyVariablesManagerStore } from "../../Stores/AreaPropertyVariablesStore";
@@ -269,7 +274,8 @@ import Pointer = Phaser.Input.Pointer;
 import Clamp = Phaser.Math.Clamp;
 
 const MOUSE_WHEEL_ZOOM_RATE = 0.5;
-const CONVERSATION_BUBBLE_SPATIAL_GRID_SIZE = 64;
+// About the influence radius of a bubble (MINIMUM_DISTANCE, 64 by default, + 2 × 40 px of fall-off): a query visits 4 to 9 cells
+const CONVERSATION_BUBBLE_SPATIAL_GRID_SIZE = 144;
 
 export interface GameSceneInitInterface {
     reconnecting: boolean;
@@ -312,7 +318,7 @@ export class GameScene extends DirtyScene {
     Objects!: Array<PhysicsSprite>;
     mapFile!: ITiledMap;
     wamFile!: WAMFileFormat;
-    groups: Map<number, ConversationBubble>;
+    groups: SpatialMap<number, ConversationBubble>;
     circleTexture!: CanvasTexture;
     circleRedTexture!: CanvasTexture;
     pendingEvents = new Queue<
@@ -398,6 +404,8 @@ export class GameScene extends DirtyScene {
     private lastCameraEvent: WasCameraUpdatedEvent | undefined;
     private firstCameraUpdateSent = false;
     private currentPlayerGroupId?: number;
+    private faceBubbleTimeout: ReturnType<typeof setTimeout> | undefined;
+    private faceBubbleOverridesManualDirection = false;
     private showVoiceIndicatorChangeMessageSent = false;
     private jitsiDominantSpeaker = false;
     private jitsiParticipantsCount = 0;
@@ -465,7 +473,8 @@ export class GameScene extends DirtyScene {
         });
 
         this.Terrains = [];
-        this.groups = new Map<number, ConversationBubble>();
+        // Cells as wide as the influence radius: finding the bubbles around a position visits 3×3 cells.
+        this.groups = new SpatialMap<number, ConversationBubble>(CONVERSATION_BUBBLE_INFLUENCE_RADIUS);
 
         // TODO: How to get mapUrl from WAM here?
         if (_room.mapUrl) {
@@ -1496,6 +1505,7 @@ export class GameScene extends DirtyScene {
         }
         // Let's move all users
         const updatedPlayersPositions = this.playersPositionInterpolator.getUpdatedPositions(time);
+        // The bubbles that a moved Woka was or is close enough to reshape.
         const conversationBubblesToUpdate = new Set<ConversationBubble>();
         updatedPlayersPositions.forEach((moveEvent: HasPlayerMovedInterface, userId: number) => {
             this.dirty = true;
@@ -1505,33 +1515,30 @@ export class GameScene extends DirtyScene {
             }
             const previousPosition = { x: player.x, y: player.y };
             player.updatePosition(moveEvent);
-            this.addConversationBubblesAffectedByPlayerMove(
-                userId,
-                previousPosition,
-                player,
-                conversationBubblesToUpdate,
-            );
+            this.addConversationBubblesAround(previousPosition, conversationBubblesToUpdate);
+            this.addConversationBubblesAround(player, conversationBubblesToUpdate);
             // If the camera is following the player, we need to update the viewport
             if (this.cameraManager?.playerFollowing === player) {
                 this._sendViewportToServer();
             }
         });
 
+        let movedCurrentUserId: number | undefined;
         if (this.hasMovedThisFrame && currentPlayerPreviousPosition !== undefined) {
-            this.addConversationBubblesAffectedByPlayerMove(
-                this.connection?.getUserId(),
-                currentPlayerPreviousPosition,
-                this.CurrentPlayer,
-                conversationBubblesToUpdate,
-            );
+            this.addConversationBubblesAround(currentPlayerPreviousPosition, conversationBubblesToUpdate);
+            this.addConversationBubblesAround(this.CurrentPlayer, conversationBubblesToUpdate);
+            movedCurrentUserId = this.connection?.getUserId();
         }
 
-        // If a user close to a bubble has moved, we need to recompute that bubble shape.
+        // Recompute a bubble when a user moved close to it, or when one of its members moved, wherever it is.
         for (const group of this.groups.values()) {
-            if (group.needsStep || group.isAnimating || conversationBubblesToUpdate.has(group)) {
-                group.step(this.getConversationBubbleAvatars(group));
-            } else {
-                group.rest();
+            if (
+                group.needsStep ||
+                group.isAnimating ||
+                conversationBubblesToUpdate.has(group) ||
+                this.hasMovedMember(group, updatedPlayersPositions, movedCurrentUserId)
+            ) {
+                group.step(this.getConversationBubbleAvatars(group), delta);
             }
         }
         this.hasMovedThisFrame = false;
@@ -1541,42 +1548,45 @@ export class GameScene extends DirtyScene {
         }
     }
 
-    private addConversationBubblesAffectedByPlayerMove(
-        userId: number | undefined,
-        previousPosition: PositionCoordinates,
-        currentPosition: PositionCoordinates,
-        conversationBubblesToUpdate: Set<ConversationBubble>,
-    ): void {
-        for (const group of this.groups.values()) {
-            if (
-                (userId !== undefined && group.containsUserId(userId)) ||
-                this.isPointInConversationBubbleInfluence(group, previousPosition) ||
-                this.isPointInConversationBubbleInfluence(group, currentPosition)
-            ) {
-                conversationBubblesToUpdate.add(group);
-            }
+    /** Adds the bubbles whose influence circle contains the position: every bubble has the same influence radius. */
+    private addConversationBubblesAround(position: PositionCoordinates, bubbles: Set<ConversationBubble>): void {
+        for (const group of this.groups.queryCircle(position.x, position.y, CONVERSATION_BUBBLE_INFLUENCE_RADIUS)) {
+            bubbles.add(group);
         }
     }
 
+    /** A member reshapes its bubble even from outside the influence circle. */
+    private hasMovedMember(
+        group: ConversationBubble,
+        movedRemoteUsers: ReadonlyMap<number, unknown>,
+        movedCurrentUserId: number | undefined,
+    ): boolean {
+        for (const userId of group.getUserIds()) {
+            if (userId === movedCurrentUserId || movedRemoteUsers.has(userId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private getConversationBubbleAvatars(group: ConversationBubble): Avatar[] {
-        const remotePlayers = new Map<number, RemotePlayer>();
+        const avatars: Avatar[] = [];
         for (const remotePlayer of this.remotePlayersSpatialIndex.queryCircle(
             group.x,
             group.y,
             group.getInfluenceRadius(),
         )) {
-            remotePlayers.set(remotePlayer.userId, remotePlayer);
+            if (group.containsUserId(remotePlayer.userId)) {
+                continue;
+            }
+            const avatar = group.turnInAvatar(remotePlayer);
+            if (avatar !== undefined) {
+                avatars.push(avatar);
+            }
         }
         for (const userId of group.getUserIds()) {
             const remotePlayer = this.MapPlayersByKey.get(userId);
-            if (remotePlayer !== undefined) {
-                remotePlayers.set(userId, remotePlayer);
-            }
-        }
-
-        const avatars: Avatar[] = [];
-        for (const remotePlayer of remotePlayers.values()) {
-            const avatar = group.turnInAvatar(remotePlayer);
+            const avatar = remotePlayer !== undefined ? group.turnInAvatar(remotePlayer) : undefined;
             if (avatar !== undefined) {
                 avatars.push(avatar);
             }
@@ -1651,6 +1661,7 @@ export class GameScene extends DirtyScene {
             return;
         }
         group.updateUsers(userIds);
+        if (groupId === this.currentPlayerGroupId) this.scheduleFaceBubble(true);
     }
 
     doUpdatePlayerDetails(update: PlayerDetailsUpdate): void {
@@ -2690,7 +2701,9 @@ export class GameScene extends DirtyScene {
                         roomId: this.roomUrl,
                         externalModuleMessage: connection.externalModuleMessage,
                         onExtensionModuleStatusChange: ExtensionModuleStatusSynchronization.onStatusChange,
-                        calendarEventsStoreUpdate: calendarEventsStore.update,
+                        calendarEventsStoreUpdate: allCalendarEventsStore.update,
+                        calendarSourcesStoreUpdate: calendarSourcesStore.update,
+                        calendarSelectionStore,
                         todoListStoreUpdate: todoListsStore.update,
                         openCoWebSite: openCoWebSiteWithoutSource,
                         closeCoWebsite,
@@ -4290,8 +4303,10 @@ ${escapedMessage}
     }
 
     private handleCurrentPlayerHasMovedEvent(event: HasPlayerMovedInterface): void {
+        const stoppedWalking = this.lastMoveEventSent.moving && !event.moving;
         //listen event to share position of user
         this.pushPlayerPosition(event);
+        if (stoppedWalking && this.currentPlayerGroupId !== undefined) this.scheduleFaceBubble(true);
         this.gameMapFrontWrapper.setPosition(event.x, event.y);
         this.activatablesManager.updateActivatableObjectsDistances([
             ...Array.from(this.MapPlayersByKey.values()),
@@ -4614,6 +4629,7 @@ ${escapedMessage}
 
         // We do not update the player position directly (because it is sent only every 200ms).
         // Instead we use the PlayersPositionInterpolator that will do a smooth animation over the next 200ms.
+        const movedFromCurrentPosition = message.position.x !== player.x || message.position.y !== player.y;
         const playerMovement = new PlayerMovement(
             { x: player.x, y: player.y },
             this.currentTick,
@@ -4623,6 +4639,47 @@ ${escapedMessage}
             this.currentTick + POSITION_DELAY,
         );
         this.playersPositionInterpolator.updatePlayerPosition(player.userId, playerMovement);
+        // A rotation on the spot sends a "not moving" position too: only a player who actually moved counts.
+        if (!message.position.moving && movedFromCurrentPosition && this.isInCurrentBubble(message.userId)) {
+            this.scheduleFaceBubble();
+        }
+    }
+
+    private isInCurrentBubble(userId: number): boolean {
+        if (this.currentPlayerGroupId === undefined) return false;
+        return this.groups.get(this.currentPlayerGroupId)?.containsUserId(userId) ?? false;
+    }
+
+    /**
+     * Turns the current player towards the other members of its bubble (their barycenter), so a conversation
+     * looks like one. Debounced: positions of remote players are interpolated over POSITION_DELAY, and several
+     * players joining at once should give a single turn.
+     * @param membershipChanged Someone joined or left the bubble, or the current player stopped walking in it: this
+     * overrides a direction the player chose by hand (see Player.rotate), other updates don't.
+     */
+    private scheduleFaceBubble(membershipChanged = false): void {
+        this.faceBubbleOverridesManualDirection ||= membershipChanged;
+        clearTimeout(this.faceBubbleTimeout);
+        this.faceBubbleTimeout = setTimeout(() => {
+            const override = this.faceBubbleOverridesManualDirection;
+            this.faceBubbleOverridesManualDirection = false;
+            const userId = this.connection?.getUserId();
+            const group =
+                this.currentPlayerGroupId !== undefined ? this.groups.get(this.currentPlayerGroupId) : undefined;
+            // The scene may have been shut down in the meantime.
+            if (!group || !this.CurrentPlayer.scene) return;
+            let x = 0;
+            let y = 0;
+            let count = 0;
+            for (const id of group.getUserIds()) {
+                const player = id === userId ? undefined : this.MapPlayersByKey.get(id);
+                if (!player) continue;
+                x += player.x;
+                y += player.y;
+                count++;
+            }
+            if (count > 0) this.CurrentPlayer.faceTowards(x / count, y / count, override);
+        }, POSITION_DELAY + 100);
     }
 
     private shareGroupPosition(groupPositionMessage: GroupCreatedUpdatedMessageInterface) {
@@ -4646,6 +4703,7 @@ ${escapedMessage}
 
         if (this.currentPlayerGroupId === groupPositionMessage.groupId) {
             currentPlayerGroupLockStateStore.set(groupPositionMessage.locked);
+            this.scheduleFaceBubble(!this.groups.has(groupPositionMessage.groupId));
         }
 
         // TODO: keep a reference to the group sprite in the conversationBubble

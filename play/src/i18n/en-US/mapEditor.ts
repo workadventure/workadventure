@@ -271,7 +271,7 @@ const mapEditor: BaseTranslation = {
             actionButtonLabel: "Start chatting",
         },
         tooltipPropertyData: {
-            label: "Info Bulle",
+            label: "Info bubble",
             description: "Add an information bubble to your area ℹ️",
             contentPlaceholder: "Write content here ✍️",
             duration: "Duration (in seconds) ⏱️",

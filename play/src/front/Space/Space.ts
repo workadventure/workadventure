@@ -524,6 +524,11 @@ export class Space implements SpaceInterface {
     }
 
     public emitPrivateMessage(message: NonNullable<PrivateSpaceEvent["event"]>, receiverUserId: string): void {
+        // A closing WebRTC peer still sends its last signals after we left the space: the pusher would answer each
+        // one with an error. Dropped without a warning, as there can be dozens of them.
+        if (this._isDestroyed) {
+            return;
+        }
         this._connection.emitPrivateSpaceEvent(this.name, message, receiverUserId);
     }
 

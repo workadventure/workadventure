@@ -113,6 +113,10 @@ const th: NativeStrings = {
     "settings.showTabBarHint": "แถบแท็บจะแสดงเมื่อเปิดหลายแท็บ",
     "settings.closeToTray": "ให้ WorkAdventure ทำงานต่อเมื่อปิดหน้าต่าง",
     "settings.closeToTrayHint": "คุณยังอยู่ในโลกของคุณ หากต้องการออก ให้ใช้ไอคอน WorkAdventure ในถาดระบบ",
+    "settings.miniWindowOnTop": "แสดงหน้าต่างขนาดเล็กไว้เหนือหน้าต่างอื่นเสมอ",
+    "settings.miniWindowOnTopHint": "เมื่อปิด หน้าต่างอื่นอาจบังหน้าต่างนี้ได้",
+    "settings.miniWindowOnTopWayland":
+        "Wayland แบบเนทีฟไม่สามารถแสดงหน้าต่างไว้เหนือแอปอื่นได้ หากต้องการใช้ ให้เลือกความเข้ากันได้ (X11) ในโหมดหน้าต่าง",
     "settings.windowMode": "โหมดหน้าต่าง",
     "settings.windowModeX11": "ความเข้ากันได้ (X11) (แนะนำ)",
     "settings.windowModeX11Description":
@@ -154,6 +158,7 @@ const th: NativeStrings = {
     "auth.back": "ย้อนกลับ",
     "auth.signedIn": "ลงชื่อเข้าใช้แล้ว คุณกลับไปที่ WorkAdventure ได้เลย",
     "auth.signedOut": "ออกจากระบบแล้ว คุณกลับไปที่ WorkAdventure ได้เลย",
+    "auth.backToApp": "คุณกลับไปที่ WorkAdventure ได้เลย",
     "auth.closeWindow": "คุณปิดหน้าต่างนี้ได้",
 
     "screenIdentify.clickToShare": "คลิกเพื่อแชร์หน้าจอนี้ · {size}",

@@ -15,6 +15,9 @@ export type SettingsState = {
     startAtLogin: boolean;
     tabBar: boolean;
     closeToTray: boolean;
+    miniWindowOnTop: boolean;
+    /** Native Wayland: no window can stay on top, the setting has no effect. */
+    miniWindowOnTopUnavailable: boolean;
     /** Linux under Wayland only. */
     windowMode?: DesktopWindowModeState;
     shortcuts: SettingsShortcuts;
@@ -28,6 +31,7 @@ export type SettingsApi = {
     setStartAtLogin: (enabled: boolean) => Promise<boolean>;
     setTabBar: (enabled: boolean) => Promise<boolean>;
     setCloseToTray: (enabled: boolean) => Promise<boolean>;
+    setMiniWindowOnTop: (enabled: boolean) => Promise<boolean>;
     setWindowMode: (mode: DesktopWindowMode) => Promise<DesktopWindowModeState | undefined>;
     restart: () => void;
     /** "" clears the shortcut. */

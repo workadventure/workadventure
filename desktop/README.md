@@ -11,7 +11,8 @@ presenter meeting bar, global mute/camera shortcuts and a tray.
 ```bash
 cd electron
 npm install
-# start the app in watch mode (WA_DESKTOP_PORTAL_URL defaults to the local admin in development)
+# start the app in watch mode (WA_DESKTOP_PORTAL_URL defaults to the local admin in development).
+# Under Wayland it runs in X11 mode, like the packaged app; `npm run dev-wayland` runs it natively.
 NODE_ENV=development npm run dev
 
 # checks
@@ -74,9 +75,6 @@ auto-updater looks for updates.
 3. The tag runs `.github/workflows/build-and-release-desktop.yml`: the three OS are built and uploaded to a
    draft release of `desktop-releases`, published (with the CHANGELOG section as notes) once all three
    are there.
-
-The app is in beta: with `"prerelease": true` in `release-please-config.json`, every release PR bumps
-the beta number (`2.0.0-beta.1` → `2.0.0-beta.2`). Set it to `false` and the next release PR is `2.0.0`.
 
 Windows releases are signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview)
 (`win.azureSignOptions` in `electron/electron-builder.yml`): account `WorkAdventure` (resource group

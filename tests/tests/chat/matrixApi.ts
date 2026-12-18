@@ -108,13 +108,33 @@ class MatrixApi {
      * It's not allowed to remove users in matrix using synapse server.
      * The correct way to do so, is to deactivate the user (it will remove all
      * properties related to e2ee) and activate it after.
+     *
+     * Synapse makes a deactivated user leave its rooms in a background task, which reactivating the user does not stop.
+     * Wait for it before reactivating: otherwise the next test can still see the rooms of the previous one, or lose its
+     * own rooms when the task gets to its user.
      * @param users
      * @private
      */
     private async deactivateAndActivateUsers(users: { name: string }[]) {
         for (const user of users) {
             await axios.post(`${DEACTIVATE_USER_ENDPOINT}/${user.name}`, null, this.getAuthenticatedHeader());
+        }
 
+        const deadline = Date.now() + 60_000;
+        for (const user of users) {
+            let joinedRooms = await this.countJoinedRooms(user.name);
+            while (joinedRooms > 0) {
+                if (Date.now() > deadline) {
+                    throw new Error(`${user.name} is still in ${joinedRooms} rooms 60 s after its deactivation`);
+                }
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 200);
+                });
+                joinedRooms = await this.countJoinedRooms(user.name);
+            }
+        }
+
+        for (const user of users) {
             await axios.put(
                 `${USERS_ENDPOINT}/${user.name}`,
                 {
@@ -123,6 +143,27 @@ class MatrixApi {
                 this.getAuthenticatedHeader(),
             );
         }
+    }
+
+    private async countJoinedRooms(userId: string): Promise<number> {
+        const response = await axios.get<{ total: number }>(
+            `${matrix_server_url}/_synapse/admin/v1/users/${encodeURIComponent(userId)}/joined_rooms`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.total;
+    }
+
+    /**
+     * The Matrix user that a user of the OIDC mock signed in as. UserMatrix and User1 share an e-mail, which gives the
+     * localpart: the first of them to sign in to Matrix gets @john.doe, the other one @john.doe1.
+     */
+    public async getUserIdOfOidcSubject(subject: string): Promise<string> {
+        await this.ensureAdminAccessToken();
+        const response = await axios.get<{ user_id: string }>(
+            `${matrix_server_url}/_synapse/admin/v1/auth_providers/oidc-oidc-server-mock/users/${subject}`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.user_id;
     }
 
     private getAuthenticatedHeader() {

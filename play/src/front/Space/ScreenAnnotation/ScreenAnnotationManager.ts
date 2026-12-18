@@ -3,6 +3,8 @@ import type { Observable } from "rxjs";
 import type { ScreenAnnotationElement, ScreenAnnotationEvent } from "@workadventure/messages";
 import type { SpaceState } from "@workadventure/shared-utils";
 import { screenAnnotationElementSchema } from "@workadventure/shared-utils";
+import { analyticsClient } from "../../Administration/AnalyticsClient";
+import { meetingOf } from "../../Administration/CurrentMeeting";
 import { activeScreenShareSourceStore, requestedScreenSharingState } from "../../Stores/ScreenSharingStore";
 import type { Streamable } from "../Streamable";
 import {
@@ -144,7 +146,15 @@ class ScreenAnnotationManager {
             }),
         );
 
-        this.unsubscribers.push(localAnnotationTargetStore.subscribe(() => this.exitDrawingModeIfNotDrawable()));
+        this.unsubscribers.push(
+            localAnnotationTargetStore.subscribe((target) => {
+                // From the toolbar, the video's hover button, the desktop meeting bar or the picture-in-picture.
+                if (target !== undefined && this.canDraw(target)) {
+                    analyticsClient.trackAdminEvent("meeting.annotation.started", meetingOf(space));
+                }
+                this.exitDrawingModeIfNotDrawable();
+            }),
+        );
 
         const leaveSpaceSubscription = space.onLeaveSpace.subscribe(() => {
             this.unbind();

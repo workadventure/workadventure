@@ -32,7 +32,7 @@ import { shouldMaximizeBeforeLoad } from "./window-state-policy";
 import { reachWorldDeadlineAction, reachWorldWatchdogStep } from "./reach-world-policy";
 import { usesSystemScreenSharePicker } from "./platform-capture-policy";
 import { forgetLastRoomUrl, rememberWorldUrl } from "./world-history";
-import { onMainWindowFocus, onMainWindowHidden, stopMiniWindow, updateMiniWindow } from "./mini-window-controller";
+import { onMainWindowFocus, onMainWindowHidden, onMainWindowShown, stopMiniWindow } from "./mini-window-controller";
 import { getPresenceSnapshot, hasReportedPresenceSince, onPresenceChange, resetPresence } from "./presence";
 import {
     activateTab,
@@ -40,6 +40,7 @@ import {
     createWorldView,
     findTabShowingWorld,
     getActiveTabId,
+    getActiveWorldIcon,
     getActiveWorldContents,
     getControllingWorldContents,
     getTabByContents,
@@ -62,6 +63,7 @@ export {
     isActiveWorldContents,
     isControllingWorldContents,
 } from "./tab-manager";
+import { showWorldIcon } from "./world-icon";
 import { closeAllHudWindows } from "./hud-windows";
 import { keepRunningOnClose } from "./close-to-tray";
 import { adoptChildWindow, childWindowOptions } from "./child-windows";
@@ -92,6 +94,8 @@ type DesktopCallbackFlow = {
     kind: "auth" | "logout";
     // The sign-in or sign-out page's: its pusher, the only server the code is exchanged with.
     origin: string;
+    // Where a sign-in the user gave up on ("Anonymous") goes back to: the pending screen's Back.
+    returnUrl: string | undefined;
 };
 
 let mainWindow: BrowserWindow | undefined;
@@ -158,6 +162,7 @@ function registerDesktopCallbackFlow(kind: "auth" | "logout", pageUrl: string): 
         expiresAt: Date.now() + DESKTOP_CALLBACK_FLOW_TTL_MS,
         kind,
         origin: new URL(pageUrl).origin,
+        returnUrl: desktopBrowserFlowReturnUrl(pageUrl, getDesktopConfig()),
     };
     desktopCallbackFlows.set(flow.secret, flow);
     return flow;
@@ -603,6 +608,17 @@ function ensureDesktopCallbackServer(): Promise<string> {
 
         const callbackOrigin = requestUrl.searchParams.get("origin");
         const code = requestUrl.searchParams.get("code");
+        // No sign-in ("Anonymous" on the login page): back to the world without a token.
+        if (!code && requestUrl.searchParams.get("error")) {
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            response.end(createDesktopCallbackPage(t("auth.backToApp"), t("auth.closeWindow"), nativeLocale()));
+
+            bringAppToFront();
+            (flow.returnUrl ? loadDesktopTarget(flow.returnUrl) : loadLandingPage())
+                .catch((error) => ElectronLog.error("Could not leave the sign-in page.", error))
+                .finally(maybeStopDesktopCallbackServer);
+            return;
+        }
         // The pusher of the sign-in page, which the trusted world sent the user to: never another server.
         if (callbackOrigin !== flow.origin || !code) {
             ElectronLog.warn(`Rejected desktop sign-in callback from "${callbackOrigin}", expected "${flow.origin}".`);
@@ -614,12 +630,13 @@ function ensureDesktopCallbackServer(): Promise<string> {
         // Present only when Matrix is configured: the one-shot Synapse login token the front exchanges
         // for a Matrix access token (carried through the Synapse SSO round-trip by the pusher).
         const matrixLoginToken = requestUrl.searchParams.get("matrixLoginToken") || undefined;
+        const matrixLocalPart = requestUrl.searchParams.get("matrixLocalPart") || undefined;
 
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         response.end(createDesktopCallbackPage(t("auth.signedIn"), t("auth.closeWindow"), nativeLocale()));
 
         bringAppToFront();
-        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken }).finally(
+        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken, matrixLocalPart }).finally(
             maybeStopDesktopCallbackServer
         );
     });
@@ -852,7 +869,7 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
         height: windowState.height,
         autoHideMenuBar: true,
         show: false,
-        title: createDesktopWindowTitle(undefined, app.getVersion()),
+        title: createDesktopWindowTitle(),
         backgroundColor: "#0a1422",
         // Window / taskbar icon (Windows + Linux; macOS uses the dock icon). Matters mainly in dev —
         // packaged builds get the icon from the executable via electron-builder.
@@ -883,10 +900,11 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
             getControllingWorldContents()?.send("app:request-presence");
         });
         // The title bar names the map of the active tab, the name its tab shows; "WorkAdventure"
-        // alone until the map has loaded.
+        // alone until the map has loaded. The window and the Dock show its world's icon, if it has one.
         onTabsChange(() => {
             const activeTab = getTabs().find((tab) => tab.id === getActiveTabId());
-            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle, app.getVersion()));
+            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle));
+            showWorldIcon(mainWindow, getActiveWorldIcon());
         });
     }
     // The tab strip is pinned to the top and reserves space; world views sit below it.
@@ -932,13 +950,14 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
     mainWindow.on("enter-full-screen", () => refreshRendererViewport("enter-full-screen"));
     mainWindow.on("leave-full-screen", () => refreshRendererViewport("leave-full-screen"));
     // Any of these can change whether the main window shows, which the mini window controller decides
-    // on (mini-window-visibility-policy). Losing the focus alone is not leaving: WA keeps showing.
+    // on (mini-window-visibility-policy). Losing the focus is handled app-wide in mini-window-controller
+    // (browser-window-blur), so moving to the meeting bar or the mini window is not leaving WA.
     mainWindow.on("focus", onMainWindowFocus);
     mainWindow.on("show", endBackgroundStart);
-    mainWindow.on("show", updateMiniWindow);
+    mainWindow.on("show", onMainWindowShown);
     mainWindow.on("hide", onMainWindowHidden);
     mainWindow.on("minimize", onMainWindowHidden);
-    mainWindow.on("restore", updateMiniWindow);
+    mainWindow.on("restore", onMainWindowShown);
     keepRunningOnClose(mainWindow);
 
     // The shell has no content of its own, so rely on loadDesktopTarget → showWindow to reveal it
@@ -1140,7 +1159,12 @@ async function openDesktopAuthCallback(callback: DesktopAuthCallback) {
     try {
         const payload = await requestDesktopAuthExchange(callback.origin, callback.code);
         await loadDesktopTarget(
-            createRoomUrlWithAuthToken(payload.targetUrl, payload.token, callback.matrixLoginToken)
+            createRoomUrlWithAuthToken(
+                payload.targetUrl,
+                payload.token,
+                callback.matrixLoginToken,
+                callback.matrixLocalPart
+            )
         );
     } catch (error) {
         ElectronLog.warn("Failed to exchange desktop auth callback.", error);

@@ -1,5 +1,6 @@
 import { writable } from "svelte/store";
 import { v4 } from "uuid";
+import type { OnboardingAnchor } from "@workadventure/messages";
 import type { WorkAdventureComponent } from "../../types/component";
 
 export type WokaMenuAction = {
@@ -11,6 +12,8 @@ export type WokaMenuAction = {
     style?: "is-success" | "is-error" | "is-primary" | string;
     actionIcon?: string | WorkAdventureComponent;
     testId?: string;
+    /** For a built-in action a tip points at. */
+    onboardingAnchor?: OnboardingAnchor;
 };
 
 export interface WokaMenuData {

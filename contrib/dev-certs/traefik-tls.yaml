@@ -1,0 +1,7 @@
+# Loaded by Traefik in the https dev stack (docker-compose.https.yaml).
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /dev-certs/workadventure.localhost.pem
+        keyFile: /dev-certs/workadventure.localhost-key.pem

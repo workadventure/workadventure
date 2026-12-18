@@ -691,15 +691,7 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onGroupUsersUpdated(group: GroupDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "groupUsersUpdateMessage",
-                groupUsersUpdateMessage: {
-                    groupId: group.groupId,
-                    userIds: group.userIds,
-                },
-            },
-        });
+        listener.emitInBatch(group.toGroupUsersUpdateBatchEntry());
     }
 
     onEmote(emoteMessage: EmoteEventMessage, listener: PusherWebSocket): void {
@@ -712,6 +704,7 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onPlayerDetailsUpdated(playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage, listener: PusherWebSocket): void {
+        // Must stay batched so it follows a queued join, whose variables are encoded when the join is emitted.
         listener.emitInBatch({
             message: {
                 $case: "playerDetailsUpdatedMessage",
@@ -1046,41 +1039,19 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onUserEnters(user: UserDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "userJoinedMessage",
-                userJoinedMessage: user.toUserJoinedMessage(),
-            },
-        });
+        listener.emitInBatch(user.toUserJoinedBatchEntry());
     }
 
     public onUserMoves(user: UserDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "userMovedMessage",
-                userMovedMessage: user.toUserMovedMessage(),
-            },
-        });
+        listener.emitInBatch(user.toUserMovedBatchEntry());
     }
 
     public onUserLeaves(userId: number, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "userLeftMessage",
-                userLeftMessage: {
-                    userId,
-                },
-            },
-        });
+        listener.emitInBatch({ message: { $case: "userLeftMessage", userLeftMessage: { userId } } });
     }
 
     public onGroupEnters(group: GroupDescriptor, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "groupUpdateMessage",
-                groupUpdateMessage: group.toGroupUpdateMessage(),
-            },
-        });
+        listener.emitInBatch(group.toGroupUpdateBatchEntry());
     }
 
     public onGroupMoves(group: GroupDescriptor, listener: PusherWebSocket): void {
@@ -1088,14 +1059,7 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onGroupLeaves(groupId: number, listener: PusherWebSocket): void {
-        listener.emitInBatch({
-            message: {
-                $case: "groupDeleteMessage",
-                groupDeleteMessage: {
-                    groupId,
-                },
-            },
-        });
+        listener.emitInBatch({ message: { $case: "groupDeleteMessage", groupDeleteMessage: { groupId } } });
     }
 
     public getTokenExpiredMessage(): ServerToClientMessage {

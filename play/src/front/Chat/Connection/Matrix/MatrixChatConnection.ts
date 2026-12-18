@@ -59,6 +59,8 @@ import LL from "../../../../i18n/i18n-svelte";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../../Connection/LocalUserStore";
+import { clearMediaCache, mediaPictureStore, resolveMediaUrl } from "./MatrixMediaResolver";
+import { matrixAvatarProfile } from "./services/MatrixAvatarProfile";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
@@ -667,9 +669,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail on restricted networks */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
         const localDisplayName = localUserStore.getDisplayNameForMatrixProfile();
         const localWoka = get(currentPlayerWokaStore);
         const hasCustomWoka = Boolean(localWoka && localWoka !== defaultWoka);
@@ -709,9 +709,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
 
         return {
             matrixUserId,
@@ -2025,9 +2023,11 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
             .map((chunkRoom) => ({
                 id: chunkRoom.room_id,
                 name: chunkRoom.name ?? chunkRoom.canonical_alias ?? "",
-                avatarUrl: chunkRoom.avatar_url
-                    ? (client.mxcUrlToHttp(chunkRoom.avatar_url, 24, 24, "scale") ?? "")
-                    : "",
+                pictureStore: mediaPictureStore(client, chunkRoom.avatar_url, {
+                    width: 24,
+                    height: 24,
+                    method: "scale",
+                }),
                 topic: chunkRoom.topic,
                 memberCount: chunkRoom.num_joined_members,
                 folderName: folderNames.get(chunkRoom.room_id),
@@ -2244,7 +2244,16 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         }
     }
     async destroy(): Promise<void> {
-        await this.client?.logout(true);
+        const client = this.client;
+        try {
+            await client?.logout(true);
+        } finally {
+            if (client) {
+                clearMediaCache(client);
+                // Its cached avatar URLs are the blob: URLs just revoked.
+                matrixAvatarProfile.clear();
+            }
+        }
     }
 }
 

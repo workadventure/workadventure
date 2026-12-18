@@ -19,6 +19,7 @@ import { createColorStore } from "../../Stores/OutlineColorStore";
 import { getImageCoWebsiteTitle, ImageCoWebsite, isImageCoWebsiteUrl } from "../../WebRtc/CoWebsite/ImageCoWebsite";
 import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
 import { coWebsites } from "../../Stores/CoWebsiteStore";
+import { scriptUtils } from "../../Api/ScriptUtils";
 import type { ActivatableInterface } from "../Game/ActivatableInterface";
 import { GameScene } from "../Game/GameScene";
 import type { OutlineableInterface } from "../Game/OutlineableInterface";
@@ -453,10 +454,9 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
                         priority: 1,
                         callback: () => {
                             if (newTab) {
-                                this.emit(EntityEvent.PropertyActivated, {
-                                    propertyName: GameMapProperties.OPEN_TAB,
-                                    propertyValue: link,
-                                });
+                                // Not routed through EntityEvent.PropertyActivated: that path only reacts to
+                                // values that change, so the same link could not be opened twice in a row.
+                                scriptUtils.openTab(link);
                             } else {
                                 const coWebsite = new SimpleCoWebsite(
                                     new URL(link),
@@ -503,10 +503,7 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
                             const link = property.link + (answer && answer.jwt ? `?token=${answer.jwt}` : "");
 
                             if (newTab) {
-                                this.emit(EntityEvent.PropertyActivated, {
-                                    propertyName: GameMapProperties.OPEN_TAB,
-                                    propertyValue: link,
-                                });
+                                scriptUtils.openTab(link);
                             } else {
                                 const url = new URL(link);
                                 const coWebsite = isImageCoWebsiteUrl(url)

@@ -65,6 +65,7 @@ const api: WorkAdventureDesktopApi = {
     setPresence: (presence) => ipcRenderer.send("app:setPresence", presence),
     setScreenShareSource: (source) => ipcRenderer.send("app:screen-share-source", source),
     setTabTitle: (title) => ipcRenderer.send("app:setTabTitle", String(title ?? "")),
+    setWorldIcon: (url) => ipcRenderer.send("app:setWorldIcon", String(url ?? "")),
     onSystemIdle: (callback) => subscribe("app:on-system-idle", (idle) => callback(Boolean(idle))),
     onMediaPreempted: (callback) => subscribe("app:on-media-preempted", () => callback()),
     onOtherMeetingMuted: (callback) =>

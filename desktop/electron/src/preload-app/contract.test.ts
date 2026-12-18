@@ -26,6 +26,7 @@ const CONTRACT_2 = [
     "setScreenShareSource",
     "onRequestPresence",
     "setTabTitle",
+    "setWorldIcon",
     "onSystemIdle",
     "onMediaPreempted",
     "onOtherMeetingMuted",

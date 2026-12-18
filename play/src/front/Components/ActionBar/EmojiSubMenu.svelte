@@ -24,6 +24,7 @@
     import SayPopUp from "../PopUp/SayPopUp.svelte";
     import Button from "../UI/Button.svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { anchorClicked, inOnboardingPopover, onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconPencil, IconXIcon } from "@wa-icons";
 
     let emoteDataLoading = $state(false);
@@ -46,6 +47,8 @@
         } else {
             //play UX animation
             focusElement(selected);
+            // Any emote, clicked or by its key, does what the emotes tour asks for at the first one.
+            anchorClicked.next("emojiMenu.firstEmote");
 
             if (isEmoteIndex(selected)) {
                 displayEmote(selected);
@@ -125,34 +128,17 @@
 
     function onKeyDown(e: KeyboardEvent) {
         if (!gameManager.getCurrentGameScene().userInputManager.isControlsEnabled) return;
-        let key = null;
-        if (e.key === "1" || e.key === "F1") {
-            key = 1;
-        }
-        if (e.key === "2" || e.key === "F2") {
-            key = 2;
-        }
-        if (e.key === "3" || e.key === "F3") {
-            key = 3;
-        }
-        if (e.key === "4" || e.key === "F4") {
-            key = 4;
-        }
-        if (e.key === "5" || e.key === "F5") {
-            key = 5;
-        }
-        if (e.key === "6" || e.key === "F6") {
-            key = 6;
-        }
         if (e.key === "Escape") {
             activeSecondaryZoneActionBarStore.set(undefined);
             return;
         }
+        // The top row by position, as the game does (on a French keyboard, its first key types "&"). The numpad and F1 to
+        // F6 by name.
+        const key = /^Digit([1-6])$/.exec(e.code)?.[1] ?? /^F?([1-6])$/.exec(e.key)?.[1];
         if (!key) {
             return;
         }
-        focusElement(key);
-        clickEmoji(key);
+        clickEmoji(Number(key));
     }
 
     onDestroy(() => {
@@ -164,8 +150,8 @@
 <div
     class="flex justify-center m-auto w-auto z-[500]"
     transition:fly={{ y: 20, duration: 150 }}
-    use:clickOutside={() => {
-        if (!$emoteMenuStore) {
+    use:clickOutside={(event) => {
+        if (!$emoteMenuStore && !inOnboardingPopover(event)) {
             activeSecondaryZoneActionBarStore.set(undefined);
         }
     }}
@@ -178,6 +164,7 @@
                 {#each [...$emoteDataStore.keys()] as key, index (index)}
                     <div class="transition-all bottom-action-button divide-x">
                         <button
+                            {@attach index === 0 && onboarding("emojiMenu.firstEmote")}
                             onclick={(event) => {
                                 event.stopPropagation();
                                 event.preventDefault();
@@ -207,6 +194,7 @@
                 class="transition-all bottom-action-button flex items-center h-full pl-2 relative before:content-[''] before:absolute before:top-0 before:left-1 before:w-[1px] before:h-full before:bg-white/10"
             >
                 <Button
+                    {@attach onboarding("emojiMenu.edit")}
                     variant="light"
                     appearance="ghost"
                     size="sm"
@@ -279,6 +267,7 @@
                             popupStore.addPopup(SayPopUp, { type: "say" }, "say");
                             analyticsClient.trackAdminEvent("bubble.say.opened");
                         }}
+                        {@attach onboarding("emojiMenu.say")}
                         data-testid="say-bubble-button"
                     >
                         {$LL.say.type.say()}
@@ -302,6 +291,7 @@
                             popupStore.addPopup(SayPopUp, { type: "think" }, "say");
                             analyticsClient.trackAdminEvent("bubble.think.opened");
                         }}
+                        {@attach onboarding("emojiMenu.think")}
                         data-testid="think-bubble-button"
                     >
                         {$LL.say.type.think()}

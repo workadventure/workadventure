@@ -119,6 +119,10 @@ const vi: NativeStrings = {
     "settings.closeToTray": "Giữ WorkAdventure chạy khi tôi đóng cửa sổ",
     "settings.closeToTrayHint":
         "Bạn vẫn ở trong thế giới của mình. Để thoát, hãy dùng biểu tượng WorkAdventure trong khay hệ thống.",
+    "settings.miniWindowOnTop": "Giữ cửa sổ thu nhỏ luôn ở trên các cửa sổ khác",
+    "settings.miniWindowOnTopHint": "Khi tắt, các cửa sổ khác có thể che nó.",
+    "settings.miniWindowOnTopWayland":
+        "Wayland gốc không thể giữ một cửa sổ ở trên các ứng dụng khác. Để dùng tính năng này, hãy chọn Tương thích (X11) trong Chế độ cửa sổ.",
     "settings.windowMode": "Chế độ cửa sổ",
     "settings.windowModeX11": "Tương thích (X11), được đề xuất",
     "settings.windowModeX11Description":
@@ -161,6 +165,7 @@ const vi: NativeStrings = {
     "auth.back": "Quay lại",
     "auth.signedIn": "Đã đăng nhập. Bạn có thể quay lại WorkAdventure.",
     "auth.signedOut": "Đã đăng xuất. Bạn có thể quay lại WorkAdventure.",
+    "auth.backToApp": "Bạn có thể quay lại WorkAdventure.",
     "auth.closeWindow": "Bạn có thể đóng cửa sổ này.",
 
     "screenIdentify.clickToShare": "Nhấp để chia sẻ màn hình này · {size}",

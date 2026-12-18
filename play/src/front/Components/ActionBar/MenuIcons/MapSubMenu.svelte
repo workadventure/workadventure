@@ -4,6 +4,7 @@
     import { mapMenuVisibleStore, openedMenuStore } from "../../../Stores/MenuStore";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
+    import { inOnboardingPopover, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import MapSubMenuContent from "./MapSubMenuContent.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import { IconChevronDown, IconTools } from "@wa-icons";
@@ -36,6 +37,13 @@
     function closeMapMenu() {
         openedMenuStore.close("mapMenu");
     }
+
+    function onClickOutside(event: Event) {
+        // A tip points into this menu: a click in it must not close the menu.
+        if (!inOnboardingPopover(event)) {
+            closeMapMenu();
+        }
+    }
 </script>
 
 {#if $mapMenuVisibleStore}
@@ -51,7 +59,10 @@
                 openedMenuStore.toggle("mapMenu");
             }}
         >
-            <div class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2">
+            <div
+                class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2"
+                {@attach onboarding("actionBar.mapMenu")}
+            >
                 <div
                     class="flex items-center h-full group-hover:bg-white/10mr group-hover:rounded pl-4 pr-4 gap-2 hover:bg-white/10"
                 >
@@ -80,7 +91,7 @@
                 class="absolute bg-contrast/80 backdrop-blur rounded-md w-auto max-w-full text-white"
                 data-testid="map-sub-menu"
                 use:floatingUiContent
-                use:clickOutside={closeMapMenu}
+                use:clickOutside={onClickOutside}
             >
                 <div use:arrowAction></div>
                 <div class="p-1 m-0">

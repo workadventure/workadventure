@@ -7,6 +7,7 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { connectionManager } from "../../../Connection/ConnectionManager";
     import { ENABLE_OPENID, SENTRY_DSN_FRONT } from "../../../Enum/EnvironmentVariable";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { EnableCameraScene, EnableCameraSceneName } from "../../../Phaser/Login/EnableCameraScene";
     import { LoginScene, LoginSceneName } from "../../../Phaser/Login/LoginScene";
@@ -24,18 +25,18 @@
         SubMenusInterface,
         userIsConnected,
     } from "../../../Stores/MenuStore";
-    import { onboardingStore } from "../../../Stores/OnboardingStore";
     import { pwaInstallProfileMenuEligibleStore } from "../../../Stores/PwaInstallStore";
     import { selectCharacterSceneVisibleStore } from "../../../Stores/SelectCharacterStore";
     import { selectCompanionSceneVisibleStore } from "../../../Stores/SelectCompanionStore";
     import { getStatusInformation } from "../../../Utils/AvailabilityStatus";
+    import { desktopAppDownloadUrl } from "../../../Utils/PwaInstallEligibility";
     import { LL } from "../../../../i18n/i18n-svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
     import AvailabilityStatusList from "../AvailabilityStatus/AvailabilityStatusList.svelte";
     import Companion from "../../Companion/Companion.svelte";
     import ExternalComponents from "../../ExternalModules/ExternalComponents.svelte";
     import CamSettingsIcon from "../../Icons/CamSettingsIcon.svelte";
-    import { IconAppWindow, IconBug, IconFileDownload, IconHelpCircle, IconLogout } from "../../Icons";
+    import { IconAppWindow, IconBug, IconFileDownload, IconLogout } from "../../Icons";
     import ProfilIcon from "../../Icons/ProfilIcon.svelte";
     import SettingsIcon from "../../Icons/SettingsIcon.svelte";
     import Woka from "../../Woka/WokaFromUserId.svelte";
@@ -48,6 +49,9 @@
     }
 
     let { showContextualMenuItems }: Props = $props();
+
+    // A computer that can install the desktop app is offered it here, a phone or a tablet the web app below.
+    const desktopDownload = connectionManager.currentRoom?.bypassApp ? undefined : desktopAppDownloadUrl();
 
     // This component is mounted in the global floating UI layer, so it must provide
     // the menu contexts itself rather than inheriting them from the action bar.
@@ -170,6 +174,7 @@
             </ActionBarButton>
         {/if}
         <ActionBarButton
+            {@attach onboarding("profileMenu.woka")}
             label={$LL.actionbar.woka()}
             onclick={() => {
                 openEditSkinScene();
@@ -179,6 +184,7 @@
             <Woka userId={-1} placeholderSrc="" customWidth="26px" />
         </ActionBarButton>
         <ActionBarButton
+            {@attach onboarding("profileMenu.companion")}
             label={$LL.actionbar.companion()}
             onclick={() => {
                 openEditCompanionScene();
@@ -200,6 +206,7 @@
         {/if}
 
         <ActionBarButton
+            {@attach onboarding("profileMenu.settings")}
             label={$LL.actionbar.allSettings()}
             onclick={() => {
                 showMenuItem(SubMenusInterface.settings);
@@ -237,6 +244,25 @@
             <ButtonComponent {...button.props} />
         {/each}
 
+        {#if desktopDownload}
+            <!-- A link: the download page opens in the browser. -->
+            <a
+                data-testid="profile-menu-install-desktop-app"
+                href={desktopDownload}
+                target="_blank"
+                rel="noopener noreferrer"
+                onclick={() => openedMenuStore.close("profileMenu")}
+                class="group flex p-2 gap-2 items-center font-bold text-sm w-full pointer-events-auto text-start rounded transition-all hover:bg-white/10 cursor-pointer no-underline"
+            >
+                <div class="transition-all w-6 h-6 aspect-square text-center flex items-center justify-center">
+                    <IconFileDownload height="20" width="20" class="text-white" />
+                </div>
+                <div class="text-start leading-4 text-white flex items-center">
+                    {$LL.actionbar.installDesktopApp()}
+                </div>
+            </a>
+        {/if}
+
         {#if $pwaInstallProfileMenuEligibleStore === true}
             <button
                 data-testid="profile-menu-install-web-app"
@@ -255,21 +281,6 @@
                 </div>
             </button>
         {/if}
-
-        <button
-            onclick={() => {
-                onboardingStore.restart();
-                openedMenuStore.close("profileMenu");
-            }}
-            class="group flex p-2 gap-2 items-center hover:bg-white/10 transition-all cursor-pointer font-bold text-sm w-full pointer-events-auto text-start rounded"
-        >
-            <div class="transition-all w-6 h-6 aspect-square text-center flex items-center justify-center">
-                <IconHelpCircle height="20" width="20" class="text-white" />
-            </div>
-            <div class="text-start leading-4 text-white flex items-center">
-                {$LL.menu.profile.helpAndTips()}
-            </div>
-        </button>
 
         {#if ENABLE_OPENID && $userIsConnected}
             <button

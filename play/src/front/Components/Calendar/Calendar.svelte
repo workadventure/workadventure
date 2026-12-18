@@ -1,7 +1,12 @@
 <script lang="ts">
     import { fly } from "svelte/transition";
     import { get } from "svelte/store";
-    import { calendarEventsStore, isCalendarVisibleStore } from "../../Stores/CalendarStore";
+    import {
+        calendarEventsStore,
+        calendarSourcesStore,
+        isCalendarVisibleStore,
+        shownCalendarsStore,
+    } from "../../Stores/CalendarStore";
     import LL from "../../../i18n/i18n-svelte";
 
     import outlookSvg from "../images/applications/outlook.svg";
@@ -19,6 +24,8 @@
     import CalendarMeetingsInProgress from "./CalendarMeetingsInProgress.svelte";
     import CalendarEventRow from "./CalendarEventRow.svelte";
     import CalendarOverlapGroup from "./CalendarOverlapGroup.svelte";
+    import CalendarSourcePicker from "./CalendarSourcePicker.svelte";
+    import { IconChevronDown } from "@wa-icons";
 
     // "in 5 minutes", the now line and the next meeting all go stale: refresh them twice a minute.
     let now = $state(new Date());
@@ -34,6 +41,10 @@
     let showCalendar = $derived(
         new Set([...$calendarEventsStore.values()].map((event) => event.calendarName).filter(Boolean)).size > 1,
     );
+
+    // The picker is worth showing once the account has more than its main calendar.
+    let canPick = $derived($calendarSourcesStore.size > 1);
+    let pickerOpen = $state(false);
 
     let sections: HTMLElement[] = $state([]);
 
@@ -71,10 +82,34 @@
                     {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
                 </span>
                 <!-- What the agenda covers, always in sight: the user must not believe it mirrors their calendar app. -->
-                <span class="text-sm text-contrast-200">{$LL.externalModule.calendar.scope()}</span>
+                <div class="flex flex-wrap items-center gap-1.5 text-sm text-contrast-200">
+                    {#if canPick}
+                        <button
+                            type="button"
+                            class="m-0 flex items-center gap-1 rounded-sm border-0 bg-secondary/25 px-1.5 py-0.5 text-sm font-bold text-white"
+                            aria-expanded={pickerOpen}
+                            aria-label={$LL.externalModule.calendar.chooseCalendars()}
+                            onclick={() => (pickerOpen = !pickerOpen)}
+                        >
+                            {$LL.externalModule.calendar.calendarsShown({
+                                shown: $shownCalendarsStore.length,
+                                total: $calendarSourcesStore.size,
+                            })}
+                            <IconChevronDown
+                                class="h-3.5 w-3.5 transition-transform {pickerOpen ? 'rotate-180' : ''}"
+                                aria-hidden="true"
+                            />
+                        </button>
+                    {/if}
+                    <span>{$LL.externalModule.calendar.scope()}</span>
+                </div>
             </div>
             <ButtonClose onclick={closeCalendar} />
         </header>
+
+        {#if canPick && pickerOpen}
+            <CalendarSourcePicker />
+        {/if}
 
         {#if !$userIsConnected && get(externalSvelteComponentService.getComponentsByZone("calendarButton")).size == 0}
             <Button variant="secondary" onclick={goToLoginPage}>{$LL.menu.profile.login()}</Button>
