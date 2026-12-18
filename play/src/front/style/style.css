@@ -861,6 +861,11 @@ div.emoji-picker {
     @apply text-light-blue underline;
 }
 
+/* A button in the Markdown, written as HTML: <a class="btn btn-secondary btn-lg" href="…">…</a>. */
+.onboarding-text a.btn {
+    @apply mx-auto my-4 w-fit no-underline;
+}
+
 /* The highlight on its way from the previous step's target to the next one (stepKinds.ts). */
 .onboarding-highlight-glide {
     position: fixed;

@@ -1,17 +1,32 @@
-## L'app desktop esce dalla beta
+## L'app desktop è disponibile per tutti!
 
-Quando qualcuno viene a parlarti mentre lavori in un'altra applicazione, si apre una mini finestra con la conversazione, sopra qualsiasi app e su qualsiasi schermo. Vedi subito chi c'è e puoi rispondere senza cercare la scheda giusta. L'app desktop ora è stabile: [scaricala](https://workadventu.re/download/) per Windows, macOS o Linux, oppure installala dal menu del tuo profilo.
+Finalmente! Ora puoi scaricare l'app desktop di WorkAdventure per Windows, macOS o Linux e usarla per restare in contatto con i tuoi colleghi mentre lavori in altre applicazioni.
+
+Rispetto alla PWA (Progressive Web App) esistente, l'app desktop ha alcuni vantaggi:
+
+- Può **avviarsi automaticamente** quando accedi al computer, così non perdi mai una conversazione.
+- Può **aprire la mini finestra «picture-in-picture»** sopra qualsiasi applicazione, non appena qualcuno viene a parlarti in WorkAdventure, così puoi rispondere senza cambiare scheda.
+- Permette anche agli spettatori di **annotare e disegnare** sullo schermo condiviso dal presentatore.
+
+<a class="btn btn-secondary btn-lg" href="https://workadventu.re/download/"><span class="btn-label">Scaricala</span></a>
+
+[![La mini finestra dell'app desktop, sopra una presentazione](mini-window.webp)](https://workadventu.re/download/)
 
 ---
 
-## Suggerimenti quando servono
+## Suggerimenti e «Novità»
 
-WorkAdventure ora ti mostra brevi suggerimenti sulle funzioni che non hai ancora provato, come disegnare su uno schermo condiviso o trasformare un'area in una sala riunioni, nel momento in cui ti sono utili. Anche questa finestra «Novità» è nuova: si apre quando WorkAdventure riceve nuove funzioni. Ritrova tutti i suggerimenti e queste note, o disattiva i suggerimenti, nel menu **Aiuto e tutorial**.
+WorkAdventure ora ti mostra brevi suggerimenti sulle funzioni che non hai ancora provato, come disegnare su uno schermo condiviso o trasformare un'area in una sala riunioni, nel momento in cui ti sono utili.
+
+![Un suggerimento indica il pulsante del lucchetto durante una conversazione](lock-tip.webp)
+
+Anche questa finestra «Novità» è nuova: si apre quando WorkAdventure riceve nuove funzioni.
+
+Non vuoi vedere questi suggerimenti? Gli utenti possono cliccare sul pulsante «Non mostrare più suggerimenti». Gli amministratori possono disattivare questi suggerimenti per il loro mondo. Possono anche creare i propri suggerimenti per i loro utenti.
 
 ### Anche in questa versione
 
-- In una bolla, i Woka si girano uno verso l'altro
-- Le stanze del mondo in una griglia in cui puoi cercare, e un elenco delle registrazioni ridisegnato
-- Nell'app desktop, scegli se la mini finestra resta sopra le altre finestre
+- In una bolla, i Woka si guardano quando parlano
+- Prestazioni migliori nei mondi grandi
 
 Leggi le [note di rilascio complete](https://workadventu.re/release/workadventure-1-36-stable-desktop-app-and-tips/) per tutti i dettagli.
