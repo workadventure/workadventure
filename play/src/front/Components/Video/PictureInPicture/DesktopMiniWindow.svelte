@@ -21,8 +21,10 @@
     import CameraMenuItem from "../../ActionBar/MenuIcons/CameraMenuItem.svelte";
     import ScreenSharingMenuItem from "../../ActionBar/MenuIcons/ScreenSharingMenuItem.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { IconDesk } from "../../Icons";
     import {
         miniWindowAgendaStore,
+        miniWindowDeskStore,
         miniWindowMediaStore,
         miniWindowUsersStore,
         createMiniWindowChat,
@@ -31,6 +33,7 @@
         respondToInvitation,
         setMiniWindowStatus,
         statusDotColor,
+        walkToMyDesk,
         type MiniWindowStatus,
     } from "./desktopMiniWindowState";
 
@@ -137,6 +140,20 @@
             });
     }
 
+    // From the click until the player reaches the desk (or the walk fails).
+    let walkingToDesk = $state(false);
+    function goToMyDesk() {
+        if (walkingToDesk) return;
+        walkingToDesk = true;
+        walkToMyDesk()
+            .catch((error: unknown) => {
+                console.error("Error while walking to the personal desk", error);
+                // The app says why (warningMessageStore): bring it to the front.
+                windows.focusMain();
+            })
+            .finally(() => (walkingToDesk = false));
+    }
+
     function initials(name: string): string {
         const parts = name.trim().split(/\s+/).filter(Boolean);
         if (parts.length === 0) return "?";
@@ -168,6 +185,8 @@
         "absolute top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xxs leading-none font-bold";
     const count =
         "inline-flex h-4.5 min-w-5 items-center justify-center rounded-full bg-white/10 px-1.5 text-xxs font-bold text-white/60";
+    const deskButton =
+        "inline-flex shrink-0 items-center gap-1.5 bg-secondary font-bold text-white hover:bg-secondary-600 disabled:bg-white/10 disabled:text-white/60";
     const listRow = "flex items-center gap-2.5 rounded px-2 py-1.5 hover:bg-white/5";
     const rowButton =
         "inline-flex size-7 items-center justify-center rounded text-white/60 hover:bg-white/10 hover:text-white [&>svg]:size-3.75";
@@ -497,7 +516,25 @@
                                 ? $LL.desktop.miniWindow.you()
                                 : user.name || $LL.desktop.miniWindow.someone()}</span
                         >
-                        {#if user.isSelf}
+                        {#if user.isSelf && $miniWindowDeskStore !== "none"}
+                            <button
+                                class="{deskButton} h-6.5 rounded px-2 text-xxs"
+                                type="button"
+                                disabled={$miniWindowDeskStore === "here" || walkingToDesk}
+                                title={inMeeting
+                                    ? $LL.desktop.miniWindow.leaveMeetingForMyDesk()
+                                    : $LL.actionbar.personalDesk.label()}
+                                data-testid="mini-window-my-desk"
+                                onclick={goToMyDesk}
+                            >
+                                <IconDesk class="size-3.5 shrink-0" aria-hidden="true" />
+                                {walkingToDesk
+                                    ? $LL.desktop.miniWindow.goingToMyDesk()
+                                    : $miniWindowDeskStore === "here"
+                                      ? $LL.desktop.miniWindow.atMyDesk()
+                                      : $LL.desktop.miniWindow.myDesk()}
+                            </button>
+                        {:else if user.isSelf}
                             <span class="shrink-0 text-xxs text-white/40">{$LL.desktop.miniWindow.youChip()}</span>
                         {:else}
                             <div class="hidden shrink-0 gap-0.5 group-hover:flex">
@@ -791,6 +828,24 @@
             </section>
         {/if}
     </div>
+
+    <!-- In a meeting the window shows the cameras, not the people: the way back to the desk is under them, never
+         over a tile's name. Getting there leaves the meeting, like the D key. -->
+    {#if inMeeting && ($miniWindowDeskStore === "away" || walkingToDesk)}
+        <div class="flex h-10.5 shrink-0 items-center justify-center border-t border-white/10 bg-contrast">
+            <button
+                class="{deskButton} h-7.5 rounded-full px-3 text-xs"
+                type="button"
+                disabled={walkingToDesk}
+                title={$LL.desktop.miniWindow.leaveMeetingForMyDesk()}
+                data-testid="mini-window-meeting-my-desk"
+                onclick={goToMyDesk}
+            >
+                <IconDesk class="size-4 shrink-0" aria-hidden="true" />
+                {walkingToDesk ? $LL.desktop.miniWindow.goingToMyDesk() : $LL.desktop.miniWindow.myDesk()}
+            </button>
+        </div>
+    {/if}
 </div>
 
 <!-- The share's source is picked here too: no need to come back to the world window to start sharing. -->

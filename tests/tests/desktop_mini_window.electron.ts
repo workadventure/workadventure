@@ -7,6 +7,9 @@ import Menu from "./utils/menu";
 import { evaluateScript } from "./utils/scripting";
 import { expectLivekitConnectionsCountToBe, expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
 import { getMiniWindow, getWorldPage, isMiniWindowShown, launchDesktopApp } from "./utils/desktop";
+import { resetWamMaps } from "./utils/map-editor/uploader";
+import AreaAccessRights from "./utils/areaAccessRights";
+import { dismissDuplicateUserConnectedModalIfShown } from "./utils/duplicateUserModal";
 
 /**
  * Hides WA, as when the user goes to work in another app. The app first shows and focuses its window once the world
@@ -211,4 +214,70 @@ test("a message sent from the mini window does not freeze the map once the user 
     await alice.keyboard.down("ArrowDown");
     await expect.poll(y).toBeGreaterThan(before + 32);
     await alice.keyboard.up("ArrowDown");
+});
+
+test("the mini window walks the user back to their desk, out of a meeting too @oidc", async ({ browser, request }) => {
+    test.setTimeout(240_000);
+    await resetWamMaps(request);
+    const url = Map.url("empty");
+    // An admin draws a desk anyone can claim, at tiles (1,2) to (7,7).
+    await using admin = await getPage(browser, "Admin1", url);
+    await Menu.openMapEditor(admin);
+    await AreaAccessRights.openAreaEditorAndAddPersonalAreaWithDynamicClaim(admin);
+    await Menu.closeMapEditor(admin);
+    await Map.teleportToPosition(admin, 13 * 32, 1 * 32);
+
+    // Only a signed-in user can claim a desk.
+    await using app = await launchDesktopApp(url, browser);
+    const alice = await getWorldPage(app);
+    await logIn(alice, "Alice");
+    await alice.getByRole("button", { name: "Login" }).click();
+    const signIn = await app.waitForSystemBrowserPage();
+    await signIn.fill("#Input_Username", "User1");
+    await signIn.fill("#Input_Password", "pwd");
+    await signIn.click('button:has-text("Login")');
+    await expect(alice.getByRole("button", { name: "Login" })).toBeHidden({ timeout: 60_000 });
+    // The guest Alice was is still connected for a moment.
+    await dismissDuplicateUserConnectedModalIfShown(alice);
+    await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+    await alice.getByTestId("claimPersonalAreaButton").click();
+    await Map.teleportToPosition(alice, 12 * 32, 12 * 32);
+
+    await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
+    await expect.poll(() => isMiniWindowShown(app)).toBe(true);
+    const aliceWindow = await app.browserWindow(alice);
+    // WA hidden: no animation frames (as in the first test), the walk has to go on all the same.
+    await aliceWindow.evaluate((window) => window.hide());
+    // A frame already asked for can still come right after the hide.
+    await expect
+        .poll(() =>
+            alice.evaluate(
+                () =>
+                    new Promise<boolean>((resolve) => {
+                        requestAnimationFrame(() => resolve(true));
+                        setTimeout(() => resolve(false), 1000);
+                    }),
+            ),
+        )
+        .toBe(false);
+    const miniWindow = await getMiniWindow(app);
+    const deskButton = miniWindow.getByTestId("mini-window-my-desk");
+    await expect(deskButton).toHaveText("My desk");
+    await deskButton.click();
+    await expect(deskButton).toHaveText("At your desk", { timeout: 30_000 });
+    await expect(deskButton).toBeDisabled();
+
+    // Away from the desk again, then in a meeting: the window shows the cameras, the way back is under them.
+    await aliceWindow.evaluate((window) => window.show());
+    await Map.teleportToPosition(alice, 12 * 32, 12 * 32);
+    await expect(deskButton).toHaveText("My desk");
+    await aliceWindow.evaluate((window) => window.hide());
+    await using bob = await getPage(browser, "Bob", url);
+    await Map.teleportToPosition(bob, 12 * 32 + 16, 12 * 32);
+    await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
+    const meetingDeskButton = miniWindow.getByTestId("mini-window-meeting-my-desk");
+    await meetingDeskButton.click();
+    await expectWebRtcConnectionsCountToBe(alice, 0, 30_000);
+    await expect(meetingDeskButton).toBeHidden();
+    await expect(deskButton).toHaveText("At your desk", { timeout: 30_000 });
 });
