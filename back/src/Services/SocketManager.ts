@@ -776,7 +776,7 @@ export class SocketManager {
         queryJitsiJwtMessage: JitsiJwtQuery,
     ): Promise<JitsiJwtAnswer> {
         const jitsiRoom = queryJitsiJwtMessage.jitsiRoom;
-        const jitsiSettings = gameRoom.getJitsiSettings();
+        const jitsiSettings = await gameRoom.getJitsiSettings();
 
         if (jitsiSettings === undefined || !jitsiSettings.secret) {
             throw new Error("You must set the SECRET_JITSI_KEY key to the secret to generate JWT tokens for Jitsi.");
@@ -840,7 +840,7 @@ export class SocketManager {
         const meetingId = joinBBBMeetingQuery.meetingId;
         const localMeetingId = joinBBBMeetingQuery.localMeetingId;
         const meetingName = joinBBBMeetingQuery.meetingName;
-        const bbbSettings = gameRoom.getBbbSettings();
+        const bbbSettings = await gameRoom.getBbbSettings();
 
         if (bbbSettings === undefined) {
             throw new Error(
