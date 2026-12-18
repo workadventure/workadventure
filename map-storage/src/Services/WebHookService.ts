@@ -1,5 +1,6 @@
 import axios from "axios";
 import * as Sentry from "@sentry/node";
+import { asError } from "catch-unknown";
 import { WEB_HOOK_API_TOKEN } from "../Enum/EnvironmentVariable";
 
 /**
@@ -46,9 +47,11 @@ export class WebHookService {
                 console.debug(`[${new Date().toISOString()}] Webhook called successfully: ${r.status} ${r.statusText}`);
             })
             .catch((e: unknown) => {
-                console.error(`[${new Date().toISOString()}] Error while calling webhook:`, e);
+                // Only the message: the AxiosError itself holds the Authorization header (WEB_HOOK_API_TOKEN).
+                const message = asError(e).message;
+                console.error(`[${new Date().toISOString()}] Error while calling webhook: ${message}`);
                 Sentry.captureException(
-                    `Error while calling webhook: ${JSON.stringify(e)}. Domain: ${domain}, mapPath: ${
+                    `Error while calling webhook: ${message}. Domain: ${domain}, mapPath: ${
                         mapPath ?? "no map path"
                     }, action: ${action}`,
                 );
