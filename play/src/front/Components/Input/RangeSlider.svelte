@@ -9,7 +9,10 @@
         value?: number;
         max: number;
         step?: number;
+        // Called on every move of the thumb, for a live preview.
         onchange?: (v: number) => void;
+        // Called once the value is committed (thumb released, or a keyboard step).
+        oncommit?: (v: number) => void;
         //secondary = bleu   light = noir sinon par défaut la ligne est blanche
         variant?: "secondary" | "light";
         buttonShape?: "square";
@@ -29,6 +32,7 @@
         max = 100,
         step = 0,
         onchange = () => {},
+        oncommit = () => {},
         variant = undefined,
         buttonShape = undefined,
         unit = "%",
@@ -98,6 +102,7 @@
             {step}
             bind:value
             oninput={() => onchange(value)}
+            onchange={() => oncommit(value)}
         />
     </div>
 </div>

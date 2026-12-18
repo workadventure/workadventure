@@ -40,7 +40,7 @@
                 valueFormatter={(v) => (v * 100).toFixed(0)}
                 placeholder="0.6"
                 bind:value={property.opacity}
-                onchange={onValueChange}
+                oncommit={onValueChange}
                 variant="secondary"
                 buttonShape="square"
             />
@@ -51,7 +51,7 @@
                 step={1}
                 placeholder="10"
                 bind:value={property.gradientWidth}
-                onchange={onValueChange}
+                oncommit={onValueChange}
                 variant="secondary"
                 buttonShape="square"
                 unit="px"
@@ -63,7 +63,7 @@
                 step={1}
                 placeholder="250"
                 bind:value={property.duration}
-                onchange={onValueChange}
+                oncommit={onValueChange}
                 variant="secondary"
                 buttonShape="square"
                 unit="ms"
@@ -73,7 +73,7 @@
                 type="color"
                 size="lg"
                 bind:value={property.color}
-                oninput={onValueChange}
+                onchange={onValueChange}
             />
         </span>
     {/snippet}
