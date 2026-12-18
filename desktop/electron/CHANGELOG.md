@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.0.0](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.11...desktop-v2.0.0) (2026-12-18)
+
+
+### Features
+
+* **desktop:** let the user choose whether the mini window stays on top ([36d51fe](https://github.com/workadventure/workadventure/commit/36d51fec1a4daf27f99aedd385903f111e873475))
+
+
+### Bug Fixes
+
+* **chat:** pass the expected Matrix account to the SSO login ([#7234](https://github.com/workadventure/workadventure/issues/7234)) ([857d215](https://github.com/workadventure/workadventure/commit/857d2152bc5416b1ac49a20fb1923cedf79c2d79))
+* **desktop:** go back to the world when the user stays anonymous during a sign-in ([0c42cdd](https://github.com/workadventure/workadventure/commit/0c42cdd487ea49c7a4f31e4b939932db0bae6f08))
+* **desktop:** keep the mini window closed after the user closes it during a meeting ([755b8ae](https://github.com/workadventure/workadventure/commit/755b8aeda916452a07d23415a8e59159abf86666))
+* **play:** close the mini window from its "Back to WorkAdventure" button ([31b3e78](https://github.com/workadventure/workadventure/commit/31b3e7804c0516ff63e41bee8cbbc2cec55920d7))
+
 ## [2.0.0-beta.11](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.10...desktop-v2.0.0-beta.11) (2026-12-07)
 
 
