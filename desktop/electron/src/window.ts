@@ -953,6 +953,9 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
     // on (mini-window-visibility-policy). Losing the focus is handled app-wide in mini-window-controller
     // (browser-window-blur), so moving to the meeting bar or the mini window is not leaving WA.
     mainWindow.on("focus", onMainWindowFocus);
+    // The window getting the focus leaves it on the shell, not on the world view inside it: the page
+    // then never hears it is back, so it stays away (and its microphone off, see privacyShutdownStore).
+    mainWindow.on("focus", () => getActiveWorldContents()?.focus());
     mainWindow.on("show", endBackgroundStart);
     mainWindow.on("show", onMainWindowShown);
     mainWindow.on("hide", onMainWindowHidden);
