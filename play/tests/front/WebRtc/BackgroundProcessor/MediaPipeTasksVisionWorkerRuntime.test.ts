@@ -38,6 +38,18 @@ vi.mock("../../../../src/front/WebRtc/BackgroundProcessor/TasksVisionCompositor"
     },
 }));
 
+const gpuTimerMocks = vi.hoisted(() => ({
+    measure: vi.fn((_startedAtMs: number, _onMeasured: (durationMs: number) => void): void => undefined),
+    cancel: vi.fn(),
+}));
+
+vi.mock("../../../../src/front/WebRtc/BackgroundProcessor/GpuCompletionTimer", () => ({
+    GpuCompletionTimer: class {
+        public measure = gpuTimerMocks.measure;
+        public cancel = gpuTimerMocks.cancel;
+    },
+}));
+
 import { MediaPipeTasksVisionWorkerRuntime } from "../../../../src/front/WebRtc/BackgroundProcessor/MediaPipeTasksVisionWorkerRuntime";
 import type {
     TasksVisionWorkerRequest,
@@ -84,12 +96,18 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
     const send = (message: TasksVisionWorkerRequest) => runtime.handleMessage(message);
     const lastPosted = () => posted[posted.length - 1];
     const waitForPosted = (count: number) => vi.waitFor(() => expect(posted.length).toBeGreaterThanOrEqual(count));
+    const waitForFrame = (frameId: number) =>
+        vi.waitFor(() => expect(posted.some((m) => m.type === "frame" && m.frameId === frameId)).toBe(true), {
+            interval: 1,
+        });
 
     beforeEach(() => {
         posted = [];
         webgl2Available = true;
         compositorMocks.drawBlur.mockClear();
         compositorMocks.drawReplace.mockClear();
+        gpuTimerMocks.measure.mockReset();
+        gpuTimerMocks.cancel.mockClear();
         mediaPipeMocks.createFromOptions.mockReset();
         mediaPipeMocks.createFromOptions.mockImplementation(() => Promise.resolve(createSegmenter()));
         vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -302,7 +320,8 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
         send({ type: "initialize", assets, config: { mode: "blur" } });
         await waitForPosted(1);
 
-        // 4 frames over 16 s: two segmentations (every 2nd frame) that each take 6 ms.
+        // A frame per second for 16 s: segmentations (every 2nd frame) return in 6 ms, but the GPU needs 20 ms.
+        gpuTimerMocks.measure.mockImplementation((_startedAtMs, onMeasured) => onMeasured(20));
         const segmenter = await mediaPipeMocks.createFromOptions.mock.results[0].value;
         segmenter.segmentForVideo.mockImplementation(
             (_source: unknown, _timestamp: number, callback: (result: unknown) => void) => {
@@ -310,12 +329,8 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
                 callback({ confidenceMasks: [createMask()] });
             },
         );
-        for (const [frameId, atMs] of [
-            [1, 0],
-            [2, 5_000],
-            [3, 10_000],
-            [4, 16_000],
-        ]) {
+        for (let frameId = 1; frameId <= 17; frameId++) {
+            const atMs = (frameId - 1) * 1_000;
             nowMs = atMs;
             send({ type: "process-frame", frameId, frame: createBitmap(), timestampMs: atMs });
             // Frames are processed one at a time so the clock is read at each frame's own time.
@@ -327,10 +342,55 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
         expect(stats).toMatchObject({
             delegate: "GPU",
             model: "general",
-            meanSegmentationMs: 6,
+            meanSegmentationMs: 20,
             resegmentInterval: 2,
         });
-        expect(stats && stats.type === "stats" ? stats.fps : NaN).toBeCloseTo(4000 / 16_006, 2);
+        expect(stats && stats.type === "stats" ? stats.fps : NaN).toBeCloseTo(17_000 / 16_000, 2);
+    });
+
+    it("does not count a pause in the frames as slowness", async () => {
+        let nowMs = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+        send({ type: "initialize", assets, config: { mode: "blur" } });
+        await waitForPosted(1);
+
+        // 10 s of frames, the camera off for a minute, then 16 s of frames.
+        const times = [...Array(11).keys(), ...[...Array(17).keys()].map((second) => second + 70)];
+        for (const [index, second] of times.entries()) {
+            nowMs = second * 1_000;
+            send({ type: "process-frame", frameId: index + 1, frame: createBitmap(), timestampMs: nowMs });
+            // eslint-disable-next-line no-await-in-loop
+            await waitForFrame(index + 1);
+        }
+
+        const stats = posted.filter((message) => message.type === "stats");
+        expect(stats).toHaveLength(1);
+        expect(stats[0].fps).toBeCloseTo(16_000 / 15_000, 2);
+    });
+
+    it("adapts the cadence to the GPU time of a sample of the segmentations, not to the time the calls take", async () => {
+        let nowMs = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+        runtime = new MediaPipeTasksVisionWorkerRuntime((message) => posted.push(message));
+        send({ type: "initialize", assets, config: { mode: "blur" } });
+        await waitForPosted(1);
+        const segmenter = await mediaPipeMocks.createFromOptions.mock.results[0].value;
+        gpuTimerMocks.measure.mockImplementation((_startedAtMs, onMeasured) => onMeasured(70));
+
+        for (let frameId = 1; frameId <= 90; frameId++) {
+            nowMs = frameId * 1_000;
+            send({ type: "process-frame", frameId, frame: createBitmap(), timestampMs: nowMs });
+            // eslint-disable-next-line no-await-in-loop
+            await waitForFrame(frameId);
+        }
+
+        // One segmentation in 5, plus the first one of each stats window.
+        const segmentations = segmenter.segmentForVideo.mock.calls.length;
+        expect(gpuTimerMocks.measure.mock.calls.length).toBeGreaterThanOrEqual(Math.ceil(segmentations / 5));
+        expect(gpuTimerMocks.measure.mock.calls.length).toBeLessThan(segmentations / 3);
+        const stats = posted.filter((message) => message.type === "stats");
+        expect(stats[0].resegmentInterval).toBe(2);
+        expect(stats[stats.length - 1].resegmentInterval).toBeGreaterThan(2);
     });
 
     it("pipes insertable-stream frames through the segmenter and stops on request", async () => {
