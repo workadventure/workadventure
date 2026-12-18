@@ -21,7 +21,10 @@ export function isPrivatePath(unescapedPath: string): boolean {
 /**
  * Serves the stored files. "private/" is only served when the route already checked the caller (allowPrivate).
  */
-export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = false } = {}) {
+export function proxyFiles(
+    fileSystem: FileSystemInterface,
+    { allowPrivate = false, cacheControl }: { allowPrivate?: boolean; cacheControl?: string } = {},
+) {
     return (req: Request, res: Response, next: NextFunction) => {
         let unescapedPath: string;
         let virtualPath: string;
@@ -38,26 +41,30 @@ export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = fal
             return;
         }
 
-        const fileName = req.path.split("/").pop();
+        if (cacheControl !== undefined) {
+            res.set("Cache-Control", cacheControl);
+        } else {
+            const fileName = req.path.split("/").pop();
 
-        if (fileName) {
-            // Use a regular expression to check if the file has a unique alphanumeric identifier of length between 6 and 32 characters in its name, and capture the file extension
-            const regex = /[.-]([a-f0-9]{8})\.([a-z]{2,4})$/i;
-            const match = fileName.match(regex);
+            if (fileName) {
+                // Use a regular expression to check if the file has a unique alphanumeric identifier of length between 6 and 32 characters in its name, and capture the file extension
+                const regex = /[.-]([a-f0-9]{8})\.([a-z]{2,4})$/i;
+                const match = fileName.match(regex);
 
-            // Regular expression to match a UUID (used by WorkAdventure uploaded assets)
-            const regexUuid = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}).*\.([a-z]{2,4})/i;
-            const matchUuid = fileName.match(regexUuid);
+                // Regular expression to match a UUID (used by WorkAdventure uploaded assets)
+                const regexUuid = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}).*\.([a-z]{2,4})/i;
+                const matchUuid = fileName.match(regexUuid);
 
-            // Check if the regular expression matched and the file extension is one of the common static file extensions
-            if (match && staticFileExtensions.includes(match[2])) {
-                // Set the cache-control header to cache the file forever
-                res.set("Cache-Control", "public, max-age=31536000, immutable");
-            } else if (matchUuid && staticFileExtensions.includes(matchUuid[2])) {
-                // Set the cache-control header to cache the file forever
-                res.set("Cache-Control", "public, max-age=31536000, immutable");
-            } else {
-                res.set("Cache-control", CACHE_CONTROL);
+                // Check if the regular expression matched and the file extension is one of the common static file extensions
+                if (match && staticFileExtensions.includes(match[2])) {
+                    // Set the cache-control header to cache the file forever
+                    res.set("Cache-Control", "public, max-age=31536000, immutable");
+                } else if (matchUuid && staticFileExtensions.includes(matchUuid[2])) {
+                    // Set the cache-control header to cache the file forever
+                    res.set("Cache-Control", "public, max-age=31536000, immutable");
+                } else {
+                    res.set("Cache-control", CACHE_CONTROL);
+                }
             }
         }
 

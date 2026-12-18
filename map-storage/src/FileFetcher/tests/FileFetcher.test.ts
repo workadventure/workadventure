@@ -1,3 +1,4 @@
+import { once } from "events";
 import http from "http";
 import type { AddressInfo } from "net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ vi.hoisted(() => {
     process.env.SECRET_KEY = "secret";
     // Several worlds share the storage, each in a folder named after its domain.
     process.env.USE_DOMAIN_NAME_IN_PATH = "true";
+    process.env.CACHE_CONTROL = "public, s-maxage=10";
 });
 
 vi.mock("../../fileSystem", () => ({
@@ -177,5 +179,59 @@ describe("serving private files", () => {
         const response = await request("GET", "/maps/tiles.png", { host: "victim.test" });
 
         expect(response).toEqual({ status: 200, body: "victim.test/maps/tiles.png" });
+    });
+});
+
+async function fetchCacheControl(
+    urlPath: string,
+    options?: { allowPrivate?: boolean; cacheControl?: string },
+): Promise<string | undefined> {
+    const app = express();
+    app.use(proxyFiles(fileSystem, options));
+    const server = app.listen(0);
+    await once(server, "listening");
+    try {
+        const { port } = server.address() as AddressInfo;
+        const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+            const req = http.get(`http://127.0.0.1:${port}${urlPath}`, { headers: { host: "victim.test" } }, resolve);
+            req.on("error", reject);
+        });
+        response.resume();
+        return response.headers["cache-control"];
+    } finally {
+        server.close();
+    }
+}
+
+describe("proxyFiles Cache-Control", () => {
+    it("applies the explicit private override even for UUID-named static files", async () => {
+        const uuid = "0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90";
+
+        expect(
+            await fetchCacheControl(`/private/files/doc-${uuid}.pdf`, {
+                allowPrivate: true,
+                cacheControl: "private, no-store",
+            }),
+        ).toBe("private, no-store");
+        expect(
+            await fetchCacheControl(`/private/files/logo-${uuid}.png`, {
+                allowPrivate: true,
+                cacheControl: "private, no-store",
+            }),
+        ).toBe("private, no-store");
+        expect(
+            await fetchCacheControl(`/private/files/diagram-${uuid}.svg`, {
+                allowPrivate: true,
+                cacheControl: "private, no-store",
+            }),
+        ).toBe("private, no-store");
+    });
+
+    it("applies CACHE_CONTROL to normal public files and immutable to hashed/UUID assets", async () => {
+        const uuid = "0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90";
+
+        expect(await fetchCacheControl("/normal-file.js")).toBe("public, s-maxage=10");
+        expect(await fetchCacheControl("/immutable.a45b7e8f.js")).toBe("public, max-age=31536000, immutable");
+        expect(await fetchCacheControl(`/assets/logo-${uuid}.png`)).toBe("public, max-age=31536000, immutable");
     });
 });
