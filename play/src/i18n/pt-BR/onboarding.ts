@@ -56,6 +56,7 @@ export default {
         inUserList: "Na lista de usuários",
         inChat: "No chat",
         inWokaMenu: "Quando você clica em alguém no mapa",
+        inMeetingBar: "Na barra do app para desktop, enquanto você compartilha sua tela",
         notHere: "Indisponível aqui no momento",
         remindMe: "Lembrar-me",
         showTips: "Mostrar dicas automaticamente",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "Desenhe na tela compartilhada",
             text: "Clique no lápis para apontar algo ou desenhar. Todos na conversa veem ao vivo.",
+        },
+        desktopAnnotate: {
+            title: "Desenhe no que você compartilha",
+            text: "Clique no lápis para apontar algo ou desenhar na sua tela: quem assiste vê ao vivo. Funciona em uma tela inteira: se você compartilha uma janela, escolha uma tela em **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Peça a palavra",

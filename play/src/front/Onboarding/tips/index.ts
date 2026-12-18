@@ -2,6 +2,7 @@ import type { BuiltinOnboardingItem } from "../onboardingRules";
 import {
     annotateTip,
     backgroundTip,
+    desktopAnnotateTip,
     followTip,
     inviteTip,
     lockBubbleTip,
@@ -100,7 +101,9 @@ export const tips: BuiltinOnboardingItem[] = [
     walkToDeskTip,
     shareLinkTip,
     explorerSearchTip,
-    // In a conversation: the rarest occasion first.
+    // In a conversation: the rarest occasion first. On the desktop app's bar first: while sharing, the app's own
+    // window is behind the shared screen.
+    desktopAnnotateTip,
     annotateTip,
     recordingTip,
     raiseHandTip,

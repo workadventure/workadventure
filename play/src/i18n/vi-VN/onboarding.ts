@@ -57,6 +57,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         inUserList: "Trong danh sách người dùng",
         inChat: "Trong khung chat",
         inWokaMenu: "Khi bạn nhấp vào ai đó trên bản đồ",
+        inMeetingBar: "Trên thanh của ứng dụng máy tính, khi bạn chia sẻ màn hình",
         notHere: "Hiện không khả dụng ở đây",
         remindMe: "Nhắc tôi",
         showTips: "Tự động hiển thị mẹo",
@@ -99,6 +100,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         annotate: {
             title: "Vẽ lên màn hình được chia sẻ",
             text: "Nhấp vào bút chì để chỉ vào thứ gì đó hoặc vẽ. Mọi người trong cuộc trò chuyện đều thấy ngay lập tức.",
+        },
+        desktopAnnotate: {
+            title: "Vẽ lên nội dung bạn chia sẻ",
+            text: "Nhấp vào bút chì để chỉ vào thứ gì đó hoặc vẽ lên màn hình của bạn: người xem thấy trực tiếp. Tính năng này hoạt động trên toàn màn hình: nếu bạn chia sẻ một cửa sổ, hãy chọn một màn hình trong **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Xin phát biểu",
