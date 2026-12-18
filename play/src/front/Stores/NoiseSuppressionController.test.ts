@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -49,6 +50,8 @@ const { trackAdminEvent, FakeTransformer } = vi.hoisted(() => {
 });
 
 vi.mock("../Administration/AnalyticsClient", () => ({ analyticsClient: { trackAdminEvent } }));
+// The real module reaches the environment variables through the PWA helpers
+vi.mock("../Utils/AppClient", () => ({ appClient: () => "desktop" }));
 // The real store module reads localStorage when it loads
 vi.mock("./NoiseSuppressionStore", async () => {
     const { writable } = await import("svelte/store");
@@ -63,6 +66,11 @@ const { noiseSuppressionStateStore } = await import("./NoiseSuppressionStore");
 
 const microphone = { id: "mic" } as MediaStreamTrack;
 
+const WINDOWS_EDGE =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0";
+const platform = { browser: "edge", os: "windows", client: "desktop" };
+const inForeground = { hidden: false, focused: true };
+
 function eventsNamed(name: string): unknown[] {
     return trackAdminEvent.mock.calls.filter(([eventName]) => eventName === name).map(([, properties]) => properties);
 }
@@ -74,6 +82,10 @@ describe("NoiseSuppressionController", () => {
         FakeTransformer.supported = true;
         FakeTransformer.onTransform = (transformer) => transformer.emit("ready");
         noiseSuppressionStateStore.set({ status: "pendingInitialization" });
+        vi.restoreAllMocks();
+        vi.spyOn(navigator, "userAgent", "get").mockReturnValue(WINDOWS_EDGE);
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        vi.spyOn(document, "hasFocus").mockReturnValue(true);
     });
 
     it("returns the processed track and counts one start per initialization", async () => {
@@ -86,7 +98,12 @@ describe("NoiseSuppressionController", () => {
         expect(get(noiseSuppressionStateStore).status).toBe("ready");
         expect(FakeTransformer.instances).toHaveLength(1);
         expect(eventsNamed("media.noise_suppression.started")).toEqual([
-            { engine: "deepfilternet", initMs: expect.any(Number), hardwareConcurrency: expect.any(Number) },
+            {
+                engine: "deepfilternet",
+                initMs: expect.any(Number),
+                hardwareConcurrency: expect.any(Number),
+                ...platform,
+            },
         ]);
     });
 
@@ -119,6 +136,8 @@ describe("NoiseSuppressionController", () => {
                 engine: "deepfilternet",
                 status: "error",
                 reason: "The noise suppression AudioWorklet processor failed.",
+                ...platform,
+                ...inForeground,
             },
         ]);
         expect(eventsNamed("media.noise_suppression.started")).toEqual([]);
@@ -148,7 +167,7 @@ describe("NoiseSuppressionController", () => {
         expect(first).toBe(microphone);
         expect(get(noiseSuppressionStateStore)).toEqual({ status: "unsupported", message: "no worklet" });
         expect(eventsNamed("media.noise_suppression.failed")).toEqual([
-            { engine: "dtln", status: "unsupported", reason: "no worklet" },
+            { engine: "dtln", status: "unsupported", reason: "no worklet", ...platform, ...inForeground },
         ]);
         expect(FakeTransformer.instances).toHaveLength(0);
     });
@@ -161,7 +180,29 @@ describe("NoiseSuppressionController", () => {
         FakeTransformer.instances[0].reportLoad(report);
 
         expect(eventsNamed("media.noise_suppression.load")).toEqual([
-            { engine: "deepfilternet", ...report, hardwareConcurrency: expect.any(Number) },
+            {
+                engine: "deepfilternet",
+                ...report,
+                hardwareConcurrency: expect.any(Number),
+                ...platform,
+                ...inForeground,
+            },
+        ]);
+    });
+
+    it("says when an overload hit a window in the background", async () => {
+        FakeTransformer.onTransform = (transformer) => {
+            transformer.emit("ready");
+            transformer.emit("error", "DeepFilterNet3 overloaded (load 0.82)");
+        };
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        const controller = new NoiseSuppressionController();
+
+        await controller.transform(microphone, true, "deepfilternet");
+
+        expect(eventsNamed("media.noise_suppression.failed")).toEqual([
+            expect.objectContaining({ os: "windows", client: "desktop", hidden: true, focused: false }),
         ]);
     });
 

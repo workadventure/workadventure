@@ -447,6 +447,51 @@ const noiseSuppressionProviderField = z
     "workadventure: our own AudioWorklet model. voiceIsolation: the browser and OS voice isolation.",
   );
 
+const browserField = z
+  .enum(["chrome", "edge", "firefox", "safari", "other"])
+  .describe(
+    "Browser family, from the user agent. chrome covers every Chromium browser but Edge; every iOS browser is safari, since all of them run WebKit.",
+  );
+
+const osField = z
+  .enum(["windows", "mac", "linux", "chromeos", "android", "ios", "other"])
+  .describe("Operating system family, from the user agent.");
+
+/**
+ * Where a noise suppression event comes from, to break its failures and load down by machine. Optional: absent from a
+ * page loaded before 1.36.
+ */
+const noiseSuppressionPlatformFields = {
+  browser: browserField.optional(),
+  os: osField.optional(),
+  client: z
+    .enum(["browser", "pwa", "desktop"])
+    .optional()
+    .describe(
+      "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app.",
+    ),
+};
+
+/**
+ * Whether the page was in the background when a noise suppression event was sent. Windows 11 throttles apps the user
+ * is not looking at (EcoQoS), which can starve the denoising worklet: these tell an overload of a slow machine from one
+ * of a throttled window. Optional: absent from a page loaded before 1.36.
+ */
+const pageAttentionFields = {
+  hidden: z
+    .boolean()
+    .optional()
+    .describe(
+      "document.visibilityState was hidden when the event was sent: minimized, in a background tab, or a desktop app world tab not shown. For media.noise_suppression.load, the state at the end of its minute, not during it.",
+    ),
+  focused: z
+    .boolean()
+    .optional()
+    .describe(
+      "document.hasFocus() when the event was sent: the page had the keyboard focus. In a browser, its window was in the foreground. Not in the desktop app, which can bring its window back with the focus left on its shell: there, read hidden.",
+    ),
+};
+
 const noiseSuppressionEngineField = z
   .enum(["deepfilternet", "dtln"])
   .describe(
@@ -1393,22 +1438,8 @@ export const ANALYTICS_EVENTS = {
 
   "media.codec.probed": event({
     properties: z.object({
-      browser: z
-        .enum(["chrome", "edge", "firefox", "safari", "other"])
-        .describe(
-          "Browser family, from the user agent. chrome covers every Chromium browser but Edge; every iOS browser is safari, since all of them run WebKit.",
-        ),
-      os: z
-        .enum([
-          "windows",
-          "mac",
-          "linux",
-          "chromeos",
-          "android",
-          "ios",
-          "other",
-        ])
-        .describe("Operating system family, from the user agent."),
+      browser: browserField,
+      os: osField,
       av1Encode: codecSupportField("Encoding AV1"),
       av1Decode: codecSupportField("Decoding AV1"),
       vp9Encode: codecSupportField("Encoding VP9"),
@@ -1655,6 +1686,7 @@ export const ANALYTICS_EVENTS = {
         .describe(
           "navigator.hardwareConcurrency, 0 when the browser hides it.",
         ),
+      ...noiseSuppressionPlatformFields,
     }),
     description:
       "WorkAdventure noise suppression is processing the microphone. Read against media.noise_suppression.failed for each engine's failure rate, the figure that decides whether DeepFilterNet3 can become the default.",
@@ -1703,6 +1735,8 @@ export const ANALYTICS_EVENTS = {
         .describe(
           "navigator.hardwareConcurrency, 0 when the browser hides it.",
         ),
+      ...noiseSuppressionPlatformFields,
+      ...pageAttentionFields,
     }),
     description:
       "How heavy WorkAdventure noise suppression really is on this device: sent once per pipeline, after a minute of processing (DeepFilterNet3 only). The data that decides whether noise suppression can be on by default — the overload fallback only says when it is too heavy.",
@@ -1784,6 +1818,8 @@ export const ANALYTICS_EVENTS = {
           "unsupported: the browser lacks AudioWorklet. error: loading, the worklet or the AudioContext failed.",
         ),
       reason: z.string().max(200).describe("The failure message, truncated."),
+      ...noiseSuppressionPlatformFields,
+      ...pageAttentionFields,
     }),
     description:
       "WorkAdventure noise suppression gave up; the microphone falls back to the browser's own processing.",
