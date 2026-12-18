@@ -373,6 +373,9 @@ const mapStorageServer: MapStorageServer = {
                         await entitiesManager.executeCommand(
                             new UploadEntityMapStorageCommand(uploadEntityMessage, mapUrl.hostname),
                         );
+                        // The image is stored now and clients load it from imagePath: don't broadcast its bytes
+                        // to every pusher and every user of the room.
+                        uploadEntityMessage.file = new Uint8Array(0);
                         break;
                     }
                     case "modifyCustomEntityMessage": {

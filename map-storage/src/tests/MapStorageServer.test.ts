@@ -217,5 +217,13 @@ describe("MapStorageServer entity edit permissions", () => {
             await expectAccepted(ZONE_EDITOR, uploadFile);
             expect(entitiesExecute).toHaveBeenCalledOnce();
         });
+
+        it("stores an uploaded custom entity but does not send its image back to the room", async () => {
+            const response = await send(ZONE_EDITOR, structuredClone(uploadEntity));
+            const message = response.editMapMessage?.message;
+            expect(message?.$case).toBe("uploadEntityMessage");
+            expect(message?.$case === "uploadEntityMessage" && message.uploadEntityMessage.file).toHaveLength(0);
+            expect(entitiesExecute).toHaveBeenCalledOnce();
+        });
     });
 });
