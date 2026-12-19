@@ -21,7 +21,7 @@
         hasImage = true,
         hasDesc = true,
         title = "Find people and navigate to them",
-        desc = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+        desc = "",
         delayBeforeAppear = 500,
         shortcuts = [],
         children,
@@ -83,7 +83,7 @@
                     </div>
                 {/if}
             </div>
-            {#if hasDesc}
+            {#if hasDesc && desc}
                 <div class="text-xs italic opacity-80">
                     {desc}
                 </div>
