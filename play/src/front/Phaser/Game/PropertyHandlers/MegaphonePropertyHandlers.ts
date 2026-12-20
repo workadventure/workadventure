@@ -136,8 +136,8 @@ export class SpeakerMegaphonePropertyHandler implements AreaPropertyHandler<Spea
         private readonly zones: MegaphoneZones,
     ) {}
 
-    public onEnter(property: SpeakerMegaphonePropertyData, { areaData }: AreaContext): void {
-        this.enter(property, areaData.id).catch((e) => {
+    public onEnter(property: SpeakerMegaphonePropertyData, { areaData }: AreaContext, abortSignal: AbortSignal): void {
+        this.enter(property, areaData.id, abortSignal).catch((e) => {
             console.error(e);
             Sentry.captureException(e);
         });
@@ -150,7 +150,11 @@ export class SpeakerMegaphonePropertyHandler implements AreaPropertyHandler<Spea
         });
     }
 
-    private async enter(property: SpeakerMegaphonePropertyData, areaId: string): Promise<void> {
+    private async enter(
+        property: SpeakerMegaphonePropertyData,
+        areaId: string,
+        abortSignal: AbortSignal,
+    ): Promise<void> {
         if (property.name !== undefined && property.id !== undefined) {
             const uniqRoomName = getAreaProximitySpaceName(property.name, areaId);
             const wasListener = get(isListenerStore);
@@ -176,9 +180,13 @@ export class SpeakerMegaphonePropertyHandler implements AreaPropertyHandler<Spea
                         ? FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK
                         : FilterType.LIVE_STREAMING_USERS,
                     !property.chatEnabled,
-                    undefined,
+                    abortSignal,
                     "speaker",
                 );
+                // A join that finds the room already in the space completes even if the area was left meanwhile.
+                if (abortSignal.aborted) {
+                    return;
+                }
                 const space = joinedRoom.getCurrentSpace();
                 if (!space) {
                     throw new Error(`Failed to join megaphone speaker space "${uniqRoomName}"`);
@@ -275,8 +283,13 @@ export class ListenerMegaphonePropertyHandler implements AreaPropertyHandler<Lis
         private readonly highlight: HighlightPropertyHandler,
     ) {}
 
-    public onEnter(property: ListenerMegaphonePropertyData): void {
-        this.enter(property).catch(reportError);
+    public onEnter(property: ListenerMegaphonePropertyData, context: AreaContext, abortSignal: AbortSignal): void {
+        this.enter(property, abortSignal).catch((e) => {
+            if (e instanceof AbortError) {
+                return;
+            }
+            reportError(e);
+        });
     }
 
     public onLeave(property: ListenerMegaphonePropertyData): void {
@@ -286,15 +299,16 @@ export class ListenerMegaphonePropertyHandler implements AreaPropertyHandler<Lis
     public onUpdate(
         oldProperty: ListenerMegaphonePropertyData,
         property: ListenerMegaphonePropertyData,
-        { areaData }: AreaContext,
+        context: AreaContext,
+        abortSignal: AbortSignal,
     ): void {
         this.onLeave(oldProperty);
-        this.onEnter(property);
+        this.onEnter(property, context, abortSignal);
         // The highlight covers the speaker area this one is linked to, which may have changed.
-        this.highlight.refresh(areaData);
+        this.highlight.refresh(context.areaData);
     }
 
-    private async enter(property: ListenerMegaphonePropertyData): Promise<void> {
+    private async enter(property: ListenerMegaphonePropertyData, abortSignal: AbortSignal): Promise<void> {
         if (property.speakerZoneName !== undefined) {
             const megaphoneAreaInfo = getSpeakerMegaphoneAreaInfo(
                 this.scene.getGameMap().getWamFile()?.getGameMapAreas().getAreas(),
@@ -343,9 +357,13 @@ export class ListenerMegaphonePropertyHandler implements AreaPropertyHandler<Lis
                     true,
                     seeAttendees ? FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK : FilterType.LIVE_STREAMING_USERS,
                     !property.chatEnabled,
-                    undefined,
+                    abortSignal,
                     "listener",
                 );
+                // See SpeakerMegaphonePropertyHandler.enter.
+                if (abortSignal.aborted) {
+                    return;
+                }
                 const space = joinedRoom.getCurrentSpace();
                 if (!space) {
                     throw new Error(`Failed to join megaphone listener space "${uniqRoomName}"`);
