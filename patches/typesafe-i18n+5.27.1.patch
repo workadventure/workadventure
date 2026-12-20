@@ -1,0 +1,72 @@
+diff --git a/node_modules/typesafe-i18n/runtime/cjs/runtime/src/core.cjs b/node_modules/typesafe-i18n/runtime/cjs/runtime/src/core.cjs
+index 0350a15..bdf8d65 100644
+--- a/node_modules/typesafe-i18n/runtime/cjs/runtime/src/core.cjs
++++ b/node_modules/typesafe-i18n/runtime/cjs/runtime/src/core.cjs
+@@ -14,11 +14,11 @@ const applyFormatters = (formatters, formatterKeys, initialValue) => formatterKe
+ const getPlural = (pluralRules, { z, o, t, f, m, r }, value) => {
+     switch (z && value == 0 ? 'zero' : pluralRules.select(value)) {
+         case 'zero':
+-            return z;
++            return z !== null && z !== void 0 ? z : r;
+         case 'one':
+             return o;
+         case 'two':
+-            return t;
++            return t !== null && t !== void 0 ? t : r;
+         case 'few':
+             return f !== null && f !== void 0 ? f : r;
+         case 'many':
+diff --git a/node_modules/typesafe-i18n/runtime/esm/runtime/src/core.mjs b/node_modules/typesafe-i18n/runtime/esm/runtime/src/core.mjs
+index 50d3391..e51cdeb 100644
+--- a/node_modules/typesafe-i18n/runtime/esm/runtime/src/core.mjs
++++ b/node_modules/typesafe-i18n/runtime/esm/runtime/src/core.mjs
+@@ -11,11 +11,11 @@ const applyFormatters = (formatters, formatterKeys, initialValue) => formatterKe
+ const getPlural = (pluralRules, { z, o, t, f, m, r }, value) => {
+     switch (z && value == 0 ? 'zero' : pluralRules.select(value)) {
+         case 'zero':
+-            return z;
++            return z !== null && z !== void 0 ? z : r;
+         case 'one':
+             return o;
+         case 'two':
+-            return t;
++            return t !== null && t !== void 0 ? t : r;
+         case 'few':
+             return f !== null && f !== void 0 ? f : r;
+         case 'many':
+diff --git a/node_modules/typesafe-i18n/svelte/index.cjs b/node_modules/typesafe-i18n/svelte/index.cjs
+index a0f2a64..79004d3 100644
+--- a/node_modules/typesafe-i18n/svelte/index.cjs
++++ b/node_modules/typesafe-i18n/svelte/index.cjs
+@@ -477,11 +477,11 @@ var applyFormatters = (formatters, formatterKeys, initialValue) => formatterKeys
+ var getPlural = (pluralRules, { z, o, t, f, m, r }, value) => {
+   switch (z && value == 0 ? "zero" : pluralRules.select(value)) {
+     case "zero":
+-      return z;
++      return z ?? r;
+     case "one":
+       return o;
+     case "two":
+-      return t;
++      return t ?? r;
+     case "few":
+       return f ?? r;
+     case "many":
+diff --git a/node_modules/typesafe-i18n/svelte/index.mjs b/node_modules/typesafe-i18n/svelte/index.mjs
+index c16e031..55c5faa 100644
+--- a/node_modules/typesafe-i18n/svelte/index.mjs
++++ b/node_modules/typesafe-i18n/svelte/index.mjs
+@@ -95,11 +95,11 @@ var applyFormatters = (formatters, formatterKeys, initialValue) => formatterKeys
+ var getPlural = (pluralRules, { z, o, t, f, m, r }, value) => {
+   switch (z && value == 0 ? "zero" : pluralRules.select(value)) {
+     case "zero":
+-      return z;
++      return z ?? r;
+     case "one":
+       return o;
+     case "two":
+-      return t;
++      return t ?? r;
+     case "few":
+       return f ?? r;
+     case "many":
