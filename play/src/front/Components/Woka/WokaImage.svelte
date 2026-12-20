@@ -47,7 +47,7 @@
                 const img = new window.Image();
                 img.src = url;
                 // Load image with CORS headers to populate the cache with CORS headers
-                img.crossOrigin = "user-credentials";
+                img.crossOrigin = "anonymous";
                 images[part] = img;
             }
         }

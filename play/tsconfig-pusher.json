@@ -6,7 +6,8 @@
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
     "outDir": "./dist",
-    "preserveValueImports": false,
+    // Keeps the dist/src/ layout: src/ files import from tests/
+    "rootDir": ".",
   },
   "include": [
     "./src",
