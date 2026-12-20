@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const messageScreen: BaseTranslation = {
+const messageScreen: DeepPartial<Translation["messageScreen"]> = {
     connecting: "Verbinden...",
     pleaseWait: "Even geduld terwijl we je met de ruimte verbinden.",
 };

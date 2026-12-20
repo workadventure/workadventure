@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const warning: BaseTranslation = {
+const warning: DeepPartial<Translation["warning"]> = {
     title: "Aviso!",
     content: `Este mundo está perto do seu limite!. Você pode atualizar sua capacidade <a href="{upgradeLink}" target="_blank">aqui</a>`,
     limit: "Este mundo está perto do seu limite!",

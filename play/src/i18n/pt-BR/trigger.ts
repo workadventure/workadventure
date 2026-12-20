@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const trigger: BaseTranslation = {
+const trigger: DeepPartial<Translation["trigger"]> = {
     cowebsite: "[ESPAÇO] para abrir site 👀",
     jitsiRoom: "[ESPAÇO] para entrar no Jitsi 👀",
     newTab: "[ESPAÇO] para abrir nova aba 👀",

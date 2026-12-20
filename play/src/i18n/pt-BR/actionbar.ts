@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const actionbar: BaseTranslation = {
+const actionbar: DeepPartial<Translation["actionbar"]> = {
     understand: "Entendi!",
     edit: "Editar",
     cancel: "Cancelar",
@@ -14,10 +15,6 @@ const actionbar: BaseTranslation = {
     participantShowList: "Mostrar a lista de participantes",
     participantHideList: "Ocultar a lista de participantes",
     profil: "Editar seu nome",
-    focusMode: "Modo foco",
-    rightMode: "Modo direito",
-    hideMode: "Modo oculto",
-    lightMode: "Modo claro",
     calendar: "Calendário",
     todoList: "Lista de tarefas",
     woka: "Personalizar seu avatar",

@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const say: BaseTranslation = {
+const say: DeepPartial<Translation["say"]> = {
     type: {
         say: "Falar",
         think: "Pensar",

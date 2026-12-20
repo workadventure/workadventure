@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const statusModal: BaseTranslation = {
+const statusModal: DeepPartial<Translation["statusModal"]> = {
     accept: "Aceitar",
     close: "Fechar",
     confirm: "Confirmar",

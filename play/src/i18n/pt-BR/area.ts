@@ -1,6 +1,7 @@
-import type { BaseTranslation } from "../i18n-types";
+import type { DeepPartial } from "../DeepPartial";
+import type { Translation } from "../i18n-types";
 
-const area: BaseTranslation = {
+const area: DeepPartial<Translation["area"]> = {
     noAccess: "Desculpe, você não tem acesso a esta área.",
     blocked: {
         locked: "Esta área está bloqueada. Você não pode entrar.",
