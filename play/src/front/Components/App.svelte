@@ -30,6 +30,7 @@
     import { iframeListener } from "../Api/IframeListener";
     import { desktopApi } from "../Api/Desktop";
     import { startIdleRules } from "../Rules/IdleRules";
+    import { startFrameRateRules } from "../Rules/FrameRateRules";
     import { canvasSize, coWebsiteManager, coWebsites, fullScreenCowebsite } from "../Stores/CoWebsiteStore";
     import { urlManager } from "../Url/UrlManager";
     import { FileListener } from "../Phaser/FileUpload/FileListener";
@@ -214,6 +215,7 @@
         game = new Game(config);
 
         stopBootPump = startBackgroundBootPump(game);
+        stopFrameRateRules = startFrameRateRules(game);
 
         waScaleManager.setGame(game);
 
@@ -260,6 +262,7 @@
     let canvasSizeUnsubscriber: Unsubscriber;
     let stopBootPump: (() => void) | undefined;
     let stopIdleRules: (() => void) | undefined;
+    let stopFrameRateRules: (() => void) | undefined;
     onMount(() => {
         canvasSizeUnsubscriber = canvasSize.subscribe(({ width, height }) => {
             if (width < 1 || height < 1) {
@@ -274,6 +277,7 @@
         canvasSizeUnsubscriber?.();
         stopBootPump?.();
         stopIdleRules?.();
+        stopFrameRateRules?.();
         if (canvas && handleCanvasClick) {
             canvas.removeEventListener("click", handleCanvasClick);
         }

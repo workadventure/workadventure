@@ -2,6 +2,7 @@
 import * as Phaser from "phaser";
 import { SKIP_RENDER_OPTIMIZATIONS } from "../../Enum/EnvironmentVariable";
 import { ResizableScene } from "../Login/ResizableScene";
+import { DEFAULT_STEPS_PER_SECOND, FrameLimiter } from "./FrameLimiter";
 
 /**
  * A specialization of the main Phaser Game scene.
@@ -13,6 +14,7 @@ import { ResizableScene } from "../Login/ResizableScene";
  */
 export class Game extends Phaser.Game {
     private _isDirty = false;
+    private readonly frameLimiter = new FrameLimiter(DEFAULT_STEPS_PER_SECOND);
 
     constructor(GameConfig: Phaser.Types.Core.GameConfig) {
         super(GameConfig);
@@ -26,6 +28,14 @@ export class Game extends Phaser.Game {
         });
     }
 
+    /**
+     * Caps the steps (hence the renders) per second. App.svelte lowers it in a meeting and when the map is hidden, see
+     * Rules/FrameRateRules.
+     */
+    public setMaxStepsPerSecond(maxStepsPerSecond: number): void {
+        this.frameLimiter.setMaxStepsPerSecond(maxStepsPerSecond);
+    }
+
     public step(time: number, delta: number) {
         // @ts-ignore
         if (this.pendingDestroy) {
@@ -36,6 +46,12 @@ export class Game extends Phaser.Game {
         if (this.isPaused) {
             return;
         }
+
+        const steppedDelta = this.frameLimiter.accept(time, delta);
+        if (steppedDelta === undefined) {
+            return;
+        }
+        delta = steppedDelta;
 
         const eventEmitter = this.events;
 
