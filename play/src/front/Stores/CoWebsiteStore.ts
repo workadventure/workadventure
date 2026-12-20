@@ -1,11 +1,9 @@
 import { derived, get, readable, writable } from "svelte/store";
 import type { CoWebsite } from "../WebRtc/CoWebsite/CoWebsite";
-import { JitsiCoWebsite } from "../WebRtc/CoWebsite/JitsiCoWebsite";
 import type { CowebsiteOpenedAnalyticsContext } from "../Administration/CowebsiteAnalyticsProperties";
 import { buildCowebsiteOpenedProperties } from "../Administration/CowebsiteAnalyticsProperties";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { TimedEventsByKey } from "../Administration/TimedAnalyticsEvent";
-import { inJitsiStore } from "./MediaStore";
 
 export function createCoWebsiteStore() {
     const { subscribe, update } = writable<Array<CoWebsite>>([]);
@@ -80,17 +78,11 @@ export function createCoWebsiteStore() {
      */
     const closeRemoved = (before: Array<CoWebsite>, after: Array<CoWebsite>) => {
         const kept = new Set(after.map((coWebsite) => coWebsite.getId()));
-        let removedJitsi = false;
         for (const coWebsite of before) {
             if (!kept.has(coWebsite.getId())) {
                 openVisits.close(coWebsite.getId());
-                if (coWebsite instanceof JitsiCoWebsite) {
-                    removedJitsi = true;
-                }
+                coWebsite.onRemoved?.(after);
             }
-        }
-        if (removedJitsi && !after.some((coWebsite) => coWebsite instanceof JitsiCoWebsite)) {
-            inJitsiStore.set(false);
         }
     };
 
