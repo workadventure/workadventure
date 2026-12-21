@@ -1,0 +1,68 @@
+// Small pieces both services share: logging, env, Redis keys, the metrics/health HTTP server.
+import { createServer } from "node:http";
+import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
+import { register } from "prom-client";
+
+export function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
+    process.stdout.write(JSON.stringify({ time: new Date().toISOString(), level, msg, ...fields }) + "\n");
+}
+
+export function env(name: string, fallback?: string): string {
+    const value = process.env[name] ?? fallback;
+    if (value === undefined) throw new Error(`Missing environment variable ${name}`);
+    return value;
+}
+
+/**
+ * Redis layout. Frozen by CONTRACT.md §5 (read by other consumers):
+ *   audio:tracks         stream of `started` (trk, sub, fld, preSkip, startMs) and `ended` (trk, lastSeq) entries
+ *   audio:track:<trk>    stream of `frames` (seq, msg = AudioFrames bytes) and `sync` (msg = SyncPoint bytes) entries
+ * Ours (audio:x:):
+ *   audio:x:t:<trk>      hash: fld, sub, preSkip, last (highest durable seq), startMs, seen (last activity, ms), ended
+ *                        (gateway); cursor (last stream id copied to S3), nseg, done (recorder)
+ *   audio:x:tracks       set of tracks known to the recorders (from `started` entries)
+ *   audio:x:lease:<trk>  recorder id owning the track
+ *   audio:x:recorders    zset recorder id -> last heartbeat ms
+ */
+export const keys = {
+    events: "audio:tracks",
+    stream: (trk: string) => `audio:track:${trk}`,
+    meta: (trk: string) => `audio:x:t:${trk}`,
+    tracks: "audio:x:tracks",
+    lease: (trk: string) => `audio:x:lease:${trk}`,
+    recorders: "audio:x:recorders",
+};
+export const RECORDERS_GROUP = "recorders";
+
+/** GET /metrics and GET /healthz on METRICS_PORT. */
+export function serveMetrics(port: number, isReady: () => boolean): void {
+    createServer((req, res) => {
+        if (req.url === "/metrics") {
+            register.metrics().then(
+                (body) => res.writeHead(200, { "Content-Type": register.contentType }).end(body),
+                (error: unknown) => res.writeHead(500).end(String(error)),
+            );
+        } else if (req.url === "/healthz") {
+            res.writeHead(isReady() ? 200 : 503).end();
+        } else {
+            res.writeHead(404).end();
+        }
+    }).listen(port);
+}
+
+/**
+ * The bytes of field `fieldNo` (2 = frames, 4 = sync) of an AudioClientMessage, exactly as received: the streams store
+ * the inner AudioFrames / SyncPoint message (CONTRACT.md §5), and re-encoding the decoded one could change its bytes.
+ * Last occurrence wins, like the decoder.
+ */
+export function innerMessage(raw: Uint8Array, fieldNo: number): Uint8Array {
+    const reader = new BinaryReader(raw);
+    let found: Uint8Array | undefined;
+    while (reader.pos < reader.len) {
+        const [no, wireType] = reader.tag();
+        if (no === fieldNo && wireType === WireType.LengthDelimited) found = reader.bytes();
+        else reader.skip(wireType);
+    }
+    if (!found) throw new Error(`field ${fieldNo} not found`);
+    return found;
+}

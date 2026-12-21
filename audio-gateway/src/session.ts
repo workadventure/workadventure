@@ -1,0 +1,223 @@
+// One WebSocket connection = one Session: the protocol state machine of CONTRACT.md §3, with no I/O of its own.
+// Storage goes through AudioSink, the socket through Transport, so tests can drive it with fakes.
+import {
+    AudioClientMessage,
+    AudioServerMessage,
+    Stop_Reason,
+    type CaptureStats,
+    type Hello,
+} from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
+import type { Claims } from "./jwt";
+
+/** Where durable audio goes (Redis in production). Calls for one track must be applied in call order. */
+export interface AudioSink {
+    /** Records the track's metadata and returns the highest durable seq (0 if none). */
+    hello(claims: Claims, preSkip: number, encoder: Encoder): Promise<number>;
+    /**
+     * Stores the batch if seq = last + 1. Returns the highest durable seq after the call, or -1 for a hole.
+     * `raw` is the whole AudioClientMessage as received (likewise for sync).
+     */
+    append(trackId: string, seq: number, raw: Uint8Array): Promise<number>;
+    /** Stores a SyncPoint with the track. */
+    sync(trackId: string, raw: Uint8Array): Promise<void>;
+    /** Marks the track ended if every batch <= lastSeq is durable, keeping the client's stats. Returns false otherwise. */
+    end(trackId: string, lastSeq: number, stats: CaptureStats | undefined): Promise<boolean>;
+}
+
+export interface Transport {
+    send(message: Uint8Array): void;
+    close(): void;
+}
+
+export interface SessionDeps {
+    sink: AudioSink;
+    transport: Transport;
+    verify(token: string, trackId: string): Claims | null;
+    /** Called once the Hello is accepted; the registry stops any older session for the same track. */
+    register(trackId: string, session: Session): void;
+    unregister(trackId: string, session: Session): void;
+    onStop(reason: Stop_Reason): void;
+    /** A Hello was accepted. */
+    onHello(encoder: Encoder): void;
+    onAck(receivedAt: number): void;
+    onBatchDurable(): void;
+    now?: () => number;
+}
+
+/** Hello.encoder, reduced to the known values: it ends up in a metric label. */
+export type Encoder = "webcodecs" | "wasm" | "unknown";
+function toEncoder(value: string): Encoder {
+    return value === "webcodecs" || value === "wasm" ? value : "unknown";
+}
+
+export const MAX_MESSAGE_BYTES = 16 * 1024;
+const BUCKET_RATE = 12_500; // bytes per second
+const BUCKET_BURST = 512_000;
+export const HELLO_TIMEOUT_MS = 5_000;
+
+type State = "awaitingHello" | "opening" | "open" | "ending" | "closed";
+
+export class Session {
+    private state: State = "awaitingHello";
+    private trackId = "";
+    private acked = 0;
+    private tokens = BUCKET_BURST;
+    private refilledAt: number;
+    /** Messages received while the Hello is checked against Redis, replayed in order once open. */
+    private pending: {
+        raw: Uint8Array;
+        message: AudioClientMessage;
+        at: number;
+    }[] = [];
+    private readonly helloTimer: NodeJS.Timeout;
+    private readonly now: () => number;
+    /** In-flight sink calls, awaited on graceful shutdown. */
+    readonly inflight = new Set<Promise<unknown>>();
+
+    constructor(private readonly deps: SessionDeps) {
+        this.now = deps.now ?? (() => performance.now());
+        this.refilledAt = this.now();
+        this.helloTimer = setTimeout(() => {
+            if (this.state === "awaitingHello") this.close();
+        }, HELLO_TIMEOUT_MS);
+    }
+
+    get isClosed(): boolean {
+        return this.state === "closed";
+    }
+
+    onMessage(raw: Uint8Array): void {
+        if (this.state === "closed") return;
+        const at = this.now();
+        if (raw.byteLength > MAX_MESSAGE_BYTES) return this.stop(Stop_Reason.PROTOCOL_ERROR);
+        this.tokens =
+            Math.min(BUCKET_BURST, this.tokens + ((at - this.refilledAt) * BUCKET_RATE) / 1000) - raw.byteLength;
+        this.refilledAt = at;
+        if (this.tokens < 0) return this.stop(Stop_Reason.RATE_LIMITED);
+
+        let message: AudioClientMessage;
+        try {
+            message = AudioClientMessage.decode(raw);
+        } catch {
+            return this.stop(Stop_Reason.PROTOCOL_ERROR);
+        }
+        const kind = message.message?.$case;
+        if (kind === undefined) return this.stop(Stop_Reason.PROTOCOL_ERROR);
+        if (this.state === "awaitingHello") {
+            if (message.message?.$case !== "hello") return this.stop(Stop_Reason.PROTOCOL_ERROR);
+            return this.hello(message.message.hello);
+        }
+        if (kind === "hello") return this.stop(Stop_Reason.PROTOCOL_ERROR);
+        if (kind === "ping") return this.pong(message);
+        if (this.state === "opening") {
+            this.pending.push({ raw, message, at });
+            return;
+        }
+        this.dispatch(raw, message, at);
+    }
+
+    /** The socket closed under us (client gone, network cut). */
+    onClose(): void {
+        if (this.state === "closed") return;
+        this.state = "closed";
+        clearTimeout(this.helloTimer);
+        if (this.trackId) this.deps.unregister(this.trackId, this);
+    }
+
+    /** A newer connection took over this track. */
+    replaced(): void {
+        this.stop(Stop_Reason.REPLACED);
+    }
+
+    /** Graceful shutdown: close without Stop, the client reconnects elsewhere. */
+    close(): void {
+        if (this.state === "closed") return;
+        this.onClose();
+        this.deps.transport.close();
+    }
+
+    private hello(hello: Hello): void {
+        clearTimeout(this.helloTimer);
+        const claims = this.deps.verify(hello.token, hello.trackId);
+        if (!claims) return this.stop(Stop_Reason.TOKEN_INVALID);
+        this.state = "opening";
+        this.trackId = claims.trk;
+        this.deps.register(this.trackId, this);
+        const encoder = toEncoder(hello.encoder);
+        this.deps.onHello(encoder);
+        this.track(this.deps.sink.hello(claims, hello.preSkip, encoder)).then(
+            (last) => {
+                if (this.state !== "opening") return;
+                this.state = "open";
+                this.acked = last;
+                this.send({ message: { $case: "ack", ack: { seq: last } } });
+                const pending = this.pending;
+                this.pending = [];
+                for (const p of pending) if (this.state === "open") this.dispatch(p.raw, p.message, p.at);
+            },
+            () => this.close(),
+        );
+    }
+
+    private dispatch(raw: Uint8Array, message: AudioClientMessage, receivedAt: number): void {
+        if (this.state !== "open") return; // after End, the client has nothing more to say
+        const m = message.message;
+        if (m?.$case === "frames") {
+            this.track(this.deps.sink.append(this.trackId, m.frames.seq, raw)).then(
+                (last) => {
+                    if (last < 0) return this.stop(Stop_Reason.PROTOCOL_ERROR);
+                    if (last === m.frames.seq) this.deps.onBatchDurable();
+                    this.acked = Math.max(this.acked, last);
+                    this.send({ message: { $case: "ack", ack: { seq: this.acked } } });
+                    this.deps.onAck(receivedAt);
+                },
+                () => this.close(),
+            );
+        } else if (m?.$case === "sync") {
+            this.track(this.deps.sink.sync(this.trackId, raw)).catch(() => this.close());
+        } else if (m?.$case === "end") {
+            this.state = "ending";
+            const lastSeq = m.end.lastSeq;
+            // The sink applies calls in order: this resolves after every append sent before it.
+            this.track(this.deps.sink.end(this.trackId, lastSeq, m.end.stats)).then(
+                (ok) => {
+                    if (!ok) return this.stop(Stop_Reason.PROTOCOL_ERROR);
+                    this.send({ message: { $case: "ack", ack: { seq: lastSeq } } });
+                    this.stop(Stop_Reason.ENDED);
+                },
+                () => this.close(),
+            );
+        }
+    }
+
+    private pong(message: AudioClientMessage): void {
+        if (message.message?.$case !== "ping") return;
+        this.send({
+            message: {
+                $case: "pong",
+                pong: {
+                    clientPerfNowMs: message.message.ping.clientPerfNowMs,
+                    serverTimeMs: Date.now(),
+                },
+            },
+        });
+    }
+
+    private stop(reason: Stop_Reason): void {
+        if (this.state === "closed") return;
+        this.send({ message: { $case: "stop", stop: { reason } } });
+        this.deps.onStop(reason);
+        this.close();
+    }
+
+    private send(message: AudioServerMessage): void {
+        if (this.state !== "closed") this.deps.transport.send(AudioServerMessage.encode(message).finish());
+    }
+
+    private track<T>(promise: Promise<T>): Promise<T> {
+        this.inflight.add(promise);
+        const forget = () => this.inflight.delete(promise);
+        promise.then(forget, forget);
+        return promise;
+    }
+}
