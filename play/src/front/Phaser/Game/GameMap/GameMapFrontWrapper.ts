@@ -299,7 +299,152 @@ export class GameMapFrontWrapper {
         return refreshDelay;
     }
 
+    private animatedTileCells:
+        | Array<{
+              layer: RenderableTilemapLayer;
+              worldX: number;
+              worldY: number;
+              width: number;
+              height: number;
+              gid: number;
+          }>
+        | undefined;
+    private hasUnsupportedAnimatedLayer = false;
+    private shownAnimatedFrameByLayer = new WeakMap<RenderableTilemapLayer, Map<number, number>>();
+
+    public invalidateAnimatedTiles(): void {
+        this.animatedTileCells = undefined;
+        this.hasUnsupportedAnimatedLayer = false;
+        this.shownAnimatedFrameByLayer = new WeakMap();
+    }
+
+    public shouldRedrawTileAnimations(worldView: Phaser.Geom.Rectangle | undefined): boolean {
+        if (
+            !worldView ||
+            !Number.isFinite(worldView.x) ||
+            !Number.isFinite(worldView.y) ||
+            !Number.isFinite(worldView.width) ||
+            !Number.isFinite(worldView.height)
+        ) {
+            return true;
+        }
+
+        if (this.animatedTileCells === undefined) {
+            this.buildAnimatedTileIndex();
+        }
+
+        if (this.hasUnsupportedAnimatedLayer) {
+            return true;
+        }
+
+        if (!this.animatedTileCells || this.animatedTileCells.length === 0) {
+            return false;
+        }
+
+        const minX = worldView.x - this.phaserMap.tileWidth;
+        const minY = worldView.y - this.phaserMap.tileHeight;
+        const maxX = worldView.x + worldView.width + this.phaserMap.tileWidth;
+        const maxY = worldView.y + worldView.height + this.phaserMap.tileHeight;
+        let redraw = false;
+
+        for (const cell of this.animatedTileCells) {
+            if (
+                cell.worldX + cell.width < minX ||
+                cell.worldX > maxX ||
+                cell.worldY + cell.height < minY ||
+                cell.worldY > maxY
+            ) {
+                continue;
+            }
+
+            const tileset = this.isGpuTilemapLayer(cell.layer) ? cell.layer.tileset : cell.layer.gidMap[cell.gid];
+            if (!tileset) {
+                return true;
+            }
+
+            const frameId = tileset.getAnimatedTileId(cell.gid, cell.layer.timeElapsed);
+            if (frameId === null || !Number.isFinite(frameId)) {
+                continue;
+            }
+
+            let shownFrames = this.shownAnimatedFrameByLayer.get(cell.layer);
+            if (!shownFrames) {
+                shownFrames = new Map<number, number>();
+                this.shownAnimatedFrameByLayer.set(cell.layer, shownFrames);
+            }
+
+            if (shownFrames.get(cell.gid) !== frameId) {
+                shownFrames.set(cell.gid, frameId);
+                redraw = true;
+            }
+        }
+
+        return redraw;
+    }
+
+    private buildAnimatedTileIndex(): void {
+        const cells: NonNullable<typeof this.animatedTileCells> = [];
+        this.hasUnsupportedAnimatedLayer = false;
+
+        for (const layer of this.phaserLayers) {
+            if (!layer.visible || layer.alpha <= 0) {
+                continue;
+            }
+
+            const animatedGids = new Set<number>();
+            for (const tileset of this.getTilesetsForLayer(layer)) {
+                const tileData = tileset.tileData as Record<string, TileAnimationData | undefined>;
+                for (const [localId, tileDatum] of Object.entries(tileData)) {
+                    const localIndex = Number(localId);
+                    if (Number.isFinite(localIndex) && tileDatum?.animation && tileDatum.animation.length > 0) {
+                        animatedGids.add(tileset.firstgid + localIndex);
+                    }
+                }
+            }
+
+            if (animatedGids.size === 0) {
+                continue;
+            }
+
+            if (layer.scaleX === 0 || layer.scaleY === 0) {
+                continue;
+            }
+
+            if (layer.scrollFactorX !== 1 || layer.scrollFactorY !== 1 || layer.scaleX < 0 || layer.scaleY < 0) {
+                this.hasUnsupportedAnimatedLayer = true;
+                this.animatedTileCells = [];
+                return;
+            }
+
+            const scaleX = layer.scaleX;
+            const scaleY = layer.scaleY;
+            const cellW = this.phaserMap.tileWidth * scaleX;
+            const cellH = this.phaserMap.tileHeight * scaleY;
+            const rows = layer.layer.data;
+
+            for (let y = 0; y < rows.length; y++) {
+                const row = rows[y];
+                for (let x = 0; x < row.length; x++) {
+                    const tile = row[x];
+                    if (tile && animatedGids.has(tile.index)) {
+                        cells.push({
+                            layer,
+                            worldX: layer.x + x * cellW,
+                            worldY: layer.y + y * cellH,
+                            width: cellW,
+                            height: cellH,
+                            gid: tile.index,
+                        });
+                    }
+                }
+            }
+        }
+
+        this.animatedTileCells = cells;
+    }
+
     public setTileAnimationsPaused(paused: boolean): void {
+        this.invalidateAnimatedTiles();
         for (const phaserLayer of this.phaserLayers) {
             phaserLayer.setTimerPaused(paused);
         }
@@ -483,6 +628,7 @@ export class GameMapFrontWrapper {
                 this.scriptHiddenLayers.add(layer);
             }
         }
+        this.invalidateAnimatedTiles();
         this.invalidateCollisionGrid();
     }
 
@@ -885,6 +1031,7 @@ export class GameMapFrontWrapper {
     public putTile(tile: string | number | null, x: number, y: number, layer: string): void {
         const phaserLayer = this.findPhaserLayer(layer);
         if (phaserLayer) {
+            this.invalidateAnimatedTiles();
             if (tile === null) {
                 phaserLayer.putTileAt(-1, x, y);
             } else {
