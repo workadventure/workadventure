@@ -21,6 +21,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"github.com/workadventure/workadventure/server-go/internal/admin"
 	"github.com/workadventure/workadventure/server-go/internal/auth"
 	"github.com/workadventure/workadventure/server-go/internal/config"
 )
@@ -247,6 +248,7 @@ func (api *API) registerOpenID(mux *http.ServeMux) {
 	mux.HandleFunc("GET /openid-callback", api.openIDCallback)
 	mux.HandleFunc("GET /matrix-callback", api.matrixCallback)
 	mux.HandleFunc("GET /logout", api.logout)
+	mux.HandleFunc("GET /logout-callback", api.logoutCallback)
 }
 
 // Cookies of the login flow. Values are query-escaped: a play URI may hold characters a cookie cannot.
@@ -512,9 +514,9 @@ func redirectPage(w http.ResponseWriter, script string, values ...string) {
 	_, _ = fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        "+script+"\n    </script>\n</head>\n<body>\n</body>\n</html>", args...)
 }
 
-// logout revokes the access token and the refresh token, then goes back to the room, where the front logs in anonymously.
-// ponytail: the "redirect" parameter of the pusher (an open redirect, and /logout-callback behind it) is left out:
-// the front never sends it.
+// logout revokes the access token and the refresh token, then goes back to the room, where the front logs in
+// anonymously (or is sent to sign in, if the world requires it). With redirect, the world's own sign-out page (the
+// administration's) runs first, in the browser that signed in: it comes back to /logout-callback.
 func (api *API) logout(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	playURI := q.Get("playUri")
@@ -526,16 +528,13 @@ func (api *API) logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized domain in playUri", http.StatusForbidden)
 		return
 	}
-	tok, err := api.auth.Verify(q.Get("token"))
+	// An expired token still signs the user out; a token without an OpenID access token has nothing to revoke.
+	tok, err := api.auth.VerifyIgnoringExpiry(q.Get("token"))
 	if err != nil {
 		http.Error(w, "Invalid token", http.StatusUnauthorized)
 		return
 	}
-	if tok.AccessToken == "" {
-		http.Error(w, "Cannot log out, no access token found.", http.StatusInternalServerError)
-		return
-	}
-	if meta, err := api.oidc.metadata(r.Context()); err == nil && meta.RevocationEndpoint != "" {
+	if meta, err := api.oidc.metadata(r.Context()); err == nil && meta.RevocationEndpoint != "" && tok.AccessToken != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		if err := api.oidc.postForm(ctx, meta.RevocationEndpoint, url.Values{"token": {tok.AccessToken}}, nil); err != nil {
@@ -548,6 +547,59 @@ func (api *API) logout(w http.ResponseWriter, r *http.Request) {
 				slog.Warn("cannot revoke the OpenID refresh token", "error", err)
 			}
 		}
+	}
+	signOut := api.worldSignOutPage(r.Context(), playURI, q.Get("redirect"))
+	if signOut == nil {
+		http.Redirect(w, r, playURI, http.StatusFound) //nolint:gosec // playUri passed VerifyDomain above
+		return
+	}
+	setCookie(w, r, "playUri", playURI)
+	params := signOut.Query()
+	params.Set("post_logout_redirect_uri", api.oidc.pusherURL+"/logout-callback")
+	signOut.RawQuery = params.Encode()
+	http.Redirect(w, r, signOut.String(), http.StatusFound)
+}
+
+// worldSignOutPage is redirect when it is the world's own sign-out page (opidLogoutRedirectUrl of its map details,
+// the same scheme, host and path), else nil: the pusher redirects to any URL it is given, Go only to the page the
+// admin names.
+func (api *API) worldSignOutPage(ctx context.Context, playURI, redirect string) *url.URL {
+	if redirect == "" {
+		return nil
+	}
+	got, err := url.Parse(redirect)
+	if err != nil {
+		return nil
+	}
+	details, err := api.admin.MapDetails(ctx, admin.MapQuery{PlayURI: playURI})
+	if err != nil {
+		slog.Warn("cannot read the world's sign-out page", "error", err)
+		return nil
+	}
+	page, _ := details.Raw["opidLogoutRedirectUrl"].(string)
+	base, err := url.Parse(playURI)
+	if page == "" || err != nil {
+		return nil
+	}
+	want, err := base.Parse(page)
+	if err != nil || want.Scheme != got.Scheme || want.Host != got.Host || want.Path != got.Path {
+		return nil
+	}
+	return got
+}
+
+// logoutCallback is the end of the world's sign-out page: back to the world /logout kept in a cookie.
+func (api *API) logoutCallback(w http.ResponseWriter, r *http.Request) {
+	playURI := cookie(r, "playUri")
+	clearCookie(w, "playUri")
+	// Set by /logout, but the browser holds it: checked again.
+	if playURI == "" || !api.admin.VerifyDomain(r.Context(), playURI) {
+		front := api.cfg.FrontURL
+		if front == "" {
+			front = "/"
+		}
+		http.Redirect(w, r, front, http.StatusFound)
+		return
 	}
 	http.Redirect(w, r, playURI, http.StatusFound) //nolint:gosec // playUri passed VerifyDomain above
 }

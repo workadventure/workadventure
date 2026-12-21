@@ -336,6 +336,78 @@ func TestASignInThatEndsWithoutAnAccountGoesBackToTheWorld(t *testing.T) {
 	}
 }
 
+// signOutPageAdmin names the world's own sign-out page, as the WorkAdventure administration does.
+type signOutPageAdmin struct{ admin.Admin }
+
+func (a signOutPageAdmin) MapDetails(ctx context.Context, q admin.MapQuery) (admin.MapDetails, error) {
+	d, err := a.Admin.MapDetails(ctx, q)
+	if d.Raw == nil {
+		d.Raw = map[string]any{}
+	}
+	d.Raw["opidLogoutRedirectUrl"] = "https://admin.test/logout"
+	return d, err
+}
+
+// e753139072: the sign-out goes through the world's own sign-out page and back; an expired token, or one without an
+// access token, still signs out.
+func TestTheSignOutGoesThroughTheWorldsSignOutPage(t *testing.T) {
+	var revoked atomic.Int32
+	provider := fakeProvider(t, &revoked)
+	cfg := &config.Config{PusherURL: "http://play.test/", OpidWokaNamePolicy: "user_input", StartRoomURL: "/_/global/start.json",
+		FrontURL: "http://front.test/", OpenID: config.OpenID{ClientID: "client", ClientSecret: "s3cret", Issuer: provider.URL, Scope: "openid email"}}
+	local, err := admin.NewLocal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, auth.New("secret"), signOutPageAdmin{local}, NewFrontAssets("http://unused", "", "v1"), http.NotFoundHandler(), "1.0.0")
+	const playURI = "http://play.test/_/global/maps.test/a.json"
+	expired, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"identifier": "john.doe@example.com", "accessToken": "at-1",
+		"exp": time.Now().Add(-time.Hour).Unix()}).SignedString([]byte("secret"))
+	anonymous, _ := auth.New("secret").Create(auth.Token{Identifier: "a-uuid"})
+	logout := func(token, redirect string) *httptest.ResponseRecorder {
+		return get(h, "GET", "/logout?playUri="+url.QueryEscape(playURI)+"&token="+token+"&redirect="+url.QueryEscape(redirect), nil, nil)
+	}
+	for name, token := range map[string]string{"expired": expired, "no access token": anonymous} {
+		if w := logout(token, ""); w.Code != http.StatusFound || w.Header().Get("Location") != playURI {
+			t.Errorf("%s: %d %s", name, w.Code, w.Header().Get("Location"))
+		}
+	}
+
+	w := logout(anonymous, "https://admin.test/logout?playUri=x&token=y")
+	loc, _ := url.Parse(w.Header().Get("Location"))
+	if w.Code != http.StatusFound || loc.Host != "admin.test" || loc.Query().Get("token") != "y" ||
+		loc.Query().Get("post_logout_redirect_uri") != "http://play.test/logout-callback" {
+		t.Fatalf("the world's sign-out page: %d %s", w.Code, loc)
+	}
+	var playCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "playUri" {
+			playCookie = c
+		}
+	}
+	if playCookie == nil {
+		t.Fatal("no playUri cookie for the way back")
+	}
+	if w := logout(anonymous, "https://evil.test/logout"); w.Header().Get("Location") != playURI {
+		t.Errorf("a page that is not the world's: %s", w.Header().Get("Location"))
+	}
+
+	r := httptest.NewRequest("GET", "/logout-callback", nil)
+	r.AddCookie(playCookie)
+	cb := httptest.NewRecorder()
+	h.ServeHTTP(cb, r)
+	if cb.Code != http.StatusFound || cb.Header().Get("Location") != playURI {
+		t.Errorf("logout-callback: %d %s", cb.Code, cb.Header().Get("Location"))
+	}
+	r = httptest.NewRequest("GET", "/logout-callback", nil)
+	r.AddCookie(&http.Cookie{Name: "playUri", Value: url.QueryEscape("http://evil.test/")})
+	cb = httptest.NewRecorder()
+	h.ServeHTTP(cb, r)
+	if cb.Header().Get("Location") != "http://front.test/" {
+		t.Errorf("logout-callback to another host: %s", cb.Header().Get("Location"))
+	}
+}
+
 func TestOpenIDRefusesOtherHosts(t *testing.T) {
 	var revoked atomic.Int32
 	h := newOpenIDAPI(t, fakeProvider(t, &revoked).URL, "")
