@@ -62,6 +62,8 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 
 Both services also expose the default Node.js process metrics of prom-client (`process_cpu_*`, `process_resident_memory_bytes`, `nodejs_eventloop_lag_*`, `nodejs_gc_*`). Redis memory comes from `redis_exporter`, deployed with the chart.
 
+A Grafana dashboard for all of these is in `audio-capture/grafana/audio-capture.json`: import it by hand (Dashboards → New → Import) and pick the Prometheus data source. Its Redis row needs `redis_exporter` with a `service` label matching `audio-redis`.
+
 ## 2. Authentication
 
 The back signs an **ES256** JWT. Claims:
