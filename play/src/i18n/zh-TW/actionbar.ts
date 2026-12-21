@@ -145,7 +145,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "啟用／停用您的麥克風",
-            desc: "在討論期間啟用或關閉您的麥克風，讓其他人可以聽到您的聲音。",
         },
         micDisabledByStatus: {
             title: "麥克風已停用",
@@ -153,7 +152,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "啟用／停用您的攝影機",
-            desc: "啟用或關閉您的攝影機，向其他參與者顯示您的視訊。",
         },
         camDisabledByStatus: {
             title: "攝影機已停用",
@@ -177,7 +175,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "房間清單",
-            desc: "瀏覽房間清單，查看誰在場並一鍵加入對話。",
         },
         pictureInPicture: {
             title: "子母畫面",

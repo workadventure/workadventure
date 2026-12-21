@@ -151,7 +151,6 @@ const actionbar: BaseTranslation = {
         },
         mic: {
             title: "Habilitar/desabilitar seu microfone",
-            desc: "Controle seu microfone para participar ou se silenciar nas conversas conforme necessário.",
         },
         micDisabledByStatus: {
             title: "Microfone desabilitado",
@@ -159,7 +158,6 @@ const actionbar: BaseTranslation = {
         },
         cam: {
             title: "Habilitar/desabilitar sua câmera",
-            desc: "Controle sua câmera para participar visualmente ou manter privacidade conforme necessário.",
         },
         camDisabledByStatus: {
             title: "Câmera desabilitada",
@@ -183,7 +181,6 @@ const actionbar: BaseTranslation = {
         },
         roomList: {
             title: "Lista de salas",
-            desc: "Explore e navegue entre diferentes salas disponíveis para encontrar o espaço perfeito para suas atividades.",
         },
         pictureInPicture: {
             title: "Picture in picture",

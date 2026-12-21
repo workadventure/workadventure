@@ -145,7 +145,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "启用/禁用您的麦克风",
-            desc: "在讨论期间激活或关闭您的麦克风，以便其他人可以听到您的声音。",
         },
         micDisabledByStatus: {
             title: "麦克风已禁用",
@@ -153,7 +152,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "启用/禁用您的摄像头",
-            desc: "激活或关闭您的摄像头以向其他参与者显示您的视频。",
         },
         camDisabledByStatus: {
             title: "摄像头已禁用",
@@ -177,7 +175,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "房间列表",
-            desc: "浏览房间列表以查看谁在场并一键加入对话。",
         },
         pictureInPicture: {
             title: "画中画",
