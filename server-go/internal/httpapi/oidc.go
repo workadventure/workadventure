@@ -310,8 +310,12 @@ func (api *API) loginScreen(w http.ResponseWriter, r *http.Request) {
 
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(login.Verifier), oidc.Nonce(login.Nonce),
 		oauth2.SetAuthURLParam("playUri", playURI)}
-	if o.cfg.Prompt != "" {
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", o.cfg.Prompt))
+	prompt := o.cfg.Prompt
+	if q.Get("manuallyTriggered") == "true" { // the Login button: the provider asks again
+		prompt = o.cfg.LoginButtonPrompt
+	}
+	if prompt != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", prompt))
 	}
 	if o.cfg.AccessType != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("access_type", o.cfg.AccessType))

@@ -280,6 +280,32 @@ func TestOpenIDRenewsTheAccessTokenTheProviderRejects(t *testing.T) {
 	}
 }
 
+// 626f8b7e5d: a click on Login (manuallyTriggered) asks the provider again; a world that sends the user to sign in
+// keeps OPENID_PROMPT.
+func TestTheLoginButtonAsksTheProviderAgain(t *testing.T) {
+	var revoked atomic.Int32
+	provider := fakeProvider(t, &revoked)
+	cfg := &config.Config{PusherURL: "http://play.test/", OpidWokaNamePolicy: "user_input", StartRoomURL: "/_/global/start.json",
+		OpenID: config.OpenID{ClientID: "client", ClientSecret: "s3cret", Issuer: provider.URL, Scope: "openid email profile",
+			LoginButtonPrompt: "login"}}
+	local, err := admin.NewLocal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, auth.New("secret"), local, NewFrontAssets("http://unused", "", "v1"), http.NotFoundHandler(), "1.0.0")
+	prompt := func(extra string) string {
+		w := get(h, "GET", "/login-screen?playUri="+url.QueryEscape("http://play.test/_/global/maps.test/a.json")+extra, nil, nil)
+		loc, _ := url.Parse(w.Header().Get("Location"))
+		return loc.Query().Get("prompt")
+	}
+	if p := prompt("&manuallyTriggered=true"); p != "login" {
+		t.Errorf("Login button: prompt %q", p)
+	}
+	if p := prompt(""); p != "" {
+		t.Errorf("a sign-in the world asked for: prompt %q", p)
+	}
+}
+
 func TestOpenIDRefusesOtherHosts(t *testing.T) {
 	var revoked atomic.Int32
 	h := newOpenIDAPI(t, fakeProvider(t, &revoked).URL, "")

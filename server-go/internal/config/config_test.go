@@ -191,3 +191,21 @@ func TestMatrixIsEnabledByATokenOrAPassword(t *testing.T) {
 		}
 	}
 }
+
+// 626f8b7e5d: the Login button asks the provider again, with the prompt it supports, added to OPENID_PROMPT.
+func TestTheLoginButtonPromptDependsOnTheProvider(t *testing.T) {
+	for _, c := range []struct{ prompt, button, issuer, want string }{
+		{"", "", "https://keycloak.test/realms/wa", "login"},
+		{"", "", "https://accounts.google.com", "select_account"},
+		{"", "", "https://login.microsoftonline.com/tenant/v2.0", "select_account"},
+		{"consent", "", "https://keycloak.test", "consent login"},
+		{"login", "", "https://keycloak.test", "login"},
+		{"", "none", "https://accounts.google.com", "none"},
+	} {
+		env := map[string]string{"SECRET_KEY": "s", "PUSHER_URL": "http://p", "OPENID_CLIENT_ID": "c", "OPENID_CLIENT_ISSUER": c.issuer,
+			"OPENID_PROMPT": c.prompt, "OPENID_LOGIN_BUTTON_PROMPT": c.button}
+		if cfg, err := parse(env); err != nil || cfg.OpenID.LoginButtonPrompt != c.want {
+			t.Errorf("%+v: %q %v", c, cfg.OpenID.LoginButtonPrompt, err)
+		}
+	}
+}

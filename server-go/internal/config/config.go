@@ -148,8 +148,12 @@ type Config struct {
 // OpenID is the OpenID Connect client (OPENID_* variables, or the deprecated OPID_* ones). Login is enabled when
 // ClientID is set.
 type OpenID struct {
-	ClientID, ClientSecret, Issuer        string
-	Scope, Prompt                         string
+	ClientID, ClientSecret, Issuer string
+	Scope, Prompt                  string
+	// LoginButtonPrompt is the prompt of a sign-in the user asked for with the Login button (manuallyTriggered), not
+	// one a world sends them to: after a sign-out the provider's session is still alive, and would sign them straight
+	// back in. OPENID_LOGIN_BUTTON_PROMPT, added to Prompt.
+	LoginButtonPrompt                     string
 	UsernameClaim, LocaleClaim, TagsClaim string
 	// AccessType is the access_type sent on the authorization request ("" sends none). Google wants "offline" to
 	// hand out a refresh token, and ignores the offline_access scope other providers expect in the scope.
@@ -267,6 +271,7 @@ type vars struct {
 	OpenidLocaleClaim                string  `env:"OPENID_LOCALE_CLAIM"`
 	OpenidProfileScreenProvider      string  `env:"OPENID_PROFILE_SCREEN_PROVIDER"`
 	OpenidPrompt                     string  `env:"OPENID_PROMPT"`
+	OpenidLoginButtonPrompt          string  `env:"OPENID_LOGIN_BUTTON_PROMPT"`
 	OpenidScope                      string  `env:"OPENID_SCOPE"`
 	OpenidTagsClaim                  string  `env:"OPENID_TAGS_CLAIM"`
 	OpenidUsernameClaim              string  `env:"OPENID_USERNAME_CLAIM"`
@@ -541,6 +546,7 @@ func parse(environ map[string]string) (*Config, error) {
 	if c.OpenID.Prompt == "" && deprecated {
 		c.OpenID.Prompt = "login"
 	}
+	c.OpenID.LoginButtonPrompt = loginButtonPrompt(c.OpenID.Prompt, v.OpenidLoginButtonPrompt, c.OpenID.Issuer)
 	if c.OpenID.ClientID != "" && c.PusherURL == "" {
 		errs = append(errs, "PUSHER_URL: required with OPENID_CLIENT_ID")
 	}
@@ -801,4 +807,23 @@ func webHook(v *vars) mapstorage.WebHook {
 // Complete says whether the recording bucket is set (LIVEKIT_RECORDING_S3_*).
 func (r RecordingS3) Complete() bool {
 	return r.Endpoint != "" && r.Bucket != "" && r.AccessKey != "" && r.Secret != "" && r.Region != ""
+}
+
+// loginButtonPrompt is prompt plus the one of the Login button: OPENID_LOGIN_BUTTON_PROMPT, else "select_account" for
+// Google (which does not support "login") and Microsoft, "login" for the others. Each value once.
+// ponytail: guessed from the issuer, OPENID_LOGIN_BUTTON_PROMPT sets the value a provider supports.
+func loginButtonPrompt(prompt, button, issuer string) string {
+	if button == "" {
+		button = "login"
+		if strings.HasPrefix(issuer+"/", "https://accounts.google.com/") || strings.HasPrefix(issuer+"/", "https://login.microsoftonline.com/") {
+			button = "select_account"
+		}
+	}
+	var out []string
+	for _, p := range strings.Fields(prompt + " " + button) {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
 }
