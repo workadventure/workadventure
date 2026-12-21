@@ -74,6 +74,11 @@ services:
       - mas
 
   play:
+    # Started once mas-init has issued the token: its healthcheck window must not run while Synapse is still starting
+    # (mas-init waits for it), which made play unhealthy on slow CI runners.
+    depends_on:
+      mas-init:
+        condition: service_completed_successfully
     # The pusher uses the token issued by mas-init instead of logging in with MATRIX_ADMIN_PASSWORD.
     command: ["sh", "-c", "until [ -s /mas-token/token ]; do sleep 1; done; MATRIX_ADMIN_ACCESS_TOKEN=$$(cat /mas-token/token) exec npm run dev"]
     volumes:
