@@ -11,14 +11,15 @@ import { ON_ACTION_TRIGGER_ENTER } from "../../../WebRtc/LayoutManager";
 import type { OpenCoWebsite } from "../GameMapPropertiesListener";
 import type { GameScene } from "../GameScene";
 import type { AreaContext, AreaPropertyHandler } from "./AreaPropertyHandler";
+import type { EntityPropertyHandler } from "./EntityPropertyHandler";
 
 /**
  * What openWebsite and openFile have in common: both open a link in a new tab or in a cowebsite, and an area
  * holding one closes the cowebsite it opened when the player leaves it.
  */
-export abstract class CoWebsitePropertyHandler<
-    Property extends OpenWebsitePropertyData | OpenFilePropertyData,
-> implements AreaPropertyHandler<Property> {
+export abstract class CoWebsitePropertyHandler<Property extends OpenWebsitePropertyData | OpenFilePropertyData>
+    implements AreaPropertyHandler<Property>, EntityPropertyHandler<Property>
+{
     /** The cowebsites opened by the areas the player is in, by property id. */
     protected readonly openedByAreas = new Map<string, OpenCoWebsite>();
     /** The "press SPACE to open" popups shown by those areas, by property id. */
@@ -27,6 +28,13 @@ export abstract class CoWebsitePropertyHandler<
     constructor(protected readonly scene: GameScene) {}
 
     public abstract onEnter(property: Property, context: AreaContext, abortSignal: AbortSignal): void;
+
+    public abstract activate(property: Property): void | Promise<void>;
+
+    /** An entity holding a property without a link has no button for it: there is nothing to open. */
+    public canActivate(property: Property): boolean {
+        return Boolean(property.link);
+    }
 
     public onLeave(property: Property): void {
         if (!property.link) {

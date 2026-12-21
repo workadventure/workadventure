@@ -7,16 +7,23 @@ import {
 } from "../../../Stores/AudioManagerStore";
 import type { GameScene } from "../GameScene";
 import type { AreaPropertyHandler } from "./AreaPropertyHandler";
+import type { EntityContext, EntityPropertyHandler } from "./EntityPropertyHandler";
 
-export class PlayAudioPropertyHandler implements AreaPropertyHandler<PlayAudioPropertyData> {
+export class PlayAudioPropertyHandler
+    implements AreaPropertyHandler<PlayAudioPropertyData>, EntityPropertyHandler<PlayAudioPropertyData>
+{
     constructor(private readonly scene: GameScene) {}
 
     /**
      * An entity was activated. Its sound may be meant for every player, so it goes through the entity audio
      * manager, which owns that broadcast.
      */
-    public activate(entityId: string, property: PlayAudioPropertyData): void {
+    public activate(property: PlayAudioPropertyData, { entityId }: EntityContext): void {
         this.scene.getEntityAudioManager().play(entityId, property);
+    }
+
+    public canActivate(): boolean {
+        return true;
     }
 
     /** The sound of an area plays while the player is in it. */
