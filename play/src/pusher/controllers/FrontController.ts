@@ -133,6 +133,24 @@ export class FrontController extends BaseHttpController {
             return this.displayFront(req, res, this.getFullUrl(req));
         });
 
+        // Some applications (e.g. SharePoint) percent-encode the "@" or "~" of the links they share. Redirect instead of
+        // serving the page: the front reads the room from the address bar.
+        for (const [encodedPrefix, prefix] of [
+            ["/%40/", "/@/"],
+            ["/%7E/", "/~/"],
+        ]) {
+            const redirectToRoom = (req: Request, res: Response) => {
+                debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+                // 307 keeps the method and the body (authToken) of POST requests. Not res.redirect(), which re-encodes
+                // the URL.
+                res.status(307)
+                    .set("Location", prefix + req.originalUrl.slice(encodedPrefix.length))
+                    .end();
+            };
+            this.app.get(`${encodedPrefix}{*splat}`, redirectToRoom);
+            this.app.post(`${encodedPrefix}{*splat}`, redirectToRoom);
+        }
+
         this.app.get("/", (req: Request, res: Response) => {
             debug(`FrontController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             return this.displayFront(req, res, this.getFullUrl(req));
