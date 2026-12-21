@@ -125,7 +125,8 @@ upstream_oauth2:
         action: force
         template: "{{ user.name }}"
       email:
-        action: suggest
+        # skip_confirmation refuses suggest.
+        action: force
         template: "{{ user.email }}"
 templates:
   # Filled by templates.sh (the mas-templates service): MAS templates plus our compat SSO change.
