@@ -53,3 +53,17 @@ services:
         condition: service_started
       rustfs-livekit-init:
         condition: service_completed_successfully
+
+  back:
+    environment:
+      # The egress and the browsers side by side, as on staging during the double run (the browsers' files under
+      # auto-recordings-browser/). Recording needs a world with autoRecording, which only an admin sets.
+      AUTO_RECORDING_CAPTURE: "both"
+      AUDIO_CAPTURE_GATEWAY_URL: "ws://audio.workadventure.localhost/audio"
+      # audio-capture/dev-keys/DEV-ONLY-es256-private.pem: a development key, never used anywhere else.
+      AUDIO_CAPTURE_PRIVATE_KEY: |
+        -----BEGIN PRIVATE KEY-----
+        MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrsn0/oICaZTR1HdT
+        VVbOYIcwGkDj1KOzw/XtFN6vpo+hRANCAASzzvhc8CjuI4sLoCLdEK9aRp87L2ak
+        f+BfebugBlTJKlBHqD2QoiWytcohFhWBEqQhAaPnMKAY1gBgSWzlJeM2
+        -----END PRIVATE KEY-----
