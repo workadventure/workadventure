@@ -8,6 +8,7 @@ import {
     type Hello,
 } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import type { Claims } from "./jwt";
+import { ackLatency, batches, rejections, sinkErrors, tracksOpened } from "./metrics";
 
 /** Where durable audio goes (Redis in production). Calls for one track must be applied in call order. */
 export interface AudioSink {
@@ -32,17 +33,10 @@ export interface Transport {
 export interface SessionDeps {
     sink: AudioSink;
     transport: Transport;
-    verify(token: string, trackId: string): Claims | null;
+    verify(token: string, trackId: string): Promise<Claims | null>;
     /** Called once the Hello is accepted; the registry stops any older session for the same track. */
     register(trackId: string, session: Session): void;
     unregister(trackId: string, session: Session): void;
-    onStop(reason: Stop_Reason): void;
-    /** A Hello was accepted. */
-    onHello(encoder: Encoder): void;
-    onAck(receivedAt: number): void;
-    onBatchDurable(): void;
-    /** Redis refused or lost a write: the socket is closed so the client resends to a healthy instance. */
-    onSinkError(op: SinkOp): void;
     now?: () => number;
 }
 
@@ -57,7 +51,7 @@ function toEncoder(value: string): Encoder {
 export const MAX_MESSAGE_BYTES = 16 * 1024;
 const BUCKET_RATE = 12_500; // bytes per second
 const BUCKET_BURST = 512_000;
-export const HELLO_TIMEOUT_MS = 5_000;
+const HELLO_TIMEOUT_MS = 5_000;
 
 type State = "awaitingHello" | "opening" | "open" | "ending" | "closed";
 
@@ -84,10 +78,6 @@ export class Session {
         this.helloTimer = setTimeout(() => {
             if (this.state === "awaitingHello") this.close();
         }, HELLO_TIMEOUT_MS);
-    }
-
-    get isClosed(): boolean {
-        return this.state === "closed";
     }
 
     onMessage(raw: Uint8Array): void {
@@ -142,13 +132,21 @@ export class Session {
 
     private hello(hello: Hello): void {
         clearTimeout(this.helloTimer);
-        const claims = this.deps.verify(hello.token, hello.trackId);
-        if (!claims) return this.stop(Stop_Reason.TOKEN_INVALID);
+        // Messages that arrive while the token and Redis are checked wait in `pending`.
         this.state = "opening";
+        this.deps.verify(hello.token, hello.trackId).then(
+            (claims) => this.open(hello, claims),
+            () => this.stop(Stop_Reason.TOKEN_INVALID),
+        );
+    }
+
+    private open(hello: Hello, claims: Claims | null): void {
+        if (this.state !== "opening") return;
+        if (!claims) return this.stop(Stop_Reason.TOKEN_INVALID);
         this.trackId = claims.trk;
         this.deps.register(this.trackId, this);
         const encoder = toEncoder(hello.encoder);
-        this.deps.onHello(encoder);
+        tracksOpened.inc({ encoder });
         this.track(this.deps.sink.hello(claims, hello.preSkip, encoder)).then(
             (last) => {
                 if (this.state !== "opening") return;
@@ -164,7 +162,7 @@ export class Session {
     }
 
     private sinkFailed(op: SinkOp): void {
-        this.deps.onSinkError(op);
+        sinkErrors.inc({ op });
         this.close();
     }
 
@@ -175,10 +173,10 @@ export class Session {
             this.track(this.deps.sink.append(this.trackId, m.frames.seq, raw)).then(
                 (last) => {
                     if (last < 0) return this.stop(Stop_Reason.PROTOCOL_ERROR);
-                    if (last === m.frames.seq) this.deps.onBatchDurable();
+                    if (last === m.frames.seq) batches.inc();
                     this.acked = Math.max(this.acked, last);
                     this.send({ message: { $case: "ack", ack: { seq: this.acked } } });
-                    this.deps.onAck(receivedAt);
+                    ackLatency.observe((this.now() - receivedAt) / 1000);
                 },
                 () => this.sinkFailed("append"),
             );
@@ -215,7 +213,7 @@ export class Session {
     private stop(reason: Stop_Reason): void {
         if (this.state === "closed") return;
         this.send({ message: { $case: "stop", stop: { reason } } });
-        this.deps.onStop(reason);
+        rejections.inc({ reason: Stop_Reason[reason].toLowerCase() });
         this.close();
     }
 

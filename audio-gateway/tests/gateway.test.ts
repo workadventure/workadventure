@@ -8,6 +8,7 @@ import {
     type CaptureStats,
 } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import { verifyToken, type Claims } from "../src/jwt";
+import { sinkErrors as sinkErrorsMetric } from "../src/metrics";
 import { Session, type AudioSink, type Encoder } from "../src/session";
 
 // ---------- JWT ----------
@@ -29,25 +30,30 @@ const good = {
     exp: now + 120,
 };
 
-test("JWT: valid token and every rejection", () => {
-    assert.deepEqual(verifyToken(jwt(good), "trk-12345678", publicKey, now), {
+test("JWT: valid token and every rejection", async () => {
+    assert.deepEqual(await verifyToken(jwt(good), "trk-12345678", publicKey, now), {
         sub: "spk1",
         trk: "trk-12345678",
         fld: good.fld,
     });
-    assert.ok(verifyToken(jwt(good), "trk-12345678", publicKey, now + 124)); // within the 5 s skew
-    assert.equal(verifyToken(jwt(good), "trk-12345678", publicKey, now + 126), null); // expired
-    assert.equal(verifyToken(jwt(good), "trk-other123", publicKey, now), null); // trk mismatch
-    assert.equal(verifyToken(jwt(good, "ES384"), "trk-12345678", publicKey, now), null);
-    assert.equal(verifyToken(jwt(good).slice(0, -4) + "AAAA", "trk-12345678", publicKey, now), null);
-    for (const fld of ["/a/b", "a/b/", "a/../b", "a//b", ""]) {
-        assert.equal(verifyToken(jwt({ ...good, fld }), "trk-12345678", publicKey, now), null, fld);
-    }
-    assert.equal(verifyToken(jwt({ ...good, sub: "a b" }), "trk-12345678", publicKey, now), null);
-    assert.equal(verifyToken("garbage", "trk-12345678", publicKey, now), null);
-    assert.equal(verifyToken(jwt({ ...good, iat: now + 60 }), "trk-12345678", publicKey, now), null); // from the future
-    assert.equal(verifyToken(jwt({ ...good, exp: undefined }), "trk-12345678", publicKey, now), null);
-    assert.equal(verifyToken(jwt({ ...good, exp: String(good.exp) }), "trk-12345678", publicKey, now), null);
+    assert.ok(await verifyToken(jwt(good), "trk-12345678", publicKey, now + 124)); // within the 5 s skew
+    assert.equal(await verifyToken(jwt(good), "trk-12345678", publicKey, now + 126), null); // expired
+    assert.equal(await verifyToken(jwt(good), "trk-other123", publicKey, now), null); // trk mismatch
+    assert.equal(await verifyToken(jwt(good, "ES384"), "trk-12345678", publicKey, now), null);
+    assert.equal(await verifyToken(jwt(good).slice(0, -4) + "AAAA", "trk-12345678", publicKey, now), null);
+    const badFolders = ["/a/b", "a/b/", "a/../b", "a//b", ""];
+    const verdicts = await Promise.all(
+        badFolders.map((fld) => verifyToken(jwt({ ...good, fld }), "trk-12345678", publicKey, now)),
+    );
+    assert.deepEqual(
+        verdicts,
+        badFolders.map(() => null),
+    );
+    assert.equal(await verifyToken(jwt({ ...good, sub: "a b" }), "trk-12345678", publicKey, now), null);
+    assert.equal(await verifyToken("garbage", "trk-12345678", publicKey, now), null);
+    assert.equal(await verifyToken(jwt({ ...good, iat: now + 60 }), "trk-12345678", publicKey, now), null); // from the future
+    assert.equal(await verifyToken(jwt({ ...good, exp: undefined }), "trk-12345678", publicKey, now), null);
+    assert.equal(await verifyToken(jwt({ ...good, exp: String(good.exp) }), "trk-12345678", publicKey, now), null);
 });
 
 // ---------- Session ----------
@@ -80,8 +86,7 @@ class FakeSink implements AudioSink {
 
 function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
     const out: AudioServerMessage["message"][] = [];
-    const stops: Stop_Reason[] = [];
-    const sinkErrors: string[] = [];
+    sinkErrorsMetric.reset();
     let closed = false;
     let t = 0;
     const session = new Session({
@@ -90,17 +95,12 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
             send: (b) => out.push(AudioServerMessage.decode(b).message),
             close: () => (closed = true),
         },
-        verify: (token, trackId) => (token === "ok" ? { sub: "s", trk: trackId, fld: "f" } : null),
+        verify: (token, trackId) => Promise.resolve(token === "ok" ? { sub: "s", trk: trackId, fld: "f" } : null),
         register: (trk, s) => {
             registry.get(trk)?.replaced();
             registry.set(trk, s);
         },
         unregister: () => {},
-        onStop: (r) => stops.push(r),
-        onHello: () => {},
-        onAck: () => {},
-        onBatchDurable: () => {},
-        onSinkError: (op) => sinkErrors.push(op),
         now: () => t,
     });
     const send = (message: AudioClientMessage["message"]) =>
@@ -128,6 +128,9 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
             },
         });
     const acks = () => out.filter((m) => m?.$case === "ack").map((m) => (m?.$case === "ack" ? m.ack.seq : -1));
+    const stops = () => out.flatMap((m) => (m?.$case === "stop" ? [m.stop.reason] : []));
+    const sinkErrors = async () =>
+        (await sinkErrorsMetric.get()).values.filter((v) => v.value > 0).map((v) => String(v.labels.op));
     return {
         session,
         sink,
@@ -197,15 +200,16 @@ test("session: protocol errors", async () => {
         await flush();
         // eslint-disable-next-line no-await-in-loop
         await flush();
-        assert.deepEqual(h.stops, [Stop_Reason.PROTOCOL_ERROR], name);
+        assert.deepEqual(h.stops(), [Stop_Reason.PROTOCOL_ERROR], name);
         assert.ok(h.closed(), name);
     }
 });
 
-test("session: bad token", () => {
+test("session: bad token", async () => {
     const h = harness();
     h.hello("bad");
-    assert.deepEqual(h.stops, [Stop_Reason.TOKEN_INVALID]);
+    await flush();
+    assert.deepEqual(h.stops(), [Stop_Reason.TOKEN_INVALID]);
     assert.ok(h.closed());
 });
 
@@ -224,12 +228,12 @@ test("session: rate limit allows the burst, then 12.5 KB/s", async () => {
         },
     };
     for (let i = 0; i < 42; i++) h.send(big); // ~504 KB at once: the catch-up burst
-    assert.deepEqual(h.stops, []);
+    assert.deepEqual(h.stops(), []);
     h.advance(1000); // +12.5 KB
     h.send(big);
-    assert.deepEqual(h.stops, []);
+    assert.deepEqual(h.stops(), []);
     h.send(big);
-    assert.deepEqual(h.stops, [Stop_Reason.RATE_LIMITED]);
+    assert.deepEqual(h.stops(), [Stop_Reason.RATE_LIMITED]);
 });
 
 test("session: a newer Hello replaces the older connection", async () => {
@@ -241,9 +245,9 @@ test("session: a newer Hello replaces the older connection", async () => {
     const newer = harness(sink, registry);
     newer.hello();
     await flush();
-    assert.deepEqual(older.stops, [Stop_Reason.REPLACED]);
+    assert.deepEqual(older.stops(), [Stop_Reason.REPLACED]);
     assert.ok(older.closed());
-    assert.deepEqual(newer.stops, []);
+    assert.deepEqual(newer.stops(), []);
 });
 
 test("session: no Hello within 5 s closes", () => {
@@ -285,7 +289,7 @@ test("session: End hands the client's stats to the sink", async () => {
     h.send({ $case: "end", end: { lastSeq: 1, stats } });
     await flush();
     assert.deepEqual(h.sink.stats, stats);
-    assert.deepEqual(h.stops, [Stop_Reason.ENDED]);
+    assert.deepEqual(h.stops(), [Stop_Reason.ENDED]);
 });
 
 test("innerMessage: the inner bytes exactly as received, last occurrence wins", async () => {
@@ -319,8 +323,8 @@ test("session: a failed Redis write is counted and closes without Stop, so the c
     await flush();
     h.frames(1);
     await flush();
-    assert.deepEqual(h.sinkErrors, ["append"]);
-    assert.deepEqual(h.stops, []);
+    assert.deepEqual(await h.sinkErrors(), ["append"]);
+    assert.deepEqual(h.stops(), []);
     assert.ok(h.closed());
 
     const failing = new FakeSink();
@@ -328,5 +332,5 @@ test("session: a failed Redis write is counted and closes without Stop, so the c
     const h2 = harness(failing);
     h2.hello();
     await flush();
-    assert.deepEqual(h2.sinkErrors, ["hello"]);
+    assert.deepEqual(await h2.sinkErrors(), ["hello"]);
 });

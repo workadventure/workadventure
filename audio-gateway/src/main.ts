@@ -1,47 +1,19 @@
 // audio-gateway: browsers' WebSockets in, Redis Streams out.
+import { createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Redis } from "ioredis";
-import { Counter, Gauge, Histogram } from "prom-client";
+import { Gauge } from "prom-client";
 import uWS from "uWebSockets.js";
-import { Stop_Reason } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import { log, parseEnv, serveMetrics } from "@workadventure/audio-capture-shared";
 import { GatewayEnv } from "./env";
-import { loadPublicKey, verifyToken } from "./jwt";
+import { verifyToken } from "./jwt";
+import { rejections, sinkErrors } from "./metrics";
 import { RedisSink } from "./redisSink";
 import { MAX_MESSAGE_BYTES, Session } from "./session";
 
-const connections = new Gauge({
-    name: "audio_gateway_connections",
-    help: "Open WebSocket connections",
-});
-const batches = new Counter({
-    name: "audio_gateway_batches_total",
-    help: "Batches made durable",
-});
-const ackLatency = new Histogram({
-    name: "audio_gateway_ack_latency_seconds",
-    help: "Batch received to its ack sent",
-    buckets: [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1],
-});
-const rejections = new Counter({
-    name: "audio_gateway_rejections_total",
-    help: "Stop messages sent, plus upgrades refused with 503 (reason=overloaded)",
-    labelNames: ["reason"],
-});
-const sinkErrors = new Counter({
-    name: "audio_gateway_sink_errors_total",
-    help: "Redis writes that failed, by call (hello, append, sync, end, touch); the socket is closed and the client resends",
-    labelNames: ["op"],
-});
-const tracksOpened = new Counter({
-    name: "audio_gateway_tracks_opened_total",
-    help: "Hellos accepted, by how the browser encodes",
-    labelNames: ["encoder"],
-});
-
 const config = parseEnv(GatewayEnv);
 
-const publicKey = loadPublicKey(readFileSync(config.AUDIO_JWT_PUBLIC_KEY_FILE, "utf8"));
+const publicKey = createPublicKey(readFileSync(config.AUDIO_JWT_PUBLIC_KEY_FILE, "utf8"));
 const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 2,
 });
@@ -51,6 +23,14 @@ const sink = new RedisSink(redis);
 const byTrack = new Map<string, Session>();
 const sessions = new Set<Session>();
 let listenSocket: uWS.us_listen_socket | false = false;
+
+new Gauge({
+    name: "audio_gateway_connections",
+    help: "Open WebSocket connections",
+    collect() {
+        this.set(sessions.size);
+    },
+});
 
 interface SocketData {
     session?: Session;
@@ -98,15 +78,9 @@ const app = uWS
                 unregister: (trackId, s) => {
                     if (byTrack.get(trackId) === s) byTrack.delete(trackId);
                 },
-                onHello: (encoder) => tracksOpened.inc({ encoder }),
-                onStop: (reason) => rejections.inc({ reason: Stop_Reason[reason].toLowerCase() }),
-                onAck: (receivedAt) => ackLatency.observe((performance.now() - receivedAt) / 1000),
-                onBatchDurable: () => batches.inc(),
-                onSinkError: (op) => sinkErrors.inc({ op }),
             });
             data.session = session;
             sessions.add(session);
-            connections.inc();
         },
         message: (ws, message) => {
             // uWS reuses the buffer after the callback: copy, the bytes are stored asynchronously.
@@ -119,7 +93,6 @@ const app = uWS
             if (!session) return;
             session.onClose();
             sessions.delete(session);
-            connections.dec();
         },
     })
     .any("/*", (res) => {
