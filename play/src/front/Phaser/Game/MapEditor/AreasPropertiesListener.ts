@@ -10,6 +10,7 @@ import { ExitPropertyHandler } from "../PropertyHandlers/ExitPropertyHandler";
 import { ExtensionModulePropertyHandler } from "../PropertyHandlers/ExtensionModulePropertyHandler";
 import { FocusablePropertyHandler } from "../PropertyHandlers/FocusablePropertyHandler";
 import { HighlightPropertyHandler } from "../PropertyHandlers/HighlightPropertyHandler";
+import { JitsiRoomPropertyHandler } from "../PropertyHandlers/JitsiRoomPropertyHandler";
 import { LivekitRoomPropertyHandler } from "../PropertyHandlers/LivekitRoomPropertyHandler";
 import { LockableAreaPropertyHandler } from "../PropertyHandlers/LockableAreaPropertyHandler";
 import { MatrixRoomPropertyHandler } from "../PropertyHandlers/MatrixRoomPropertyHandler";
@@ -18,7 +19,10 @@ import {
     MegaphoneZones,
     SpeakerMegaphonePropertyHandler,
 } from "../PropertyHandlers/MegaphonePropertyHandlers";
+import { OpenFilePropertyHandler } from "../PropertyHandlers/OpenFilePropertyHandler";
+import { OpenWebsitePropertyHandler } from "../PropertyHandlers/OpenWebsitePropertyHandler";
 import { PersonalAreaPropertyHandler } from "../PropertyHandlers/PersonalAreaPropertyHandler";
+import { PlayAudioPropertyHandler } from "../PropertyHandlers/PlayAudioPropertyHandler";
 import { SilentPropertyHandler } from "../PropertyHandlers/SilentPropertyHandler";
 import { TooltipPropertyHandler } from "../PropertyHandlers/TooltipPropertyHandler";
 
@@ -38,8 +42,10 @@ export class AreasPropertiesListener {
         const megaphoneZones = new MegaphoneZones(scene);
         const highlight = new HighlightPropertyHandler(scene);
         this.handlers = {
-            // Entities hold these properties too: their handlers are the scene's.
-            ...scene.propertyHandlers,
+            openWebsite: new OpenWebsitePropertyHandler(scene),
+            openFile: new OpenFilePropertyHandler(scene),
+            jitsiRoomProperty: new JitsiRoomPropertyHandler(scene),
+            playAudio: new PlayAudioPropertyHandler(scene),
             focusable: new FocusablePropertyHandler(scene),
             highlight,
             livekitRoomProperty: new LivekitRoomPropertyHandler(scene),

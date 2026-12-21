@@ -57,6 +57,7 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
         public readonly entityId: string,
         data: WAMEntityData,
         prefab: EntityPrefab,
+        private readonly propertyHandlers: EntityPropertyHandlers,
     ) {
         super(scene, data.x, data.y, prefab.imagePath);
         this.setOrigin(0);
@@ -408,8 +409,7 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
     private actionOf<Type extends EntityDataProperty["type"]>(
         property: Extract<EntityDataProperty, { type: Type }> & { type: Type },
     ): ActionsMenuAction | undefined {
-        const handlers: EntityPropertyHandlers = (this.scene as GameScene).propertyHandlers;
-        const handler = handlers[property.type];
+        const handler = this.propertyHandlers[property.type];
         if (!handler?.canActivate(property)) {
             return undefined;
         }

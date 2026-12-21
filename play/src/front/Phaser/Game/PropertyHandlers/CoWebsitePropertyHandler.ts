@@ -60,10 +60,7 @@ export abstract class CoWebsitePropertyHandler<Property extends OpenWebsitePrope
         this.triggerPopups.delete(property.id);
     }
 
-    /**
-     * Closes what the areas opened. The handler outlives the areas listener, which is rebuilt when a tileset is
-     * added to the map, so this does not end the handler.
-     */
+    /** Closes the cowebsites the areas opened. */
     public leaveAll(): void {
         for (const { coWebsite } of this.openedByAreas.values()) {
             if (coWebsite) {

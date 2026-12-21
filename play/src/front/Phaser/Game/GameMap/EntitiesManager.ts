@@ -18,6 +18,11 @@ import {
 import { Entity, EntityEvent } from "../../ECS/Entity";
 import { TexturesHelper } from "../../Helpers/TexturesHelper";
 import type { GameScene } from "../GameScene";
+import type { EntityPropertyHandlers } from "../PropertyHandlers/EntityPropertyHandler";
+import { JitsiRoomPropertyHandler } from "../PropertyHandlers/JitsiRoomPropertyHandler";
+import { OpenFilePropertyHandler } from "../PropertyHandlers/OpenFilePropertyHandler";
+import { OpenWebsitePropertyHandler } from "../PropertyHandlers/OpenWebsitePropertyHandler";
+import { PlayAudioPropertyHandler } from "../PropertyHandlers/PlayAudioPropertyHandler";
 import { EditorToolName } from "../MapEditor/MapEditorModeManager";
 import type { GameMapFrontWrapper } from "./GameMapFrontWrapper";
 
@@ -64,6 +69,8 @@ export class EntitiesManager extends EventEmitter {
     private ctrlKey?: Key;
 
     private entities: Map<string, Entity>;
+    /** What the buttons of the entities' actions menus do, by property type. */
+    private readonly propertyHandlers: EntityPropertyHandlers;
     private activatableEntities: Entity[];
 
     /**
@@ -79,6 +86,12 @@ export class EntitiesManager extends EventEmitter {
         this.shiftKey = this.scene.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
         this.ctrlKey = this.scene.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.CTRL);
         this.entities = new Map<string, Entity>();
+        this.propertyHandlers = {
+            openWebsite: new OpenWebsitePropertyHandler(scene),
+            openFile: new OpenFilePropertyHandler(scene),
+            jitsiRoomProperty: new JitsiRoomPropertyHandler(scene),
+            playAudio: new PlayAudioPropertyHandler(scene),
+        };
         this.activatableEntities = [];
 
         // When the GameScene is loaded (connection established, etc.), we update all entities
@@ -111,7 +124,7 @@ export class EntitiesManager extends EventEmitter {
             );
         }
 
-        const entity = new Entity(this.scene, entityId, data, prefab);
+        const entity = new Entity(this.scene, entityId, data, prefab, this.propertyHandlers);
         entity.setVisible(false);
 
         TexturesHelper.loadEntityImage(this.scene, prefab.imagePath, `${imagePathPrefix ?? ""}${prefab.imagePath}`)
