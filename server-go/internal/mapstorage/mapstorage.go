@@ -315,9 +315,8 @@ func (s *Store) Handler(o Options) http.Handler {
 	mux.HandleFunc("PATCH /", auth(func(w http.ResponseWriter, r *http.Request) { s.patch(w, r, o) }))
 	mux.HandleFunc("DELETE /", auth(s.remove))
 	mux.HandleFunc("GET /private/files/", func(w http.ResponseWriter, r *http.Request) { s.privateFile(w, r, o.SecretKey) })
-	// Any other method reaches the plain file route of map-storage, without a token.
-	mux.HandleFunc("POST /private/files/", func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, o.CacheControl) })
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, o.CacheControl) })
+	// Every other route refuses "private/" (serve), whatever the method or the spelling of the path.
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, o.CacheControl, false) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// cors() of map-storage: every origin, any requested header.
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -377,13 +376,21 @@ func (s *Store) scoped(r *http.Request, key string) (string, error) {
 		return key, nil
 	}
 	d := requestDomain(r)
-	if d == "" || strings.Contains(d, "..") || strings.ContainsAny(d, `/\`) {
+	// "" or "." would put the key at the root, in every world's folder.
+	if d == "" || d == "." || strings.Contains(d, "..") || strings.ContainsAny(d, `/\`) {
 		return "", ErrBadPath
 	}
 	if key == "" {
 		return d, nil
 	}
 	return d + "/" + key, nil
+}
+
+// isPrivate says whether a key (before scoped) is in "private/", however it is spelled: "//", "/./" or another case
+// (a case-insensitive disk) would otherwise slip past the route that checks the token.
+func isPrivate(key string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+key), "/"), "/")
+	return strings.EqualFold(first, "private")
 }
 
 // keyIn is keyOf, in the folder of the request's domain.
@@ -423,10 +430,20 @@ var (
 	audioTypes = map[string]string{".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".flac": "audio/x-flac"}
 )
 
-func (s *Store) serve(w http.ResponseWriter, r *http.Request, cacheControl string) {
+// serve answers a stored file. The uploaded files of "private/" are only served when the caller's token was
+// checked (allowPrivate, privateFile).
+func (s *Store) serve(w http.ResponseWriter, r *http.Request, cacheControl string, allowPrivate bool) {
 	wam := strings.HasSuffix(r.URL.Path, ".wam")
-	key, err := s.keyIn(r, !wam)
+	key, err := keyOf(r, !wam)
 	if err != nil {
+		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+	if !allowPrivate && isPrivate(key) {
+		http.NotFound(w, r)
+		return
+	}
+	if key, err = s.scoped(r, key); err != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return
 	}

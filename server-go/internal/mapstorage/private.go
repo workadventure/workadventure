@@ -40,7 +40,14 @@ func (s *Store) privateFile(w http.ResponseWriter, r *http.Request, secret strin
 	prefix := strings.TrimRight(s.pathPrefix, "/")
 	key := strings.TrimPrefix(strings.TrimPrefix(u.Path, prefix), "/")
 	if s.useDomain {
-		key = strings.ToLower(u.Hostname()) + "/" + key // the map's world is the host of its URL
+		// The map's world is the host of its URL, and the file is read in the request's world: a token is only good
+		// on the world it was issued for, else a link in the caller's own map would open another world's file.
+		host := strings.ToLower(u.Hostname())
+		if host != requestDomain(r) {
+			http.Error(w, "Invalid token", http.StatusForbidden)
+			return
+		}
+		key = host + "/" + key
 	}
 	file, err := s.Read(key)
 	if err != nil {
@@ -52,7 +59,7 @@ func (s *Store) privateFile(w http.ResponseWriter, r *http.Request, secret strin
 		http.NotFound(w, r)
 		return
 	}
-	s.serve(w, r, "private, no-cache")
+	s.serve(w, r, "private, no-cache", true)
 }
 
 // allowsFile says whether an openFile property of the map links to path, readable with tags.

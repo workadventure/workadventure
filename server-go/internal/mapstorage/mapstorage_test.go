@@ -334,3 +334,47 @@ func TestAPatchBodyIsReadAsTheBodyParserDoes(t *testing.T) {
 		}
 	}
 }
+
+// 8da63ab435: "private/" is only served by the GET route that checks the file token, however the path is spelled,
+// and a token is only good on the world it was issued for.
+func TestPrivateFilesOnlyThroughTheTokenRouteOfTheirWorld(t *testing.T) {
+	hs := newHarness(t)
+	_ = os.MkdirAll(filepath.Join(hs.dir, "private/files"), 0o755)
+	_ = os.WriteFile(filepath.Join(hs.dir, "private/files/doc-p.pdf"), []byte("pdf"), 0o644)
+	for _, c := range []struct{ method, target string }{
+		{"POST", "/private/files/doc-p.pdf"},
+		{"GET", "/%70rivate/files/doc-p.pdf"},
+		{"GET", "/Private/files/doc-p.pdf"},
+		{"GET", "/./private/files/doc-p.pdf"},
+	} {
+		if w := hs.do(c.method, c.target, nil, ""); w.Code == 200 {
+			t.Errorf("%s %s served the private file without a token", c.method, c.target)
+		}
+	}
+
+	hs = newHarness(t)
+	hs.h = hs.s.Handler(Options{Auth: Auth{Basic: true, User: "john.doe", Password: "password"}, SecretKey: "secret", UseDomainNameInPath: true})
+	// The attacker's own map, in a.test, links to the path of a file of b.test.
+	doc := `{"version":"2.1.0","mapUrl":"./m.tmj","entityCollections":[],"entities":{},"areas":[{"id":"a","name":"","x":0,"y":0,"width":1,"height":1,` +
+		`"visible":true,"properties":[{"id":"p","type":"openFile","link":"http://b.test/private/files/doc-p.pdf"}]}]}`
+	_ = os.MkdirAll(filepath.Join(hs.dir, "a.test/maps"), 0o755)
+	_ = os.WriteFile(filepath.Join(hs.dir, "a.test/maps/m.wam"), []byte(doc), 0o644)
+	_ = os.MkdirAll(filepath.Join(hs.dir, "b.test/private/files"), 0o755)
+	_ = os.WriteFile(filepath.Join(hs.dir, "b.test/private/files/doc-p.pdf"), []byte("pdf"), 0o644)
+	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"wamUrl": "http://a.test/maps/m.wam",
+		"exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte("secret"))
+	get := func(host, target string) int {
+		r := httptest.NewRequest("GET", target, nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		hs.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := get("b.test", "/private/files/doc-p.pdf?token="+token); code == 200 {
+		t.Error("a token of a.test opened a file of b.test")
+	}
+	// "." is not a world's folder: it would reach every world's files.
+	if code := get(".", "/b.test/private/files/doc-p.pdf"); code == 200 {
+		t.Error(`the domain "." reached another world's folder`)
+	}
+}
