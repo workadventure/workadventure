@@ -5,7 +5,7 @@ import { currentPlayerLockableAreasStore } from "../../../Stores/CurrentPlayerAr
 import { areaPropertyVariablesManagerStore } from "../../../Stores/AreaPropertyVariablesStore";
 import type { Area } from "../../Entity/Area";
 import type { GameScene } from "../GameScene";
-import type { AreaContext, AreaPropertyHandler, AreaPropertyHandlers } from "../PropertyHandlers/AreaPropertyHandler";
+import type { AreaContext, AreaPropertyHandlers } from "../PropertyHandlers/AreaPropertyHandler";
 import { ExitPropertyHandler } from "../PropertyHandlers/ExitPropertyHandler";
 import { ExtensionModulePropertyHandler } from "../PropertyHandlers/ExtensionModulePropertyHandler";
 import { FocusablePropertyHandler } from "../PropertyHandlers/FocusablePropertyHandler";
@@ -21,6 +21,9 @@ import {
 import { PersonalAreaPropertyHandler } from "../PropertyHandlers/PersonalAreaPropertyHandler";
 import { SilentPropertyHandler } from "../PropertyHandlers/SilentPropertyHandler";
 import { TooltipPropertyHandler } from "../PropertyHandlers/TooltipPropertyHandler";
+
+/** The property of type `Type`. Its `type` field lets TypeScript infer `Type` from a property of the union. */
+type PropertyOf<Type extends AreaDataProperty["type"]> = Extract<AreaDataProperty, { type: Type }> & { type: Type };
 
 /** Runs the handler of each property of the areas the player enters, is in while they are edited, and leaves. */
 export class AreasPropertiesListener {
@@ -146,13 +149,20 @@ export class AreasPropertiesListener {
         }
     }
 
-    private enterProperty(property: AreaDataProperty, context: AreaContext): void {
+    private enterProperty<Type extends AreaDataProperty["type"]>(
+        property: PropertyOf<Type>,
+        context: AreaContext,
+    ): void {
         const abortController = new AbortController();
         this.abortControllers.set(property.id, abortController);
-        this.handlerOf(property)?.onEnter(property, context, abortController.signal);
+        this.handlers[property.type]?.onEnter(property, context, abortController.signal);
     }
 
-    private updateProperty(oldProperty: AreaDataProperty, newProperty: AreaDataProperty, context: AreaContext): void {
+    private updateProperty<Type extends AreaDataProperty["type"]>(
+        oldProperty: PropertyOf<Type>,
+        newProperty: PropertyOf<Type>,
+        context: AreaContext,
+    ): void {
         if (oldProperty.type !== newProperty.type) {
             throw new Error("Cannot update a property with a different type");
         }
@@ -160,7 +170,7 @@ export class AreasPropertiesListener {
         const abortController = new AbortController();
         this.abortControllers.set(newProperty.id, abortController);
 
-        const handler = this.handlerOf(oldProperty);
+        const handler = this.handlers[oldProperty.type];
         if (handler?.onUpdate) {
             handler.onUpdate(oldProperty, newProperty, context, abortController.signal);
         } else if (handler) {
@@ -169,17 +179,13 @@ export class AreasPropertiesListener {
         }
     }
 
-    private leaveProperty(property: AreaDataProperty, context: AreaContext): void {
+    private leaveProperty<Type extends AreaDataProperty["type"]>(
+        property: PropertyOf<Type>,
+        context: AreaContext,
+    ): void {
         this.abortControllers.get(property.id)?.abort();
         this.abortControllers.delete(property.id);
-        this.handlerOf(property)?.onLeave?.(property, context);
-    }
-
-    private handlerOf<Property extends AreaDataProperty>(
-        property: Property,
-    ): AreaPropertyHandler<Property> | undefined {
-        // Each type is paired with the handler of that type, which TypeScript cannot follow through the index.
-        return this.handlers[property.type] as AreaPropertyHandler<Property> | undefined;
+        this.handlers[property.type]?.onLeave?.(property, context);
     }
 
     /**
