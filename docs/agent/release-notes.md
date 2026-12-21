@@ -35,7 +35,7 @@ Woka as soon as it walks.
 
 ---
 
-## A desktop app (beta)
+## A desktop app
 
 …
 

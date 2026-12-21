@@ -350,6 +350,7 @@ test("extracts desktop auth callback origin and one-shot code", () => {
         origin: "https://play.workadventu.re",
         code: "abc123",
         matrixLoginToken: undefined,
+        matrixLocalPart: undefined,
     });
 
     // Matrix-configured deployments carry the one-shot Synapse login token alongside the WA code.
@@ -361,6 +362,19 @@ test("extracts desktop auth callback origin and one-shot code", () => {
         origin: "https://play.workadventu.re",
         code: "abc123",
         matrixLoginToken: "syt_login",
+        matrixLocalPart: undefined,
+    });
+
+    // With the expected Matrix account, for the front to refuse a login token of another account.
+    expect(
+        extractDesktopAuthCallback(
+            "workadventure://auth/callback?origin=https%3A%2F%2Fplay.workadventu.re&code=abc123&matrixLoginToken=syt_login&matrixLocalPart=alice"
+        )
+    ).toStrictEqual({
+        origin: "https://play.workadventu.re",
+        code: "abc123",
+        matrixLoginToken: "syt_login",
+        matrixLocalPart: "alice",
     });
 
     expect(extractDesktopAuthCallback("workadventure://join?url=https%3A%2F%2Fplay.workadventu.re%2F")).toBe(undefined);
@@ -379,6 +393,10 @@ test("adds exchanged desktop auth token to target room URL", () => {
             "syt_login"
         )
     ).toBe("https://play.workadventu.re/@/team/world/room?foo=bar&token=token+value&matrixLoginToken=syt_login#spawn");
+
+    expect(createRoomUrlWithAuthToken("https://play.workadventu.re/@/team/world/room", "t", "syt_login", "alice")).toBe(
+        "https://play.workadventu.re/@/team/world/room?token=t&matrixLoginToken=syt_login&matrixLocalPart=alice"
+    );
 });
 
 test("strips sensitive query params before persisting a URL", () => {

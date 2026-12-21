@@ -26,7 +26,7 @@ import { currentRoomStore } from "./CurrentRoomStore";
 import { gameSceneIsLoadedStore } from "./GameSceneStore";
 import { MediaStreamConstraintsError } from "./Errors/MediaStreamConstraintsError";
 import { BrowserTooOldError } from "./Errors/BrowserTooOldError";
-import { errorStore, warningMessageStore } from "./ErrorStore";
+import { warningMessageStore } from "./ErrorStore";
 import { WebviewOnOldIOS } from "./Errors/WebviewOnOldIOS";
 
 import { createSilentStore } from "./SilentStore";
@@ -1741,16 +1741,6 @@ function removeDuplicateDevices(devices: MediaDeviceInfo[]) {
     });
     return Array.from(uniqueDevices.values());
 }
-
-// It is ok to not unsubscribe to this store because it is a singleton.
-// eslint-disable-next-line svelte/no-ignored-unsubscribe
-localStreamStore.subscribe((streamResult) => {
-    if (streamResult && streamResult.type === "error") {
-        if (streamResult.error.name === BrowserTooOldError.NAME || streamResult.error.name === WebviewOnOldIOS.NAME) {
-            errorStore.addErrorMessage(streamResult.error);
-        }
-    }
-});
 
 // When the stream is initialized, the new sound constraint is recreated and the first speaker is set.
 // If the user did not select the new speaker, the first new speaker cannot be selected automatically.

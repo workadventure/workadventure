@@ -1,4 +1,6 @@
 import * as Phaser from "phaser";
+import { Subject } from "rxjs";
+import type { Movable, PositionInterface } from "@workadventure/shared-utils";
 import type { GameScene } from "../Game/GameScene";
 import { DEPTH_CONVERSATION_BUBBLE_INDEX } from "../Game/DepthIndexes";
 import { MINIMUM_DISTANCE } from "../../Enum/EnvironmentVariable";
@@ -18,6 +20,10 @@ const SEGMENT_COS = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.cos((
 const SEGMENT_SIN = Float64Array.from({ length: SEGMENTS }, (_, s) => Math.sin((s / SEGMENTS) * Math.PI * 2));
 /** Max deformation per avatar (px). Also used to size the WebGL render quad. */
 const BUBBLE_AMP = 20;
+/** Fall-off distance of an avatar's influence (px). */
+const INFLUENCE_FALLOFF = 40;
+/** How far from its center an avatar still reshapes a bubble (px). The same for every bubble. */
+export const CONVERSATION_BUBBLE_INFLUENCE_RADIUS = MINIMUM_DISTANCE + INFLUENCE_FALLOFF * 2;
 
 /**
  * Fragment shader that draws the jelly bubble directly on the GPU (WebGL renderer only).
@@ -331,17 +337,17 @@ class NoopBubbleRenderer implements BubbleRenderer {
 }
 
 /** Jelly-like circle that bulges / dimples toward or away from avatars. */
-export class ConversationBubble {
+export class ConversationBubble implements Movable {
     // ==== Tunables =========================================================
     private readonly R0 = MINIMUM_DISTANCE; // resting radius (px)
-    private readonly lambda = 40; // fall-off distance for influence (px)
+    private readonly lambda = INFLUENCE_FALLOFF; // fall-off distance for influence (px)
     private readonly amp = BUBBLE_AMP; // max deformation per avatar (px)
     // The gap between a radius and its target shrinks by a factor e every easingTimeConstantMs, whatever the frame rate
     // (160 ms is the former 10% of the gap per frame at 60 fps). Easing per frame instead made a bubble animate for the
     // same number of frames at any frame rate: about 3 s at 9 fps, which kept the busiest frames busy.
     private readonly easingTimeConstantMs = 160;
     private readonly stopAnimationThreshold = 1; // As long as one of the radii is further than this from its target (px), the bubble is considered animating.
-    private readonly influenceRadius = this.R0 + this.lambda * 2;
+    private readonly influenceRadius = CONVERSATION_BUBBLE_INFLUENCE_RADIUS;
     private readonly influenceRadiusSquared = this.influenceRadius * this.influenceRadius;
 
     // ==== Internal state ===================================================
@@ -352,6 +358,9 @@ export class ConversationBubble {
     private locked: boolean;
     private userIds: number[];
     private renderer: BubbleRenderer;
+    private readonly movedSubject = new Subject<PositionInterface>();
+    /** Emits the new center when the bubble moves. */
+    public readonly moved$ = this.movedSubject.asObservable();
 
     // Whether the bubble is currently wobbling
     private _isAnimating = true;
@@ -388,6 +397,10 @@ export class ConversationBubble {
     /** World Y of the bubble center (kept for GameScene which reads `group.y`). */
     public get y(): number {
         return this.center.y;
+    }
+
+    public getPosition(): PositionInterface {
+        return { x: this.center.x, y: this.center.y };
     }
 
     public updateUsers(userIds: number[]): void {
@@ -525,7 +538,13 @@ export class ConversationBubble {
             return;
         }
 
-        this.center.set(x / count, y / count);
+        const centerX = x / count;
+        const centerY = y / count;
+        if (centerX === this.center.x && centerY === this.center.y) {
+            return;
+        }
+        this.center.set(centerX, centerY);
+        this.movedSubject.next({ x: centerX, y: centerY });
     }
 
     // -----------------------------------------------------------------------
@@ -550,6 +569,7 @@ export class ConversationBubble {
     /** Clean up resources when destroying the object */
     public destroy(): void {
         this.renderer.destroy();
+        this.movedSubject.complete();
     }
 
     public get isAnimating(): boolean {

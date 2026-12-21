@@ -41,7 +41,7 @@ export function anchorNode(anchor: OnboardingAnchor): HTMLElement | undefined {
 /**
  * Where an anchor shows up, for an item of the Help menu that cannot start because its anchor is not on screen. Read
  * from the anchor's area (the id up to its first dot), so a new anchor needs no case here, except one that only shows
- * in a conversation.
+ * in a conversation or a screen share.
  */
 export function anchorPlace(anchor: OnboardingAnchor): string {
     const ll = get(LL).onboarding.help;
@@ -55,6 +55,8 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
         case "actionBar.follow":
         case "actionBar.recording":
             return ll.inConversation();
+        case "conversation.annotate":
+            return ll.inScreenShare();
     }
     switch (anchor.split(".")[0]) {
         case "mapEditor":

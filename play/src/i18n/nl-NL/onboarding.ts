@@ -50,6 +50,7 @@ export default {
     },
     help: {
         inConversation: "Tijdens een gesprek",
+        inScreenShare: "Tijdens het delen van een scherm",
         inMapEditor: "In de kaarteditor",
         inUserList: "In de gebruikerslijst",
         inChat: "In de chat",

@@ -429,6 +429,9 @@ export class AreasPropertiesListener {
             }
             case "listenerMegaphone": {
                 this.handleListenerMegaphonePropertyOnEnter(property, abortController.signal).catch((e) => {
+                    if (e instanceof AbortError) {
+                        return;
+                    }
                     console.error(e);
                     Sentry.captureException(e);
                 });
@@ -549,6 +552,9 @@ export class AreasPropertiesListener {
                     Sentry.captureException(e);
                 });
                 this.handleListenerMegaphonePropertyOnEnter(newProperty, newAbortController.signal).catch((e) => {
+                    if (e instanceof AbortError) {
+                        return;
+                    }
                     console.error(e);
                     Sentry.captureException(e);
                 });
@@ -1613,9 +1619,12 @@ export class AreasPropertiesListener {
                         ? FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK
                         : FilterType.LIVE_STREAMING_USERS,
                     !property.chatEnabled,
-                    undefined,
+                    abortSignal,
                     "speaker",
                 );
+                if (abortSignal.aborted) {
+                    return;
+                }
                 const space = joinedRoom.getCurrentSpace();
                 if (!space) {
                     throw new Error(`Failed to join megaphone speaker space "${uniqRoomName}"`);
@@ -1758,9 +1767,12 @@ export class AreasPropertiesListener {
                     true,
                     seeAttendees ? FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK : FilterType.LIVE_STREAMING_USERS,
                     !property.chatEnabled,
-                    undefined,
+                    abortSignal,
                     "listener",
                 );
+                if (abortSignal.aborted) {
+                    return;
+                }
                 const space = joinedRoom.getCurrentSpace();
                 if (!space) {
                     throw new Error(`Failed to join megaphone listener space "${uniqRoomName}"`);
