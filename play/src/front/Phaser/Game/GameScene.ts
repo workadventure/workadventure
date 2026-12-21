@@ -1279,6 +1279,7 @@ export class GameScene extends DirtyScene {
             unsubscriber();
         }
         this.unsubscribers = [];
+        this.gameMapFrontWrapper?.invalidateAnimatedTiles();
         iframeListener.unregisterAnswerer("getState");
         iframeListener.unregisterAnswerer("loadTileset");
         iframeListener.unregisterAnswerer("getMapData");
@@ -3924,6 +3925,7 @@ ${escapedMessage}
     private configureTileAnimations(): void {
         this.tileAnimationRefreshEvent?.remove(false);
         this.tileAnimationRefreshEvent = undefined;
+        this.gameMapFrontWrapper.invalidateAnimatedTiles();
 
         this.setTileAnimationsPaused(localUserStore.getDisableAnimations());
 
@@ -3936,7 +3938,10 @@ ${escapedMessage}
             delay: refreshDelay,
             loop: true,
             callback: () => {
-                if (!localUserStore.getDisableAnimations()) {
+                if (
+                    !localUserStore.getDisableAnimations() &&
+                    this.gameMapFrontWrapper.shouldRedrawTileAnimations(this.cameras?.main?.worldView)
+                ) {
                     this.markDirty();
                 }
             },
