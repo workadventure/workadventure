@@ -84,7 +84,7 @@ All services and libraries in the project use standardized npm scripts:
 
 WorkAdventure is based on a video game engine (Phaser), and video games are not the easiest programs to unit test.
 
-Nevertheless, if your code can be unit tested, please provide a unit test (we use Jasmine), or an end-to-end test (we use Playwright).
+Nevertheless, if your code can be unit tested, please provide a unit test (we use [Vitest](docs/agent/testing-vitest.md)), or an end-to-end test (we use Playwright).
 
 If you are providing a new feature, you should setup a test map in the `maps/tests` directory. The test map should contain
 some description text describing how to test the feature.

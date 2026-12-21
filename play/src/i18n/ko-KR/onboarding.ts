@@ -49,6 +49,7 @@ export default {
     },
     help: {
         inConversation: "대화 중에 사용할 수 있습니다",
+        inScreenShare: "화면 공유 중에 사용할 수 있습니다",
         inMapEditor: "맵 편집기에서 사용할 수 있습니다",
         inUserList: "사용자 목록에서 사용할 수 있습니다",
         inChat: "채팅에서 사용할 수 있습니다",
