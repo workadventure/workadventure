@@ -144,6 +144,105 @@ jobs:
         run: npm run pretty-check
         working-directory: "back"
 
+  continuous-integration-audio-capture:
+    name: "Continuous Integration ${{ matrix.service }}"
+
+    runs-on: "ubuntu-latest"
+
+    strategy:
+      matrix:
+        service: ["audio-gateway", "audio-recorder"]
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v5"
+
+      - name: "Setup NodeJS"
+        uses: actions/setup-node@v3
+        with:
+          node-version: 24
+          cache: "npm"
+
+      - name: Install Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          version: '3.x'
+
+      - name: "Install dependencies"
+        run: npm ci --workspace=${{ matrix.service }}
+
+      - name: "Install messages dependencies"
+        run: npm ci
+        working-directory: "messages"
+
+      - name: "Build proto messages"
+        run: npm run ts-proto
+        working-directory: "messages"
+
+      - name: "Typecheck"
+        run: npm run typecheck && npm run typecheck --workspace=@workadventure/audio-capture-shared
+        working-directory: ${{ matrix.service }}
+
+      - name: "Lint"
+        run: npm run lint && npm run lint --workspace=@workadventure/audio-capture-shared
+        working-directory: ${{ matrix.service }}
+
+      - name: "Unit tests, with the coverage threshold"
+        run: npm run test:coverage
+        working-directory: ${{ matrix.service }}
+
+      - name: "Prettier"
+        run: npm run pretty-check && npm run pretty-check --workspace=@workadventure/audio-capture-shared
+        working-directory: ${{ matrix.service }}
+
+  audio-capture-bench:
+    name: "Audio capture bench (correctness)"
+
+    runs-on: "ubuntu-latest"
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v5"
+
+      - name: "Setup NodeJS"
+        uses: actions/setup-node@v3
+        with:
+          node-version: 24
+          cache: "npm"
+
+      - name: Install Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          version: '3.x'
+
+      - name: "Install dependencies"
+        run: npm ci --workspace=audio-capture-bench
+
+      - name: "Install messages dependencies"
+        run: npm ci
+        working-directory: "messages"
+
+      - name: "Build proto messages"
+        run: npm run ts-proto
+        working-directory: "messages"
+
+      - name: "Typecheck, lint, unit tests, prettier"
+        run: npm run typecheck && npm run lint && npm test && npm run pretty-check
+        working-directory: "audio-capture/bench"
+
+      # Builds audio-gateway and audio-recorder, runs 2 of each against Redis and S3, sends 6 simulated
+      # microphones (mute, lost audio, reconnections) and checks every byte of the .ogg and .json files.
+      - name: "Correctness scenario"
+        run: npm run bench -- correctness
+        working-directory: "audio-capture/bench"
+
+      - name: "Logs"
+        if: failure()
+        run: docker compose -f compose.yml logs --tail=200
+        working-directory: "audio-capture/bench"
+
   continuous-integration-lib-map-editor:
     name: "Continuous Integration Map Editor Library"
 
