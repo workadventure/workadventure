@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { PrivateEvent, SpaceKind, SpaceUser } from "@workadventure/messages";
+import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
 import type { BrowserAudioCapture, CapturedTrack } from "../src/Model/BrowserAudioCapture";
+import { tokenSigner } from "../src/Model/BrowserAudioCapture";
 import { AutoRecorder } from "../src/Model/AutoRecorder";
 import type { EgressFile } from "../src/Model/Interfaces/ICommunicationState";
 import type { OpenedSession } from "../src/Model/SessionAnalytics";
@@ -193,34 +197,69 @@ describe("AutoRecorder", () => {
 });
 
 describe("AutoRecorder with the browser capture", () => {
-    const captureHarness = (tracks: CapturedTrack[] = []) => {
+    const sidecar = (trackId: string, overrides: Partial<CapturedTrack> = {}): CapturedTrack => ({
+        trackId,
+        speaker: "uuid-a",
+        file: `auto-recordings/org_world/office/2026-10-09/meeting-event-id/uuid-a-${OPENED_AT_MS + 2000}.ogg`,
+        startMs: OPENED_AT_MS + 2000,
+        sampleRate: 48000,
+        firstSampleIndex: 96000,
+        sampleCount: 480000,
+        lostSamples: [[0, 9600]],
+        clock: { a: 1, b: OPENED_AT_MS - 1000, uncertaintyMs: 4 },
+        encoder: "webcodecs",
+        stats: { encodeMsPerSecondP50: 2.1, encodeMsPerSecondP95: 6.4, resentBatches: 3, droppedSamples: 0 },
+        ...overrides,
+    });
+
+    const captureHarness = (mode: "browser" | "both" = "browser") => {
         const dispatchPrivateEvent = vi.fn((_event: PrivateEvent) => undefined);
-        const capture: BrowserAudioCapture = {
-            gatewayUrl: "wss://play.example/audio",
-            bucket: "recordings",
-            sign: vi.fn(({ trackId }: { trackId: string }) => Promise.resolve(`token-${trackId}`)),
-            readTracks: vi.fn((_folder: string) => Promise.resolve(tracks)),
+        const sign = vi.fn(({ trackId }: { trackId: string; speaker: string; folder: string }) =>
+            Promise.resolve(`token-${trackId}`),
+        );
+        const readTracks = vi.fn((_folder: string) => Promise.resolve<CapturedTrack[]>([]));
+        const capture: BrowserAudioCapture = { gatewayUrl: "wss://audio.example/audio", sign, readTracks };
+        const state = {
+            startTrackEgress: vi.fn(() => Promise.resolve("EG_1")),
+            stopEgress: vi.fn(() => Promise.resolve()),
+            getEgressFile: vi.fn(() => Promise.resolve(undefined)),
         };
+        const currentState = vi.fn(() => state as never);
         const writeManifest = vi.fn((_key: string, _manifest: object) => Promise.resolve());
+        let now = OPENED_AT_MS;
         const recorder = new AutoRecorder(
             { world: "org/world", getSpaceName: () => "org/world.bubble", dispatchPrivateEvent },
-            () => {
-                throw new Error("the browser capture never looks at the transport");
+            currentState,
+            {
+                mode,
+                capture,
+                backRecords: true,
+                writeManifest,
+                nowMs: () => now,
+                manifestDelayMs: 0,
+                captureManifestDelayMs: 0,
             },
-            { capture, writeManifest, nowMs: () => OPENED_AT_MS, manifestDelayMs: 0 },
         );
         recorder.decide(true);
         const events = () => dispatchPrivateEvent.mock.calls.map(([event]) => event);
-        return { recorder, events, writeManifest };
+        const startOf = (index: number) => {
+            const event = events()[index]?.spaceEvent?.event;
+            return event?.$case === "audioCaptureStartMessage" ? event.audioCaptureStartMessage : undefined;
+        };
+        const tick = (seconds: number) => {
+            now += seconds * 1000;
+        };
+        return { recorder, sign, readTracks, state, currentState, events, startOf, writeManifest, tick };
     };
 
-    it("does not keep the space on LiveKit", () => {
-        const { recorder } = captureHarness();
-        expect(recorder.isEnabled).toBe(false);
+    it("keeps the space on LiveKit only when an egress records", () => {
+        expect(captureHarness("browser").recorder.isEnabled).toBe(false);
+        expect(captureHarness("both").recorder.isEnabled).toBe(true);
+        expect(harness().recorder.isEnabled).toBe(true);
     });
 
     it("asks every member to capture once the meeting opens, and to stop when it closes", async () => {
-        const { recorder, events } = captureHarness();
+        const { recorder, events, startOf, currentState } = captureHarness();
 
         recorder.userJoined(user("a"));
         expect(events()).toEqual([]);
@@ -228,15 +267,17 @@ describe("AutoRecorder with the browser capture", () => {
         recorder.userJoined(user("b"));
         await settle();
 
-        const starts = events().map((event) => event.spaceEvent?.event);
-        expect(starts.map((event) => event?.$case)).toEqual(["audioCaptureStartMessage", "audioCaptureStartMessage"]);
-        expect(events().map((event) => [event.receiverUserId, event.senderUserId])).toEqual([
-            ["a", "a"],
-            ["b", "b"],
+        expect(
+            events().map((event) => [event.receiverUserId, event.senderUserId, event.spaceEvent?.event?.$case]),
+        ).toEqual([
+            ["a", "a", "audioCaptureStartMessage"],
+            ["b", "b", "audioCaptureStartMessage"],
         ]);
-        const start = starts[0]?.$case === "audioCaptureStartMessage" ? starts[0].audioCaptureStartMessage : undefined;
-        expect(start?.gatewayUrl).toBe("wss://play.example/audio");
-        expect(start?.token).toBe(`token-${start?.trackId}`);
+        expect(startOf(0)?.gatewayUrl).toBe("wss://audio.example/audio");
+        expect(startOf(0)?.token).toBe(`token-${startOf(0)?.trackId}`);
+        expect(startOf(0)?.trackId).not.toBe(startOf(1)?.trackId);
+        // In browser mode, nothing looks at the transport: P2P is fine.
+        expect(currentState).not.toHaveBeenCalled();
 
         recorder.sessionChanged(undefined);
         expect(
@@ -249,70 +290,155 @@ describe("AutoRecorder with the browser capture", () => {
         ]);
     });
 
+    it("signs the browser's folder, under auto-recordings/ alone and under auto-recordings-browser/ in both", async () => {
+        const browser = captureHarness("browser");
+        const both = captureHarness("both");
+        for (const { recorder } of [browser, both]) {
+            recorder.userJoined({ spaceUserId: "a", uuid: "user.with.dots@example" } as SpaceUser);
+            recorder.sessionChanged(session());
+        }
+        await settle();
+
+        expect(browser.sign.mock.calls[0][0]).toEqual({
+            speaker: "user_with_dots_example",
+            trackId: browser.startOf(0)?.trackId,
+            folder: "auto-recordings/org_world/office/2026-10-09/meeting-event-id",
+        });
+        expect(both.sign.mock.calls[0][0].folder).toBe(
+            "auto-recordings-browser/org_world/office/2026-10-09/meeting-event-id",
+        );
+    });
+
     it("gives a fresh token for the member's own track only", async () => {
-        const { recorder, events } = captureHarness();
+        const { recorder, events, startOf } = captureHarness();
         recorder.userJoined(user("a"));
+        recorder.userJoined(user("b"));
         recorder.sessionChanged(session());
         await settle();
-        const first = events()[0]?.spaceEvent?.event;
-        const trackId = first?.$case === "audioCaptureStartMessage" ? first.audioCaptureStartMessage.trackId : "";
+        const trackId = startOf(0)?.trackId ?? "";
 
         recorder.audioCaptureTokenRequested("a", { trackId: "someone-else" });
         recorder.audioCaptureTokenRequested("b", { trackId });
+        await settle();
+        expect(events().length).toBe(2);
+
         recorder.audioCaptureTokenRequested("a", { trackId });
         await settle();
-
-        expect(events().length).toBe(2);
+        expect(events().length).toBe(3);
+        expect(startOf(2)?.trackId).toBe(trackId);
     });
 
-    it("writes the manifest from what the recorder wrote, with what the browser said", async () => {
-        const { recorder, events, writeManifest } = captureHarness();
+    it("stops the capture of a member who leaves, and only theirs", () => {
+        const { recorder, events } = captureHarness();
+        recorder.userJoined(user("a"));
+        recorder.userJoined(user("b"));
+        recorder.sessionChanged(session());
+
+        recorder.userLeft("a");
+
+        const stops = events().filter((event) => event.spaceEvent?.event?.$case === "audioCaptureStopMessage");
+        expect(stops.map((event) => event.receiverUserId)).toEqual(["a"]);
+    });
+
+    it("starts no egress in browser mode, and both in both", async () => {
+        const browser = captureHarness("browser");
+        const both = captureHarness("both");
+        for (const { recorder } of [browser, both]) {
+            recorder.userJoined(user("a"));
+            recorder.sessionChanged(session());
+            recorder.microphonePublished(user("a"), microphone("TR_a"));
+        }
+        await settle();
+
+        expect(browser.state.startTrackEgress).not.toHaveBeenCalled();
+        expect(browser.events()).toHaveLength(1);
+        expect(both.state.startTrackEgress).toHaveBeenCalledOnce();
+        expect(both.events()).toHaveLength(1);
+    });
+
+    it("writes two manifests in both: the egress's and the browsers'", async () => {
+        const { recorder, writeManifest } = captureHarness("both");
         recorder.userJoined(user("a"));
         recorder.sessionChanged(session());
+        recorder.microphonePublished(user("a"), microphone("TR_a"));
         await settle();
-        const first = events()[0]?.spaceEvent?.event;
-        const trackId = first?.$case === "audioCaptureStartMessage" ? first.audioCaptureStartMessage.trackId : "";
-        recorder.audioCaptureStarted("a", { trackId, language: "fr-FR", noiseSuppression: "workadventure" });
-        const capture = (recorder as unknown as { capture: BrowserAudioCapture }).capture;
-        vi.mocked(capture.readTracks).mockResolvedValue([
-            {
-                trackId,
-                speaker: "uuid-a",
-                file: "auto-recordings/x/uuid-a-1.ogg",
-                startMs: OPENED_AT_MS + 2000,
-                sampleRate: 48000,
-                firstSampleIndex: 96000,
-                sampleCount: 480000,
-                lostSamples: [[0, 9600]],
-                clock: { a: 1, b: OPENED_AT_MS - 1000, uncertaintyMs: 4 },
-            },
-            { ...({} as CapturedTrack), trackId: "not-of-this-meeting" },
-        ]);
 
         recorder.sessionChanged(undefined);
         await settle();
         await settle();
 
+        expect(writeManifest.mock.calls.map(([key]) => key).sort()).toEqual([
+            "auto-recordings-browser/org_world/office/2026-10-09/meeting-event-id/manifest.json",
+            "auto-recordings/org_world/office/2026-10-09/meeting-event-id/manifest.json",
+        ]);
+    });
+
+    it("writes the manifest of the reference file, a member without capture included", async () => {
+        const { recorder, readTracks, writeManifest, startOf, tick } = captureHarness();
+        recorder.userJoined(user("a"));
+        recorder.userJoined(user("b"));
+        recorder.sessionChanged(session());
+        await settle();
+        const trackA = startOf(0)?.trackId ?? "";
+        const trackB = startOf(1)?.trackId ?? "";
+        recorder.audioCaptureStarted("a", {
+            trackId: trackA,
+            language: "fr-FR",
+            noiseSuppression: "workadventure",
+            encoder: "webcodecs",
+            browser: "Chrome 131",
+        });
+        // b's browser has no Opus encoder.
+        recorder.audioCaptureStarted("b", {
+            trackId: trackB,
+            language: "en-US",
+            noiseSuppression: "none",
+            encoder: "none",
+            browser: "Safari 17",
+        });
+        readTracks.mockResolvedValue([sidecar(trackA), sidecar("not-of-this-meeting", { speaker: "uuid-z" })]);
+        tick(60);
+
+        recorder.sessionChanged(undefined);
+        await settle();
+        await settle();
+
+        expect(readTracks).toHaveBeenCalledWith("auto-recordings/org_world/office/2026-10-09/meeting-event-id");
         expect(writeManifest).toHaveBeenCalledOnce();
         const [key, manifest] = writeManifest.mock.calls[0];
         expect(key).toBe("auto-recordings/org_world/office/2026-10-09/meeting-event-id/manifest.json");
-        expect(manifest).toMatchObject({
-            capture: "browser",
-            tracks: [
-                {
-                    file: "auto-recordings/x/uuid-a-1.ogg",
-                    speaker: "uuid-a",
-                    trackId,
-                    language: "fr-FR",
-                    noiseSuppression: "workadventure",
-                    // firstSampleIndex 96000 = 2000 ms on the client clock, + b
-                    startedAt: new Date(OPENED_AT_MS + 1000).toISOString(),
-                    offsetSeconds: 1,
-                    durationSeconds: 10,
-                    lostSeconds: 0.2,
-                    clockUncertaintyMs: 4,
-                },
-            ],
+        const withoutIds = JSON.parse(
+            JSON.stringify(manifest).replaceAll(trackA, "<track a>").replaceAll(trackB, "<track b>"),
+        ) as unknown;
+        expect(withoutIds).toEqual(JSON.parse(readFileSync(join(__dirname, "fixtures/capture-manifest.json"), "utf8")));
+    });
+
+    it("lists a member whose browser never answered with encoder none", async () => {
+        const { recorder, writeManifest } = captureHarness();
+        recorder.userJoined(user("a"));
+        recorder.sessionChanged(session());
+        await settle();
+
+        recorder.sessionChanged(undefined);
+        await settle();
+        await settle();
+
+        expect(writeManifest.mock.calls[0][1]).toMatchObject({
+            tracks: [{ file: null, speaker: "uuid-a", encoder: "none", browser: null, timesFromCapture: false }],
         });
+    });
+});
+
+describe("tokenSigner", () => {
+    it("signs ES256 tokens with the claims the gateway checks, for about two minutes", async () => {
+        const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+        const sign = tokenSigner(await exportPKCS8(privateKey));
+
+        const token = await sign({ speaker: "uuid-a", trackId: "track-123", folder: "auto-recordings/w/r/d/m" });
+
+        const { payload, protectedHeader } = await jwtVerify(token, publicKey);
+        expect(protectedHeader.alg).toBe("ES256");
+        expect(payload).toMatchObject({ sub: "uuid-a", trk: "track-123", fld: "auto-recordings/w/r/d/m" });
+        expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(120);
     });
 });

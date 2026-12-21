@@ -1607,12 +1607,11 @@ message PrivateSpaceEvent {
     ProximityFileTransferDeclineMessage proximityFileTransferDecline = 26;
     AudioCaptureStartMessage audioCaptureStartMessage = 27;
     AudioCaptureStopMessage audioCaptureStopMessage = 28;
-    CaptionMessage captionMessage = 29;
   }
 }
 
-// The back asks a member to capture its own microphone and stream it to the audio gateway (automatic recording, live
-// captions). Sent again with the same trackId and a fresh token when the member asks for one to reconnect.
+// The back asks a member to capture its own microphone and stream it to the audio gateway (automatic recording).
+// Sent again with the same trackId and a fresh token when the member asks for one to reconnect.
 message AudioCaptureStartMessage {
   // wss URL of the gateway, path included.
   string gatewayUrl = 1;
@@ -1624,15 +1623,6 @@ message AudioCaptureStartMessage {
 // The capture of this track is over: the member sends End and closes.
 message AudioCaptureStopMessage {
   string trackId = 1;
-}
-
-// A line of live caption: what a member of the meeting is saying.
-message CaptionMessage {
-  string speakerSpaceUserId = 1;
-  // The same id for the partial versions of a segment and its final one.
-  string segmentId = 2;
-  string text = 3;
-  bool final = 4;
 }
 
 message CommunicationStrategyMessage {
@@ -1732,6 +1722,10 @@ message AudioCaptureStartedMessage {
   string language = 2;
   // The noise suppression applied before capture: "workadventure", "voiceIsolation" or "none".
   string noiseSuppression = 3;
+  // How the browser encodes: "webcodecs", or "none" when it cannot capture at all (no Opus encoder).
+  string encoder = 4;
+  // Browser family and major version (e.g. "Chrome 131"). Filled by the pusher from the User-Agent, never by the client.
+  string browser = 5;
 }
 
 // The member needs a fresh token to reconnect to the gateway: the back answers with an AudioCaptureStartMessage.

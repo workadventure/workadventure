@@ -1,6 +1,6 @@
-import { EnvironmentVariables } from "./EnvironmentVariableValidator";
+import { ValidatedEnvironmentVariables, type EnvironmentVariables } from "./EnvironmentVariableValidator";
 
-const envChecking = EnvironmentVariables.safeParse(process.env);
+const envChecking = ValidatedEnvironmentVariables.safeParse(process.env);
 
 // Will break the process if an error happens
 if (!envChecking.success) {
@@ -82,5 +82,4 @@ export const LIVEKIT_RECORDING_S3_REGION = env.LIVEKIT_RECORDING_S3_REGION;
 export const LIVEKIT_RECORDING_S3_BUCKET = env.LIVEKIT_RECORDING_S3_BUCKET;
 export const AUDIO_CAPTURE_GATEWAY_URL = env.AUDIO_CAPTURE_GATEWAY_URL;
 export const AUDIO_CAPTURE_PRIVATE_KEY = env.AUDIO_CAPTURE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-export const AUDIO_CAPTURE_S3_BUCKET = env.AUDIO_CAPTURE_S3_BUCKET;
-export const AUDIO_CAPTURE_REDIS_URL = env.AUDIO_CAPTURE_REDIS_URL;
+export const AUTO_RECORDING_CAPTURE = env.AUTO_RECORDING_CAPTURE;

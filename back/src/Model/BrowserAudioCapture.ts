@@ -4,8 +4,8 @@ import { z } from "zod";
 import {
     AUDIO_CAPTURE_GATEWAY_URL,
     AUDIO_CAPTURE_PRIVATE_KEY,
-    AUDIO_CAPTURE_S3_BUCKET,
     LIVEKIT_RECORDING_S3_ACCESS_KEY,
+    LIVEKIT_RECORDING_S3_BUCKET,
     LIVEKIT_RECORDING_S3_ENDPOINT,
     LIVEKIT_RECORDING_S3_REGION,
     LIVEKIT_RECORDING_S3_SECRET_KEY,
@@ -21,6 +21,15 @@ export const CapturedTrackSidecar = z.object({
     sampleCount: z.number(),
     lostSamples: z.array(z.tuple([z.number(), z.number()])),
     clock: z.object({ a: z.number(), b: z.number(), uncertaintyMs: z.number() }).nullable(),
+    encoder: z.string(),
+    stats: z
+        .object({
+            encodeMsPerSecondP50: z.number(),
+            encodeMsPerSecondP95: z.number(),
+            resentBatches: z.number(),
+            droppedSamples: z.number(),
+        })
+        .nullable(),
 });
 export type CapturedTrack = z.infer<typeof CapturedTrackSidecar> & { file: string };
 
@@ -30,7 +39,6 @@ export type CapturedTrack = z.infer<typeof CapturedTrackSidecar> & { file: strin
  */
 export interface BrowserAudioCapture {
     readonly gatewayUrl: string;
-    readonly bucket: string;
     /** A token for one Hello on the gateway (about 2 minutes). */
     sign(claims: { speaker: string; trackId: string; folder: string }): Promise<string>;
     /** The tracks the recorder finished in a meeting folder. */
@@ -53,32 +61,38 @@ export function recordingsS3(): S3Client {
     return s3;
 }
 
+/** Signs the gateway tokens (audio-capture/CONTRACT.md, section 2) with this PKCS#8 ES256 key. */
+export function tokenSigner(privateKeyPem: string): BrowserAudioCapture["sign"] {
+    let key: ReturnType<typeof importPKCS8> | undefined;
+    return async ({ speaker, trackId, folder }) => {
+        key ??= importPKCS8(privateKeyPem, "ES256");
+        return new SignJWT({ trk: trackId, fld: folder })
+            .setProtectedHeader({ alg: "ES256" })
+            .setSubject(speaker)
+            .setIssuedAt()
+            .setExpirationTime(`${TOKEN_TTL_SECONDS}s`)
+            .sign(await key);
+    };
+}
+
 /** The capture configured by the environment, or undefined: the automatic recording then uses the LiveKit egress. */
 export function browserAudioCaptureFromEnv(): BrowserAudioCapture | undefined {
     const gatewayUrl = AUDIO_CAPTURE_GATEWAY_URL;
     const privateKeyPem = AUDIO_CAPTURE_PRIVATE_KEY;
-    const bucket = AUDIO_CAPTURE_S3_BUCKET;
+    const bucket = LIVEKIT_RECORDING_S3_BUCKET;
     if (!gatewayUrl || !privateKeyPem || !bucket) {
         return undefined;
     }
-    let key: ReturnType<typeof importPKCS8> | undefined;
     return {
         gatewayUrl,
-        bucket,
-        async sign({ speaker, trackId, folder }) {
-            key ??= importPKCS8(privateKeyPem, "ES256");
-            return new SignJWT({ trk: trackId, fld: folder })
-                .setProtectedHeader({ alg: "ES256" })
-                .setSubject(speaker)
-                .setIssuedAt()
-                .setExpirationTime(`${TOKEN_TTL_SECONDS}s`)
-                .sign(await key);
-        },
+        sign: tokenSigner(privateKeyPem),
         async readTracks(folder) {
             const client = recordingsS3();
             const keys: string[] = [];
             let continuationToken: string | undefined;
             do {
+                // Pages come one after the other: each gives the token of the next.
+                // eslint-disable-next-line no-await-in-loop
                 const page = await client.send(
                     new ListObjectsV2Command({
                         Bucket: bucket,

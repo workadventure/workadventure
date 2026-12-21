@@ -9,6 +9,7 @@ import type {
 } from "@workadventure/messages";
 import { S3Upload } from "livekit-server-sdk";
 import {
+    AUTO_RECORDING_CAPTURE,
     LIVEKIT_RECORDING_S3_ACCESS_KEY,
     LIVEKIT_RECORDING_S3_BUCKET,
     LIVEKIT_RECORDING_S3_ENDPOINT,
@@ -18,6 +19,7 @@ import {
 import type { ICommunicationSpace } from "./Interfaces/ICommunicationSpace";
 import {
     type BrowserAudioCapture,
+    type CapturedTrack,
     browserAudioCaptureFromEnv,
     capturedStartMs,
     recordingsS3,
@@ -26,8 +28,13 @@ import type { EgressFile, IAutoRecordableState, ICommunicationState } from "./In
 import type { ICommunicationStrategy } from "./Interfaces/ICommunicationStrategy";
 import type { OpenedSession } from "./SessionAnalytics";
 
+/** Who records the microphones: LiveKit track egresses, the members' browsers, or both side by side (to compare). */
+export type AutoRecordingCapture = "egress" | "browser" | "both";
+
 /** Where the automatic recordings go in the LiveKit recordings bucket, apart from the recordings users start. */
 const FOLDER = "auto-recordings";
+/** In `both`, where the browsers' copy goes, so the two recordings of a meeting can be compared folder by folder. */
+const BROWSER_FOLDER_IN_BOTH = "auto-recordings-browser";
 /** The S3 of the LiveKit recordings. */
 const bucketUpload = (): S3Upload =>
     new S3Upload({
@@ -41,21 +48,22 @@ const bucketUpload = (): S3Upload =>
 
 export type ManifestWriter = (key: string, manifest: object) => Promise<void>;
 
-const writeManifestToBucket =
-    (bucket: string | undefined): ManifestWriter =>
-    async (key, manifest) => {
-        await recordingsS3().send(
-            new PutObjectCommand({
-                Bucket: bucket,
-                Key: key,
-                Body: JSON.stringify(manifest, null, 2),
-                ContentType: "application/json",
-            }),
-        );
-    };
+const writeManifestToBucket: ManifestWriter = async (key, manifest) => {
+    await recordingsS3().send(
+        new PutObjectCommand({
+            Bucket: LIVEKIT_RECORDING_S3_BUCKET,
+            Key: key,
+            Body: JSON.stringify(manifest, null, 2),
+            ContentType: "application/json",
+        }),
+    );
+};
 
 /** A path segment any bucket takes. */
 const segment = (value: string): string => value.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 100) || "_";
+
+/** The speaker as the audio gateway takes it in a token (`sub`): no dot. */
+const captureSpeaker = (uuid: string): string => uuid.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 100) || "_";
 
 /** The last segment of the room URL: the room's slug, or its map file. */
 const roomSegment = (playUri: string): string => {
@@ -75,11 +83,8 @@ const RECORDED_KINDS = new Set<string>(["bubble", "area"]);
 
 type Microphone = { user: SpaceUser; trackSid: string; language: string; noiseSuppression: string };
 
-type TrackRecording = EgressRecording | BrowserRecording;
-
 /** A microphone copied by a LiveKit track egress. */
 type EgressRecording = {
-    via: "egress";
     file: string;
     speaker: string;
     trackSid: string;
@@ -93,27 +98,37 @@ type EgressRecording = {
 
 /** A microphone the member's own browser captures and streams to the audio gateway (see BrowserAudioCapture). */
 type BrowserRecording = {
-    via: "browser";
     trackId: string;
     spaceUserId: string;
     speaker: string;
-    language: string;
-    noiseSuppression: string;
     requestedAtMs: number;
-    stoppedAtMs?: number;
+    /** What the browser answered (AudioCaptureStartedMessage); absent if it never did. */
+    started?: AudioCaptureStartedMessage;
 };
 
-type Meeting = { session: OpenedSession; folder: string; recordings: TrackRecording[] };
+type Meeting = {
+    session: OpenedSession;
+    /** Where the egresses write, in `egress` and `both`. */
+    folder: string;
+    recordings: EgressRecording[];
+    /** Where the browsers write (the `fld` of their tokens), in `browser` and `both`. */
+    captureFolder: string;
+    captures: BrowserRecording[];
+};
 
 export type AutoRecorderDependencies = {
     /** The LiveKit recordings bucket is set: whether this back can record at all. */
     backRecords?: boolean;
     writeManifest?: ManifestWriter;
     nowMs?: () => number;
-    /** How long after a meeting the manifest is written: the egresses need that long to report their files. */
+    /** How long after a meeting the egress manifest is written: the egresses need that long to report their files. */
     manifestDelayMs?: number;
-    /** Capture in the browsers rather than with LiveKit egresses. Defaults to the environment's (AUDIO_CAPTURE_*). */
-    capture?: BrowserAudioCapture | null;
+    /** How long after a meeting the browser manifest is written: the last batches, then the recorder's 30 s. */
+    captureManifestDelayMs?: number;
+    /** Defaults to AUTO_RECORDING_CAPTURE. */
+    mode?: AutoRecordingCapture;
+    /** The gateway tokens and the recorder's files. Defaults to the environment's (AUDIO_CAPTURE_*). */
+    capture?: BrowserAudioCapture;
 };
 
 /**
@@ -121,24 +136,36 @@ export type AutoRecorderDependencies = {
  * `decide`). Independent of the recording a user starts (RecordingManager): neither starts nor stops the other.
  *
  * A meeting is a session as the analytics count it — a bubble or a meeting area with at least two people — so its
- * files go under the id of its meeting.ended row. Each client tells which publication is its microphone; one track
- * egress per publication copies the Opus packets to `auto-recordings/<world>/<room>/<date>/<meeting>/<user uuid>-<ms>.ogg`, and a
- * muted microphone becomes silence, so every file keeps the meeting's timeline. When the meeting ends, a
+ * files go under the id of its meeting.ended row, `auto-recordings/<world>/<room>/<date>/<meeting>/<user uuid>-<ms>.ogg`,
+ * and every file keeps the meeting's timeline (a muted microphone becomes silence). When the meeting ends, a
  * `manifest.json` next to the files says who spoke when, in which language and through which noise suppression.
+ *
+ * AUTO_RECORDING_CAPTURE says who records:
+ * - `egress`: each client names its microphone publication and one LiveKit track egress copies it. The space stays on
+ *   LiveKit (see TransitionPolicy).
+ * - `browser`: the back asks every member's browser to capture its microphone and stream it to the audio gateway
+ *   (audio-capture/CONTRACT.md); the audio recorder writes the files. Works in P2P.
+ * - `both`: the two at once, the browsers under `auto-recordings-browser/` with a manifest of their own.
  */
 export class AutoRecorder {
     private enabled = false;
     private readonly microphones = new Map<string, Microphone>();
+    /** The members a browser capture is asked of: every member, microphone on or off. */
+    private readonly members = new Map<string, SpaceUser>();
     private meeting: Meeting | undefined;
     /** The space's open session, recorded or not: it may open before the world has answered (see `decide`). */
     private session: OpenedSession | undefined;
-    /** What each member's microphone is being recorded to, now. */
-    private readonly recordings = new Map<string, TrackRecording>();
+    /** What each member's microphone is being recorded to by an egress, now. */
+    private readonly recordings = new Map<string, EgressRecording>();
+    /** What each member's browser is capturing, now. */
+    private readonly captures = new Map<string, BrowserRecording>();
     /** The LiveKit recordings bucket is set: only such a back asks whether a space is recorded, there is nowhere to write otherwise. */
     public readonly backRecords: boolean;
     private readonly writeManifest: ManifestWriter;
     private readonly nowMs: () => number;
     private readonly manifestDelayMs: number;
+    private readonly captureManifestDelayMs: number;
+    private readonly egress: boolean;
     private readonly capture: BrowserAudioCapture | undefined;
 
     constructor(
@@ -146,22 +173,22 @@ export class AutoRecorder {
         private readonly currentState: () => ICommunicationState<ICommunicationStrategy>,
         dependencies: AutoRecorderDependencies = {},
     ) {
-        this.capture =
-            dependencies.capture === undefined ? browserAudioCaptureFromEnv() : (dependencies.capture ?? undefined);
-        this.backRecords = dependencies.backRecords ?? (!!this.capture || !!LIVEKIT_RECORDING_S3_BUCKET);
-        this.writeManifest =
-            dependencies.writeManifest ?? writeManifestToBucket(this.capture?.bucket ?? LIVEKIT_RECORDING_S3_BUCKET);
+        const mode = dependencies.mode ?? AUTO_RECORDING_CAPTURE;
+        this.egress = mode !== "browser";
+        this.capture = mode === "egress" ? undefined : (dependencies.capture ?? browserAudioCaptureFromEnv());
+        this.backRecords = dependencies.backRecords ?? !!LIVEKIT_RECORDING_S3_BUCKET;
+        this.writeManifest = dependencies.writeManifest ?? writeManifestToBucket;
         this.nowMs = dependencies.nowMs ?? Date.now;
-        // The browsers send their last batches once told to stop, and the recorder needs up to 30 s more to finish.
-        this.manifestDelayMs = dependencies.manifestDelayMs ?? (this.capture ? 90_000 : 30_000);
+        this.manifestDelayMs = dependencies.manifestDelayMs ?? 30_000;
+        this.captureManifestDelayMs = dependencies.captureManifestDelayMs ?? 90_000;
     }
 
     /**
-     * Read by the transition policy: a space recorded by LiveKit egresses stays on LiveKit. A space captured in the
-     * browsers does not care about the transport.
+     * Read by the transition policy: a space recorded by LiveKit egresses stays on LiveKit. A space only captured in
+     * the browsers does not care about the transport.
      */
     public get isEnabled(): boolean {
-        return this.enabled && !this.capture;
+        return this.enabled && this.egress;
     }
 
     /**
@@ -181,29 +208,28 @@ export class AutoRecorder {
         if (!this.capture) {
             return;
         }
-        this.microphones.set(user.spaceUserId, { user, trackSid: "", language: "", noiseSuppression: "" });
-        this.record(user.spaceUserId);
+        this.members.set(user.spaceUserId, user);
+        this.startCapture(user.spaceUserId);
     }
 
-    /** The member's browser started the capture the back asked for. */
+    /** The member's browser started the capture the back asked for, or said it cannot (`encoder: "none"`). */
     public audioCaptureStarted(spaceUserId: string, message: AudioCaptureStartedMessage): void {
-        const recording = this.recordings.get(spaceUserId);
-        if (recording?.via === "browser" && recording.trackId === message.trackId) {
-            recording.language = message.language;
-            recording.noiseSuppression = message.noiseSuppression;
+        const capture = this.captures.get(spaceUserId);
+        if (capture?.trackId === message.trackId) {
+            capture.started = message;
         }
     }
 
-    /** The member's browser lost the gateway and needs a fresh token to reconnect. */
+    /** The member's browser lost the gateway and needs a fresh token for its own track to reconnect. */
     public audioCaptureTokenRequested(spaceUserId: string, message: AudioCaptureTokenRequestMessage): void {
-        const recording = this.recordings.get(spaceUserId);
-        if (recording?.via === "browser" && recording.trackId === message.trackId && this.meeting) {
-            this.sendCaptureStart(recording, this.meeting.folder);
+        const capture = this.captures.get(spaceUserId);
+        if (capture?.trackId === message.trackId && this.meeting) {
+            this.sendCaptureStart(capture, this.meeting.captureFolder);
         }
     }
 
     public microphonePublished(user: SpaceUser, message: MicrophoneTrackPublishedMessage): void {
-        if (!this.enabled || this.capture) {
+        if (!this.enabled || !this.egress) {
             return;
         }
         this.microphones.set(user.spaceUserId, {
@@ -217,7 +243,9 @@ export class AutoRecorder {
 
     public userLeft(spaceUserId: string): void {
         this.microphones.delete(spaceUserId);
+        this.members.delete(spaceUserId);
         this.stop(spaceUserId);
+        this.stopCapture(spaceUserId);
     }
 
     public sessionChanged(session: OpenedSession | undefined): void {
@@ -234,13 +262,19 @@ export class AutoRecorder {
             return;
         }
         const date = new Date(session.openedAtMs).toISOString().slice(0, 10);
+        const path = [segment(this.space.world), roomSegment(session.roomId), date, session.eventId];
         this.meeting = {
             session,
-            folder: [FOLDER, segment(this.space.world), roomSegment(session.roomId), date, session.eventId].join("/"),
+            folder: [FOLDER, ...path].join("/"),
             recordings: [],
+            captureFolder: [this.egress ? BROWSER_FOLDER_IN_BOTH : FOLDER, ...path].join("/"),
+            captures: [],
         };
         for (const spaceUserId of this.microphones.keys()) {
             this.record(spaceUserId);
+        }
+        for (const spaceUserId of this.members.keys()) {
+            this.startCapture(spaceUserId);
         }
     }
 
@@ -252,42 +286,35 @@ export class AutoRecorder {
         for (const spaceUserId of [...this.recordings.keys()]) {
             this.stop(spaceUserId);
         }
+        for (const spaceUserId of [...this.captures.keys()]) {
+            this.stopCapture(spaceUserId);
+        }
         this.meeting = undefined;
         const endedAtMs = this.nowMs();
-        setTimeout(() => {
-            this.writeManifestOf(meeting, endedAtMs).catch((error) => {
-                console.error(`Could not write the manifest of meeting ${meeting.folder}:`, error);
-                Sentry.captureException(error);
-            });
-        }, this.manifestDelayMs);
+        const later = (delayMs: number, write: () => Promise<void>, folder: string) =>
+            setTimeout(() => {
+                write().catch((error) => {
+                    console.error(`Could not write the manifest of meeting ${folder}:`, error);
+                    Sentry.captureException(error);
+                });
+            }, delayMs);
+        if (meeting.recordings.length > 0) {
+            later(this.manifestDelayMs, () => this.writeManifestOf(meeting, endedAtMs), meeting.folder);
+        }
+        const capture = this.capture;
+        if (capture && meeting.captures.length > 0) {
+            later(
+                this.captureManifestDelayMs,
+                () => this.writeCaptureManifestOf(meeting, endedAtMs, capture),
+                meeting.captureFolder,
+            );
+        }
     }
 
     private record(spaceUserId: string): void {
         const meeting = this.meeting;
         const microphone = this.microphones.get(spaceUserId);
-        if (!meeting || !microphone) {
-            return;
-        }
-        if (this.capture) {
-            if (this.recordings.has(spaceUserId)) {
-                return;
-            }
-            const recording: BrowserRecording = {
-                via: "browser",
-                trackId: crypto.randomUUID(),
-                spaceUserId,
-                speaker: microphone.user.uuid,
-                language: "",
-                noiseSuppression: "",
-                requestedAtMs: this.nowMs(),
-            };
-            meeting.recordings.push(recording);
-            this.recordings.set(spaceUserId, recording);
-            this.sendCaptureStart(recording, meeting.folder);
-            return;
-        }
-        const current = this.recordings.get(spaceUserId);
-        if (current?.via === "egress" && current.trackSid === microphone.trackSid) {
+        if (!meeting || !microphone || this.recordings.get(spaceUserId)?.trackSid === microphone.trackSid) {
             return;
         }
         // A new publication (a reconnection): the egress of the previous one ended with its track.
@@ -299,7 +326,6 @@ export class AutoRecorder {
         const requestedAtMs = this.nowMs();
         const speaker = microphone.user.uuid;
         const recording: EgressRecording = {
-            via: "egress",
             file: `${meeting.folder}/${segment(speaker)}-${requestedAtMs}.ogg`,
             speaker,
             trackSid: microphone.trackSid,
@@ -338,14 +364,46 @@ export class AutoRecorder {
         }
         this.recordings.delete(spaceUserId);
         recording.stoppedAtMs = this.nowMs();
-        if (recording.via === "browser") {
-            this.dispatch(spaceUserId, {
-                $case: "audioCaptureStopMessage",
-                audioCaptureStopMessage: { trackId: recording.trackId },
-            });
+        this.stopEgress(recording);
+    }
+
+    private stopEgress(recording: EgressRecording): void {
+        if (!recording.egressId) {
             return;
         }
-        this.stopEgress(recording);
+        // Often already over: the egress ends by itself with its track, and the room with the meeting.
+        recording.state.stopEgress(recording.egressId).catch((error) => {
+            console.debug(`Egress ${recording.egressId} was not stopped (it may have ended already):`, error);
+        });
+    }
+
+    private startCapture(spaceUserId: string): void {
+        const meeting = this.meeting;
+        const user = this.members.get(spaceUserId);
+        if (!meeting || !user || this.captures.has(spaceUserId)) {
+            return;
+        }
+        const capture: BrowserRecording = {
+            trackId: crypto.randomUUID(),
+            spaceUserId,
+            speaker: user.uuid,
+            requestedAtMs: this.nowMs(),
+        };
+        meeting.captures.push(capture);
+        this.captures.set(spaceUserId, capture);
+        this.sendCaptureStart(capture, meeting.captureFolder);
+    }
+
+    private stopCapture(spaceUserId: string): void {
+        const capture = this.captures.get(spaceUserId);
+        if (!capture) {
+            return;
+        }
+        this.captures.delete(spaceUserId);
+        this.dispatch(spaceUserId, {
+            $case: "audioCaptureStopMessage",
+            audioCaptureStopMessage: { trackId: capture.trackId },
+        });
     }
 
     private sendCaptureStart(recording: BrowserRecording, folder: string): void {
@@ -354,9 +412,9 @@ export class AutoRecorder {
             return;
         }
         capture
-            .sign({ speaker: segment(recording.speaker), trackId: recording.trackId, folder })
+            .sign({ speaker: captureSpeaker(recording.speaker), trackId: recording.trackId, folder })
             .then((token) => {
-                if (this.recordings.get(recording.spaceUserId) !== recording) {
+                if (this.captures.get(recording.spaceUserId) !== recording) {
                     return; // Stopped while signing.
                 }
                 this.dispatch(recording.spaceUserId, {
@@ -384,23 +442,9 @@ export class AutoRecorder {
         }
     }
 
-    private stopEgress(recording: EgressRecording): void {
-        if (!recording.egressId) {
-            return;
-        }
-        // Often already over: the egress ends by itself with its track, and the room with the meeting.
-        recording.state.stopEgress(recording.egressId).catch((error) => {
-            console.debug(`Egress ${recording.egressId} was not stopped (it may have ended already):`, error);
-        });
-    }
-
     private async writeManifestOf(meeting: Meeting, endedAtMs: number): Promise<void> {
-        if (this.capture) {
-            return this.writeCapturedManifestOf(meeting, endedAtMs, this.capture);
-        }
         const recorded = meeting.recordings.filter(
-            (recording): recording is EgressRecording & { egressId: string } =>
-                recording.via === "egress" && recording.egressId !== undefined,
+            (recording): recording is EgressRecording & { egressId: string } => recording.egressId !== undefined,
         );
         if (recorded.length === 0) {
             return;
@@ -443,46 +487,46 @@ export class AutoRecorder {
         });
     }
 
-    /** Same manifest as with the egresses, from the tracks the audio recorder wrote (their .json sidecars). */
-    private async writeCapturedManifestOf(
+    /**
+     * The egress manifest's keys (`captureId` for `egressId`, `timesFromCapture` for `timesFromEgress`), from the
+     * `.json` the audio recorder leaves next to each track, plus how each browser encoded. Every member asked to
+     * capture is listed: one that never sent a file has no `file` and, if its browser could not capture at all,
+     * `encoder: "none"`.
+     */
+    private async writeCaptureManifestOf(
         meeting: Meeting,
         endedAtMs: number,
         capture: BrowserAudioCapture,
     ): Promise<void> {
-        const requested = new Map(
-            meeting.recordings.flatMap((recording) =>
-                recording.via === "browser" ? [[recording.trackId, recording]] : [],
-            ),
+        const tracks = new Map<string, CapturedTrack>(
+            (await capture.readTracks(meeting.captureFolder)).map((track) => [track.trackId, track]),
         );
-        const tracks = (await capture.readTracks(meeting.folder)).filter((track) => requested.has(track.trackId));
-        if (tracks.length === 0) {
-            return;
-        }
         const iso = (ms: number) => new Date(ms).toISOString();
-        await this.writeManifest(`${meeting.folder}/manifest.json`, {
+        await this.writeManifest(`${meeting.captureFolder}/manifest.json`, {
             meetingId: meeting.session.eventId,
             world: this.space.world,
             room: meeting.session.roomId,
             kind: meeting.session.kind,
             startedAt: iso(meeting.session.openedAtMs),
             endedAt: iso(endedAtMs),
-            capture: "browser",
-            tracks: tracks.map((track) => {
-                const recording = requested.get(track.trackId);
-                const startedAtMs = capturedStartMs(track);
+            tracks: meeting.captures.map((recording) => {
+                const track = tracks.get(recording.trackId);
+                const startedAtMs = track ? capturedStartMs(track) : recording.requestedAtMs;
                 return {
-                    file: track.file,
-                    speaker: recording?.speaker ?? track.speaker,
-                    trackId: track.trackId,
+                    file: track?.file ?? null,
+                    speaker: recording.speaker,
+                    captureId: recording.trackId,
+                    trackSid: null,
                     codec: "opus",
-                    language: recording?.language ?? "",
-                    noiseSuppression: recording?.noiseSuppression ?? "",
+                    language: recording.started?.language ?? "",
+                    noiseSuppression: recording.started?.noiseSuppression ?? "",
                     startedAt: iso(startedAtMs),
                     offsetSeconds: (startedAtMs - meeting.session.openedAtMs) / 1000,
-                    durationSeconds: track.sampleCount / track.sampleRate,
-                    lostSeconds: track.lostSamples.reduce((sum, [from, to]) => sum + to - from, 0) / track.sampleRate,
-                    clockUncertaintyMs: track.clock?.uncertaintyMs ?? null,
-                    timesFromEgress: false,
+                    durationSeconds: track ? track.sampleCount / track.sampleRate : null,
+                    timesFromCapture: track !== undefined,
+                    encoder: track?.encoder ?? (recording.started?.encoder || "none"),
+                    browser: recording.started?.browser || null,
+                    stats: track?.stats ?? null,
                 };
             }),
         });
