@@ -337,6 +337,15 @@ func (api *API) openIDCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Missing playUri in cookies", http.StatusInternalServerError)
 		return
 	}
+	// The user did not sign in: "Anonymous" on the WorkAdventure administration's login page (login_required), or
+	// declined at the provider (access_denied). Back to the world, without a token.
+	if e := r.URL.Query().Get("error"); e == "login_required" || e == "access_denied" {
+		clearCookie(w, "playUri")
+		clearCookie(w, "code_verifier")
+		clearCookie(w, "oidc_state")
+		http.Redirect(w, r, playURI, http.StatusFound) //nolint:gosec // playUri passed VerifyDomain at /login-screen before it went in the cookie
+		return
+	}
 	claims, tokens, err := api.oidc.exchange(r)
 	if err != nil {
 		slog.Error("An error occurred while connecting to OpenID Provider", "error", err)

@@ -306,6 +306,29 @@ func TestTheLoginButtonAsksTheProviderAgain(t *testing.T) {
 	}
 }
 
+// db5dcf99be: a user who did not sign in ("Anonymous", or declined at the provider) goes back to the world.
+func TestASignInThatEndsWithoutAnAccountGoesBackToTheWorld(t *testing.T) {
+	var revoked atomic.Int32
+	h := newOpenIDAPI(t, fakeProvider(t, &revoked).URL, "")
+	const playURI = "http://play.test/_/global/maps.test/a.json"
+	for _, e := range []string{"login_required", "access_denied"} {
+		r := httptest.NewRequest("GET", "/openid-callback?error="+e+"&state=s", nil)
+		r.AddCookie(&http.Cookie{Name: "playUri", Value: url.QueryEscape(playURI)})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusFound || w.Header().Get("Location") != playURI {
+			t.Errorf("%s: %d %s", e, w.Code, w.Header().Get("Location"))
+		}
+	}
+	r := httptest.NewRequest("GET", "/openid-callback?error=server_error", nil)
+	r.AddCookie(&http.Cookie{Name: "playUri", Value: url.QueryEscape(playURI)})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("another error of the provider stays an error: %d", w.Code)
+	}
+}
+
 func TestOpenIDRefusesOtherHosts(t *testing.T) {
 	var revoked atomic.Int32
 	h := newOpenIDAPI(t, fakeProvider(t, &revoked).URL, "")
