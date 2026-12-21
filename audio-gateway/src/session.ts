@@ -41,8 +41,12 @@ export interface SessionDeps {
     onHello(encoder: Encoder): void;
     onAck(receivedAt: number): void;
     onBatchDurable(): void;
+    /** Redis refused or lost a write: the socket is closed so the client resends to a healthy instance. */
+    onSinkError(op: SinkOp): void;
     now?: () => number;
 }
+
+export type SinkOp = "hello" | "append" | "sync" | "end";
 
 /** Hello.encoder, reduced to the known values: it ends up in a metric label. */
 export type Encoder = "webcodecs" | "wasm" | "unknown";
@@ -155,8 +159,13 @@ export class Session {
                 this.pending = [];
                 for (const p of pending) if (this.state === "open") this.dispatch(p.raw, p.message, p.at);
             },
-            () => this.close(),
+            () => this.sinkFailed("hello"),
         );
+    }
+
+    private sinkFailed(op: SinkOp): void {
+        this.deps.onSinkError(op);
+        this.close();
     }
 
     private dispatch(raw: Uint8Array, message: AudioClientMessage, receivedAt: number): void {
@@ -171,10 +180,10 @@ export class Session {
                     this.send({ message: { $case: "ack", ack: { seq: this.acked } } });
                     this.deps.onAck(receivedAt);
                 },
-                () => this.close(),
+                () => this.sinkFailed("append"),
             );
         } else if (m?.$case === "sync") {
-            this.track(this.deps.sink.sync(this.trackId, raw)).catch(() => this.close());
+            this.track(this.deps.sink.sync(this.trackId, raw)).catch(() => this.sinkFailed("sync"));
         } else if (m?.$case === "end") {
             this.state = "ending";
             const lastSeq = m.end.lastSeq;
@@ -185,7 +194,7 @@ export class Session {
                     this.send({ message: { $case: "ack", ack: { seq: lastSeq } } });
                     this.stop(Stop_Reason.ENDED);
                 },
-                () => this.close(),
+                () => this.sinkFailed("end"),
             );
         }
     }

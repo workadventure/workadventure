@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { excessTracks, fairShare, nextAction } from "../src/policy";
+import { excessTracks, fairShare, finalizeCause, nextAction, unflushedSince } from "../src/policy";
 
 const timing = { segmentMs: 60_000, idleMs: 120_000, flushMarginMs: 20_000 };
 const started = { startMs: "1000", seen: "1000" };
@@ -41,5 +41,17 @@ describe("leases", () => {
         expect(excessTracks(owned, new Set(), 2)).toEqual(["c", "d"]);
         expect(excessTracks(owned, new Set(["a", "c"]), 1)).toEqual(["d"]);
         expect(excessTracks(owned, new Set(), 10)).toEqual([]);
+    });
+});
+
+describe("metrics inputs", () => {
+    test("unflushed audio dates from the cursor, or from the start before the first flush", () => {
+        expect(unflushedSince(started)).toBe(1000);
+        expect(unflushedSince({ ...started, cursor: "61000-3" })).toBe(61_000);
+    });
+
+    test("a track is finalized because it ended, or because it went idle", () => {
+        expect(finalizeCause({ ...started, ended: "1" })).toBe("ended");
+        expect(finalizeCause(started)).toBe("idle");
     });
 });

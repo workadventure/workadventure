@@ -28,6 +28,11 @@ const rejections = new Counter({
     help: "Stop messages sent, plus upgrades refused with 503 (reason=overloaded)",
     labelNames: ["reason"],
 });
+const sinkErrors = new Counter({
+    name: "audio_gateway_sink_errors_total",
+    help: "Redis writes that failed, by call (hello, append, sync, end, touch); the socket is closed and the client resends",
+    labelNames: ["op"],
+});
 const tracksOpened = new Counter({
     name: "audio_gateway_tracks_opened_total",
     help: "Hellos accepted, by how the browser encodes",
@@ -97,6 +102,7 @@ const app = uWS
                 onStop: (reason) => rejections.inc({ reason: Stop_Reason[reason].toLowerCase() }),
                 onAck: (receivedAt) => ackLatency.observe((performance.now() - receivedAt) / 1000),
                 onBatchDurable: () => batches.inc(),
+                onSinkError: (op) => sinkErrors.inc({ op }),
             });
             data.session = session;
             sessions.add(session);
@@ -129,7 +135,10 @@ app.listen(port, (socket) => {
 serveMetrics(config.METRICS_PORT, () => listenSocket !== false && redis.status === "ready");
 
 const touchTimer = setInterval(() => {
-    sink.touch([...byTrack.keys()]).catch((error: unknown) => log("warn", "touch failed", { error: String(error) }));
+    sink.touch([...byTrack.keys()]).catch((error: unknown) => {
+        sinkErrors.inc({ op: "touch" });
+        log("warn", "touch failed", { error: String(error) });
+    });
 }, 10_000);
 
 process.on("SIGTERM", () => {

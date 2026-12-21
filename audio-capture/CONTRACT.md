@@ -53,6 +53,14 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 | `audio_recorder_tracks_active` | gauge | recorder |
 | `audio_recorder_files_written_total` | counter | recorder: final `.ogg` files |
 | `audio_recorder_bytes_written_total` | counter | recorder: bytes PUT to S3, segments included |
+| `audio_gateway_sink_errors_total{op}` | counter | gateway: Redis writes that failed, `op` = `hello`, `append`, `sync`, `end` or `touch`. The socket is closed without `Stop` and the client resends. |
+| `audio_recorder_tracks_total` | gauge | recorder: tracks known in Redis, owned or not. Same value on every recorder: `max()` minus `sum(audio_recorder_tracks_active)` = tracks no recorder holds. |
+| `audio_recorder_oldest_unflushed_seconds` | gauge | recorder: age of the oldest audio it holds only in Redis. Above `SEGMENT_SECONDS`, a crash would lose audio. |
+| `audio_recorder_tracks_finalized_total{cause}` | counter | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab) |
+| `audio_recorder_finalize_lag_seconds{cause}` | histogram | recorder: last batch received → final file written |
+| `audio_recorder_errors_total{op}` | counter | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick. |
+
+Both services also expose the default Node.js process metrics of prom-client (`process_cpu_*`, `process_resident_memory_bytes`, `nodejs_eventloop_lag_*`, `nodejs_gc_*`). Redis memory comes from `redis_exporter`, deployed with the chart.
 
 ## 2. Authentication
 

@@ -18,12 +18,21 @@ export interface Timing {
 
 export type Action = "flush" | "finalize" | null;
 
+/** When the oldest audio not yet on S3 reached Redis: the cursor's time, or the track's start. */
+export function unflushedSince(state: TrackState): number {
+    return state.cursor ? Number(state.cursor.split("-")[0]) : Number(state.startMs);
+}
+
 export function nextAction(state: TrackState, now: number, timing: Timing): Action {
     if (!state.startMs) return null; // deleted under us, or not a real track
     if (state.done || state.ended || now - Number(state.seen) > timing.idleMs) return "finalize";
-    const unflushedSince = state.cursor ? Number(state.cursor.split("-")[0]) : Number(state.startMs);
-    if (now - unflushedSince >= timing.segmentMs - timing.flushMarginMs) return "flush";
+    if (now - unflushedSince(state) >= timing.segmentMs - timing.flushMarginMs) return "flush";
     return null;
+}
+
+/** Why a track is finalized: its End arrived, or nothing came for too long (a tab closed without End). */
+export function finalizeCause(state: TrackState): "ended" | "idle" {
+    return state.ended ? "ended" : "idle";
 }
 
 /** An even split, plus some slack so a track freed by a dying recorder is picked up before the others rebalance. */

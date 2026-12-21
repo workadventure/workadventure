@@ -9,10 +9,10 @@
 import { randomUUID } from "node:crypto";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Redis, type ChainableCommander } from "ioredis";
-import { Counter, Gauge } from "prom-client";
+import { Counter, Gauge, Histogram } from "prom-client";
 import { keys, log, parseEnv, RECORDERS_GROUP, serveMetrics } from "@workadventure/audio-capture-shared";
 import { RecorderEnv } from "./env";
-import { excessTracks, fairShare, nextAction, type TrackState } from "./policy";
+import { excessTracks, fairShare, finalizeCause, nextAction, unflushedSince, type TrackState } from "./policy";
 import { buildTrack, decodeSegment, encodeSegment, type StreamEntry } from "./track";
 
 const tracksActive = new Gauge({
@@ -26,6 +26,30 @@ const filesWritten = new Counter({
 const bytesWritten = new Counter({
     name: "audio_recorder_bytes_written_total",
     help: "Bytes PUT to S3",
+});
+const tracksTotal = new Gauge({
+    name: "audio_recorder_tracks_total",
+    help: "Tracks known in Redis, owned or not (same value on every recorder: max() it, minus sum(tracks_active) = unowned)",
+});
+const oldestUnflushed = new Gauge({
+    name: "audio_recorder_oldest_unflushed_seconds",
+    help: "Age of the oldest audio this recorder holds only in Redis; above SEGMENT_SECONDS, a crash would lose audio",
+});
+const tracksFinalized = new Counter({
+    name: "audio_recorder_tracks_finalized_total",
+    help: "Final files written, by cause: ended (End received) or idle (no End, e.g. a closed tab)",
+    labelNames: ["cause"],
+});
+const finalizeLag = new Histogram({
+    name: "audio_recorder_finalize_lag_seconds",
+    help: "Last batch received to final file written, by cause",
+    labelNames: ["cause"],
+    buckets: [1, 2, 5, 10, 30, 60, 120, 180, 300, 600],
+});
+const errors = new Counter({
+    name: "audio_recorder_errors_total",
+    help: "Failed flushes, finalizations and ticks (S3 or Redis errors); the work is retried on the next tick",
+    labelNames: ["op"],
 });
 
 const config = parseEnv(RecorderEnv);
@@ -172,6 +196,9 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
         // From here the segments are no longer needed: a crash during clean-up must not rebuild from a partial set.
         if ((await redis.acMarkDone(keys.lease(trk), keys.meta(trk), ID)) !== 1) return;
         filesWritten.inc();
+        const cause = finalizeCause(meta);
+        tracksFinalized.inc({ cause });
+        finalizeLag.observe({ cause }, (Date.now() - Number(meta.seen)) / 1000);
         log("info", "track finalized", {
             trackId: trk,
             key: `${base}.ogg`,
@@ -215,6 +242,7 @@ async function balance(now: number): Promise<void> {
         .zremrangebyscore(keys.recorders, 0, now - LEASE_MS)
         .exec();
     const [recorders, tracks] = await Promise.all([redis.zcard(keys.recorders), redis.smembers(keys.tracks)]);
+    tracksTotal.set(tracks.length);
 
     const renew = redis.pipeline() as ScriptPipeline;
     const mine = [...owned];
@@ -302,13 +330,22 @@ async function tick(): Promise<void> {
     const read = redis.pipeline();
     for (const trk of candidates) read.hgetall(keys.meta(trk));
     const metas = (await read.exec()) ?? [];
+    let oldest = now;
+    for (const [, meta] of metas) {
+        const state = meta as Meta | undefined;
+        if (state?.startMs && !state.done) oldest = Math.min(oldest, unflushedSince(state));
+    }
+    oldestUnflushed.set((now - oldest) / 1000);
     candidates.forEach((trk, i) => {
         const meta = metas[i]?.[1] as Meta | undefined;
         const name = meta && nextAction(meta, now, TIMING);
         if (!name || busy.size >= CONCURRENCY) return;
         busy.add(trk);
         ACTIONS[name](trk, meta)
-            .catch((error: unknown) => log("error", `${name} failed`, { trackId: trk, error: String(error) }))
+            .catch((error: unknown) => {
+                errors.inc({ op: name });
+                log("error", `${name} failed`, { trackId: trk, error: String(error) });
+            })
             .finally(() => busy.delete(trk));
     });
 }
@@ -323,7 +360,10 @@ let ticking = false;
 async function loop(): Promise<void> {
     while (!stopping) {
         ticking = true;
-        await tick().catch((error: unknown) => log("error", "tick failed", { error: String(error) }));
+        await tick().catch((error: unknown) => {
+            errors.inc({ op: "tick" });
+            log("error", "tick failed", { error: String(error) });
+        });
         ticking = false;
         await new Promise((resolve) => {
             setTimeout(resolve, 1000);

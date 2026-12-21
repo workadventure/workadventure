@@ -81,6 +81,7 @@ class FakeSink implements AudioSink {
 function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
     const out: AudioServerMessage["message"][] = [];
     const stops: Stop_Reason[] = [];
+    const sinkErrors: string[] = [];
     let closed = false;
     let t = 0;
     const session = new Session({
@@ -99,6 +100,7 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
         onHello: () => {},
         onAck: () => {},
         onBatchDurable: () => {},
+        onSinkError: (op) => sinkErrors.push(op),
         now: () => t,
     });
     const send = (message: AudioClientMessage["message"]) =>
@@ -131,6 +133,7 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
         sink,
         out,
         stops,
+        sinkErrors,
         send,
         hello,
         frames,
@@ -306,4 +309,24 @@ test("innerMessage: the inner bytes exactly as received, last occurrence wins", 
     const tricky = new Uint8Array([0x38, 0x01, ...raw, ...other]); // field 7 varint 1
     assert.equal(AudioFrames.decode(innerMessage(tricky, 2)).seq, 4);
     assert.throws(() => innerMessage(raw, 4));
+});
+
+test("session: a failed Redis write is counted and closes without Stop, so the client resends elsewhere", async () => {
+    const sink = new FakeSink();
+    sink.append = () => Promise.reject(new Error("READONLY"));
+    const h = harness(sink);
+    h.hello();
+    await flush();
+    h.frames(1);
+    await flush();
+    assert.deepEqual(h.sinkErrors, ["append"]);
+    assert.deepEqual(h.stops, []);
+    assert.ok(h.closed());
+
+    const failing = new FakeSink();
+    failing.hello = () => Promise.reject(new Error("down"));
+    const h2 = harness(failing);
+    h2.hello();
+    await flush();
+    assert.deepEqual(h2.sinkErrors, ["hello"]);
 });

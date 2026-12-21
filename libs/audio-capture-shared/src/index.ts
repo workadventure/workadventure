@@ -1,7 +1,7 @@
 // Small pieces both services share: logging, env, Redis keys, the metrics/health HTTP server.
 import { createServer } from "node:http";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
-import { register } from "prom-client";
+import { collectDefaultMetrics, register } from "prom-client";
 import { z } from "zod";
 
 export function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
@@ -44,7 +44,9 @@ export const keys = {
 export const RECORDERS_GROUP = "recorders";
 
 /** GET /metrics and GET /healthz on METRICS_PORT. */
+/** Serves /metrics (with the process metrics: CPU, memory, event loop lag, GC) and /healthz. */
 export function serveMetrics(port: number, isReady: () => boolean): void {
+    collectDefaultMetrics();
     createServer((req, res) => {
         if (req.url === "/metrics") {
             register.metrics().then(
