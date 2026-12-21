@@ -45,6 +45,9 @@ test("JWT: valid token and every rejection", () => {
     }
     assert.equal(verifyToken(jwt({ ...good, sub: "a b" }), "trk-12345678", publicKey, now), null);
     assert.equal(verifyToken("garbage", "trk-12345678", publicKey, now), null);
+    assert.equal(verifyToken(jwt({ ...good, iat: now + 60 }), "trk-12345678", publicKey, now), null); // from the future
+    assert.equal(verifyToken(jwt({ ...good, exp: undefined }), "trk-12345678", publicKey, now), null);
+    assert.equal(verifyToken(jwt({ ...good, exp: String(good.exp) }), "trk-12345678", publicKey, now), null);
 });
 
 // ---------- Session ----------
