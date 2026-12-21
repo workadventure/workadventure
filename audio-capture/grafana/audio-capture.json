@@ -35,10 +35,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(audio_gateway_connections, namespace)",
+          "query": "label_values(audio_gateway_connections, kubernetes_namespace)",
           "refId": "ns"
         },
-        "definition": "label_values(audio_gateway_connections, namespace)",
+        "definition": "label_values(audio_gateway_connections, kubernetes_namespace)",
         "includeAll": true,
         "allValue": ".*",
         "multi": false,
@@ -51,7 +51,7 @@
         "label": "Redis selector",
         "type": "constant",
         "hide": 2,
-        "query": "service=~\".*audio-redis.*\"",
+        "query": "kubernetes_pod_name=~\"audio-redis-.*\"",
         "description": "Label matcher that picks the audio Redis among the redis_exporter targets."
       }
     ]
@@ -94,7 +94,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(audio_gateway_connections{namespace=~\"$namespace\"})",
+          "expr": "sum(audio_gateway_connections{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -153,7 +153,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(audio_recorder_tracks_total{namespace=~\"$namespace\"})",
+          "expr": "max(audio_recorder_tracks_total{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -212,7 +212,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "clamp_min(max(audio_recorder_tracks_total{namespace=~\"$namespace\"}) - sum(audio_recorder_tracks_active{namespace=~\"$namespace\"}), 0)",
+          "expr": "clamp_min(max(audio_recorder_tracks_total{kubernetes_namespace=~\"$namespace\"}) - sum(audio_recorder_tracks_active{kubernetes_namespace=~\"$namespace\"}), 0)",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -279,7 +279,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(audio_recorder_oldest_unflushed_seconds{namespace=~\"$namespace\"})",
+          "expr": "max(audio_recorder_oldest_unflushed_seconds{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -346,7 +346,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum(increase(audio_gateway_sink_errors_total{namespace=~\"$namespace\"}[15m])) or vector(0)) + (sum(increase(audio_recorder_errors_total{namespace=~\"$namespace\"}[15m])) or vector(0))",
+          "expr": "(sum(increase(audio_gateway_sink_errors_total{kubernetes_namespace=~\"$namespace\"}[15m])) or vector(0)) + (sum(increase(audio_recorder_errors_total{kubernetes_namespace=~\"$namespace\"}[15m])) or vector(0))",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -410,7 +410,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(audio_gateway_tracks_opened_total{namespace=~\"$namespace\",encoder=\"wasm\"}[24h])) / clamp_min(sum(increase(audio_gateway_tracks_opened_total{namespace=~\"$namespace\"}[24h])), 1)",
+          "expr": "sum(increase(audio_gateway_tracks_opened_total{kubernetes_namespace=~\"$namespace\",encoder=\"wasm\"}[24h])) / clamp_min(sum(increase(audio_gateway_tracks_opened_total{kubernetes_namespace=~\"$namespace\"}[24h])), 1)",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -482,7 +482,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance) (audio_gateway_connections{namespace=~\"$namespace\"})",
+          "expr": "sum by (instance) (audio_gateway_connections{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -540,7 +540,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(audio_gateway_batches_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum(rate(audio_gateway_batches_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "batches/s",
           "refId": "A",
           "range": true
@@ -598,7 +598,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{kubernetes_namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "refId": "A",
           "range": true
@@ -608,7 +608,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{kubernetes_namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "refId": "B",
           "range": true
@@ -618,7 +618,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(audio_gateway_ack_latency_seconds_bucket{kubernetes_namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "p99",
           "refId": "C",
           "range": true
@@ -676,7 +676,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (reason) (rate(audio_gateway_rejections_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (reason) (rate(audio_gateway_rejections_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "{{reason}}",
           "refId": "A",
           "range": true
@@ -734,7 +734,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (encoder) (rate(audio_gateway_tracks_opened_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (encoder) (rate(audio_gateway_tracks_opened_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "{{encoder}}",
           "refId": "A",
           "range": true
@@ -792,7 +792,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (op) (rate(audio_gateway_sink_errors_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (op) (rate(audio_gateway_sink_errors_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "{{op}}",
           "refId": "A",
           "range": true
@@ -864,7 +864,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance) (audio_recorder_tracks_active{namespace=~\"$namespace\"})",
+          "expr": "sum by (instance) (audio_recorder_tracks_active{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -874,7 +874,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(audio_recorder_tracks_total{namespace=~\"$namespace\"})",
+          "expr": "max(audio_recorder_tracks_total{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "all tracks",
           "refId": "B",
           "range": true
@@ -932,7 +932,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (instance) (audio_recorder_oldest_unflushed_seconds{namespace=~\"$namespace\"})",
+          "expr": "max by (instance) (audio_recorder_oldest_unflushed_seconds{kubernetes_namespace=~\"$namespace\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1006,7 +1006,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (cause) (increase(audio_recorder_tracks_finalized_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (cause) (increase(audio_recorder_tracks_finalized_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "{{cause}}",
           "refId": "A",
           "range": true
@@ -1064,7 +1064,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, cause) (rate(audio_recorder_finalize_lag_seconds_bucket{namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, cause) (rate(audio_recorder_finalize_lag_seconds_bucket{kubernetes_namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "p50 {{cause}}",
           "refId": "A",
           "range": true
@@ -1074,7 +1074,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, cause) (rate(audio_recorder_finalize_lag_seconds_bucket{namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, cause) (rate(audio_recorder_finalize_lag_seconds_bucket{kubernetes_namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "p95 {{cause}}",
           "refId": "B",
           "range": true
@@ -1132,7 +1132,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(audio_recorder_bytes_written_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum(rate(audio_recorder_bytes_written_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "bytes/s",
           "refId": "A",
           "range": true
@@ -1190,7 +1190,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (op) (rate(audio_recorder_errors_total{namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (op) (rate(audio_recorder_errors_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]))",
           "legendFormat": "{{op}}",
           "refId": "A",
           "range": true
@@ -1262,7 +1262,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(process_cpu_seconds_total{namespace=~\"$namespace\"}[$__rate_interval]) and on (instance) audio_gateway_connections{namespace=~\"$namespace\"}",
+          "expr": "rate(process_cpu_seconds_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]) and on (instance) audio_gateway_connections{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1320,7 +1320,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "process_resident_memory_bytes{namespace=~\"$namespace\"} and on (instance) audio_gateway_connections{namespace=~\"$namespace\"}",
+          "expr": "process_resident_memory_bytes{kubernetes_namespace=~\"$namespace\"} and on (instance) audio_gateway_connections{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1378,7 +1378,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(process_cpu_seconds_total{namespace=~\"$namespace\"}[$__rate_interval]) and on (instance) audio_recorder_tracks_active{namespace=~\"$namespace\"}",
+          "expr": "rate(process_cpu_seconds_total{kubernetes_namespace=~\"$namespace\"}[$__rate_interval]) and on (instance) audio_recorder_tracks_active{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1436,7 +1436,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "process_resident_memory_bytes{namespace=~\"$namespace\"} and on (instance) audio_recorder_tracks_active{namespace=~\"$namespace\"}",
+          "expr": "process_resident_memory_bytes{kubernetes_namespace=~\"$namespace\"} and on (instance) audio_recorder_tracks_active{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1494,7 +1494,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_eventloop_lag_p99_seconds{namespace=~\"$namespace\"} and on (instance) audio_gateway_connections{namespace=~\"$namespace\"}",
+          "expr": "nodejs_eventloop_lag_p99_seconds{kubernetes_namespace=~\"$namespace\"} and on (instance) audio_gateway_connections{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1552,7 +1552,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_eventloop_lag_p99_seconds{namespace=~\"$namespace\"} and on (instance) audio_recorder_tracks_active{namespace=~\"$namespace\"}",
+          "expr": "nodejs_eventloop_lag_p99_seconds{kubernetes_namespace=~\"$namespace\"} and on (instance) audio_recorder_tracks_active{kubernetes_namespace=~\"$namespace\"}",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -1623,7 +1623,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(redis_memory_used_bytes{namespace=~\"$namespace\",$redis_selector} / redis_memory_max_bytes{namespace=~\"$namespace\",$redis_selector})",
+          "expr": "max(redis_memory_used_bytes{kubernetes_namespace=~\"$namespace\",$redis_selector} / redis_memory_max_bytes{kubernetes_namespace=~\"$namespace\",$redis_selector})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -1690,7 +1690,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(redis_errors_total{namespace=~\"$namespace\",$redis_selector,err=\"OOM\"}[15m])) or vector(0)",
+          "expr": "sum(increase(redis_errors_total{kubernetes_namespace=~\"$namespace\",$redis_selector,err=\"OOM\"}[15m])) or vector(0)",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -1754,7 +1754,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "min(redis_aof_last_write_status{namespace=~\"$namespace\",$redis_selector})",
+          "expr": "min(redis_aof_last_write_status{kubernetes_namespace=~\"$namespace\",$redis_selector})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -1817,7 +1817,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "min(redis_aof_last_bgrewrite_status{namespace=~\"$namespace\",$redis_selector})",
+          "expr": "min(redis_aof_last_bgrewrite_status{kubernetes_namespace=~\"$namespace\",$redis_selector})",
           "legendFormat": "",
           "refId": "A",
           "range": true
@@ -1880,7 +1880,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "redis_memory_used_bytes{namespace=~\"$namespace\",$redis_selector}",
+          "expr": "redis_memory_used_bytes{kubernetes_namespace=~\"$namespace\",$redis_selector}",
           "legendFormat": "used {{instance}}",
           "refId": "A",
           "range": true
@@ -1890,7 +1890,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "redis_memory_max_bytes{namespace=~\"$namespace\",$redis_selector}",
+          "expr": "redis_memory_max_bytes{kubernetes_namespace=~\"$namespace\",$redis_selector}",
           "legendFormat": "maxmemory {{instance}}",
           "refId": "B",
           "range": true
@@ -1949,7 +1949,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(redis_stream_length{namespace=~\"$namespace\",$redis_selector,stream=~\"audio:track:.*\"})",
+          "expr": "sum(redis_stream_length{kubernetes_namespace=~\"$namespace\",$redis_selector,stream=~\"audio:track:.*\"})",
           "legendFormat": "entries in track streams",
           "refId": "A",
           "range": true
@@ -1959,7 +1959,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(redis_stream_length{namespace=~\"$namespace\",$redis_selector,stream=\"audio:tracks\"})",
+          "expr": "max(redis_stream_length{kubernetes_namespace=~\"$namespace\",$redis_selector,stream=\"audio:tracks\"})",
           "legendFormat": "audio:tracks events",
           "refId": "B",
           "range": true
@@ -2017,7 +2017,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(redis_commands_processed_total{namespace=~\"$namespace\",$redis_selector}[$__rate_interval]))",
+          "expr": "sum(rate(redis_commands_processed_total{kubernetes_namespace=~\"$namespace\",$redis_selector}[$__rate_interval]))",
           "legendFormat": "commands/s",
           "refId": "A",
           "range": true
@@ -2075,7 +2075,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(redis_connected_clients{namespace=~\"$namespace\",$redis_selector})",
+          "expr": "sum(redis_connected_clients{kubernetes_namespace=~\"$namespace\",$redis_selector})",
           "legendFormat": "clients",
           "refId": "A",
           "range": true
@@ -2133,7 +2133,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (err) (rate(redis_errors_total{namespace=~\"$namespace\",$redis_selector}[$__rate_interval]))",
+          "expr": "sum by (err) (rate(redis_errors_total{kubernetes_namespace=~\"$namespace\",$redis_selector}[$__rate_interval]))",
           "legendFormat": "{{err}}",
           "refId": "A",
           "range": true
