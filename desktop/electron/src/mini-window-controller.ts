@@ -23,6 +23,9 @@ const OPEN_DEBOUNCE_MS = 400;
 // `inWorld` also dips false while a same-world scene reloads (a portal hop), so the leaving-a-world
 // teardown waits this long to be contradicted. Without it every portal would kill a live meeting.
 const LEAVE_WORLD_GRACE_MS = 1500;
+// Closing the focused mini window gives WA's main window the focus for a few milliseconds (seen under X11)
+// before the system hands it to another app: not coming back to WA. A close by hand is not lifted that soon.
+const CLOSE_FOCUS_BOUNCE_MS = 500;
 
 let started = false;
 let opening = false;
@@ -40,6 +43,7 @@ let leftApp = false;
 let sharedScreenDisplayId: number | undefined;
 // Closed by the user since they last came back to WA.
 let dismissed = false;
+let dismissedAt = 0;
 // Last `app:windows:meeting-wanted` sent to the world page.
 let videoWanted = false;
 // Mini windows closed by this controller, as opposed to by the user (window close shortcut).
@@ -70,6 +74,8 @@ function signalsForLog(): string {
         leftApp,
         pageHidden,
         withOthers: Boolean(getPresenceSnapshot().withOthers),
+        invitationPending: Boolean(getPresenceSnapshot().invitationPending),
+        dismissed,
     };
     return [
         ...Object.entries(flags).map(([name, value]) => `${name}=${String(value)}`),
@@ -286,8 +292,10 @@ export function onMainWindowShown(): void {
 
 export function updateMiniWindow(): void {
     protectFromCaptureWhileSharing();
-    // Coming back to WA lifts a close by hand: leaving it again reopens the mini window.
-    if (isMainWindowShowing()) {
+    // Coming back to WA lifts a close by hand: leaving it again reopens the mini window (not the focus the
+    // close itself gives WA, see CLOSE_FOCUS_BOUNCE_MS).
+    if (isMainWindowShowing() && dismissed && Date.now() - dismissedAt >= CLOSE_FOCUS_BOUNCE_MS) {
+        ElectronLog.info(`Mini window close by hand lifted, WA shows again: ${signalsForLog()}`);
         dismissed = false;
     }
 
@@ -334,15 +342,22 @@ export function openMiniWindow(): void {
     dismissed = false;
     // An open mini window becomes one opened by hand: it stays when WA shows again.
     opened = "manual";
-    getHudWindow("mini-window")?.showInactive();
+    const miniWindow = getHudWindow("mini-window");
+    miniWindow?.showInactive();
+    // Not kept on top (settings), it may be under other windows.
+    miniWindow?.moveTop();
     updateMiniWindow();
 }
 
 /** Closed by hand (its close button, the window close, the tray): until the user comes back to WA. */
 export function dismissMiniWindow(): void {
+    ElectronLog.info(`Mini window closed by hand: ${signalsForLog()}`);
     dismissed = true;
+    dismissedAt = Date.now();
     closeMiniWindow();
     updateMiniWindow();
+    // Still in WA once the bounce is over: the close is lifted, as when closed from WA.
+    setTimeout(updateMiniWindow, CLOSE_FOCUS_BOUNCE_MS);
 }
 
 export function isMiniWindowVisible(): boolean {

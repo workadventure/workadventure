@@ -117,6 +117,10 @@ const ko: NativeStrings = {
     "settings.closeToTray": "창을 닫아도 WorkAdventure 계속 실행",
     "settings.closeToTrayHint":
         "월드에 그대로 남아 있습니다. 종료하려면 시스템 트레이의 WorkAdventure 아이콘을 사용하세요.",
+    "settings.miniWindowOnTop": "미니 창을 다른 창 위에 항상 표시",
+    "settings.miniWindowOnTopHint": "끄면 다른 창에 가려질 수 있습니다.",
+    "settings.miniWindowOnTopWayland":
+        "네이티브 Wayland에서는 창을 다른 앱 위에 유지할 수 없습니다. 사용하려면 창 모드에서 호환 모드(X11)를 선택하세요.",
     "settings.windowMode": "창 모드",
     "settings.windowModeX11": "호환 모드(X11), 권장",
     "settings.windowModeX11Description":
@@ -159,6 +163,7 @@ const ko: NativeStrings = {
     "auth.back": "뒤로",
     "auth.signedIn": "로그인되었습니다. WorkAdventure로 돌아가셔도 됩니다.",
     "auth.signedOut": "로그아웃되었습니다. WorkAdventure로 돌아가셔도 됩니다.",
+    "auth.backToApp": "WorkAdventure로 돌아가셔도 됩니다.",
     "auth.closeWindow": "이 창을 닫아도 됩니다.",
 
     "screenIdentify.clickToShare": "클릭하여 이 화면 공유 · {size}",

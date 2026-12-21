@@ -495,9 +495,12 @@ export class AreaEditorTool extends MapEditorTool {
             return;
         }
 
+        // Another editor may delete any area: close the panel only if it shows this one.
+        if (this.currentlySelectedPreview?.getId() === id) {
+            mapEditorSelectedAreaPreviewStore.set(undefined);
+        }
         this.deleteAreaPreview(id);
         this.scene.markDirty();
-        mapEditorSelectedAreaPreviewStore.set(undefined);
     }
 
     public handleAreaCreation(config: AreaData, localCommand: boolean): void {
@@ -526,7 +529,11 @@ export class AreaEditorTool extends MapEditorTool {
 
         if (area) {
             area.updatePreview(newConfig);
-            mapEditorSelectedAreaPreviewStore.set(area);
+            // Re-set the store so the panel re-reads the area it shows; another editor's change to
+            // another area must not replace it.
+            if (area === this.currentlySelectedPreview) {
+                mapEditorSelectedAreaPreviewStore.set(area);
+            }
         }
 
         this.scene.markDirty();

@@ -376,6 +376,32 @@ test("WA shown again without the focus closes it", async () => {
     expect(isOpen()).toBe(false);
 });
 
+test("closed by hand: the focus its closing gives WA for a few milliseconds is not coming back", async () => {
+    await focusTo(null);
+    expect(isOpen()).toBe(true);
+    controller.dismissMiniWindow();
+    // Seen under X11: the main window gets the focus right after the close, then loses it to the other app.
+    await comeBack();
+    await focusTo(null);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(isOpen()).toBe(false);
+
+    await comeBack();
+    await focusTo(null);
+    expect(isOpen()).toBe(true);
+});
+
+test("closed by hand while in WA: leaving WA again reopens it", async () => {
+    controller.toggleMiniWindow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isOpen()).toBe(true);
+    controller.dismissMiniWindow();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await focusTo(null);
+    expect(isOpen()).toBe(true);
+});
+
 test("an automatic open logs the flags that caused it", async () => {
     await focusTo(null);
     expect(fake.logs.some((line) => line.startsWith("Mini window auto-open:") && line.includes("leftApp=true"))).toBe(

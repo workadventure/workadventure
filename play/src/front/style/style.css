@@ -644,11 +644,6 @@ div.emoji-picker {
                                     supported by Chrome, Edge, Opera and Firefox */
 }
 
-/* TODO: remove once https://github.com/nostalgic-css/NES.css/pull/482 is released */
-.nes-container.is-rounded {
-    border-image-repeat: stretch;
-}
-
 .emoji-picker__overlay {
     z-index: 200 !important;
 }
@@ -864,6 +859,11 @@ div.emoji-picker {
 /* A link in the text of a tip or an announcement: it opens in a new tab (renderMarkdown.ts). */
 .onboarding-text a {
     @apply text-light-blue underline;
+}
+
+/* A button in the Markdown, written as HTML: <a class="btn btn-secondary btn-lg" href="…">…</a>. */
+.onboarding-text a.btn {
+    @apply mx-auto my-4 w-fit no-underline;
 }
 
 /* The highlight on its way from the previous step's target to the next one (stepKinds.ts). */
