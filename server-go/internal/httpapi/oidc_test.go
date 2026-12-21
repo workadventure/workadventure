@@ -28,6 +28,9 @@ import (
 // idTokenMode makes the fake provider answer a valid id_token ("") or a bad one.
 var idTokenMode atomic.Value
 
+// matrixLocalPart is the matrix_local_part claim of the fake provider's id_token ("" for none).
+var matrixLocalPart atomic.Value
+
 // Of the fake provider: whether it now rejects the first access token, how many times it renewed one, and the last
 // token revoked.
 var (
@@ -44,6 +47,7 @@ func fakeProvider(t *testing.T, revoked *atomic.Int32) *httptest.Server {
 	var challenge, nonce atomic.Value
 	var srv *httptest.Server
 	idTokenMode.Store("")
+	matrixLocalPart.Store("")
 	firstAccessExpired.Store(false)
 	renewals.Store(0)
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +84,9 @@ func fakeProvider(t *testing.T, revoked *atomic.Int32) *httptest.Server {
 			mode := idTokenMode.Load().(string)
 			claims := jwt.MapClaims{"iss": srv.URL, "aud": "client", "sub": "u1", "nonce": nonce.Load(), "iat": time.Now().Unix(),
 				"exp": time.Now().Add(time.Minute).Unix()}
+			if lp := matrixLocalPart.Load().(string); lp != "" {
+				claims["matrix_local_part"] = lp
+			}
 			switch mode {
 			case "expired":
 				claims["exp"] = time.Now().Add(-time.Hour).Unix()
@@ -352,6 +359,25 @@ func TestOpenIDGoesThroughMatrix(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if !strings.Contains(w.Body.String(), `new URL("http://play.test/_/global/a.json?matrixLoginToken=lt")`) {
+		t.Fatalf("matrix-callback: %s", w.Body)
+	}
+}
+
+// 857d2152bc: the Matrix SSO login comes back with the expected localpart (from the id_token), which the front gets.
+func TestTheMatrixLoginCarriesTheExpectedAccount(t *testing.T) {
+	var revoked atomic.Int32
+	provider := fakeProvider(t, &revoked)
+	matrixLocalPart.Store("john.doe")
+	h := newOpenIDAPI(t, provider.URL, "http://matrix.test/")
+	if body := login(t, h, provider.URL).Body.String(); !strings.Contains(body,
+		`redirectUrl=http%3A%2F%2Fplay.test%2Fmatrix-callback%3Flocalpart%3Djohn.doe"`) {
+		t.Fatalf("callback: %s", body)
+	}
+	r := httptest.NewRequest("GET", "/matrix-callback?loginToken=lt&localpart=john.doe", nil)
+	r.AddCookie(&http.Cookie{Name: "playUri", Value: url.QueryEscape("http://play.test/_/global/a.json")})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `new URL("http://play.test/_/global/a.json?matrixLocalPart=john.doe\u0026matrixLoginToken=lt")`) {
 		t.Fatalf("matrix-callback: %s", w.Body)
 	}
 }

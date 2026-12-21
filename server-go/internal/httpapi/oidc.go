@@ -389,7 +389,13 @@ func (api *API) openIDCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid Matrix URL", http.StatusInternalServerError)
 		return
 	}
-	m.Path, m.RawQuery = "/_matrix/client/v3/login/sso/redirect", url.Values{"redirectUrl": {api.oidc.pusherURL + "/matrix-callback"}}.Encode()
+	// With the expected localpart, a Matrix Authentication Service only skips its "Continue" page when its browser
+	// session is for this account, instead of silently opening someone else's chat.
+	callback := api.oidc.pusherURL + "/matrix-callback"
+	if lp := claimString(claims, "matrix_local_part"); lp != "" {
+		callback += "?" + url.Values{"localpart": {lp}}.Encode()
+	}
+	m.Path, m.RawQuery = "/_matrix/client/v3/login/sso/redirect", url.Values{"redirectUrl": {callback}}.Encode()
 	if idp := claimString(claims, "matrix_identity_provider"); idp != "" {
 		m.Path += "/" + idp
 	}
@@ -445,7 +451,20 @@ func (o *openID) exchange(r *http.Request) (map[string]any, *oauth2.Token, error
 		return nil, nil, errors.New("id_token: nonce mismatch")
 	}
 	claims, err := o.userinfo(r.Context(), tokens.AccessToken, url.Values{"playUri": {cookie(r, "playUri")}})
-	return claims, tokens, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// The user's Matrix localpart is read from the id_token (OPID_SCOPE with "matrix", WorkAdventure admin), not from
+	// userinfo: it lets the chat login refuse a session of another account.
+	var id struct {
+		MatrixLocalPart string `json:"matrix_local_part"`
+	}
+	_ = idToken.Claims(&id) // a claim of another type is no localpart
+	delete(claims, "matrix_local_part")
+	if id.MatrixLocalPart != "" {
+		claims["matrix_local_part"] = id.MatrixLocalPart
+	}
+	return claims, tokens, nil
 }
 
 func (api *API) matrixCallback(w http.ResponseWriter, r *http.Request) {
@@ -468,6 +487,10 @@ func (api *API) matrixCallback(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, "authToken")
 	params := u.Query()
 	params.Add("matrixLoginToken", q.Get("loginToken"))
+	// The front checks that the login token opens this account, and refuses another one.
+	if q.Get("localpart") != "" {
+		params.Add("matrixLocalPart", q.Get("localpart"))
+	}
 	if q.Get("chatRoomId") != "" {
 		params.Add("chatRoomId", q.Get("chatRoomId"))
 	}
