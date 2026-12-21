@@ -19,6 +19,7 @@
     "map-storage",
     "audio-gateway",
     "audio-recorder",
+    "audio-capture/bench",
     "libs/*",
     "benchmark",
     "play/packages/iframe-api-typings",

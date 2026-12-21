@@ -1,27 +1,39 @@
 # Audio-capture bench
 
-Drives a candidate (`audio-capture/ts` or `audio-capture/go`) through the scenarios of `../CONTRACT.md` and checks
-every byte the recorder writes to S3 against what the simulated browsers sent.
+Drives `audio-gateway` and `audio-recorder` through the scenarios of `../CONTRACT.md`. It checks every byte the recorder writes to S3 against what the simulated browsers sent.
+
+It is a workspace of the monorepo (TypeScript, run with `tsx`) and uses the protocol types generated in `@workadventure/messages`. Run `npm run ts-proto` in `messages/` first.
 
 ```bash
-npm install
-npm test                                              # bench self-tests
-node run.mjs correctness    --candidate ts            # 6 tracks, 75 s, mute, lost audio, SyncPoints
-node run.mjs reconnect      --candidate ts            # sockets cut every 10 s
-node run.mjs crash-gateway  --candidate ts            # SIGKILL each gateway once
-node run.mjs crash-recorder --candidate ts            # SIGKILL each recorder once
-node run.mjs load           --candidate ts --tracks 1000 --duration 300 --procs 4 --gateways 1
+npm test                                   # bench self-tests
+npm run bench -- correctness               # 6 tracks, 75 s, mute, lost audio, SyncPoints, both encoders
+npm run bench -- reconnect                 # sockets cut every 10 s
+npm run bench -- crash-gateway             # SIGKILL each gateway once
+npm run bench -- crash-recorder            # SIGKILL each recorder once
+npm run bench -- load --tracks 1000 --duration 300 --procs 4 --gateways 1
 ```
 
-Host ports are `18xxx` for ts and `28xxx` for go, so both stacks can run side by side (but compare performance one at a time). Each run recreates the stack (`compose.yml`: Redis 7 with AOF, RustFS, 2 gateways, 2 recorders, each candidate
-container limited to `CANDIDATE_CPUS` CPUs, default 1, and 512 MiB). `--no-up` reuses the running stack.
+CI runs the `correctness` scenario.
 
-A simulated track sends one batch of five 20 ms packets every 100 ms (taken from `fixtures/tone-10s.ogg`), pings every
-5 s and answers each `Pong` with a `SyncPoint`. Unacked batches are replayed after a reconnection.
+**Stack.** Each run recreates it from `compose.yml`:
+- Redis 7 with AOF, and RustFS;
+- 2 gateways and 2 recorders, built from the repository root, each limited to `CANDIDATE_CPUS` CPUs (default 1) and 512 MiB.
 
-The JSON report (also in `results/`) holds the ack latency percentiles measured by the clients, `docker stats` of the
-candidate containers (CPU average and max, memory max), reconnections, `Stop` reasons, the bench's own event-loop lag
-(if it is high, the bench is the bottleneck: raise `--procs`) and every problem found in the S3 output.
+Host ports are `18xxx`. `--no-up` reuses the running stack.
+
+**Simulated track.**
+- Sends one batch of five 20 ms packets every 100 ms, taken from `fixtures/tone-10s.ogg`.
+- Pings every 5 s and answers each `Pong` with a `SyncPoint`.
+- Replays unacked batches after a reconnection.
+- Ends with `End.stats`. Half of the tracks say `webcodecs`, the other half `wasm`.
+
+**Report.** The JSON report is printed and written to `results/`. It holds:
+- the ack latency percentiles measured by the clients;
+- `docker stats` of the services (CPU average and max, memory max);
+- reconnections and `Stop` reasons;
+- the bench's own event-loop lag. If it is high, the bench is the bottleneck: raise `--procs`;
+- every problem found in the S3 output.
+
 The exit code is 0 only if every track ended with `Stop{ENDED}` and its files are exact.
 
 `keys/TEST-ONLY-*` is a throwaway ES256 key pair for the bench. Never use it anywhere else.
