@@ -49,8 +49,62 @@ export function decodeSegment(bytes: Buffer): StreamEntry[] {
     return out;
 }
 
+/** Below this, a gap between sync points is RTT noise (a point is off by up to rtt / 2). */
+const REALIGN_TOLERANCE_MS = 60;
+
+/**
+ * Puts back the time the browser did not capture. A browser that misses audio render deadlines (busy machine) sends
+ * contiguous sample indexes for less audio than time passed; glued together, the file gets shorter than the meeting
+ * and drifts from the other tracks. Between two sync points, the wall-clock time beyond the audio time is inserted as
+ * silence where the second point stands, and reported in lostSamples. Mutates `packets` and `lostSamples`.
+ */
+export function realign(
+    packets: Uint8Array[],
+    lostSamples: [number, number][],
+    syncs: SyncSample[],
+    origin: number,
+): void {
+    const points = syncs
+        .filter((p) => p.sampleIndex >= origin)
+        .sort((a, b) => a.sampleIndex - b.sampleIndex)
+        .map((p) => ({
+            slot: Math.floor((p.sampleIndex - origin) / SAMPLES_PER_PACKET),
+            wallMs: p.clientPerfNowMs + p.serverOffsetMs,
+            audioMs: p.sampleIndex / 48,
+        }))
+        .filter((p) => p.slot <= packets.length);
+    const inserts: { slot: number; count: number }[] = [];
+    for (let i = 1; i < points.length; i++) {
+        const gapMs = points[i]!.wallMs - points[i - 1]!.wallMs - (points[i]!.audioMs - points[i - 1]!.audioMs);
+        if (gapMs > REALIGN_TOLERANCE_MS) inserts.push({ slot: points[i]!.slot, count: Math.round(gapMs / 20) });
+    }
+    // From the end, so earlier slots keep their index.
+    for (const { slot, count } of inserts.reverse()) {
+        packets.splice(slot, 0, ...new Array<Uint8Array>(count).fill(SILENCE_PACKET));
+        const at = slot * SAMPLES_PER_PACKET;
+        const added = count * SAMPLES_PER_PACKET;
+        for (const range of lostSamples) {
+            if (range[0] >= at) {
+                range[0] += added;
+                range[1] += added;
+            }
+        }
+        lostSamples.push([at, at + added]);
+    }
+    lostSamples.sort((a, b) => a[0] - b[0]);
+}
+
 /** Frames come in seq order with no duplicates: the gateway guarantees it. */
-export function buildTrack(info: TrackInfo, entries: StreamEntry[]): { ogg: Buffer; json: string } {
+export interface BuiltTrack {
+    ogg: Buffer;
+    json: string;
+    seconds: number;
+    lostSeconds: number;
+    /** Wall-clock ms per audio ms (CONTRACT.md §4), null without two sync points. Above 1, the browser lost audio. */
+    clockSlope: number | null;
+}
+
+export function buildTrack(info: TrackInfo, entries: StreamEntry[]): BuiltTrack {
     const packets: Uint8Array[] = [];
     const lostSamples: [number, number][] = [];
     const syncs: SyncSample[] = [];
@@ -77,6 +131,8 @@ export function buildTrack(info: TrackInfo, entries: StreamEntry[]): { ogg: Buff
         packets.push(...batch.slice(packets.length - slot));
     }
 
+    if (origin !== undefined) realign(packets, lostSamples, syncs, origin);
+
     const sidecar = {
         trackId: info.trackId,
         speaker: info.speaker,
@@ -92,5 +148,8 @@ export function buildTrack(info: TrackInfo, entries: StreamEntry[]): { ogg: Buff
     return {
         ogg: writeOggOpus(packets, Math.min(info.preSkip, MAX_PRE_SKIP)),
         json: JSON.stringify(sidecar, null, 2),
+        seconds: sidecar.sampleCount / 48000,
+        lostSeconds: lostSamples.reduce((sum, [from, to]) => sum + to - from, 0) / 48000,
+        clockSlope: sidecar.clock?.a ?? null,
     };
 }

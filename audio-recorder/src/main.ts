@@ -54,6 +54,19 @@ const finalizeLag = new Histogram({
     labelNames: ["cause"],
     buckets: [1, 2, 5, 10, 30, 60, 120, 180, 300, 600],
 });
+const recordedSeconds = new Counter({
+    name: "audio_recorder_recorded_seconds_total",
+    help: "Audio written to final files, in seconds (silence and filled gaps included)",
+});
+const lostSeconds = new Counter({
+    name: "audio_recorder_lost_seconds_total",
+    help: "Audio nobody sent, filled with silence in final files (lostSamples of the sidecar)",
+});
+const clockSlope = new Histogram({
+    name: "audio_recorder_clock_slope",
+    help: "Per finalized track, wall-clock ms per audio ms; 1 is healthy, above 1 the browser produced less audio than time passed",
+    buckets: [0.98, 0.99, 1, 1.005, 1.01, 1.02, 1.05, 1.1, 1.2, 1.5],
+});
 const errors = new Counter({
     name: "audio_recorder_errors_total",
     help: "Failed flushes, finalizations and ticks (S3 or Redis errors); the work is retried on the next tick",
@@ -226,7 +239,7 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
         }
         const rest = await readStream(trk, meta.cursor);
         for (const entry of rest.entries) entries.push(entry);
-        const { ogg, json } = buildTrack(
+        const built = buildTrack(
             {
                 trackId: trk,
                 speaker: meta.sub,
@@ -239,12 +252,16 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
         );
         // Another recorder owns the track since we stalled: its file may hold more than ours.
         if ((await redis.get(keys.lease(trk))) !== ID) return;
+        const { ogg, json } = built;
         await put(`${base}.ogg`, ogg, "audio/ogg");
         await put(`${base}.json`, json, "application/json");
         // From here the segments are no longer needed: a crash during clean-up must not rebuild from a partial set.
         const cursor = rest.ids.at(-1) ?? meta.cursor ?? "0";
         if ((await redis.acMarkDone(keys.lease(trk), keys.meta(trk), ID, cursor)) !== 1) return;
         filesWritten.inc();
+        recordedSeconds.inc(built.seconds);
+        lostSeconds.inc(built.lostSeconds);
+        if (built.clockSlope !== null) clockSlope.observe(built.clockSlope);
         const cause = finalizeCause(meta);
         tracksFinalized.inc({ cause });
         finalizeLag.observe({ cause }, (Date.now() - Number(meta.seen)) / 1000);

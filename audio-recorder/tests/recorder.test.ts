@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { AudioFrames, SyncPoint } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import { fitClock } from "../src/clock";
 import { oggCrc, writeOggOpus } from "../src/ogg";
-import { buildTrack, decodeSegment, encodeSegment, SILENCE_PACKET } from "../src/track";
+import { buildTrack, realign, decodeSegment, encodeSegment, SILENCE_PACKET } from "../src/track";
 
 /** Minimal Ogg reader for the assertions: pages with their packets, CRC checked. */
 function readOgg(buf: Buffer) {
@@ -121,7 +121,7 @@ test("track: mute, lost audio and the timeline", () => {
         frames(3, 96000 + 3840 + 2880, [p(3)]), // 3 packets never received
     ];
     const roundTrip = decodeSegment(encodeSegment(messages.slice(0, 2))).concat(messages.slice(2));
-    const { ogg, json } = buildTrack(
+    const { ogg, json, seconds, lostSeconds, clockSlope } = buildTrack(
         {
             trackId: "trk-12345678",
             speaker: "spk",
@@ -147,6 +147,9 @@ test("track: mute, lost audio and the timeline", () => {
     assert.equal(sidecar.clock, null); // a single SyncPoint
     assert.equal(sidecar.encoder, "wasm");
     assert.deepEqual(sidecar.stats, { resentBatches: 1 });
+    assert.equal(seconds, (8 * 960) / 48000);
+    assert.equal(lostSeconds, (6720 - 3840) / 48000);
+    assert.equal(clockSlope, null);
 });
 
 test("clock fit: recovers drift and offset, favours low-RTT points", () => {
@@ -197,4 +200,25 @@ test("track: batches out of the limits are skipped, the rest is still written", 
         [1, 5].map((x) => Buffer.from([x])),
     );
     assert.equal((JSON.parse(json) as Record<string, unknown>).sampleCount, 2 * 960);
+});
+
+test("realign: time the browser did not capture comes back as reported silence", () => {
+    const p = (b: number) => new Uint8Array([b]);
+    const packets = Array.from({ length: 10 }, (_, i) => p(i));
+    const lost: [number, number][] = [[7 * 960, 8 * 960]];
+    const at = (sampleIndex: number, wallMs: number) => ({
+        sampleIndex,
+        clientPerfNowMs: wallMs,
+        serverOffsetMs: 1_700_000_000_000,
+        rttMs: 10,
+    });
+    // 100 ms of audio while 300 ms passed: 200 ms (10 packets) go back in before slot 5.
+    // 100 ms of audio in 130 ms: within the RTT tolerance, left alone.
+    realign(packets, lost, [at(96000, 0), at(96000 + 4800, 300), at(96000 + 9600, 430)], 96000);
+    assert.equal(packets.length, 20);
+    assert.deepEqual(packets.slice(4, 16), [p(4), ...new Array<Uint8Array>(10).fill(SILENCE_PACKET), p(5)]);
+    assert.deepEqual(lost, [
+        [5 * 960, 15 * 960],
+        [17 * 960, 18 * 960],
+    ]);
 });
