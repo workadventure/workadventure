@@ -9,7 +9,6 @@
     "runprod": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
     "lint": "eslint src tests",
     "lint-fix": "eslint --fix src tests",
     "pretty": "prettier --write 'src/**/*.ts' 'tests/**/*.ts'",
@@ -28,7 +27,6 @@
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
-    "@vitest/coverage-v8": "4.1.7",
     "@workadventure/eslint-config": "1.0.0",
     "eslint": "^9.39.4",
     "prettier": "^3.8.3",
