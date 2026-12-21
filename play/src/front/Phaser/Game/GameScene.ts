@@ -1279,7 +1279,6 @@ export class GameScene extends DirtyScene {
             unsubscriber();
         }
         this.unsubscribers = [];
-        this.gameMapFrontWrapper?.invalidateAnimatedTiles();
         iframeListener.unregisterAnswerer("getState");
         iframeListener.unregisterAnswerer("loadTileset");
         iframeListener.unregisterAnswerer("getMapData");
@@ -3916,7 +3915,7 @@ ${escapedMessage}
     }
 
     public setTileAnimationsPaused(paused: boolean): void {
-        this.gameMapFrontWrapper?.setTileAnimationsPaused(paused);
+        this.gameMapFrontWrapper?.tileAnimations.setPaused(paused);
         if (!paused) {
             this.markDirty();
         }
@@ -3925,11 +3924,10 @@ ${escapedMessage}
     private configureTileAnimations(): void {
         this.tileAnimationRefreshEvent?.remove(false);
         this.tileAnimationRefreshEvent = undefined;
-        this.gameMapFrontWrapper.invalidateAnimatedTiles();
 
         this.setTileAnimationsPaused(localUserStore.getDisableAnimations());
 
-        const refreshDelay = this.gameMapFrontWrapper.getTileAnimationRefreshDelay();
+        const refreshDelay = this.gameMapFrontWrapper.tileAnimations.getRefreshDelay();
         if (refreshDelay === undefined) {
             return;
         }
@@ -3940,7 +3938,7 @@ ${escapedMessage}
             callback: () => {
                 if (
                     !localUserStore.getDisableAnimations() &&
-                    this.gameMapFrontWrapper.shouldRedrawTileAnimations(this.cameras?.main?.worldView)
+                    this.gameMapFrontWrapper.tileAnimations.isAnimatedTileInView(this.cameras.main.worldView)
                 ) {
                     this.markDirty();
                 }
