@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package workadventure.audio;
 
-option go_package = "workadventure/audio-capture/audiopb";
-
 // One WebSocket per captured track. Every WebSocket binary message is exactly one of these.
 
 message AudioClientMessage {

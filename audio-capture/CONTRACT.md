@@ -4,25 +4,12 @@ Browser-side audio capture replaces the LiveKit egress used by the auto-record (
 Each speaker's browser encodes its own microphone in Opus and streams it over a WebSocket to `audio-gateway`,
 which stores it in Redis Streams; `audio-recorder` reads Redis and writes one Ogg Opus file per track to S3.
 
-The TypeScript candidate won the bakeoff against Go and now lives in the monorepo as the `audio-gateway/` and
-`audio-recorder/` workspaces (shared code in `libs/audio-capture-shared/`, protocol in
+The services are the `audio-gateway/` and `audio-recorder/` workspaces (shared code in `libs/audio-capture-shared/`, protocol in
 `messages/protos/audio_ingest.proto`). The shared bench (`audio-capture/bench/`) builds and checks them; CI runs its
 `correctness` scenario. **Only what is described here is frozen.** Everything else (internal Redis keys and formats,
 code layout, libraries) is the implementation's choice.
 
-## 1. Deliverables of a candidate
-
-```
-audio-capture/<lang>/
-  gateway/Dockerfile     build context: audio-capture/<lang>/
-  recorder/Dockerfile    build context: audio-capture/<lang>/
-  README.md              how to build, run, test; design notes
-  JOURNAL.md             what was done, measured, decided, and any outside help
-```
-
-The build context is the candidate directory only: no dependency on the npm workspaces of the monorepo.
-`audio-capture/proto/audio_ingest.proto` is copied or generated into the candidate directory by its own tooling
-(a copy is fine; it must stay byte-identical to the contract's).
+## 1. Configuration
 
 ### Environment variables
 
@@ -162,9 +149,9 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
 
 ## 5. Redis streams (frozen for other consumers)
 
-Added after the start of the bakeoff: the live captions need a third consumer (a transcriber) that reads the audio
-from Redis without knowing which candidate wrote it. The gateway writes exactly this; the recorder reads it. Other
-keys the candidates need (ownership, locks, offsets…) stay their own business, under the `audio:x:` prefix.
+Other consumers (the live captions' transcriber) read the audio from Redis through these streams only. The gateway
+writes exactly this; the recorder reads it. Other keys (ownership, locks, offsets…) are internal, under the
+`audio:x:` prefix.
 
 **`audio:tracks`**, one stream for all tracks, `MAXLEN ~ 100000`. Field values are strings.
 
@@ -183,12 +170,3 @@ keys the candidates need (ownership, locks, offsets…) stay their own business,
 Entries appear in `seq` order, each `seq` once. The recorder may delete `audio:track:<trk>` once the track is final,
 not earlier than 30 s after its `ended` entry. Each consumer of `audio:tracks` uses its own consumer group
 (`recorders` is the recorder's; the transcriber uses `transcribers`).
-
-## 6. Bakeoff rules
-
-- Each candidate works on its own branch (`feat/audio-capture-ts`, `feat/audio-capture-go`), from the contract commit.
-- **Do not read the other candidate's branch.** Facts about the contract, the bench or the environment go through the
-  contract branch and reach both; design and code do not circulate. Record any outside help in `JOURNAL.md`.
-- A contract ambiguity is fixed in the contract branch, not interpreted silently: write it in `JOURNAL.md` and ask.
-- Done = the bench passes every scenario (`correctness`, `reconnect`, `crash-gateway`, `crash-recorder`) and `load`
-  runs at 1 000 tracks, with unit tests for the Ogg writer, the protocol state machine and the clock fit.
