@@ -30,31 +30,31 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 
 ### Required metrics
 
-| Name | Type | Service |
-|---|---|---|
-| `audio_gateway_connections` | gauge | gateway |
-| `audio_gateway_batches_total` | counter | gateway: batches made durable |
-| `audio_gateway_ack_latency_seconds` | histogram | gateway: batch received → its ack sent |
-| `audio_gateway_rejections_total{reason}` | counter | gateway: one per `Stop` sent, `reason` = enum name in lower case, plus `overloaded` for upgrades refused by `MAX_CONNECTIONS` |
-| `audio_gateway_tracks_opened_total{encoder}` | counter | gateway: accepted `Hello`s, `encoder` = `webcodecs`, `wasm` or `unknown` |
-| `audio_recorder_tracks_active` | gauge | recorder |
-| `audio_recorder_files_written_total` | counter | recorder: final `.ogg` files |
-| `audio_recorder_bytes_written_total` | counter | recorder: bytes PUT to S3, segments included |
-| `audio_gateway_sink_errors_total{op}` | counter | gateway: Redis writes that failed, `op` = `hello`, `append`, `sync`, `end` or `touch`. The socket is closed without `Stop` and the client resends. |
-| `audio_recorder_tracks_total` | gauge | recorder: tracks known in Redis, owned or not. Same value on every recorder: `max()` minus `sum(audio_recorder_tracks_active)` = tracks no recorder holds. |
-| `audio_recorder_oldest_unflushed_seconds` | gauge | recorder: age of the oldest audio it holds only in Redis. Above `SEGMENT_SECONDS`, a crash would lose audio. |
-| `audio_recorder_tracks_finalized_total{cause}` | counter | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab) |
-| `audio_recorder_finalize_lag_seconds{cause}` | histogram | recorder: last batch received → final file written |
-| `audio_recorder_errors_total{op}` | counter | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick. |
+| Name                                           | Type      | Service                                                                                                                                                    |
+| ---------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audio_gateway_connections`                    | gauge     | gateway                                                                                                                                                    |
+| `audio_gateway_batches_total`                  | counter   | gateway: batches made durable                                                                                                                              |
+| `audio_gateway_ack_latency_seconds`            | histogram | gateway: batch received → its ack sent                                                                                                                     |
+| `audio_gateway_rejections_total{reason}`       | counter   | gateway: one per `Stop` sent, `reason` = enum name in lower case, plus `overloaded` for upgrades refused by `MAX_CONNECTIONS`                              |
+| `audio_gateway_tracks_opened_total{encoder}`   | counter   | gateway: accepted `Hello`s, `encoder` = `webcodecs`, `wasm` or `unknown`                                                                                   |
+| `audio_recorder_tracks_active`                 | gauge     | recorder                                                                                                                                                   |
+| `audio_recorder_files_written_total`           | counter   | recorder: final `.ogg` files                                                                                                                               |
+| `audio_recorder_bytes_written_total`           | counter   | recorder: bytes PUT to S3, segments included                                                                                                               |
+| `audio_gateway_sink_errors_total{op}`          | counter   | gateway: Redis writes that failed, `op` = `hello`, `append`, `sync`, `end` or `touch`. The socket is closed without `Stop` and the client resends.         |
+| `audio_recorder_tracks_total`                  | gauge     | recorder: tracks known in Redis, owned or not. Same value on every recorder: `max()` minus `sum(audio_recorder_tracks_active)` = tracks no recorder holds. |
+| `audio_recorder_oldest_unflushed_seconds`      | gauge     | recorder: age of the oldest audio it holds only in Redis. Above `SEGMENT_SECONDS`, a crash would lose audio.                                               |
+| `audio_recorder_tracks_finalized_total{cause}` | counter   | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab)                                                |
+| `audio_recorder_finalize_lag_seconds{cause}`   | histogram | recorder: last batch received → final file written                                                                                                         |
+| `audio_recorder_errors_total{op}`              | counter   | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick.                                                                    |
 
 The back, which asks the browsers to capture, counts what the gateway cannot see (a refused microphone, a browser without an encoder, a WebSocket that never connects). Not required of a candidate:
 
-| Name | Type | Service |
-|---|---|---|
-| `auto_recording_capture_expected_total{mode}` | counter | back: `AudioCaptureStartMessage` sent, token renewals excluded, `mode` = `browser` or `both` |
-| `auto_recording_capture_started_total{encoder}` | counter | back: first `AudioCaptureStartedMessage` of a track, `encoder` = `webcodecs`, `wasm`, `none` (cannot capture) or `unknown` |
-| `auto_recording_capture_failed_total{reason}` | counter | back: `AudioCaptureStartedMessage` with a `failure`, `reason` = `permission_denied`, `no_encoder`, `gateway_unreachable`, `token` or `other` |
-| `auto_recording_manifests_written_total{mode}` | counter | back: meeting manifests, `mode` = `egress` or `browser` (a meeting recorded in both writes one of each) |
+| Name                                            | Type    | Service                                                                                                                                      |
+| ----------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto_recording_capture_expected_total`         | counter | back: `AudioCaptureStartMessage` sent, token renewals excluded                                                                               |
+| `auto_recording_capture_started_total{encoder}` | counter | back: first `AudioCaptureStartedMessage` of a track, `encoder` = `webcodecs`, `wasm`, `none` (cannot capture) or `unknown`                   |
+| `auto_recording_capture_failed_total{reason}`   | counter | back: `AudioCaptureStartedMessage` with a `failure`, `reason` = `permission_denied`, `no_encoder`, `gateway_unreachable`, `token` or `other` |
+| `auto_recording_manifests_written_total{mode}`  | counter | back: meeting manifests, `mode` = `egress` or `browser` (a meeting recorded in both writes one of each)                                      |
 
 Both services also expose the default Node.js process metrics of prom-client (`process_cpu_*`, `process_resident_memory_bytes`, `nodejs_eventloop_lag_*`, `nodejs_gc_*`). Redis memory comes from `redis_exporter`, deployed with the chart.
 
@@ -64,12 +64,12 @@ A Grafana dashboard for all of these is in `audio-capture/grafana/audio-capture.
 
 The back signs an **ES256** JWT. Claims:
 
-| Claim | Meaning |
-|---|---|
-| `sub` | Speaker id. Used in the file name. `[A-Za-z0-9_-]{1,128}`. |
-| `trk` | Track id. Must equal `Hello.trackId`. `[A-Za-z0-9_-]{8,64}`. |
-| `fld` | S3 folder of the meeting, e.g. `auto-recordings/<world>/<room>/<date>/<meeting>`. No leading or trailing `/`, no `..`. |
-| `iat`, `exp` | Seconds. Tokens live about 2 minutes. 5 s of clock skew is accepted. |
+| Claim        | Meaning                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `sub`        | Speaker id. Used in the file name. `[A-Za-z0-9_-]{1,128}`.                                                             |
+| `trk`        | Track id. Must equal `Hello.trackId`. `[A-Za-z0-9_-]{8,64}`.                                                           |
+| `fld`        | S3 folder of the meeting, e.g. `auto-recordings/<world>/<room>/<date>/<meeting>`. No leading or trailing `/`, no `..`. |
+| `iat`, `exp` | Seconds. Tokens live about 2 minutes. 5 s of clock skew is accepted.                                                   |
 
 The token is checked **only in `Hello`**. A connection that started with a valid token stays valid after `exp`.
 Any other algorithm, a bad signature, an expired token or a claim mismatch → `Stop{TOKEN_INVALID}` and close.
@@ -106,7 +106,7 @@ possibly on different gateway instances.
    - `Hello.preSkip` above 65535, a batch of more than 50 packets or with an empty one, a silence batch of more than
      60 s, or a batch that ends past 24 h of samples → `Stop{PROTOCOL_ERROR}`;
    - malformed protobuf, unknown message, `Hello` twice → `Stop{PROTOCOL_ERROR}`.
-   Every `Stop` is followed by a close.
+     Every `Stop` is followed by a close.
 
 ## 4. Recorder output
 
@@ -145,7 +145,12 @@ answers with its last durable `seq`, and the batches that follow go to **another
   "lostSamples": [[480000, 489600]],
   "clock": { "a": 1.000041, "b": 1763390000123.4, "uncertaintyMs": 12.5 },
   "encoder": "webcodecs",
-  "stats": { "encodeMsPerSecondP50": 2.1, "encodeMsPerSecondP95": 6.4, "resentBatches": 3, "droppedSamples": 0 }
+  "stats": {
+    "encodeMsPerSecondP50": 2.1,
+    "encodeMsPerSecondP95": 6.4,
+    "resentBatches": 3,
+    "droppedSamples": 0
+  }
 }
 ```
 
@@ -179,10 +184,10 @@ writes exactly this; the recorder reads it. Other keys (ownership, locks, offset
 
 **`audio:track:<trk>`**, one stream per track, `MAXLEN ~ 4000` (about 6 minutes of batches and sync points).
 
-| `type` | Other fields | |
-|---|---|---|
+| `type`   | Other fields                  |                                                                        |
+| -------- | ----------------------------- | ---------------------------------------------------------------------- |
 | `frames` | `seq` (decimal string), `msg` | `msg` = the `AudioFrames` message, protobuf bytes exactly as received. |
-| `sync` | `msg` | `msg` = the `SyncPoint` message, protobuf bytes exactly as received. |
+| `sync`   | `msg`                         | `msg` = the `SyncPoint` message, protobuf bytes exactly as received.   |
 
 Entries appear in `seq` order, each `seq` once. The recorder may delete `audio:track:<trk>` once the track is final (unless it resumes),
 not earlier than 30 s after its `ended` entry. Each consumer of `audio:tracks` uses its own consumer group

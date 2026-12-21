@@ -38,7 +38,12 @@ const harness = (worldRecorded = true) => {
     const writeManifest = vi.fn((_key: string, _manifest: object) => Promise.resolve());
     let now = OPENED_AT_MS;
     const recorder = new AutoRecorder(
-        { world: "org/world", getSpaceName: () => "org/world.bubble", dispatchPrivateEvent: vi.fn() },
+        {
+            world: "org/world",
+            getSpaceName: () => "org/world.bubble",
+            dispatchPrivateEvent: vi.fn(),
+            getUsersInFilter: () => [],
+        },
         () => state as never,
         {
             backRecords: true,
@@ -57,7 +62,12 @@ const harness = (worldRecorded = true) => {
 describe("AutoRecorder", () => {
     it("records nothing on a back that does not record, whatever the admin says", () => {
         const recorder = new AutoRecorder(
-            { world: "org/world", getSpaceName: () => "org/world.bubble", dispatchPrivateEvent: vi.fn() },
+            {
+                world: "org/world",
+                getSpaceName: () => "org/world.bubble",
+                dispatchPrivateEvent: vi.fn(),
+                getUsersInFilter: () => [],
+            },
             () => ({}) as never,
             { backRecords: false },
         );
@@ -80,7 +90,12 @@ describe("AutoRecorder", () => {
     it("records a meeting that opened while the world was being asked", () => {
         const { state } = harness();
         const recorder = new AutoRecorder(
-            { world: "org/world", getSpaceName: () => "org/world.bubble", dispatchPrivateEvent: vi.fn() },
+            {
+                world: "org/world",
+                getSpaceName: () => "org/world.bubble",
+                dispatchPrivateEvent: vi.fn(),
+                getUsersInFilter: () => [],
+            },
             () => state as never,
             { backRecords: true },
         );
@@ -220,6 +235,8 @@ describe("AutoRecorder with the browser capture", () => {
         );
         const readTracks = vi.fn((_folder: string) => Promise.resolve<CapturedTrack[]>([]));
         const capture: BrowserAudioCapture = { gatewayUrl: "wss://audio.example/audio", sign, readTracks };
+        /** The space's members, as getUsersInFilter gives them. */
+        const users: SpaceUser[] = [];
         const state = {
             startTrackEgress: vi.fn(() => Promise.resolve("EG_1")),
             stopEgress: vi.fn(() => Promise.resolve()),
@@ -229,7 +246,12 @@ describe("AutoRecorder with the browser capture", () => {
         const writeManifest = vi.fn((_key: string, _manifest: object) => Promise.resolve());
         let now = OPENED_AT_MS;
         const recorder = new AutoRecorder(
-            { world: "org/world", getSpaceName: () => "org/world.bubble", dispatchPrivateEvent },
+            {
+                world: "org/world",
+                getSpaceName: () => "org/world.bubble",
+                dispatchPrivateEvent,
+                getUsersInFilter: () => users,
+            },
             currentState,
             {
                 mode,
@@ -250,7 +272,19 @@ describe("AutoRecorder with the browser capture", () => {
         const tick = (seconds: number) => {
             now += seconds * 1000;
         };
-        return { recorder, sign, readTracks, state, currentState, events, startOf, writeManifest, tick };
+        /** A member joins the space, as Space.addUser does: in its users, then handleUserAdded. */
+        const enter = (member: SpaceUser) => {
+            users.push(member);
+            recorder.userJoined(member);
+        };
+        const leave = (spaceUserId: string) => {
+            users.splice(
+                users.findIndex((member) => member.spaceUserId === spaceUserId),
+                1,
+            );
+            recorder.userLeft(spaceUserId);
+        };
+        return { recorder, enter, leave, sign, readTracks, state, currentState, events, startOf, writeManifest, tick };
     };
 
     it("keeps the space on LiveKit only when an egress records", () => {
@@ -260,12 +294,12 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("asks every member to capture once the meeting opens, and to stop when it closes", async () => {
-        const { recorder, events, startOf, currentState } = captureHarness();
+        const { recorder, enter, events, startOf, currentState } = captureHarness();
 
-        recorder.userJoined(user("a"));
+        enter(user("a"));
         expect(events()).toEqual([]);
         recorder.sessionChanged(session());
-        recorder.userJoined(user("b"));
+        enter(user("b"));
         await settle();
 
         expect(
@@ -294,8 +328,8 @@ describe("AutoRecorder with the browser capture", () => {
     it("signs the browser's folder, under auto-recordings/ alone and under auto-recordings-browser/ in both", async () => {
         const browser = captureHarness("browser");
         const both = captureHarness("both");
-        for (const { recorder } of [browser, both]) {
-            recorder.userJoined({ spaceUserId: "a", uuid: "user.with.dots@example" } as SpaceUser);
+        for (const { recorder, enter } of [browser, both]) {
+            enter({ spaceUserId: "a", uuid: "user.with.dots@example" } as SpaceUser);
             recorder.sessionChanged(session());
         }
         await settle();
@@ -311,9 +345,9 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("gives a fresh token for the member's own track only", async () => {
-        const { recorder, events, startOf } = captureHarness();
-        recorder.userJoined(user("a"));
-        recorder.userJoined(user("b"));
+        const { recorder, enter, events, startOf } = captureHarness();
+        enter(user("a"));
+        enter(user("b"));
         recorder.sessionChanged(session());
         await settle();
         const trackId = startOf(0)?.trackId ?? "";
@@ -330,12 +364,12 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("stops the capture of a member who leaves, and only theirs", () => {
-        const { recorder, events } = captureHarness();
-        recorder.userJoined(user("a"));
-        recorder.userJoined(user("b"));
+        const { recorder, enter, leave, events } = captureHarness();
+        enter(user("a"));
+        enter(user("b"));
         recorder.sessionChanged(session());
 
-        recorder.userLeft("a");
+        leave("a");
 
         const stops = events().filter((event) => event.spaceEvent?.event?.$case === "audioCaptureStopMessage");
         expect(stops.map((event) => event.receiverUserId)).toEqual(["a"]);
@@ -344,8 +378,8 @@ describe("AutoRecorder with the browser capture", () => {
     it("starts no egress in browser mode, and both in both", async () => {
         const browser = captureHarness("browser");
         const both = captureHarness("both");
-        for (const { recorder } of [browser, both]) {
-            recorder.userJoined(user("a"));
+        for (const { recorder, enter } of [browser, both]) {
+            enter(user("a"));
             recorder.sessionChanged(session());
             recorder.microphonePublished(user("a"), microphone("TR_a"));
         }
@@ -358,8 +392,8 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("writes two manifests in both: the egress's and the browsers'", async () => {
-        const { recorder, writeManifest } = captureHarness("both");
-        recorder.userJoined(user("a"));
+        const { recorder, enter, writeManifest } = captureHarness("both");
+        enter(user("a"));
         recorder.sessionChanged(session());
         recorder.microphonePublished(user("a"), microphone("TR_a"));
         await settle();
@@ -375,9 +409,9 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("writes the manifest of the reference file, a member without capture included", async () => {
-        const { recorder, readTracks, writeManifest, startOf, tick } = captureHarness();
-        recorder.userJoined(user("a"));
-        recorder.userJoined(user("b"));
+        const { recorder, enter, readTracks, writeManifest, startOf, tick } = captureHarness();
+        enter(user("a"));
+        enter(user("b"));
         recorder.sessionChanged(session());
         await settle();
         const trackA = startOf(0)?.trackId ?? "";
@@ -417,8 +451,8 @@ describe("AutoRecorder with the browser capture", () => {
     });
 
     it("lists a member whose browser never answered with encoder none", async () => {
-        const { recorder, writeManifest } = captureHarness();
-        recorder.userJoined(user("a"));
+        const { recorder, enter, writeManifest } = captureHarness();
+        enter(user("a"));
         recorder.sessionChanged(session());
         await settle();
 
@@ -441,7 +475,7 @@ describe("AutoRecorder with the browser capture", () => {
     it("counts the captures asked, started, failed, and the manifests written", async () => {
         const { captureExpected, captureStarted, captureFailed, manifestsWritten } = autoRecordingMetrics;
         const before = {
-            expected: await count(captureExpected, { mode: "both" }),
+            expected: await count(captureExpected, {}),
             webcodecs: await count(captureStarted, { encoder: "webcodecs" }),
             none: await count(captureStarted, { encoder: "none" }),
             noEncoder: await count(captureFailed, { reason: "no_encoder" }),
@@ -449,9 +483,9 @@ describe("AutoRecorder with the browser capture", () => {
             egress: await count(manifestsWritten, { mode: "egress" }),
             browser: await count(manifestsWritten, { mode: "browser" }),
         };
-        const { recorder, startOf, events } = captureHarness("both");
-        recorder.userJoined(user("a"));
-        recorder.userJoined(user("b"));
+        const { recorder, enter, startOf, events } = captureHarness("both");
+        enter(user("a"));
+        enter(user("b"));
         recorder.sessionChanged(session());
         recorder.microphonePublished(user("a"), microphone("TR_a"));
         await settle();
@@ -473,7 +507,7 @@ describe("AutoRecorder with the browser capture", () => {
         await settle();
         await settle();
 
-        expect(await count(captureExpected, { mode: "both" })).toBe(before.expected + 2);
+        expect(await count(captureExpected, {})).toBe(before.expected + 2);
         expect(await count(captureStarted, { encoder: "webcodecs" })).toBe(before.webcodecs + 1);
         expect(await count(captureStarted, { encoder: "none" })).toBe(before.none + 1);
         expect(await count(captureFailed, { reason: "no_encoder" })).toBe(before.noEncoder + 1);

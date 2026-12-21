@@ -8,6 +8,7 @@ import type {
     SpaceUser,
 } from "@workadventure/messages";
 import { S3Upload } from "livekit-server-sdk";
+import type { EnvironmentVariables } from "../Enum/EnvironmentVariableValidator";
 import {
     AUTO_RECORDING_CAPTURE,
     LIVEKIT_RECORDING_S3_ACCESS_KEY,
@@ -28,9 +29,6 @@ import {
 import type { EgressFile, IAutoRecordableState, ICommunicationState } from "./Interfaces/ICommunicationState";
 import type { ICommunicationStrategy } from "./Interfaces/ICommunicationStrategy";
 import type { OpenedSession } from "./SessionAnalytics";
-
-/** Who records the microphones: LiveKit track egresses, the members' browsers, or both side by side (to compare). */
-export type AutoRecordingCapture = "egress" | "browser" | "both";
 
 /** Where the automatic recordings go in the LiveKit recordings bucket, apart from the recordings users start. */
 const FOLDER = "auto-recordings";
@@ -64,7 +62,7 @@ const writeManifestToBucket: ManifestWriter = async (key, manifest) => {
 const segment = (value: string): string => value.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 100) || "_";
 
 /** The speaker as the audio gateway takes it in a token (`sub`): no dot. */
-const captureSpeaker = (uuid: string): string => uuid.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 100) || "_";
+const captureSpeaker = (uuid: string): string => segment(uuid).replaceAll(".", "_");
 
 /** The last segment of the room URL: the room's slug, or its map file. */
 const roomSegment = (playUri: string): string => {
@@ -126,8 +124,8 @@ export type AutoRecorderDependencies = {
     manifestDelayMs?: number;
     /** How long after a meeting the browser manifest is written: the last batches, then the recorder's 30 s. */
     captureManifestDelayMs?: number;
-    /** Defaults to AUTO_RECORDING_CAPTURE. */
-    mode?: AutoRecordingCapture;
+    /** Who records the microphones: LiveKit track egresses, the members' browsers, or both. Defaults to the env's. */
+    mode?: EnvironmentVariables["AUTO_RECORDING_CAPTURE"];
     /** The gateway tokens and the recorder's files. Defaults to the environment's (AUDIO_CAPTURE_*). */
     capture?: BrowserAudioCapture;
 };
@@ -151,8 +149,6 @@ export type AutoRecorderDependencies = {
 export class AutoRecorder {
     private enabled = false;
     private readonly microphones = new Map<string, Microphone>();
-    /** The members a browser capture is asked of: every member, microphone on or off. */
-    private readonly members = new Map<string, SpaceUser>();
     private meeting: Meeting | undefined;
     /** The space's open session, recorded or not: it may open before the world has answered (see `decide`). */
     private session: OpenedSession | undefined;
@@ -170,7 +166,10 @@ export class AutoRecorder {
     private readonly capture: BrowserAudioCapture | undefined;
 
     constructor(
-        private readonly space: Pick<ICommunicationSpace, "world" | "getSpaceName" | "dispatchPrivateEvent">,
+        private readonly space: Pick<
+            ICommunicationSpace,
+            "world" | "getSpaceName" | "dispatchPrivateEvent" | "getUsersInFilter"
+        >,
         private readonly currentState: () => ICommunicationState<ICommunicationStrategy>,
         dependencies: AutoRecorderDependencies = {},
     ) {
@@ -206,11 +205,7 @@ export class AutoRecorder {
 
     /** A member joined: with the browser capture, every member is captured, P2P or not, microphone on or off. */
     public userJoined(user: SpaceUser): void {
-        if (!this.capture) {
-            return;
-        }
-        this.members.set(user.spaceUserId, user);
-        this.startCapture(user.spaceUserId);
+        this.startCapture(user);
     }
 
     /**
@@ -254,7 +249,6 @@ export class AutoRecorder {
 
     public userLeft(spaceUserId: string): void {
         this.microphones.delete(spaceUserId);
-        this.members.delete(spaceUserId);
         this.stop(spaceUserId);
         this.stopCapture(spaceUserId);
     }
@@ -284,8 +278,9 @@ export class AutoRecorder {
         for (const spaceUserId of this.microphones.keys()) {
             this.record(spaceUserId);
         }
-        for (const spaceUserId of this.members.keys()) {
-            this.startCapture(spaceUserId);
+        // The members the space announced (handleUserAdded), the same set userJoined sees.
+        for (const user of this.space.getUsersInFilter()) {
+            this.startCapture(user);
         }
     }
 
@@ -388,21 +383,21 @@ export class AutoRecorder {
         });
     }
 
-    private startCapture(spaceUserId: string): void {
+    /** Every member is captured, P2P or not, microphone on or off. */
+    private startCapture({ spaceUserId, uuid }: SpaceUser): void {
         const meeting = this.meeting;
-        const user = this.members.get(spaceUserId);
-        if (!meeting || !user || this.captures.has(spaceUserId)) {
+        if (!this.capture || !meeting || this.captures.has(spaceUserId)) {
             return;
         }
         const capture: BrowserRecording = {
             trackId: crypto.randomUUID(),
             spaceUserId,
-            speaker: user.uuid,
+            speaker: uuid,
             requestedAtMs: this.nowMs(),
         };
         meeting.captures.push(capture);
         this.captures.set(spaceUserId, capture);
-        autoRecordingMetrics.captureExpected.inc({ mode: this.egress ? "both" : "browser" });
+        autoRecordingMetrics.captureExpected.inc();
         this.sendCaptureStart(capture, meeting.captureFolder);
     }
 

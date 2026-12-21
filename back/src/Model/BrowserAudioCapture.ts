@@ -1,4 +1,4 @@
-import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, paginateListObjectsV2, S3Client } from "@aws-sdk/client-s3";
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
 import {
@@ -89,28 +89,17 @@ export function browserAudioCaptureFromEnv(): BrowserAudioCapture | undefined {
         async readTracks(folder) {
             const client = recordingsS3();
             const keys: string[] = [];
-            let continuationToken: string | undefined;
-            do {
-                // Pages come one after the other: each gives the token of the next.
-                // eslint-disable-next-line no-await-in-loop
-                const page = await client.send(
-                    new ListObjectsV2Command({
-                        Bucket: bucket,
-                        Prefix: `${folder}/`,
-                        ContinuationToken: continuationToken,
-                    }),
-                );
+            // The sidecars sit right in the folder: the delimiter leaves out the recorder's .segments/.
+            for await (const page of paginateListObjectsV2(
+                { client },
+                { Bucket: bucket, Prefix: `${folder}/`, Delimiter: "/" },
+            )) {
                 for (const object of page.Contents ?? []) {
-                    if (
-                        object.Key?.endsWith(".json") &&
-                        !object.Key.includes("/.segments/") &&
-                        !object.Key.endsWith("/manifest.json")
-                    ) {
+                    if (object.Key?.endsWith(".json") && !object.Key.endsWith("/manifest.json")) {
                         keys.push(object.Key);
                     }
                 }
-                continuationToken = page.NextContinuationToken;
-            } while (continuationToken);
+            }
 
             const tracks = await Promise.all(
                 keys.map(async (key): Promise<CapturedTrack | undefined> => {

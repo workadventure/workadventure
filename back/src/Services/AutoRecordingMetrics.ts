@@ -9,7 +9,6 @@ export const autoRecordingMetrics = {
     captureExpected: new Counter({
         name: "auto_recording_capture_expected_total",
         help: "Captures the back asked of a member's browser (AudioCaptureStartMessage, not counting token renewals)",
-        labelNames: ["mode"] as const,
     }),
     captureStarted: new Counter({
         name: "auto_recording_capture_started_total",
@@ -29,13 +28,7 @@ export const autoRecordingMetrics = {
 };
 
 /** The reasons a front may give: anything else is counted as "other", so the label set stays bounded. */
-export const CAPTURE_FAILURE_REASONS = new Set([
-    "permission_denied",
-    "no_encoder",
-    "gateway_unreachable",
-    "token",
-    "other",
-]);
+const CAPTURE_FAILURE_REASONS = new Set(["permission_denied", "no_encoder", "gateway_unreachable", "token", "other"]);
 const ENCODERS = new Set(["webcodecs", "wasm", "none"]);
 
 export const encoderLabel = (encoder: string): string => (ENCODERS.has(encoder) ? encoder : "unknown");
