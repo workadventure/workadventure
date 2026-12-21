@@ -200,6 +200,11 @@ Note that anonymous players don't have any TTL limit because their data is store
         .describe(
             "PEM (PKCS#8) ES256 private key signing the audio gateway tokens (\\n for line breaks is accepted). The gateway holds the public key. Used when AUTO_RECORDING_CAPTURE is browser or both.",
         ),
+    AUDIO_CAPTURE_VAD: BoolAsString.optional()
+        .transform((val) => toBool(val, true))
+        .describe(
+            "Voice activity detection in the browsers that capture their microphone: the moments without speech go to the audio gateway as silence (the files keep their length). Defaults to true. Used when AUTO_RECORDING_CAPTURE is browser or both.",
+        ),
 });
 
 export const ValidatedEnvironmentVariables = EnvironmentVariables.superRefine((env, context) => {

@@ -429,7 +429,12 @@ export class AutoRecorder {
                 }
                 this.dispatch(recording.spaceUserId, {
                     $case: "audioCaptureStartMessage",
-                    audioCaptureStartMessage: { gatewayUrl: capture.gatewayUrl, trackId: recording.trackId, token },
+                    audioCaptureStartMessage: {
+                        gatewayUrl: capture.gatewayUrl,
+                        trackId: recording.trackId,
+                        token,
+                        vad: capture.vad,
+                    },
                 });
             })
             .catch((error) => {

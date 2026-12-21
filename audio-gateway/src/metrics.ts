@@ -4,6 +4,11 @@ export const batches = new Counter({
     name: "audio_gateway_batches_total",
     help: "Batches made durable",
 });
+export const samples = new Counter({
+    name: "audio_gateway_samples_total",
+    help: "Samples of the batches made durable, by kind: audio (Opus packets) or silence (muted, or no speech)",
+    labelNames: ["kind"],
+});
 export const ackLatency = new Histogram({
     name: "audio_gateway_ack_latency_seconds",
     help: "Batch received to its ack sent",
