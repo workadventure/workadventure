@@ -18,6 +18,7 @@ import { createColorStore } from "../../Stores/OutlineColorStore";
 import type { ActivatableInterface } from "../Game/ActivatableInterface";
 import { GameScene } from "../Game/GameScene";
 import type { OutlineableInterface } from "../Game/OutlineableInterface";
+import type { EntityPropertyHandlers } from "../Game/PropertyHandlers/EntityPropertyHandler";
 import { SpeechDomElement } from "../Entity/SpeechDomElement";
 import LL from "../../../i18n/i18n-svelte";
 import { DEBUG_MODE } from "../../Enum/EnvironmentVariable";
@@ -400,66 +401,27 @@ export class Entity extends Image implements ActivatableInterface, OutlineableIn
     }
 
     private getDefaultActionsMenuActions(): ActionsMenuAction[] {
-        if (!this.entityData.properties) {
-            return [];
-        }
-        const actions: ActionsMenuAction[] = [];
-        const handlers = (this.scene as GameScene).propertyHandlers;
+        return (this.entityData.properties ?? []).flatMap((property) => this.actionOf(property) ?? []);
+    }
 
-        for (const property of this.entityData.properties) {
-            switch (property.type) {
-                //TODO: see if we add livekit here
-                case "jitsiRoomProperty": {
-                    actions.push({
-                        actionName: property.buttonLabel ?? "",
-                        protected: true,
-                        priority: 1,
-                        callback: () => {
-                            handlers.jitsiRoomProperty.activate(property);
-                            actionsMenuStore.clear();
-                        },
-                    });
-                    break;
-                }
-                case "openWebsite": {
-                    // TODO add description to the empty interaction
-                    if (!property.link) break;
-                    actions.push({
-                        actionName: property.buttonLabel ?? "",
-                        protected: true,
-                        priority: 1,
-                        callback: () => {
-                            handlers.openWebsite.activate(property);
-                            actionsMenuStore.clear();
-                        },
-                    });
-                    break;
-                }
-                case "playAudio": {
-                    actions.push({
-                        actionName: property.buttonLabel ?? "",
-                        protected: true,
-                        priority: 1,
-                        callback: () => handlers.playAudio.activate(this.entityId, property),
-                    });
-                    break;
-                }
-                case "openFile": {
-                    if (!property.link) break;
-                    actions.push({
-                        actionName: property.buttonLabel ?? "",
-                        protected: true,
-                        priority: 1,
-                        callback: async () => {
-                            await handlers.openFile.activate(property);
-                            actionsMenuStore.clear();
-                        },
-                    });
-                    break;
-                }
-            }
+    /** The button of a property in the actions menu. None when nothing handles the property on entities. */
+    private actionOf<Type extends EntityDataProperty["type"]>(
+        property: Extract<EntityDataProperty, { type: Type }> & { type: Type },
+    ): ActionsMenuAction | undefined {
+        const handlers: EntityPropertyHandlers = (this.scene as GameScene).propertyHandlers;
+        const handler = handlers[property.type];
+        if (!handler?.canActivate(property)) {
+            return undefined;
         }
-        return actions;
+        return {
+            actionName: property.buttonLabel ?? "",
+            protected: true,
+            priority: 1,
+            callback: async () => {
+                await handler.activate(property, { entityId: this.entityId });
+                actionsMenuStore.clear();
+            },
+        };
     }
 
     private appendId(data: Partial<WAMEntityData>): Partial<EntityData> {

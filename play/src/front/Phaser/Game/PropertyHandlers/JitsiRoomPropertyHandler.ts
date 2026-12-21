@@ -16,8 +16,11 @@ import JitsiPopup from "../../../Components/PopUp/PopUpJitsi.svelte";
 import { gameManager } from "../GameManager";
 import type { GameScene } from "../GameScene";
 import type { AreaPropertyHandler } from "./AreaPropertyHandler";
+import type { EntityPropertyHandler } from "./EntityPropertyHandler";
 
-export class JitsiRoomPropertyHandler implements AreaPropertyHandler<JitsiRoomPropertyData> {
+export class JitsiRoomPropertyHandler
+    implements AreaPropertyHandler<JitsiRoomPropertyData>, EntityPropertyHandler<JitsiRoomPropertyData>
+{
     /** The room an entity is joining. In private mode, its meeting only shows up once a token was fetched. */
     private joiningRoomName: string | undefined;
 
@@ -43,6 +46,10 @@ export class JitsiRoomPropertyHandler implements AreaPropertyHandler<JitsiRoomPr
                 }
             })
             .catch((e) => console.error(e));
+    }
+
+    public canActivate(): boolean {
+        return true;
     }
 
     public onEnter(property: JitsiRoomPropertyData): void {
