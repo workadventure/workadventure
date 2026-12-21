@@ -33,6 +33,7 @@ import { analyticsEventsQueue } from "../services/AnalyticsEventsQueue";
 import { processAnalyticsReportMessage } from "../services/AnalyticsReportMessageHandler";
 import { PusherRoomSocketController } from "../services/PusherRoomSocketController";
 import { AdminWebSocketBackpressureWriter } from "../services/AdminWebSocketBackpressureWriter";
+import { browserOfUserAgent } from "../services/BrowserOfUserAgent";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
 
 type PendingAnswerMessage = Omit<AnswerMessage, "answer"> & { answer?: AnswerMessage["answer"] };
@@ -438,6 +439,7 @@ export class IoSocketController {
                         userUuid: userData.userUuid,
                         isLogged,
                         ipAddress,
+                        browser: browserOfUserAgent(request.userAgent),
                         characterTextures,
                         companionTexture,
                         lastCommandId,

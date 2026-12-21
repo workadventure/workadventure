@@ -1683,6 +1683,10 @@ export class SocketManager implements ZoneEventListener {
         if (!space) {
             throw new Error(`Trying to send a back event to a space that does not exist: "${backEvent.spaceName}"`);
         }
+        const event = backEvent.backEvent?.event;
+        if (event?.$case === "audioCaptureStartedMessage") {
+            event.audioCaptureStartedMessage.browser = socketData.browser;
+        }
         space.forwarder.forwardMessageToSpaceBack({
             $case: "backEvent",
             backEvent: {

@@ -563,6 +563,7 @@ function createSocket(overrides: Partial<SocketData> = {}): RawSocket {
         userUuid: "user-uuid",
         isLogged: true,
         ipAddress: "127.0.0.1",
+        browser: "Chrome 131",
         characterTextures: [],
         companionTexture: undefined,
         lastCommandId: undefined,
