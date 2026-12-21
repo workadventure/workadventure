@@ -1,4 +1,3 @@
-version: "3.6"
 services:
   reverse-proxy:
     image: traefik:v3.6.1
@@ -31,6 +30,9 @@ services:
   play:
     image: thecodingmachine/workadventure-play:${VERSION}
     environment:
+      - DESKTOP_APP_RECOMMENDED_VERSION
+      - DESKTOP_APP_MINIMUM_VERSION
+      - DESKTOP_APP_DOWNLOAD_URL
       - DEBUG_MODE
       - JITSI_URL
       - JITSI_PRIVATE_MODE
@@ -48,20 +50,21 @@ services:
       - MAX_PER_GROUP
       - MAX_USERNAME_LENGTH
       - DISABLE_ANONYMOUS
-      - DISABLE_NOTIFICATIONS
       - SECRET_KEY
       - API_URL=back:50051
       - FRONT_URL=/
       - INTERNAL_MAP_STORAGE_URL=http://map-storage:3000
       - PUBLIC_MAP_STORAGE_URL=https://${DOMAIN}/map-storage
       - START_ROOM_URL
-      - OPENID_PROMPT=login
+      - OPENID_PROMPT
+      - OPENID_LOGIN_BUTTON_PROMPT
       - OPENID_WOKA_NAME_POLICY
       - OPENID_CLIENT_ID
       - OPENID_CLIENT_SECRET
       - OPENID_CLIENT_ISSUER
       - OPENID_PROFILE_SCREEN_PROVIDER
       - OPENID_SCOPE
+      - OPENID_ACCESS_TYPE
       - OPENID_USERNAME_CLAIM
       - OPENID_LOCALE_CLAIM
       - OPENID_LOGOUT_REDIRECT_URL
@@ -70,8 +73,10 @@ services:
       - ENABLE_CHAT_UPLOAD
       - ENABLE_CHAT_ONLINE_LIST
       - ENABLE_CHAT_DISCONNECTED_LIST
+      - CLIENT_DISCONNECTION_RETENTION_MS
+      - REDIS_HOST=redis
       - ENABLE_TUTORIAL=${ENABLE_TUTORIAL:-true}
-      - UPLOADER_URL=/uploader
+      - ONBOARDING_URL
       # Report issues menu
       - ENABLE_REPORT_ISSUES_MENU=${ENABLE_REPORT_ISSUES_MENU}
       - REPORT_ISSUES_URL=${REPORT_ISSUES_URL}
@@ -91,7 +96,6 @@ services:
       - SENTRY_RELEASE=${SENTRY_RELEASE}
       - SENTRY_TRACES_SAMPLE_RATE=${SENTRY_TRACES_SAMPLE_RATE}
       - WOKA_SPEED
-      - FEATURE_FLAG_BROADCAST_AREAS=${FEATURE_FLAG_BROADCAST_AREAS}
       # Tools integration
       - KLAXOON_ENABLED=${KLAXOON_ENABLED}
       - KLAXOON_CLIENT_ID=${KLAXOON_CLIENT_ID}
@@ -115,14 +119,19 @@ services:
       - MATRIX_PUBLIC_URI
       - MATRIX_ADMIN_USER
       - MATRIX_ADMIN_PASSWORD
+      - MATRIX_ADMIN_ACCESS_TOKEN
       - MATRIX_DOMAIN
+      - LIVEKIT_API_KEY
+      - LIVEKIT_API_SECRET
       - LIVEKIT_RECORDING_S3_ENDPOINT
       - LIVEKIT_RECORDING_S3_ACCESS_KEY
       - LIVEKIT_RECORDING_S3_SECRET_KEY
       - LIVEKIT_RECORDING_S3_REGION
       - LIVEKIT_RECORDING_S3_BUCKET
       - LIVEKIT_RECORDING_S3_CDN_ENDPOINT
+      - LIVEKIT_PIXEL_DENSITY=${LIVEKIT_PIXEL_DENSITY:-}
       - MAX_DISPLAYED_VIDEOS
+      - PROXIMITY_FILE_TRANSFER_MAX_USERS
     labels:
       traefik.enable: "true"
 
@@ -141,6 +150,10 @@ services:
       traefik.http.routers.play-ws.entryPoints: "web"
       traefik.http.routers.play-ws.service: play-ws
       traefik.http.services.play-ws.loadbalancer.server.port: "3001"
+      traefik.http.services.play-ws.loadbalancer.sticky.cookie: "true"
+      traefik.http.services.play-ws.loadbalancer.sticky.cookie.name: "wa_ws_affinity"
+      traefik.http.services.play-ws.loadbalancer.sticky.cookie.httpOnly: "true"
+      traefik.http.services.play-ws.loadbalancer.sticky.cookie.sameSite: "lax"
 
       traefik.http.routers.play-ws-ssl.rule: "Host(`${DOMAIN}`) && PathPrefix(`/ws/`)"
       traefik.http.routers.play-ws-ssl.entryPoints: "websecure"
@@ -214,39 +227,6 @@ services:
       traefik.http.routers.back-ssl.tls.certresolver: "myresolver"
     restart: ${RESTART_POLICY}
 
-  uploader:
-    image: thecodingmachine/workadventure-uploader:${VERSION}
-    environment:
-      - UPLOADER_URL=https://${DOMAIN}/uploader
-      #AWS
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
-      - AWS_BUCKET=${AWS_BUCKET}
-      - AWS_URL=${AWS_URL}
-      - AWS_ENDPOINT=${AWS_ENDPOINT}
-      #REDIS
-      - REDIS_HOST=${UPLOADER_REDIS_HOST}
-      - REDIS_PORT=${UPLOADER_REDIS_PORT}
-      #CHAT
-      - ADMIN_API_URL=${ADMIN_API_URL}
-      - ENABLE_CHAT_UPLOAD=${ENABLE_CHAT_UPLOAD}
-      - UPLOAD_MAX_FILESIZE=${UPLOAD_MAX_FILESIZE}
-    labels:
-      traefik.enable: "true"
-      traefik.http.middlewares.strip-uploader-prefix.stripprefix.prefixes: "/uploader"
-      traefik.http.routers.uploader.rule: "Host(`${DOMAIN}`) && PathPrefix(`/uploader`)"
-      traefik.http.routers.uploader.middlewares: "strip-uploader-prefix@docker"
-      traefik.http.routers.uploader.entryPoints: "web"
-      traefik.http.services.uploader.loadbalancer.server.port: "8080"
-      traefik.http.routers.uploader-ssl.middlewares: "strip-uploader-prefix@docker"
-      traefik.http.routers.uploader-ssl.rule: "Host(`${DOMAIN}`) && PathPrefix(`/uploader`)"
-      traefik.http.routers.uploader-ssl.entryPoints: "websecure"
-      traefik.http.routers.uploader-ssl.service: "uploader"
-      traefik.http.routers.uploader-ssl.tls: "true"
-      traefik.http.routers.uploader-ssl.tls.certresolver: "myresolver"
-    restart: ${RESTART_POLICY}
-
   icon:
     image: matthiasluedtke/iconserver:v3.21.0
     labels:
@@ -284,7 +264,7 @@ services:
     environment:
       API_URL: back:50051
       PROMETHEUS_AUTHORIZATION_TOKEN: "$PROMETHEUS_AUTHORIZATION_TOKEN"
-      AUTHENTICATION_STRATEGY: "$MAP_STORAGE_AUTHENTICATION_STRATEGY"
+      AUTHENTICATION_STRATEGY: "${MAP_STORAGE_AUTHENTICATION_STRATEGY:-}"
       ENABLE_BEARER_AUTHENTICATION: "$MAP_STORAGE_ENABLE_BEARER_AUTHENTICATION"
       ENABLE_BASIC_AUTHENTICATION: "$MAP_STORAGE_ENABLE_BASIC_AUTHENTICATION"
       ENABLE_DIGEST_AUTHENTICATION: "$MAP_STORAGE_ENABLE_DIGEST_AUTHENTICATION"

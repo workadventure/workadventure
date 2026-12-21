@@ -3,40 +3,31 @@
     import { onDestroy, onMount } from "svelte";
     import { menuInputFocusStore } from "../../Stores/MenuInputFocusStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
-    import { AdminMessageEventTypes } from "../../Connection/AdminMessagesService";
     import type { PlayGlobalMessageInterface } from "../../Connection/ConnexionModels";
     import { LL } from "../../../i18n/i18n-svelte";
 
-    //toolbar
-    const toolbarOptions = [
-        ["bold", "italic", "underline", "strike"], // toggled buttons
-        ["blockquote", "code-block"],
-
-        [{ header: 1 }, { header: 2 }], // custom button values
-        [{ list: "ordered" }, { list: "bullet" }],
-        [{ script: "sub" }, { script: "super" }], // superscript/subscript
-        [{ indent: "-1" }, { indent: "+1" }], // outdent/indent
-        [{ direction: "rtl" }], // text direction
-
-        [{ size: ["small", false, "large", "huge"] }], // custom dropdown
-        [{ header: [1, 2, 3, 4, 5, 6, false] }],
-
-        [{ color: [] }, { background: [] }], // dropdown with defaults from theme
-        [{ font: [] }],
-        [{ align: [] }],
-
-        ["clean"], // remove formatting button
-
-        ["link", "image", "video"],
-    ];
+    // A reduced toolbar: an announcement is a few lines, not a page.
+    const toolbarOptions = [["bold", "italic"], ["link"], [{ list: "ordered" }, { list: "bullet" }], ["clean"]];
 
     const gameScene = gameManager.getCurrentGameScene();
-    const MESSAGE_TYPE = AdminMessageEventTypes.admin;
+    const MESSAGE_TYPE = "message";
     let quill: Quill;
-    let QUILL_EDITOR: HTMLDivElement;
+    let QUILL_EDITOR: HTMLDivElement | undefined = $state();
 
-    export const handleSending = {
-        sendTextMessage(broadcastToWorld: boolean) {
+    export type TextGlobalMessageHandle = {
+        sendTextMessage(broadcastToWorld: boolean, joinUrl?: string): void;
+    };
+
+    interface Props {
+        handleSending?: TextGlobalMessageHandle;
+        /** Called with the Quill delta (as JSON) on every change, or "" when the editor is empty. */
+        onchange?: (delta: string) => void;
+    }
+
+    let { handleSending = $bindable(), onchange }: Props = $props();
+
+    handleSending = {
+        sendTextMessage(broadcastToWorld: boolean, joinUrl = "") {
             if (gameScene == undefined) {
                 return;
             }
@@ -46,6 +37,7 @@
                 type: MESSAGE_TYPE,
                 content: text,
                 broadcastToWorld: broadcastToWorld,
+                joinUrl,
             };
 
             quill.deleteText(0, quill.getLength());
@@ -53,31 +45,39 @@
         },
     };
 
+    function onTextChange() {
+        onchange?.(quill.getText().trim() === "" ? "" : JSON.stringify(quill.getContents()));
+    }
+
     //Quill
     onMount(() => {
+        if (!QUILL_EDITOR) {
+            return;
+        }
         quill = new Quill(QUILL_EDITOR, {
             placeholder: $LL.menu.globalMessage.enter(),
             theme: "snow",
+            // Also what a paste may bring in: the toolbar alone does not restrict it.
+            formats: ["bold", "italic", "link", "list"],
             modules: {
                 toolbar: toolbarOptions,
             },
         });
+        quill.on("text-change", onTextChange);
         menuInputFocusStore.set(true);
     });
 
     onDestroy(() => {
+        quill?.off("text-change", onTextChange);
         menuInputFocusStore.set(false);
     });
 </script>
 
 <section class="section-input-send-text test">
-    <div class="input-send-text" role="textbox" bind:this={QUILL_EDITOR} />
+    <div class="input-send-text" role="textbox" bind:this={QUILL_EDITOR}></div>
 </section>
 
-<style lang="scss">
-    @use "../../style/breakpoints.scss" as *;
-    @import "quill/dist/quill.snow.css";
-
+<style>
     section.section-input-send-text {
         --height-toolbar: 20%;
         height: 100%;
@@ -141,7 +141,7 @@
         }
     }
 
-    @include media-breakpoint-up(md) {
+    @media only screen and (max-width: 991px) {
         section.section-input-send-text {
             --height-toolbar: 30%;
 

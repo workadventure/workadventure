@@ -4,6 +4,7 @@ import { arrayEmoji } from "../Stores/Utils/emojiSchema";
 import type { RequestedStatus } from "../Rules/StatusRules/statusRules";
 import { requestedStatusFactory } from "../Rules/StatusRules/StatusFactory/RequestedStatusFactory";
 import { INITIAL_SIDEBAR_WIDTH } from "../Stores/ChatStore";
+import { desktopCanNotify } from "../Api/Desktop/desktopCanNotify";
 import type { LocalUser } from "./LocalUser";
 import { areCharacterTexturesValid, isUserNameValid } from "./LocalUserUtils";
 
@@ -37,30 +38,50 @@ const cameraPrivacySettings = "cameraPrivacySettings";
 const microphonePrivacySettings = "microphonePrivacySettings";
 const emojiFavorite = "emojiFavorite";
 const speakerDeviceId = "speakerDeviceId";
+const ignoredNewMediaDeviceIdsKey = "ignoredNewMediaDeviceIds";
 const matrixUserId = "matrixUserId";
 const matrixAccessToken = "matrixAccessToken";
 const matrixAccessTokenExpireDate = "matrixAccessTokenExpireDate";
 const matrixRefreshToken = "matrixRefreshToken";
 const matrixDeviceId = "matrixDeviceId";
 const matrixLoginToken = "matrixLoginToken";
+const matrixStoresNeedClearing = "matrixStoresNeedClearing";
+const matrixSessionOwner = "matrixSessionOwner";
 const requestedStatus = "RequestedStatus";
 const matrixGuest = "matrixGuest";
+const pwaInstallPromptShownKey = "workadventure_pwa_install_prompt_shown";
+const startsKey = "workadventure_starts";
 const volumeProximityDiscussion = "volumeProximityDiscussion";
 const foldersOpened = "foldersOpened";
+const ignoredSuggestedRoomIdsKey = "ignoredSuggestedRoomIds";
 const cameraContainerHeightKey = "cameraContainerHeight";
 const chatSideBarWidthKey = "chatSideBarWidth";
+const chatRoomListWidthKey = "chatRoomListWidth";
 const mapEditorSideBarWidthKey = "mapEditorSideBarWidthKey";
 const bubbleSound = "bubbleSound";
+const notAskAgainHelpWebRtcSettingsPopup = "notAskAgainHelpWebRtcSettingsPopup";
+const duplicateUserDontRemindKey = "workadventure_duplicate_user_dont_remind";
+const recordingsViewMode = "wa-recordings-view-mode";
+export const languageKey = "language";
 const videoQualityKey = "videoQuality";
 const screenShareQualityKey = "screenShareQuality";
 const bandwidthConstrainedScreenSharePreferenceKey = "bandwidthConstrainedScreenSharePreference";
+const codecRetryTimesKey = "codecRetryTimes";
 const legacyVideoBandwidthKey = "videoBandwidth";
 const legacyScreenShareBandwidthKey = "screenShareBandwidth";
-
+const noiseSuppressionEnabledKey = "noiseSuppressionEnabled";
+const noiseSuppressionProviderKey = "noiseSuppressionProvider";
+const noiseSuppressionEngineKey = "noiseSuppressionEngine";
+const microphoneAutoGainControlKey = "microphoneAutoGainControl";
+const microphoneEchoCancellationKey = "microphoneEchoCancellation";
+const microphoneBrowserNoiseSuppressionKey = "microphoneBrowserNoiseSuppression";
 const INITIAL_MAP_EDITOR_SIDEBAR_WIDTH = 448;
 
 export type VideoQualitySetting = "low" | "recommended" | "high";
 export type BandwidthConstrainedPreference = "maintain-framerate" | "maintain-resolution" | "balanced";
+export type NoiseSuppressionProvider = "workadventure" | "voiceIsolation";
+/** The model behind the "workadventure" provider: DeepFilterNet3 (48 kHz, default) or the legacy DTLN (16 kHz). */
+export type NoiseSuppressionEngine = "deepfilternet" | "dtln";
 
 const JwtAuthToken = z
     .object({
@@ -80,6 +101,49 @@ interface PlayerVariable {
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
+    /** Last in-session display name (from {@link #setName} or {@link #notifyPlayerDisplayNameChanged}). */
+    private latestSessionDisplayName: string | undefined;
+    private displayNameListeners = new Set<(name: string) => void>();
+
+    private emitDisplayNameListeners(name: string): void {
+        for (const listener of this.displayNameListeners) {
+            try {
+                listener(name);
+            } catch (e) {
+                console.error("LocalUserStore displayName listener", e);
+            }
+        }
+    }
+
+    /**
+     * Subscribe to display name changes (persisted name via {@link #setName} or session updates via
+     * {@link #notifyPlayerDisplayNameChanged}).
+     */
+    subscribeDisplayNameChange(listener: (name: string) => void): () => void {
+        this.displayNameListeners.add(listener);
+        return () => {
+            this.displayNameListeners.delete(listener);
+        };
+    }
+
+    /**
+     * Notifies display name listeners without persisting to localStorage (e.g. when the name is set
+     * on the game manager only after a successful server-side save).
+     */
+    notifyPlayerDisplayNameChanged(name: string): void {
+        const trimmed = name.trim();
+        this.latestSessionDisplayName = trimmed;
+        this.emitDisplayNameListeners(trimmed);
+    }
+
+    /**
+     * Effective display name for Matrix profile sync: in-session name (including OpenID / API flows
+     * that only update the game manager) or persisted {@link #getName}.
+     */
+    getDisplayNameForMatrixProfile(): string | undefined {
+        const s = this.latestSessionDisplayName?.trim() || this.getName()?.trim();
+        return s || undefined;
+    }
 
     saveUser(localUser: LocalUser) {
         localStorage.setItem("localUser", JSON.stringify(localUser));
@@ -92,7 +156,9 @@ class LocalUserStore {
 
     setName(name: string): void {
         this.name = name;
+        this.latestSessionDisplayName = name.trim();
         localStorage.setItem(playerNameKey, name);
+        this.emitDisplayNameListeners(name);
     }
 
     getName(): string | null {
@@ -186,6 +252,57 @@ class LocalUserStore {
         return localStorage.getItem(helpCameraSettingsShown) === "1";
     }
 
+    setNotAskAgainHelpWebRtcSettingsPopup(value: boolean): void {
+        localStorage.setItem(notAskAgainHelpWebRtcSettingsPopup, value.toString());
+    }
+
+    getNotAskAgainHelpWebRtcSettingsPopup(): boolean {
+        return localStorage.getItem(notAskAgainHelpWebRtcSettingsPopup) === "true";
+    }
+
+    setDuplicateUserDontRemind(value: boolean): void {
+        localStorage.setItem(duplicateUserDontRemindKey, value ? "1" : "0");
+    }
+
+    getDuplicateUserDontRemind(): boolean {
+        return localStorage.getItem(duplicateUserDontRemindKey) === "1";
+    }
+
+    setRecordingsViewMode(value: "list" | "card"): void {
+        localStorage.setItem(recordingsViewMode, value);
+    }
+
+    getRecordingsViewMode(): string | null {
+        return localStorage.getItem(recordingsViewMode);
+    }
+
+    setLanguage(value: string): void {
+        localStorage.setItem(languageKey, value);
+    }
+
+    getLanguage(): string | null {
+        return localStorage.getItem(languageKey);
+    }
+
+    /** Counts one more start of WorkAdventure in this browser (a page load), and returns how many there were. */
+    countStart(): number {
+        const starts = (parseInt(localStorage.getItem(startsKey) ?? "", 10) || 0) + 1;
+        localStorage.setItem(startsKey, String(starts));
+        return starts;
+    }
+
+    hasPwaInstallPromptBeenShown(): boolean {
+        return localStorage.getItem(pwaInstallPromptShownKey) === "1";
+    }
+
+    setPwaInstallPromptShown(): void {
+        localStorage.setItem(pwaInstallPromptShownKey, "1");
+    }
+
+    clearPwaInstallPromptShown(): void {
+        localStorage.removeItem(pwaInstallPromptShownKey);
+    }
+
     setFullscreen(value: boolean): void {
         localStorage.setItem(fullscreenKey, value.toString());
     }
@@ -220,7 +337,7 @@ class LocalUserStore {
         localStorage.setItem(decreaseAudioPlayerVolumeWhileTalking, value.toString());
     }
     getDecreaseAudioPlayerVolumeWhileTalking(): boolean {
-        return localStorage.getItem(decreaseAudioPlayerVolumeWhileTalking) === "true";
+        return localStorage.getItem(decreaseAudioPlayerVolumeWhileTalking) !== "false";
     }
 
     setDisableAnimations(value: boolean): void {
@@ -295,7 +412,7 @@ class LocalUserStore {
                 .map(function (c) {
                     return "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2);
                 })
-                .join("")
+                .join(""),
         );
 
         return JSON.parse(jsonPayload);
@@ -305,8 +422,18 @@ class LocalUserStore {
         localStorage.setItem(notification, value.toString());
     }
 
+    /**
+     * An explicit choice ("true" / "false") always wins. With no choice yet, notifications are on
+     * in the desktop app (installing it is the consent, and the browser permission prompt that
+     * writes this key never shows there) and off on the web. Nothing is written here, so "never
+     * chosen" stays distinguishable from "chosen".
+     */
     getNotification(): boolean {
-        return localStorage.getItem(notification) === "true";
+        const value = localStorage.getItem(notification);
+        if (value === null) {
+            return desktopCanNotify();
+        }
+        return value === "true";
     }
 
     setAllowPictureInPicture(value: boolean): void {
@@ -360,6 +487,35 @@ class LocalUserStore {
         this.setFoldersOpened(folders);
     }
 
+    getIgnoredSuggestedRoomIds(): Set<string> {
+        try {
+            const raw = localStorage.getItem(ignoredSuggestedRoomIdsKey);
+            if (!raw) {
+                return new Set();
+            }
+            const parsed = JSON.parse(raw) as unknown;
+            if (!Array.isArray(parsed)) {
+                return new Set();
+            }
+            return new Set(parsed.filter((id): id is string => typeof id === "string" && id.length > 0));
+        } catch {
+            return new Set();
+        }
+    }
+
+    addIgnoredSuggestedRoom(roomId: string): void {
+        if (!roomId) {
+            return;
+        }
+        const set = this.getIgnoredSuggestedRoomIds();
+        set.add(roomId);
+        localStorage.setItem(ignoredSuggestedRoomIdsKey, JSON.stringify([...set]));
+    }
+
+    clearIgnoredSuggestedRoomIds(): void {
+        localStorage.removeItem(ignoredSuggestedRoomIdsKey);
+    }
+
     setPreferredVideoInputDevice(deviceId?: string) {
         if (deviceId === undefined) {
             localStorage.removeItem(preferredVideoInputDevice);
@@ -398,28 +554,55 @@ class LocalUserStore {
         return deviceId;
     }
 
+    getIgnoredNewMediaDeviceIds(): Set<string> {
+        try {
+            const raw = localStorage.getItem(ignoredNewMediaDeviceIdsKey);
+            if (!raw) {
+                return new Set();
+            }
+            const parsed = JSON.parse(raw) as unknown;
+            if (!Array.isArray(parsed)) {
+                return new Set();
+            }
+            return new Set(parsed.filter((id): id is string => typeof id === "string" && id.length > 0));
+        } catch {
+            return new Set();
+        }
+    }
+
+    addIgnoredNewMediaDeviceId(deviceId: string): void {
+        if (!deviceId) {
+            return;
+        }
+        const set = this.getIgnoredNewMediaDeviceIds();
+        set.add(deviceId);
+        localStorage.setItem(ignoredNewMediaDeviceIdsKey, JSON.stringify([...set]));
+    }
+
     setCameraPrivacySettings(option: boolean) {
         localStorage.setItem(cameraPrivacySettings, option.toString());
     }
 
-    getCameraPrivacySettings() {
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(cameraPrivacySettings) == null) {
-            localStorage.setItem(cameraPrivacySettings, "false");
+    /** Returns the camera privacy setting, or the given default if the user has not stored a preference yet. */
+    getCameraPrivacySettings(defaultCameraPrivacySettings: boolean = false) {
+        const storedValue = localStorage.getItem(cameraPrivacySettings);
+        if (storedValue == null) {
+            return defaultCameraPrivacySettings;
         }
-        return localStorage.getItem(cameraPrivacySettings) === "true";
+        return storedValue === "true";
     }
 
     setMicrophonePrivacySettings(option: boolean) {
         localStorage.setItem(microphonePrivacySettings, option.toString());
     }
 
-    getMicrophonePrivacySettings() {
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(microphonePrivacySettings) == null) {
-            localStorage.setItem(microphonePrivacySettings, "true");
+    /** Returns the microphone privacy setting, or the given default if the user has not stored a preference yet. */
+    getMicrophonePrivacySettings(defaultMicrophonePrivacySettings: boolean = true) {
+        const storedValue = localStorage.getItem(microphonePrivacySettings);
+        if (storedValue == null) {
+            return defaultMicrophonePrivacySettings;
         }
-        return localStorage.getItem(microphonePrivacySettings) === "true";
+        return storedValue === "true";
     }
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
@@ -438,7 +621,7 @@ class LocalUserStore {
                         if (isPublicStr === undefined || value === undefined) {
                             console.error(
                                 'Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format. Got: ',
-                                storedValue
+                                storedValue,
                             );
                             continue;
                         }
@@ -474,7 +657,7 @@ class LocalUserStore {
                         } catch (err) {
                             console.info(
                                 "getAllUserProperties => value cannot be parsed to JSON, undefined returned.",
-                                err
+                                err,
                             );
                             valueReturned = undefined;
                         }
@@ -494,7 +677,7 @@ class LocalUserStore {
         value: unknown,
         context: string,
         isPublic: boolean,
-        expire: number | undefined
+        expire: number | undefined,
     ): void {
         const key = userProperties + "_" + context + "__|__" + name;
 
@@ -622,6 +805,25 @@ class LocalUserStore {
         return "maintain-resolution";
     }
 
+    // When each video codec the browser called not smooth was last tried again, keyed by direction and codec
+    // ("encode:vp9"), as a timestamp
+    getCodecRetryTimes(): Record<string, number> {
+        try {
+            const raw = localStorage.getItem(codecRetryTimesKey);
+            if (!raw) {
+                return {};
+            }
+            const parsed = z.record(z.number()).safeParse(JSON.parse(raw));
+            return parsed.success ? parsed.data : {};
+        } catch {
+            return {};
+        }
+    }
+
+    setCodecRetryTime(codec: string, time: number): void {
+        localStorage.setItem(codecRetryTimesKey, JSON.stringify({ ...this.getCodecRetryTimes(), [codec]: time }));
+    }
+
     // Background transformation settings
     setBackgroundMode(value: string) {
         localStorage.setItem("backgroundMode", value);
@@ -648,12 +850,62 @@ class LocalUserStore {
         return localStorage.getItem("backgroundImage");
     }
 
-    setBackgroundVideo(value: string) {
-        localStorage.setItem("backgroundVideo", value);
+    setNoiseSuppressionEnabled(value: boolean) {
+        localStorage.setItem(noiseSuppressionEnabledKey, value.toString());
     }
 
-    getBackgroundVideo(): string | null {
-        return localStorage.getItem("backgroundVideo");
+    getNoiseSuppressionEnabled(): boolean {
+        if (localStorage.getItem(noiseSuppressionProviderKey) === "browser") {
+            localStorage.setItem(noiseSuppressionEnabledKey, "false");
+            localStorage.setItem(noiseSuppressionProviderKey, "workadventure");
+            return false;
+        }
+        // On by default: only an explicit "false" turns it off.
+        return localStorage.getItem(noiseSuppressionEnabledKey) !== "false";
+    }
+
+    setNoiseSuppressionProvider(value: NoiseSuppressionProvider) {
+        localStorage.setItem(noiseSuppressionProviderKey, value);
+    }
+
+    getNoiseSuppressionProvider(): NoiseSuppressionProvider {
+        const value = localStorage.getItem(noiseSuppressionProviderKey);
+        if (value === "voiceIsolation" || value === "workadventure") {
+            return value;
+        }
+        return "workadventure";
+    }
+
+    setNoiseSuppressionEngine(value: NoiseSuppressionEngine) {
+        localStorage.setItem(noiseSuppressionEngineKey, value);
+    }
+
+    getNoiseSuppressionEngine(): NoiseSuppressionEngine {
+        return localStorage.getItem(noiseSuppressionEngineKey) === "dtln" ? "dtln" : "deepfilternet";
+    }
+
+    setMicrophoneAutoGainControl(value: boolean) {
+        localStorage.setItem(microphoneAutoGainControlKey, value.toString());
+    }
+
+    getMicrophoneAutoGainControl(): boolean {
+        return localStorage.getItem(microphoneAutoGainControlKey) !== "false";
+    }
+
+    setMicrophoneEchoCancellation(value: boolean) {
+        localStorage.setItem(microphoneEchoCancellationKey, value.toString());
+    }
+
+    getMicrophoneEchoCancellation(): boolean {
+        return localStorage.getItem(microphoneEchoCancellationKey) !== "false";
+    }
+
+    setMicrophoneBrowserNoiseSuppression(value: boolean) {
+        localStorage.setItem(microphoneBrowserNoiseSuppressionKey, value.toString());
+    }
+
+    getMicrophoneBrowserNoiseSuppression(): boolean {
+        return localStorage.getItem(microphoneBrowserNoiseSuppressionKey) !== "false";
     }
 
     getRequestedStatus(): RequestedStatus | null {
@@ -735,16 +987,55 @@ class LocalUserStore {
         return localStorage.getItem(matrixDeviceId + "_" + userUuid) ?? "";
     }
 
-    setMatrixLoginToken(value: string | null) {
-        if (value !== null) {
-            localStorage.setItem(matrixLoginToken, value);
+    /** The uuid of the WorkAdventure user who opened the stored Matrix session. */
+    getMatrixSessionOwner(): string | null {
+        return localStorage.getItem(matrixSessionOwner);
+    }
+
+    setMatrixSessionOwner(userUuid: string | null) {
+        if (userUuid !== null) {
+            localStorage.setItem(matrixSessionOwner, userUuid);
         } else {
-            localStorage.removeItem(matrixLoginToken);
+            localStorage.removeItem(matrixSessionOwner);
         }
     }
 
-    getMatrixLoginToken() {
-        return localStorage.getItem(matrixLoginToken);
+    /**
+     * Older versions stored the single-use Matrix login token, which is now exchanged as soon as the page lands with
+     * it and kept in memory only. Drops the one they may have left behind.
+     */
+    removeLegacyMatrixLoginToken() {
+        localStorage.removeItem(matrixLoginToken);
+    }
+
+    /** Whether the Matrix stores (IndexedDB) still hold the data of the Matrix user who used this browser before. */
+    getMatrixStoresNeedClearing(): boolean {
+        return localStorage.getItem(matrixStoresNeedClearing) === "true";
+    }
+
+    setMatrixStoresNeedClearing(value: boolean) {
+        if (value) {
+            localStorage.setItem(matrixStoresNeedClearing, "true");
+        } else {
+            localStorage.removeItem(matrixStoresNeedClearing);
+        }
+    }
+
+    /**
+     * Forgets everything that identifies the current Matrix session.
+     *
+     * Called on logout, and whenever the homeserver tells us the session is dead: credentials left behind
+     * are replayed on the next page load, and MatrixClientWrapper only resets its stores when the stored
+     * user id differs from the one it just logged in with - so a leftover user id would restore the broken
+     * session instead of starting over. The device id is deliberately kept: it is stored per user and the
+     * next login overwrites it with the one the homeserver hands out.
+     */
+    clearMatrixSession() {
+        this.setMatrixSessionOwner(null);
+        this.setMatrixUserId(null);
+        this.setMatrixAccessToken(null);
+        this.setMatrixRefreshToken(null);
+        this.setMatrixAccessTokenExpireDate(null);
     }
 
     //TODO : Remove duplicate code (getMatrixUserId) and change matrix id to chatID in localStorage
@@ -791,6 +1082,15 @@ class LocalUserStore {
         }
         const floatValue = parseFloat(value);
         return isNaN(floatValue) ? INITIAL_SIDEBAR_WIDTH : floatValue;
+    }
+
+    setChatRoomListWidth(width: number): void {
+        localStorage.setItem(chatRoomListWidthKey, width.toString());
+    }
+
+    getChatRoomListWidth(): number | undefined {
+        const floatValue = parseFloat(localStorage.getItem(chatRoomListWidthKey) ?? "");
+        return isNaN(floatValue) ? undefined : floatValue;
     }
 
     setMapEditorSideBarWidth(width: number): void {

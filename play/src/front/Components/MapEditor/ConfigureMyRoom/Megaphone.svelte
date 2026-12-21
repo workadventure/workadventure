@@ -14,19 +14,28 @@
     import InputSwitch from "../../Input/InputSwitch.svelte";
     import SoundSelect from "../../Input/SoundSelect.svelte";
     import { resolveUrlPlaceholders } from "../../../Utils/UrlPlaceholderResolver";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { IconInfoCircle } from "@wa-icons";
     const DEFAULT_MEGAPHONE_NOTIFICATION_SOUND_URL = "/resources/objects/megaphone/megaphone1.mp3";
 
     const currentMegaphoneSettings = gameManager.getCurrentGameScene().wamFile?.settings?.megaphone;
 
-    let enabled: boolean = currentMegaphoneSettings?.enabled ?? false;
+    let enabled: boolean = $state(currentMegaphoneSettings?.enabled ?? false);
     const oldRights: string[] = currentMegaphoneSettings?.rights ?? [];
-    let rights: InputTagOption[] = [];
-    let title: string = currentMegaphoneSettings?.title ?? "MyMegaphone";
-    let scope: string = currentMegaphoneSettings?.scope ?? "WORLD";
-    let enableSoundNotifications: boolean = currentMegaphoneSettings?.enableSoundNotifications ?? true;
-    let notificationSoundUrl: string =
-        currentMegaphoneSettings?.notificationSoundUrl ?? DEFAULT_MEGAPHONE_NOTIFICATION_SOUND_URL;
+    const oldRecordingRights: string[] = currentMegaphoneSettings?.recording?.rights ?? [];
+    let rights: InputTagOption[] = $state(
+        oldRights.map((right) => ({ value: right, label: right.toLocaleUpperCase(), created: undefined })),
+    );
+    let recordingEnabled: boolean = $state(currentMegaphoneSettings?.recording?.enabled ?? false);
+    let recordingRights: InputTagOption[] = $state(
+        oldRecordingRights.map((right) => ({ value: right, label: right.toLocaleUpperCase(), created: undefined })),
+    );
+    let title: string = $state(currentMegaphoneSettings?.title ?? "MyMegaphone");
+    let scope: string = $state(currentMegaphoneSettings?.scope ?? "WORLD");
+    let enableSoundNotifications: boolean = $state(currentMegaphoneSettings?.enableSoundNotifications ?? true);
+    let notificationSoundUrl: string = $state(
+        currentMegaphoneSettings?.notificationSoundUrl ?? DEFAULT_MEGAPHONE_NOTIFICATION_SOUND_URL,
+    );
     let scopes = [
         { value: "ROOM", label: $LL.mapEditor.settings.megaphone.inputs.room() },
         { value: "WORLD", label: $LL.mapEditor.settings.megaphone.inputs.world() },
@@ -41,25 +50,32 @@
         { value: "/resources/objects/megaphone/megaphone7.mp3", label: "Megaphone 7" },
         { value: "/resources/objects/megaphone/megaphone8.mp3", label: "Megaphone 8" },
     ];
-    const hasCustomNotificationSound = !baseNotificationSoundOptions.some(
-        (option) => option.value === notificationSoundUrl
+    let hasCustomNotificationSound = $derived(
+        !baseNotificationSoundOptions.some((option) => option.value === notificationSoundUrl),
     );
-    let notificationSoundOptions = hasCustomNotificationSound
-        ? baseNotificationSoundOptions.concat([
-              { value: notificationSoundUrl, label: $LL.mapEditor.settings.megaphone.inputs.notificationSoundCustom() },
-          ])
-        : baseNotificationSoundOptions;
+    let notificationSoundOptions = $derived(
+        hasCustomNotificationSound
+            ? baseNotificationSoundOptions.concat([
+                  {
+                      value: notificationSoundUrl,
+                      label: $LL.mapEditor.settings.megaphone.inputs.notificationSoundCustom(),
+                  },
+              ])
+            : baseNotificationSoundOptions,
+    );
 
-    let audienceVideoFeedbackActivated: boolean =
-        gameManager.getCurrentGameScene().wamFile?.settings?.megaphone?.audienceVideoFeedbackActivated ?? false;
+    let audienceVideoFeedbackActivated: boolean = $state(
+        gameManager.getCurrentGameScene().wamFile?.settings?.megaphone?.audienceVideoFeedbackActivated ?? false,
+    );
 
-    let loading = false;
+    let loading = $state(false);
 
-    let dynamicStrings = {
+    let dynamicStrings = $state({
         error: {
             title: "",
         },
-    };
+    });
+    let tagsPromise: Promise<InputTagOption[]> | undefined;
 
     async function save(): Promise<string> {
         if (loading) {
@@ -89,6 +105,10 @@
                         audienceVideoFeedbackActivated: audienceVideoFeedbackActivated,
                         notificationSoundUrl,
                         enableSoundNotifications,
+                        recording: {
+                            enabled: recordingEnabled,
+                            rights: (recordingRights || []).map((right) => right.value),
+                        },
                     } satisfies MegaphoneSettings,
                 },
             });
@@ -101,15 +121,18 @@
     }
 
     async function getTags(): Promise<InputTagOption[]> {
-        loading = true;
-        rights = oldRights.map((right) => ({ value: right, label: right.toLocaleUpperCase(), created: undefined }));
         const _tags = ((await gameManager.getCurrentGameScene().connection?.queryRoomTags()) ?? []).concat(
-            oldRights ?? []
+            oldRights ?? [],
+            oldRecordingRights ?? [],
         );
-        loading = false;
         return _tags
             .filter((item, index) => _tags.indexOf(item) === index)
             .map((tag) => ({ value: tag, label: tag.toLocaleUpperCase(), created: undefined }));
+    }
+
+    function ensureTags(): Promise<InputTagOption[]> {
+        tagsPromise ??= getTags();
+        return tagsPromise;
     }
 
     function resolveNotificationSoundUrl(rawUrl: string): string {
@@ -125,7 +148,9 @@
 </script>
 
 <div class="flex flex-wrap gap-x-4 items-center h-fit">
-    <InputSwitch id="megaphone-switch" bind:value={enabled} disabled={loading} />
+    <div {@attach onboarding("mapEditor.megaphone.enabled")}>
+        <InputSwitch id="megaphone-switch" bind:value={enabled} disabled={loading} />
+    </div>
     <h3 id="megaphone" style="color: white;">{$LL.mapEditor.settings.megaphone.title()}</h3>
 </div>
 
@@ -140,10 +165,15 @@
             label={$LL.mapEditor.settings.megaphone.inputs.spaceName()}
             placeholder="MySpace"
             bind:value={title}
-            onKeyPress={() => (dynamicStrings.error.title = "")}
+            onkeypress={() => (dynamicStrings.error.title = "")}
         />
 
-        <Select label={$LL.mapEditor.settings.megaphone.inputs.scope()} options={scopes} bind:value={scope} />
+        <Select
+            {@attach onboarding("mapEditor.megaphone.scope")}
+            label={$LL.mapEditor.settings.megaphone.inputs.scope()}
+            options={scopes}
+            bind:value={scope}
+        />
 
         <p class="help-text">
             <IconInfoCircle font-size="18" />
@@ -173,14 +203,16 @@
                 disabled={loading}
             />
         {/if}
-        {#await getTags()}
+        {#await ensureTags()}
             <PureLoader size={12} color="lighter-purple" customClass="h-full" />
         {:then tags}
-            <InputTags
-                label={$LL.mapEditor.settings.megaphone.inputs.rights()}
-                options={tags ?? []}
-                bind:value={rights}
-            />
+            <div {@attach onboarding("mapEditor.megaphone.rights")}>
+                <InputTags
+                    label={$LL.mapEditor.settings.megaphone.inputs.rights()}
+                    options={tags ?? []}
+                    bind:value={rights}
+                />
+            </div>
             <p class="help-text">
                 <IconInfoCircle font-size="18" />
                 {$LL.mapEditor.settings.megaphone.inputs.rightsHelper()}
@@ -212,6 +244,42 @@
             <IconInfoCircle font-size="18" />
             {$LL.mapEditor.settings.megaphone.inputs.audienceVideoFeedbackActivatedHelper()}
         </p>
+        <div class="space-y-4">
+            <div class="flex cursor-pointer items-center relative">
+                <InputSwitch
+                    id="megaphone-recording-switch"
+                    bind:value={recordingEnabled}
+                    label={$LL.mapEditor.settings.megaphone.inputs.recording.enable()}
+                    labelPosition="right"
+                    disabled={loading}
+                />
+            </div>
+            <p class="help-text">
+                <IconInfoCircle font-size="18" />
+                {$LL.mapEditor.settings.megaphone.inputs.recording.enableHelper()}
+            </p>
+            {#if recordingEnabled}
+                {#await ensureTags()}
+                    <PureLoader size={12} color="lighter-purple" customClass="h-full" />
+                {:then tags}
+                    <InputTags
+                        label={$LL.mapEditor.settings.megaphone.inputs.recording.rights()}
+                        options={tags ?? []}
+                        bind:value={recordingRights}
+                        testId="megaphone-recording-rights-input"
+                    />
+                    <p class="help-text">
+                        <IconInfoCircle font-size="18" />
+                        {$LL.mapEditor.settings.megaphone.inputs.recording.rightsHelper()}
+                    </p>
+                {:catch error}
+                    <p class="help-text text-danger-800">
+                        <IconInfoCircle font-size="18" />
+                        {error}
+                    </p>
+                {/await}
+            {/if}
+        </div>
     </div>
 {/if}
 <ButtonState promise={save} initialText={$LL.menu.settings.save()} loadingText="Saving" />

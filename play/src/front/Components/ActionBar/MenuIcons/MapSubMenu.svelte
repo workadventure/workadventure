@@ -4,6 +4,7 @@
     import { mapMenuVisibleStore, openedMenuStore } from "../../../Stores/MenuStore";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
+    import { inOnboardingPopover, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import MapSubMenuContent from "./MapSubMenuContent.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import { IconChevronDown, IconTools } from "@wa-icons";
@@ -15,37 +16,53 @@
     const inProfileMenu = getContext("profileMenu");
 
     // Useless properties. They are here only to avoid a warning because we set the "first" or "classList" prop on all the right menu items
-    // svelte-ignore unused-export-let
-    export let first: boolean | undefined = undefined;
-    // svelte-ignore unused-export-let
-    export let classList: string | undefined = undefined;
+    interface Props {
+        // svelte-ignore unused-export-let
+        first?: boolean;
+        // svelte-ignore unused-export-let
+        classList?: string;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    let { first = undefined, classList = undefined }: Props = $props();
 
     const [floatingUiRef, floatingUiContent, arrowAction] = createFloatingUiActions(
         {
             placement: "bottom-end",
             //strategy: 'fixed',
         },
-        8
+        8,
     );
 
     function closeMapMenu() {
         openedMenuStore.close("mapMenu");
     }
+
+    function onClickOutside(event: Event) {
+        // A tip points into this menu: a click in it must not close the menu.
+        if (!inOnboardingPopover(event)) {
+            closeMapMenu();
+        }
+    }
 </script>
 
 {#if $mapMenuVisibleStore}
     {#if !inProfileMenu}
-        <!-- svelte-ignore a11y-click-events-have-key-events -->
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
             data-testid="map-menu"
-            class="items-center relative cursor-pointer pointer-events-auto"
+            class="items-center relative cursor-pointer pointer-events-auto ps-2 pe-2"
             use:floatingUiRef
-            on:click|preventDefault={() => {
+            onclick={(event) => {
+                event.preventDefault();
                 openedMenuStore.toggle("mapMenu");
             }}
         >
-            <div class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2">
+            <div
+                class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2"
+                {@attach onboarding("actionBar.mapMenu")}
+            >
                 <div
                     class="flex items-center h-full group-hover:bg-white/10mr group-hover:rounded pl-4 pr-4 gap-2 hover:bg-white/10"
                 >
@@ -59,7 +76,7 @@
                     </div>
 
                     <IconChevronDown
-                        stroke={2}
+                        stroke="2"
                         class="h-4 w-4 aspect-square transition-all opacity-50 {$openedMenuStore === 'mapMenu'
                             ? 'rotate-180'
                             : ''}"
@@ -74,9 +91,9 @@
                 class="absolute bg-contrast/80 backdrop-blur rounded-md w-auto max-w-full text-white"
                 data-testid="map-sub-menu"
                 use:floatingUiContent
-                use:clickOutside={closeMapMenu}
+                use:clickOutside={onClickOutside}
             >
-                <div use:arrowAction />
+                <div use:arrowAction></div>
                 <div class="p-1 m-0">
                     <MapSubMenuContent />
                 </div>

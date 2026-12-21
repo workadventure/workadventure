@@ -3,6 +3,10 @@ import type { BaseTranslation } from "../i18n-types";
 const mapEditor: BaseTranslation = {
     map: {
         refreshPrompt: "New version of map detected. Refresh needed",
+        deletePrompt: "This map has been deleted",
+        deletePromptSubtitle: "You have been disconnected from this room.",
+        deletePromptDetails: "Refreshing will not restore this map because it no longer exists.",
+        editionFailed: "Your change could not be saved and has been undone.",
     },
     sideBar: {
         areaEditor: "Area editor tool",
@@ -71,7 +75,6 @@ const mapEditor: BaseTranslation = {
                 cancel: "Cancel",
                 validate: "Validate",
             },
-            disabled: "Jitsi integration is disabled for this room ❌",
             actionButtonLabel: "Start Jitsi meeting",
         },
         playAudio: {
@@ -80,9 +83,14 @@ const mapEditor: BaseTranslation = {
             volumeLabel: "Volume",
             audioLinkLabel: "Audio Link",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "Upload a file",
+            sourceUrl: "Use a URL",
             defaultButtonLabel: "Play music",
             error: "Could not load sound",
             actionButtonLabel: "Play music",
+            playForAllUsersLabel: "Play for all users on the map",
+            audibleRadiusLabel: "Audible radius (in pixels)",
+            audibleRadiusPlaceholder: "Heard everywhere if empty",
         },
         openWebsite: {
             label: "Open Link",
@@ -117,14 +125,12 @@ const mapEditor: BaseTranslation = {
             description: 'Users on the podium (stage) can speak to all attendees in the matching "Audience" area.',
             nameLabel: "Name",
             namePlaceholder: "MainStage",
-            disabled: "Podium is disabled for this room ❌",
             actionButtonLabel: "Join podium",
         },
         listenerMegaphone: {
             label: "Audience",
             description: "Users in the audience area can hear the speaker on the linked podium.",
             nameLabel: "Podium Name",
-            disabled: "Audience is disabled for this room ❌",
             namePlaceholder: "MySpeakerZone",
             waitingMediaLinkLabel: "Media to display before the live starts",
             waitingMediaLinkPlaceholder: "https://www....",
@@ -243,7 +249,7 @@ const mapEditor: BaseTranslation = {
         cards: {
             label: "Open Cards",
             description:
-                "Quickest and easyestsolution to share your knowledge in no time, online, on MS Teams and on mobile.",
+                "Quickest and easiest solution to share your knowledge in no time, online, on MS Teams and on mobile.",
             error: "Please enter a valid Cards URL",
             disabled: "Cards integration is disabled.",
             actionButtonLabel: "Open cards",
@@ -265,7 +271,7 @@ const mapEditor: BaseTranslation = {
             actionButtonLabel: "Start chatting",
         },
         tooltipPropertyData: {
-            label: "Info Bulle",
+            label: "Info bubble",
             description: "Add an information bubble to your area ℹ️",
             contentPlaceholder: "Write content here ✍️",
             duration: "Duration (in seconds) ⏱️",
@@ -302,14 +308,29 @@ const mapEditor: BaseTranslation = {
                 startWithAudioMuted: "Start with microphone muted",
                 startWithVideoMuted: "Start with video closed",
                 disableChat: "Disable chat",
+                raiseHandEnabled: "Allow raising hands",
                 livekitRoomAdminTag: "Moderator tag for the meeting room",
                 cancel: "Cancel",
                 validate: "Validate",
             },
             actionButtonLabel: "Start meeting",
         },
+        maxUsersInAreaPropertyData: {
+            label: "Maximum users",
+            description: "Set the maximum number of users in the area.",
+            placeholder: "Empty = no limit, 0 = closed",
+        },
+        lockableAreaPropertyData: {
+            label: "Lockable area",
+            description: "Lock the area to prevent entry from outside.",
+            lockLabel: "Lock area",
+            allowedTagsLabel: "Tags allowed to lock/unlock",
+            allowedTagsInfo: "Only users with these tags can lock or unlock this area. Leave empty to allow everyone.",
+        },
         advancedOptions: "Advanced Options",
         chatEnabled: "Associate a dedicated chat channel",
+        allowTalking: "Allow talking and forming bubbles",
+        raiseHandEnabled: "Allow raising hands",
         noProperties: "No properties defined",
     },
     areaEditor: {
@@ -374,6 +395,10 @@ const mapEditor: BaseTranslation = {
         },
         images: "Image{{s}}",
         noImage: "No image",
+        specialTags: {
+            customLabel: "Custom",
+            mostUsedLabel: "Most used",
+        },
         customEntityEditorForm: {
             imageName: "Image name",
             tags: "Tags",
@@ -423,10 +448,19 @@ const mapEditor: BaseTranslation = {
                 rights: "Rights",
                 rightsHelper:
                     "The rights define who can use the megaphone. If you leave it empty, anyone can use it. If you set it, only users that have one of those 'tag' can use it.",
+                recording: {
+                    title: "Recording",
+                    enable: "Enable megaphone recording",
+                    enableHelper:
+                        "When disabled, users cannot start a recording in the megaphone. Existing recordings can still be stopped.",
+                    rights: "Recording rights",
+                    rightsHelper:
+                        "Anyone with at least one of these tags can record the megaphone, if they can already record and use the megaphone. Leave it empty to add no extra restriction.",
+                },
                 audienceVideoFeedbackActivated: "Auditorium mode",
                 audienceVideoFeedbackActivatedDisabled: "Auditorium mode",
                 audienceVideoFeedbackActivatedHelper:
-                    "Auditorium mode activated: Receive the camera and microphone stream of all users (with camera and microphone activated) in the room/world. But the attendee will not be able to see the other attendees. Disabled by default.",
+                    "Auditorium mode activated: Receive the camera stream of all users (with camera activated) in the room/world, without their audio. But the attendee will not be able to see the other attendees. Disabled by default.",
                 error: {
                     title: "Please enter a title",
                     save: {

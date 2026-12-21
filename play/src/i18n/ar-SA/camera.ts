@@ -3,7 +3,6 @@ import type { Translation } from "../i18n-types";
 
 const camera: DeepPartial<Translation["camera"]> = {
     editCam: "تحرير الكاميرا",
-    editMic: "تحرير الميكروفون",
     editSpeaker: "تحرير إخراج الصوت",
     active: "نشط",
     disabled: "معطل",
@@ -14,14 +13,54 @@ const camera: DeepPartial<Translation["camera"]> = {
     },
     help: {
         title: "مطلوب الوصول إلى الكاميرا / الميكروفون", // Access to camera/microphone required
-        permissionDenied: "تم الرفض", // Access denied
+        cameraTitle: "مطلوب الوصول إلى الكاميرا",
+        microphoneTitle: "مطلوب الوصول إلى الميكروفون",
+        cameraPermissionDenied: "تم رفض إذن الكاميرا",
+        microphonePermissionDenied: "تم رفض إذن الميكروفون",
+        cameraMicrophonePermissionDenied: "تم رفض أذني الكاميرا والميكروفون",
         content: "يجب السماح بالوصول إلى الكاميرا والميكروفون في المتصفح.", // Access to camera and microphone must be allowed in the browser.
+        cameraContent: "يجب السماح بالوصول إلى الكاميرا في المتصفح.",
+        microphoneContent: "يجب السماح بالوصول إلى الميكروفون في المتصفح.",
         firefoxContent: 'يرجى النقر على زر "حفظ هذا القرار" لمنع طلبات الإذن المتكررة في Firefox.', // Please click the "Save this decision" button to prevent repeated permission requests in Firefox.
         continue: "المتابعة بدون كاميرا", // Continue without camera
+        continueWithoutMicrophone: "المتابعة بدون ميكروفون",
+        continueCameraMicrophone: "المتابعة بدون كاميرا وميكروفون",
         allow: "السماح بالكاميرا", // Allow camera
+        allowMicrophone: "السماح بالميكروفون",
+        allowCameraMicrophone: "السماح بالكاميرا والميكروفون",
         screen: {
-            firefox: "/resources/help-setting-camera-permission/ar-SA-firefox.png", // Firefox help setting camera permission
-            chrome: "/resources/help-setting-camera-permission/ar-SA-chrome.png", // Chrome help setting camera permission
+            firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+        },
+        tooltip: {
+            permissionDeniedTitle: "تم حظر الوصول إلى الكاميرا",
+            permissionDeniedDesc:
+                "رفض المتصفح الوصول إلى الكاميرا لهذا الموقع. اسمح بها من شريط العناوين (أيقونة القفل أو الكاميرا) أو من إعدادات الموقع. الصورة أدناه تناسب متصفحك.",
+            noDeviceTitle: "لا توجد كاميرا صالحة للاستخدام",
+            noDeviceDesc:
+                "المتصفح لا يكتشف أي كاميرا يمكن استخدامها. جرّب متصفحًا آخر، أو تحقق من توصيل الكاميرا، أو تحقق من إعدادات الجهاز (الخصوصية، الأجهزة)، أو أعد تشغيل الجهاز إذا كان يفترض أن يعمل.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
+        },
+        microphoneTooltip: {
+            permissionDeniedTitle: "تم حظر الوصول إلى الميكروفون",
+            permissionDeniedDesc:
+                "رفض المتصفح الوصول إلى الميكروفون لهذا الموقع. اسمح به من شريط العناوين (أيقونة القفل أو الميكروفون) أو من إعدادات الموقع. الصورة أدناه تناسب متصفحك.",
+            noDeviceTitle: "لا يوجد ميكروفون صالح للاستخدام",
+            noDeviceDesc:
+                "المتصفح لا يكتشف أي ميكروفون يمكن استخدامه. جرّب متصفحًا آخر، أو تحقق من توصيل الميكروفون، أو تحقق من إعدادات الجهاز (الخصوصية، الأجهزة)، أو أعد تشغيل الجهاز إذا كان يفترض أن يعمل.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
         },
     },
     webrtc: {
@@ -37,7 +76,7 @@ const camera: DeepPartial<Translation["camera"]> = {
         refresh: "تحديث", // Refresh
         continue: "استمرار", // Continue
         solutionVpnNotAskAgain: "فهمت. لا تحذرني مرة أخرى 🫡",
-        newDeviceDetected: "تم اكتشاف جهاز جديد {device} 🎉 التبديل؟ [مسافة]",
+        newDeviceDetected: "تم اكتشاف جهاز جديد {device} 🎉 التبديل؟ [SPACE] تجاهل [ESC]",
     },
     my: {
         silentZone: "منطقة صامتة", // Silent zone
@@ -51,7 +90,8 @@ const camera: DeepPartial<Translation["camera"]> = {
         moreAction: "خيارات إضافية", // More actions
         closeMenu: "إغلاق القائمة", // Close menu
         senPrivateMessage: "إرسال رسالة خاصة (قريبًا)", // Send private message (coming soon)
-        kickoffUser: "طرد المستخدم", // Kick off user
+        giveFloor: "إعطاء الكلمة",
+        revokeFloor: "سحب الكلمة", // Kick off user
         muteAudioUser: "كتم صوت المستخدم", // Mute user's audio
         askToMuteAudioUser: "طلب كتم الصوت", // Ask to mute audio
         muteAudioEveryBody: "كتم الصوت للجميع", // Mute audio for everybody
@@ -59,15 +99,6 @@ const camera: DeepPartial<Translation["camera"]> = {
         askToMuteVideoUser: "طلب كتم الفيديو", // Ask to mute video
         muteVideoEveryBody: "كتم الفيديو للجميع", // Mute video for everybody
         blockOrReportUser: "الإشراف", // Moderation
-    },
-    backgroundEffects: {
-        imageTitle: "صور الخلفية", // Background Images
-        videoTitle: "فيديوهات الخلفية", // Background Videos
-        blurTitle: "ضبابية الخلفية", // Background Blur
-        resetTitle: "تعطيل تأثيرات الخلفية", // Disable background effects
-        title: "تأثيرات الخلفية", // Background Effects
-        close: "إغلاق", // Close
-        blurAmount: "مقدار الضبابية", // Blur Amount
     },
 };
 

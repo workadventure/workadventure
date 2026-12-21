@@ -34,6 +34,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Second browser
         await using page2 = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(page2, 0, 0);
 
         // Open the map editor and configure the megaphone to have access to the global message
         await Menu.openMapEditor(page);
@@ -59,7 +60,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Test if tags are working correctly, all current users doesn't have the tag "example" to use megaphone
         await Menu.isNotThereMegaphoneButton(page);
-        await expect(page2.getByTestId("map-menu")).toBeHidden();
+        // Bob still has the Tools menu (Room list, Explore the room), but no global message in it
+        await Menu.openMapMenu(page2);
+        await expect(page2.getByRole("button", { name: "Send global message" })).toBeHidden();
+        await Menu.closeMapMenu(page2);
 
         // Remove rights
         await Menu.openMapEditor(page);
@@ -79,10 +83,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // TODO : create this test in admin part (global message and text audio message if an admin feature)
         // TODO : change to use the global message feature for user through megaphon settings rights
-
-        await page2.context().close();
-        await page.close();
-        await page.context().close();
         // TODO IN THE FUTURE (PlayWright doesn't support it) : Add test if sound is correctly played
     });
 });

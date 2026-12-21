@@ -57,7 +57,7 @@ npm run test-headed -- tests/[your_test_file.ts]
 Start WorkAdventure with:
 
 ```bash
-COMPOSE_DOCKER_CLI_BUILD=1 DOCKER_BUILDKIT=1 docker-compose -f docker-compose.yaml -f docker-compose.e2e.yml up -d --build
+COMPOSE_DOCKER_CLI_BUILD=1 DOCKER_BUILDKIT=1 docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml up -d --build --scale egress=2
 ```
 
 Start the tests with:
@@ -86,3 +86,43 @@ Alternatively, to run a test in "headed" mode, only for Firefox, run:
 ```bash
 npm run test-headed-firefox -- [name of the test file]
 ```
+
+## CI sharding
+
+CI splits the suite across 25 parallel jobs (see the `end-to-end-tests` matrix in
+`.github/workflows/build-test-and-deploy.yml`). The pipeline is only as fast as its
+slowest job, so those jobs need to take roughly the same time.
+
+Playwright's `--shard` balances by test **count**, which is not the same thing: a 0.7s
+error-page check and a 60s matrix-chat test both count as "1". An evenly-counted split left
+the chromium shards 3.5x apart in wall time (1249s vs 362s), and the slow one alone set the
+pipeline's duration.
+
+So each project also passes `PWTEST_SHARD_WEIGHTS` ("a:b:c"), which sets each shard's test
+count explicitly. Shards are still contiguous runs of whole spec files in listing order, so
+choosing the counts places the boundaries — and the boundaries can be placed to balance
+duration instead of count.
+
+It also means a shard can never be shorter than its longest spec file, whatever the shard
+count. When one file sets the pipeline's duration, split it (as `chat/matrixChat*.spec.ts`
+were) rather than adding shards.
+
+Those weights are a snapshot of one CI run's timings, so they drift as tests are added and
+changed. **Regenerate them after adding or substantially changing tests:**
+
+```bash
+node scripts/shard-weights.mjs <runId> <runId>...   # recent runs based on master, averaged
+node scripts/shard-weights.mjs                      # or the latest successful run, whatever its branch
+```
+
+It reads per-test durations from a finished run's logs and prints a `shardWeights` line per
+project; copy each into the matching matrix entries. Durations are matched by test title, so
+they survive moving a test to another file or changing its tags. Pass two or three runs: one job's VM can
+run all its tests 25% slower than another's, and a single run bakes that noise into the weights. It needs `gh` authenticated and the
+room-api client built (see [Build room-api-clients](#build-room-api-clients)) and
+`ROOM_API_SECRET_KEY` set in `../.env`, otherwise `--list` cannot import `room-api.spec.ts`.
+
+Stale weights degrade gracefully rather than breaking — Playwright rescales them
+proportionally, so every test still runs, the shards just drift back towards unbalanced. If
+you change a project's shard count in the workflow, update `PROJECTS` at the top of the
+script to match.

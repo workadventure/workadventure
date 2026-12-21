@@ -15,7 +15,7 @@ export type VisibleTranscriptionSegmentsOptions = {
 
 function compareSegmentByUpdatedAt(
     left: LiveKitTranscriptionSegmentState,
-    right: LiveKitTranscriptionSegmentState
+    right: LiveKitTranscriptionSegmentState,
 ): number {
     if (left.updatedAt !== right.updatedAt) {
         return left.updatedAt - right.updatedAt;
@@ -27,7 +27,7 @@ function compareSegmentByUpdatedAt(
 export function selectVisibleTranscriptionSegments(
     segments: Iterable<LiveKitTranscriptionSegmentState>,
     now: number,
-    options?: Pick<VisibleTranscriptionSegmentsOptions, "finalSegmentTtlMs" | "maxSegments">
+    options?: Pick<VisibleTranscriptionSegmentsOptions, "finalSegmentTtlMs" | "maxSegments">,
 ): LiveKitTranscriptionSegmentState[] {
     const finalSegmentTtlMs = options?.finalSegmentTtlMs ?? DEFAULT_FINAL_SEGMENT_TTL_MS;
     const maxSegments = options?.maxSegments ?? DEFAULT_VISIBLE_TRANSCRIPTION_MAX_SEGMENTS;
@@ -63,7 +63,7 @@ export function createNowStore(tickIntervalMs = DEFAULT_TRANSCRIPTION_TICK_INTER
 
 export function createVisibleTranscriptionSegmentsStore(
     transcriptionStateStore: LiveKitTranscriptionState,
-    options?: VisibleTranscriptionSegmentsOptions
+    options?: VisibleTranscriptionSegmentsOptions,
 ): Readable<LiveKitTranscriptionSegmentState[]> {
     const finalSegmentTtlMs = options?.finalSegmentTtlMs ?? DEFAULT_FINAL_SEGMENT_TTL_MS;
     const maxSegments = options?.maxSegments ?? DEFAULT_VISIBLE_TRANSCRIPTION_MAX_SEGMENTS;

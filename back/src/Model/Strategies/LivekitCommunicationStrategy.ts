@@ -1,8 +1,14 @@
-import type { MeetingConnectionRestartMessage, SpaceUser } from "@workadventure/messages";
+import type {
+    HandleRecordingWebhookRequest,
+    MeetingConnectionRestartMessage,
+    SpaceUser,
+} from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
+import type { S3Upload } from "livekit-server-sdk";
 import type { ICommunicationSpace } from "../Interfaces/ICommunicationSpace";
 import type { IRecordableStrategy, ITranscribableStrategy } from "../Interfaces/ICommunicationStrategy";
-import type { LiveKitService } from "../Services/LivekitService";
+import type { EgressFile } from "../Interfaces/ICommunicationState";
+import type { LiveKitService, RecordingStartInfo } from "../Services/LivekitService";
 
 export class LivekitCommunicationStrategy implements IRecordableStrategy, ITranscribableStrategy {
     private usersReady: Set<string> = new Set();
@@ -17,7 +23,10 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
      */
     private pendingOperations: Map<string, Promise<void>> = new Map();
 
-    constructor(private space: ICommunicationSpace, private livekitService: LiveKitService) {}
+    constructor(
+        private space: ICommunicationSpace,
+        private livekitService: LiveKitService,
+    ) {}
 
     /**
      * Queues an operation for a specific user to ensure sequential execution.
@@ -72,7 +81,7 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
                     this.sendLivekitInvitationMessage(receivingUser).catch((error) => {
                         console.error(
                             `Error generating token for user ${receivingUser.spaceUserId} in Livekit:`,
-                            error
+                            error,
                         );
                         Sentry.captureException(error);
                     });
@@ -91,19 +100,7 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
         });
     }
 
-    public static async create(space: ICommunicationSpace, livekitService: LiveKitService) {
-        await livekitService.createRoom(space.getSpaceName());
-        return new LivekitCommunicationStrategy(space, livekitService);
-    }
-
-    private async deleteUserFromLivekit(user: SpaceUser): Promise<void> {
-        try {
-            await this.livekitService.removeParticipant(this.space.getSpaceName(), user.name);
-        } catch (error) {
-            console.error(`Error removing participant ${user.name} from Livekit:`, error);
-            Sentry.captureException(error);
-        }
-
+    private sendLivekitDisconnectMessage(user: SpaceUser): void {
         try {
             this.space.dispatchPrivateEvent({
                 spaceName: this.space.getSpaceName(),
@@ -132,14 +129,20 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
 
             // Let's only disconnect from Livekit if the user is not watching in the room anymore
             if (!this.receivingUsers.has(user.spaceUserId)) {
-                await this.deleteUserFromLivekit(user);
+                this.sendLivekitDisconnectMessage(user);
             }
 
             if (this.streamingUsers.size === 0) {
+                try {
+                    await this.space.stopRecordingByServer();
+                } catch (error) {
+                    console.error(`Error stopping recording for space ${this.space.getSpaceName()}:`, error);
+                    Sentry.captureException(error);
+                }
+
                 this.createRoomPromise = null;
                 for (const receivingUser of this.receivingUsers.values()) {
-                    // eslint-disable-next-line no-await-in-loop
-                    await this.deleteUserFromLivekit(receivingUser);
+                    this.sendLivekitDisconnectMessage(receivingUser);
                 }
 
                 await this.livekitService.deleteRoom(this.space.getSpaceName());
@@ -154,7 +157,7 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
 
     async initialize(
         users: ReadonlyMap<string, SpaceUser>,
-        usersToNotify: ReadonlyMap<string, SpaceUser>
+        usersToNotify: ReadonlyMap<string, SpaceUser>,
     ): Promise<void> {
         for (const user of users.values()) {
             // We want to add users sequentially
@@ -210,7 +213,7 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
     }
 
     deleteUserFromNotify(user: SpaceUser): void {
-        this.queueUserOperation(user.spaceUserId, async () => {
+        this.queueUserOperation(user.spaceUserId, () => {
             const deleted = this.receivingUsers.delete(user.spaceUserId);
             if (!deleted) {
                 console.warn("User to delete not found in receiving users", user.spaceUserId);
@@ -218,8 +221,9 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
 
             // Let's only disconnect from Livekit if the user is not streaming in the room anymore
             if (!this.streamingUsers.has(user.spaceUserId)) {
-                await this.deleteUserFromLivekit(user);
+                this.sendLivekitDisconnectMessage(user);
             }
+            return Promise.resolve();
         }).catch((error) => {
             console.error(`Error in deleteUserFromNotify for ${user.spaceUserId}:`, error);
             Sentry.captureException(error);
@@ -247,7 +251,7 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
 
     public handleMeetingConnectionRestartMessage(
         meetingConnectionRestartMessage: MeetingConnectionRestartMessage,
-        senderUserId: string
+        senderUserId: string,
     ): void {
         const senderUser = this.space.getUser(senderUserId);
         if (!senderUser) {
@@ -272,25 +276,48 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy, ITrans
             Sentry.captureException(error);
         });
     }
-    async startRecording(user: SpaceUser): Promise<void> {
+    async startRecording(user: SpaceUser, recordingSessionId: string): Promise<RecordingStartInfo> {
         if (!this.createRoomPromise) {
             console.warn("Room not created yet");
             Sentry.captureMessage("[LivekitCommunicationStrategy] Room not created yet when starting recording");
-            return;
+            throw new Error("Livekit room not created yet");
         }
 
         await this.createRoomPromise;
-        await this.livekitService.startRecording(this.space.getSpaceName(), user, user.uuid);
+        return await this.livekitService.startRecording(this.space.getSpaceName(), user, user.uuid, recordingSessionId);
     }
-    async stopRecording(): Promise<void> {
-        await this.livekitService.stopRecording();
+    async stopRecording(egressId?: string): Promise<void> {
+        await this.livekitService.stopRecording(egressId);
     }
 
-    async startTranscription(_user: SpaceUser): Promise<void> {
+    async startTrackEgress(spaceUserId: string, trackSid: string, filepath: string, s3: S3Upload): Promise<string> {
         if (!this.createRoomPromise) {
-            console.warn("Room not created yet");
-            Sentry.captureMessage("[LivekitCommunicationStrategy] Room not created yet when starting transcription");
-            return;
+            throw new Error("Livekit room not created yet");
+        }
+        await this.createRoomPromise;
+        return this.livekitService.startTrackEgress(this.space.getSpaceName(), spaceUserId, trackSid, filepath, s3);
+    }
+
+    async stopEgress(egressId: string): Promise<void> {
+        await this.livekitService.stopEgress(egressId);
+    }
+
+    getEgressFile(egressId: string): Promise<EgressFile | undefined> {
+        return this.livekitService.getEgressFile(egressId);
+    }
+
+    async handleLivekitWebhook(
+        rawBody: Buffer | Uint8Array,
+        authorizationHeader: string | undefined,
+        spaceName: string,
+        recordingSessionId: string,
+    ): Promise<HandleRecordingWebhookRequest | "ignored"> {
+        return this.livekitService.handleLivekitWebhook(rawBody, authorizationHeader, spaceName, recordingSessionId);
+    }
+
+    async startTranscription(): Promise<void> {
+        if (!this.createRoomPromise) {
+            throw new Error("Livekit room not created yet");
         }
 
         await this.createRoomPromise;

@@ -1,6 +1,8 @@
-import * as path from "path";
+import { fileURLToPath } from "url";
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { gameToBrowserCanvasCoordinates } from "../gameCoordinates";
+import Map from "../map";
 
 class EntityEditor {
     async selectEntity(page: Page, nb: number, search?: string) {
@@ -51,20 +53,38 @@ class EntityEditor {
     }
 
     async moveAndClick(page: Page, x: number, y: number) {
-        await this.wait2Frames(page);
-        await page.mouse.move(x, y);
-        await page.mouse.move(x, y);
-        await page.mouse.down({ button: "left" });
-        await page.mouse.up({ button: "left" });
+        const coordinates = { x, y };
+        // Opening the map editor resizes the game, and the camera follows: wait for the target to stop moving on the
+        // canvas, or the click lands where it was a few frames ago.
+        let lastPosition = "";
+        await expect
+            .poll(async () => {
+                await this.wait2Frames(page);
+                const position = JSON.stringify(await gameToBrowserCanvasCoordinates(page, coordinates));
+                const stable = position === lastPosition;
+                lastPosition = position;
+                return stable;
+            })
+            .toBe(true);
+        const browserCoordinates = await gameToBrowserCanvasCoordinates(page, coordinates);
+        await page.locator("#game canvas").click({
+            position: browserCoordinates,
+        });
+
         await this.wait2Frames(page);
     }
 
-    async moveAndRightClick(page: Page, x: number, y: number) {
-        await this.wait2Frames(page);
-        await page.mouse.move(x, y);
-        await page.mouse.move(x, y);
-        await page.mouse.down({ button: "right" });
-        await page.mouse.up({ button: "right" });
+    /**
+     * Walks the avatar to (x, y), approaching it from straight above so that it ends up facing down.
+     *
+     * Entity activation is directional: ActivatablesManager tests a point shifted 24px towards the
+     * direction the avatar faces, so an avatar standing right next to an entity but facing sideways
+     * never triggers it. A single pathfinding move ends facing whichever way its last leg went, and
+     * that depends on where the avatar spawned, hence the teleport straight above the target first.
+     */
+    async walkToFacingDown(page: Page, x: number, y: number) {
+        await Map.teleportToPosition(page, x, y - 2 * 32);
+        await Map.walkToPosition(page, x, y);
         await this.wait2Frames(page);
     }
 
@@ -100,7 +120,7 @@ class EntityEditor {
     async uploadTestAsset(page: Page) {
         await page
             .getByTestId("uploadCustomAsset")
-            .setInputFiles(path.join(__dirname, `../../assets/${this.getTestAssetFile()}`));
+            .setInputFiles(fileURLToPath(new URL(`../../assets/${this.getTestAssetFile()}`, import.meta.url)));
         await page.getByTestId("floatingObject").click();
         await this.applyEntityModifications(page);
     }
@@ -108,7 +128,9 @@ class EntityEditor {
     async uploadTestAssetWithOddSize(page: Page) {
         await page
             .getByTestId("uploadCustomAsset")
-            .setInputFiles(path.join(__dirname, `../../assets/${this.getTestAssetFileWithOddSize()}`));
+            .setInputFiles(
+                fileURLToPath(new URL(`../../assets/${this.getTestAssetFileWithOddSize()}`, import.meta.url)),
+            );
         await page.getByTestId("floatingObject").click();
         await this.applyEntityModifications(page);
     }
@@ -148,7 +170,7 @@ class EntityEditor {
         const fileChooserPromise = page.waitForEvent("filechooser");
         await page.locator(".map-editor .sidebar .properties-container span#chooseUpload").click();
         const fileChooser = await fileChooserPromise;
-        await fileChooser.setFiles(path.join(__dirname, `../../assets/ipsum-lorem.pdf`));
+        await fileChooser.setFiles(fileURLToPath(new URL(`../../assets/ipsum-lorem.pdf`, import.meta.url)));
     }
 
     getTestAssetFile() {

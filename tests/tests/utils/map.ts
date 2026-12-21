@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { evaluateScript } from "./scripting";
 import { RENDERER_MODE } from "./environment";
 import { play_url } from "./urls";
+import { clickCoordinates } from "./gameCoordinates";
 
 class Map {
     async walkTo(page: Page, key: string, delay = 0) {
@@ -9,7 +10,7 @@ class Map {
     }
 
     async rightClickToPosition(page: Page, x: number, y: number, delay = 0) {
-        await page.mouse.click(x, y, { delay, button: "right" });
+        await clickCoordinates(page, { x, y }, { delay, button: "right" });
     }
 
     async walkToPosition(page: Page, x: number, y: number) {
@@ -52,7 +53,41 @@ class Map {
         );
     }
 
-    async getPosition(page: Page) {
+    /**
+     * Starts a pathfinding walk without awaiting its completion (a slow `speed` makes mid-walk
+     * scenarios deterministic). Retrieve the outcome later with waitForMoveToResult().
+     */
+    async startMoveTo(page: Page, x: number, y: number, speed?: number) {
+        await evaluateScript(
+            page,
+            async ({ x, y, speed }) => {
+                await WA.onInit();
+                const w = window as unknown as {
+                    moveToResult?: Promise<{ x: number; y: number; cancelled: boolean }>;
+                };
+                w.moveToResult = WA.player.moveTo(x, y, speed);
+            },
+            {
+                x,
+                y,
+                speed,
+            },
+        );
+    }
+
+    async waitForMoveToResult(page: Page): Promise<{ x: number; y: number; cancelled: boolean }> {
+        return await evaluateScript(page, async () => {
+            const w = window as unknown as {
+                moveToResult?: Promise<{ x: number; y: number; cancelled: boolean }>;
+            };
+            if (w.moveToResult === undefined) {
+                throw new Error("No moveTo was started with startMoveTo()");
+            }
+            return await w.moveToResult;
+        });
+    }
+
+    async getPosition(page: Page): Promise<{ x: number; y: number }> {
         return await evaluateScript(page, async () => {
             await WA.onInit();
             return await WA.player.getPosition();

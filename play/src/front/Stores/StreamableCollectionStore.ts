@@ -5,6 +5,8 @@ import { LayoutMode } from "../WebRtc/LayoutManager";
 import LL from "../../i18n/i18n-svelte";
 import { VideoBox } from "../Space/VideoBox";
 import type { Streamable } from "../Space/Streamable";
+import { touchScreenManager } from "../Touch/TouchScreenManager";
+import { localEncoderStatsStore } from "../WebRtc/LocalEncoderStats";
 import { screenSharingLocalVideoBox } from "./ScreenSharingStore";
 
 import { highlightedEmbedScreen } from "./HighlightedEmbedScreenStore";
@@ -13,8 +15,11 @@ import { embedScreenLayoutStore } from "./EmbedScreenLayoutStore";
 import { scriptingVideoStore } from "./ScriptingVideoStore";
 import { myCameraStore } from "./MyMediaStore";
 import {
+    availabilityStatusStore,
     cameraEnergySavingStore,
+    inLivekitStore,
     isListenerStore,
+    isSpeakerStore,
     listenerSharingCameraStore,
     localStreamStore,
     localVoiceIndicatorStore,
@@ -29,14 +34,8 @@ import { windowSize } from "./CoWebsiteStore";
 import { muteMediaStreamStore } from "./MuteMediaStreamStore";
 import { isLiveStreamingStore } from "./IsStreamingStore";
 import { createDelayedUnsubscribeStore } from "./Utils/createDelayedUnsubscribeStore";
-
-// MyLocalStreamable is a streamable that is the local camera streamable
-// It is used to display the local camera stream in the picture in picture mode when the user have an highlighted embed screen
-export interface MyLocalStreamable extends Streamable {
-    // No readonly because it is used to update the displayInPictureInPictureMode of the local camera streamable
-    displayInPictureInPictureMode: boolean;
-    setDisplayInPictureInPictureMode: (displayInPictureInPictureMode: boolean) => void;
-}
+import { currentPlayerGroupIdStore } from "./CurrentPlayerGroupStore";
+import { shouldDisplayLocalCameraPeer } from "./StreamableCollectionRules";
 
 export const LISTENER_BOX_UNIQUE_ID = "listener-box";
 export const LISTENER_BOX_PRIORITY = -4;
@@ -55,7 +54,7 @@ const localstreamStoreValue = derived(localStreamStore, (myLocalStream) => {
 const mutedLocalStream = muteMediaStreamStore(localstreamStoreValue);
 
 export const myCameraPeerStore: Readable<VideoBox> = derived([LL], ([$LL], set) => {
-    const streamable: MyLocalStreamable = {
+    const streamable: Streamable = {
         uniqueId: "-1",
         media: {
             type: "webrtc" as const,
@@ -66,29 +65,28 @@ export const myCameraPeerStore: Readable<VideoBox> = derived([LL], ([$LL], set) 
             },
         },
         volumeStore: localVolumeStore,
-        hasVideo: derived(
-            mediaStreamConstraintsStore,
-            ($mediaStreamConstraintsStore) => $mediaStreamConstraintsStore.video !== false
-        ),
-        // hasAudio = true because the webcam has a microphone attached and could potentially play sound
-        hasAudio: writable(true),
-        isMuted: derived(requestedMicrophoneState, (micState) => !micState),
+        hasVideo: derived([mediaStreamConstraintsStore, mutedLocalStream], ([mediaStreamConstraintsStore, stream]) => {
+            return (
+                mediaStreamConstraintsStore.video !== false &&
+                stream !== undefined &&
+                stream.getVideoTracks().length > 0
+            );
+        }),
+        hasAudio: requestedMicrophoneState,
         statusStore: writable("connected" as const),
         name: writable($LL.camera.my.nameTag()),
         showVoiceIndicator: localVoiceIndicatorStore,
         flipX: true,
         muteAudio: writable(true),
         displayMode: "cover" as const,
-        displayInPictureInPictureMode: false,
         usePresentationMode: false,
         spaceUserId: undefined,
         closeStreamable: () => {},
+        canCloseStreamable: () => false,
         volume: writable(1),
         videoType: "video",
-        setDisplayInPictureInPictureMode: (displayInPictureInPictureMode: boolean) => {
-            streamable.displayInPictureInPictureMode = displayInPictureInPictureMode;
-        },
         webrtcStats: undefined,
+        senderStats: localEncoderStatsStore.video,
     };
     const videoBox = VideoBox.fromLocalStreamable(streamable, -2);
     set(videoBox);
@@ -107,23 +105,74 @@ const listenerBoxStreamable: Streamable = {
     volumeStore: undefined,
     hasVideo: writable(true),
     hasAudio: writable(false),
-    isMuted: writable(true),
     statusStore: writable("connected" as const),
     name: writable("Listener"),
     showVoiceIndicator: writable(false),
     flipX: false,
     muteAudio: writable(true),
     displayMode: "fit",
-    displayInPictureInPictureMode: false,
     usePresentationMode: false,
     spaceUserId: undefined,
     closeStreamable: () => {},
+    canCloseStreamable: () => false,
     volume: writable(1),
     videoType: "video",
     webrtcStats: undefined,
 };
 
 const listenerBoxVideoBox: VideoBox = VideoBox.fromLocalStreamable(listenerBoxStreamable, LISTENER_BOX_PRIORITY);
+
+// Store to track if we are in a conversation with someone else
+export const isInRemoteConversation = derived(
+    [videoStreamElementsStore, screenShareStreamElementsStore, scriptingVideoStore, silentStore, isLiveStreamingStore],
+    ([
+        $videoStreamElementsStore,
+        $screenShareStreamElementsStore,
+        $scriptingVideoStore,
+        $silentStore,
+        $isLiveStreamingStore,
+    ]) => {
+        // If we are live streaming, we are in a conversation
+        if ($isLiveStreamingStore) {
+            return true;
+        }
+
+        // If we are silent, we are not in a conversation
+        if ($silentStore) {
+            return false;
+        }
+
+        // Check if we have any peers
+        if ($videoStreamElementsStore.length > 0) {
+            return true;
+        }
+
+        // Check if we have any screen sharing streams
+        if ($screenShareStreamElementsStore.length > 0) {
+            return true;
+        }
+
+        // Check if we have any scripting videos
+        if ($scriptingVideoStore.size > 0) {
+            return true;
+        }
+
+        return false;
+    },
+);
+
+/**
+ * Broader signal than {@link isInRemoteConversation}: true as soon as the user is engaged with at
+ * least one other participant — either through an existing video/screen stream (`isInRemoteConversation`),
+ * a proximity bubble that just formed (`currentPlayerGroupIdStore !== undefined`), or a Livekit
+ * session. Useful for opening the desktop PiP automatically when someone walks into the meeting
+ * even before their first stream lands.
+ */
+export const isInActiveConversationStore = derived(
+    [isInRemoteConversation, currentPlayerGroupIdStore, inLivekitStore],
+    ([$isInRemoteConversation, $currentPlayerGroupIdStore, $inLivekitStore]) =>
+        $isInRemoteConversation || $currentPlayerGroupIdStore !== undefined || $inLivekitStore,
+);
 
 /**
  * A store that contains everything that can produce a stream (so the peers + the local screen sharing stream)
@@ -141,9 +190,11 @@ function createStreamableCollectionStore(): Readable<Map<string, VideoBox>> {
             silentStore,
             requestedCameraState,
             windowSize,
-            isLiveStreamingStore,
+            isInActiveConversationStore,
             isListenerStore,
             listenerSharingCameraStore,
+            isSpeakerStore,
+            availabilityStatusStore,
         ],
         (
             [
@@ -157,10 +208,12 @@ function createStreamableCollectionStore(): Readable<Map<string, VideoBox>> {
                 $silentStore,
                 $requestedCameraState,
                 $windowSize,
-                $isLiveStreamingStore,
+                $isInActiveConversationStore,
                 $isListenerStore,
                 $listenerSharingCameraStore,
-            ] /*, set*/
+                $isSpeakerStore,
+                $availabilityStatusStore,
+            ] /*, set*/,
         ) => {
             const peers = new Map<string, VideoBox>();
 
@@ -173,22 +226,22 @@ function createStreamableCollectionStore(): Readable<Map<string, VideoBox>> {
                 }
             };
 
-            if ($myCameraStore && !$cameraEnergySavingStore && !$silentStore) {
-                let shouldAddMyCamera = true;
-                // Are we the only one to display video AND are we not publishing a video stream? If so, let's hide the video.
-                // Are we the only one to display video AND we are on a small screen? If so, let's hide the video (because the webcam takes space and makes iPhones laggy when it starts)
-                if (!$isLiveStreamingStore && (!$requestedCameraState || $windowSize.width < 768)) {
-                    shouldAddMyCamera = false;
-                }
-
-                // Listeners can only show their camera if they have consented to share it (seeAttendees feature)
-                if ($isListenerStore && !$listenerSharingCameraStore) {
-                    shouldAddMyCamera = false;
-                }
-
-                if (shouldAddMyCamera) {
-                    addPeer($myCameraPeerStore);
-                }
+            if (
+                shouldDisplayLocalCameraPeer({
+                    hasCameraDevice: $myCameraStore,
+                    isCameraEnergySaving: $cameraEnergySavingStore,
+                    isSilent: $silentStore,
+                    requestedCameraState: $requestedCameraState,
+                    windowWidth: $windowSize.width,
+                    isMobile: touchScreenManager.primaryTouchDevice,
+                    isInActiveConversation: $isInActiveConversationStore,
+                    isListener: $isListenerStore,
+                    listenerSharingCamera: $listenerSharingCameraStore,
+                    isSpeaker: $isSpeakerStore,
+                    availabilityStatus: $availabilityStatusStore,
+                })
+            ) {
+                addPeer($myCameraPeerStore);
             }
 
             $screenShareStreamElementsStore.forEach(addPeer);
@@ -211,50 +264,11 @@ function createStreamableCollectionStore(): Readable<Map<string, VideoBox>> {
             }
 
             return peers;
-        }
+        },
     );
 }
 
 export const streamableCollectionStore = createStreamableCollectionStore();
-
-// Store to track if we are in a conversation with someone else
-export const isInRemoteConversation = derived(
-    [videoStreamElementsStore, screenShareStreamElementsStore, scriptingVideoStore, silentStore, isLiveStreamingStore],
-    ([
-        $screenSharingStreamStore,
-        $videoStreamElementsStore,
-        $scriptingVideoStore,
-        $silentStore,
-        $isLiveStreamingStore,
-    ]) => {
-        // If we are live streaming, we are in a conversation
-        if ($isLiveStreamingStore) {
-            return true;
-        }
-
-        // If we are silent, we are not in a conversation
-        if ($silentStore) {
-            return false;
-        }
-
-        // Check if we have any peers
-        if ($videoStreamElementsStore.length > 0) {
-            return true;
-        }
-
-        // Check if we have any screen sharing streams
-        if ($screenSharingStreamStore.length > 0) {
-            return true;
-        }
-
-        // Check if we have any scripting videos
-        if ($scriptingVideoStore.size > 0) {
-            return true;
-        }
-
-        return false;
-    }
-);
 
 // No need to unsubscribe, the store is global
 // eslint-disable-next-line svelte/no-ignored-unsubscribe

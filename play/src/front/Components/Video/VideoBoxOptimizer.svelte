@@ -2,26 +2,51 @@
     import { onMount } from "svelte";
     import MediaBox from "../Video/MediaBox.svelte";
     import type { VideoBox } from "../../Space/VideoBox";
-    import { oneLineStreamableCollectionStore } from "../../Stores/OneLineStreamableCollectionStore";
     import type { ObservableElement } from "../../Interfaces/ObservableElement";
     import type { TokenRemovalHandle } from "../../Utils/TokenBucket";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
+    import { simulatedConversationStore } from "../../Stores/SimulatedConversationStore";
+    import type { DocumentPictureInPictureEvent } from "./PictureInPicture/PictureInPictureWindow";
     import { videoBoxVisibilityTokenBucket } from "./VideoBoxVisibilityTokenBucket";
+    import { pipTileStyle } from "./PictureInPicture/pictureInPictureGridLayout";
+    import type { VideoBoxLayout } from "./VideoBoxLayout";
 
-    export let videoBox: VideoBox;
-    export let isOnOneLine: boolean;
-    export let oneLineMode: "vertical" | "horizontal";
-    export let videoWidth: number;
-    export let videoHeight: number | undefined;
-    export let intersectionObserver: IntersectionObserver | undefined;
+    interface Props {
+        videoBox: VideoBox;
+        layout: VideoBoxLayout;
+        // Only loads the video while the box intersects the observer's root. Without an observer, it is always loaded.
+        intersectionObserver?: IntersectionObserver;
+    }
 
-    let isVisible = !intersectionObserver;
-    let videoBoxElement: HTMLDivElement | undefined;
+    let { videoBox, layout, intersectionObserver }: Props = $props();
 
-    const orderStore = videoBox.displayOrder;
+    let isVisible = $state((() => !intersectionObserver)());
+    let videoBoxElement: HTMLDivElement | undefined = $state();
 
-    $: isFirst = $orderStore === 0;
+    let currentDocumentPictureInPictureWindow: Window | undefined;
+    let intersectionObserverRefreshTimeout: number | undefined;
 
-    $: isLast = $orderStore === $oneLineStreamableCollectionStore.length - 1;
+    function refreshIntersectionObserver() {
+        if (!videoBoxElement || !intersectionObserver) {
+            return;
+        }
+
+        intersectionObserver.unobserve(videoBoxElement);
+        intersectionObserver.observe(videoBoxElement);
+    }
+
+    function scheduleIntersectionObserverRefresh() {
+        if (intersectionObserverRefreshTimeout !== undefined) {
+            clearTimeout(intersectionObserverRefreshTimeout);
+        }
+
+        // PiP enter/pagehide can fire before the DOM node has been moved to its new document.
+        // Use setTimeout instead of requestAnimationFrame because the main document can be hidden when PiP closes.
+        intersectionObserverRefreshTimeout = window.setTimeout(() => {
+            intersectionObserverRefreshTimeout = undefined;
+            refreshIntersectionObserver();
+        }, 100);
+    }
 
     onMount(() => {
         if (!videoBoxElement) {
@@ -53,16 +78,46 @@
             }
         };
 
+        const handleDocumentPictureInPictureLeave = () => {
+            // The refresh will trigger only when the page becomes visible again.
+            // In case we close the PiP window without switching to the main page, this will not happen right away.
+            // In the meantime, we can assume the video is hidden.
+            isVisible = false;
+            scheduleIntersectionObserverRefresh();
+        };
+
+        const handleDocumentPictureInPictureEnter = (event: DocumentPictureInPictureEvent) => {
+            currentDocumentPictureInPictureWindow?.removeEventListener("pagehide", handleDocumentPictureInPictureLeave);
+            currentDocumentPictureInPictureWindow = event.window;
+            currentDocumentPictureInPictureWindow.addEventListener("pagehide", handleDocumentPictureInPictureLeave, {
+                once: true,
+            });
+            scheduleIntersectionObserverRefresh();
+        };
+
+        const documentPictureInPicture =
+            "documentPictureInPicture" in window ? window.documentPictureInPicture : undefined;
+
+        // When entering / leaving PiP, we noticed the intersection observer is not correctly updated.
+        // Here, we are adding some custom PiP tracking to force refreshing the intersection observer each time PiP
+        // is triggered.
+        documentPictureInPicture?.addEventListener("enter", handleDocumentPictureInPictureEnter);
+
         return () => {
+            documentPictureInPicture?.removeEventListener("enter", handleDocumentPictureInPictureEnter);
+            currentDocumentPictureInPictureWindow?.removeEventListener("pagehide", handleDocumentPictureInPictureLeave);
+            if (intersectionObserverRefreshTimeout !== undefined) {
+                clearTimeout(intersectionObserverRefreshTimeout);
+            }
             if (videoBoxElement) {
                 intersectionObserver?.unobserve(videoBoxElement);
             }
         };
     });
 
-    let oldIntersectionObserver: IntersectionObserver | undefined = undefined;
+    let oldIntersectionObserver: IntersectionObserver | undefined = $state(undefined);
 
-    $: {
+    $effect(() => {
         if (videoBoxElement && oldIntersectionObserver !== intersectionObserver) {
             oldIntersectionObserver?.unobserve(videoBoxElement);
             oldIntersectionObserver = intersectionObserver;
@@ -71,25 +126,45 @@
                 isVisible = true;
             }
         }
-    }
+    });
+
+    let layoutStyle = $derived.by(() => {
+        switch (layout.kind) {
+            case "pipGrid":
+                return `width: 100%; max-width: 100%; height: 100%; max-height: 100%; ${pipTileStyle(layout.tile)}`;
+            case "row":
+                return `order: ${layout.order}; width: ${layout.width}px; max-width: ${layout.width}px;`;
+            case "grid":
+                return `order: ${layout.order}; width: ${layout.width}px; max-width: ${layout.width}px;${
+                    layout.height !== undefined ? ` height: ${layout.height}px; max-height: ${layout.height}px;` : ""
+                }`;
+        }
+    });
+
+    let layoutClass = $derived.by(() => {
+        switch (layout.kind) {
+            case "pipGrid":
+                return "h-full w-full min-h-0 min-w-0";
+            case "row":
+                return `aspect-video basis-40 shrink-0 min-w-40 grow ${layout.isFirst ? "ml-auto" : ""} ${
+                    layout.isLast ? "mr-auto" : ""
+                }`;
+            case "grid":
+                return `shrink-0 ${layout.height === undefined ? "aspect-video" : ""}`;
+        }
+    });
 </script>
 
+<!--
+    This element must be a direct child of the cameras container (no wrapper in between): it carries all the
+    flex/grid item styles ("order", flex basis/grow/shrink, ml-auto / mr-auto,
+    grid placement in picture-in-picture). On a nested element, the parent layout would ignore them.
+-->
 <div
     bind:this={videoBoxElement}
-    style={`order: ${$orderStore}; width: ${videoWidth}px; max-width: ${videoWidth}px;${
-        videoHeight ? `height: ${videoHeight}px; max-height: ${videoHeight}px;` : ""
-    }`}
-    class={` overflow-hidden
-    ${
-        isOnOneLine
-            ? oneLineMode === "horizontal"
-                ? `pointer-events-auto basis-40 shrink-0 min-w-40 grow camera-box ${isFirst ? "ml-auto" : ""} ${
-                      isLast ? "mr-auto" : ""
-                  }`
-                : "pointer-events-auto basis-40 shrink-0 min-h-24 grow camera-box"
-            : "pointer-events-auto shrink-0 camera-box"
-    }`}
-    class:aspect-video={videoHeight === undefined}
+    {@attach $simulatedConversationStore?.videoId === videoBox.uniqueId && onboarding("tutorial.simulatedUser")}
+    style={layoutStyle}
+    class={`pointer-events-auto overflow-hidden camera-box ${layoutClass}`}
 >
     {#if isVisible}
         <MediaBox {videoBox} />

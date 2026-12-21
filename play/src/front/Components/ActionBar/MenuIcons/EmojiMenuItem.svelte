@@ -5,6 +5,7 @@
     import { activeSecondaryZoneActionBarStore, openedMenuStore } from "../../../Stores/MenuStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
     function toggleEmojiPicker() {
         if ($activeSecondaryZoneActionBarStore === "emote") {
@@ -20,12 +21,13 @@
             placement: "bottom-start",
             //strategy: 'fixed',
         },
-        8
+        8,
     );
 </script>
 
 <ActionBarButton
-    on:click={() => {
+    {@attach onboarding("actionBar.emoji")}
+    onclick={() => {
         toggleEmojiPicker();
     }}
     classList="group/btn-emoji"

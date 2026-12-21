@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "Nova versão do mapa detectada. Atualização necessária",
+        deletePrompt: "Este mapa foi excluído",
+        deletePromptSubtitle: "Você foi desconectado desta sala.",
+        deletePromptDetails: "Atualizar não restaurará este mapa porque ele não existe mais.",
+        editionFailed: "Não foi possível salvar sua alteração e ela foi desfeita.",
     },
     sideBar: {
         areaEditor: "Ferramenta de editor de área",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "Cancelar",
                 validate: "Validar",
             },
-            disabled: "Integração Jitsi está desabilitada para esta sala ❌",
             actionButtonLabel: "Iniciar reunião Jitsi",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "Volume",
             audioLinkLabel: "Link do Áudio",
             audioLinkPlaceholder: "https://xxx.yyy/algo.mp3",
+            sourceUpload: "Enviar um arquivo",
+            sourceUrl: "Usar uma URL",
             defaultButtonLabel: "Tocar música",
             error: "Não foi possível carregar o som",
             actionButtonLabel: "Tocar música",
+            playForAllUsersLabel: "Reproduzir para todos os usuários do mapa",
+            audibleRadiusLabel: "Raio audível (em pixels)",
+            audibleRadiusPlaceholder: "Audível em todo lugar se vazio",
         },
         openWebsite: {
             label: "Abrir Link",
@@ -120,14 +128,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 'Os usuários no pódio (palco) podem falar com todos os participantes na área "Audiência" correspondente.',
             nameLabel: "Nome",
             namePlaceholder: "PalcoPrincipal",
-            disabled: "O pódio está desabilitado para esta sala ❌",
             actionButtonLabel: "Entrar no pódio",
         },
         listenerMegaphone: {
             label: "Audiência",
             description: "Os usuários na área da audiência podem ouvir o palestrante no pódio vinculado.",
             nameLabel: "Nome do Pódio",
-            disabled: "A audiência está desabilitada para esta sala ❌",
             namePlaceholder: "MinhaZonaPalestrante",
             waitingMediaLinkLabel: "Mídia exibida antes do início da transmissão",
             waitingMediaLinkPlaceholder: "https://www… (insira a URL da mídia)",
@@ -139,6 +145,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
 
         chatEnabled: "Associar um canal de chat dedicado",
+        allowTalking: "Permitir falar e formar bolhas",
+        raiseHandEnabled: "Permitir levantar a mão",
         seeAttendees: "Ver participantes",
         start: {
             label: "Área inicial",
@@ -309,11 +317,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "Iniciar com microfone silenciado",
                 startWithVideoMuted: "Iniciar com vídeo fechado",
                 disableChat: "Desabilitar chat",
+                raiseHandEnabled: "Permitir levantar a mão",
                 livekitRoomAdminTag: "Tag de moderador para a sala de reunião",
                 cancel: "Cancelar",
                 validate: "Validar",
             },
             actionButtonLabel: "Iniciar reunião",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "Número máximo de usuários",
+            description: "Definir o número máximo de usuários na área.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "Área bloqueável",
+            description: "Bloquear a área para impedir a entrada do exterior.",
+            lockLabel: "Bloquear área",
+            allowedTagsLabel: "Tags permitidas para bloquear/desbloquear",
+            allowedTagsInfo:
+                "Apenas usuários com essas tags podem bloquear ou desbloquear esta área. Deixe vazio para permitir a todos.",
         },
         noProperties: "Nenhuma propriedade definida",
     },
@@ -379,6 +401,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "Imagem{{s}}",
         noImage: "Nenhuma imagem",
+        specialTags: {
+            customLabel: "Personalizado",
+            mostUsedLabel: "Mais usados",
+        },
         customEntityEditorForm: {
             imageName: "Nome da imagem",
             tags: "Tags",
@@ -429,10 +455,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "Direitos",
                 rightsHelper:
                     "Os direitos definem quem pode usar o megafone. Se você deixar vazio, qualquer um pode usar. Se você definir, apenas usuários que tenham uma dessas 'tag' podem usar.",
+                recording: {
+                    title: "Gravação",
+                    enable: "Ativar gravação do megafone",
+                    enableHelper:
+                        "Quando desativado, os usuários não podem iniciar uma gravação no megafone. Gravações existentes ainda podem ser interrompidas.",
+                    rights: "Direitos de gravação",
+                    rightsHelper:
+                        "Qualquer pessoa com pelo menos uma dessas tags pode gravar o megafone, se já puder gravar e usar o megafone. Deixe vazio para não adicionar restrição extra.",
+                },
                 audienceVideoFeedbackActivated: "Modo auditório ativado",
                 audienceVideoFeedbackActivatedDisabled: "Modo auditório desativado",
                 audienceVideoFeedbackActivatedHelper:
-                    "Modo auditório ativado: Receba o fluxo de câmera e microfone de todos os usuários (com câmera e microfone ativados) na sala/mundo. Mas o participante não poderá ver os outros participantes. Desativado por padrão.",
+                    "Modo auditório ativado: Receba o fluxo de câmera de todos os usuários (com câmera ativada) na sala/mundo, sem o áudio deles. Mas o participante não poderá ver os outros participantes. Desativado por padrão.",
                 error: {
                     title: "Por favor, digite um título",
                     save: {

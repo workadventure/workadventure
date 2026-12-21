@@ -124,6 +124,13 @@ https://{{ .Values.domainName }}/map-storage
 {{- end -}}
 {{- end }}
 
+{{- define "workadventure.assetsDomainName" -}}
+{{- coalesce .Values.front.ingress.domainName (printf "assets%s%s" .Values.domainNamePrefix .Values.domainName) }}
+{{- end -}}
+{{- define "workadventure.assetsUrl" -}}
+{{- printf "https://%s" (include "workadventure.assetsDomainName" .) }}
+{{- end -}}
+
 {{- define "workadventure.iconDomainName" -}}
 {{- coalesce .Values.icon.ingress.domainName (printf "icon%s%s" .Values.domainNamePrefix .Values.domainName) }}
 {{- end -}}
@@ -135,21 +142,6 @@ https://{{ .Values.domainName }}/map-storage
 {{ printf "https://%s" .Values.icon.ingress.domainName }}
 {{- else -}}
 {{- printf "https://icon%s%s" .Values.domainNamePrefix .Values.domainName }}
-{{- end }}
-{{- end -}}
-{{- end }}
-
-{{- define "workadventure.uploaderDomainName" -}}
-{{- coalesce .Values.uploader.ingress.domainName (printf "uploader%s%s" .Values.domainNamePrefix .Values.domainName) }}
-{{- end -}}
-{{- define "workadventure.uploaderUrl" -}}
-{{- if .Values.singleDomain -}}
-https://{{ .Values.domainName }}/uploader
-{{- else -}}
-{{- if .Values.uploader.ingress.domainName -}}
-{{ printf "https://%s" .Values.uploader.ingress.domainName }}
-{{- else -}}
-{{- printf "https://uploader%s%s" .Values.domainNamePrefix .Values.domainName }}
 {{- end }}
 {{- end -}}
 {{- end }}

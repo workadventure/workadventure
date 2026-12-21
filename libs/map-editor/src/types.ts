@@ -46,6 +46,9 @@ export const LivekitRoomConfigData = z
         startWithAudioMuted: z.boolean(),
         startWithVideoMuted: z.boolean(),
         disableChat: z.boolean().optional().default(false),
+        // Whether attendees may raise their hand to ask for the floor. On by default, and absent from
+        // maps built before the option existed, hence `.optional()` on top of the default.
+        raiseHandEnabled: z.boolean().optional().default(true),
     })
     .optional();
 
@@ -80,8 +83,24 @@ export const JitsiRoomPropertyData = PropertyBase.extend({
 export const PlayAudioPropertyData = PropertyBase.extend({
     type: z.literal("playAudio"),
     audioLink: z.string(),
+    /**
+     * Name of the file uploaded to the map-storage, which audioLink then points to. Empty when
+     * audioLink is a URL typed by the user.
+     */
+    audioName: z.string().nullable().optional(),
     volume: z.number().default(1).optional(),
     triggerMessage: z.string().optional(),
+    /**
+     * Broadcast the sound to every player of the map instead of only the one who activates it.
+     * Entities only: on an area this would fire for anyone walking in.
+     */
+    playForAllUsers: z.boolean().optional(),
+    /**
+     * Distance in pixels beyond which a broadcast sound is not heard, the volume decreasing as it
+     * is approached. Null or undefined means the sound is heard at full volume anywhere on the map
+     * (an emptied number input is bound to null).
+     */
+    audibleRadius: z.number().min(0).nullable().optional(),
 });
 
 export const OpenWebsitePropertyData = PropertyBase.extend({
@@ -143,6 +162,10 @@ export const ListenerMegaphonePropertyData = PropertyBase.extend({
     type: z.literal("listenerMegaphone"),
     speakerZoneName: z.string(),
     chatEnabled: z.boolean().default(false),
+    allowTalking: z.boolean().optional().default(false),
+    // Whether listeners may raise their hand to ask the speaker for the floor. On by default, and absent
+    // from maps built before the option existed, hence `.optional()` on top of the default.
+    raiseHandEnabled: z.boolean().optional().default(true),
     waitingLink: z.string().optional(),
 });
 
@@ -199,6 +222,23 @@ export const LivekitRoomPropertyData = PropertyBase.extend({
     livekitRoomAdminTag: z.string().optional(),
 });
 
+export const MaxUsersInAreaPropertyData = PropertyBase.extend({
+    type: z.literal("maxUsersInAreaPropertyData"),
+    /**
+     * Max users in area:
+     * - null | undefined: no limit
+     * - 0: refuse access (zone always "full")
+     * - 1+: maximum number of users allowed
+     */
+    maxUsers: z.number().min(0).nullable().optional(),
+});
+
+export const LockableAreaPropertyData = PropertyBase.extend({
+    type: z.literal("lockableAreaPropertyData"),
+    // Note: lock state is now stored in area property variables, not in the WAM
+    allowedTags: z.array(z.string()).optional(),
+});
+
 export const AreaDataProperty = z.discriminatedUnion("type", [
     StartPropertyData,
     ExitPropertyData,
@@ -218,6 +258,8 @@ export const AreaDataProperty = z.discriminatedUnion("type", [
     MatrixRoomPropertyData,
     TooltipPropertyData,
     LivekitRoomPropertyData,
+    MaxUsersInAreaPropertyData,
+    LockableAreaPropertyData,
 ]);
 
 export const AreaDataProperties = z.array(AreaDataProperty);
@@ -262,6 +304,11 @@ export const EntityRawPrefab = z.object({
     color: z.string(),
     collisionGrid: CollisionGrid.optional(),
     depthOffset: z.number().optional(),
+    // UUID of the user who uploaded this custom entity. Stamped by map-storage from the
+    // authenticated user UUID, never from the client. Undefined on the built-in ("Default")
+    // collections and on custom entities uploaded before this field existed: those can only be
+    // modified or deleted by a user with map edit rights.
+    ownerId: z.string().optional(),
 });
 
 export const EntityPrefabType = z.union([z.literal("Default"), z.literal("Custom")]);
@@ -325,14 +372,14 @@ export const WAMMetadata = z.object({
         .optional()
         .nullable()
         .describe(
-            "Copyright notice for this map. Can be a link to a license. Parts of this map like tilesets or images can have their own copyright."
+            "Copyright notice for this map. Can be a link to a license. Parts of this map like tilesets or images can have their own copyright.",
         ),
     thumbnail: z
         .string()
         .optional()
         .nullable()
         .describe(
-            "URL to a thumbnail image. This image will be used in social networks when sharing a link to the map."
+            "URL to a thumbnail image. This image will be used in social networks when sharing a link to the map.",
         ),
     areasSearchable: z
         .number()
@@ -351,8 +398,13 @@ export const WAMVendor = z
     .unknown()
     .describe(
         "Use this field to store data that is not handled directly by WorkAdventure. " +
-            "This is a good place to store data generated by an admin (like access rights)"
+            "This is a good place to store data generated by an admin (like access rights)",
     );
+
+export const MegaphoneRecordingSettings = z.object({
+    enabled: z.boolean(),
+    rights: z.array(z.string()).optional(),
+});
 
 export const MegaphoneSettings = z.object({
     enabled: z.boolean(),
@@ -362,8 +414,10 @@ export const MegaphoneSettings = z.object({
     audienceVideoFeedbackActivated: z.boolean().optional(),
     notificationSoundUrl: z.string().optional(),
     enableSoundNotifications: z.boolean().optional(),
+    recording: MegaphoneRecordingSettings.optional(),
 });
 
+export type MegaphoneRecordingSettings = z.infer<typeof MegaphoneRecordingSettings>;
 export type MegaphoneSettings = z.infer<typeof MegaphoneSettings>;
 
 export const RecordingSettings = z.object({
@@ -451,6 +505,8 @@ export type MatrixRoomPropertyData = z.infer<typeof MatrixRoomPropertyData>;
 export type PersonalAreaAccessClaimMode = z.infer<typeof PersonalAreaAccessClaimMode>;
 export type ExtensionModuleAreaPropertyData = z.infer<typeof ExtensionModuleAreaProperty>;
 export type TooltipPropertyData = z.infer<typeof TooltipPropertyData>;
+export type MaxUsersInAreaPropertyData = z.infer<typeof MaxUsersInAreaPropertyData>;
+export type LockableAreaPropertyData = z.infer<typeof LockableAreaPropertyData>;
 
 export enum GameMapProperties {
     ALLOW_API = "allowApi",

@@ -8,6 +8,9 @@ const statusModal: DeepPartial<Translation["statusModal"]> = {
     confirm: "確認する",
     goBackToOnlineStatusLabel: "オンラインに戻りますか？",
     allowNotification: "通知を許可しますか？",
+    audioPlaybackBlocked: "ブラウザが音声の再生をブロックしました。",
+    audioPlaybackInterrupted: "ブラウザまたはオペレーティングシステムにより音声の再生が中断されました。",
+    turnSoundOn: "音声を有効にする",
 };
 
 export default statusModal;

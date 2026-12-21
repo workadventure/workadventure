@@ -7,6 +7,7 @@ import { getPage } from "./utils/auth";
 import { isMobile } from "./utils/isMobile";
 
 test.setTimeout(240_000);
+
 test.describe("Personal desk spawn on connect @oidc @nomobile @nowebkit", () => {
     test.beforeEach(({ page }) => {
         test.skip(isMobile(page), "Map editor is not available on mobile");
@@ -16,7 +17,7 @@ test.describe("Personal desk spawn on connect @oidc @nomobile @nowebkit", () => 
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
     });
 
-    test("User with personal desk spawns at start then walks to desk on connect", async ({ browser, request }) => {
+    test("User with personal desk spawns at their desk on connect", async ({ browser, request }) => {
         // Given: Admin creates a personal area (dynamic claim). Member1 connects, enters the area and claims it.
         // When: Member1 reloads the page (new connection).
         // Then: Member1 spawns at start, then automatically walks to their personal desk.
@@ -24,8 +25,8 @@ test.describe("Personal desk spawn on connect @oidc @nomobile @nowebkit", () => 
 
         await resetWamMaps(request);
 
-        const areaCenterX = 4 * 32 * 1.5;
-        const areaCenterY = 4 * 32 * 1.5;
+        const areaCenterX = 4 * 32;
+        const areaCenterY = 4 * 32;
 
         await using adminPage = await getPage(browser, "Admin1", Map.url("empty"));
 
@@ -33,7 +34,7 @@ test.describe("Personal desk spawn on connect @oidc @nomobile @nowebkit", () => 
         await AreaAccessRights.openAreaEditorAndAddPersonalAreaWithDynamicClaim(adminPage);
         await Menu.closeMapEditor(adminPage);
 
-        await adminPage.context().close();
+        await adminPage.close();
 
         await using memberPage = await getPage(browser, "Member1", Map.url("empty"));
 
@@ -52,7 +53,5 @@ test.describe("Personal desk spawn on connect @oidc @nomobile @nowebkit", () => 
         await expect(goToDeskButton).toBeVisible({ timeout: 15_000 });
         // User should be inside their personal area: "Walk to my desk" button is disabled
         await expect(goToDeskButton).toHaveClass(/opacity-50|cursor-not-allowed/);
-
-        await memberPage.context().close();
     });
 });

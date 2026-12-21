@@ -1,10 +1,11 @@
-import { expect, test, describe } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import Map from "./utils/map";
 import { publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobile } from "./utils/isMobile";
 import { evaluateScript } from "./utils/scripting";
 import chatUtils from "./chat/chatUtils";
+import { clickCoordinates } from "./utils/gameCoordinates";
 
 test.describe("Meeting actions test @nomobile @nowebkit", () => {
     test.beforeEach(
@@ -74,9 +75,6 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
                 })
                 .locator("video"),
         ).toHaveCount(0);
-
-        await userBob.context().close();
-        await page.context().close();
     });
 
     test("enter and exit meeting quickly", async ({ browser }) => {
@@ -91,6 +89,16 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
         await using userBob = await getPage(browser, "Bob", publicTestMapUrl("tests/E2E/empty.json", "meeting"));
 
+        // An error message the pusher or the back sends is not shown on screen, only logged by RoomConnection.
+        const serverErrors: string[] = [];
+        for (const p of [page, userBob]) {
+            p.on("console", (msg) => {
+                if (msg.type() === "error" && msg.text().includes("An error occurred server side")) {
+                    serverErrors.push(msg.text());
+                }
+            });
+        }
+
         // Move user in and out as fast as possible
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
@@ -100,15 +108,13 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(200);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
         await Map.teleportToPosition(userBob, 160, 160);
         await userBob.waitForTimeout(500);
         await Map.teleportToPosition(userBob, 0, 0);
         await Map.teleportToPosition(userBob, 160, 160);
         await Map.teleportToPosition(userBob, 0, 0);
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
 
         // Really fast now
         await evaluateScript(userBob, async () => {
@@ -124,8 +130,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             });
         });
 
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
         await evaluateScript(userBob, async () => {
             await WA.player.teleport(160, 160);
             await WA.player.teleport(0, 0);
@@ -140,17 +145,14 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await WA.player.teleport(0, 0);
             return;
         });
-        await expect(page.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
-        await expect(userBob.getByText("⚠️ An error occurred in")).toBeHidden({ timeout: 100 });
+        expect(serverErrors).toEqual([]);
 
         // Let's wait a bit for all the events to be processed
         await userBob.waitForTimeout(2000);
 
         await expect(page.locator("#cameras-container").getByText("Bob")).toBeHidden();
         await expect(userBob.locator("#cameras-container").getByText("Alice")).toBeHidden();
-
-        await userBob.context().close();
-        await page.context().close();
+        expect(serverErrors).toEqual([]);
     });
 
     test("Meeting, chat should remain closed after user closes it intentionally @nofirefox", async ({ browser }) => {
@@ -186,9 +188,61 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
         await chatUtils.expectUnreadMessagesCount(userAlice, 1);
         await chatUtils.expectProximityNotification(userAlice, "Are you there ?");
+    });
 
-        await userBob.context().close();
-        await userAlice.context().close();
+    test("Highlight fullscreen: participant cameras, auto-hide list, toggle, chat, exit @nofirefox", async ({
+        browser,
+    }) => {
+        test.skip(
+            browser.browserType().name() === "firefox",
+            "Sometimes, in Firefox, the WebRTC connection cannot be established and this causes this test to fail.",
+        );
+
+        await using page = await getPage(browser, "Alice", publicTestMapUrl("tests/E2E/empty.json", "meeting"));
+        await Map.teleportToPosition(page, 160, 160);
+        await using userBob = await getPage(browser, "Bob", publicTestMapUrl("tests/E2E/empty.json", "meeting"));
+        await Map.teleportToPosition(userBob, 160, 160);
+
+        await expect(page.locator("#cameras-container").getByText("You")).toBeVisible({ timeout: 30_000 });
+        await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible({ timeout: 30_000 });
+
+        const bobCameraBox = page.locator("#cameras-container .camera-box").filter({ hasText: "Bob" });
+        await bobCameraBox.hover();
+        await bobCameraBox.locator(".full-screen-button").click();
+
+        await page.getByTestId("highlight-enter-fullscreen-button").click({ timeout: 15_000 });
+
+        await expect(page.locator("#highlightFullScreenParticipantCamerasList")).toHaveClass(/visible/);
+        await expect
+            .poll(async () => page.locator("#highlightFullScreenParticipantCamerasList video").count(), {
+                timeout: 20_000,
+            })
+            .toBeGreaterThan(0);
+
+        // Check that participant is close automatically
+        await expect(page.locator("#highlightFullScreenParticipantCamerasList")).toHaveClass(/invisible/, {
+            timeout: 10_000,
+        });
+
+        // Open participant list
+        await page.getByTestId("toggle-highlight-participant-cameras-list").click();
+        await expect(page.locator("#highlightFullScreenParticipantCamerasList")).toBeVisible();
+
+        // Open chat
+        await page.getByTestId("highlight-fullscreen-send-message").click();
+        await expect(page.getByTestId("roomName")).toBeVisible();
+        await page.getByTestId("highlight-fullscreen-send-message").click();
+        await expect(page.getByTestId("roomName")).toBeHidden();
+
+        // Open invite user
+        await page.getByTestId("highlight-fullscreen-invite-user").click();
+        await expect(page.getByTestId("user-list-room-here")).toBeVisible();
+        await page.getByTestId("highlight-fullscreen-invite-user").click();
+        await expect(page.getByTestId("user-list-room-here")).toBeHidden();
+
+        // Exit fullscreen
+        await page.getByTestId("highlight-fullscreen-exit").click();
+        await expect(page.locator("#highlightFullScreenParticipantCamerasList")).toBeHidden({ timeout: 10_000 });
     });
 
     // FIXME jitsi bug
@@ -209,7 +263,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
     // Create a new area
     await Mapeditor.openAreaEditor(page);
     // Draw the area
-    await AreaEditor.drawArea(page, {x: 0*32*1.5, y: 5}, {x: 9*32*1.5, y: 4*32*1.5});
+    await AreaEditor.drawArea(page, {x: 0*32, y: 5}, {x: 9*32, y: 4*32});
     // Add a property Speaker zone to create new Jitsi meeting zone
     await AreaEditor.addProperty(page, 'Speaker zone');
     // Set the speaker zone property
@@ -255,11 +309,11 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
 
 
-    await userBob.context().close();
-    await page.context().close();
+    await userBob.close();
+    await page.close();
   });*/
 
-    describe("Block Users @nofirefox", () => {
+    test.describe("Block Users @nofirefox", () => {
         test("Block users @nofirefox", async ({ browser }) => {
             // Sometimes, in Firefox, the WebRTC connection cannot be established and this causes this test to fail.
             test.skip(
@@ -296,12 +350,8 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await userBob.getByTestId("messageInput").fill("Hello banned!");
             await userBob.getByTestId("messageInput").press("Enter");
 
-            await page.locator("canvas").click({
-                position: {
-                    x: 266,
-                    y: 240,
-                },
-            });
+            // Click Bob's Woka (where he was teleported) to open his menu.
+            await clickCoordinates(page, { x: 192, y: 160 });
 
             await page.getByTestId("wokamenu-block-user-button").click();
             await page.getByTestId("blockmenu-block-user-button").click();
@@ -319,7 +369,7 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
 
             // Click on the mute button
             await page.getByRole("button", { name: "Moderation", exact: true }).click();
-            await page.getByRole("button", { name: "Block this user" }).click();
+            await page.getByRole("button", { name: "Block this user" }).first().click();
 
             await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(1);
             await expect.poll(async () => await userBob.getByTestId("webrtc-video").count()).toBe(1);
@@ -328,16 +378,11 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await Map.teleportToPosition(userBob, 192, 160);
 
             //Check if video is still visible for Alice
-
             await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(1);
             await expect.poll(async () => await userBob.getByTestId("webrtc-video").count()).toBe(1);
 
-            // Click on the action button of "Bob" on Alice screen
-            await page.click("#cameras-container .camera-box .video-media-box .user-menu-btn");
-
             // Click on the mute button
-            await page.getByRole("button", { name: "Moderation", exact: true }).click();
-            await page.getByRole("button", { name: "Unblock this user" }).click();
+            await page.getByTestId("click-to-unblock").click();
 
             await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(2);
             await expect.poll(async () => await userBob.getByTestId("webrtc-video").count()).toBe(2);
@@ -361,19 +406,11 @@ test.describe("Meeting actions test @nomobile @nowebkit", () => {
             await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(1);
             await expect.poll(async () => await userBob.getByTestId("webrtc-video").count()).toBe(1);
 
-            // Click on the action button of "Bob" on Alice screen
-            await page.click("#cameras-container .camera-box .video-media-box .user-menu-btn");
-
             // Click on the mute button
-            await page.getByRole("button", { name: "Moderation", exact: true }).click();
-
-            await page.getByRole("button", { name: "Unblock this user" }).click();
+            await page.getByTestId("click-to-unblock").click();
 
             await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(1);
             await expect.poll(async () => await userBob.getByTestId("webrtc-video").count()).toBe(1);
-
-            await userBob.context().close();
-            await page.context().close();
         });
     });
 });

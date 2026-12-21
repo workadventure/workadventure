@@ -1,43 +1,38 @@
 <script lang="ts">
     import type { MatrixClient, SecretStorage } from "matrix-js-sdk";
-    import { closeModal, onBeforeClose, openModal } from "svelte-modals";
     import Popup from "../../../Components/Modal/Popup.svelte";
     import resetKeyStorageConfirmationModal from "../../../Components/Menu/ResetKeyStorageConfirmationModal.svelte";
+    import Button from "../../../Components/UI/Button.svelte";
     import LL from "../../../../i18n/i18n-svelte";
-    import { chatInputFocusStore } from "../../../Stores/ChatStore";
     import { MatrixSecurity } from "./MatrixSecurity";
-    import { IconEdit, IconKey, IconLoader, IconRestore } from "@wa-icons";
+    import SecretInput from "./SecretInput.svelte";
+    import { IconLoader } from "@wa-icons";
+    import { modals, onBeforeClose } from "@wa-modals";
 
-    export let isOpen: boolean;
-    export let keyInfo: SecretStorage.SecretStorageKeyDescription;
-    export let matrixClient: MatrixClient;
-    export let onClose: (key: Uint8Array | null) => void;
-    let accessSecretStorageMethod: "passphrase" | "recoveryKey" = "passphrase";
-    let recoveryKeyInput = "";
-    let passphraseInput = "";
-    let error = false;
-    let hasCancelAccessSecretStorage = true;
-    let isCheckingPassphrase = false;
-
-    function changeAccessSecretStorageMethod() {
-        if (accessSecretStorageMethod === "passphrase") {
-            accessSecretStorageMethod = "recoveryKey";
-            return;
-        }
-        accessSecretStorageMethod = "passphrase";
+    interface Props {
+        isOpen: boolean;
+        keyInfo: SecretStorage.SecretStorageKeyDescription;
+        matrixClient: MatrixClient;
+        onClose: (key: Uint8Array<ArrayBuffer> | null) => void;
     }
 
+    let { isOpen, keyInfo, matrixClient, onClose }: Props = $props();
+    let accessSecretStorageMethod: "passphrase" | "recoveryKey" = $state("passphrase");
+    let recoveryKeyInput = $state("");
+    let passphraseInput = $state("");
+    let error = $state(false);
+    let hasCancelAccessSecretStorage = true;
+    let isCheckingPassphrase = $state(false);
+
     async function checkAndSubmitRecoveryOrPassphraseIfValid() {
+        if (confirmInputDisabled) return;
         isCheckingPassphrase = true;
-        if (recoveryKeyInput.trim().length === 0 && passphraseInput.trim().length === 0) {
-            error = true;
-            return;
-        }
 
         try {
             const inputToKey = MatrixSecurity.makeInputToKey(keyInfo);
-            const passphrase = passphraseInput.trim().length === 0 ? undefined : passphraseInput;
-            const recoveryKey = recoveryKeyInput.trim().length === 0 ? undefined : recoveryKeyInput;
+            // Only the field of the selected tab counts: a value left in the other one must not win.
+            const passphrase = accessSecretStorageMethod === "passphrase" ? passphraseInput : undefined;
+            const recoveryKey = accessSecretStorageMethod === "recoveryKey" ? recoveryKeyInput : undefined;
             const key = await inputToKey({ recoveryKey, passphrase });
             const keyVerified = await matrixClient.secretStorage.checkKey(key, keyInfo);
 
@@ -47,7 +42,7 @@
 
             hasCancelAccessSecretStorage = false;
             onClose(key);
-            closeModal();
+            modals.close();
         } catch (e) {
             console.debug("Unable to verify key", e);
             error = true;
@@ -59,12 +54,12 @@
 
     function cancelAccessSecretStorage() {
         onClose(null);
-        closeModal();
+        modals.close();
     }
 
     function switchToRestoreConfirmationModal() {
-        closeModal();
-        openModal(resetKeyStorageConfirmationModal);
+        modals.close();
+        modals.open(resetKeyStorageConfirmationModal);
     }
 
     onBeforeClose(() => {
@@ -73,99 +68,101 @@
         }
     });
 
-    function focusChatInput() {
-        // Disable input manager to prevent the game from receiving the input
-        chatInputFocusStore.set(true);
-    }
-    function unfocusChatInput() {
-        // Enable input manager to allow the game to receive the input
-        chatInputFocusStore.set(false);
-    }
+    let methods = $derived([
+        ["passphrase", $LL.chat.e2ee.accessSecretStorage.passphrase()],
+        ["recoveryKey", $LL.chat.e2ee.accessSecretStorage.recoveryKey()],
+    ] as const);
 
-    $: confirmInputDisabled =
+    let confirmInputDisabled = $derived(
         accessSecretStorageMethod === "passphrase"
             ? passphraseInput.trim().length === 0
-            : recoveryKeyInput.trim().length === 0;
-
-    const changeAccessSecretStorageMethodButtonClass = "self-end text-blue-500";
+            : recoveryKeyInput.trim().length === 0,
+    );
 </script>
 
 <Popup {isOpen}>
-    <h1 slot="title">{$LL.chat.e2ee.accessSecretStorage.title()}</h1>
-    <div slot="content" class="flex flex-col">
-        <p>{$LL.chat.e2ee.accessSecretStorage.description()}</p>
-        {#if accessSecretStorageMethod === "passphrase"}
-            <label for="passphrase"> <IconEdit /> {$LL.chat.e2ee.accessSecretStorage.passphrase()}</label>
-            <input
-                id="passphrase"
-                type="password"
-                autocomplete="new-password"
-                data-testid="passphraseInput"
-                class="w-full rounded-md text-white placeholder:text-sm px-3 py-2 p border-light-purple border border-solid bg-contrast"
-                placeholder={`${$LL.chat.e2ee.accessSecretStorage.placeholder()} ${$LL.chat.e2ee.accessSecretStorage.passphrase()}`}
-                bind:value={passphraseInput}
-                on:keydown={(key) => {
-                    if (key.key === "Enter") {
-                        checkAndSubmitRecoveryOrPassphraseIfValid().catch((error) => console.error(error));
-                    }
-                }}
-                on:focusin={focusChatInput}
-                on:focusout={unfocusChatInput}
-            />
-            <div class="flex flex-row justify-between">
-                <button class="self-start text-blue-500" on:click={switchToRestoreConfirmationModal}>
-                    <IconRestore />
-                    {$LL.menu.chat.resetKeyStorageUpButtonLabel()}
-                </button>
-                <button on:click={changeAccessSecretStorageMethod} class={changeAccessSecretStorageMethodButtonClass}>
-                    <IconEdit /> {$LL.chat.e2ee.accessSecretStorage.buttons.useRecoveryKey()}</button
-                >
+    {#snippet title()}
+        <h1 class="text-2xl font-bold">{$LL.chat.e2ee.accessSecretStorage.title()}</h1>
+    {/snippet}
+    {#snippet content()}
+        <div class="w-full flex flex-col gap-5 text-start">
+            <p class="m-0 text-base text-white/80">{$LL.chat.e2ee.accessSecretStorage.description()}</p>
+            <div class="flex p-1 gap-1 rounded-lg bg-white/5 border border-solid border-white/10" role="group">
+                {#each methods as [method, label] (method)}
+                    <button
+                        type="button"
+                        class="flex-1 py-1.5 rounded-md text-sm font-bold {accessSecretStorageMethod === method
+                            ? 'bg-white/15 text-white'
+                            : 'text-white/60 hover:text-white'}"
+                        aria-pressed={accessSecretStorageMethod === method}
+                        onclick={() => {
+                            accessSecretStorageMethod = method;
+                            error = false;
+                        }}
+                    >
+                        {label}
+                    </button>
+                {/each}
             </div>
-        {:else}
-            <label for="recoveryKey"> <IconKey /> {$LL.chat.e2ee.accessSecretStorage.recoveryKey()}</label>
-            <input
-                id="recoveryKey"
-                placeholder={`${$LL.chat.e2ee.accessSecretStorage.placeholder()} ${$LL.chat.e2ee.accessSecretStorage.recoveryKey()}`}
-                type="password"
-                autocomplete="new-password"
-                data-testid="recoveryKeyInput"
-                class="w-full rounded-md text-white placeholder:text-sm px-3 py-2 p border-light-purple border border-solid bg-contrast"
-                bind:value={recoveryKeyInput}
-                on:focusin={focusChatInput}
-                on:focusout={unfocusChatInput}
-            />
-            <div class="flex flex-row justify-between">
-                <button class="self-start text-blue-500" on:click={switchToRestoreConfirmationModal}>
-                    <IconRestore />
-                    {$LL.menu.chat.resetKeyStorageUpButtonLabel()}
-                </button>
-                <button on:click={changeAccessSecretStorageMethod} class={changeAccessSecretStorageMethodButtonClass}>
-                    <IconEdit /> {$LL.chat.e2ee.accessSecretStorage.buttons.usePassphrase()}</button
-                >
+            <div class="flex flex-col gap-1.5">
+                {#if accessSecretStorageMethod === "passphrase"}
+                    <SecretInput
+                        id="passphrase"
+                        label={$LL.chat.e2ee.accessSecretStorage.passphrase()}
+                        placeholder={$LL.chat.e2ee.accessSecretStorage.enterPassphrase()}
+                        dataTestId="passphraseInput"
+                        invalid={error}
+                        bind:value={passphraseInput}
+                        onEnter={() => checkAndSubmitRecoveryOrPassphraseIfValid()}
+                    />
+                {:else}
+                    <SecretInput
+                        id="recoveryKey"
+                        label={$LL.chat.e2ee.accessSecretStorage.recoveryKey()}
+                        placeholder={$LL.chat.e2ee.accessSecretStorage.enterRecoveryKey()}
+                        dataTestId="recoveryKeyInput"
+                        mono
+                        invalid={error}
+                        bind:value={recoveryKeyInput}
+                        onEnter={() => checkAndSubmitRecoveryOrPassphraseIfValid()}
+                    />
+                {/if}
+                {#if error}
+                    <p class="m-0 text-sm text-danger-400" role="alert">
+                        {accessSecretStorageMethod === "passphrase"
+                            ? $LL.chat.e2ee.accessSecretStorage.passphraseWrong()
+                            : $LL.chat.e2ee.accessSecretStorage.recoveryKeyWrong()}
+                    </p>
+                {/if}
             </div>
-        {/if}
-
-        {#if error}
-            <p class="text-red-500">
-                {`${accessSecretStorageMethod === "passphrase" ? "Passphrase" : "RecoveryKey"}  is wrong !`}
-            </p>
-        {/if}
-    </div>
-    <svelte:fragment slot="action">
-        <button class="btn flex-1 justify-center hover:bg-white/10" on:click={cancelAccessSecretStorage}
-            >{$LL.chat.e2ee.accessSecretStorage.buttons.cancel()}</button
-        >
-        <button
-            disabled={confirmInputDisabled || isCheckingPassphrase}
-            class="btn btn-secondary disabled:text-gray-400 disabled:bg-gray-500 bg-secondary flex-1 justify-center"
-            data-testid="confirmAccessSecretStorageButton"
-            on:click={() => checkAndSubmitRecoveryOrPassphraseIfValid()}
-        >
-            {#if isCheckingPassphrase}
-                <IconLoader font-size="1.25rem" />
-            {:else}
-                {$LL.chat.e2ee.accessSecretStorage.buttons.confirm()}
-            {/if}
-        </button>
-    </svelte:fragment>
+            <button
+                type="button"
+                class="self-start p-0 text-sm text-danger-400 hover:underline"
+                data-testid="lostBothResetButton"
+                onclick={switchToRestoreConfirmationModal}
+            >
+                {$LL.chat.e2ee.accessSecretStorage.buttons.lostBoth()}
+            </button>
+        </div>
+    {/snippet}
+    {#snippet action()}
+        <div class="flex w-full gap-2">
+            <Button variant="light" appearance="ghost" class="flex-1" onclick={cancelAccessSecretStorage}>
+                {$LL.chat.e2ee.accessSecretStorage.buttons.cancel()}
+            </Button>
+            <Button
+                variant="secondary"
+                disabled={confirmInputDisabled || isCheckingPassphrase}
+                class="flex-1"
+                dataTestId="confirmAccessSecretStorageButton"
+                onclick={() => checkAndSubmitRecoveryOrPassphraseIfValid()}
+            >
+                {#if isCheckingPassphrase}
+                    <IconLoader class="animate-spin" font-size="1.25rem" />
+                {:else}
+                    {$LL.chat.e2ee.accessSecretStorage.buttons.confirm()}
+                {/if}
+            </Button>
+        </div>
+    {/snippet}
 </Popup>

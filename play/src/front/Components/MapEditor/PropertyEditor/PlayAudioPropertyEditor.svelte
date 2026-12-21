@@ -1,26 +1,36 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
     import type { PlayAudioPropertyData } from "@workadventure/map-editor";
+    import { UploadedFileKind } from "@workadventure/messages";
     import { LL } from "../../../../i18n/i18n-svelte";
     import RangeSlider from "../../Input/RangeSlider.svelte";
     import Input from "../../Input/Input.svelte";
     import InputSwitch from "../../Input/InputSwitch.svelte";
+    import InputRadio from "../../Input/InputRadio.svelte";
     import { IconFileMusic } from "../../Icons";
+    import { audioOutput } from "../../../WebRtc/AudioOutputManager";
+    import { gameManager } from "../../../Phaser/Game/GameManager";
+    import { resolveSoundUrl } from "../../../Utils/UrlPlaceholderResolver";
     import PropertyEditorBase from "./PropertyEditorBase.svelte";
+    import FileUpload from "./FileUpload/FileUpload.svelte";
 
-    export let property: PlayAudioPropertyData;
-    export let isArea = false;
-    let optionAdvancedActivated = false;
+    interface Props {
+        property: PlayAudioPropertyData;
+        isArea?: boolean;
+        onchange?: () => void;
+        onclose?: () => void;
+    }
 
-    const dispatch = createEventDispatcher<{
-        change: undefined;
-        close: undefined;
-        audioLink: PlayAudioPropertyData;
-    }>();
+    let { property = $bindable(), isArea = false, onchange, onclose }: Props = $props();
+    let optionAdvancedActivated = $state(false);
+
+    // The sound is uploaded to the map-storage or linked by URL. Switching tabs changes nothing: the
+    // sound is only replaced once a file is uploaded or a URL typed.
+    let source: "upload" | "url" = $state(property.audioLink && !property.audioName ? "url" : "upload");
+    let url = $state(property.audioName ? "" : property.audioLink);
 
     let HTMLAudioPlayer: HTMLAudioElement;
-    let playing = false;
-    let errorMessage = "";
+    let playing = $state(false);
+    let errorMessage = $state("");
 
     function playAudio() {
         if (!property.audioLink) {
@@ -28,7 +38,8 @@
             return;
         }
         HTMLAudioPlayer.pause();
-        HTMLAudioPlayer.src = property.audioLink;
+        // Played from the same address as on the map, placeholders and relative links included.
+        HTMLAudioPlayer.src = resolveSoundUrl(property.audioLink, gameManager.getCurrentGameScene().getMapUrl());
         if (property.volume !== undefined) {
             HTMLAudioPlayer.volume = property.volume;
         }
@@ -61,9 +72,14 @@
 
     function onValueChange() {
         errorMessage = "";
-        dispatch("change");
-        // Fixme: this is a hack to force the map editor to update the property
-        dispatch("audioLink", property);
+        onchange?.();
+    }
+
+    function setSound(audioLink: string, audioName: string | null) {
+        stopAudio();
+        property.audioLink = audioLink;
+        property.audioName = audioName;
+        onValueChange();
     }
 
     function onRangeChange() {
@@ -75,82 +91,137 @@
 </script>
 
 <PropertyEditorBase
-    on:close={() => {
-        dispatch("close");
+    onclose={() => {
+        onclose?.();
     }}
 >
-    <span slot="header" class="flex justify-center items-center">
-        <IconFileMusic font-size="18" class="mr-2" />
-        {$LL.mapEditor.properties.playAudio.label()}
-    </span>
-    <span slot="content">
-        <div class="value-input">
-            <div class="flex">
-                <Input
-                    id="audioLink"
-                    label={$LL.mapEditor.properties.playAudio.audioLinkLabel()}
-                    type="text"
-                    placeholder={$LL.mapEditor.properties.playAudio.audioLinkPlaceholder()}
-                    bind:value={property.audioLink}
-                    onChange={onValueChange}
-                />
-                {#if !playing}
-                    <button on:click={playAudio} class="mt-7 ps-1 pe-0 text-xl"> ▶️ </button>
-                {:else}
-                    <button on:click={stopAudio} class="mt-7 ps-1 pe-0 text-xl"> ⏹️ </button>
-                {/if}
-            </div>
-            <audio class="audio-manager-audioplayer" bind:this={HTMLAudioPlayer} />
-        </div>
-        <div class="value-input text-danger-800" class:invisible={!errorMessage}>
-            ⚠️ {errorMessage}
-        </div>
-
-        <InputSwitch
-            id="advancedOption"
-            label={$LL.mapEditor.properties.advancedOptions()}
-            bind:value={optionAdvancedActivated}
-        />
-
-        {#if optionAdvancedActivated}
-            <div class:active={optionAdvancedActivated} class="advanced-option">
-                {#if isArea === false}
-                    <div class="value-input flex flex-col">
-                        <Input
-                            label={$LL.mapEditor.properties.openWebsite.triggerMessage()}
-                            id="triggerMessage"
-                            type="text"
-                            placeholder={$LL.trigger.object()}
-                            bind:value={property.triggerMessage}
-                            onChange={onValueChange}
-                        />
-                    </div>
-                {/if}
-                <div class="value-input">
-                    <RangeSlider
-                        label={$LL.mapEditor.properties.playAudio.volumeLabel()}
-                        unit=""
-                        id="volume"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        bind:value={property.volume}
-                        onChange={onRangeChange}
-                        buttonShape="square"
+    {#snippet header()}
+        <span class="flex justify-center items-center">
+            <IconFileMusic font-size="18" class="mr-2" />
+            {$LL.mapEditor.properties.playAudio.label()}
+        </span>
+    {/snippet}
+    {#snippet content()}
+        <span>
+            <div class="value-input">
+                <div class="flex">
+                    <InputRadio
+                        id="audioSourceUpload-{property.id}"
+                        label={$LL.mapEditor.properties.playAudio.sourceUpload()}
+                        value="upload"
+                        bind:group={source}
+                    />
+                    <InputRadio
+                        id="audioSourceUrl-{property.id}"
+                        label={$LL.mapEditor.properties.playAudio.sourceUrl()}
+                        value="url"
+                        bind:group={source}
                     />
                 </div>
-                {#if !property.hideButtonLabel}
+                <div class="flex items-end gap-1">
+                    <div class="grow">
+                        {#if source === "upload"}
+                            <FileUpload
+                                propertyId={property.id}
+                                name={property.audioName}
+                                kind={UploadedFileKind.Sound}
+                                onupload={(name, link) => {
+                                    url = "";
+                                    setSound(link, name);
+                                }}
+                                ondeleteFile={() => setSound("", null)}
+                            />
+                        {:else}
+                            <Input
+                                id="audioLink"
+                                label={$LL.mapEditor.properties.playAudio.audioLinkLabel()}
+                                type="text"
+                                placeholder={$LL.mapEditor.properties.playAudio.audioLinkPlaceholder()}
+                                bind:value={url}
+                                onchange={() => setSound(url, null)}
+                            />
+                        {/if}
+                    </div>
+                    {#if !playing}
+                        <button onclick={playAudio} class="ps-1 pe-0 pb-1 text-xl"> ▶️ </button>
+                    {:else}
+                        <button onclick={stopAudio} class="ps-1 pe-0 pb-1 text-xl"> ⏹️ </button>
+                    {/if}
+                </div>
+                <audio use:audioOutput class="audio-manager-audioplayer" bind:this={HTMLAudioPlayer}></audio>
+            </div>
+            <div class="value-input text-danger-800" class:invisible={!errorMessage}>
+                ⚠️ {errorMessage}
+            </div>
+
+            {#if isArea === false}
+                <InputSwitch
+                    id="playForAllUsers"
+                    label={$LL.mapEditor.properties.playAudio.playForAllUsersLabel()}
+                    bind:value={property.playForAllUsers}
+                    onchange={onValueChange}
+                />
+                {#if property.playForAllUsers}
                     <div class="value-input">
                         <Input
-                            label={$LL.mapEditor.entityEditor.buttonLabel()}
-                            id="audioButtonLabel"
-                            type="text"
-                            bind:value={property.buttonLabel}
-                            onChange={onValueChange}
+                            label={$LL.mapEditor.properties.playAudio.audibleRadiusLabel()}
+                            id="audibleRadius"
+                            type="number"
+                            min={0}
+                            placeholder={$LL.mapEditor.properties.playAudio.audibleRadiusPlaceholder()}
+                            bind:value={property.audibleRadius}
+                            onchange={onValueChange}
                         />
                     </div>
                 {/if}
-            </div>
-        {/if}
-    </span>
+            {/if}
+
+            <InputSwitch
+                id="advancedOption"
+                label={$LL.mapEditor.properties.advancedOptions()}
+                bind:value={optionAdvancedActivated}
+            />
+
+            {#if optionAdvancedActivated}
+                <div class:active={optionAdvancedActivated} class="advanced-option">
+                    {#if isArea === false}
+                        <div class="value-input flex flex-col">
+                            <Input
+                                label={$LL.mapEditor.properties.openWebsite.triggerMessage()}
+                                id="triggerMessage"
+                                type="text"
+                                placeholder={$LL.trigger.object()}
+                                bind:value={property.triggerMessage}
+                                onchange={onValueChange}
+                            />
+                        </div>
+                    {/if}
+                    <div class="value-input">
+                        <RangeSlider
+                            label={$LL.mapEditor.properties.playAudio.volumeLabel()}
+                            unit=""
+                            id="volume"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            bind:value={property.volume}
+                            onchange={onRangeChange}
+                            buttonShape="square"
+                        />
+                    </div>
+                    {#if !isArea && !property.hideButtonLabel}
+                        <div class="value-input">
+                            <Input
+                                label={$LL.mapEditor.entityEditor.buttonLabel()}
+                                id="audioButtonLabel"
+                                type="text"
+                                bind:value={property.buttonLabel}
+                                onchange={onValueChange}
+                            />
+                        </div>
+                    {/if}
+                </div>
+            {/if}
+        </span>
+    {/snippet}
 </PropertyEditorBase>

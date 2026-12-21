@@ -1,22 +1,24 @@
 import type { OpidWokaNamePolicy } from "@workadventure/messages";
 
 export interface FrontConfigurationInterface {
+    DESKTOP_APP_RECOMMENDED_VERSION?: string;
+    DESKTOP_APP_MINIMUM_VERSION?: string;
+    DESKTOP_APP_DOWNLOAD_URL?: string;
     DEBUG_MODE: boolean;
     PUSHER_URL: string;
     FRONT_URL: string;
     ADMIN_URL: string | undefined;
-    UPLOADER_URL: string;
     ICON_URL: string;
     SKIP_RENDER_OPTIMIZATIONS: boolean;
-    DISABLE_NOTIFICATIONS: boolean;
     JITSI_URL: string | undefined;
     JITSI_PRIVATE_MODE: boolean;
     ENABLE_MAP_EDITOR: boolean;
     PUBLIC_MAP_STORAGE_PREFIX: string | undefined;
     MAX_USERNAME_LENGTH: number;
     MAX_PER_GROUP: number;
+    PROXIMITY_FILE_TRANSFER_MAX_USERS: number;
     MAX_DISPLAYED_VIDEOS: number;
-    NODE_ENV: string;
+    LIVEKIT_PIXEL_DENSITY: number;
     CONTACT_URL: string | undefined;
     POSTHOG_API_KEY: string | undefined;
     POSTHOG_URL: string | undefined;
@@ -28,13 +30,13 @@ export interface FrontConfigurationInterface {
     OPID_WOKA_NAME_POLICY: OpidWokaNamePolicy | undefined;
     ENABLE_REPORT_ISSUES_MENU: boolean | undefined;
     REPORT_ISSUES_URL: string | undefined;
+    CLIENT_DISCONNECTION_RETENTION_MS: number;
     SENTRY_DSN_FRONT: string | undefined;
     SENTRY_DSN_PUSHER: string | undefined;
     SENTRY_ENVIRONMENT: string | undefined;
     SENTRY_RELEASE: string | undefined;
     SENTRY_TRACES_SAMPLE_RATE: number | undefined;
     WOKA_SPEED: number;
-    FEATURE_FLAG_BROADCAST_AREAS: boolean;
     KLAXOON_ENABLED: boolean;
     KLAXOON_CLIENT_ID: string | undefined;
     YOUTUBE_ENABLED: boolean;
@@ -61,13 +63,14 @@ export interface FrontConfigurationInterface {
     ENABLE_ISSUE_REPORT: boolean | undefined;
     GRPC_MAX_MESSAGE_SIZE: number;
     TURN_CREDENTIALS_RENEWAL_TIME: number;
-    BACKGROUND_TRANSFORMER_ENGINE: "tasks-vision" | "selfie-segmentation" | undefined;
     // Woka settings
     DEFAULT_WOKA_NAME: string | undefined;
     DEFAULT_WOKA_TEXTURE: string | undefined;
     SKIP_CAMERA_PAGE: boolean | undefined;
+    BYPASS_APP: boolean | undefined;
     PROVIDE_DEFAULT_WOKA_NAME: "no" | "random" | "fix" | "fix-plus-random-numbers" | undefined;
     PROVIDE_DEFAULT_WOKA_TEXTURE: "no" | "random" | "fix" | undefined;
     // Tutorial settings
     ENABLE_TUTORIAL: boolean | undefined;
+    ONBOARDING_START_DELAY: number;
 }

@@ -1,11 +1,22 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
-    import type { ChatMessageContent } from "../../../Connection/ChatConnection";
+    import type { ChatMessage, ChatMessageContent } from "../../../Connection/ChatConnection";
+    import { audioOutput } from "../../../../WebRtc/AudioOutputManager";
+    import MessageAttachmentOffer from "./MessageAttachmentOffer.svelte";
 
-    export let content: Readable<ChatMessageContent>;
+    interface Props {
+        content: Readable<ChatMessageContent>;
+        message?: ChatMessage;
+    }
+
+    let { content, message = undefined }: Props = $props();
 </script>
 
-<audio controls src={$content.url} class="max-w-full min-w-96 block p-2" />
+{#if $content.url !== undefined}
+    <audio use:audioOutput controls src={$content.url} class="w-full max-w-sm block p-2 [color-scheme:dark]"></audio>
+{:else}
+    <MessageAttachmentOffer {content} {message} />
+{/if}
 
 <style>
     audio::-webkit-media-controls-panel {

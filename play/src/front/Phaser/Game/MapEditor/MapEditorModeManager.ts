@@ -6,7 +6,7 @@ import { get } from "svelte/store";
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import pLimit from "p-limit";
 import debug from "debug";
-import merge from "lodash/merge";
+import { deepmergeInto } from "deepmerge-ts";
 import type { RoomConnection } from "../../../Connection/RoomConnection";
 import type { GameScene } from "../GameScene";
 import {
@@ -19,6 +19,8 @@ import { localUserStore } from "../../../Connection/LocalUserStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { gameManager } from "../GameManager";
 import { isInsidePersonalAreaStore, personalAreaDataStore } from "../../../Stores/PersonalDeskStore";
+import { analyticsClient } from "../../../Administration/AnalyticsClient";
+import { warningMessageStore } from "../../../Stores/ErrorStore";
 import { AreaEditorTool } from "./Tools/AreaEditorTool";
 import type { MapEditorTool } from "./Tools/MapEditorTool";
 import { FloorEditorTool } from "./Tools/FloorEditorTool";
@@ -30,6 +32,7 @@ import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
 import { CloseTool } from "./Tools/CloseTool";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
+import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 
 export enum EditorToolName {
     AreaEditor = "AreaEditor",
@@ -73,7 +76,7 @@ export class MapEditorModeManager {
     /**
      * Commands sent by us that are still to be acknowledged by the server
      */
-    private pendingCommands: FrontCommand[];
+    private pendingCommands: { command: FrontCommand; revertHistory: () => void }[];
     /**
      * Which command was called most recently
      */
@@ -86,7 +89,7 @@ export class MapEditorModeManager {
     constructor(
         scene: GameScene,
         private _isInsidePersonalAreaStore = isInsidePersonalAreaStore,
-        private _personalAreaDataStore = personalAreaDataStore
+        private _personalAreaDataStore = personalAreaDataStore,
     ) {
         this.scene = scene;
 
@@ -104,7 +107,7 @@ export class MapEditorModeManager {
             [EditorToolName.FloorEditor]: new FloorEditorTool(this),
             [EditorToolName.WAMSettingsEditor]: new WAMSettingsEditorTool(this),
             [EditorToolName.TrashEditor]: new TrashEditorTool(this, areaEditorTool),
-            [EditorToolName.ExploreTheRoom]: new ExplorerTool(this, this.scene),
+            [EditorToolName.ExploreTheRoom]: new ExplorerTool(this.scene),
             [EditorToolName.CloseMapEditor]: new CloseTool(),
         };
         this.activeTool = undefined;
@@ -128,7 +131,7 @@ export class MapEditorModeManager {
      *
      */
     public async executeCommand(
-        command: (Command & FrontCommandInterface) | (Command & FrontCommandInterface & UpdateWAMSettingCommand)
+        command: (Command & FrontCommandInterface) | (Command & FrontCommandInterface & UpdateWAMSettingCommand),
     ): Promise<void> {
         await this.isReverting;
         // Commands are throttled. Only one at a time.
@@ -139,11 +142,15 @@ export class MapEditorModeManager {
                 this.emitMapEditorUpdate(command, delay);
 
                 if (!(command instanceof UpdateWAMSettingCommand)) {
-                    // if we are not at the end of commands history and perform an action, get rid of commands later in history than our current point in time
-                    if (this.currentCommandIndex !== this.localCommandsHistory.length - 1) {
-                        this.localCommandsHistory.splice(this.currentCommandIndex + 1);
-                    }
-                    this.pendingCommands.push(command);
+                    const redoTail = this.localCommandsHistory.splice(this.currentCommandIndex + 1);
+                    this.pendingCommands.push({
+                        command,
+                        revertHistory: () => {
+                            this.localCommandsHistory.pop();
+                            this.localCommandsHistory.push(...redoTail);
+                            this.currentCommandIndex -= 1;
+                        },
+                    });
                     logger("adding command to pendingList : ", command);
                     this.localCommandsHistory.push(command);
                     this.currentCommandIndex += 1;
@@ -179,6 +186,7 @@ export class MapEditorModeManager {
     private runningUndoRedoCommand: Promise<void> = Promise.resolve();
 
     public async undoCommand(): Promise<void> {
+        await this.isReverting;
         if (this.localCommandsHistory.length === 0 || this.currentCommandIndex === -1) {
             return;
         }
@@ -186,12 +194,17 @@ export class MapEditorModeManager {
             const command = this.localCommandsHistory[this.currentCommandIndex];
             const undoCommand = command.getUndoCommand();
             await undoCommand.execute();
-            this.pendingCommands.push(undoCommand);
             logger("adding command to pendingList : ", undoCommand);
 
             // this should not be called with every change. Use some sort of debounce
             this.emitMapEditorUpdate(undoCommand);
             this.currentCommandIndex -= 1;
+            this.pendingCommands.push({
+                command: undoCommand,
+                revertHistory: () => {
+                    this.currentCommandIndex += 1;
+                },
+            });
         } catch (e) {
             this.localCommandsHistory.splice(this.currentCommandIndex, 1);
             this.currentCommandIndex -= 1;
@@ -201,6 +214,7 @@ export class MapEditorModeManager {
     }
 
     public async redoCommand(): Promise<void> {
+        await this.isReverting;
         if (
             this.localCommandsHistory.length === 0 ||
             this.currentCommandIndex === this.localCommandsHistory.length - 1
@@ -210,7 +224,6 @@ export class MapEditorModeManager {
         try {
             const command = this.localCommandsHistory[this.currentCommandIndex + 1];
             await command.execute();
-            this.pendingCommands.push(command);
             logger("adding command to pendingList : ", command);
 
             // do any necessary changes for active tool interface
@@ -219,6 +232,12 @@ export class MapEditorModeManager {
             // this should not be called with every change. Use some sort of debounce
             this.emitMapEditorUpdate(command);
             this.currentCommandIndex += 1;
+            this.pendingCommands.push({
+                command,
+                revertHistory: () => {
+                    this.currentCommandIndex -= 1;
+                },
+            });
         } catch (e) {
             this.localCommandsHistory.splice(this.currentCommandIndex, 1);
             this.currentCommandIndex -= 1;
@@ -333,16 +352,25 @@ export class MapEditorModeManager {
         connection.editMapCommandMessageStream.subscribe((editMapCommandMessage) => {
             limit(async () => {
                 if (editMapCommandMessage.editMapMessage?.message?.$case === "errorCommandMessage") {
-                    logger(
-                        "ErrorCommandMessage received",
-                        editMapCommandMessage.editMapMessage?.message.errorCommandMessage
+                    const reason = editMapCommandMessage.editMapMessage.message.errorCommandMessage.reason;
+                    logger("ErrorCommandMessage received", reason);
+                    // The only place a map editor edit is known to have failed. The
+                    // commands themselves send fire-and-forget, so this is where the
+                    // failure analytics belongs — reporting it next to the send would
+                    // have counted every rejected edit as a success.
+                    analyticsClient.trackAdminEvent("map_editor.save.failed", { reason });
+                    const pending = this.pendingCommands.some(
+                        ({ command }) => command.commandId === editMapCommandMessage.id,
                     );
-                    const command = this.pendingCommands.find(
-                        (command) => command.commandId === editMapCommandMessage.id
-                    );
-                    if (command) {
-                        logger("removing command of pendingList : ", editMapCommandMessage.id);
-                        this.pendingCommands.splice(this.pendingCommands.indexOf(command), 1);
+                    if (pending) {
+                        // The server refused the command, so the optimistic local state is now wrong.
+                        // Roll back every pending command: the ones the server did accept come back
+                        // through this same stream and are re-applied as remote commands.
+                        // Nothing is reported here: map-storage already logged the cause with its
+                        // original stack, and a refusal is also the expected answer to a command the
+                        // user was not allowed to run.
+                        await this.revertPendingCommands();
+                        warningMessageStore.addWarningMessage(get(LL).mapEditor.map.editionFailed());
                     }
                     return;
                 }
@@ -351,9 +379,9 @@ export class MapEditorModeManager {
 
                 // Local command execution (undo/redo)
                 if (this.pendingCommands.length > 0) {
-                    if (this.pendingCommands[0].commandId === editMapCommandMessage.id) {
+                    if (this.pendingCommands[0].command.commandId === editMapCommandMessage.id) {
                         logger("removing command of pendingList : ", editMapCommandMessage.id);
-                        const command = this.pendingCommands.shift();
+                        const command = this.pendingCommands.shift()?.command;
 
                         const message = editMapCommandMessage.editMapMessage?.message;
 
@@ -365,6 +393,8 @@ export class MapEditorModeManager {
                         ) {
                             command.setNewConfig(message.modifyAreaMessage);
                             await command.execute();
+                        } else {
+                            await this.applyServerChangesToCreatedProperties(message);
                         }
 
                         return;
@@ -381,23 +411,51 @@ export class MapEditorModeManager {
         });
     }
 
+    /**
+     * The map-storage may change the properties of an area or entity this client created (a new chat room, its own
+     * copy of an uploaded file for a copied property): apply what it sent back, without sending it again.
+     */
+    private async applyServerChangesToCreatedProperties(
+        message: NonNullable<EditMapCommandMessage["editMapMessage"]>["message"],
+    ): Promise<void> {
+        const wamFile = this.scene.getGameMap().getWamFile();
+        if (!wamFile) {
+            return;
+        }
+        if (message?.$case === "createAreaMessage" && message.createAreaMessage.modifyServerData === true) {
+            const { id, properties } = message.createAreaMessage;
+            await new UpdateAreaFrontCommand(
+                wamFile,
+                { id, properties },
+                undefined,
+                undefined,
+                this.editorTools.AreaEditor as AreaEditorTool,
+                this.scene.getGameMapFrontWrapper(),
+            ).execute();
+        } else if (message?.$case === "createEntityMessage" && message.createEntityMessage.modifyServerData === true) {
+            const { id, properties } = message.createEntityMessage;
+            await new UpdateEntityFrontCommand(
+                wamFile,
+                id,
+                { properties },
+                undefined,
+                undefined,
+                this.scene.getGameMapFrontWrapper().getEntitiesManager(),
+                this.scene,
+            ).execute();
+        }
+    }
+
     private async revertPendingCommands(): Promise<void> {
         logger("Reverting pending commands");
         // We are blocking the normal execution of commands until we revert all pending commands
         this.isReverting = (async () => {
             while (this.pendingCommands.length > 0) {
-                const command = this.pendingCommands.pop();
-                if (command) {
+                const pending = this.pendingCommands.pop();
+                if (pending) {
                     //eslint-disable-next-line no-await-in-loop
-                    await command.getUndoCommand().execute();
-                    // also remove from local history of commands as this is invalid
-                    const index = this.localCommandsHistory.findIndex(
-                        (localCommand) => localCommand.commandId === command.commandId
-                    );
-                    if (index !== -1) {
-                        this.localCommandsHistory.splice(index, 1);
-                        this.currentCommandIndex -= 1;
-                    }
+                    await pending.command.getUndoCommand().execute();
+                    pending.revertHistory();
                 }
             }
         })();
@@ -415,6 +473,16 @@ export class MapEditorModeManager {
             this.activateTool();
         }
         mapEditorSelectedToolStore.set(tool);
+    }
+
+    public returnToLastMode(): boolean {
+        if (!this.active) {
+            return false;
+        }
+
+        // The whole map editor has a free view: stop following the remote player, stay where the view is.
+        this.scene.getCameraManager().setExplorationMode();
+        return true;
     }
 
     private emitMapEditorUpdate(command: FrontCommandInterface, delay = 0): void {
@@ -457,8 +525,8 @@ export class MapEditorModeManager {
                 this.lastlyUsedTool && this.lastlyUsedTool != EditorToolName.CloseMapEditor
                     ? this.lastlyUsedTool
                     : get(mapEditorActivated) || get(mapEditorActivatedForThematics)
-                    ? EditorToolName.EntityEditor
-                    : EditorToolName.ExploreTheRoom
+                      ? EditorToolName.EntityEditor
+                      : EditorToolName.ExploreTheRoom,
             );
         });
     }
@@ -493,7 +561,7 @@ export class MapEditorModeManager {
             return;
         }
         const areaPersonalPropertyData = areaDataToClaim.properties.find(
-            (property) => property.type === "personalAreaPropertyData"
+            (property) => property.type === "personalAreaPropertyData",
         );
         if (!areaPersonalPropertyData) {
             console.error("No area property data");
@@ -509,11 +577,11 @@ export class MapEditorModeManager {
             // The user already has a personal area, revoke it
             const oldAreaDataToRevok = structuredClone(area.areaData);
             // Define the new name of the area
-            merge(area.areaData, {
+            deepmergeInto(area.areaData, {
                 name: get(LL).area.personalArea.claimDescription(),
             });
             // Define the new owner of the area
-            merge(property, {
+            deepmergeInto(property, {
                 ownerId: null,
             });
 
@@ -524,8 +592,8 @@ export class MapEditorModeManager {
                     undefined,
                     oldAreaDataToRevok,
                     this.editorTools.AreaEditor as AreaEditorTool,
-                    this.scene.getGameMapFrontWrapper()
-                )
+                    this.scene.getGameMapFrontWrapper(),
+                ),
             ).catch((error) => console.error(error));
         }
 
@@ -533,11 +601,11 @@ export class MapEditorModeManager {
         const property = areaDataToClaim.properties.find((property) => property.type === "personalAreaPropertyData");
         if (property) {
             // Define the new name of the area
-            merge(areaDataToClaim, {
+            deepmergeInto(areaDataToClaim, {
                 name: get(LL).area.personalArea.personalSpaceWithNames({ name: userName }),
             });
             // Define the new owner of the area
-            merge(property, {
+            deepmergeInto(property, {
                 ownerId: userUUID,
             });
         }
@@ -549,8 +617,8 @@ export class MapEditorModeManager {
                 undefined,
                 oldAreaData,
                 this.editorTools.AreaEditor as AreaEditorTool,
-                this.scene.getGameMapFrontWrapper()
-            )
+                this.scene.getGameMapFrontWrapper(),
+            ),
         ).catch((error) => console.error(error));
         this._isInsidePersonalAreaStore.set(true);
         this._personalAreaDataStore.set(areaDataToClaim);
@@ -562,7 +630,7 @@ export class MapEditorModeManager {
             console.error("No area property data");
             return;
         }
-        merge(property, {
+        deepmergeInto(property, {
             name: get(LL).area.personalArea.claimDescription(),
             ownerId: null,
         });
@@ -573,8 +641,8 @@ export class MapEditorModeManager {
                 undefined,
                 undefined,
                 this.editorTools.AreaEditor as AreaEditorTool,
-                this.scene.getGameMapFrontWrapper()
-            )
+                this.scene.getGameMapFrontWrapper(),
+            ),
         );
         this._isInsidePersonalAreaStore.set(false);
         this._personalAreaDataStore.set(null);

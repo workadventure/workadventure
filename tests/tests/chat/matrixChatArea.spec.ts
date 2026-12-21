@@ -17,7 +17,7 @@ async function hideNoCameraIfWebkit(page: Page, browserName: string) {
     }
 }
 
-test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
+test.describe("matrix chat area property @matrix @nowebkit @nomobile", () => {
     test.beforeEach(
         "Ignore tests on mobilechromium because map editor not available for mobile devices",
         async ({ page, request }, { project }) => {
@@ -48,7 +48,7 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Menu.openMapEditor(page);
 
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 8 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "matrixRoomPropertyData");
         await AreaEditor.setMatrixChatRoomProperty(page, true, "name of new room");
 
@@ -57,7 +57,6 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
 
         await expect(page.getByTestId("closeChatButton")).toBeVisible();
         await expect(page.getByTestId("roomName")).toHaveText("name of new room");
-        await page.context().close();
     });
 
     test("it should automatically close the chat when the user leaves the area", async ({ browser, browserName }) => {
@@ -71,7 +70,7 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Menu.openMapEditor(page);
 
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 8 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "matrixRoomPropertyData");
         await AreaEditor.setMatrixChatRoomProperty(page, true, "name of new room");
 
@@ -83,8 +82,6 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Map.walkToPosition(page, 1, 1);
 
         expect(await chatUtils.isChatSidebarOpen(page)).toBeFalsy();
-
-        await page.context().close();
     });
 
     test("it should leave the matrix room when the user quits the room from an area with a matrix chat room link", async ({
@@ -101,7 +98,7 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Menu.openMapEditor(page);
 
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 8 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "matrixRoomPropertyData");
         await AreaEditor.setMatrixChatRoomProperty(page, true, "name of new room");
 
@@ -115,8 +112,6 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await chatUtils.openRoomAreaList(page);
 
         await expect(page.getByText("name of new room")).toBeHidden();
-
-        await page.context().close();
     });
 
     test("it should be moderator in room when he have a admin tag (access to manage participants / can delete other message)", async ({
@@ -133,7 +128,7 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Menu.openMapEditor(page);
 
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 8 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "matrixRoomPropertyData");
 
         //TODO : find a better way to wait for the room to be created
@@ -155,12 +150,10 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await page.getByTestId("chatBackward").click();
         await page.getByTestId("name of new room").hover();
         await page.getByTestId("name of new room").getByTestId("toggleRoomMenu").click();
-        await page.getByTestId("manageParticipantOption").click();
-        await expect(page.getByText("Manage participants")).toBeVisible({
+        await page.getByTestId("roomMembersOption").click();
+        await expect(page.getByTestId("roomSidePanelParticipants")).toBeVisible({
             timeout: 60000,
         });
-
-        await page.context().close();
     });
 
     test("it shouldn't be moderator in room when he don't have a admin tag", async ({ browserName, browser }) => {
@@ -174,13 +167,13 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await Menu.openMapEditor(page);
 
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 8 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "matrixRoomPropertyData");
         await AreaEditor.setMatrixChatRoomProperty(page, true, "name of new room");
 
         await Menu.closeMapEditor(page);
 
-        await page.context().close();
+        await page.close();
         await using page2 = await getPage(browser, "Bob", Map.url("empty"));
         await oidcMemberTagLogin(page2);
 
@@ -190,12 +183,22 @@ test.describe("matrix chat area property @matrix @nowebit @nomobile", () => {
         await expect(page2.getByTestId("closeChatButton")).toBeVisible();
 
         await page2.addLocatorHandler(page2.getByTestId("closeModal"), async () => {
-            await page2.getByTestId("closeModal").click();
+            try {
+                await page2.getByTestId("closeModal").click();
+            } catch {
+                // Ignore error
+            }
         });
 
         await page2.getByTestId("chatBackward").click();
         await page2.getByTestId("name of new room").hover();
         await page2.getByTestId("name of new room").getByTestId("toggleRoomMenu").click();
-        await expect(page2.getByTestId("manageParticipantOption")).not.toBeAttached();
+        await page2.getByTestId("roomMembersOption").click();
+        const members = page2.getByTestId("roomSidePanelParticipants");
+        await expect(members.getByTestId("@admin:matrix.workadventure.localhost-panel-row")).toBeAttached({
+            timeout: 60000,
+        });
+        // The area room belongs to the admin bot: without moderation rights, no "…" menu on it.
+        await expect(members.getByTestId("@admin:matrix.workadventure.localhost-panel-memberMenu")).not.toBeAttached();
     });
 });

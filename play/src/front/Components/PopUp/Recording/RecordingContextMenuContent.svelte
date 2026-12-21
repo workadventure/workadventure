@@ -7,10 +7,14 @@
     import type { RoomConnection } from "../../../Connection/RoomConnection.ts";
     import { notificationPlayingStore } from "../../../Stores/NotificationStore";
 
-    export let currentRecord: NonUndefinedFields<Recording>;
-    export let connection: RoomConnection | undefined = undefined;
-    export let onDelete: () => void;
-    export let onClose: () => void;
+    interface Props {
+        currentRecord: NonUndefinedFields<Recording>;
+        connection?: RoomConnection;
+        ondelete: () => void;
+        onclose: () => void;
+    }
+
+    let { currentRecord, connection = undefined, ondelete, onclose }: Props = $props();
 
     async function downloadFile(filename: string) {
         try {
@@ -52,14 +56,14 @@
     }
 
     function handleDelete() {
-        onDelete();
-        onClose();
+        ondelete();
+        onclose();
     }
 
     function handleClickOutside(event: MouseEvent) {
         const target = event.target as HTMLElement;
         if (!target.closest(".context-menu") && !target.closest(".context-menu-trigger")) {
-            onClose();
+            onclose();
         }
     }
 
@@ -79,22 +83,22 @@
 {#if currentRecord?.videoFile}
     <div
         data-testid="recording-context-menu"
-        class="context-menu flex flex-col gap-1 min-w-[200px] z-50 absolute bg-contrast/80 backdrop-blur-md rounded-md shadow-lg py-1 p-1"
+        class="context-menu flex flex-col gap-1 min-w-[200px] z-50 absolute bg-contrast/80 backdrop-blur-md rounded-2xl shadow-lg p-1.5"
     >
         <button
-            class="w-full p-2 text-left flex items-center gap-2 bg-secondary-800 hover:bg-secondary cursor-pointer rounded"
-            on:click={() => downloadFile(currentRecord.videoFile.filename)}
+            class="w-full p-2 text-left flex items-center gap-2 bg-secondary-800 hover:bg-secondary cursor-pointer rounded-[10px]"
+            onclick={() => downloadFile(currentRecord.videoFile.filename)}
         >
             <DownloadIcon height="h-4" width="w-4" />
             {$LL.recording.download()}
         </button>
 
-        <div class="h-[1px] w-full bg-white/20" />
+        <div class="h-[1px] w-full bg-white/20"></div>
 
         <button
             data-testid="recording-context-menu-delete"
-            class="w-full p-2 text-left hover:bg-red-500 text-red-400 hover:text-white flex items-center gap-2 rounded"
-            on:click={() => handleDelete()}
+            class="w-full p-2 text-left hover:bg-red-500 text-red-400 hover:text-white flex items-center gap-2 rounded-[10px]"
+            onclick={() => handleDelete()}
         >
             {$LL.recording.contextMenu.delete()}
         </button>

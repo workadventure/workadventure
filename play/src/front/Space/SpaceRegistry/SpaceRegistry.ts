@@ -1,11 +1,11 @@
 import * as Sentry from "@sentry/svelte";
-import type { FilterType } from "@workadventure/messages";
+import type { FilterType, SpaceKind } from "@workadventure/messages";
 import type { Subscription } from "rxjs";
 import { z } from "zod";
 import { MapStore } from "@workadventure/store-utils";
 import type { Readable } from "svelte/store";
 import { derived } from "svelte/store";
-import type { SpaceInterface } from "../SpaceInterface";
+import type { RaisedHandSection, SpaceInterface } from "../SpaceInterface";
 import { SpaceAlreadyExistError, SpaceDoesNotExistError } from "../Errors/SpaceError";
 import type { VideoBox } from "../VideoBox";
 import { Space } from "../Space";
@@ -32,10 +32,13 @@ export type RoomConnectionForSpacesInterface = Pick<
     | "emitAddSpaceFilter"
     | "emitLeaveSpace"
     | "emitJoinSpace"
+    | "alterSpaceState"
+    | "spaceStatePatchMessageStream"
     | "emitUpdateSpaceMetadata"
     | "emitUpdateSpaceUserMessage"
     | "spaceDestroyedMessage"
     | "emitBackEvent"
+    | "emitVideoQualityReport"
 >;
 
 /**
@@ -43,21 +46,26 @@ export type RoomConnectionForSpacesInterface = Pick<
  * It acts both as a factory and a registry.
  */
 export class SpaceRegistry implements SpaceRegistryInterface {
-    private spacesMap: MapStore<string, Space> = new MapStore<string, Space>();
-    public readonly spacesWithRecording: Readable<Space[]>;
+    private spaces: MapStore<string, Space> = new MapStore<string, Space>();
+    public readonly spacesEligibleForRecording: Readable<Space[]>;
+    public readonly spacesEligibleForTranscription: Readable<Space[]>;
+    // The spaces being transcribed, where subtitles are displayed.
     public readonly spacesWithTranscription: Readable<Space[]>;
+    // Spaces the local user currently syncs their media (and raised hand) with: the candidates for raising a hand.
+    public readonly spacesSynchronizingMedia: Readable<Space[]>;
     private leavingSpacesPromises: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+    private joiningSpacesPromises: Map<string, Promise<Space>> = new Map<string, Promise<Space>>();
     private initSpaceUsersMessageStreamSubscription: Subscription;
     private addSpaceUserMessageStreamSubscription: Subscription;
     private updateSpaceUserMessageStreamSubscription: Subscription;
     private removeSpaceUserMessageStreamSubscription: Subscription;
     private updateSpaceMetadataMessageStreamSubscription: Subscription;
+    private spaceStatePatchMessageStreamSubscription: Subscription;
     private proximityPublicMessageEventSubscription: Subscription;
     private proximityPrivateMessageEventSubscription: Subscription;
     private spaceDestroyedMessageSubscription: Subscription;
-    private roomConnectionStreamSubscription: Subscription;
 
-    public readonly videoStreamStore: Readable<Map<string, VideoBox>> = derived(this.spacesMap, ($spaces, set) => {
+    public readonly videoStreamStore: Readable<Map<string, VideoBox>> = derived(this.spaces, ($spaces, set) => {
         if ($spaces.size === 0) {
             set(new Map());
             return () => {};
@@ -84,61 +92,110 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         return unsubscribe;
     });
 
-    public readonly screenShareStreamStore: Readable<Map<string, VideoBox>> = derived(
-        this.spacesMap,
-        ($spaces, set) => {
-            if ($spaces.size === 0) {
-                set(new Map());
-                return () => {};
-            }
-
-            const spaceStores = Array.from($spaces.values()).map((space) => space.screenShareStreamStore);
-
-            const combinedStore = derived(spaceStores, (allSpaceStreams) => {
-                const aggregatedPeers = new Map<string, VideoBox>();
-
-                allSpaceStreams.forEach((spaceStreams) => {
-                    spaceStreams.forEach((streamable, userId) => {
-                        aggregatedPeers.set(userId, streamable);
-                    });
-                });
-
-                return aggregatedPeers;
-            });
-
-            const unsubscribe = combinedStore.subscribe((aggregatedPeers) => {
-                set(new Map(aggregatedPeers));
-            });
-
-            return unsubscribe;
+    public readonly screenShareStreamStore: Readable<Map<string, VideoBox>> = derived(this.spaces, ($spaces, set) => {
+        if ($spaces.size === 0) {
+            set(new Map());
+            return () => {};
         }
-    );
 
-    public readonly isLiveStreamingStore: Readable<boolean> = derived(this.spacesMap, ($spaces, set) => {
+        const spaceStores = Array.from($spaces.values()).map((space) => space.screenShareStreamStore);
+
+        const combinedStore = derived(spaceStores, (allSpaceStreams) => {
+            const aggregatedPeers = new Map<string, VideoBox>();
+
+            allSpaceStreams.forEach((spaceStreams) => {
+                spaceStreams.forEach((streamable, userId) => {
+                    aggregatedPeers.set(userId, streamable);
+                });
+            });
+
+            return aggregatedPeers;
+        });
+
+        const unsubscribe = combinedStore.subscribe((aggregatedPeers) => {
+            set(new Map(aggregatedPeers));
+        });
+
+        return unsubscribe;
+    });
+
+    public readonly isLiveStreamingStore: Readable<boolean> = derived(this.spaces, ($spaces, set) => {
         if ($spaces.size === 0) {
             set(false);
             return () => {};
         }
 
-        const stores = Array.from($spaces.values(), (space) => space.isStreamingStore);
+        const stores = Array.from($spaces.values(), (space) => space.isStreamingVideoStore);
         return derived(stores, (list) => list.some(Boolean)).subscribe(set);
+    });
 
-        /*const spaceStores = Array.from($spaces.values()).map((space) => space.isStreamingStore);
+    // The raised hands and floor holders of each space that has any, one section per space. They are never merged:
+    // a bubble member who also listens to the room megaphone must not see the megaphone's queue as the bubble's.
+    public readonly raisedHandSectionsStore: Readable<RaisedHandSection[]> = derived(this.spaces, ($spaces, set) => {
+        const spaces = Array.from($spaces.values());
+        if (spaces.length === 0) {
+            set([]);
+            return () => {};
+        }
 
-        const combinedStore = derived(spaceStores, (isStreamingList) => {
-            return isStreamingList.some((isStreaming) => isStreaming);
+        const sectionStores = spaces.map((space) =>
+            derived(
+                [
+                    space.state.raisedHandsStore,
+                    space.state.speakingUsersStore,
+                    space.state.observe("floorHolders"),
+                    space.isStreamingAudioStore,
+                ],
+                ([hands, speakers, floorHolders, isStreaming]): RaisedHandSection => ({
+                    space,
+                    hands,
+                    speakers,
+                    onAirHere: isStreaming && !floorHolders.some((entry) => entry.spaceUserId === space.mySpaceUserId),
+                }),
+            ),
+        );
+        return derived(sectionStores, (sections) =>
+            sections.filter((section) => section.hands.length > 0 || section.speakers.length > 0),
+        ).subscribe(set);
+    });
+
+    /** The joined spaces for which `select` currently holds, kept up to date as spaces come and go. */
+    private spacesWhere(select: (space: Space) => Readable<boolean>): Readable<Space[]> {
+        return derived(this.spaces, ($spaces, set) => {
+            const spaces = Array.from($spaces.values());
+
+            if (spaces.length === 0) {
+                set([]);
+                return () => {};
+            }
+
+            return derived(spaces.map(select), (holds) => spaces.filter((_, index) => holds[index])).subscribe(set);
         });
+    }
 
-        const unsubscribe = combinedStore.subscribe((result) => {
-            set(result);
-        });
+    public readonly isLiveStreamingAudioStore: Readable<boolean> = derived(this.spaces, ($spaces, set) => {
+        if ($spaces.size === 0) {
+            set(false);
+            return () => {};
+        }
 
-        return unsubscribe;*/
+        const stores = Array.from($spaces.values(), (space) => space.isStreamingAudioStore);
+        return derived(stores, (list) => list.some(Boolean)).subscribe(set);
+    });
+
+    public readonly shouldPublishScreenShareStore: Readable<boolean> = derived(this.spaces, ($spaces, set) => {
+        if ($spaces.size === 0) {
+            set(false);
+            return () => {};
+        }
+
+        const stores = Array.from($spaces.values(), (space) => space.shouldPublishScreenShareStore);
+        return derived(stores, (list) => list.some(Boolean)).subscribe(set);
     });
 
     constructor(
         private roomConnection: RoomConnectionForSpacesInterface,
-        private connectStream = connectionManager.roomConnectionStream
+        private connectStream = connectionManager.roomConnectionStream,
     ) {
         this.initSpaceUsersMessageStreamSubscription = roomConnection.initSpaceUsersMessageStream.subscribe(
             (message) => {
@@ -147,7 +204,7 @@ export class SpaceRegistry implements SpaceRegistryInterface {
                     throw new Error("initSpaceUsersMessage is missing users");
                 }
 
-                const space = this.spacesMap.get(message.spaceName);
+                const space = this.spaces.get(message.spaceName);
 
                 if (!space) {
                     console.error("Space does not exist", message.spaceName);
@@ -156,74 +213,15 @@ export class SpaceRegistry implements SpaceRegistryInterface {
 
                 space.initUsers(message.users);
                 space.initMetadata(message.metadata);
-            }
+            },
         );
 
-        this.spacesWithRecording = derived(this.spacesMap, ($spaces, set) => {
-            const spacesWithRecordingMap: Set<Space> = new Set();
-            const unsubscribers: (() => void)[] = [];
-
-            const updatePeers = () => {
-                spacesWithRecordingMap.clear();
-                if ($spaces.size === 0) {
-                    set(Array.from(spacesWithRecordingMap));
-                    return;
-                }
-                $spaces.forEach((space) => {
-                    const aggregatedDisplayRecordButtonStores = space.shouldDisplayRecordButton;
-                    const unsubscribeAggregated = aggregatedDisplayRecordButtonStores.subscribe(
-                        (shouldDisplayRecordButtonStore) => {
-                            if (shouldDisplayRecordButtonStore) {
-                                spacesWithRecordingMap.add(space);
-                            } else {
-                                spacesWithRecordingMap.delete(space);
-                            }
-                            set(Array.from(spacesWithRecordingMap));
-                        }
-                    );
-                    unsubscribers.push(unsubscribeAggregated);
-                });
-            };
-
-            updatePeers();
-
-            return () => {
-                unsubscribers.forEach((unsub) => unsub());
-            };
-        });
-
-        this.spacesWithTranscription = derived(this.spacesMap, ($spaces, set) => {
-            const spacesWithTranscriptionMap: Set<Space> = new Set();
-            const unsubscribers: (() => void)[] = [];
-
-            const updatePeers = () => {
-                spacesWithTranscriptionMap.clear();
-                if ($spaces.size === 0) {
-                    set(Array.from(spacesWithTranscriptionMap));
-                    return;
-                }
-                $spaces.forEach((space) => {
-                    const shouldDisplayTranscriptionButtonStore = space.shouldDisplayTranscriptionButton;
-                    const unsubscribeAggregated = shouldDisplayTranscriptionButtonStore.subscribe(
-                        (shouldDisplayTranscriptionButton) => {
-                            if (shouldDisplayTranscriptionButton) {
-                                spacesWithTranscriptionMap.add(space);
-                            } else {
-                                spacesWithTranscriptionMap.delete(space);
-                            }
-                            set(Array.from(spacesWithTranscriptionMap));
-                        }
-                    );
-                    unsubscribers.push(unsubscribeAggregated);
-                });
-            };
-
-            updatePeers();
-
-            return () => {
-                unsubscribers.forEach((unsub) => unsub());
-            };
-        });
+        this.spacesEligibleForRecording = this.spacesWhere((space) => space.shouldDisplayRecordButton);
+        this.spacesEligibleForTranscription = this.spacesWhere((space) => space.shouldDisplayTranscriptionButton);
+        this.spacesWithTranscription = this.spacesWhere((space) =>
+            derived(space.state.observe("transcription"), ($transcription) => $transcription.transcriber !== null),
+        );
+        this.spacesSynchronizingMedia = this.spacesWhere((space) => space.spacePeerManager.mediaSynchronizedStore);
 
         this.addSpaceUserMessageStreamSubscription = roomConnection.addSpaceUserMessageStream.subscribe((message) => {
             if (!message.user) {
@@ -231,7 +229,7 @@ export class SpaceRegistry implements SpaceRegistryInterface {
                 throw new Error("addSpaceUserMessage is missing a user");
             }
 
-            this.spacesMap.get(message.spaceName)?.addUser(message.user);
+            this.spaces.get(message.spaceName)?.addUser(message.user);
         });
 
         this.updateSpaceUserMessageStreamSubscription = roomConnection.updateSpaceUserMessageStream.subscribe(
@@ -240,8 +238,8 @@ export class SpaceRegistry implements SpaceRegistryInterface {
                     throw new Error("updateSpaceUserMessage is missing a user or an updateMask");
                 }
 
-                this.spacesMap.get(message.spaceName)?.updateUserData(message.user, message.updateMask);
-            }
+                this.spaces.get(message.spaceName)?.updateUserData(message.user, message.updateMask);
+            },
         );
 
         this.removeSpaceUserMessageStreamSubscription = roomConnection.removeSpaceUserMessageStream.subscribe(
@@ -250,8 +248,8 @@ export class SpaceRegistry implements SpaceRegistryInterface {
                     throw new Error("removeSpaceUserMessage is missing a spaceUserId");
                 }
 
-                this.spacesMap.get(message.spaceName)?.removeUser(message.spaceUserId);
-            }
+                this.spaces.get(message.spaceName)?.removeUser(message.spaceUserId);
+            },
         );
 
         this.updateSpaceMetadataMessageStreamSubscription = roomConnection.updateSpaceMetadataMessageStream.subscribe(
@@ -270,21 +268,27 @@ export class SpaceRegistry implements SpaceRegistryInterface {
                     return;
                 }
 
-                const space = this.spacesMap.get(message.spaceName);
+                const space = this.spaces.get(message.spaceName);
                 if (!space) {
                     console.error("Space does not exist", message.spaceName);
                     return;
                 }
 
                 space.setMetadata(metadata);
-            }
+            },
+        );
+
+        this.spaceStatePatchMessageStreamSubscription = roomConnection.spaceStatePatchMessageStream.subscribe(
+            (message) => {
+                this.spaces.get(message.spaceName)?.state.applyPatch(message.patch);
+            },
         );
 
         this.proximityPublicMessageEventSubscription = roomConnection.spacePublicMessageEvent.subscribe((message) => {
-            const space = this.spacesMap.get(message.spaceName);
+            const space = this.spaces.get(message.spaceName);
             if (!space) {
                 console.warn(
-                    `Received a public message for a space that does not exist: "${message.spaceName}". This should not happen unless the space was left a few milliseconds before.`
+                    `Received a public message for a space that does not exist: "${message.spaceName}". This should not happen unless the space was left a few milliseconds before.`,
                 );
                 return;
             }
@@ -292,10 +296,10 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         });
 
         this.proximityPrivateMessageEventSubscription = roomConnection.spacePrivateMessageEvent.subscribe((message) => {
-            const space = this.spacesMap.get(message.spaceName);
+            const space = this.spaces.get(message.spaceName);
             if (!space) {
                 console.warn(
-                    `Received a private message for a space that does not exist: "${message.spaceName}". This should not happen unless the space was left a few milliseconds before.`
+                    `Received a private message for a space that does not exist: "${message.spaceName}". This should not happen unless the space was left a few milliseconds before.`,
                 );
                 return;
             }
@@ -305,22 +309,14 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         this.spaceDestroyedMessageSubscription = roomConnection.spaceDestroyedMessage.subscribe((message) => {
             console.error(`Space ${message.spaceName} destroyed. Something went wrong server-side.`);
             Sentry.captureException(
-                new Error(`Space ${message.spaceName} destroyed. Something went wrong server-side.`)
+                new Error(`Space ${message.spaceName} destroyed. Something went wrong server-side.`),
             );
 
-            const space = this.spacesMap.get(message.spaceName);
+            const space = this.spaces.get(message.spaceName);
             if (space) {
                 space.onDisconnect();
             }
         });
-
-        this.roomConnectionStreamSubscription = this.connectStream.subscribe((connection) => {
-            // this.reconnect(connection).catch((e) => console.error(e));
-        });
-    }
-
-    get spaces(): Readable<ReadonlyMap<string, SpaceInterface>> {
-        return this.spacesMap;
     }
 
     async joinSpace(
@@ -332,31 +328,63 @@ export class SpaceRegistry implements SpaceRegistryInterface {
             metadata?: Map<string, unknown>;
             // True if the user is allowed to start/stop recording in the space. Defaults to false.
             canRecord?: boolean;
-        }
+            /**
+             * What the space is, told to the back as well as kept here: a space that
+             * declares nothing is nobody's meeting and nobody's broadcast, so the back
+             * measures nothing in it.
+             */
+            spaceKind?: SpaceKind;
+        },
     ): Promise<SpaceInterface> {
         const leavingPromise = this.leavingSpacesPromises.get(spaceName);
         if (leavingPromise) {
             await leavingPromise;
         }
 
+        // A join for the same space might already be in flight. Because Space.create() awaits a
+        // server round-trip (emitJoinSpace), a naive "exist() check then create" straddles an await:
+        // two rapid join attempts (e.g. quickly re-entering a meeting room) can both pass the
+        // existence check, then the first registers the space and the second throws
+        // SpaceAlreadyExistError (or silently overwrites it, leaking the first Space and leaving
+        // remote users visible). We coalesce concurrent joins on the same name by reusing the
+        // in-flight creation promise.
+        const joiningPromise = this.joiningSpacesPromises.get(spaceName);
+        if (joiningPromise) {
+            return await joiningPromise;
+        }
+
         if (this.exist(spaceName)) throw new SpaceAlreadyExistError(spaceName);
-        const newSpace = await Space.create(
-            spaceName,
-            filterType,
-            this.roomConnection,
-            propertiesToSync,
-            signal,
-            options
-        );
-        this.spacesMap.set(newSpace.getName(), newSpace);
-        return newSpace;
+
+        // Reserve the space name synchronously (before the first await) so concurrent joins coalesce.
+        const creationPromise = (async () => {
+            const newSpace = await Space.create(
+                spaceName,
+                filterType,
+                this.roomConnection,
+                propertiesToSync,
+                signal,
+                options,
+            );
+            this.spaces.set(newSpace.getName(), newSpace);
+            if (options?.spaceKind) {
+                newSpace.state.setKind(options.spaceKind);
+            }
+            return newSpace;
+        })();
+        this.joiningSpacesPromises.set(spaceName, creationPromise);
+
+        try {
+            return await creationPromise;
+        } finally {
+            this.joiningSpacesPromises.delete(spaceName);
+        }
     }
     exist(spaceName: string): boolean {
-        return this.spacesMap.has(spaceName);
+        return this.spaces.has(spaceName);
     }
     async leaveSpace(space: SpaceInterface): Promise<void> {
         const spaceName = space.getName();
-        const spaceInRegistry = this.spacesMap.get(spaceName);
+        const spaceInRegistry = this.spaces.get(spaceName);
         if (!spaceInRegistry) {
             throw new SpaceDoesNotExistError(spaceName);
         }
@@ -373,13 +401,13 @@ export class SpaceRegistry implements SpaceRegistryInterface {
 
     private async performLeaveSpace(spaceInRegistry: Space, spaceName: string): Promise<void> {
         await spaceInRegistry.destroy();
-        this.spacesMap.delete(spaceName);
+        this.spaces.delete(spaceName);
     }
     getAll(): SpaceInterface[] {
-        return Array.from(this.spacesMap.values());
+        return Array.from(this.spaces.values());
     }
     get(spaceName: string): SpaceInterface {
-        const space: SpaceInterface | undefined = this.spacesMap.get(spaceName);
+        const space: SpaceInterface | undefined = this.spaces.get(spaceName);
         if (!space) {
             throw new SpaceDoesNotExistError(spaceName);
         }
@@ -392,23 +420,28 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         this.updateSpaceUserMessageStreamSubscription.unsubscribe();
         this.removeSpaceUserMessageStreamSubscription.unsubscribe();
         this.updateSpaceMetadataMessageStreamSubscription.unsubscribe();
+        this.spaceStatePatchMessageStreamSubscription.unsubscribe();
         this.proximityPublicMessageEventSubscription.unsubscribe();
         this.proximityPrivateMessageEventSubscription.unsubscribe();
         this.spaceDestroyedMessageSubscription.unsubscribe();
-        this.roomConnectionStreamSubscription.unsubscribe();
+
+        // Wait for any in-flight join to settle so it does not register a space after we have
+        // iterated this.spaces below (which would leak it). allSettled because a join may reject.
+        await Promise.allSettled(Array.from(this.joiningSpacesPromises.values()));
+        this.joiningSpacesPromises.clear();
 
         await Promise.all(Array.from(this.leavingSpacesPromises.values()));
         this.leavingSpacesPromises.clear();
 
         await Promise.all(
-            Array.from(this.spacesMap.values()).map(async (space) => {
+            Array.from(this.spaces.values()).map(async (space) => {
                 try {
                     await space.destroy();
                 } finally {
-                    this.spacesMap.delete(space.getName());
+                    this.spaces.delete(space.getName());
                 }
                 console.warn(`Space "${space.getName()}" was not destroyed properly.`);
-            })
+            }),
         );
     }
 }

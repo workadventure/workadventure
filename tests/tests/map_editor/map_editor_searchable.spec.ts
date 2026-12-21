@@ -34,7 +34,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Area
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 6 * 32, y: 4 * 32 });
         await AreaEditor.setAreaName(page, "My Focusable Zone");
         await AreaEditor.setAreaDescription(
             page,
@@ -45,10 +45,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Entity
         await MapEditor.openEntityEditor(page);
-        await EntityEditor.selectEntity(page, 0, "small table");
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1 * 32, 6.5 * 32);
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.moveAndClick(page, 1 * 32, 6.5 * 32);
         await EntityEditor.setEntityName(page, "My Play Audio Entity");
         await EntityEditor.setEntityDescription(
             page,
@@ -64,7 +64,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Test if the entity is searchable
         await expect(page.locator(".map-editor .sidebar .entities")).toContainText("1 objects found");
         await page.getByTestId("toggleFolderEntity").click();
-        expect(await page.locator(".map-editor .sidebar .entity-items .item").count()).toBe(1);
+        await expect(page.locator(".map-editor .sidebar .entity-items .item")).toHaveCount(1);
 
         // Click on the entity and check that Title and description are correct
         await page.locator(".map-editor .sidebar .entity-items .item").first().click();
@@ -76,9 +76,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Test if the area is searchable
         await expect(page.locator(".map-editor .sidebar .areas")).toContainText("1 areas found");
         await page.getByTestId("toggleFolderArea").click();
-        expect(await page.locator(".map-editor .sidebar .area-items .item").count()).toBe(1);
-
-        await page.close();
-        await page.context().close();
+        await expect(page.locator(".map-editor .sidebar .area-items .item")).toHaveCount(1);
     });
 });

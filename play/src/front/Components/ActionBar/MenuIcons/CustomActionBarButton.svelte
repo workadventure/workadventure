@@ -3,19 +3,26 @@
     import type { CustomButtonActionBarDescriptor } from "../../../Stores/MenuStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { iframeListener } from "../../../Api/IframeListener";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
-    export let button: CustomButtonActionBarDescriptor;
-    export let first: boolean | undefined = undefined;
-    export let last: boolean | undefined = undefined;
-    export let classList: string | undefined = undefined;
+    interface Props {
+        button: CustomButtonActionBarDescriptor;
+        first?: boolean;
+        last?: boolean;
+        classList?: string;
+    }
+
+    let { button, first = undefined, last = undefined, classList = undefined }: Props = $props();
 
     function buttonActionBarTrigger(button: CustomButtonActionBarDescriptor) {
-        analyticsClient.clickOnCustomButton(button.id, button.label, button.tooltipTitle, button.imageSrc);
+        analyticsClient.trackAdminEvent("custom_button.clicked", { id: button.id, label: button.label });
         return iframeListener.sendButtonActionBarTriggered(button.id);
     }
 </script>
 
+<!-- World onboarding items can point at the buttons map scripts add. -->
 <ActionBarButton
+    {@attach onboarding(`actionBar.custom.${button.id}`)}
     label={button.label}
     tooltipTitle={button.tooltipTitle}
     tooltipDesc={button.tooltipDesc}
@@ -23,7 +30,7 @@
     textColor={button.textColor}
     hasImage={!!button.imageSrc}
     isGradient={button.isGradient}
-    on:click={() => {
+    onclick={() => {
         buttonActionBarTrigger(button);
     }}
     {first}

@@ -10,7 +10,7 @@
 # each option, go to docs/usage/configuration/config_documentation.md or
 # https://matrix-org.github.io/synapse/latest/usage/configuration/config_documentation.html
 server_name: "matrix.workadventure.localhost"
-public_baseurl: http://matrix.workadventure.localhost/
+public_baseurl: ${WA_SCHEME}://matrix.workadventure.localhost/
 pid_file: /data/homeserver.pid
 listeners:
   - port: 8008
@@ -75,14 +75,15 @@ oidc_providers:
 
 sso:
   client_whitelist:
-    - http://pusher.workadventure.localhost/
-    - http://play.workadventure.localhost/
+    - ${WA_SCHEME}://pusher.workadventure.localhost/
+    - ${WA_SCHEME}://play.workadventure.localhost/
 
 
 enable_registration: true
 enable_registration_without_verification: true
 turn_allow_guests: true
 allow_guest_access: true
+enable_authenticated_media: false
 
 # Development server only: we allow creating publicly visible rooms to anyone.
 room_list_publication_rules:
@@ -110,5 +111,11 @@ rc_login:
     per_second: 0.19
     burst_count: 10
 rc_room_creation:
+  per_second: 10
+  burst_count: 10000
+# Every createRoom also draws on rc_message (Synapse applies both limiters), as does each sent event. Its default
+# (10 at once, then one every 5 s) is spent by the end-to-end tests, which act as the same few users, so a room
+# creation failed with "Too many requests".
+rc_message:
   per_second: 10
   burst_count: 10000

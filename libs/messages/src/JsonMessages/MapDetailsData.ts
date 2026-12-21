@@ -53,12 +53,12 @@ const MetaTagsData = z.object({
       .string()
       .optional()
       .default(
-        "Create your own digital office, Metaverse and meet online with the world."
+        "Create your own digital office, Metaverse and meet online with the world.",
       ),
     {
       description: "Description of the webpage",
       example: "My awesome world in WorkAdventure",
-    }
+    },
   ),
   author: extendApi(z.string().optional().default("WorkAdventure team"), {
     description: "Author of the webpage",
@@ -73,16 +73,16 @@ const MetaTagsData = z.object({
   }),
   manifestIcons: isMetaTagManifestIcon.array().optional(),
   appName: extendApi(z.string().optional(), {
-    description: "Name display on the PWA",
+    description: "Name display on the web app",
     example: "WorkAdventure",
   }),
   shortAppName: extendApi(z.string().optional(), {
-    description: "PWA name when there not enough space",
+    description: "Name display on the web app when there is not enough space",
     example: "WA",
   }),
   themeColor: extendApi(z.string().optional(), {
     description:
-      "Color use for theme PWA icons, Windows app and android browser",
+      "Color used for theme web app icons, Windows app and Android browser",
     example: "#000000",
   }),
   cardImage: extendApi(z.string().optional(), {
@@ -159,6 +159,17 @@ const CustomizeSceneData = z.object({
   }),
   turnIcon: extendApi(z.string().nullable().optional(), {
     description: "The URL of the turn icon",
+  }),
+});
+
+const CameraBackgroundData = z.object({
+  url: extendApi(z.string(), {
+    description: "The URL of the background image",
+    example: "https://example.com/office.jpg",
+  }),
+  thumbnailUrl: extendApi(z.string(), {
+    description: "The URL of a small preview of the image (150×100)",
+    example: "https://example.com/office-thumbnail.jpg",
   }),
 });
 
@@ -325,16 +336,49 @@ export const isMapDetailsData = z.object({
       "True if the UUID passed in parameter belongs to a legitimate user. Return false for anonymous users.",
   }),
   // Woka access settings
-  provideDefaultWokaName: extendApi(z.enum(["no", "random", "fix", "fix-plus-random-numbers"]).optional(), {
-    description: "How woka names are assigned: manually, randomly, fixed, or fixed with random numbers",
-    example: "random",
-  }),
-  provideDefaultWokaTexture: extendApi(z.enum(["no", "random", "fix"]).optional(), {
-    description: "How woka textures/avatars are assigned: manually, randomly, or fixed",
-    example: "random",
-  }),
+  provideDefaultWokaName: extendApi(
+    z.enum(["no", "random", "fix", "fix-plus-random-numbers"]).optional(),
+    {
+      description:
+        "How woka names are assigned: manually, randomly, fixed, or fixed with random numbers",
+      example: "random",
+    },
+  ),
+  provideDefaultWokaTexture: extendApi(
+    z.enum(["no", "random", "fix"]).optional(),
+    {
+      description:
+        "How woka textures/avatars are assigned: manually, randomly, or fixed",
+      example: "random",
+    },
+  ),
   skipCameraPage: extendApi(z.boolean().optional(), {
     description: "Whether to skip the camera permission request page",
+    example: true,
+  }),
+  defaultCameraPrivacySettings: extendApi(z.boolean().optional(), {
+    description:
+      "Initial value of the 'keep camera enabled when the tab is away' privacy setting, before the user sets their own preference",
+    example: false,
+  }),
+  cameraBackgrounds: extendApi(CameraBackgroundData.array().optional(), {
+    description:
+      "The complete, ordered list of camera background images offered to users. When absent, WorkAdventure's built-in images are offered. An empty list offers no image.",
+  }),
+  defaultMicrophonePrivacySettings: extendApi(z.boolean().optional(), {
+    description:
+      "Initial value of the 'keep microphone enabled when the tab is away' privacy setting, before the user sets their own preference",
+    example: true,
+  }),
+  bypassApp: extendApi(z.boolean().optional(), {
+    description:
+      "When true (e.g. admin option), never offer to install an app: neither the desktop app on a computer nor the web app (PWA) on a phone or a tablet",
+    example: true,
+  }),
+  bypassPwa: extendApi(z.boolean().optional(), {
+    description:
+      "Former name of bypassApp, still read when bypassApp is absent",
+    deprecated: true,
     example: true,
   }),
   recording: extendApi(RecordingData.optional(), {
@@ -342,6 +386,11 @@ export const isMapDetailsData = z.object({
   }),
   transcription: extendApi(TranscriptionData.optional(), {
     description: "Transcription settings for the room",
+  }),
+  onboardingUrl: extendApi(z.string().nullable().optional(), {
+    description:
+      "The URL of the world's onboarding JSON (see https://docs.workadventu.re/docs/schema/onboarding.json): its own tips and announcements, and which built-in ones it keeps. Without it, only the built-in ones show.",
+    example: "https://example.com/onboarding.json",
   }),
 });
 
@@ -354,6 +403,7 @@ export type RequiredMetaTagsData = z.infer<typeof RequiredMetaTagsData>;
 export type LegalsData = z.infer<typeof isLegalsData>;
 export type CustomizeSceneData = z.infer<typeof CustomizeSceneData>;
 export type RecordingData = z.infer<typeof RecordingData>;
+export type CameraBackgroundData = z.infer<typeof CameraBackgroundData>;
 export type RecordingButtonState = z.infer<typeof RecordingButtonState>;
 export type TranscriptionData = z.infer<typeof TranscriptionData>;
 export type TranscriptionButtonState = z.infer<typeof TranscriptionButtonState>;

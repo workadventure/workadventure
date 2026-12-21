@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "S'ha detectat una nova versió del mapa. Cal actualitzar",
+        deletePrompt: "Aquest mapa s'ha suprimit",
+        deletePromptSubtitle: "Se t'ha desconnectat d'aquesta sala.",
+        deletePromptDetails: "Actualitzar no restaurarà aquest mapa perquè ja no existeix.",
+        editionFailed: "No s'ha pogut desar el teu canvi i s'ha desfet.",
     },
     sideBar: {
         areaEditor: "Eina d'edició d'àrees",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "Cancel·lar",
                 validate: "Validar",
             },
-            disabled: "La integració de Jitsi està desactivada per a aquesta sala ❌",
             actionButtonLabel: "Iniciar una reunió Jitsi",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "Volum",
             audioLinkLabel: "Enllaç d'àudio",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "Puja un fitxer",
+            sourceUrl: "Utilitza un URL",
             defaultButtonLabel: "Reproduir música",
             error: "No s'ha pogut carregar el so",
             actionButtonLabel: "Reproduir música",
+            playForAllUsersLabel: "Reproduir per a tots els usuaris del mapa",
+            audibleRadiusLabel: "Radi audible (en píxels)",
+            audibleRadiusPlaceholder: "Audible arreu si és buit",
         },
         openWebsite: {
             label: "Obrir enllaç",
@@ -119,14 +127,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 'Els usuaris al pòdium (escenari) poden parlar a tots els assistents a l\'àrea "Audiència" corresponent.',
             nameLabel: "Nom",
             namePlaceholder: "EscenariPrincipal",
-            disabled: "El pòdium està desactivat per a aquesta sala ❌",
             actionButtonLabel: "Unir-se al pòdium",
         },
         listenerMegaphone: {
             label: "Audiència",
             description: "Els usuaris a l'àrea d'audiència poden escoltar l'orador al pòdium vinculat.",
             nameLabel: "Nom del pòdium",
-            disabled: "L'audiència està desactivada per a aquesta sala ❌",
             namePlaceholder: "LaMevaZonaDeParlant",
             waitingMediaLinkLabel: "Mitjà a mostrar abans que comenci la transmissió en directe",
             waitingMediaLinkPlaceholder: "https://www....",
@@ -305,14 +311,30 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "Iniciar amb el micròfon silenciat",
                 startWithVideoMuted: "Iniciar amb el vídeo tancat",
                 disableChat: "Desactivar el xat",
+                raiseHandEnabled: "Permetre aixecar la mà",
                 livekitRoomAdminTag: "Etiqueta de moderador per a la sala de reunió",
                 cancel: "Cancel·lar",
                 validate: "Validar",
             },
             actionButtonLabel: "Iniciar reunió",
         },
+        maxUsersInAreaPropertyData: {
+            label: "Nombre màxim d'usuaris",
+            description: "Establir el nombre màxim d'usuaris a l'àrea.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "Àrea bloquejable",
+            description: "Bloquejar l'àrea per impedir l'entrada des de l'exterior.",
+            lockLabel: "Bloquejar l'àrea",
+            allowedTagsLabel: "Etiquetes permeses per bloquejar/desbloquejar",
+            allowedTagsInfo:
+                "Només els usuaris amb aquestes etiquetes poden bloquejar o desbloquejar aquesta àrea. Deixeu-ho buit per permetre a tothom.",
+        },
         advancedOptions: "Opcions avançades",
         chatEnabled: "Associar un canal de xat dedicat",
+        allowTalking: "Permetre parlar i formar bombolles",
+        raiseHandEnabled: "Permetre aixecar la mà",
         noProperties: "No s'han definit propietats",
     },
     areaEditor: {
@@ -377,6 +399,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "Imatge{{s}}",
         noImage: "Sense imatge",
+        specialTags: {
+            customLabel: "Personalitzat",
+            mostUsedLabel: "Més utilitzats",
+        },
         customEntityEditorForm: {
             imageName: "Nom de la imatge",
             tags: "Etiquetes",
@@ -426,10 +452,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "Drets",
                 rightsHelper:
                     "Els drets defineixen qui pot utilitzar el megàfon. Si el deixeu buit, qualsevol persona el pot utilitzar. Si el configureu, només els usuaris que tenen una d'aquestes 'etiquetes' el poden utilitzar.",
+                recording: {
+                    title: "Enregistrament",
+                    enable: "Activa l'enregistrament del megàfon",
+                    enableHelper:
+                        "Quan està desactivat, els usuaris no poden iniciar un enregistrament al megàfon. Els enregistraments existents encara es poden aturar.",
+                    rights: "Drets d'enregistrament",
+                    rightsHelper:
+                        "Qualsevol persona amb almenys una d'aquestes etiquetes pot enregistrar el megàfon, si ja pot enregistrar i utilitzar el megàfon. Deixeu-ho buit per no afegir cap restricció addicional.",
+                },
                 audienceVideoFeedbackActivated: "Mode auditori activat",
                 audienceVideoFeedbackActivatedDisabled: "Mode auditori desactivat",
                 audienceVideoFeedbackActivatedHelper:
-                    "Mode auditori activat: Rep el flux de càmera i micròfon de tots els usuaris (amb càmera i micròfon activats) a la sala/món. Però l'assistent no podrà veure els altres assistents. Desactivat per defecte.",
+                    "Mode auditori activat: Rep el flux de càmera de tots els usuaris (amb càmera activada) a la sala/món, sense el seu àudio. Però l'assistent no podrà veure els altres assistents. Desactivat per defecte.",
                 error: {
                     title: "Siusplau, introduïu un nom",
                     save: {

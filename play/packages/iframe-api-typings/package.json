@@ -8,13 +8,13 @@
     "type": "git",
     "url": "git+https://github.com/workadventure/workadventure.git"
   },
-  "author": "David Négrier <d.negrier@thecodingmachine.com>",
+  "author": "David Négrier <d.negrier@workadventu.re>",
   "license": "MIT",
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
-    "rxjs": "^6.6.3",
-    "zod": "^3.23.8"
+    "rxjs": "^7.8.2",
+    "zod": "^3.25.76"
   }
 }

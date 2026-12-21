@@ -3,7 +3,6 @@ import type { Translation } from "../i18n-types";
 
 const camera: DeepPartial<Translation["camera"]> = {
     editCam: "Editar càmera",
-    editMic: "Editar micròfon",
     editSpeaker: "Editar sortida d'àudio",
     active: "Actiu",
     disabled: "Desactivat",
@@ -14,15 +13,55 @@ const camera: DeepPartial<Translation["camera"]> = {
     },
     help: {
         title: "Es necessita accéss a la càmera/micròfon",
-        permissionDenied: "Permís denegat",
+        cameraTitle: "Es necessita accés a la càmera",
+        microphoneTitle: "Es necessita accés al micròfon",
+        cameraPermissionDenied: "Permís de càmera denegat",
+        microphonePermissionDenied: "Permís de micròfon denegat",
+        cameraMicrophonePermissionDenied: "Permisos de càmera i micròfon denegats",
         content: "Ha de permetre accés a la càmera i el micròfon al navegador.",
+        cameraContent: "Ha de permetre accés a la càmera al navegador.",
+        microphoneContent: "Ha de permetre accés al micròfon al navegador.",
         firefoxContent:
             'Si us plau, feu clic a la caixa "Recordar aquesta decisió", si no voleu que Firefox sigui demanant autorització.',
         allow: "Permetre la webcam",
+        allowMicrophone: "Permetre el micròfon",
+        allowCameraMicrophone: "Permetre la webcam i el micròfon",
         continue: "Continuar sense càmera",
+        continueWithoutMicrophone: "Continuar sense micròfon",
+        continueCameraMicrophone: "Continuar sense webcam ni micròfon",
         screen: {
             firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
             chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+        },
+        tooltip: {
+            permissionDeniedTitle: "Accés a la càmera bloquejat",
+            permissionDeniedDesc:
+                "El navegador ha denegat l’accés a la càmera per a aquest lloc. Permeteu-lo des de la barra d’adreces (cadenat o icona de càmera) o a la configuració del lloc. La il·lustració correspon al vostre navegador.",
+            noDeviceTitle: "Cap càmera utilitzable",
+            noDeviceDesc:
+                "El navegador no detecta cap càmera utilitzable. Proveu un altre navegador, comproveu que la càmera estigui connectada, reviseu la configuració de l’ordinador (privadesa, dispositius) o reinicieu l’ordinador si el dispositiu hauria de funcionar.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
+        },
+        microphoneTooltip: {
+            permissionDeniedTitle: "Accés al micròfon bloquejat",
+            permissionDeniedDesc:
+                "El navegador ha denegat l’accés al micròfon per a aquest lloc. Permeteu-lo des de la barra d’adreces (cadenat o icona de micròfon) o a la configuració del lloc. La il·lustració correspon al vostre navegador.",
+            noDeviceTitle: "Cap micròfon utilitzable",
+            noDeviceDesc:
+                "El navegador no detecta cap micròfon utilitzable. Proveu un altre navegador, comproveu el micròfon, reviseu la configuració de l’ordinador (privadesa, dispositius) o reinicieu l’ordinador si el dispositiu hauria de funcionar.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
         },
     },
     webrtc: {
@@ -40,12 +79,12 @@ const camera: DeepPartial<Translation["camera"]> = {
         preparingYouNetworkGuide: 'guia "Preparant la vostra xarxa"',
         refresh: "Actualitzar",
         continue: "Continuar",
-        newDeviceDetected: "Nou dispositiu detectat {device} 🎉 Canviar? [ESPAI]",
+        newDeviceDetected: "Nou dispositiu detectat {device} 🎉 Canviar? [ESPAI] Ignorar [ESC]",
     },
     my: {
         silentZone: "Zona silenciosa",
         silentZoneDesc:
-            "Esteu en una zona silenciosa. Només podeu veure i sentir les persones amb qui esteu. No podeu veure ni sentir les altres persones a la sala.",
+            "Esteu en una zona silenciosa. Ningú no us pot parlar aquí, i el vostre micròfon i la vostra càmera estan desactivats.",
         nameTag: "Vós",
         loading: "Carregant la vostra càmera...",
     },
@@ -54,7 +93,8 @@ const camera: DeepPartial<Translation["camera"]> = {
         moreAction: "Més accions",
         closeMenu: "Tancar el menú",
         senPrivateMessage: "Enviar un missatge privat (pròximament)",
-        kickoffUser: "Expulsar usuari",
+        giveFloor: "Donar la paraula",
+        revokeFloor: "Retirar la paraula",
         muteAudioUser: "Silenciar audio",
         askToMuteAudioUser: "Demanar de silenciar l'àudio",
         muteAudioEveryBody: "Silenciar audio per a tothom",
@@ -62,15 +102,6 @@ const camera: DeepPartial<Translation["camera"]> = {
         askToMuteVideoUser: "Demanar de silenciar el vídeo",
         muteVideoEveryBody: "Silenciar vídeo per a tothom",
         blockOrReportUser: "Bloquejar o informar d'usuari",
-    },
-    backgroundEffects: {
-        imageTitle: "Imatges de fons",
-        videoTitle: "Vídeos de fons",
-        blurTitle: "Desenfocament de fons",
-        resetTitle: "Desactivar els efectes de fons",
-        title: "Efectes de fons",
-        close: "Tancar",
-        blurAmount: "Quantitat de desenfocament",
     },
 };
 

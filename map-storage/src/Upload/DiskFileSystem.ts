@@ -1,9 +1,10 @@
 import path from "path";
-import type { Archiver } from "archiver";
+import fs from "fs-extra";
 import type { NextFunction, Response } from "express";
-import * as fs from "fs-extra";
+import type ZipStream from "zip-stream";
 import type * as unzipper from "unzipper";
 import { MapListService } from "../Services/MapListService";
+import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
@@ -62,7 +63,7 @@ export class DiskFileSystem implements FileSystemInterface {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);
 
-        await fs.copy(fullPath, newFullPath, { recursive: true, errorOnExist: true });
+        await fs.copy(fullPath, newFullPath, { errorOnExist: true });
     }
 
     async writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void> {
@@ -98,6 +99,11 @@ export class DiskFileSystem implements FileSystemInterface {
         (async () => {
             const fullPath = this.getFullPath(virtualPath);
             if (await fs.pathExists(fullPath)) {
+                // `sendFile` does not know the map formats (.tmj, .wam...) and would send them as application/octet-stream.
+                const contentType = mime.getType(fullPath);
+                if (contentType) {
+                    res.set("Content-Type", contentType);
+                }
                 res.sendFile(fullPath, (err) => {
                     if (err) {
                         next(err);
@@ -144,10 +150,46 @@ export class DiskFileSystem implements FileSystemInterface {
         return fs.writeFile(fullPath, Buffer.from(content), { encoding: "utf-8" });
     }
 
-    archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void> {
+    async archiveDirectory(archive: ZipStream, virtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
-        archiver.glob("**/*", { cwd: fullPath, ignore: MapListService.CACHE_NAME });
-        return Promise.resolve();
+        await this.addDirectoryToArchive(archive, fullPath, "");
+    }
+
+    private async addDirectoryToArchive(
+        archive: ZipStream,
+        directory: string,
+        archiveDirectory: string,
+    ): Promise<void> {
+        const entries = await fs.readdir(directory, { withFileTypes: true });
+        for (const entry of entries) {
+            if (entry.name === MapListService.CACHE_NAME || entry.name.startsWith(".")) {
+                continue;
+            }
+
+            const fullPath = path.join(directory, entry.name);
+            const archivePath = path.posix.join(archiveDirectory, entry.name);
+            if (entry.isDirectory()) {
+                // zip-stream writes entries sequentially, so keep the recursive walk ordered.
+                // eslint-disable-next-line no-await-in-loop
+                await this.addDirectoryToArchive(archive, fullPath, archivePath);
+                continue;
+            }
+            if (!entry.isFile()) {
+                continue;
+            }
+
+            // zip-stream writes entries sequentially, so keep archive writes ordered.
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise<void>((resolve, reject) => {
+                archive.entry(fs.createReadStream(fullPath), { name: archivePath }, (err) => {
+                    if (err) {
+                        reject(err);
+                        return;
+                    }
+                    resolve();
+                });
+            });
+        }
     }
 
     async getAllFilesWithin(dir: string, startingDir: string): Promise<string[]> {

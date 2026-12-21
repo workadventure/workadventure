@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "새 버전의 지도가 감지되었습니다. 새로고침이 필요합니다",
+        deletePrompt: "이 지도는 삭제되었습니다",
+        deletePromptSubtitle: "이 방에서 연결이 끊어졌습니다.",
+        deletePromptDetails: "이 지도는 더 이상 존재하지 않으므로 새로고침해도 복원되지 않습니다.",
+        editionFailed: "변경 사항을 저장하지 못하여 취소되었습니다.",
     },
     sideBar: {
         areaEditor: "영역 편집 도구",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "취소",
                 validate: "확인",
             },
-            disabled: "이 방에서는 Jitsi 연동이 비활성화되었습니다 ❌",
             actionButtonLabel: "Jitsi 미팅 시작",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "볼륨",
             audioLinkLabel: "오디오 링크",
             audioLinkPlaceholder: "https://xxx.yyy/something.mp3",
+            sourceUpload: "파일 업로드",
+            sourceUrl: "URL 사용",
             defaultButtonLabel: "음악 재생",
             error: "사운드를 불러오지 못했습니다",
             actionButtonLabel: "음악 재생",
+            playForAllUsersLabel: "맵의 모든 사용자에게 재생",
+            audibleRadiusLabel: "가청 반경 (픽셀)",
+            audibleRadiusPlaceholder: "비워두면 어디서나 들립니다",
         },
         openWebsite: {
             label: "링크 열기",
@@ -119,7 +127,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: '연단(무대)에 있는 사용자는 연결된 "청중" 영역에 있는 모든 참석자에게 말할 수 있습니다.',
             nameLabel: "이름",
             namePlaceholder: "MainStage",
-            disabled: "이 방에서는 연단 기능이 비활성화되었습니다 ❌",
             actionButtonLabel: "연단 참가",
         },
         listenerMegaphone: {
@@ -127,7 +134,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: "청중 영역의 사용자는 연결된 연단의 연사를 들을 수 있습니다.",
             nameLabel: "연결할 연단 이름",
             namePlaceholder: "MySpeakerZone",
-            disabled: "이 방에서는 청중 기능이 비활성화되었습니다 ❌",
             waitingMediaLinkLabel: "라이브 시작 전 표시할 미디어",
             waitingMediaLinkPlaceholder: "https://www....",
             waitingMedialLinkError: "링크에 문제가 있는 것 같습니다. 한 번 더 확인해 주시겠어요? 🙏",
@@ -136,6 +142,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             actionButtonLabel: "청중 참가",
         },
         chatEnabled: "전용 채팅 채널 연결",
+        allowTalking: "대화 및 버블 형성 허용",
+        raiseHandEnabled: "손들기 허용",
         seeAttendees: "참석자 보기",
         start: {
             label: "시작 영역",
@@ -304,11 +312,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "마이크 음소거 상태로 시작",
                 startWithVideoMuted: "비디오 끈 상태로 시작",
                 disableChat: "채팅 비활성화",
+                raiseHandEnabled: "손들기 허용",
                 livekitRoomAdminTag: "회의실 진행자 태그",
                 cancel: "취소",
                 validate: "확인",
             },
             actionButtonLabel: "회의 시작",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "최대 사용자 수",
+            description: "영역 내 최대 사용자 수를 설정합니다.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "잠금 가능한 영역",
+            description: "영역을 잠가 외부에서의 입장을 방지합니다.",
+            lockLabel: "영역 잠금",
+            allowedTagsLabel: "잠금/잠금 해제가 허용된 태그",
+            allowedTagsInfo:
+                "이 태그를 가진 사용자만 이 영역을 잠금 또는 잠금 해제할 수 있습니다. 비워두면 모든 사용자에게 허용됩니다.",
         },
         noProperties: "이 엔티티에는 설정된 속성이 없습니다",
     },
@@ -375,6 +397,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "이미지{{s}}",
         noImage: "이미지가 없습니다",
+        specialTags: {
+            customLabel: "사용자 정의",
+            mostUsedLabel: "자주 사용됨",
+        },
         customEntityEditorForm: {
             imageName: "이미지 이름",
             tags: "태그",
@@ -424,10 +450,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "사용 권한",
                 rightsHelper:
                     "확성기를 누가 사용할 수 있는지 정의합니다. 비워 두면 누구나 사용할 수 있고, 태그를 지정하면 해당 태그를 가진 사용자만 사용할 수 있습니다.",
+                recording: {
+                    title: "녹화",
+                    enable: "확성기 녹화 사용",
+                    enableHelper:
+                        "비활성화하면 사용자가 확성기에서 녹화를 시작할 수 없습니다. 진행 중인 녹화는 계속 중지할 수 있습니다.",
+                    rights: "녹화 권한",
+                    rightsHelper:
+                        "이미 녹화와 확성기 사용이 허용된 경우, 이 태그 중 하나 이상을 가진 사용자가 확성기를 녹화할 수 있습니다. 추가 제한을 적용하지 않으려면 비워 두세요.",
+                },
                 audienceVideoFeedbackActivated: "강당 모드",
                 audienceVideoFeedbackActivatedDisabled: "강당 모드",
                 audienceVideoFeedbackActivatedHelper:
-                    "강당 모드 활성화: 룸/월드의 모든 사용자(카메라 및 마이크가 활성화된)의 카메라 및 마이크 스트림을 수신합니다. 하지만 참석자는 다른 참석자를 볼 수 없습니다. 기본적으로 비활성화됩니다.",
+                    "강당 모드 활성화: 룸/월드의 모든 사용자(카메라가 활성화된)의 카메라 스트림을 오디오 없이 수신합니다. 하지만 참석자는 다른 참석자를 볼 수 없습니다. 기본적으로 비활성화됩니다.",
                 error: {
                     title: "제목을 입력하세요",
                     save: {

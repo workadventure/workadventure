@@ -1,5 +1,5 @@
-import * as fs from "fs";
-import * as path from "path";
+import fs from "fs";
+import { fileURLToPath } from "url";
 import { expect, test } from "@playwright/test";
 import Map from "../utils/map";
 import EntityEditor from "../utils/map-editor/entityEditor";
@@ -41,8 +41,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         const uploadedEntityLocator = await EntityEditor.searchEntity(page, EntityEditor.getTestAssetName());
         const uploadedEntityElement = await uploadedEntityLocator.innerHTML();
         expect(uploadedEntityElement).toContain(EntityEditor.getTestAssetName());
-
-        await page.context().close();
     });
 
     test("Successfully upload and use custom entity in the map", async ({ browser, request }) => {
@@ -65,11 +63,11 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Select uploaded entity and move it to the map
         await EntityEditor.selectEntity(page, 0, EntityEditor.getTestAssetName());
-        await EntityEditor.moveAndClick(page, 2 * 32 * 1.5, 8.5 * 32 * 1.5);
+        await EntityEditor.moveAndClick(page, 5 * 32, 2.5 * 32);
 
         // Add open link interaction on uploaded asset
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, 2 * 32 * 1.5, 8.5 * 32 * 1.5 - 16);
+        await EntityEditor.moveAndClick(page, 5 * 32, 2.5 * 32 - 11);
         await EntityEditor.addProperty(page, "openWebsite");
 
         // fill link
@@ -79,8 +77,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.closeMapEditor(page);
 
         // click on the object and open popup on both pages
-        await EntityEditor.moveAndClick(page, 2 * 32 * 1.5, 8.5 * 32 * 1.5 - 16);
-        await EntityEditor.moveAndClick(page2, 2 * 32 * 1.5, 8.5 * 32 * 1.5 - 16);
+        await EntityEditor.moveAndClick(page, 5 * 32, 2.5 * 32 - 11);
+        await EntityEditor.moveAndClick(page2, 5 * 32, 2.5 * 32 - 11);
 
         // Check if the cowebsite is opened
         await expect(page.locator("#cowebsites-container")).toBeVisible();
@@ -91,9 +89,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Check if the iframe is visible with src https://workadventu.re/
         expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
         expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
-
-        await page2.context().close();
-        await page.context().close();
     });
 
     test("Successfully upload and use custom entity with odd size in the map", async ({ browser, request }) => {
@@ -103,9 +98,11 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await using page = await getPage(browser, "Admin1", Map.url("empty"));
         await Map.teleportToPosition(page, 0, 0);
 
-        // Second browser
-        const newBrowser = await browser.newContext();
         await using page2 = await getPage(browser, "Admin1", Map.url("empty"));
+
+        // A camera shows its own tile for a few seconds after joining. Closing it moves the map under the clicks below.
+        await Menu.turnOffCamera(page);
+        await Menu.turnOffCamera(page2);
 
         // open map editor
         await page.bringToFront();
@@ -117,11 +114,11 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Select uploaded entity and move it to the map
         await EntityEditor.selectEntity(page, 0, EntityEditor.getTestAssetName() + "OddSize");
-        await EntityEditor.moveAndClick(page, 6 * 32, 10 * 32);
+        await EntityEditor.moveAndClick(page, 4 * 32, 3.5 * 32);
 
         // Add open link interaction on uploaded asset
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, 6 * 32, 10 * 32);
+        await EntityEditor.moveAndClick(page, 4 * 32, 3.5 * 32);
         await EntityEditor.addProperty(page, "openWebsite");
 
         // fill link
@@ -130,13 +127,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // close object selector
         await Menu.closeMapEditor(page);
 
-        await page.getByTestId("camera-container").waitFor({ state: "detached" });
-
         // click on the object and open popup on both pages
-        await EntityEditor.moveAndClick(page, 6 * 32, 10 * 32);
+        await EntityEditor.moveAndClick(page, 4 * 32, 3.5 * 32);
 
-        await page2.getByTestId("camera-container").waitFor({ state: "detached" });
-        await EntityEditor.moveAndClick(page2, 6 * 32, 10 * 32);
+        await EntityEditor.moveAndClick(page2, 4 * 32, 3.5 * 32);
 
         // Check if the cowebsite is opened
         await expect(page.locator("#cowebsites-container")).toBeVisible();
@@ -147,10 +141,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Check that the iframe is visible with src https://workadventu.re/
         expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
         expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
-
-        await newBrowser.close();
-
-        await page.context().close();
     });
 
     test("Successfully upload and edit asset name", async ({ browser, request }) => {
@@ -193,10 +183,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Expect inner html in string to contain the new entity name
         expect(uploadedEntityElement).toContain(newEntityName);
         expect(uploadedEntityElement2).toContain(newEntityName);
-
-        await page2.context().close();
-        await page.close();
-        await page.context().close();
     });
 
     test("Successfully upload and remove custom entity", async ({ browser, request }) => {
@@ -231,10 +217,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // Expect both pages to have no entities
         await expect(page.getByTestId("entity-item")).toHaveCount(0);
         await expect(page2.getByTestId("entity-item")).toHaveCount(0);
-
-        await page2.context().close();
-        await page.close();
-        await page.context().close();
     });
 
     test("drop PDF file onto canvas inside #game", async ({ browser, request }) => {
@@ -242,7 +224,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await using page = await getPage(browser, "Admin1", Map.url("empty"));
 
         // Prepare file
-        const filePath = path.join(__dirname, "../assets/lorem-ipsum.pdf");
+        const filePath = fileURLToPath(new URL("../assets/lorem-ipsum.pdf", import.meta.url));
         const buffer = fs.readFileSync(filePath);
         const base64 = buffer.toString("base64");
 

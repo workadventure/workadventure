@@ -1,8 +1,9 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
-    import CancelablePromise from "cancelable-promise";
+    import { CancelablePromise } from "cancelable-promise";
     import Debug from "debug";
+    import type { DesktopCapturerSource, SourcesOptions } from "@workadventure/desktop-api";
     import type { JitsiCoWebsite, JitsiApi, JitsiOptions } from "../../WebRtc/CoWebsite/JitsiCoWebsite";
     import { defaultInterfaceConfig, mergeConfig } from "../../WebRtc/CoWebsite/JitsiCoWebsite";
     import { jitsiExternalApiFactory } from "../../WebRtc/JitsiExternalApiFactory";
@@ -16,12 +17,16 @@
 
     const debug = Debug("jitsiCowebsite");
 
-    export let actualCowebsite: JitsiCoWebsite;
-    export let visible: boolean;
-    let domain = actualCowebsite.getJitsiDomain();
+    interface Props {
+        actualCowebsite: JitsiCoWebsite;
+        visible: boolean;
+    }
+
+    let { actualCowebsite, visible }: Props = $props();
+    let domain = $derived(actualCowebsite.getJitsiDomain());
     let jitsiContainer: HTMLDivElement;
     let playerName = gameManager.getPlayerName();
-    let jwt: string | undefined = actualCowebsite.jwt;
+    let jwt: string | undefined = $derived(actualCowebsite.jwt);
     let jitsiApi: JitsiApi;
     let screenWakeRelease: (() => Promise<void>) | undefined;
     let jitsiMeetLoadedPromise: CancelablePromise<void> | undefined;
@@ -71,6 +76,35 @@
         }
     };
 
+    // In Electron, Jitsi's own screen-share picker asks its host page for the sources through the
+    // external API, the way the jitsi-meet-electron SDK answers it. Without an answer it spins forever.
+    const onRequestDesktopSources = (
+        request: { options: SourcesOptions },
+        callback: (response: { sources: Array<DesktopCapturerSource & { thumbnail: { dataUrl: string } }> }) => void,
+    ) => {
+        // An empty list, not { error }: Jitsi's picker turns an error into null, throws on it and keeps spinning.
+        const answerNoSources = (reason: unknown) => {
+            console.warn("Could not list the screens and windows for Jitsi screen sharing", reason);
+            callback({ sources: [] });
+        };
+        const getSources = window.WAD?.getDesktopCapturerSources;
+        if (!getSources) {
+            answerNoSources("This desktop app does not expose getDesktopCapturerSources");
+            return;
+        }
+        getSources(request.options)
+            .then(
+                (sources) =>
+                    callback({
+                        sources: sources.map((source) => ({ ...source, thumbnail: { dataUrl: source.thumbnailURL } })),
+                    }),
+                // Only a failure to list the sources answers with an empty list.
+                answerNoSources,
+            )
+            // Jitsi was closed while the sources were loading: its transport is gone and nobody waits for them.
+            .catch((error) => debug("Jitsi closed before the screen-share sources arrived", error));
+    };
+
     function updateParticipantsCountStore() {
         jitsiParticipantsCountStore.set(jitsiApi?.getParticipantsInfo().length ?? 0);
     }
@@ -80,7 +114,7 @@
     };
 
     function getCurrentParticipantId(
-        participants: { displayName: string; participantId: string }[]
+        participants: { displayName: string; participantId: string }[],
     ): string | undefined {
         const currentPlayerName = gameManager.getPlayerName();
         for (const participant of participants) {
@@ -141,6 +175,7 @@
                     jitsiApi.addListener("participantJoined", onParticipantsCountChange);
                     jitsiApi.addListener("participantLeft", onParticipantsCountChange);
                     jitsiApi.addListener("participantKickedOut", onParticipantsCountChange);
+                    jitsiApi.addListener("_requestDesktopSources", onRequestDesktopSources);
                 });
 
                 jitsiMeetLoadedPromise
@@ -178,6 +213,7 @@
             jitsiApi.removeListener("participantJoined", onParticipantsCountChange);
             jitsiApi.removeListener("participantLeft", onParticipantsCountChange);
             jitsiApi.removeListener("participantKickedOut", onParticipantsCountChange);
+            jitsiApi.removeListener("_requestDesktopSources", onRequestDesktopSources);
             jitsiApi.removeListener("videoConferenceLeft", onVideoConferenceLeft);
             jitsiApi.removeListener("readyToClose", onReadyToClose);
             jitsiApi.dispose();
@@ -191,5 +227,5 @@
 </script>
 
 <div class="relative w-full h-full" class:hidden={!visible}>
-    <div bind:this={jitsiContainer} class="absolute w-full h-full z-0" />
+    <div bind:this={jitsiContainer} class="absolute w-full h-full z-0"></div>
 </div>

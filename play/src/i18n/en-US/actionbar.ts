@@ -7,19 +7,29 @@ const actionbar: BaseTranslation = {
     close: "Close",
     login: "Login",
     map: "Tools",
+    participantListPlaceholder: "Participants list",
+    participantSendMessage: "Send a message",
+    participantInviteUser: "Invite a user",
+    participantExitFullscreen: "Exit fullscreen",
+    participantShowList: "Show participant list",
+    participantHideList: "Hide participant list",
     profil: "Edit your name",
-    startScreenSharing: "Start screen sharing",
-    stopScreenSharing: "Stop screen sharing",
-    screenSharingMode: "Screen sharing mode",
     calendar: "Calendar",
     todoList: "Todo list",
     woka: "Customize your avatar",
     companion: "Add companion",
     //megaphone: "Use megaphone",
-    test: "Test my settings",
     editCamMic: "Edit cam / mic",
     allSettings: "All settings",
-    globalMessage: "Send global message",
+    installPwa: "Install Web App",
+    installDesktopApp: "Install the desktop app",
+    sendAnnouncement: "Send an announcement",
+    goLive: "Go live",
+    desktop: {
+        section: "Desktop app",
+        openRoom: "Open another room…",
+        openMiniWindow: "Open the mini window",
+    },
     mapEditor: "Map editor",
     mapEditorMobileLocked: "Map editor is locked on mobile mode",
     mapEditorLocked: "Map editor is locked 🔐",
@@ -27,25 +37,33 @@ const actionbar: BaseTranslation = {
     camera: {
         disabled: "Your camera is disabled",
         activate: "Activate your camera",
-        noDevices: "No camera device found",
-        setBackground: "Set background",
-        blurEffects: "Blur effects",
-        disableBackgroundEffects: "Disable background effects",
-        close: "Close",
     },
     microphone: {
         disabled: "Your microphone is disabled",
         activate: "Activate your microphone",
-        noDevices: "No microphone device found",
+        noSoundWarning:
+            "No sound detected from your microphone. There may be a problem; try changing your microphone in settings.",
+        advancedNoiseReduction: "Advanced noise reduction",
+        loudEnvironmentWarning: "Sustained background noise was detected on your microphone.",
+        enableNoiseSuppression: "Enable noise suppression",
+        noiseSuppressionInitializing: "Initializing custom noise suppression...",
+        noiseSuppressionUnsupported: "This browser cannot run custom noise suppression.",
+        noiseSuppressionError: "Custom noise suppression failed. Falling back to browser native noise suppression.",
+        noiseSuppressionActive: "Active",
+        openSettings: "Open settings",
+        ignore: "Ignore",
     },
     speaker: {
         disabled: "Your speaker is disabled",
-        activate: "Activate your speaker",
+        test: "Test audio output",
         noDevices: "No speaker device found",
+        noDevicesDesc:
+            "Your browser does not list any selectable audio output. Some browsers limit this. Try another browser, reconnect headphones or speakers, check your system sound settings and your computer's configuration (privacy, devices).",
     },
     status: {
         ONLINE: "Online",
         AWAY: "Away",
+        IDLE: "Idle",
         BACK_IN_A_MOMENT: "Back in a moment",
         DO_NOT_DISTURB: "Do not disturb",
         BUSY: "Busy",
@@ -57,6 +75,7 @@ const actionbar: BaseTranslation = {
         SPEAKER: "In a meeting",
         LIVEKIT: "In a meeting",
         LISTENER: "In a meeting",
+        SOUND_BLOCKED: "Sound blocked",
     },
     subtitle: {
         camera: "Camera",
@@ -72,7 +91,7 @@ const actionbar: BaseTranslation = {
         blurMiddle: "Middle blur",
         blurHigh: "High blur",
         images: "Images",
-        videos: "Videos",
+        image: "Background image {index:number}",
     },
     help: {
         chat: {
@@ -86,6 +105,10 @@ const actionbar: BaseTranslation = {
         emoji: {
             title: "Display an emoji",
             desc: "Express how you feel with just one click using emoji reactions. Just tap and go!",
+        },
+        raiseHand: {
+            title: "Raise your hand",
+            desc: "Signal that you want to speak. Your raised hand is shown on the map and on your video, so everyone knows whose turn is next.",
         },
         audioManager: {
             title: "Ambient sounds volume",
@@ -109,6 +132,13 @@ const actionbar: BaseTranslation = {
         lock: {
             title: "Lock conversation",
             desc: "By enabling this feature, you ensure that no one can join the discussion. You are the master of your space, and only those already present can interact.",
+            areaPickerTitle: "Choose area to lock/unlock",
+            bubbleLabel: "Discussion bubble",
+            unnamedArea: "Unnamed Area",
+        },
+        giveBackFloor: {
+            title: "Give back the floor",
+            desc: "You were given the floor. Click to stop speaking and hand it back.",
         },
         megaphone: {
             title: "Stop megaphone",
@@ -130,9 +160,17 @@ const actionbar: BaseTranslation = {
             title: "Camera disabled",
             desc: 'Your camera is disabled because you are in "{status}" status.',
         },
+        micPausedByStatus: {
+            title: "Microphone paused",
+            desc: 'Your microphone is paused because you are in "{status}" status. Click to turn it on and become available.',
+        },
+        camPausedByStatus: {
+            title: "Camera paused",
+            desc: 'Your camera is paused because you are in "{status}" status. Click to turn it on and become available.',
+        },
         share: {
             title: "Share your screen",
-            desc: "Want to share your screen with other users? You can! You can show your screen to everyone in the chat, and you can choose to share your entire screen or just a specific window.",
+            desc: "Want to share your screen with other users? You can! You can show your screen to the people in your bubble or meeting room, and you can choose to share your entire screen or just a specific window.",
         },
         apps: {
             title: "Third party applications",
@@ -142,20 +180,19 @@ const actionbar: BaseTranslation = {
             title: "Room list",
             desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
         },
-        calendar: {
-            title: "Calendar",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-        },
-        todolist: {
-            title: "Todolist",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-        },
         pictureInPicture: {
             title: "Picture in picture",
-            descDisabled:
-                "Unfortunately, this feature is not available on your device ❌. Please try using another device or browser, like Chrome or Edge, to access this feature.",
-            desc: "You can use the picture in picture feature to watch a video or a presentation while you are in a conversation. Just click on the picture in picture icon and enjoy your content.",
+            desc: "Shows the videos of your conversation in a small floating window, so you can keep seeing the people you talk to while you work in another tab or app.",
         },
+        videoNotSupported: "Your browser does not support the video tag.",
+    },
+    raisedHands: {
+        speaking: "Speaking",
+        title: "Raised hands",
+        empty: "No one has raised their hand",
+        help: "See who raised their hand, in order, and give them the floor.",
+        lowerHand: "Lower hand",
+        lowerAllHands: "Lower all",
     },
     listStatusTitle: {
         enable: "Change your status",

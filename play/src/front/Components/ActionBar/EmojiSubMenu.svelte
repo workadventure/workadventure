@@ -22,14 +22,20 @@
     import { connectionManager } from "../../Connection/ConnectionManager";
     import { popupStore } from "../../Stores/PopupStore";
     import SayPopUp from "../PopUp/SayPopUp.svelte";
+    import Button from "../UI/Button.svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { anchorClicked, inOnboardingPopover, onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconPencil, IconXIcon } from "@wa-icons";
 
-    let emoteDataLoading = false;
+    let emoteDataLoading = $state(false);
 
-    export let arrowAction: ArrowAction;
+    interface Props {
+        arrowAction: ArrowAction;
+    }
 
-    let triggerElement: HTMLElement | undefined = undefined;
+    let { arrowAction }: Props = $props();
+
+    let triggerElement: HTMLElement | undefined = $state(undefined);
 
     const isSayBubbleEnabled = connectionManager.currentRoom?.isSayEnabled ?? true;
 
@@ -41,6 +47,8 @@
         } else {
             //play UX animation
             focusElement(selected);
+            // Any emote, clicked or by its key, does what the emotes tour asks for at the first one.
+            anchorClicked.next("emojiMenu.firstEmote");
 
             if (isEmoteIndex(selected)) {
                 displayEmote(selected);
@@ -51,8 +59,8 @@
         }
     }
 
-    let showSayBubbleTooltip = false;
-    let showThinkBubbleTooltip = false;
+    let showSayBubbleTooltip = $state(false);
+    let showThinkBubbleTooltip = $state(false);
 
     let closeFloatingUi: (() => void) | undefined = undefined;
 
@@ -61,6 +69,7 @@
             closeFloatingUi?.();
             closeFloatingUi = undefined;
         } else if (triggerElement) {
+            analyticsClient.trackAdminEvent("emote.edit_opened");
             closeFloatingUi = showFloatingUi(
                 triggerElement,
                 LazyEmote,
@@ -90,7 +99,7 @@
                     placement: "bottom",
                 },
                 12,
-                true
+                true,
             );
         }
     }
@@ -119,34 +128,17 @@
 
     function onKeyDown(e: KeyboardEvent) {
         if (!gameManager.getCurrentGameScene().userInputManager.isControlsEnabled) return;
-        let key = null;
-        if (e.key === "1" || e.key === "F1") {
-            key = 1;
-        }
-        if (e.key === "2" || e.key === "F2") {
-            key = 2;
-        }
-        if (e.key === "3" || e.key === "F3") {
-            key = 3;
-        }
-        if (e.key === "4" || e.key === "F4") {
-            key = 4;
-        }
-        if (e.key === "5" || e.key === "F5") {
-            key = 5;
-        }
-        if (e.key === "6" || e.key === "F6") {
-            key = 6;
-        }
         if (e.key === "Escape") {
             activeSecondaryZoneActionBarStore.set(undefined);
             return;
         }
+        // The top row by position, as the game does (on a French keyboard, its first key types "&"). The numpad and F1 to
+        // F6 by name.
+        const key = /^Digit([1-6])$/.exec(e.code)?.[1] ?? /^F?([1-6])$/.exec(e.key)?.[1];
         if (!key) {
             return;
         }
-        focusElement(key);
-        clickEmoji(key);
+        clickEmoji(Number(key));
     }
 
     onDestroy(() => {
@@ -154,12 +146,12 @@
     });
 </script>
 
-<svelte:window on:keydown={onKeyDown} />
+<svelte:window onkeydown={onKeyDown} />
 <div
     class="flex justify-center m-auto w-auto z-[500]"
     transition:fly={{ y: 20, duration: 150 }}
-    use:clickOutside={() => {
-        if (!$emoteMenuStore) {
+    use:clickOutside={(event) => {
+        if (!$emoteMenuStore && !inOnboardingPopover(event)) {
             activeSecondaryZoneActionBarStore.set(undefined);
         }
     }}
@@ -172,7 +164,10 @@
                 {#each [...$emoteDataStore.keys()] as key, index (index)}
                     <div class="transition-all bottom-action-button divide-x">
                         <button
-                            on:click|stopPropagation|preventDefault={() => {
+                            {@attach index === 0 && onboarding("emojiMenu.firstEmote")}
+                            onclick={(event) => {
+                                event.stopPropagation();
+                                event.preventDefault();
                                 clickEmoji(key);
                             }}
                             id={`button-${$emoteDataStore.get(key)?.name}`}
@@ -198,40 +193,60 @@
             <div
                 class="transition-all bottom-action-button flex items-center h-full pl-2 relative before:content-[''] before:absolute before:top-0 before:left-1 before:w-[1px] before:h-full before:bg-white/10"
             >
-                <button
-                    class="btn btn-sm btn-ghost btn-light flex"
-                    on:click={() => analyticsClient.editEmote()}
-                    on:click|stopPropagation|preventDefault={edit}
-                    bind:this={triggerElement}
+                <Button
+                    {@attach onboarding("emojiMenu.edit")}
+                    variant="light"
+                    appearance="ghost"
+                    size="sm"
+                    onclick={(event) => {
+                        event.stopPropagation();
+                        event.preventDefault();
+                        edit();
+                    }}
+                    bind:element={triggerElement}
                 >
-                    {#if emoteDataLoading}
-                        <svg
-                            class="animate-spin h-5 w-5 text-white"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                        >
-                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                            <path
-                                class="opacity-75"
-                                fill="currentColor"
-                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                            />
-                        </svg>
-                    {:else if !$emoteMenuStore}
-                        <IconPencil stroke={1} font-size="12" class="text-white" />
-                        <div>{$LL.actionbar.edit()}</div>
-                    {:else}
-                        <IconXIcon stroke={1} font-size="16" class="text-white" />
-                        <div>{$LL.actionbar.cancel()}</div>
-                    {/if}
-                </button>
+                    <!-- Flex wrapper keeps the icon and label side by side inside .btn-label. -->
+                    <span class="flex items-center gap-2">
+                        {#if emoteDataLoading}
+                            <svg
+                                class="animate-spin h-5 w-5 text-white"
+                                xmlns="http://www.w3.org/2000/svg"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                            >
+                                <circle
+                                    class="opacity-25"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    stroke-width="4"
+                                />
+                                <path
+                                    class="opacity-75"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                />
+                            </svg>
+                        {:else if !$emoteMenuStore}
+                            <IconPencil stroke="1" font-size="12" class="text-white" />
+                            <div>{$LL.actionbar.edit()}</div>
+                        {:else}
+                            <IconXIcon stroke="1" font-size="16" class="text-white" />
+                            <div>{$LL.actionbar.cancel()}</div>
+                        {/if}
+                    </span>
+                </Button>
             </div>
             <!--
             <div class="transition-all bottom-action-button flex items-center rounded-r-lg h-full ml-2">
                 <button
                         class="btn btn-sm btn-danger"
-                        on:click|stopPropagation|preventDefault={close}
+                        onclick={(event) => {
+                            event.stopPropagation();
+                            event.preventDefault();
+                            close();
+                        }}
                 >
                     <XIcon width="w-4" height="h-4" />
                 </button>
@@ -240,18 +255,19 @@
         </div>
         <!-- Divider -->
         {#if isSayBubbleEnabled}
-            <div class="w-full h-[1px] bg-white/10" />
+            <div class="w-full h-[1px] bg-white/10"></div>
 
             <div class="px-1 py-2 flex flex-row items-center justify-between">
                 <div class="flex flex-row justify-between gap-2 items-center w-full">
                     <button
                         class="text-white/80 text-md p-2 bg-white/10 rounded-sm w-full text-nowrap flex items-center justify-center cursor-pointer"
-                        on:mouseenter={() => (showSayBubbleTooltip = true)}
-                        on:mouseleave={() => (showSayBubbleTooltip = false)}
-                        on:click={() => {
+                        onmouseenter={() => (showSayBubbleTooltip = true)}
+                        onmouseleave={() => (showSayBubbleTooltip = false)}
+                        onclick={() => {
                             popupStore.addPopup(SayPopUp, { type: "say" }, "say");
-                            analyticsClient.openSayBubble();
+                            analyticsClient.trackAdminEvent("bubble.say.opened");
                         }}
+                        {@attach onboarding("emojiMenu.say")}
                         data-testid="say-bubble-button"
                     >
                         {$LL.say.type.say()}
@@ -269,12 +285,13 @@
                     {/if}
                     <button
                         class="text-white/80 text-md p-2 bg-white/10 rounded-sm w-full text-nowrap flex items-center justify-center cursor-pointer"
-                        on:mouseenter={() => (showThinkBubbleTooltip = true)}
-                        on:mouseleave={() => (showThinkBubbleTooltip = false)}
-                        on:click={() => {
+                        onmouseenter={() => (showThinkBubbleTooltip = true)}
+                        onmouseleave={() => (showThinkBubbleTooltip = false)}
+                        onclick={() => {
                             popupStore.addPopup(SayPopUp, { type: "think" }, "say");
-                            analyticsClient.openThinkBubble();
+                            analyticsClient.trackAdminEvent("bubble.think.opened");
                         }}
+                        {@attach onboarding("emojiMenu.think")}
                         data-testid="think-bubble-button"
                     >
                         {$LL.say.type.think()}
@@ -294,5 +311,5 @@
             </div>
         {/if}
     </div>
-    <div use:arrowAction />
+    <div use:arrowAction></div>
 </div>

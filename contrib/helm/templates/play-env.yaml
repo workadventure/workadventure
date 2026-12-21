@@ -1,3 +1,6 @@
+{{- $commonEnv := .Values.commonEnv | default dict -}}
+{{- $playEnv := .Values.play.env | default dict -}}
+{{- $playRedisHostDefined := or (hasKey $commonEnv "REDIS_HOST") (hasKey $playEnv "REDIS_HOST") -}}
 ---
 kind: ConfigMap
 apiVersion: v1
@@ -8,12 +11,18 @@ metadata:
 data:
   API_URL: {{ range $replica, $f := until (int .Values.back.replicaCount) }}{{ include "workadventure.fullname" $ }}-back-{{ $replica }}:50051{{ if ne $replica (sub (int $.Values.back.replicaCount) 1)  }}{{ "," }}{{ end }}{{ end }}
   ICON_URL: {{ include "workadventure.iconUrl" . | quote }}
-  UPLOADER_URL: {{ include "workadventure.uploaderUrl" . | quote }}
   PUSHER_URL: {{ include "workadventure.pusherUrl" . | quote }}
   FRONT_URL: {{ include "workadventure.playUrl" . | quote }}
+  {{- if .Values.front.enabled }}
+  ASSETS_URL: {{ include "workadventure.assetsUrl" . | quote }}
+  ASSETS_INTERNAL_URL: "http://{{ include "workadventure.fullname" . }}-front:{{ .Values.front.service.port }}"
+  {{- end }}
   # The PUBLIC_MAP_STORAGE_URL is only used when no admin is connected
   PUBLIC_MAP_STORAGE_URL: {{ include "workadventure.mapStorageUrl" . | quote }}
   INTERNAL_MAP_STORAGE_URL: "http://{{ include "workadventure.fullname" . }}-mapstorage:3000"
+  {{- if not $playRedisHostDefined }}
+  REDIS_HOST: "{{ .Release.Name }}-redis-master"
+  {{- end }}
   ENABLE_OPENAPI_ENDPOINT: "true"
   ROOM_API_PORT: "50051"
   MAP_STORAGE_PATH_PREFIX: "{{ if .Values.singleDomain }}/map-storage{{ else }}/{{ end }}"

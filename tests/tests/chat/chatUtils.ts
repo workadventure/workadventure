@@ -8,6 +8,18 @@ class ChatUtils {
         await page.getByTestId("chat-btn").click();
     }
 
+    public async openProximityRoom(page: Page) {
+        await this.openChat(page);
+
+        const roomName = page.getByTestId("roomName");
+        if ((await roomName.count()) > 0 && (await roomName.textContent())?.trim() === "Proximity Chat") {
+            return;
+        }
+
+        await page.getByTestId("toggleDisplayProximityChat").click();
+        await expect(roomName).toHaveText("Proximity Chat", { timeout: 60_000 });
+    }
+
     public async openCreateRoomDialog(page: Page, folderName = "") {
         await page.getByTestId(`openOptionToCreateRoomOrFolder${folderName}`).click();
         await page.getByTestId(`openCreateRoomModalButton${folderName}`).click();
@@ -21,6 +33,18 @@ class ChatUtils {
         return `RoomTest_${Math.floor(Math.random() * 10000)}`;
     }
 
+    /**
+     * Extracts a Matrix room id from the manage-participants room label text: `!opaque:server`, or `!hash`
+     * without a server part for room version 12 (Synapse's default since our 1.166 upgrade).
+     */
+    public parseMatrixRoomIdFromRoomLabelText(text: string): string {
+        const match = text.match(/![^\s]+/);
+        if (!match) {
+            throw new Error(`Could not parse Matrix room ID from room label (got: ${JSON.stringify(text)})`);
+        }
+        return match[0];
+    }
+
     public async resetMatrixDatabase() {
         await MatrixApi.resetMatrixUsers();
     }
@@ -31,7 +55,8 @@ class ChatUtils {
 
         // await page.waitForTimeout(1000);
 
-        await page.getByText(roomName).click();
+        // The new room opens by itself; its encryption setup shows up over it.
+        await expect(page.getByTestId("roomName")).toHaveText(roomName);
 
         // await page.getByTestId("VerifyWithPassphraseButton").click();
 
@@ -57,9 +82,16 @@ class ChatUtils {
         }
 
         await page.getByTestId("passphraseInput").fill(DEFAULT_PASSPHRASE);
-        await page.getByText("Generate").click();
+        await page.getByTestId("passphraseConfirmInput").fill(DEFAULT_PASSPHRASE);
+        await page.getByTestId("generateRecoveryKeyButton").click();
         await page.getByTestId("downloadRecoveryKeyButton").click();
-        await page.getByText("Continue").click();
+        await page.getByTestId("continueRecoveryKeyButton").click();
+    }
+
+    /** A new room opens by itself: check it is the one just created, then go back to the room list. */
+    public async backToRoomListAfterCreation(page: Page, roomName: string) {
+        await expect(page.getByTestId("roomName")).toHaveText(roomName);
+        await page.getByTestId("chatBackward").click();
     }
 
     public async cancelledContinueWithSSO(page: Page, context: BrowserContext) {

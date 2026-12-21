@@ -35,14 +35,14 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 8 * 32 * 1.5, y: 8 * 32 * 1.5 }, { x: 10 * 32 * 1.5, y: 10 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 4 * 32, y: 4 * 32 }, { x: 6 * 32, y: 6 * 32 });
         await AreaEditor.setAreaName(page, "My app zone");
 
         await AreaEditor.addProperty(page, "openWebsite");
         await page.getByRole("textbox", { name: "Link URL" }).fill(maps_test_url + "iframe.php");
         await page.getByText("Link URL").click();
 
-        await Map.teleportToPosition(page, 9 * 32, 9 * 32);
+        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
 
         // Let's check a warning message is displayed in the logs saying the Allow API checkbox is not checked
         startRecordLogs(page);
@@ -60,7 +60,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // eslint-disable-next-line playwright/no-force-option
         await page.locator("#allowAPI").check({ force: true });
 
-        await Map.teleportToPosition(page, 9 * 32, 9 * 32);
+        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
 
         await page
             .locator('iframe[title="Cowebsite"]')
@@ -69,15 +69,13 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
             .click();
 
         await expect(page.getByText("Hello world!")).toBeVisible();
-
-        await page.context().close();
     });
 
     // Test to set Klaxoon application in the area with the map editor
     test("Successfully set Klaxoon's application in the area in the map editor", async ({ browser, request }) => {
         test.skip(
-            process.env.IS_FORK === "true",
-            "Skip Klaxoon test on forked PR because the secret env variable is not set",
+            process.env.NO_KLAXOON_SECRET === "true",
+            "Skip Klaxoon test when the KLAXOON_CLIENT_ID secret is not available (forks, Dependabot)",
         );
 
         await resetWamMaps(request);
@@ -85,7 +83,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 8 * 32 * 1.5, y: 8 * 32 * 1.5 }, { x: 10 * 32 * 1.5, y: 10 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 4 * 32, y: 4 * 32 }, { x: 6 * 32, y: 6 * 32 });
         await AreaEditor.setAreaName(page, "My app zone");
 
         // add property Klaxoon
@@ -100,12 +98,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // check if the iframe activity picker is opened
         const popupPromise = page.waitForEvent("popup");
-        await Map.teleportToPosition(page, 9 * 32, 9 * 32);
+        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
         await popupPromise;
 
         // TODO make same test with object editor
-
-        await page.context().close();
     });
 
     test("Successfully set GoogleWorkspace's applications in the area in the map editor", async ({
@@ -117,7 +113,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 8 * 32 * 1.5, y: 8 * 32 * 1.5 }, { x: 10 * 32 * 1.5, y: 10 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 4 * 32, y: 4 * 32 }, { x: 6 * 32, y: 6 * 32 });
 
         await AreaEditor.setAreaName(page, "My app zone");
 
@@ -192,7 +188,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.closeMapEditor(page);
 
         // teleport on the area position and open the popup
-        await Map.teleportToPosition(page, 9 * 32, 9 * 32);
+        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
 
         // check if the iframe was opened and button thumbnail is visible
         await page.getByTestId("tab1").getByText("Docs", { exact: true }).click();
@@ -204,8 +200,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await page.getByText("Drive", { exact: true }).click();
         await page.locator("div:nth-child(3) > .w-10").click();
         await page.getByText("Drive", { exact: true }).click();
-
-        await page.context().close();
     });
 
     test("Successfully set GoogleWorkspace's application entity in the map editor", async ({ browser, request }) => {
@@ -217,12 +211,12 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await MapEditor.openEntityEditor(page);
 
         // select entity and push it into the map
-        await EntityEditor.selectEntity(page, 0, "small table");
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // quit object selector
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // add property Google Docs
         await EntityEditor.addProperty(page, "openWebsiteGoogleDocs");
@@ -264,7 +258,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.closeMapEditor(page);
 
         // click on the object and open popup
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // check if the popup with application is opened and can be close
         await expect(page.getByRole("button", { name: "Open Google Drive" })).toBeVisible();
@@ -274,8 +268,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Check that the button close the popup is visible
         await expect(page.getByTestId("closeActionsMenuButton")).toBeVisible();
-
-        await page.context().close();
     });
 
     test("Successfully set Klaxoon's application entity in the map editor @local", async ({ browser, request }) => {
@@ -287,12 +279,12 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await MapEditor.openEntityEditor(page);
 
         // select entity and push it into the map
-        await EntityEditor.selectEntity(page, 0, "small table");
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // quit object selector
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // add property Klaxoon
         await EntityEditor.addProperty(page, "openWebsiteKlaxoon");
@@ -307,14 +299,46 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.closeMapEditor(page);
 
         // click on the object and open popup
-        await EntityEditor.moveAndClick(page, 1, 8.5 * 32 * 1.5 - 15);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
 
         // check if the cowebsite is opened
         await expect(page.locator("#cowebsites-container")).toBeVisible();
         await expect(page.locator("#cowebsites-container")).toContainText("https://app.klaxoon.com/join/KXEWMSE3NF2M");
         expect(page.locator('iframe[src="https://app.klaxoon.com/join/KXEWMSE3NF2M"]').contentFrame()).toBeTruthy();
+    });
 
-        await page.context().close();
+    test("Entity opening a website in a new tab opens it on every activation", async ({ browser, request }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
+
+        await Menu.openMapEditor(page);
+        await MapEditor.openEntityEditor(page);
+        await EntityEditor.selectEntity(page, 0, "coffee");
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+        await EntityEditor.clearEntitySelection(page);
+        await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+
+        await EntityEditor.addProperty(page, "openWebsite");
+        const link = maps_test_url + "iframe.php";
+        const linkInput = page.getByPlaceholder("https://workadventu.re").first();
+        await linkInput.fill(link);
+        // Leaving the field checks the link, which disables the field and moves the form around until it is done.
+        // Left to the click on the switch, it would move the switch away between the press and the release.
+        await linkInput.blur();
+        await expect(linkInput).toBeEnabled();
+        // The checkbox itself is visually hidden (a forced click on it lands outside its label): click the switch.
+        await page.getByTestId("newTab").click();
+        await expect(page.locator("#newTab")).toBeChecked();
+        await Menu.closeMapEditor(page);
+
+        // The second activation used to do nothing until the page was reloaded.
+        for (let i = 0; i < 2; i++) {
+            const popupPromise = page.waitForEvent("popup");
+            await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
+            const popup = await popupPromise;
+            await expect(popup).toHaveURL(link);
+            await popup.close();
+        }
     });
 
     // Create test for Google picker docs

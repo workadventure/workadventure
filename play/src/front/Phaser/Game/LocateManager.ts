@@ -4,6 +4,7 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { RemotePlayer } from "../Entity/RemotePlayer";
 import { wokaMenuStore, wokaMenuProgressStore } from "../../Stores/WokaMenuStore";
 import LL from "../../../i18n/i18n-svelte";
+import { localUserStore } from "../../Connection/LocalUserStore";
 import type { CameraManager } from "./CameraManager";
 import type { GameScene } from "./GameScene";
 
@@ -18,7 +19,11 @@ export class LocateManager {
     private locatePositionClearProgressTimeout: ReturnType<typeof setTimeout> | undefined = undefined;
     private wokaMenuStoreUnsubscriber?: () => void;
 
-    constructor(private scene: GameScene, private cameraManager: CameraManager, private connection: RoomConnection) {
+    constructor(
+        private scene: GameScene,
+        private cameraManager: CameraManager,
+        private connection: RoomConnection,
+    ) {
         this.subscribeToLocatePositionMessages();
         this.subscribeToWokaMenuStore();
         wokaMenuProgressStore.set(undefined);
@@ -39,18 +44,33 @@ export class LocateManager {
     }
 
     private subscribeToWokaMenuStore(): void {
+        let previouslyFollowedRemotePlayer: number | undefined = undefined;
         // Subscribe to woka menu store to stop following the remote player when the woka menu is closed.
         this.wokaMenuStoreUnsubscriber = wokaMenuStore.subscribe((value) => {
-            if (value === undefined) {
-                this.cameraManager.stopFollowRemotePlayer();
-            } else if (value.userUuid !== undefined && value.userUuid !== "") {
-                this.cameraManager.followRemotePlayer(value.userUuid);
+            if (value === undefined && previouslyFollowedRemotePlayer !== undefined) {
+                if (!this.scene.getMapEditorModeManager()?.returnToLastMode()) {
+                    this.cameraManager.stopFollowRemotePlayer();
+                }
+                previouslyFollowedRemotePlayer = undefined;
+            } else if (
+                value !== undefined &&
+                value.userId !== undefined &&
+                value.userId !== previouslyFollowedRemotePlayer
+            ) {
+                this.cameraManager.followRemotePlayer(value.userId);
+                previouslyFollowedRemotePlayer = value.userId;
             }
         });
     }
 
     private handleLocatePositionMessage(message: LocatePositionMessageProto): void {
+        // Check if the position is valid
         if (!message.position) {
+            return;
+        }
+
+        // Check if the user is the local user
+        if (message.userUuid == localUserStore.getLocalUser()?.uuid) {
             return;
         }
 
@@ -71,7 +91,7 @@ export class LocateManager {
         const visitCardUrl = userData?.visitCardUrl ?? undefined;
 
         // Initialize woka menu with progress
-        wokaMenuStore.initialize(userName, -1, userUuid, visitCardUrl || undefined);
+        wokaMenuStore.initialize(userName, userData?.userId ?? -1, userUuid, visitCardUrl || undefined);
 
         // Set up progress messages with fun explanations
         const progressMessages = [
@@ -99,7 +119,7 @@ export class LocateManager {
             const progressPercent = Math.min((progressStep / 10) * 100, 90);
             const messageIndex = Math.min(
                 Math.floor((progressStep / 10) * progressMessages.length),
-                progressMessages.length - 1
+                progressMessages.length - 1,
             );
 
             wokaMenuProgressStore.set({

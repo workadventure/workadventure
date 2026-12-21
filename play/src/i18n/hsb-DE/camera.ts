@@ -3,7 +3,6 @@ import type { Translation } from "../i18n-types";
 
 const camera: DeepPartial<Translation["camera"]> = {
     editCam: "Kameru wobdźěłać",
-    editMic: "Mikrofon wobdźěłać",
     editSpeaker: "Audiowyjadowanje wobdźěłać",
     active: "Aktiwny",
     disabled: "Deaktiwěrowany",
@@ -14,15 +13,55 @@ const camera: DeepPartial<Translation["camera"]> = {
     },
     help: {
         title: "přistup ke kamerje/mikrofonje trěbny",
-        permissionDenied: "přistup zapowědźeny",
+        cameraTitle: "Přistup ke kamerje trěbny",
+        microphoneTitle: "Přistup k mikrofonej trěbny",
+        cameraPermissionDenied: "Dowolnosć za kameru zapowědźena",
+        microphonePermissionDenied: "Dowolnosć za mikrofon zapowědźena",
+        cameraMicrophonePermissionDenied: "Dowolnosć za kameru a mikrofon zapowědźena",
         content: "Přistup na kameru a mikrofon dyrbi so w browseru dopušćić dać.",
+        cameraContent: "Přistup na kameru dyrbi so w browseru dopušćić dać.",
+        microphoneContent: "Přistup na mikrofon dyrbi so w browseru dopušćić dać.",
         firefoxContent:
             'Prošu zaklik na "Diese Entscheidungen speichern" šaltowanskej přestrjeni, zo by so wospjetnym naprašowanjam za dowolnosću w Firefox zadźěwało.',
         allow: "Webcam dowolić",
+        allowMicrophone: "Mikrofon dowolić",
+        allowCameraMicrophone: "Webcam a mikrofon dowolić",
         continue: "bjez kamery pokročować",
+        continueWithoutMicrophone: "Bjez mikrofona pokročować",
+        continueCameraMicrophone: "Bjez webcamy a mikrofona pokročować",
         screen: {
-            firefox: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+            firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
             chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+        },
+        tooltip: {
+            permissionDeniedTitle: "Kamerowy přistup je so zablokował",
+            permissionDeniedDesc:
+                "Waš wobhladowak je přistup ke kamerje za tutu stronu wotpokazał. Dopušćće jón přez adresowe polo (šlosk abo symbol kamery) abo w nastajenjach sydła. Wobraz wotpowěduje wašemu wobhladowakej.",
+            noDeviceTitle: "Žana wužiwajomna kamera",
+            noDeviceDesc:
+                "Wobhladowak namaka žanu kameru, kotruž móžeće wužiwać. Spytajće druhi wobhladowak, překontrolujće zwjazanje kamery, přepruwujće konfiguraciju kompjutra (datowy škit, graty) abo startujće kompjuter znowa, jeli hardware měł fungować.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
+        },
+        microphoneTooltip: {
+            permissionDeniedTitle: "Mikrofonowy přistup je so zablokował",
+            permissionDeniedDesc:
+                "Waš wobhladowak je přistup ke mikrofonej za tutu stronu wotpokazał. Dopušćće jón přez adresowe polo (šlosk abo symbol mikrofona) abo w nastajenjach sydła. Wobraz wotpowěduje wašemu wobhladowakej.",
+            noDeviceTitle: "Žadyn wužiwajomny mikrofon",
+            noDeviceDesc:
+                "Wobhladowak namaka žadyn mikrofon, kotryž móžeće wužiwać. Spytajće druhi wobhladowak, překontrolujće mikrofon, přepruwujće konfiguraciju kompjutra (datowy škit, graty) abo startujće kompjuter znowa, jeli hardware měł fungować.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
         },
     },
     webrtc: {
@@ -38,12 +77,12 @@ const camera: DeepPartial<Translation["camera"]> = {
         preparingYouNetworkGuide: 'nawod "Preparing your network"',
         refresh: "aktualizuj",
         continue: "dale",
-        newDeviceDetected: "Nowy grat namakany {device} 🎉 Změnić? [SPACE]",
+        newDeviceDetected: "Nowy grat namakany {device} 🎉 Změnić? [SPACE] ignorować [ESC]",
     },
     my: {
         silentZone: "ćichi wobłuk",
         silentZoneDesc:
-            "Sće w ćichim wobłuku. Móžeće jenož ludźi widźeć a słyšeć, z kotrymiž sće. Móžeće druhich ludźi w rumnje nje widźeć abo nje słyšeć.",
+            "Sće w ćichim wobłuku. Tu njemóže nichtó z wami rěčeć, a waš mikrofon a waša kamera staj deaktiwěrowanej.",
         nameTag: "Wy",
         loading: "Waša kamera so začituje...",
     },
@@ -52,7 +91,8 @@ const camera: DeepPartial<Translation["camera"]> = {
         moreAction: "dalše akcije",
         closeMenu: "meny začinić",
         senPrivateMessage: "pśewatne powěsće posłaś (pśichadźe)",
-        kickoffUser: "wužiwarja wotmětować",
+        giveFloor: "Słowo dać",
+        revokeFloor: "Słowo wotewzać",
         muteAudioUser: "audio stummschalten",
         askToMuteAudioUser: "prosyć, zo by audio stummschalten",
         muteAudioEveryBody: "audio za wšěch stummschalten",
@@ -60,15 +100,6 @@ const camera: DeepPartial<Translation["camera"]> = {
         askToMuteVideoUser: "prosyć, zo by video stummschalten",
         muteVideoEveryBody: "video za wšěch stummschalten",
         blockOrReportUser: "wužiwarja blokować abo pśihłasować",
-    },
-    backgroundEffects: {
-        imageTitle: "Wobrazki pozadka",
-        videoTitle: "Wideja pozadka",
-        blurTitle: "Pozadk njewjasnosć",
-        resetTitle: "Pozadk efekty deaktiwěrowaś",
-        title: "Pozadk efekty",
-        close: "Zacyniś",
-        blurAmount: "Njewjasnosć měra",
     },
 };
 

@@ -30,6 +30,15 @@ interface MatrixUsersResponse {
     name: string;
 }
 
+interface MatrixPublicRoomsChunkRoom {
+    name: string;
+    room_id: string;
+}
+
+interface MatrixPublicRoomsResponse {
+    chunk: MatrixPublicRoomsChunkRoom[];
+}
+
 const matrixLogin: MatrixLoginBody = {
     type: "m.login.password",
     identifier: {
@@ -42,13 +51,23 @@ const matrixLogin: MatrixLoginBody = {
 class MatrixApi {
     private adminLoginToken: string;
 
+    /**
+     * Matrix room IDs must be percent-encoded when used in URL paths (see Matrix Client-Server API).
+     */
+    private encodeRoomIdForPath(roomId: string): string {
+        return encodeURIComponent(roomId);
+    }
+
+    private async ensureAdminAccessToken(): Promise<void> {
+        if (!this.adminLoginToken) {
+            const adminLoginResponse = await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin);
+            this.adminLoginToken = adminLoginResponse.data.access_token;
+        }
+    }
+
     public async resetMatrixUsers() {
         try {
-            if (!this.adminLoginToken) {
-                const adminLoginResponse = await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin);
-                const { access_token } = adminLoginResponse.data;
-                this.adminLoginToken = access_token;
-            }
+            await this.ensureAdminAccessToken();
 
             const users = await this.getUsers();
             await this.deactivateAndActivateUsers(users);
@@ -89,13 +108,33 @@ class MatrixApi {
      * It's not allowed to remove users in matrix using synapse server.
      * The correct way to do so, is to deactivate the user (it will remove all
      * properties related to e2ee) and activate it after.
+     *
+     * Synapse makes a deactivated user leave its rooms in a background task, which reactivating the user does not stop.
+     * Wait for it before reactivating: otherwise the next test can still see the rooms of the previous one, or lose its
+     * own rooms when the task gets to its user.
      * @param users
      * @private
      */
     private async deactivateAndActivateUsers(users: { name: string }[]) {
         for (const user of users) {
             await axios.post(`${DEACTIVATE_USER_ENDPOINT}/${user.name}`, null, this.getAuthenticatedHeader());
+        }
 
+        const deadline = Date.now() + 60_000;
+        for (const user of users) {
+            let joinedRooms = await this.countJoinedRooms(user.name);
+            while (joinedRooms > 0) {
+                if (Date.now() > deadline) {
+                    throw new Error(`${user.name} is still in ${joinedRooms} rooms 60 s after its deactivation`);
+                }
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 200);
+                });
+                joinedRooms = await this.countJoinedRooms(user.name);
+            }
+        }
+
+        for (const user of users) {
             await axios.put(
                 `${USERS_ENDPOINT}/${user.name}`,
                 {
@@ -106,22 +145,44 @@ class MatrixApi {
         }
     }
 
+    private async countJoinedRooms(userId: string): Promise<number> {
+        const response = await axios.get<{ total: number }>(
+            `${matrix_server_url}/_synapse/admin/v1/users/${encodeURIComponent(userId)}/joined_rooms`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.total;
+    }
+
+    /**
+     * The Matrix user that a user of the OIDC mock signed in as. UserMatrix and User1 share an e-mail, which gives the
+     * localpart: the first of them to sign in to Matrix gets @john.doe, the other one @john.doe1.
+     */
+    public async getUserIdOfOidcSubject(subject: string): Promise<string> {
+        await this.ensureAdminAccessToken();
+        const response = await axios.get<{ user_id: string }>(
+            `${matrix_server_url}/_synapse/admin/v1/auth_providers/oidc-oidc-server-mock/users/${subject}`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.user_id;
+    }
+
     private getAuthenticatedHeader() {
         return { headers: { Authorization: `Bearer ${this.adminLoginToken}` } };
     }
 
     public async acceptAllInvitations(alias: string) {
         try {
-            const publicRoomsResponse = await axios.get(
+            await this.ensureAdminAccessToken();
+            const publicRoomsResponse = await axios.get<MatrixPublicRoomsResponse>(
                 `${matrix_server_url}/_matrix/client/r0/publicRooms`,
                 this.getAuthenticatedHeader(),
             );
 
-            const room = publicRoomsResponse.data.chunk.find((room) => room.name === alias);
+            const room = publicRoomsResponse.data.chunk.find((r) => r.name === alias);
 
             if (room) {
                 await axios.post(
-                    `${matrix_server_url}/_matrix/client/r0/join/${room.room_id}`,
+                    `${matrix_server_url}/_matrix/client/r0/join/${this.encodeRoomIdForPath(room.room_id)}`,
                     {},
                     this.getAuthenticatedHeader(),
                 );
@@ -134,8 +195,9 @@ class MatrixApi {
     public async acceptRoomInvitations(roomId: string) {
         if (roomId) {
             try {
+                await this.ensureAdminAccessToken();
                 await axios.post(
-                    `${matrix_server_url}/_matrix/client/r0/join/${roomId}`,
+                    `${matrix_server_url}/_matrix/client/r0/join/${this.encodeRoomIdForPath(roomId)}`,
                     {},
                     this.getAuthenticatedHeader(),
                 );
@@ -147,8 +209,9 @@ class MatrixApi {
 
     public async getMemberPowerLevel(roomId: string): Promise<number> {
         try {
+            await this.ensureAdminAccessToken();
             const powerLevelsResponse = await axios.get(
-                `${matrix_server_url}/_matrix/client/r0/rooms/${roomId}/state/m.room.power_levels/`,
+                `${matrix_server_url}/_matrix/client/r0/rooms/${this.encodeRoomIdForPath(roomId)}/state/m.room.power_levels/`,
                 this.getAuthenticatedHeader(),
             );
 
@@ -158,8 +221,127 @@ class MatrixApi {
         }
     }
 
+    /**
+     * Uses the Synapse admin API to obtain an access token for an arbitrary user. This is required to
+     * read/write room state of private rooms, because the `@admin` user is not a member of them.
+     * See https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#login-as-a-user
+     */
+    public async loginAsUser(userId: string): Promise<string> {
+        try {
+            await this.ensureAdminAccessToken();
+            const response = await axios.post<MatrixLoginResponse>(
+                `${matrix_server_url}/_synapse/admin/v1/users/${this.encodeRoomIdForPath(userId)}/login`,
+                {},
+                this.getAuthenticatedHeader(),
+            );
+            return response.data.access_token;
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
+    /**
+     * Reads a single room state event (e.g. "m.room.join_rules", "m.room.history_visibility",
+     * "m.room.name") using the provided user access token.
+     */
+    public async getRoomStateEvent<T = Record<string, unknown>>(
+        userToken: string,
+        roomId: string,
+        eventType: string,
+    ): Promise<T> {
+        try {
+            const response = await axios.get<T>(
+                `${matrix_server_url}/_matrix/client/r0/rooms/${this.encodeRoomIdForPath(roomId)}/state/${eventType}/`,
+                { headers: { Authorization: `Bearer ${userToken}` } },
+            );
+            return response.data;
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
+    /**
+     * Writes a single room state event using the provided user access token. Tests use this to force a
+     * room into a state the creation UI cannot produce (e.g. a "public" join rule).
+     */
+    public async setRoomStateEvent(
+        userToken: string,
+        roomId: string,
+        eventType: string,
+        content: Record<string, unknown>,
+    ): Promise<void> {
+        try {
+            await axios.put(
+                `${matrix_server_url}/_matrix/client/r0/rooms/${this.encodeRoomIdForPath(roomId)}/state/${eventType}/`,
+                content,
+                { headers: { Authorization: `Bearer ${userToken}` } },
+            );
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
+    /**
+     * Returns an access token for the creator of a room (its sole non-admin member for a freshly
+     * created private room), using the Synapse admin API. This avoids hard-coding the Matrix id of the
+     * OIDC test user. The members endpoint reads current room state, so it is available immediately
+     * after the room is created (unlike the stats-backed admin room-list endpoint).
+     */
+    public async getRoomCreatorToken(roomId: string): Promise<string> {
+        try {
+            await this.ensureAdminAccessToken();
+            const response = await axios.get<{ members: string[] }>(
+                `${matrix_server_url}/_synapse/admin/v1/rooms/${this.encodeRoomIdForPath(roomId)}/members`,
+                this.getAuthenticatedHeader(),
+            );
+            const creator =
+                response.data.members.find((member) => member !== MATRIX_ADMIN_USER) ?? response.data.members[0];
+            if (!creator) {
+                throw new Error(`Room ${roomId} has no members`);
+            }
+            return await this.loginAsUser(creator);
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
+    /**
+     * Creates a Matrix user outside WorkAdventure (someone on Element, say) and returns its access token.
+     */
+    public async createUser(localpart: string, displayname: string): Promise<{ userId: string; token: string }> {
+        try {
+            await this.ensureAdminAccessToken();
+            const userId = `@${localpart}:${matrix_domain}`;
+            await axios.put(
+                `${USERS_ENDPOINT}/${encodeURIComponent(userId)}`,
+                { displayname },
+                this.getAuthenticatedHeader(),
+            );
+            return { userId, token: await this.loginAsUser(userId) };
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
+    /**
+     * Makes a local user join a public room right away, with no invitation to accept.
+     */
+    public async joinRoomAs(userId: string, roomId: string): Promise<void> {
+        try {
+            await this.ensureAdminAccessToken();
+            await axios.post(
+                `${matrix_server_url}/_synapse/admin/v1/join/${this.encodeRoomIdForPath(roomId)}`,
+                { user_id: userId },
+                this.getAuthenticatedHeader(),
+            );
+        } catch (error) {
+            throw asError(error);
+        }
+    }
+
     public async overrideRateLimitForUser(userId: string) {
         try {
+            await this.ensureAdminAccessToken();
             const response = await axios.post(
                 `${matrix_server_url}/_synapse/admin/v1/users/${userId}/override_ratelimit`,
                 {

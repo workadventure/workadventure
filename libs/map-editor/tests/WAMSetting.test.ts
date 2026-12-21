@@ -15,6 +15,10 @@ describe("WAM Setting", () => {
         rights: ["testRights"],
         scope: "testScope",
         audienceVideoFeedbackActivated: false,
+        recording: {
+            enabled: true,
+            rights: ["testRecordingRights"],
+        },
     };
     it("should change WAM file loaded when WAMSettingCommand received", async () => {
         const wamFile: WAMFileFormat = { ...defaultWamFile };
@@ -26,7 +30,7 @@ describe("WAM Setting", () => {
                     updateMegaphoneSettingMessage: { settings: dataToModify },
                 },
             },
-            "test-uuid"
+            "test-uuid",
         );
         await command.execute();
         expect(wamFile?.settings?.megaphone).toEqual(dataToModify);
@@ -46,7 +50,7 @@ describe("WAM Setting", () => {
                     updateRecordingSettingMessage: { settings: recordingData },
                 },
             },
-            "test-recording-uuid"
+            "test-recording-uuid",
         );
         await command.execute();
         expect(wamFile?.settings?.recording).toEqual(recordingData);

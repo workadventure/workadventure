@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "Nowa wersija karty so namakała. Aktualizacija je trěbna",
+        deletePrompt: "Tuta karta bu zhašana",
+        deletePromptSubtitle: "Zwisk z tutym rumnosću je so přetorhnył.",
+        deletePromptDetails: "Wobnowjenje tutu kartu njewobnowi, dokelž hižo njeeksistuje.",
+        editionFailed: "Twoja změna njeda so składować a bu cofnjena.",
     },
     sideBar: {
         areaEditor: "Płoninu wobdźěłać",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "přetorhnyć",
                 validate: "waliděrować",
             },
-            disabled: "Jitsi-integracia je za tutu rumnosć znjemóžnjena ❌",
             actionButtonLabel: "Jitsi-meeting startować",
         },
         playAudio: {
@@ -80,10 +83,15 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: "Awdijo z nastajomnej sylnosću zwuka wothrawać.",
             audioLinkLabel: "Awdiolink",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "Dataju nahrać",
+            sourceUrl: "URL wužiwać",
             defaultButtonLabel: "Hudźbu wothrać",
             volumeLabel: "sylnosć zwuka",
             error: "Zwuk njemóže so začitać",
             actionButtonLabel: "Hudźbu wothrać",
+            playForAllUsersLabel: "Za wšitkich wužiwarjow na karće wothrać",
+            audibleRadiusLabel: "Radius słyšenja (w pikselach)",
+            audibleRadiusPlaceholder: "Wšudźe słyšomny, jeli prózdny",
         },
         openWebsite: {
             label: "Link wočinić",
@@ -119,7 +127,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: 'Wužiwarjo na podiumje (podij) móža wšěm wobdźělnikam w přisłušnej "Publikum"-wobłuku rěčeć.',
             nameLabel: "Mjeno",
             namePlaceholder: "HłownyPodij",
-            disabled: "Podium je za tutu rumnosć znjemóžnjeny ❌",
             actionButtonLabel: "K podiumej připojować",
         },
         listenerMegaphone: {
@@ -133,10 +140,11 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 "Zda so, zo je problem ze wotkazom, kotryž sy zapósłał. Prošu přepruwuj jón hišće raz. 🙏",
             waitingMedialLinkHelp: "Prawy wotkaz měł być 'https://monlienmedia.com/…'.",
             waitingSpeaker: "Čaka so na rěčnika 🎤✨",
-            disabled: "Publikum je za tutu rumnosć znjemóžnjeny ❌",
             actionButtonLabel: "K publikumjej připojować",
         },
         chatEnabled: "Chat aktiwizowany",
+        allowTalking: "Rěčenje a tworjenje pucherjow dowolić",
+        raiseHandEnabled: "Zběhnjenje ruki dowolić",
         seeAttendees: "Wobdźělnikow pokazać",
         start: {
             label: "startowy wobłuk",
@@ -306,11 +314,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "Z deaktiwěrowanym mikrofonom startować",
                 startWithVideoMuted: "Z deaktiwěrowanej kameru startować",
                 disableChat: "Chat deaktiwěrować",
+                raiseHandEnabled: "Zběhnjenje ruki dowolić",
                 livekitRoomAdminTag: "Moderatorowa toflicka za meetingowy rum",
                 cancel: "přetorhnyć",
                 validate: "waliděrować",
             },
             actionButtonLabel: "Meeting započeć",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "Maksimalna ličba wužiwarjow",
+            description: "Nastajić maksimalnu ličbu wužiwarjow w wokrjesu.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "Wokrjes, kotryž hodźi so zawrjeć",
+            description: "Wokrjes zawrjeć, zo by so wotewrjenje z wotka zawoborowało.",
+            lockLabel: "Wokrjes zawrjeć",
+            allowedTagsLabel: "Toflicki, kotrež smědźa zawrjeć/wotewrić",
+            allowedTagsInfo:
+                "Jenož wužiwarjo z tutymi toflickami móža tutón wokrjes zawrjeć abo wotewrić. Wostajće prózdne, zo by wšěm dowolili.",
         },
         noProperties: "Žane kajkosće njejsu definowane",
     },
@@ -376,6 +398,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "Wobraz{{s}}",
         noImage: "Žadyn wobraz",
+        specialTags: {
+            customLabel: "Swójski",
+            mostUsedLabel: "Najhusćišo wužiwane",
+        },
         customEntityEditorForm: {
             imageName: "mjeno wobrazka",
             tags: "Toflicki",
@@ -424,10 +450,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "prawa",
                 rightsHelper:
                     "Prawa definěruja, štó móže megafon wužiwać. Jeli wostajiće to prózdne, móže kóždy wón wužiwać. Jeli nastajiće to, móža jenož wužiwarjo, kotřiž maja jednu z tutych 'toflickow', wón wužiwać.",
+                recording: {
+                    title: "Nagraće",
+                    enable: "Nagraće megafona zmóžnić",
+                    enableHelper:
+                        "Hdyž je znjemóžnjene, wužiwarjo njemóža nagraće w megafonje započeć. Běžace nagraća hodźa so dale zastajić.",
+                    rights: "Prawa za nagraće",
+                    rightsHelper:
+                        "Kóždy z znajmjeńša jednym z tutych tofličkow móže megafon nahrać, jeli smě hižo nagrać a megafon wužiwać. Wostajće prózdne, zo njepřidaće žane dalše wobmjezowanje.",
+                },
                 audienceVideoFeedbackActivated: "Auditoriumowy modus zmóžnjeny",
                 audienceVideoFeedbackActivatedDisabled: "Auditoriumowy modus znjemóžnjeny",
                 audienceVideoFeedbackActivatedHelper:
-                    "Auditoriumowy modus zmóžnjeny: Dóstaće přenosowanje kamery a mikrofona wšěch wužiwarjow (z zmóžnjenej kameru a mikrofonom) w runinje/swěće. Ale wobdźělnik njemóže druhich wobdźělnikow widźeć. Po standardźe znjemóžnjeny.",
+                    "Auditoriumowy modus zmóžnjeny: Dóstaće přenosowanje kamery wšěch wužiwarjow (z zmóžnjenej kameru) w runinje/swěće, bjez jich zynka. Ale wobdźělnik njemóže druhich wobdźělnikow widźeć. Po standardźe znjemóžnjeny.",
                 error: {
                     title: "Prošu zapodać mjeno",
                     save: {

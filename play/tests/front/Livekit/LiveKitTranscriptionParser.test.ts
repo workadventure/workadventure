@@ -25,7 +25,7 @@ describe("LiveKitTranscriptionParser", () => {
                 [LIVEKIT_TRANSCRIPTION_SEGMENT_ID_ATTRIBUTE]: "seg-1",
                 [LIVEKIT_TRANSCRIBED_TRACK_ID_ATTRIBUTE]: "TR_123",
                 [LIVEKIT_TRANSCRIPTION_FINAL_ATTRIBUTE]: "false",
-            })
+            }),
         );
 
         expect(result.success).toBe(true);
@@ -46,14 +46,14 @@ describe("LiveKitTranscriptionParser", () => {
                 [LIVEKIT_TRANSCRIPTION_SEGMENT_ID_ATTRIBUTE]: "seg-1",
                 [LIVEKIT_TRANSCRIBED_TRACK_ID_ATTRIBUTE]: "TR_123",
                 [LIVEKIT_TRANSCRIPTION_FINAL_ATTRIBUTE]: "true",
-            })
+            }),
         );
         const fromBoolean = transcriptionPayloadSchema.safeParse(
             createPayload({
                 [LIVEKIT_TRANSCRIPTION_SEGMENT_ID_ATTRIBUTE]: "seg-2",
                 [LIVEKIT_TRANSCRIBED_TRACK_ID_ATTRIBUTE]: "TR_123",
                 [LIVEKIT_TRANSCRIPTION_FINAL_ATTRIBUTE]: false,
-            })
+            }),
         );
 
         expect(fromString.success).toBe(true);
@@ -71,7 +71,7 @@ describe("LiveKitTranscriptionParser", () => {
             createPayload({
                 [LIVEKIT_TRANSCRIBED_TRACK_ID_ATTRIBUTE]: "TR_123",
                 [LIVEKIT_TRANSCRIPTION_FINAL_ATTRIBUTE]: "true",
-            })
+            }),
         );
 
         expect(result.success).toBe(false);
@@ -86,7 +86,7 @@ describe("LiveKitTranscriptionParser", () => {
             createPayload({
                 [LIVEKIT_TRANSCRIPTION_SEGMENT_ID_ATTRIBUTE]: "seg-1",
                 [LIVEKIT_TRANSCRIPTION_FINAL_ATTRIBUTE]: "true",
-            })
+            }),
         );
 
         expect(result.success).toBe(false);

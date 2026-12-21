@@ -31,20 +31,25 @@ services:
           - "matrix.workadventure.localhost"
           - "pusher.workadventure.localhost"
   play:
-    image: thecodingmachine/nodejs:v2-20-bullseye
+    image: ghcr.io/thecodingmachine/nodejs:v2-24-trixie
     command: npm run dev
     # Uncomment to run the production build in dev (along STARTUP_COMMAND_4 and NODE_OPTIONS)
     #command: npm run start
     working_dir: /usr/src/app/play
     volumes:
       - .:/usr/src/app
+      - npm-cache:/home/docker/.npm
     tmpfs: /tmp
     ports:
       - "9231:9229"
       - "9235:9235"
     environment:
+      DESKTOP_APP_RECOMMENDED_VERSION: ${DESKTOP_APP_RECOMMENDED_VERSION:-}
+      DESKTOP_APP_MINIMUM_VERSION: ${DESKTOP_APP_MINIMUM_VERSION:-}
+      DESKTOP_APP_DOWNLOAD_URL: ${DESKTOP_APP_DOWNLOAD_URL:-}
       # On startup, we ask the messages container to regenerate the files.
       # Note: we need to use this "messages" container because of ARM64 processors that are not supported with protoc (used in "messages" container)
+      STARTUP_COMMAND_0: sudo chown docker:docker /home/docker/.npm
       STARTUP_COMMAND_1: ../wait-proto.sh
       STARTUP_COMMAND_2: ../npm-install.sh
       STARTUP_COMMAND_3: npm run typesafe-i18n
@@ -61,15 +66,18 @@ services:
       ENABLE_MAP_EDITOR: "$ENABLE_MAP_EDITOR"
       HOST: "0.0.0.0"
       NODE_ENV: development
+      # Same as play/Dockerfile: the auth token sent in Sec-WebSocket-Protocol can exceed uWebSockets' 4 KB default
+      UWS_HTTP_MAX_HEADERS_SIZE: "16384"
       ALLOWED_CORS_ORIGIN: "http://play.workadventure.localhost"
-      VITE_URL: "http://front.workadventure.localhost"
       PUSHER_URL: http://play.workadventure.localhost
       FRONT_URL: http://play.workadventure.localhost
-      UPLOADER_URL: http://uploader.workadventure.localhost
+      # The page loads its modules from the Vite dev server on another origin, like it loads the assets from the
+      # "front" container in production. The pusher reads index.html from Vite (same container).
+      ASSETS_URL: http://front.workadventure.localhost
+      ASSETS_INTERNAL_URL: http://localhost:8080
       ICON_URL: http://icon.workadventure.localhost
       STUN_SERVER: "${STUN_SERVER:-}"
       TURN_SERVER: "${TURN_SERVER:-}"
-      DISABLE_NOTIFICATIONS: "$DISABLE_NOTIFICATIONS"
       SKIP_RENDER_OPTIMIZATIONS: "$SKIP_RENDER_OPTIMIZATIONS"
       # Use TURN_USER/TURN_PASSWORD if your Coturn server is secured via hard coded credentials.
       # Advice: you should instead use Coturn with short-lived secrets thanks to TURN_STATIC_AUTH_SECRET
@@ -82,11 +90,14 @@ services:
       OPENID_CLIENT_SECRET: authorization-code-client-secret
       OPENID_CLIENT_ISSUER: http://oidc.workadventure.localhost
       OPENID_PROFILE_SCREEN_PROVIDER: ${OPENID_PROFILE_SCREEN_PROVIDER:-}
-      OPENID_SCOPE: profile openid email tags-scope
+      OPENID_SCOPE: profile openid email tags-scope offline_access
       OPENID_PROMPT: ${OPENID_PROMPT:-}
+      OPENID_LOGIN_BUTTON_PROMPT: ${OPENID_LOGIN_BUTTON_PROMPT:-}
+      OPENID_ACCESS_TYPE: ${OPENID_ACCESS_TYPE:-}
       OPENID_USERNAME_CLAIM: ${OPENID_USERNAME_CLAIM:-}
       OPENID_LOCALE_CLAIM: ${OPENID_LOCALE_CLAIM:-}
       OPENID_LOGOUT_REDIRECT_URL: "${OPENID_LOGOUT_REDIRECT_URL:-}"
+      OPENID_WOKA_NAME_POLICY: ${OPENID_WOKA_NAME_POLICY:-}
 
       SECRET_KEY: "$SECRET_KEY"
       ADMIN_API_URL: "${ADMIN_API_URL:-}"
@@ -97,22 +108,25 @@ services:
       #Map editor
       PUBLIC_MAP_STORAGE_URL: "http://map-storage.workadventure.localhost"
       INTERNAL_MAP_STORAGE_URL: "http://map-storage:3000"
+      REDIS_HOST: redis
       ENABLE_OPENAPI_ENDPOINT: "true"
       START_ROOM_URL: "$START_ROOM_URL"
       ENABLE_CHAT: "$ENABLE_CHAT"
       ENABLE_CHAT_UPLOAD: "$ENABLE_CHAT_UPLOAD"
       ENABLE_CHAT_ONLINE_LIST: "$ENABLE_CHAT_ONLINE_LIST"
       ENABLE_CHAT_DISCONNECTED_LIST: "$ENABLE_CHAT_DISCONNECTED_LIST"
+      CLIENT_DISCONNECTION_RETENTION_MS: "$CLIENT_DISCONNECTION_RETENTION_MS"
+      PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES: "$PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES"
       ENABLE_TUTORIAL: "$ENABLE_TUTORIAL"
       # Woka settings
       DEFAULT_WOKA_NAME: ${DEFAULT_WOKA_NAME:-}
       DEFAULT_WOKA_TEXTURE: ${DEFAULT_WOKA_TEXTURE:-}
       SKIP_CAMERA_PAGE: ${SKIP_CAMERA_PAGE:-false}
+      DEFAULT_CAMERA_PRIVACY_SETTINGS: ${DEFAULT_CAMERA_PRIVACY_SETTINGS:-false}
+      DEFAULT_MICROPHONE_PRIVACY_SETTINGS: ${DEFAULT_MICROPHONE_PRIVACY_SETTINGS:-true}
+      BYPASS_PWA: ${BYPASS_PWA:-false}
       PROVIDE_DEFAULT_WOKA_NAME: ${PROVIDE_DEFAULT_WOKA_NAME:-}
       PROVIDE_DEFAULT_WOKA_TEXTURE: ${PROVIDE_DEFAULT_WOKA_TEXTURE:-}
-      SERVER_NAME: $SERVER_NAME
-      SERVER_MOTD: $SERVER_MOTD
-      SERVER_ICON: $SERVER_ICON
       # Report issues menu
       ENABLE_REPORT_ISSUES_MENU: $ENABLE_REPORT_ISSUES_MENU
       REPORT_ISSUES_URL: $REPORT_ISSUES_URL
@@ -130,7 +144,6 @@ services:
       ROOM_API_SECRET_KEY: ${ROOM_API_SECRET_KEY}
       #GRPC_VERBOSITY: DEBUG
       #GRPC_TRACE: all
-      FEATURE_FLAG_BROADCAST_AREAS: "true"
       # Integration tools
       KLAXOON_ENABLED: "$KLAXOON_ENABLED"
       KLAXOON_CLIENT_ID: "${KLAXOON_CLIENT_ID:-}"
@@ -163,16 +176,24 @@ services:
       # Map editor restrictions (allow all users when OIDC is enabled by default)
       MAP_EDITOR_ALLOW_ALL_USERS: "false"
       MAX_DISPLAYED_VIDEOS: ${MAX_DISPLAYED_VIDEOS:-}
+      LIVEKIT_PIXEL_DENSITY: "${LIVEKIT_PIXEL_DENSITY:-}"
 
       # "selfie-segmentation" or "tasks-vision"
       # TODO: remove "selfie-segmentation" code when tasks-vision is stable enough
-      BACKGROUND_TRANSFORMER_ENGINE: ${BACKGROUND_TRANSFORMER_ENGINE:-}
     labels:
       - "traefik.enable=true"
 
       - "traefik.http.routers.front.rule=Host(`front.workadventure.localhost`)"
       - "traefik.http.routers.front.service=front"
       - "traefik.http.services.front.loadbalancer.server.port=8080"
+
+      # Serve Vite's dev module graph (/src, /node_modules, /@fs) same-origin under the play host too.
+      # Some dev-only URLs are root-relative and resolve against the page (e.g. the noise suppression
+      # AudioWorklet of @workadventure/noise-suppression/vite). Priority 2 beats the play catch-all
+      # (priority 1); the front router still wins on the front.* host via its longer Host rule.
+      - "traefik.http.routers.play-vite.rule=HostRegexp(`^.+$`) && (PathPrefix(`/src`) || PathPrefix(`/node_modules`) || PathPrefix(`/@fs`) || PathPrefix(`/@vite`) || PathPrefix(`/@id`))"
+      - "traefik.http.routers.play-vite.priority=2"
+      - "traefik.http.routers.play-vite.service=front"
 
       - "traefik.http.routers.room-api.rule=Host(`room-api.workadventure.localhost`)"
       - "traefik.http.routers.room-api.service=room-api"
@@ -188,6 +209,10 @@ services:
       - "traefik.http.routers.play-ws.priority=2"
       - "traefik.http.routers.play-ws.service=play-ws"
       - "traefik.http.services.play-ws.loadbalancer.server.port=3001"
+      - "traefik.http.services.play-ws.loadbalancer.sticky.cookie=true"
+      - "traefik.http.services.play-ws.loadbalancer.sticky.cookie.name=wa_ws_affinity"
+      - "traefik.http.services.play-ws.loadbalancer.sticky.cookie.httpOnly=true"
+      - "traefik.http.services.play-ws.loadbalancer.sticky.cookie.sameSite=lax"
 
   maps:
     image: thecodingmachine/php:8.1-v4-apache-node12
@@ -210,7 +235,7 @@ services:
       - "traefik.http.services.maps.loadbalancer.server.port=80"
 
   back:
-    image: thecodingmachine/nodejs:v2-22-bullseye
+    image: ghcr.io/thecodingmachine/nodejs:v2-24-trixie
     command: npm run dev
     working_dir: /usr/src/app/back
     environment:
@@ -221,6 +246,7 @@ services:
       # On startup, we ask the messages container to regenerate the files.
       # Note: we need to use this "messages" container because of ARM64 processors that are not supported with protoc (used in "messages" container)
       #STARTUP_COMMAND_0: touch /usr/src/app/back/src/Messages/generate_request/need_regenerate
+      STARTUP_COMMAND_0: sudo chown docker:docker /home/docker/.npm
       STARTUP_COMMAND_1: ../wait-proto.sh
       STARTUP_COMMAND_2: ../npm-install.sh
       # wait for files to be generated by "messages" container
@@ -252,6 +278,7 @@ services:
       SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     volumes:
       - .:/usr/src/app
+      - npm-cache:/home/docker/.npm
     tmpfs: /tmp
     ports:
       - "9232:9229"
@@ -263,12 +290,13 @@ services:
       - "traefik.http.services.back.loadbalancer.server.port=8080"
 
   map-storage:
-    image: thecodingmachine/nodejs:v2-22-bullseye
+    image: ghcr.io/thecodingmachine/nodejs:v2-24-trixie
     command: npm run start:dev
     #command: npm run profile
     working_dir: /usr/src/app/map-storage
     environment:
       #DEBUG: "*"
+      STARTUP_COMMAND_0: sudo chown docker:docker /home/docker/.npm
       STARTUP_COMMAND_1: ../wait-proto.sh
       STARTUP_COMMAND_2: ../npm-install.sh
       NODE_ENV: development
@@ -290,6 +318,7 @@ services:
       SECRET_KEY: "$SECRET_KEY"
     volumes:
       - .:/usr/src/app
+      - npm-cache:/home/docker/.npm
     tmpfs: /tmp
     ports:
       - "9233:9229"
@@ -304,46 +333,15 @@ services:
       - "traefik.http.routers.map-storage-ui.service=map-storage-ui"
       - "traefik.http.services.map-storage-ui.loadbalancer.server.port=8080"
 
-  uploader:
-    image: thecodingmachine/nodejs:v2-20-bullseye
-    command: npm run dev
-    #command: npm run profile
-    working_dir: /usr/src/app/uploader
-    environment:
-      DEBUG: "*"
-      STARTUP_COMMAND_1: ../npm-install.sh
-      UPLOADER_URL: http://uploader.workadventure.localhost
-      #AWS
-      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
-      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
-      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-}"
-      AWS_BUCKET: "${AWS_BUCKET:-}"
-      AWS_ENDPOINT: "${AWS_ENDPOINT:-}"
-      UPLOADER_AWS_SIGNED_URL_EXPIRATION: "${UPLOADER_AWS_SIGNED_URL_EXPIRATION:-}"
-      #REDIS
-      REDIS_HOST: "${UPLOADER_REDIS_HOST:-}"
-      REDIS_PORT: "${UPLOADER_REDIS_PORT:-}"
-      REDIS_DB_NUMBER: "${UPLOADER_REDIS_DB_NUMBER:-}"
-      ENABLE_CHAT_UPLOAD: "$ENABLE_CHAT_UPLOAD"
-      UPLOAD_MAX_FILESIZE: "${UPLOAD_MAX_FILESIZE:-}"
-    volumes:
-      - .:/usr/src/app
-    tmpfs: /tmp
-    ports:
-      - "9234:9229"
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.uploader.rule=Host(`uploader.workadventure.localhost`)"
-      - "traefik.http.routers.uploader.entryPoints=web"
-      - "traefik.http.services.uploader.loadbalancer.server.port=8080"
-
   messages:
-    image: thecodingmachine/nodejs:v2-20-bullseye-build
+    image: ghcr.io/thecodingmachine/nodejs:v2-24-trixie-build
     environment:
-      STARTUP_COMMAND_1: npm install
+      STARTUP_COMMAND_0: sudo chown docker:docker /home/docker/.npm
+      STARTUP_COMMAND_1: npm install --no-audit --no-fund
       STARTUP_COMMAND_2: npm run proto:watch
     volumes:
       - ./messages:/usr/src/app
+      - npm-cache:/home/docker/.npm
       - ./back:/usr/src/back
       - ./play:/usr/src/play
       #- ./chat:/usr/src/chat
@@ -493,9 +491,11 @@ services:
     # A mock server to test OpenID connect connectivity
 
   synapse:
-    # Note: v1.141.0 introduces a breaking change in OIDC authentication in http with Webkit
-    # See https://github.com/element-hq/synapse/pull/19309
-    image: matrixdotorg/synapse:v1.140.0
+    # Same version as the SaaS deployments. Since v1.141.0, Synapse sets its OIDC session cookies with the Secure
+    # flag even over http: Chromium and Firefox accept them on *.localhost, WebKit (Safari) drops them, so the chat's
+    # Matrix login does not complete in Safari on this http stack. The e2e tests skip WebKit for the @matrix specs.
+    # Fixed upstream by https://github.com/element-hq/synapse/pull/19309 once it is merged.
+    image: matrixdotorg/synapse:v1.166.0
     entrypoint: /data/start.sh
     labels:
       - "traefik.enable=true"
@@ -516,6 +516,8 @@ services:
       MATRIX_ADMIN_USER: admin
       MATRIX_ADMIN_PASSWORD: MySecretPassword
       JWT_SECRET: "$SECRET_KEY"
+      # Scheme of the public URLs in homeserver.yaml; docker-compose.https.yaml sets it to https.
+      WA_SCHEME: http
 
 #  coturn:
 #    image: coturn/coturn:4.5.2
@@ -541,5 +543,7 @@ services:
 #      #- --cert=/root/letsencrypt/fullchain.pem
 #      #- --pkey=/root/letsencrypt/privkey.pem
 #    network_mode: host
-#volumes:
+volumes:
+  # npm cache shared by the Node containers, kept across "docker compose down"
+  npm-cache:
 #  synapsedata:

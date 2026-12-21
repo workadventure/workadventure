@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Mock EasyStar to avoid external dependencies
@@ -183,7 +184,7 @@ describe("PathfindingManager", () => {
                             { x: sx, y: sy },
                             { x: ex, y: ey },
                         ]),
-                    1
+                    1,
                 );
                 return Math.random(); // different instance IDs
             });

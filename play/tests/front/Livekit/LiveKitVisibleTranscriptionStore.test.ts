@@ -33,7 +33,7 @@ describe("LiveKitVisibleTranscriptionStore", () => {
             {
                 finalSegmentTtlMs: 6000,
                 maxSegments: 3,
-            }
+            },
         );
 
         expect(visible.map((item) => item.segmentId)).toEqual(["non-final-old", "final-recent"]);
@@ -52,7 +52,7 @@ describe("LiveKitVisibleTranscriptionStore", () => {
             {
                 finalSegmentTtlMs: 6000,
                 maxSegments: 3,
-            }
+            },
         );
 
         expect(visible.map((item) => item.segmentId)).toEqual(["s3", "s4", "s5"]);
@@ -68,7 +68,7 @@ describe("LiveKitVisibleTranscriptionStore", () => {
             {
                 finalSegmentTtlMs: 6000,
                 maxSegments: 3,
-            }
+            },
         );
 
         expect(visible.map((item) => item.segmentId)).toEqual(["segment-a", "segment-b"]);
@@ -82,7 +82,7 @@ describe("LiveKitVisibleTranscriptionStore", () => {
                 segmentId: "segment-final",
                 isFinal: true,
                 updatedAt: 1000,
-            })
+            }),
         );
 
         const nowStore = writable(6000);

@@ -3,7 +3,6 @@ import type { DeepPartial } from "../DeepPartial";
 
 const camera: DeepPartial<Translation["camera"]> = {
     editCam: "Camera bewerken",
-    editMic: "Microfoon bewerken",
     editSpeaker: "Audio-uitvoer bewerken",
     active: "Actief",
     disabled: "Uitgeschakeld",
@@ -14,15 +13,55 @@ const camera: DeepPartial<Translation["camera"]> = {
     },
     help: {
         title: "Camera / Microfoon toegang nodig",
-        permissionDenied: "Toegang geweigerd",
+        cameraTitle: "Cameratoegang nodig",
+        microphoneTitle: "Microfoontoegang nodig",
+        cameraPermissionDenied: "Cameratoestemming geweigerd",
+        microphonePermissionDenied: "Microfoontoestemming geweigerd",
+        cameraMicrophonePermissionDenied: "Camera- en microfoontoestemming geweigerd",
         content: "Je moet toegang tot de camera en microfoon toestaan in je browser.",
+        cameraContent: "Je moet toegang tot de camera toestaan in je browser.",
+        microphoneContent: "Je moet toegang tot de microfoon toestaan in je browser.",
         firefoxContent:
             'Vink het vakje "Deze beslissing onthouden" aan als je niet wilt dat Firefox je steeds om toestemming vraagt.',
         allow: "Webcam toestaan",
+        allowMicrophone: "Microfoon toestaan",
+        allowCameraMicrophone: "Webcam en microfoon toestaan",
         continue: "Doorgaan zonder webcam",
+        continueWithoutMicrophone: "Doorgaan zonder microfoon",
+        continueCameraMicrophone: "Doorgaan zonder webcam en microfoon",
         screen: {
             firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
             chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+        },
+        tooltip: {
+            permissionDeniedTitle: "Cameratoegang geblokkeerd",
+            permissionDeniedDesc:
+                "Je browser heeft cameratoegang voor deze site geweigerd. Sta het toe via de adresbalk (slot- of camera-icoon) of in de site-instellingen. De afbeelding hieronder hoort bij je browser.",
+            noDeviceTitle: "Geen bruikbare camera",
+            noDeviceDesc:
+                "Je browser ziet geen camera die je kunt gebruiken. Probeer een andere browser, controleer of een camera is aangesloten, controleer de configuratie van de computer (privacy, apparaten) of start de computer opnieuw op als het apparaat zou moeten werken.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
+        },
+        microphoneTooltip: {
+            permissionDeniedTitle: "Microfoontoegang geblokkeerd",
+            permissionDeniedDesc:
+                "Je browser heeft microfoontoegang voor deze site geweigerd. Sta het toe via de adresbalk (slot- of microfoon-icoon) of in de site-instellingen. De afbeelding hieronder hoort bij je browser.",
+            noDeviceTitle: "Geen bruikbare microfoon",
+            noDeviceDesc:
+                "Je browser ziet geen microfoon die je kunt gebruiken. Probeer een andere browser, controleer of een microfoon is aangesloten, controleer de configuratie van de computer (privacy, apparaten) of start de computer opnieuw op als het apparaat zou moeten werken.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
         },
     },
     webrtc: {
@@ -40,12 +79,12 @@ const camera: DeepPartial<Translation["camera"]> = {
         preparingYouNetworkGuide: '"Je netwerk voorbereiden" gids',
         refresh: "Vernieuwen",
         continue: "Doorgaan",
-        newDeviceDetected: "Nieuw apparaat gedetecteerd {device} 🎉 Wisselen? [SPATIE]",
+        newDeviceDetected: "Nieuw apparaat gedetecteerd {device} 🎉 Wisselen? [SPATIE] Negeren [ESC]",
     },
     my: {
         silentZone: "Stille zone",
         silentZoneDesc:
-            "Je bevindt je in een stille zone. Je kunt alleen de mensen zien en horen met wie je samen bent. Je kunt de andere mensen in de ruimte niet zien of horen.",
+            "Je bevindt je in een stille zone. Niemand kan hier met je praten, en je microfoon en camera staan uit.",
         nameTag: "Jij",
         loading: "Je camera wordt geladen...",
     },
@@ -54,7 +93,8 @@ const camera: DeepPartial<Translation["camera"]> = {
         moreAction: "Meer acties",
         closeMenu: "Sluit menu",
         senPrivateMessage: "Stuur een privébericht (binnenkort beschikbaar)",
-        kickoffUser: "Gebruiker verwijderen",
+        giveFloor: "Het woord geven",
+        revokeFloor: "Het woord ontnemen",
         muteAudioUser: "Audio dempen",
         askToMuteAudioUser: "Vragen om audio te dempen",
         muteAudioEveryBody: "Audio dempen voor iedereen",
@@ -62,15 +102,6 @@ const camera: DeepPartial<Translation["camera"]> = {
         askToMuteVideoUser: "Vragen om video te dempen",
         muteVideoEveryBody: "Video dempen voor iedereen",
         blockOrReportUser: "Gebruiker blokkeren of rapporteren",
-    },
-    backgroundEffects: {
-        imageTitle: "Achtergrondafbeeldingen",
-        videoTitle: "Achtergrondvideo's",
-        blurTitle: "Achtergrondvervaging",
-        resetTitle: "Achtergrondeffecten uitschakelen",
-        title: "Achtergrondeffecten",
-        close: "Sluiten",
-        blurAmount: "Vervagingshoeveelheid",
     },
 };
 

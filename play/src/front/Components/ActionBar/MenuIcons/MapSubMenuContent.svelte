@@ -1,29 +1,40 @@
 <script lang="ts">
-    import type { AreaData } from "@workadventure/map-editor";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { isInsidePersonalAreaStore, personalAreaDataStore } from "../../../Stores/PersonalDeskStore";
     import {
-        globalMessageVisibleStore,
         mapManagerActivated,
         mapEditorMenuVisibleStore,
         openedMenuStore,
+        roomListActivated,
     } from "../../../Stores/MenuStore";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import {
         modalIframeStore,
         modalVisibilityStore,
+        roomListVisibilityStore,
         showModalGlobalComminucationVisibilityStore,
     } from "../../../Stores/ModalStore";
-    import { mapEditorModeStore } from "../../../Stores/MapEditorStore";
+    import { userIsAdminStore } from "../../../Stores/GameStore";
+    import { mapEditorModeStore, mapExplorationModeStore } from "../../../Stores/MapEditorStore";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { isTodoListVisibleStore } from "../../../Stores/TodoListStore";
     import { isCalendarVisibleStore } from "../../../Stores/CalendarStore";
     import { chatVisibilityStore } from "../../../Stores/ChatStore";
+    import { megaphoneCanBeUsedStore } from "../../../Stores/MegaphoneStore";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { EditorToolName } from "../../../Phaser/Game/MapEditor/MapEditorModeManager";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
-    import { IconMapSearch, IconDesk, IconSpeakerPhone, IconMapEditor } from "@wa-icons";
+    import {
+        IconMapSearch,
+        IconDesk,
+        IconDeskExit,
+        IconSpeakerPhone,
+        IconMapEditor,
+        IconMessageShare,
+        IconWorldSearch,
+    } from "@wa-icons";
 
     function resetChatVisibility() {
         chatVisibilityStore.set(false);
@@ -35,8 +46,16 @@
         showModalGlobalComminucationVisibilityStore.set(false);
     }
 
-    function toggleGlobalMessage() {
-        if ($showModalGlobalComminucationVisibilityStore) {
+    function showRoomList() {
+        analyticsClient.trackAdminEvent("room_list.opened");
+        resetChatVisibility();
+        resetModalVisibility();
+        roomListVisibilityStore.set(true);
+        openedMenuStore.closeAll();
+    }
+
+    function toggleGlobalCommunication(mode: "text" | "live") {
+        if ($showModalGlobalComminucationVisibilityStore === mode) {
             showModalGlobalComminucationVisibilityStore.set(false);
             return;
         }
@@ -45,22 +64,39 @@
         resetChatVisibility();
         resetModalVisibility();
         mapEditorModeStore.switchMode(false);
-        showModalGlobalComminucationVisibilityStore.set(true);
+        if (mode === "text") analyticsClient.trackAdminEvent("global_message.opened", { source: "action_bar" });
+        showModalGlobalComminucationVisibilityStore.set(mode);
     }
 
     function toggleMapEditorMode() {
         //if (isMobile) return;
-        if ($mapEditorModeStore) gameManager.getCurrentGameScene().getMapEditorModeManager().equipTool(undefined);
-        analyticsClient.toggleMapEditor(!$mapEditorModeStore);
-        mapEditorModeStore.switchMode(!$mapEditorModeStore);
+        if ($mapEditorModeStore && !$mapExplorationModeStore) {
+            analyticsClient.trackAdminEvent("map_editor.closed");
+            mapEditorModeStore.switchMode(false);
+            gameManager.getCurrentGameScene().getMapEditorModeManager()?.equipTool(undefined);
+        } else {
+            analyticsClient.trackAdminEvent("map_editor.opened");
+            mapEditorModeStore.switchMode(true);
+            gameManager.getCurrentGameScene().getMapEditorModeManager()?.equipTool(EditorToolName.EntityEditor);
+        }
         isTodoListVisibleStore.set(false);
         isCalendarVisibleStore.set(false);
         closeMapMenu();
     }
 
     function toggleMapExplorerMode() {
-        toggleMapEditorMode();
-        gameManager.getCurrentGameScene().getMapEditorModeManager().equipTool(EditorToolName.ExploreTheRoom);
+        if ($mapExplorationModeStore) {
+            gameManager.getCurrentGameScene().getMapEditorModeManager()?.equipTool(undefined);
+            mapEditorModeStore.switchMode(false);
+        } else {
+            mapEditorModeStore.switchMode(true);
+            gameManager.getCurrentGameScene().getMapEditorModeManager()?.equipTool(EditorToolName.ExploreTheRoom);
+        }
+
+        analyticsClient.trackAdminEvent("map_explorer.top_button_clicked");
+        isTodoListVisibleStore.set(false);
+        isCalendarVisibleStore.set(false);
+        closeMapMenu();
     }
 
     function closeMapMenu() {
@@ -68,8 +104,8 @@
     }
 
     async function goToPersonalDesk() {
-        // Close the menu
-        openedMenuStore.close("profileMenu");
+        // The Tools menu, or on a narrow screen the menu that holds its entries.
+        openedMenuStore.closeAll();
 
         // Walk to the personal desk using the GameScene method
         try {
@@ -94,13 +130,11 @@
                 return;
             }
             // Use unclaim personal area method of the map editor mode manager
-            await mapEditorModeManager.unclaimPersonalArea($personalAreaDataStore as unknown as AreaData);
+            await mapEditorModeManager.unclaimPersonalArea($personalAreaDataStore);
 
             // Send analytics event
-            analyticsClient.unclaimPersonalDesk();
-
-            // Close the menu
-            openedMenuStore.close("profileMenu");
+            analyticsClient.trackAdminEvent("personal_desk.unclaimed");
+            openedMenuStore.closeAll();
         } catch (error) {
             console.error("Error while unclaiming personal desk", error);
             warningMessageStore.addWarningMessage($LL.actionbar.personalDesk.errorUnclaiming(), { closable: true });
@@ -110,28 +144,62 @@
 
 {#if $mapEditorMenuVisibleStore}
     <ActionBarButton
-        on:click={toggleMapEditorMode}
+        {@attach onboarding("mapMenu.editMap")}
+        onclick={toggleMapEditorMode}
         label={$LL.actionbar.mapEditor()}
-        state={$mapEditorModeStore ? "active" : "normal"}
+        state={$mapEditorModeStore && !$mapExplorationModeStore ? "active" : "normal"}
     >
         <IconMapEditor font-size="20" />
     </ActionBarButton>
 {/if}
 {#if $mapManagerActivated}
-    <ActionBarButton on:click={toggleMapExplorerMode} label={$LL.mapEditor.sideBar.exploreTheRoom()}>
+    <ActionBarButton
+        onclick={toggleMapExplorerMode}
+        label={$LL.mapEditor.sideBar.exploreTheRoom()}
+        state={$mapExplorationModeStore ? "active" : "normal"}
+    >
         <IconMapSearch font-size="20" />
     </ActionBarButton>
 {/if}
-{#if $globalMessageVisibleStore}
-    <ActionBarButton on:click={toggleGlobalMessage} label={$LL.actionbar.globalMessage()}>
+{#if $roomListActivated || $userIsAdminStore}
+    <ActionBarButton
+        onclick={showRoomList}
+        label={$LL.actionbar.help.roomList.title()}
+        state={$roomListActivated ? "normal" : "disabled"}
+        dataTestId="room-list-button"
+    >
+        <IconWorldSearch font-size="20" />
+    </ActionBarButton>
+{/if}
+<!-- Each entry only for those allowed to use it, rather than a window of greyed-out buttons. -->
+{#if $userIsAdminStore}
+    <ActionBarButton
+        {@attach onboarding("mapMenu.announcement")}
+        onclick={() => toggleGlobalCommunication("text")}
+        label={$LL.actionbar.sendAnnouncement()}
+        state={$showModalGlobalComminucationVisibilityStore === "text" ? "active" : "normal"}
+        dataTestId="send-announcement-button"
+    >
+        <IconMessageShare font-size="20" />
+    </ActionBarButton>
+{/if}
+{#if $megaphoneCanBeUsedStore}
+    <ActionBarButton
+        {@attach onboarding("mapMenu.goLive")}
+        onclick={() => toggleGlobalCommunication("live")}
+        label={$LL.actionbar.goLive()}
+        state={$showModalGlobalComminucationVisibilityStore === "live" ? "active" : "normal"}
+        dataTestId="go-live-button"
+    >
         <IconSpeakerPhone font-size="20" />
     </ActionBarButton>
 {/if}
 {#if $personalAreaDataStore}
     <ActionBarButton
+        {@attach onboarding("mapMenu.myDesk")}
         dataTestId="go-to-personal-desk-button"
         label={$LL.actionbar.personalDesk.label()}
-        on:click={goToPersonalDesk}
+        onclick={goToPersonalDesk}
         state={$isInsidePersonalAreaStore ? "disabled" : "normal"}
         classList="group/btn-personal-desk"
     >
@@ -139,10 +207,10 @@
     </ActionBarButton>
     <ActionBarButton
         label={$LL.actionbar.personalDesk.unclaim()}
-        on:click={unclaimPersonalDesk}
+        onclick={unclaimPersonalDesk}
         classList="group/btn-personal-desk"
     >
-        <IconDesk font-size="20" />
+        <IconDeskExit font-size="20" />
     </ActionBarButton>
 {/if}
 

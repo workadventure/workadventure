@@ -1,241 +1,190 @@
 import { describe, expect, it, vi } from "vitest";
-import { SpaceUser } from "@workadventure/messages";
+import { FilterType, SpaceUser } from "@workadventure/messages";
+import { emptySpaceState } from "@workadventure/shared-utils";
 import { TranscriptionManager } from "../src/Model/TranscriptionManager";
-import { CommunicationType } from "../src/Model/Types/CommunicationTypes";
 import type { ICommunicationSpace } from "../src/Model/Interfaces/ICommunicationSpace";
-import type { ICommunicationState } from "../src/Model/Interfaces/ICommunicationState";
+import type { ICommunicationState, ITranscribableState } from "../src/Model/Interfaces/ICommunicationState";
 import type { ICommunicationStrategy, ITranscribableStrategy } from "../src/Model/Interfaces/ICommunicationStrategy";
-import type { IStateLifecycleManager } from "../src/Model/Interfaces/IStateLifecycleManager";
+import { CommunicationType } from "../src/Model/Types/CommunicationTypes";
 import type { ITransitionOrchestrator } from "../src/Model/Interfaces/ITransitionOrchestrator";
 import type { IUserRegistry } from "../src/Model/Interfaces/IUserRegistry";
+import type { IStateLifecycleManager } from "../src/Model/Interfaces/IStateLifecycleManager";
 
-describe("TranscriptionManager", () => {
-    const createSpaceUser = (id: string, playUri = "http://play.test"): SpaceUser =>
-        SpaceUser.fromPartial({
-            spaceUserId: id,
-            uuid: `uuid-${id}`,
-            name: `User ${id}`,
-            playUri,
-        });
+function createUser(spaceUserId: string): SpaceUser {
+    return SpaceUser.fromPartial({
+        spaceUserId,
+        uuid: `uuid-${spaceUserId}`,
+        name: `User ${spaceUserId}`,
+        playUri: "https://play.test",
+    });
+}
 
-    const createSpace = (): ICommunicationSpace => ({
+function createState(type: CommunicationType): ICommunicationState<ICommunicationStrategy> {
+    return {
+        communicationType: type,
+        init: vi.fn().mockResolvedValue(undefined),
+        finalize: vi.fn(),
+        switchState: vi.fn(),
+        handleUserAdded: vi.fn().mockResolvedValue(undefined),
+        handleUserDeleted: vi.fn().mockResolvedValue(undefined),
+        handleUserUpdated: vi.fn().mockResolvedValue(undefined),
+        handleUserToNotifyAdded: vi.fn().mockResolvedValue(undefined),
+        handleUserToNotifyDeleted: vi.fn().mockResolvedValue(undefined),
+        handleMeetingConnectionRestartMessage: vi.fn(),
+    };
+}
+
+function createTranscribableState() {
+    const mocks = {
+        handleStartTranscription: vi.fn().mockResolvedValue(undefined),
+        handleStopTranscription: vi.fn().mockResolvedValue(undefined),
+    };
+    const state: ITranscribableState<ITranscribableStrategy> = {
+        ...createState(CommunicationType.LIVEKIT),
+        ...mocks,
+    };
+    return { state, mocks };
+}
+
+function createDependencies(initialState: ICommunicationState<ICommunicationStrategy>) {
+    let currentState = initialState;
+    // Records the transcription slice each updateState call produces, as the clients receive it.
+    const publishState = vi.fn();
+    const space: ICommunicationSpace = {
         getAllUsers: () => [],
         getUsersInFilter: () => [],
         getUsersToNotify: () => [],
+        getRecordingState: () => ({ isRecording: false, recorder: null, status: "idle" }),
         dispatchPrivateEvent: vi.fn(),
-        dispatchPublicEvent: vi.fn().mockResolvedValue(undefined),
+        dispatchPublicEvent: vi.fn(),
         getSpaceName: () => "test-space",
         getPropertiesToSync: () => ["cameraState", "microphoneState"],
-        updateMetadata: vi.fn().mockResolvedValue(undefined),
+        updateState: (mutate) => {
+            const spaceState = emptySpaceState();
+            mutate(spaceState);
+            publishState(spaceState.transcription);
+        },
+        stopRecordingByServer: vi.fn().mockResolvedValue(undefined),
         getUser: vi.fn(),
+        world: "world",
+        getState: () => emptySpaceState(),
+        filterType: FilterType.ALL_USERS,
+    };
+    const executeImmediateTransition = vi.fn<ITransitionOrchestrator["executeImmediateTransition"]>();
+    const orchestrator: ITransitionOrchestrator = {
+        executeImmediateTransition,
+        scheduleDelayedTransition: vi.fn().mockReturnValue({ abortController: new AbortController() }),
+        cancelPendingTransition: vi.fn(),
+        hasPendingTransition: vi.fn().mockReturnValue(false),
+        waitForTransitionLock: vi.fn().mockResolvedValue(undefined),
+        setTransitionLock: vi.fn(),
+        clearTransitionLock: vi.fn(),
+        dispose: vi.fn(),
+    };
+    const userRegistry: IUserRegistry = {
+        addUser: vi.fn(),
+        deleteUser: vi.fn(),
+        hasUser: vi.fn().mockReturnValue(false),
+        getUsers: vi.fn().mockReturnValue(new Map()),
+        addUserToNotify: vi.fn(),
+        deleteUserToNotify: vi.fn(),
+        hasUserToNotify: vi.fn().mockReturnValue(false),
+        getUsersToNotify: vi.fn().mockReturnValue(new Map()),
+        getTotalCount: vi.fn().mockReturnValue(0),
+    };
+    const transitionTo = vi.fn((state: ICommunicationState<ICommunicationStrategy>) => {
+        currentState = state;
+        return Promise.resolve();
     });
-
-    const createBaseState = (
-        type: CommunicationType
-    ): ICommunicationState<ICommunicationStrategy> & { mocks: Record<string, ReturnType<typeof vi.fn>> } => {
-        const mocks = {
-            init: vi.fn().mockResolvedValue(undefined),
-            finalize: vi.fn(),
-            switchState: vi.fn(),
-            handleUserAdded: vi.fn().mockResolvedValue(undefined),
-            handleUserDeleted: vi.fn().mockResolvedValue(undefined),
-            handleUserUpdated: vi.fn().mockResolvedValue(undefined),
-            handleUserToNotifyAdded: vi.fn().mockResolvedValue(undefined),
-            handleUserToNotifyDeleted: vi.fn().mockResolvedValue(undefined),
-            handleMeetingConnectionRestartMessage: vi.fn(),
-        };
-
-        return {
-            communicationType: type,
-            init: mocks.init,
-            finalize: mocks.finalize,
-            switchState: mocks.switchState,
-            handleUserAdded: mocks.handleUserAdded,
-            handleUserDeleted: mocks.handleUserDeleted,
-            handleUserUpdated: mocks.handleUserUpdated,
-            handleUserToNotifyAdded: mocks.handleUserToNotifyAdded,
-            handleUserToNotifyDeleted: mocks.handleUserToNotifyDeleted,
-            handleMeetingConnectionRestartMessage: mocks.handleMeetingConnectionRestartMessage,
-            mocks,
-        };
+    const lifecycleManager: IStateLifecycleManager = {
+        getCurrentState: vi.fn(() => currentState),
+        transitionTo,
+        dispatchSwitchEvent: vi.fn(),
+        dispose: vi.fn(),
     };
+    const manager = new TranscriptionManager(space, orchestrator, userRegistry, lifecycleManager);
 
-    const createTranscribableState = (
-        type: CommunicationType
-    ): ICommunicationState<ITranscribableStrategy> & {
-        handleStartTranscription: ReturnType<typeof vi.fn>;
-        handleStopTranscription: ReturnType<typeof vi.fn>;
-    } => {
-        const baseState = createBaseState(type);
-        const handleStartTranscription = vi.fn().mockResolvedValue(undefined);
-        const handleStopTranscription = vi.fn().mockResolvedValue(undefined);
+    return { manager, publishState, executeImmediateTransition, transitionTo };
+}
 
-        return {
-            ...baseState,
-            handleStartTranscription,
-            handleStopTranscription,
-        };
-    };
+describe("TranscriptionManager", () => {
+    it("dispatches the agent in a LiveKit space and publishes the transcriber", async () => {
+        const { state, mocks } = createTranscribableState();
+        const { manager, publishState, executeImmediateTransition } = createDependencies(state);
 
-    const createLifecycleManager = (
-        initialState: ICommunicationState<ICommunicationStrategy>
-    ): IStateLifecycleManager & { mocks: Record<string, ReturnType<typeof vi.fn>> } => {
-        let currentState = initialState;
-        const mocks = {
-            getCurrentState: vi.fn(() => currentState),
-            transitionTo: vi.fn((newState: ICommunicationState<ICommunicationStrategy>) => {
-                currentState = newState;
-                return Promise.resolve();
-            }),
-            dispatchSwitchEvent: vi.fn(),
-            dispose: vi.fn(),
-        };
+        await manager.startTranscription(createUser("user-1"));
 
-        return {
-            getCurrentState: mocks.getCurrentState,
-            transitionTo: mocks.transitionTo,
-            dispatchSwitchEvent: mocks.dispatchSwitchEvent,
-            dispose: mocks.dispose,
-            mocks,
-        };
-    };
-
-    const createOrchestrator = (
-        nextState: ICommunicationState<ICommunicationStrategy> | null = null
-    ): ITransitionOrchestrator & { mocks: Record<string, ReturnType<typeof vi.fn>> } => {
-        const mocks = {
-            executeImmediateTransition: vi.fn().mockResolvedValue(nextState),
-            scheduleDelayedTransition: vi.fn(),
-            cancelPendingTransition: vi.fn(),
-            hasPendingTransition: vi.fn().mockReturnValue(false),
-            waitForTransitionLock: vi.fn().mockResolvedValue(undefined),
-            setTransitionLock: vi.fn(),
-            clearTransitionLock: vi.fn(),
-            dispose: vi.fn(),
-        };
-
-        return {
-            executeImmediateTransition: mocks.executeImmediateTransition,
-            scheduleDelayedTransition: mocks.scheduleDelayedTransition,
-            cancelPendingTransition: mocks.cancelPendingTransition,
-            hasPendingTransition: mocks.hasPendingTransition,
-            waitForTransitionLock: mocks.waitForTransitionLock,
-            setTransitionLock: mocks.setTransitionLock,
-            clearTransitionLock: mocks.clearTransitionLock,
-            dispose: mocks.dispose,
-            mocks,
-        };
-    };
-
-    const createUserRegistry = (): IUserRegistry => {
-        const users = new Map<string, SpaceUser>();
-        const usersToNotify = new Map<string, SpaceUser>();
-
-        return {
-            addUser(user: SpaceUser) {
-                users.set(user.spaceUserId, user);
-            },
-            deleteUser(spaceUserId: string) {
-                users.delete(spaceUserId);
-            },
-            addUserToNotify(user: SpaceUser) {
-                usersToNotify.set(user.spaceUserId, user);
-            },
-            deleteUserToNotify(spaceUserId: string) {
-                usersToNotify.delete(spaceUserId);
-            },
-            getUsers() {
-                return users;
-            },
-            getUsersToNotify() {
-                return usersToNotify;
-            },
-            getTotalCount() {
-                return new Set([...users.keys(), ...usersToNotify.keys()]).size;
-            },
-            hasUser(spaceUserId: string) {
-                return users.has(spaceUserId);
-            },
-            hasUserToNotify(spaceUserId: string) {
-                return usersToNotify.has(spaceUserId);
-            },
-        };
-    };
-
-    it("starts transcription directly when current state is transcribable", async () => {
-        const user = createSpaceUser("owner");
-        const transcribableState = createTranscribableState(CommunicationType.LIVEKIT);
-        const lifecycleManager = createLifecycleManager(transcribableState);
-        const orchestrator = createOrchestrator();
-        const manager = new TranscriptionManager(createSpace(), orchestrator, createUserRegistry(), lifecycleManager);
-
-        await manager.startTranscription(user);
-
-        expect(transcribableState.handleStartTranscription).toHaveBeenCalledWith(user);
-        expect(orchestrator.mocks.executeImmediateTransition).not.toHaveBeenCalled();
+        expect(mocks.handleStartTranscription).toHaveBeenCalledOnce();
+        expect(executeImmediateTransition).not.toHaveBeenCalled();
         expect(manager.isTranscribing).toBe(true);
+        expect(publishState).toHaveBeenLastCalledWith({ transcriber: "user-1" });
     });
 
-    it("forces an immediate switch to LiveKit when current state is not transcribable", async () => {
-        const user = createSpaceUser("owner");
-        const webRtcState = createBaseState(CommunicationType.WEBRTC);
-        const livekitState = createTranscribableState(CommunicationType.LIVEKIT);
-        const lifecycleManager = createLifecycleManager(webRtcState);
-        const orchestrator = createOrchestrator(livekitState);
-        const manager = new TranscriptionManager(createSpace(), orchestrator, createUserRegistry(), lifecycleManager);
-
-        await manager.startTranscription(user);
-
-        expect(orchestrator.mocks.executeImmediateTransition).toHaveBeenCalledWith(
-            CommunicationType.LIVEKIT,
-            expect.objectContaining({
-                playUri: user.playUri,
-            })
+    it("switches a P2P space to LiveKit before dispatching the agent", async () => {
+        const { state, mocks } = createTranscribableState();
+        const { manager, executeImmediateTransition, transitionTo } = createDependencies(
+            createState(CommunicationType.WEBRTC),
         );
-        expect(lifecycleManager.mocks.transitionTo).toHaveBeenCalledWith(livekitState);
-        expect(livekitState.handleStartTranscription).toHaveBeenCalledWith(user);
-        expect(manager.isTranscribing).toBe(true);
+        executeImmediateTransition.mockResolvedValue(state);
+
+        await manager.startTranscription(createUser("user-1"));
+
+        expect(executeImmediateTransition).toHaveBeenCalledWith(
+            CommunicationType.LIVEKIT,
+            expect.objectContaining({ playUri: "https://play.test" }),
+        );
+        expect(transitionTo).toHaveBeenCalledWith(state);
+        expect(mocks.handleStartTranscription).toHaveBeenCalledOnce();
     });
 
-    it("stops transcription when owner stops", async () => {
-        const user = createSpaceUser("owner");
-        const transcribableState = createTranscribableState(CommunicationType.LIVEKIT);
-        const lifecycleManager = createLifecycleManager(transcribableState);
-        const orchestrator = createOrchestrator();
-        const manager = new TranscriptionManager(createSpace(), orchestrator, createUserRegistry(), lifecycleManager);
+    it("publishes nothing and accepts a new start when the dispatch fails", async () => {
+        const { state, mocks } = createTranscribableState();
+        mocks.handleStartTranscription.mockRejectedValueOnce(new Error("LiveKit down"));
+        const { manager, publishState } = createDependencies(state);
 
-        await manager.startTranscription(user);
-        await manager.stopTranscription(user);
-
-        expect(transcribableState.handleStopTranscription).toHaveBeenCalledTimes(1);
+        await expect(manager.startTranscription(createUser("user-1"))).rejects.toThrow("LiveKit down");
         expect(manager.isTranscribing).toBe(false);
+        expect(publishState).not.toHaveBeenCalled();
+
+        await manager.startTranscription(createUser("user-2"));
+        expect(publishState).toHaveBeenLastCalledWith({ transcriber: "user-2" });
     });
 
-    it("rejects stop requests from non-owners", async () => {
-        const owner = createSpaceUser("owner");
-        const otherUser = createSpaceUser("other");
-        const transcribableState = createTranscribableState(CommunicationType.LIVEKIT);
-        const lifecycleManager = createLifecycleManager(transcribableState);
-        const orchestrator = createOrchestrator();
-        const manager = new TranscriptionManager(createSpace(), orchestrator, createUserRegistry(), lifecycleManager);
+    it("lets only the transcriber stop it", async () => {
+        const { state, mocks } = createTranscribableState();
+        const { manager, publishState } = createDependencies(state);
+        await manager.startTranscription(createUser("user-1"));
 
-        await manager.startTranscription(owner);
+        await expect(manager.stopTranscription(createUser("user-2"))).rejects.toThrow(
+            "User is not the one transcribing",
+        );
+        expect(mocks.handleStopTranscription).not.toHaveBeenCalled();
 
-        await expect(manager.stopTranscription(otherUser)).rejects.toThrow("User is not the one transcribing");
-        expect(manager.isTranscribing).toBe(true);
+        await manager.stopTranscription(createUser("user-1"));
+        expect(mocks.handleStopTranscription).toHaveBeenCalledOnce();
+        expect(manager.isTranscribing).toBe(false);
+        expect(publishState).toHaveBeenLastCalledWith({ transcriber: null });
     });
 
-    it("auto-stops transcription when owner leaves", async () => {
-        const owner = createSpaceUser("owner");
-        const transcribableState = createTranscribableState(CommunicationType.LIVEKIT);
-        const lifecycleManager = createLifecycleManager(transcribableState);
-        const orchestrator = createOrchestrator();
-        const manager = new TranscriptionManager(createSpace(), orchestrator, createUserRegistry(), lifecycleManager);
+    it("refuses a second start while a transcription runs", async () => {
+        const { state } = createTranscribableState();
+        const { manager } = createDependencies(state);
+        await manager.startTranscription(createUser("user-1"));
 
-        await manager.startTranscription(owner);
-        await manager.handleRemoveUser(owner);
+        await expect(manager.startTranscription(createUser("user-2"))).rejects.toThrow("Transcription already started");
+    });
 
-        expect(transcribableState.handleStopTranscription).toHaveBeenCalledTimes(1);
+    it("stops when the transcriber leaves, not when someone else does", async () => {
+        const { state, mocks } = createTranscribableState();
+        const { manager } = createDependencies(state);
+        const transcriber = createUser("user-1");
+        await manager.startTranscription(transcriber);
+
+        await expect(manager.stopTranscriptionIfTranscriberMatches("user-2")).resolves.toBeNull();
+        expect(mocks.handleStopTranscription).not.toHaveBeenCalled();
+
+        await expect(manager.stopTranscriptionIfTranscriberMatches("user-1")).resolves.toBe(transcriber);
+        expect(mocks.handleStopTranscription).toHaveBeenCalledOnce();
         expect(manager.isTranscribing).toBe(false);
     });
 });

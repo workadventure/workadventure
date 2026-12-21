@@ -8,18 +8,28 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     close: "Začinić",
     login: "Přizjewić",
     map: "Nastroje",
+    participantListPlaceholder: "Lisćina wobdźělnikow",
+    participantSendMessage: "Powěsć pósłać",
+    participantInviteUser: "Wužiwarja přeprosyć",
+    participantExitFullscreen: "Połny wobraz skónčić",
+    participantShowList: "Lisćinu wobdźělnikow pokazać",
+    participantHideList: "Lisćinu wobdźělnikow schować",
     profil: "Waše mjeno wobdźěłać",
-    startScreenSharing: "Dźělenje wobrazowki startować",
-    stopScreenSharing: "Dźělenje wobrazowki zastajić",
-    screenSharingMode: "Modus dźělenja wobrazowki",
     calendar: "Kalender",
     todoList: "Lisćina nadawkow",
     woka: "Waš avatar přiměrić",
     companion: "Towaršiće přidać",
-    test: "Moje nastajenja testować",
     editCamMic: "Kameru / mikrofon wobdźěłać",
     allSettings: "Wšě nastajenja",
-    globalMessage: "Globalnu powěsć pósłać",
+    installPwa: "Web-App instalować",
+    installDesktopApp: "Install the desktop app",
+    sendAnnouncement: "Připowědźenje pósłać",
+    goLive: "Live hić",
+    desktop: {
+        section: "Desktopowe nałoženje",
+        openRoom: "Druhi rum wočinić…",
+        openMiniWindow: "Mini-wokno wočinić",
+    },
     mapEditor: "Kartowy editor",
     mapEditorMobileLocked: "Kartowy editor je w mobilnym modusu zawrjeny",
     mapEditorLocked: "Kartowy editor je zawrjeny 🔐",
@@ -27,25 +37,34 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     camera: {
         disabled: "Waša kamera je deaktiwowana",
         activate: "Wašu kameru aktiwěrować",
-        noDevices: "Žane kamerowe graty namakane",
-        setBackground: "Pozadk nastajić",
-        blurEffects: "Rozmazanske efekty",
-        disableBackgroundEffects: "Pozadkowe efekty deaktiwěrować",
-        close: "Začinić",
     },
     microphone: {
         disabled: "Waš mikrofon je deaktiwowany",
         activate: "Waš mikrofon aktiwěrować",
-        noDevices: "Žane mikrofonowe graty namakane",
+        noSoundWarning:
+            "Žadyn zwuk z wašeho mikrofona namakany. Móže problem być; spytajće mikrofon w nastajenjach změnić.",
+        advancedNoiseReduction: "Rozšěrjene potłóčowanje šuma",
+        loudEnvironmentWarning: "Na wašim mikrofonje je so trajny pozadkowy šum zwěsćił.",
+        enableNoiseSuppression: "Potłóčowanje šuma zmóžnić",
+        noiseSuppressionInitializing: "Swójske potłóčowanje šuma so inicializuje...",
+        noiseSuppressionUnsupported: "Tutón wobhladowak njemóže swójske potłóčowanje šuma wuwjesć.",
+        noiseSuppressionError:
+            "Swójske potłóčowanje šuma njeje so poradźiło. Wužije so natiwne potłóčowanje šuma wobhladowaka.",
+        noiseSuppressionActive: "Aktiwne",
+        openSettings: "Nastajenja wočinić",
+        ignore: "Ignorować",
     },
     speaker: {
         disabled: "Waš wótřerěčak je deaktiwowany",
-        activate: "Waš wótřerěčak aktiwěrować",
+        test: "Awdijowu wudaću testować",
         noDevices: "Žane wótřerěčakowe graty namakane",
+        noDevicesDesc:
+            "Waš wobhladowak naliči žanu wuběrabnu awdijowu wudaću. Někotre wobhladowaki to wobmjezuja. Spytajće druhi wobhladowak, zaso zwjazajće fejšniki abo wótřerěčaki, přepruwujće systemowe awdijowe nastajenja a konfiguraciju kompjutra (datowy škit, graty).",
     },
     status: {
         ONLINE: "Online",
         AWAY: "Njejsu tu",
+        IDLE: "Njeaktiwny",
         BACK_IN_A_MOMENT: "Wróću so bórze",
         DO_NOT_DISTURB: "Njewobćežować",
         BUSY: "Zabuzowany",
@@ -57,6 +76,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         SPEAKER: "W zetkanju",
         LIVEKIT: "W zetkanju",
         LISTENER: "W zetkanju",
+        SOUND_BLOCKED: "Zwuk zablokowany",
     },
     subtitle: {
         camera: "Kamera",
@@ -72,7 +92,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         blurMiddle: "Srědna njewjasnosć",
         blurHigh: "Wysoka njewjasnosć",
         images: "Wobrazki",
-        videos: "Wideja",
+        image: "Wobraz pozadka {index}",
     },
     help: {
         chat: {
@@ -86,6 +106,10 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         emoji: {
             title: "Emoji pokazać",
             desc: "Wurazće, kak so čuće, z jenož jednym klikom z emoji-reakcijemi. Jenož tknjenje a hić!",
+        },
+        raiseHand: {
+            title: "Ruku zběhnyć",
+            desc: "Signalizuj, zo chceš rěčeć. Twoja zběhnjena ruka so na karće a na twojim widejje pokazuje, zo by kóždy wědźał, štó je na rjedźe.",
         },
         audioManager: {
             title: "Hłošnosć wokolnych zwukow",
@@ -109,6 +133,13 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         lock: {
             title: "Rozmołwu zawrěć",
             desc: "Hdyž tutu funkciju aktiwěrujeće, zawěsćeće, zo nihdo njemóže so diskusiji přidać. Sće knjez wašeho ruma, a jenož tute, kotrež su hižo přitomne, móža interagować.",
+            areaPickerTitle: "Wobłuk za zawrěćenje/wotewrjenje wubrać",
+            bubbleLabel: "Diskusijowa balonka",
+            unnamedArea: "Wobłuk běz mjena",
+        },
+        giveBackFloor: {
+            title: "Słowo wróćo dać",
+            desc: "Sy słowo dóstał. Klikń, zo by přestał rěčeć a je wróćo dał.",
         },
         megaphone: {
             title: "Megafon zastajić",
@@ -130,9 +161,17 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "Kamera deaktiwowana",
             desc: 'Waša kamera je deaktiwowana, dokelž sće w statusu "{status}".',
         },
+        micPausedByStatus: {
+            title: "Mikrofon w přestawce",
+            desc: 'Waš mikrofon je w přestawce, dokelž sće w statusu "{status}". Klikńće, zo byšće jón zašaltowali a zaso k dispoziciji byli.',
+        },
+        camPausedByStatus: {
+            title: "Kamera w přestawce",
+            desc: 'Waša kamera je w přestawce, dokelž sće w statusu "{status}". Klikńće, zo byšće ju zašaltowali a zaso k dispoziciji byli.',
+        },
         share: {
             title: "Wašu wobrazowku dźělić",
-            desc: "Chceće wašu wobrazowku z druhimi wužiwarjemi dźělić? Móžeće! Móžeće wašu wobrazowku wšěm w chatu pokazać, a móžeće wubrać, zo byšće cyłu wobrazowku abo jenož wěsty wokno dźělili.",
+            desc: "Chceće wašu wobrazowku z druhimi wužiwarjemi dźělić? Móžeće! Móžeće wašu wobrazowku ludźom we wašej bublinje abo wašej wobdźělnej rumnosći pokazać, a móžeće wubrać, zo byšće cyłu wobrazowku abo jenož wěsty wokno dźělili.",
         },
         apps: {
             title: "Třeće nałoženja",
@@ -142,20 +181,19 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "Lisćina rumow",
             desc: "Přepytajće lisćinu rumow, zo byšće widźeli, štó je přitomny, a přidajće so z jednym klikom rozmołwje.",
         },
-        calendar: {
-            title: "Kalender",
-            desc: "Hlejće swoje přichodne zetkanja a přidajće so jim direktnje z WorkAdventure.",
-        },
-        todolist: {
-            title: "Lisćina nadawkow",
-            desc: "Rjadujće swoje nadawki dnja, bjezto zo byšće swój dźěłowy rum wopušćili.",
-        },
         pictureInPicture: {
             title: "Wobraz we wobrazu",
-            descDisabled:
-                "Bohužel tuta funkcija njeje na wašim gratu k dispoziciji ❌. Prošu spytajće druhi grat abo wobhladowak wužiwać, na přikład Chrome abo Edge, zo byšće přistup k tutej funkciji dóstał.",
-            desc: "Móžeće funkciju wobraz we wobrazu wužiwać, zo byšće widejo abo prezentaciju woglědowali, mjeztym zo sće w rozmołwje. Klikńće jenož na symbol wobraz we wobrazu a wužiwajće swój wobsah.",
+            desc: "Pokazuje wideja wašeje rozmołwy w małym pławacym woknje, zo byšće ludźi, z kotrymiž rěčiće, dale widźał, mjeztym zo w druhim rajtarku abo druhim nałoženju dźěłaće.",
         },
+        videoNotSupported: "Waš wobhladowak wideo-tag njepodpěruje.",
+    },
+    raisedHands: {
+        speaking: "Ma słowo",
+        title: "Zběhnjene ruce",
+        empty: "Nichtó njeje ruku zběhnył",
+        help: "Hladaj, štó je ruku zběhnył po rjedźe, a daj jemu słowo.",
+        lowerHand: "Ruku spušćić",
+        lowerAllHands: "Wšě spušćić",
     },
     listStatusTitle: {
         enable: "Waš status změnić",

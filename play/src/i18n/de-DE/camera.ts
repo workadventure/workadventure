@@ -3,7 +3,6 @@ import type { Translation } from "../i18n-types";
 
 const camera: DeepPartial<Translation["camera"]> = {
     editCam: "Kamera bearbeiten",
-    editMic: "Mikrofon bearbeiten",
     editSpeaker: "Audioausgabe bearbeiten",
     active: "Aktiv",
     disabled: "Deaktiviert",
@@ -14,15 +13,55 @@ const camera: DeepPartial<Translation["camera"]> = {
     },
     help: {
         title: "Zugriff auf Kamera / Mikrofon erforderlich",
-        permissionDenied: "Zugriff verweigert",
+        cameraTitle: "Zugriff auf Kamera erforderlich",
+        microphoneTitle: "Zugriff auf Mikrofon erforderlich",
+        cameraPermissionDenied: "Kameraberechtigung verweigert",
+        microphonePermissionDenied: "Mikrofonberechtigung verweigert",
+        cameraMicrophonePermissionDenied: "Kamera- und Mikrofonberechtigung verweigert",
         content: "Der Zugriff auf Kamera und Mikrofon muss im Browser freigegeben werden.",
+        cameraContent: "Der Zugriff auf die Kamera muss im Browser freigegeben werden.",
+        microphoneContent: "Der Zugriff auf das Mikrofon muss im Browser freigegeben werden.",
         firefoxContent:
             'Bitte klicke auf die Schaltfläche "Diese Entscheidung speichern", um erneute Nachfragen nach der Freigabe in Firefox zu verhindern.',
         allow: "Webcam erlauben",
+        allowMicrophone: "Mikrofon erlauben",
+        allowCameraMicrophone: "Webcam und Mikrofon erlauben",
         continue: "Ohne Kamera fortfahren",
+        continueWithoutMicrophone: "Ohne Mikrofon fortfahren",
+        continueCameraMicrophone: "Ohne Webcam und Mikrofon fortfahren",
         screen: {
-            firefox: "/resources/help-setting-camera-permission/de-DE-firefox.png",
+            firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
             chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+        },
+        tooltip: {
+            permissionDeniedTitle: "Kamerazugriff blockiert",
+            permissionDeniedDesc:
+                "Der Browser hat den Kamerazugriff für diese Seite verweigert. Erlauben Sie ihn über die Adressleiste (Schloss- oder Kamerasymbol) oder in den Seiteneinstellungen. Die Abbildung passt zu Ihrem Browser.",
+            noDeviceTitle: "Keine verwendbare Kamera",
+            noDeviceDesc:
+                "Der Browser erkennt keine verwendbare Kamera. Versuchen Sie einen anderen Browser, prüfen Sie die Verbindung der Kamera, prüfen Sie die Konfiguration des Computers (Datenschutz, Geräte), oder starten Sie den Computer neu, wenn die Hardware in Ordnung sein sollte.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
+        },
+        microphoneTooltip: {
+            permissionDeniedTitle: "Mikrofonzugriff blockiert",
+            permissionDeniedDesc:
+                "Der Browser hat den Mikrofonzugriff für diese Seite verweigert. Erlauben Sie ihn über die Adressleiste (Schloss- oder Mikrofonsymbol) oder in den Seiteneinstellungen. Die Abbildung passt zu Ihrem Browser.",
+            noDeviceTitle: "Kein verwendbares Mikrofon",
+            noDeviceDesc:
+                "Der Browser erkennt kein verwendbares Mikrofon. Versuchen Sie einen anderen Browser, prüfen Sie das Mikrofon, prüfen Sie die Konfiguration des Computers (Datenschutz, Geräte), oder starten Sie den Computer neu, wenn die Hardware in Ordnung sein sollte.",
+            permissionMedia: {
+                firefox: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                chrome: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                safari: "/resources/help-setting-camera-permission/en-US-firefox.png",
+                android: "/resources/help-setting-camera-permission/de-DE-chrome.png",
+                default: "/resources/help-setting-camera-permission/en-US-firefox.png",
+            },
         },
     },
     webrtc: {
@@ -40,12 +79,12 @@ const camera: DeepPartial<Translation["camera"]> = {
         refresh: "Aktualisieren",
         continue: "Weiter",
         solutionVpnNotAskAgain: "Verstanden. Mich nicht erneut warnen 🫡",
-        newDeviceDetected: "Neues Gerät erkannt {device} 🎉 Wechseln? [LEERTASTE]",
+        newDeviceDetected: "Neues Gerät erkannt {device} 🎉 Wechseln? [LEERTASTE] Ignorieren [ESC]",
     },
     my: {
         silentZone: "Stiller Bereich",
         silentZoneDesc:
-            "Sie befinden sich in einer stillen Zone. Sie können nur die Menschen sehen und hören, mit denen Sie zusammen sind. Sie können die anderen Menschen im Raum nicht sehen oder hören.",
+            "Sie befinden sich in einer stillen Zone. Hier kann niemand mit Ihnen sprechen, und Ihr Mikrofon und Ihre Kamera sind ausgeschaltet.",
         nameTag: "Sie",
         loading: "Ihre Kamera wird geladen...",
     },
@@ -54,7 +93,8 @@ const camera: DeepPartial<Translation["camera"]> = {
         moreAction: "Mehr Aktionen",
         closeMenu: "Menü schließen",
         senPrivateMessage: "Private Nachricht senden (kommt bald)",
-        kickoffUser: "Benutzer rauswerfen",
+        giveFloor: "Das Wort erteilen",
+        revokeFloor: "Das Wort entziehen",
         muteAudioUser: "Audio stummschalten",
         askToMuteAudioUser: "Bitten, Audio stummzuschalten",
         muteAudioEveryBody: "Audio für alle stummschalten",
@@ -62,15 +102,6 @@ const camera: DeepPartial<Translation["camera"]> = {
         askToMuteVideoUser: "Bitten, Video stummzuschalten",
         muteVideoEveryBody: "Video für alle stummschalten",
         blockOrReportUser: "Benutzer blockieren oder melden",
-    },
-    backgroundEffects: {
-        imageTitle: "Hintergrundbilder",
-        videoTitle: "Hintergrundvideos",
-        blurTitle: "Hintergrundunschärfe",
-        resetTitle: "Hintergrundeffekte deaktivieren",
-        title: "Hintergrundeffekte",
-        close: "Schließen",
-        blurAmount: "Unschärfemenge",
     },
 };
 

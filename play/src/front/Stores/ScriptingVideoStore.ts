@@ -17,8 +17,7 @@ function createStreamableFromVideo(url: string, config: VideoConfig): Streamable
         volumeStore: undefined,
         spaceUserId: undefined,
         hasVideo: writable(true),
-        hasAudio: writable(false),
-        isMuted: writable(false),
+        hasAudio: writable(true),
         statusStore: writable("connected"),
         name: writable(config.name ?? ""),
         showVoiceIndicator: writable(false),
@@ -26,10 +25,10 @@ function createStreamableFromVideo(url: string, config: VideoConfig): Streamable
         muteAudio: writable(false),
         // FIXME: move this to fit after our tests
         displayMode: "cover",
-        displayInPictureInPictureMode: false,
         usePresentationMode: false,
         volume: writable(1),
         closeStreamable: () => {},
+        canCloseStreamable: () => false,
         videoType: "scripting",
         webrtcStats: undefined,
     };

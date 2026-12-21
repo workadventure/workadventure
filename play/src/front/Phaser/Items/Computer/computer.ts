@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { ITiledMapObject } from "@workadventure/tiled-map-type-guard";
 import { ActionableItem } from "../ActionableItem";
 import type { GameScene } from "../../Game/GameScene";
-import type { ItemFactoryInterface } from "../ItemFactoryInterface";
+
+import LoaderPlugin = Phaser.Loader.LoaderPlugin;
 import Sprite = Phaser.GameObjects.Sprite;
 
 export const isComputerState = z.object({
@@ -17,11 +18,11 @@ let state: ComputerState = {
 };
 
 export default {
-    preload: (loader: Phaser.Loader.LoaderPlugin): void => {
+    preload: (loader: LoaderPlugin): void => {
         loader.atlas(
             "computer",
             "/resources/items/computer/computer.png",
-            "/resources/items/computer/computer_atlas.json"
+            "/resources/items/computer/computer_atlas.json",
         );
     },
     create: (scene: GameScene): void => {
@@ -93,4 +94,4 @@ export default {
         return item;
         //scene.add.sprite(object.x, object.y, 'computer');
     },
-} as ItemFactoryInterface;
+};

@@ -1,5 +1,5 @@
 import { applyFieldMask } from "protobuf-fieldmask";
-import { merge } from "lodash";
+import { deepmergeInto } from "deepmerge-ts";
 import * as Sentry from "@sentry/node";
 import type {
     BackEventMessage,
@@ -8,24 +8,36 @@ import type {
     PublicEvent,
     SpaceAnswerMessage,
     SpaceQueryMessage,
+    SpaceStateQuery,
     SpaceUser,
 } from "@workadventure/messages";
 import {
     AddSpaceUserMessage,
     FilterType,
     RemoveSpaceUserMessage,
+    spaceKindSchema,
     UpdateSpaceMetadataMessage,
 } from "@workadventure/messages";
+import type { SpaceState } from "@workadventure/shared-utils";
+import { emptySpaceState } from "@workadventure/shared-utils";
+// Default import: under Node ESM this CommonJS package exposes no named exports.
+import jsonpatch from "fast-json-patch";
+import { Subject } from "rxjs";
 import Debug from "debug";
 import { asError } from "catch-unknown";
 import { clientEventsEmitter } from "../Services/ClientEventsEmitter";
+import type { SessionEndReason } from "./SessionAnalytics";
 import type { CustomJsonReplacerInterface } from "./CustomJsonReplacerInterface";
 import type { SpacesWatcher } from "./SpacesWatcher";
 import type { EventProcessor } from "./EventProcessor";
 import { CommunicationManager } from "./CommunicationManager";
 import type { ICommunicationManager } from "./Interfaces/ICommunicationManager";
 import type { ICommunicationSpace } from "./Interfaces/ICommunicationSpace";
-import { metadataProcessor } from "./MetadataProcessorInit";
+import type { ManagedRecordingState } from "./RecordingManager";
+import { RaiseHandManager } from "./RaiseHandManager";
+import { ProximityPollManager } from "./ProximityPollManager";
+import { ProximityQAManager } from "./ProximityQAManager";
+import { ScreenAnnotationManager } from "./ScreenAnnotationManager";
 
 const debug = Debug("space");
 
@@ -35,6 +47,16 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     readonly name: string;
     private users: Map<SpacesWatcher, Map<string, SpaceUser>>;
     private metadata: Map<string, unknown>;
+    // Server-owned, typed state. Only changed through updateState(), which broadcasts the change as a JSON Patch.
+    private state: SpaceState = emptySpaceState();
+    // Emitted whatever the filter says, so managers also see users the filter hides (a megaphone audience).
+    public readonly userRemoved$ = new Subject<SpaceUser>();
+    // `previous` is a shallow copy of the user before the update, to tell what changed.
+    public readonly userUpdated$ = new Subject<{ user: SpaceUser; previous: SpaceUser }>();
+    private readonly raiseHandManager: RaiseHandManager;
+    private readonly proximityPollManager: ProximityPollManager;
+    private readonly proximityQAManager: ProximityQAManager;
+    private readonly screenAnnotationManager: ScreenAnnotationManager;
     private communicationManager: ICommunicationManager;
     private usersToNotify: Map<SpacesWatcher, Map<string, SpaceUser>>;
     // Number of users publishing at least one stream (camera, screen or microphone)
@@ -50,7 +72,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         private eventProcessor: EventProcessor,
         private _propertiesToSync: string[],
         public readonly world: string,
-        private _spaceUpdatedSubject = clientEventsEmitter.spaceUpdatedSubject
+        private _spaceUpdatedSubject = clientEventsEmitter.spaceUpdatedSubject,
     ) {
         this.name = name;
         this.users = new Map<SpacesWatcher, Map<SpaceUser["spaceUserId"], SpaceUser>>();
@@ -58,10 +80,14 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         this.usersToNotify = new Map<SpacesWatcher, Map<SpaceUser["spaceUserId"], SpaceUser>>();
         this.metadata = new Map<string, unknown>();
         this.communicationManager = new CommunicationManager(this);
+        this.raiseHandManager = new RaiseHandManager(this);
+        this.proximityPollManager = new ProximityPollManager(this);
+        this.proximityQAManager = new ProximityQAManager(this);
+        this.screenAnnotationManager = new ScreenAnnotationManager(this);
         debug(`${name} => created`);
     }
 
-    public async addUser(sourceWatcher: SpacesWatcher, spaceUser: SpaceUser) {
+    public addUser(sourceWatcher: SpacesWatcher, spaceUser: SpaceUser): void {
         try {
             const usersList = this.usersList(sourceWatcher);
             usersList.set(spaceUser.spaceUserId, spaceUser);
@@ -99,10 +125,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             debug("Error while adding user", e);
             // If we have an error, it means that the user list is not initialized
             // So we need to remove user from the source watcher
-            await this.removeUser(sourceWatcher, spaceUser.spaceUserId).catch((error) => {
-                console.error("Error while removing user after add error", error);
-                Sentry.captureException(error);
-            });
+            this.removeUser(sourceWatcher, spaceUser.spaceUserId);
             throw e;
         }
     }
@@ -122,8 +145,20 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
             const oldFilter = this.filterOneUser(user);
 
+            const previous = { ...user };
             const updateValues = applyFieldMask(spaceUser, updateMask);
-            merge(user, updateValues);
+            deepmergeInto(user, updateValues);
+            // deepmergeInto appends arrays; characterTextures must replace the layer stack cleanly.
+            if (updateMask.includes("characterTextures")) {
+                user.characterTextures = [...spaceUser.characterTextures];
+            }
+            this.userUpdated$.next({ user, previous });
+
+            // Only the megaphone: `attendeesState` is the audience choosing to be seen,
+            // not a speaker going on air. In a meeting, present is active.
+            if (this.isBroadcast) {
+                this.communicationManager.handleMemberActiveChanged(user.spaceUserId, user.megaphoneState);
+            }
 
             const newFilter = this.filterOneUser(user);
 
@@ -157,10 +192,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 });
             } else if (oldFilter && !newFilter) {
                 debug(
-                    `${this.name} : user updated => removed ${user.spaceUserId} updateMask : ${updateMask.join(", ")}`
+                    `${this.name} : user updated => removed ${user.spaceUserId} updateMask : ${updateMask.join(", ")}`,
                 );
 
-                this.communicationManager.handleUserDeleted(user, false).catch((error) => {
+                this.communicationManager.handleUserDeleted(user).catch((error) => {
                     console.error("Error while deleting user", error);
                     Sentry.captureException(error);
                 });
@@ -177,8 +212,8 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             } else if (oldFilter !== false && newFilter !== false) {
                 debug(
                     `${this.name} : user updated => updated ${user.spaceUserId} updateMask : ${updateMask.join(
-                        ", "
-                    )} in space ${this.name}`
+                        ", ",
+                    )} in space ${this.name}`,
                 );
                 this.notifyWatchers({
                     message: {
@@ -191,7 +226,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                     },
                 });
 
-                this.communicationManager.handleUserUpdated(user).catch((e) => {
+                this.communicationManager.handleUserUpdated(user, updateMask).catch((e) => {
                     Sentry.captureException(e);
                     console.error(e);
                 });
@@ -202,15 +237,13 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             debug("Error while updating user", e);
             // If we have an error, it means that the user list is not initialized
             // So we need to remove user from the source watcher
-            this.removeUser(sourceWatcher, spaceUser.spaceUserId).catch((error) => {
-                console.error("Error while removing user after update error", error);
-                Sentry.captureException(error);
-            });
+            this.removeUser(sourceWatcher, spaceUser.spaceUserId);
         }
     }
 
-    public async removeUser(sourceWatcher: SpacesWatcher, spaceUserId: string) {
+    public removeUser(sourceWatcher: SpacesWatcher, spaceUserId: string): void {
         let user: SpaceUser | undefined;
+        let wasToNotify = false;
         try {
             const usersList = this.usersList(sourceWatcher);
             user = usersList.get(spaceUserId);
@@ -219,12 +252,12 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 console.error("User not found in this space", spaceUserId);
                 return;
             }
-            await this.communicationManager.handleUserDeleted(user, true);
 
             const usersToNotifyList = this.usersListToNotify(sourceWatcher);
-            usersToNotifyList.delete(spaceUserId);
+            wasToNotify = usersToNotifyList.delete(spaceUserId);
 
             usersList.delete(spaceUserId);
+            this.userRemoved$.next(user);
 
             if (this.isPublishing(user)) {
                 this._nbPublishers--;
@@ -237,20 +270,24 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             }
             this._spaceUpdatedSubject.next(this);
             debug(`${this.name} : user => removed ${spaceUserId}`);
-
-            /*if (usersList.size === 0) {
-                debug(`${this.name} : users list => deleted ${sourceWatcher.id}`);
-                this.users.delete(sourceWatcher);
-            }*/
-
-            // this.communicationManager.handleUserDeleted(user);
         } catch (e) {
             console.error("Error while removing user", e);
             Sentry.captureException(e);
             debug("Error while removing user", e);
         } finally {
+            // Before handleUserDeleted, and unconditionally: the manager reads presence
+            // as the union of its two registries, so a user dropped from one while still
+            // in the other has not left. Without this the watching half never empties on
+            // a leave and the user stays "present" until their pusher dies.
+            if (user && wasToNotify) {
+                this.communicationManager.handleUserToNotifyDeleted(user).catch((error) => {
+                    console.error("Error while deleting user to notify", error);
+                    Sentry.captureException(error);
+                });
+            }
+
             if (user && this.filterOneUser(user)) {
-                this.communicationManager.handleUserDeleted(user, false).catch((error) => {
+                this.communicationManager.handleUserDeleted(user).catch((error) => {
                     console.error("Error while deleting user", error);
                     Sentry.captureException(error);
                 });
@@ -265,44 +302,14 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                     },
                 });
             }
+
+            if (user) {
+                this.stopRecordingIfUserCompletelyLeftSpace(user.spaceUserId).catch((error) => {
+                    console.error("Error while stopping recording after user removal", error);
+                    Sentry.captureException(error);
+                });
+            }
         }
-    }
-
-    public async updateMetadata(metadata: { [key: string]: unknown }, senderId: string) {
-        const processedMetadata: { [key: string]: unknown } = {};
-        const promises: Promise<void>[] = [];
-
-        for (const key in metadata) {
-            promises.push(
-                metadataProcessor.processMetadata(key, metadata[key], senderId, this).then((processedValue) => {
-                    if (processedValue !== undefined) {
-                        processedMetadata[key] = processedValue;
-                    }
-                })
-            );
-        }
-
-        await Promise.allSettled(promises);
-
-        if (Object.keys(processedMetadata).length === 0) {
-            return;
-        }
-
-        for (const [key, value] of Object.entries(processedMetadata)) {
-            this.metadata.set(key, value);
-        }
-
-        this.notifyWatchers({
-            message: {
-                $case: "updateSpaceMetadataMessage",
-                updateSpaceMetadataMessage: UpdateSpaceMetadataMessage.fromPartial({
-                    spaceName: this.name,
-                    metadata: JSON.stringify(processedMetadata),
-                }),
-            },
-        });
-
-        debug(`${this.name} : metadata => updated`);
     }
 
     private filterOneUser(user: SpaceUser): boolean {
@@ -347,6 +354,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                     spaceName: this.name,
                     users: allSpaceUsers,
                     metadata: JSON.stringify(metadata),
+                    state: JSON.stringify(this.state),
                 },
             },
         });
@@ -354,17 +362,28 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
     public removeWatcher(watcher: SpacesWatcher) {
         const spaceUsers = this.users.get(watcher);
+        const spaceUsersToNotify = this.usersToNotify.get(watcher);
+
+        this.users.delete(watcher);
+        this.usersToNotify.delete(watcher);
+
+        const impactedUserIds = new Set<string>([
+            ...(spaceUsers ? Array.from(spaceUsers.keys()) : []),
+            ...(spaceUsersToNotify ? Array.from(spaceUsersToNotify.keys()) : []),
+        ]);
+
         if (spaceUsers) {
             for (const spaceUser of spaceUsers.values()) {
-                this.communicationManager.handleUserDeleted(spaceUser, true).catch((e) => {
+                // A pusher going away takes its users with it; without this they would
+                // stay "present" until the back itself shut down.
+                this.userRemoved$.next(spaceUser);
+                this.communicationManager.handleUserDeleted(spaceUser).catch((e) => {
                     Sentry.captureException(e);
                     console.error(e);
                 });
             }
         }
-        this.users.delete(watcher);
 
-        const spaceUsersToNotify = this.usersToNotify.get(watcher);
         if (spaceUsersToNotify) {
             for (const spaceUser of spaceUsersToNotify.values()) {
                 this.communicationManager.handleUserToNotifyDeleted(spaceUser).catch((e) => {
@@ -373,12 +392,19 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 });
             }
         }
-        this.usersToNotify.delete(watcher);
+
+        for (const spaceUserId of impactedUserIds) {
+            this.stopRecordingIfUserCompletelyLeftSpace(spaceUserId).catch((error) => {
+                console.error("Error while stopping recording after watcher removal", error);
+                Sentry.captureException(error);
+            });
+        }
+
         // In case was not empty when it was removed, we need to notify the other watchers
         for (const spaceUser of spaceUsers?.values() || []) {
             if (this.filterOneUser(spaceUser)) {
                 debug(
-                    `${this.name} => removing space user ${spaceUser.spaceUserId} from watcher ${watcher.id} before removing watcher`
+                    `${this.name} => removing space user ${spaceUser.spaceUserId} from watcher ${watcher.id} before removing watcher`,
                 );
                 this.notifyWatchers({
                     message: {
@@ -412,6 +438,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         this.communicationManager.handleUserToNotifyDeleted(spaceUser).catch((e) => {
             Sentry.captureException(e);
             console.error(e);
+        });
+        this.stopRecordingIfUserCompletelyLeftSpace(spaceUser.spaceUserId).catch((error) => {
+            console.error("Error while stopping recording after userToNotify removal", error);
+            Sentry.captureException(error);
         });
         debug(`${this.name} : user to notify => deleted ${spaceUser.spaceUserId}`);
     }
@@ -475,7 +505,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         const processedEvent = await this.eventProcessor.processPublicEvent(
             publicEvent.spaceEvent.event,
             publicEvent.senderUserId,
-            this
+            this,
         );
 
         // Create new public event with processed event
@@ -494,7 +524,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public dispatchPrivateEvent(privateEvent: PrivateEvent) {
-        const sender = this.getAllUsers().find((user) => user.spaceUserId === privateEvent.senderUserId);
+        const sender = this.getUser(privateEvent.senderUserId);
         if (!sender) {
             // If the sender is the receiver, it means the message is sent from the server itself.
             // This is a special case, where (if the receiver is gone), we don't want to throw an error.
@@ -529,7 +559,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         const processedEvent = this.eventProcessor.processPrivateEvent(
             privateEvent.spaceEvent.event,
             privateEvent.senderUserId,
-            privateEvent.receiverUserId
+            privateEvent.receiverUserId,
         );
 
         // Create new private event with processed event
@@ -566,12 +596,19 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             case "meetingConnectionRestartMessage": {
                 this.communicationManager.handleMeetingConnectionRestartMessage(
                     event.meetingConnectionRestartMessage,
-                    backEvent.senderUserId
+                    backEvent.senderUserId,
+                );
+                break;
+            }
+            case "microphoneTrackPublishedMessage": {
+                this.communicationManager.handleMicrophoneTrackPublished(
+                    backEvent.senderUserId,
+                    event.microphoneTrackPublishedMessage,
                 );
                 break;
             }
             default: {
-                const _exhaustiveCheck: never = event as never;
+                const _exhaustiveCheck: never = event;
             }
         }
     }
@@ -582,11 +619,11 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
     public async handleQuery(
         watcher: SpacesWatcher,
-        spaceQueryMessage: SpaceQueryMessage
+        spaceQueryMessage: SpaceQueryMessage,
     ): Promise<Pick<SpaceAnswerMessage, "answer">> {
         try {
             if (!spaceQueryMessage.query) {
-                return Promise.reject(new Error("SpaceQueryMessage has no query"));
+                throw new Error("SpaceQueryMessage has no query");
             }
 
             const queryCase = spaceQueryMessage.query.$case;
@@ -594,14 +631,14 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             switch (queryCase) {
                 case "addSpaceUserQuery": {
                     if (!spaceQueryMessage.query.addSpaceUserQuery.user) {
-                        return Promise.reject(new Error("SpaceQueryMessage has no user"));
+                        throw new Error("SpaceQueryMessage has no user");
                     }
 
                     if (this.filterType !== spaceQueryMessage.query.addSpaceUserQuery.filterType) {
-                        return Promise.reject(new Error("Filter type mismatch when adding user to space"));
+                        throw new Error("Filter type mismatch when adding user to space");
                     }
 
-                    await this.addUser(watcher, spaceQueryMessage.query.addSpaceUserQuery.user);
+                    this.addUser(watcher, spaceQueryMessage.query.addSpaceUserQuery.user);
                     this._spaceUpdatedSubject.next(this);
                     return {
                         answer: {
@@ -614,7 +651,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                     };
                 }
                 case "removeSpaceUserQuery": {
-                    await this.removeUser(watcher, spaceQueryMessage.query.removeSpaceUserQuery.spaceUserId);
+                    this.removeUser(watcher, spaceQueryMessage.query.removeSpaceUserQuery.spaceUserId);
                     return {
                         answer: {
                             $case: "removeSpaceUserAnswer",
@@ -625,10 +662,29 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                         },
                     };
                 }
+                case "spaceStateQuery": {
+                    const { spaceUserId, query } = spaceQueryMessage.query.spaceStateQuery;
+                    const sender = this.getUser(spaceUserId);
+                    if (!sender) {
+                        throw new Error(`Could not find user ${spaceUserId} in space ${this.name}`);
+                    }
+                    if (!query?.query) {
+                        throw new Error("SpaceStateQuery has no query");
+                    }
+                    // The patch is written to the watcher before the answer, on the same stream: when the sender
+                    // gets the answer, its copy of the state already reflects the change.
+                    await this.handleStateQuery(sender, query.query);
+                    return {
+                        answer: {
+                            $case: "spaceStateAnswer",
+                            spaceStateAnswer: {},
+                        },
+                    };
+                }
 
                 default: {
                     const _exhaustiveCheck: never = queryCase;
-                    return Promise.reject(new Error("Unknown query"));
+                    throw new Error("Unknown query");
                 }
             }
         } catch (e) {
@@ -644,6 +700,116 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 },
             };
         }
+    }
+
+    private async handleStateQuery(sender: SpaceUser, query: NonNullable<SpaceStateQuery["query"]>): Promise<void> {
+        switch (query.$case) {
+            case "raiseHand":
+                return this.raiseHandManager.raiseHand(sender, query.raiseHand.raised);
+            case "lowerHand":
+                return this.raiseHandManager.lowerHand(sender, query.lowerHand.targetSpaceUserId);
+            case "giveFloor":
+                return this.raiseHandManager.giveFloor(sender, query.giveFloor.targetSpaceUserId);
+            case "revokeFloor":
+                return this.raiseHandManager.revokeFloor(sender, query.revokeFloor.targetSpaceUserId);
+            case "startRecording":
+                return this.startRecording(sender);
+            case "stopRecording":
+                return this.stopRecording(sender);
+            case "startTranscription":
+                return this.startTranscription(sender);
+            case "stopTranscription":
+                return this.stopTranscription(sender);
+            case "createPoll":
+                return this.proximityPollManager.create(sender, query.createPoll);
+            case "votePoll":
+                return this.proximityPollManager.vote(sender, query.votePoll.pollId, query.votePoll.answerIds);
+            case "closePoll":
+                return this.proximityPollManager.close(sender, query.closePoll.pollId, query.closePoll.closingMessage);
+            case "deletePoll":
+                return this.proximityPollManager.delete(sender, query.deletePoll.pollId);
+            case "askQuestion":
+                return this.proximityQAManager.ask(sender, query.askQuestion.body);
+            case "upvoteQuestion":
+                return this.proximityQAManager.upvote(
+                    sender,
+                    query.upvoteQuestion.questionId,
+                    query.upvoteQuestion.upvoted,
+                );
+            case "answerQuestion":
+                return this.proximityQAManager.markAnswered(sender, query.answerQuestion.questionId);
+            case "deleteQuestion":
+                return this.proximityQAManager.delete(sender, query.deleteQuestion.questionId);
+            case "setKind":
+                return this.setKind(query.setKind.kind);
+            case "setScreenAnnotationOthersAllowed":
+                return this.screenAnnotationManager.setOthersAllowed(
+                    sender,
+                    query.setScreenAnnotationOthersAllowed.allowed,
+                );
+            case "upsertScreenAnnotation": {
+                const { targetUserId, element } = query.upsertScreenAnnotation;
+                if (!element) {
+                    throw new Error("Missing annotation element");
+                }
+                return this.screenAnnotationManager.upsert(sender, targetUserId, element);
+            }
+            case "removeScreenAnnotation":
+                return this.screenAnnotationManager.remove(
+                    sender,
+                    query.removeScreenAnnotation.targetUserId,
+                    query.removeScreenAnnotation.elementId,
+                );
+            case "clearScreenAnnotations":
+                return this.screenAnnotationManager.clear(sender);
+            default: {
+                const _exhaustiveCheck: never = query;
+                throw new Error("Unknown space state query");
+            }
+        }
+    }
+
+    /**
+     * The kind is the client's own claim about its space, read by the analytics and by labels the front shows
+     * itself, so a client that lies about it only spoils its own rows. A value outside the enum is refused.
+     */
+    private setKind(kind: string): void {
+        const parsedKind = spaceKindSchema.parse(kind);
+        if (this.state.kind === parsedKind) {
+            return;
+        }
+        this.updateState((state) => {
+            state.kind = parsedKind;
+        });
+        this.communicationManager.handleSpaceKindChanged();
+    }
+
+    public getState(): Readonly<SpaceState> {
+        return this.state;
+    }
+
+    /**
+     * The only way to change the state: `mutate` works on a copy, and the difference is broadcast to every watcher
+     * as a JSON Patch. If `mutate` throws, the state is left untouched and nothing is sent.
+     */
+    public updateState(mutate: (state: SpaceState) => void): void {
+        const next = structuredClone(this.state);
+        mutate(next);
+        const patch = jsonpatch.compare(this.state, next);
+        this.state = next;
+        if (patch.length === 0) {
+            return;
+        }
+        this.notifyWatchers({
+            message: {
+                $case: "spaceStatePatchMessage",
+                spaceStatePatchMessage: {
+                    spaceName: this.name,
+                    patch: JSON.stringify(patch),
+                },
+            },
+        });
+        debug(`${this.name} : state => patched`);
     }
 
     public get filterType(): Filter {
@@ -672,9 +838,13 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public getUser(spaceUserId: string): SpaceUser | undefined {
-        return Array.from(this.users.values())
-            .flatMap((users: Map<string, SpaceUser>) => Array.from(users.values()))
-            .find((user: SpaceUser) => user.spaceUserId === spaceUserId);
+        for (const users of this.users.values()) {
+            const user = users.get(spaceUserId);
+            if (user) {
+                return user;
+            }
+        }
+        return undefined;
     }
 
     public getSpaceName(): string {
@@ -682,6 +852,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
     public getPropertiesToSync(): string[] {
         return this._propertiesToSync;
+    }
+
+    private get isBroadcast(): boolean {
+        return this._filterType !== FilterType.ALL_USERS;
     }
 
     private isPublishing(spaceUser: SpaceUser): boolean {
@@ -736,8 +910,78 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
         await this.communicationManager.handleStopTranscription(user);
     }
 
+    public async stopRecordingByServer(): Promise<void> {
+        await this.communicationManager.handleServerStopRecording();
+    }
+    public getRecordingState(): ManagedRecordingState {
+        return this.communicationManager.getRecordingState();
+    }
+    /**
+     * Closes an open session early, for a shutdown that is about to take the process —
+     * and with it every session, which only exists once it has ended. Says whether there
+     * was one, which is what the caller counts.
+     */
+    public closeSession(endReason: SessionEndReason): boolean {
+        return this.communicationManager.closeSession(endReason);
+    }
+
     public destroy() {
+        // The manager closes the session it owns.
         this.communicationManager.destroy();
+        this.raiseHandManager.destroy();
+        this.screenAnnotationManager.destroy();
+        this.userRemoved$.complete();
+        this.userUpdated$.complete();
         debug(`${this.name} => destroyed`);
+    }
+
+    public publishMetadata(metadata: { [key: string]: unknown }): void {
+        if (Object.keys(metadata).length === 0) {
+            return;
+        }
+
+        for (const [key, value] of Object.entries(metadata)) {
+            this.metadata.set(key, value);
+        }
+
+        this.notifyWatchers({
+            message: {
+                $case: "updateSpaceMetadataMessage",
+                updateSpaceMetadataMessage: UpdateSpaceMetadataMessage.fromPartial({
+                    spaceName: this.name,
+                    metadata: JSON.stringify(metadata),
+                }),
+            },
+        });
+
+        debug(`${this.name} : metadata => updated`);
+    }
+
+    private async stopRecordingIfUserCompletelyLeftSpace(spaceUserId: string): Promise<void> {
+        if (this.isUserStillPresentInSpace(spaceUserId)) {
+            return;
+        }
+
+        // A recording and a transcription belong to the user who started them: both end when that user leaves.
+        await Promise.all([
+            this.communicationManager.handleRecorderLeftSpace(spaceUserId),
+            this.communicationManager.handleTranscriberLeftSpace(spaceUserId),
+        ]);
+    }
+
+    private isUserStillPresentInSpace(spaceUserId: string): boolean {
+        for (const usersList of this.users.values()) {
+            if (usersList.has(spaceUserId)) {
+                return true;
+            }
+        }
+
+        for (const usersToNotifyList of this.usersToNotify.values()) {
+            if (usersToNotifyList.has(spaceUserId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

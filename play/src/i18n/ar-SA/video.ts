@@ -6,13 +6,29 @@ const video: DeepPartial<Translation["video"]> = {
     no_video_stream_received: "لم يتم استقبال تدفق الفيديو.", // No video stream received.
     user_is_muted: "{name} صامت.",
     reduce: "تقليل",
-    toggle_fullscreen: "تبديل ملء الشاشة",
-    exit_fullscreen: "الخروج من ملء الشاشة",
-    click_to_unmute: "انقر لإلغاء الكتم",
     connecting: "جاري الاتصال...",
     reconnecting: "جاري إعادة الاتصال...",
     persistent_connection_issue: "جاري إعادة الاتصال... اتصال غير مستقر...",
+    click_to_unblock: "انقر لإلغاء الحظر",
     click_and_drag_to_resize: "انقر واسحب لتغيير الحجم",
+    away: {
+        subtitle: "متوقف مؤقتًا أثناء غيابك",
+        cantSeeOrHear: "لا أحد يمكنه رؤيتك أو سماعك",
+        heardNotSeen: "يمكن سماعك، لكن لا يمكن رؤيتك",
+        cantSee: "لا أحد يمكنه رؤيتك",
+        seenNotHeard: "يمكن رؤيتك، لكن لا يمكن سماعك",
+        cantHear: "لا أحد يمكنه سماعك",
+        turnOnBoth: "تشغيل الكاميرا والميكروفون",
+        turnOnCamera: "تشغيل الكاميرا",
+        turnOnMicrophone: "تشغيل الميكروفون",
+        turnOn: "تشغيل",
+    },
+    remoteAway: {
+        inAnotherWindow: "{name} في نافذة أو علامة تبويب أخرى",
+        idle: "لا نشاط من {name} منذ فترة",
+        cameraAndMicPaused: "الكاميرا والميكروفون متوقفان مؤقتًا حتى العودة",
+        cameraPaused: "الكاميرا متوقفة مؤقتًا حتى العودة",
+    },
 };
 
 export default video;

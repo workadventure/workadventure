@@ -1,5 +1,7 @@
 <script lang="ts">
     import { AvailabilityStatus } from "@workadventure/messages";
+    import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { resetAllStatusStoreExcept } from "../../../Rules/StatusRules/statusChangerFunctions";
     import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
     import { availabilityStatusStore } from "../../../Stores/MediaStore";
@@ -12,8 +14,12 @@
     import AvailabilityStatusCircle from "./AvailabilityStatusCircle.svelte";
     import { IconCheck } from "@wa-icons";
 
-    export let statusInformation: Array<StatusInformationInterface>;
-    export let align: "end" | "start" = "start";
+    interface Props {
+        statusInformation: Array<StatusInformationInterface>;
+        align?: "end" | "start";
+    }
+
+    let { statusInformation, align = "start" }: Props = $props();
 
     const handleKeyPress = (e: KeyboardEvent, newStatus: RequestedStatus | AvailabilityStatus.ONLINE | null) => {
         if (newStatus === AvailabilityStatus.ONLINE) newStatus = null;
@@ -24,6 +30,10 @@
     };
     const handleClick = (newStatus: RequestedStatus | AvailabilityStatus.ONLINE | null) => {
         if (newStatus === AvailabilityStatus.ONLINE) newStatus = null;
+        // Enter on a focused button fires a click too, so this covers the keyboard.
+        if (newStatus !== null) {
+            analyticsClient.trackAdminEvent("status.chosen");
+        }
         resetAllStatusStoreExcept(newStatus);
         openedMenuStore.close("profileMenu");
     };
@@ -34,7 +44,7 @@
 
     <HeaderMenuItem label={$LL.actionbar.listStatusTitle.enable()} />
     <!-- Some status (silent, in a meeting...) are locking the status bar to only one option -->
-    {#if [AvailabilityStatus.SPEAKER, AvailabilityStatus.JITSI, AvailabilityStatus.LIVEKIT, AvailabilityStatus.BBB, AvailabilityStatus.DENY_PROXIMITY_MEETING, AvailabilityStatus.SILENT].includes($availabilityStatusStore)}
+    {#if [AvailabilityStatus.LISTENER, AvailabilityStatus.SPEAKER, AvailabilityStatus.JITSI, AvailabilityStatus.LIVEKIT, AvailabilityStatus.BBB, AvailabilityStatus.DENY_PROXIMITY_MEETING, AvailabilityStatus.SILENT, AvailabilityStatus.SOUND_BLOCKED].includes($availabilityStatusStore)}
         <button
             class="status-button group flex px-2 py-1 gap-2 items-center transition-all cursor-pointer text-sm text-neutral-100 w-full pointer-events-auto text-start rounded active:outline-none focus:outline-none"
         >
@@ -52,10 +62,15 @@
                 class="status-button group flex px-2 py-1 gap-2 items-center transition-all cursor-pointer text-sm text-neutral-100 w-full pointer-events-auto text-start rounded active:outline-none focus:outline-none"
                 class:justify-end={align === "end"}
                 class:disabled={$availabilityStatusStore === statusInformationValue.AvailabilityStatus}
-                on:keyup={(e) => {
+                {@attach statusInformationValue.AvailabilityStatus === AvailabilityStatus.DO_NOT_DISTURB &&
+                    onboarding("profileMenu.doNotDisturb")}
+                onkeyup={(e) => {
                     handleKeyPress(e, statusInformationValue.AvailabilityStatus);
                 }}
-                on:click|stopPropagation={() => handleClick(statusInformationValue.AvailabilityStatus)}
+                onclick={(event) => {
+                    event.stopPropagation();
+                    handleClick(statusInformationValue.AvailabilityStatus);
+                }}
             >
                 <AvailabilityStatusCircle
                     cursorType="pointer"

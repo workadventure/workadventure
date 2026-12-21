@@ -12,9 +12,19 @@ import {
     OPID_LOCALE_CLAIM,
     OPID_SCOPE,
     OPID_PROMPT,
+    OPID_LOGIN_BUTTON_PROMPT,
+    OPID_ACCESS_TYPE,
     SECRET_KEY,
     OPID_TAGS_CLAIM,
+    OPID_CLIENT_REDIRECT_LOGOUT_URL,
 } from "../enums/EnvironmentVariable";
+
+const OIDC_COOKIE_OPTIONS = {
+    httpOnly: true,
+    path: "/",
+    sameSite: "lax" as const,
+    maxAge: 10 * 60 * 1000,
+};
 
 custom.setHttpOptionsDefaults({
     timeout: 50000,
@@ -42,7 +52,7 @@ class OpenIDClient {
                 .catch((e) => {
                     // If this fails, let's try with only the openid-configuration configuration.
                     console.info(
-                        "Failed to fetch OIDC configuration for both .well-known/openid-configuration and oauth-authorization-server. Trying .well-known/openid-configuration only."
+                        "Failed to fetch OIDC configuration for both .well-known/openid-configuration and oauth-authorization-server. Trying .well-known/openid-configuration only.",
                     );
                     this.issuerPromise = Issuer.discover(OPID_CLIENT_ISSUER + "/.well-known/openid-configuration")
                         .then((issuer) => {
@@ -70,34 +80,36 @@ class OpenIDClient {
         manuallyTriggered: "true" | undefined,
         chatRoomId: string | undefined,
         providerId: string | undefined,
-        providerScopes: string[] | undefined
-    ): Promise<string> {
+        providerScopes: string[] | undefined,
+        loginHint?: string,
+    ): Promise<{ loginUri: string; state: string; codeVerifier: string }> {
         return this.initClient().then((client) => {
             if (!OPID_SCOPE.includes("email") || !OPID_SCOPE.includes("openid")) {
                 throw new Error("Invalid scope, 'email' and 'openid' are required in OPID_SCOPE.");
             }
 
-            const code_verifier = generators.codeVerifier();
+            const codeVerifier = generators.codeVerifier();
             // store the code_verifier in your framework's session mechanism, if it is a cookie based solution
             // it should be httpOnly (not readable by javascript) and encrypted.
-            res.cookie("code_verifier", this.encrypt(code_verifier), {
-                httpOnly: true, // dont let browser javascript access cookie ever
-                secure: req.secure, // only use cookie over https
+            res.cookie("code_verifier", this.encrypt(codeVerifier), {
+                ...OIDC_COOKIE_OPTIONS,
+                secure: req.secure,
             });
 
             // We also store the state in cookies. The state should not be needed, except for older OpenID client servers that
             // don't understand PKCE
             const state = v4();
             res.cookie("oidc_state", state, {
-                httpOnly: true, // dont let browser javascript access cookie ever
-                secure: req.secure, // only use cookie over https
+                ...OIDC_COOKIE_OPTIONS,
+                secure: req.secure,
             });
 
-            const code_challenge = generators.codeChallenge(code_verifier);
+            const code_challenge = generators.codeChallenge(codeVerifier);
 
-            return client.authorizationUrl({
+            const loginUri = client.authorizationUrl({
                 scope: OPID_SCOPE,
-                prompt: OPID_PROMPT,
+                prompt: manuallyTriggered === "true" ? OPID_LOGIN_BUTTON_PROMPT : OPID_PROMPT,
+                access_type: OPID_ACCESS_TYPE,
                 state: state,
                 //nonce: nonce,
                 playUri,
@@ -108,35 +120,49 @@ class OpenIDClient {
                 chatRoomId,
                 providerId,
                 providerScopes,
+                // Standard OIDC: the provider pre-fills the email on its login page.
+                login_hint: loginHint,
                 code_challenge,
                 code_challenge_method: "S256",
             });
+            return {
+                loginUri,
+                state,
+                codeVerifier,
+            };
         });
     }
 
     public getUserInfo(
         req: Request,
         res: Response,
-        playUri: string
+        playUri: string,
+        desktopTransaction?: {
+            state: string;
+            codeVerifier: string;
+        },
     ): Promise<{
         tags: string[] | undefined;
         email: string;
         sub: string;
         access_token: string;
+        encrypted_refresh_token: string | undefined;
+        id_token: string | undefined;
         username: string;
         locale: string;
         matrix_url: string | undefined;
         matrix_identity_provider: string | undefined;
+        matrix_local_part: string | undefined;
     }> {
         const fullUrl = req.url;
         const cookies = req.cookies;
 
-        if (typeof cookies?.code_verifier !== "string") {
+        if (!desktopTransaction && typeof cookies?.code_verifier !== "string") {
             throw new Error("code verifier doesn't exist");
         }
 
-        const code_verifier = this.decrypt(cookies.code_verifier);
-        const state = cookies.oidc_state;
+        const code_verifier = desktopTransaction?.codeVerifier ?? this.decrypt(cookies.code_verifier);
+        const state = desktopTransaction?.state ?? cookies.oidc_state;
 
         return this.initClient().then((client) => {
             const params = client.callbackParams(fullUrl);
@@ -165,23 +191,52 @@ class OpenIDClient {
                             email: res.email ?? "",
                             sub: res.sub,
                             access_token: tokenSet.access_token ?? "",
-                            username: res[OPID_USERNAME_CLAIM] as string,
-                            locale: res[OPID_LOCALE_CLAIM] as string,
-                            tags: res[OPID_TAGS_CLAIM] as string[],
+                            encrypted_refresh_token: tokenSet.refresh_token
+                                ? this.encrypt(tokenSet.refresh_token)
+                                : undefined,
+                            id_token: tokenSet.id_token,
+                            ...userClaims(res),
                             matrix_url: res.matrix_url as string | undefined,
                             matrix_identity_provider: res.matrix_identity_provider as string | undefined,
+                            // Matrix localpart of the user, in the id_token when OPID_SCOPE includes "matrix"
+                            // (WorkAdventure admin). Lets the chat login refuse a session of another account.
+                            matrix_local_part: getMatrixLocalPart(
+                                tokenSet.id_token ? tokenSet.claims().matrix_local_part : undefined,
+                            ),
                         };
                     });
             });
         });
     }
 
-    public logoutUser(token: string): Promise<void> {
-        return this.initClient().then((client) => {
-            if (!client.metadata.revocation_endpoint) {
-                return;
-            }
-            return client.revoke(token);
+    public async logoutUser(token: string, encryptedRefreshToken?: string): Promise<void> {
+        const client = await this.initClient();
+        if (!client.metadata.revocation_endpoint) {
+            return;
+        }
+        await client.revoke(token);
+
+        if (!encryptedRefreshToken) {
+            return;
+        }
+        await client.revoke(this.decrypt(encryptedRefreshToken), "refresh_token").catch((err) => {
+            console.warn("Could not revoke the OpenID Connect refresh token on logout", err);
+        });
+    }
+
+    /**
+     * The provider's sign-out (OpenID Connect RP-Initiated Logout), if it has one: it sends the user back to
+     * /logout-callback with the state.
+     */
+    public async endSessionUrl(idTokenHint: string | undefined, state: string): Promise<string | undefined> {
+        const client = await this.initClient();
+        if (!client.issuer.metadata.end_session_endpoint) {
+            return undefined;
+        }
+        return client.endSessionUrl({
+            id_token_hint: idTokenHint,
+            post_logout_redirect_uri: OPID_CLIENT_REDIRECT_LOGOUT_URL,
+            state,
         });
     }
 
@@ -189,6 +244,51 @@ class OpenIDClient {
         return this.initClient().then((client) => {
             return client.userinfo(token);
         });
+    }
+
+    public async checkTokenAuthWithRefresh(
+        accessToken: string,
+        encryptedRefreshToken: string | undefined,
+    ): Promise<{
+        userInfo: IntrospectionResponse;
+        claims: ReturnType<typeof userClaims>;
+        accessToken: string;
+        encryptedRefreshToken: string | undefined;
+        refreshed: boolean;
+    }> {
+        try {
+            const userInfo = await this.checkTokenAuth(accessToken);
+            return {
+                userInfo,
+                claims: userClaims(userInfo),
+                accessToken,
+                encryptedRefreshToken,
+                refreshed: false,
+            };
+        } catch (err) {
+            if (!encryptedRefreshToken || !isExpiredTokenError(err)) {
+                throw err;
+            }
+
+            const client = await this.initClient();
+            const tokenSet = await client.refresh(this.decrypt(encryptedRefreshToken));
+            if (!tokenSet.access_token) {
+                throw new Error("The OpenID Connect provider returned no access token when refreshing", {
+                    cause: err,
+                });
+            }
+
+            const userInfo = await this.checkTokenAuth(tokenSet.access_token);
+            return {
+                userInfo,
+                claims: userClaims(userInfo),
+                accessToken: tokenSet.access_token,
+                encryptedRefreshToken: tokenSet.refresh_token
+                    ? this.encrypt(tokenSet.refresh_token)
+                    : encryptedRefreshToken,
+                refreshed: true,
+            };
+        }
     }
 
     private encrypt(text: string): string {
@@ -220,4 +320,24 @@ class OpenIDClient {
     }
 }
 
+function userClaims(userInfo: Record<string, unknown>) {
+    return {
+        username: userInfo[OPID_USERNAME_CLAIM] as string,
+        locale: userInfo[OPID_LOCALE_CLAIM] as string,
+        tags: userInfo[OPID_TAGS_CLAIM] as string[],
+    };
+}
+
+function isExpiredTokenError(err: unknown): boolean {
+    if (typeof err !== "object" || err === null) {
+        return false;
+    }
+    const { error, response } = err as { error?: unknown; response?: { statusCode?: unknown } };
+    return error === "invalid_token" || error === "invalid_grant" || response?.statusCode === 401;
+}
+
 export const openIDClient = new OpenIDClient();
+
+function getMatrixLocalPart(claim: unknown): string | undefined {
+    return typeof claim === "string" && claim !== "" ? claim : undefined;
+}

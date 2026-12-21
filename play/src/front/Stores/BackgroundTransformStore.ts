@@ -1,17 +1,25 @@
-import { writable, derived } from "svelte/store";
+import { writable, derived, readable, get } from "svelte/store";
+import type { CameraBackgroundData } from "@workadventure/messages";
 import { localUserStore } from "../Connection/LocalUserStore";
-import type { BackgroundConfig, BackgroundMode } from "../WebRtc/BackgroundProcessor/createBackgroundTransformer";
+import {
+    getBackgroundProcessingUnsupportedReason,
+    isBackgroundMode,
+    type BackgroundConfig,
+    type BackgroundMode,
+} from "../WebRtc/BackgroundProcessor/createBackgroundTransformer";
 import { analyticsClient } from "../Administration/AnalyticsClient";
+import { currentRoomStore } from "./CurrentRoomStore";
 
 /**
  * Store for background transformation settings
  */
 function createBackgroundConfigStore() {
+    // A stored mode that no longer exists (e.g. the removed "video" mode) falls back to "none".
+    const storedMode = localUserStore.getBackgroundMode();
     const initialConfig: BackgroundConfig = {
-        mode: (localUserStore.getBackgroundMode() as BackgroundMode) || "none", // Default to blur for testing
-        blurAmount: localUserStore.getBackgroundBlurAmount() || 15, // Nice blur amount for testing
+        mode: isBackgroundMode(storedMode) ? storedMode : "none",
+        blurAmount: localUserStore.getBackgroundBlurAmount() || 15,
         backgroundImage: localUserStore.getBackgroundImage() || undefined,
-        backgroundVideo: localUserStore.getBackgroundVideo() || undefined,
     };
 
     const { subscribe, set, update } = writable<BackgroundConfig>(initialConfig);
@@ -22,7 +30,7 @@ function createBackgroundConfigStore() {
             update((config) => {
                 const newConfig = { ...config, mode };
                 localUserStore.setBackgroundMode(mode);
-                analyticsClient.settingBackground(mode);
+                analyticsClient.trackAdminEvent("settings.background.changed", { backgroundType: mode });
                 return newConfig;
             });
         },
@@ -38,14 +46,7 @@ function createBackgroundConfigStore() {
                 const newConfig = { ...config, backgroundImage: imageUrl, mode: "image" as BackgroundMode };
                 localUserStore.setBackgroundImage(imageUrl);
                 localUserStore.setBackgroundMode("image");
-                return newConfig;
-            });
-        },
-        setBackgroundVideo: (videoUrl: string) => {
-            update((config) => {
-                const newConfig = { ...config, backgroundVideo: videoUrl, mode: "video" as BackgroundMode };
-                localUserStore.setBackgroundVideo(videoUrl);
-                localUserStore.setBackgroundMode("video");
+                analyticsClient.trackAdminEvent("settings.background.changed", { backgroundType: "image" });
                 return newConfig;
             });
         },
@@ -64,95 +65,54 @@ export const backgroundConfigStore = createBackgroundConfigStore();
  */
 export const backgroundProcessingEnabledStore = derived(
     backgroundConfigStore,
-    ($backgroundConfig) => $backgroundConfig.mode !== "none"
+    ($backgroundConfig) => $backgroundConfig.mode !== "none",
 );
 
-/**
- * Store indicating if MediaPipe is supported
- */
-export const mediaPipeSupported = writable(true); // Will be updated after checking browser support
+let supported: boolean | undefined;
 
 /**
- * Predefined background options
+ * Whether this device can run background effects at all. Probed once, on first subscription (it creates a WebGL2
+ * context), so opening the settings panel, or the tip about them, is what pays for it.
  */
-export const backgroundPresets = {
-    images: [
-        {
-            name: "library",
-            url: "./static/images/background/library.jpg",
-            thumbnail: "./static/images/background/thumbnail/library.jpg",
-        },
-        {
-            name: "Office",
-            url: "./static/images/background/office.jpg",
-            thumbnail: "./static/images/background/thumbnail/office.jpg",
-        },
-        {
-            name: "Office 2",
-            url: "./static/images/background/office_2.jpg",
-            thumbnail: "./static/images/background/thumbnail/office_2.jpg",
-        },
-        {
-            name: "Pixel Art",
-            url: "./static/images/background/pixel_art.jpg",
-            thumbnail: "./static/images/background/thumbnail/pixel_art.jpg",
-        },
-        {
-            name: "Paysage",
-            url: "./static/images/background/paysage.jpg",
-            thumbnail: "./static/images/background/thumbnail/paysage.jpg",
-        },
-        {
-            name: "Paysage 2",
-            url: "./static/images/background/paysage_2.jpg",
-            thumbnail: "./static/images/background/thumbnail/paysage_2.jpg",
-        },
-        {
-            name: "Paysage 3",
-            url: "./static/images/background/paysage_3.jpg",
-            thumbnail: "./static/images/background/thumbnail/paysage_3.jpg",
-        },
-        {
-            name: "Paysage 4",
-            url: "./static/images/background/paysage_4.jpg",
-            thumbnail: "./static/images/background/thumbnail/paysage_4.jpg",
-        },
-        {
-            name: "Milkyway",
-            url: "./static/images/background/Milkyway.jpg",
-            thumbnail: "./static/images/background/thumbnail/Milkyway.jpg",
-        },
-        {
-            name: "Chetwode Blue",
-            url: "./static/images/background/ChetwodeBlue.jpg",
-            thumbnail: "./static/images/background/thumbnail/ChetwodeBlue.jpg",
-        },
-        {
-            name: "Fuchsia",
-            url: "./static/images/background/Fuchsia.jpg",
-            thumbnail: "./static/images/background/thumbnail/Fuchsia.jpg",
-        },
-        {
-            name: "Ronchi",
-            url: "./static/images/background/Ronchi.jpg",
-            thumbnail: "./static/images/background/thumbnail/Ronchi.jpg",
-        },
-    ],
-    videos: [
-        {
-            name: "Waterfall",
-            url: "./static/Videos/background/waterfall.mp4",
-            thumbnail: "./static/Videos/background/thumbnail/waterfall.jpg",
-        },
-        {
-            name: "Stars",
-            url: "./static/Videos/background/stars.mp4",
-            thumbnail: "./static/Videos/background/thumbnail/stars.jpg",
-        },
-        {
-            name: "Matrix",
-            url: "./static/Videos/background/matrix.mp4",
-            thumbnail: "./static/Videos/background/thumbnail/matrix.jpg",
-        },
-    ],
-};
+export const backgroundProcessingSupportedStore = readable(true, (set) => {
+    supported ??= getBackgroundProcessingUnsupportedReason() === null;
+    set(supported);
+});
+
+/** Offered when the admin sends no list. An admin may list these paths too, so don't rename the files. */
+const defaultBackgroundImages: CameraBackgroundData[] = [
+    "library.jpg",
+    "office.jpg",
+    "office_2.jpg",
+    "pixel_art.jpg",
+    "paysage.jpg",
+    "paysage_2.jpg",
+    "paysage_3.jpg",
+    "paysage_4.jpg",
+    "Milkyway.jpg",
+    "ChetwodeBlue.jpg",
+    "Fuchsia.jpg",
+    "Ronchi.jpg",
+].map((file) => ({
+    url: `./static/images/background/${file}`,
+    thumbnailUrl: `./static/images/background/thumbnail/${file}`,
+}));
+
+/** The background images offered in the settings panel: the world's list, or the built-in images without one. */
+export const availableBackgroundImagesStore = derived(
+    currentRoomStore,
+    ($room) => $room?.cameraBackgrounds ?? defaultBackgroundImages,
+);
+
+// Once the world's list is known, a selected image the world no longer offers falls back to no background.
+// Lives as long as the app, like the store itself.
+// eslint-disable-next-line svelte/no-ignored-unsubscribe
+currentRoomStore.subscribe(($room) => {
+    if (!$room) return;
+    const config = get(backgroundConfigStore);
+    if (config.mode !== "image") return;
+    const images = $room.cameraBackgrounds ?? defaultBackgroundImages;
+    if (!images.some((image) => image.url === config.backgroundImage)) {
+        backgroundConfigStore.reset();
+    }
+});

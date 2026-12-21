@@ -1,18 +1,15 @@
+import { isDeepStrictEqual } from "util";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
-import _ from "lodash";
 import type {
     AreaData,
     AtLeast,
     EntityCoordinates,
     EntityDataProperties,
-    EntityDimensions,
     WAMEntityData,
 } from "@workadventure/map-editor";
 import {
     AreaDataProperties,
-    CreateAreaCommand,
-    CreateEntityCommand,
     EntityPermissions,
     UpdateWAMMetadataCommand,
     UpdateWAMSettingCommand,
@@ -33,17 +30,18 @@ import { ModifyCustomEntityMapStorageCommand } from "./Commands/Entity/ModifyCus
 import { UploadEntityMapStorageCommand } from "./Commands/Entity/UploadEntityMapStorageCommand";
 import { entitiesManager } from "./EntitiesManager";
 import { mapsManager } from "./MapsManager";
-import { mapPathUsingDomainWithPrefix } from "./Services/PathMapper";
-import { LockByKey } from "./Services/LockByKey";
+import { mapPathUsingUrl } from "./Services/PathMapper";
 import { DeleteAreaMapStorageCommand } from "./Commands/Area/DeleteAreaMapStorageCommand";
 import { UpdateAreaMapStorageCommand } from "./Commands/Area/UpdateAreaMapStorageCommand";
+import { CreateAreaMapStorageCommand } from "./Commands/Area/CreateAreaMapStorageCommand";
+import { CreateEntityMapStorageCommand } from "./Commands/Entity/CreateEntityMapStorageCommand";
 import { DeleteEntityMapStorageCommand } from "./Commands/Entity/DeleteEntityMapStorageCommand";
 import { UploadFileMapStorageCommand } from "./Commands/File/UploadFileMapStorageCommand";
 import { hookManager } from "./Modules/HookManager";
 import { UpdateEntityMapStorageCommand } from "./Commands/Entity/UpdateEntityMapStorageCommand";
 import { isModifyAreaMessageOnlyClaim } from "./Services/isModifyAreaMessageOnlyClaim";
-
-const editionLocks = new LockByKey<string>();
+import { canUserEditCustomEntity } from "./Services/canUserEditCustomEntity";
+import { CustomEntityCollectionService } from "./Services/CustomEntityCollectionService";
 
 /**
  * List of commands that can be executed even if the user does not have edit rights on the map
@@ -66,21 +64,28 @@ const mapStorageServer: MapStorageServer = {
     },
     handleClearAfterUpload(
         call: ServerUnaryCall<MapStorageClearAfterUploadMessage, Empty>,
-        callback: sendUnaryData<Empty>
+        callback: sendUnaryData<Empty>,
     ): void {
-        const wamUrl = call.request.wamUrl;
-        const url = new URL(wamUrl);
-        const wamKey = mapPathUsingDomainWithPrefix(url.pathname, url.hostname);
-        mapsManager.clearAfterUpload(wamKey);
-        callback(null);
+        try {
+            const wamUrl = call.request.wamUrl;
+            const url = new URL(wamUrl);
+            const wamKey = mapPathUsingUrl(url);
+            mapsManager.clearAfterUpload(wamKey);
+            callback(null);
+        } catch (e: unknown) {
+            const error = asError(e);
+            console.error(`[${new Date().toISOString()}] An error occurred in handleClearAfterUpload`, e);
+            Sentry.captureException(e);
+            callback({ name: "MapStorageError", message: error.message }, null);
+        }
     },
     handleUpdateMapToNewestMessage(
         call: ServerUnaryCall<UpdateMapToNewestWithKeyMessage, Empty>,
-        callback: sendUnaryData<EditMapCommandsArrayMessage>
+        callback: sendUnaryData<EditMapCommandsArrayMessage>,
     ): void {
         try {
             const mapUrl = new URL(call.request.mapKey);
-            const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            const mapKey = mapPathUsingUrl(mapUrl);
             const updateMapToNewestMessage = call.request.updateMapToNewestMessage;
             if (!updateMapToNewestMessage) {
                 callback({ name: "MapStorageError", message: "UpdateMapToNewest message does not exist" }, null);
@@ -106,7 +111,7 @@ const mapStorageServer: MapStorageServer = {
 
     handleEditMapCommandWithKeyMessage(
         call: ServerUnaryCall<EditMapCommandWithKeyMessage, Empty>,
-        callback: sendUnaryData<EditMapCommandMessage>
+        callback: sendUnaryData<EditMapCommandMessage>,
     ): void {
         (async () => {
             const editMapCommandMessage = call.request.editMapCommandMessage;
@@ -117,9 +122,9 @@ const mapStorageServer: MapStorageServer = {
 
             // The mapKey is the complete URL to the map. Let's map it to our virtual path.
             const mapUrl = new URL(call.request.mapKey);
-            const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            const mapKey = mapPathUsingUrl(mapUrl);
 
-            await editionLocks.waitForLock(mapKey, async () => {
+            await mapsManager.waitForLock(mapKey, async () => {
                 const editMapCommandMessage = call.request.editMapCommandMessage;
                 if (!editMapCommandMessage || !editMapCommandMessage.editMapMessage?.message) {
                     callback({ name: "MapStorageError", message: "EditMapCommand message does not exist" }, null);
@@ -131,16 +136,32 @@ const mapStorageServer: MapStorageServer = {
                 const { connectedUserTags, userCanEdit, userUUID } = call.request;
 
                 const gameMapAreas = wamFile.getGameMapAreas();
-                const entityCommandPermissions = gameMapAreas
-                    ? new EntityPermissions(gameMapAreas, connectedUserTags, userCanEdit, userUUID)
-                    : undefined;
+                const entityPermissions = new EntityPermissions(gameMapAreas, connectedUserTags, userCanEdit, userUUID);
+                // Rights on an entity are checked at its top-left corner: it is the only point of the entity
+                // map-storage knows. The WAM does not store entity sizes and the size sent by the client cannot
+                // be trusted (a fake size would move the "center" into the user's zone).
+                const assertCanEditEntityAt = (position: EntityCoordinates, action: string) => {
+                    if (!entityPermissions.canEdit(position)) {
+                        throw new Error(
+                            `User ${userUUID} is not allowed to ${action} at (${position.x}, ${position.y}) on map ${mapUrl}`,
+                        );
+                    }
+                };
+                // Uploads are not tied to a position: any editor access is enough (same rule as the front).
+                const assertHasEditorAccess = (action: string) => {
+                    if (!userCanEdit && !gameMapAreas.isGameMapContainsSpecificAreas(userUUID, connectedUserTags)) {
+                        throw new Error(
+                            `User ${userUUID} has no editor access and is not allowed to ${action} on map ${mapUrl}`,
+                        );
+                    }
+                };
 
                 const commandId = editMapCommandMessage.id;
 
                 if (!userCanEdit && !COMMANDS_ACCESSIBLE_WITHOUT_CAN_EDIT.has(editMapMessage.$case)) {
                     // A user tried to bypass security!
                     throw new Error(
-                        `User ${userUUID} is not allowed to edit the map but tried to execute command: ${editMapMessage.$case} on map ${mapUrl}`
+                        `User ${userUUID} is not allowed to edit the map but tried to execute command: ${editMapMessage.$case} on map ${mapUrl}`,
                     );
                 }
 
@@ -153,7 +174,7 @@ const mapStorageServer: MapStorageServer = {
                             // (e.g., personal area data) or a WAM section accessible to all users.
                             if (!isModifyAreaMessageOnlyClaim(message, userUUID, existingArea)) {
                                 throw new Error(
-                                    `User ${userUUID} is not allowed to edit the map and this modification is not a valid claim or revoke on map ${mapUrl}`
+                                    `User ${userUUID} is not allowed to edit the map and this modification is not a valid claim or revoke on map ${mapUrl}`,
                                 );
                             }
                         }
@@ -175,8 +196,8 @@ const mapStorageServer: MapStorageServer = {
                                     commandId,
                                     area,
                                     hookManager,
-                                    mapUrl.hostname
-                                )
+                                    mapUrl.hostname,
+                                ),
                             );
 
                             const newAreaData = wamFile.getGameMapAreas().getArea(message.id);
@@ -186,30 +207,36 @@ const mapStorageServer: MapStorageServer = {
                                     AreaDataProperties.safeParse(editMapMessage.modifyAreaMessage.properties).data ||
                                     [];
 
-                                const oldServerData = oldPropertiesParsed.reduce((acc, currProperty) => {
-                                    if (currProperty.serverData) {
-                                        acc.push({
-                                            id: currProperty.id,
-                                            serverData: currProperty.serverData,
-                                        });
-                                    }
+                                const oldServerData = oldPropertiesParsed.reduce(
+                                    (acc, currProperty) => {
+                                        if (currProperty.serverData) {
+                                            acc.push({
+                                                id: currProperty.id,
+                                                serverData: currProperty.serverData,
+                                            });
+                                        }
 
-                                    return acc;
-                                }, [] as { id: string; serverData: unknown }[]);
+                                        return acc;
+                                    },
+                                    [] as { id: string; serverData: unknown }[],
+                                );
 
-                                const newServerData = newAreaData.properties.reduce((acc, currProperty) => {
-                                    if (currProperty.serverData) {
-                                        acc.push({
-                                            id: currProperty.id,
-                                            serverData: currProperty.serverData,
-                                        });
-                                    }
-                                    return acc;
-                                }, [] as { id: string; serverData: unknown }[]);
+                                const newServerData = newAreaData.properties.reduce(
+                                    (acc, currProperty) => {
+                                        if (currProperty.serverData) {
+                                            acc.push({
+                                                id: currProperty.id,
+                                                serverData: currProperty.serverData,
+                                            });
+                                        }
+                                        return acc;
+                                    },
+                                    [] as { id: string; serverData: unknown }[],
+                                );
 
                                 editMapMessage.modifyAreaMessage = {
                                     ...newAreaData,
-                                    modifyServerData: !_.isEqual(oldServerData, newServerData),
+                                    modifyServerData: !isDeepStrictEqual(oldServerData, newServerData),
                                 };
                             }
                         } else {
@@ -219,15 +246,24 @@ const mapStorageServer: MapStorageServer = {
                     }
                     case "createAreaMessage": {
                         const message = editMapMessage.createAreaMessage;
-                        const areaObjectConfig: AreaData = {
-                            ...message,
-                            visible: true,
-                        };
-                        await mapsManager.executeCommand(
-                            mapKey,
-                            mapUrl.host,
-                            new CreateAreaCommand(wamFile, areaObjectConfig, commandId)
+                        const { id, x, y, width, height, name } = message;
+                        const properties = message.properties as AreaDataProperties;
+                        const areaObjectConfig: AreaData = { id, x, y, width, height, name, properties, visible: true };
+                        const command = new CreateAreaMapStorageCommand(
+                            wamFile,
+                            areaObjectConfig,
+                            commandId,
+                            hookManager,
+                            mapUrl.hostname,
                         );
+                        await mapsManager.executeCommand(mapKey, mapUrl.host, command);
+                        if (command.propertiesChangedByHooks) {
+                            editMapMessage.createAreaMessage = {
+                                ...message,
+                                properties: command.getProperties(),
+                                modifyServerData: true,
+                            };
+                        }
                         break;
                     }
                     case "deleteAreaMessage": {
@@ -240,8 +276,8 @@ const mapStorageServer: MapStorageServer = {
                                 message.id,
                                 commandId,
                                 mapUrl.hostname,
-                                hookManager
-                            )
+                                hookManager,
+                            ),
                         );
                         break;
                     }
@@ -257,16 +293,8 @@ const mapStorageServer: MapStorageServer = {
                         }
                         const entity = wamFile.getGameMapEntities().getEntity(message.id);
                         if (entity) {
-                            const { x, y, width, height } = message;
-                            if (
-                                entityCommandPermissions &&
-                                !entityCommandPermissions.canEdit(
-                                    getEntityCenterCoordinates({ x, y }, { width, height })
-                                )
-                            ) {
-                                Sentry.captureException("User is not allowed to modify the entity on map");
-                                break;
-                            }
+                            assertCanEditEntityAt(entity, `modify the entity ${message.id}`);
+                            assertCanEditEntityAt(message, `move the entity ${message.id}`);
                             await mapsManager.executeCommand(
                                 mapKey,
                                 mapUrl.host,
@@ -277,8 +305,8 @@ const mapStorageServer: MapStorageServer = {
                                     commandId,
                                     entity,
                                     hookManager,
-                                    mapUrl.hostname
-                                )
+                                    mapUrl.hostname,
+                                ),
                             );
                         } else {
                             console.info(`[${new Date().toISOString()}] Could not find entity with id: ${message.id}`);
@@ -287,37 +315,42 @@ const mapStorageServer: MapStorageServer = {
                     }
                     case "createEntityMessage": {
                         const message = editMapMessage.createEntityMessage;
-                        const { x, y, width, height } = message;
-                        if (
-                            entityCommandPermissions &&
-                            !entityCommandPermissions.canEdit(getEntityCenterCoordinates({ x, y }, { width, height }))
-                        ) {
-                            Sentry.captureException("User is not allowed to create entity on map");
-                            break;
-                        }
-                        await mapsManager.executeCommand(
-                            mapKey,
-                            mapUrl.host,
-                            new CreateEntityCommand(
-                                wamFile,
-                                message.id,
-                                {
-                                    prefabRef: {
-                                        id: message.prefabId,
-                                        collectionName: message.collectionName,
-                                    },
-                                    x: message.x,
-                                    y: message.y,
-                                    properties: message.properties as EntityDataProperties,
-                                    name: message.name,
+                        assertCanEditEntityAt(message, "create an entity");
+                        const command = new CreateEntityMapStorageCommand(
+                            wamFile,
+                            message.id,
+                            {
+                                prefabRef: {
+                                    id: message.prefabId,
+                                    collectionName: message.collectionName,
                                 },
-                                commandId
-                            )
+                                x: message.x,
+                                y: message.y,
+                                properties: message.properties as EntityDataProperties,
+                                name: message.name,
+                            },
+                            commandId,
+                            hookManager,
+                            mapUrl.hostname,
                         );
+                        await mapsManager.executeCommand(mapKey, mapUrl.host, command);
+                        if (command.propertiesChangedByHooks) {
+                            editMapMessage.createEntityMessage = {
+                                ...message,
+                                properties: command.getProperties(),
+                                modifyServerData: true,
+                            };
+                        }
                         break;
                     }
                     case "deleteEntityMessage": {
                         const message = editMapMessage.deleteEntityMessage;
+                        const entity = wamFile.getGameMapEntities().getEntity(message.id);
+                        // An entity that is already gone (concurrent edit) is not checked: the delete is a no-op
+                        // that is still dispatched so that every client converges.
+                        if (entity) {
+                            assertCanEditEntityAt(entity, `delete the entity ${message.id}`);
+                        }
                         await mapsManager.executeCommand(
                             mapKey,
                             mapUrl.host,
@@ -326,29 +359,54 @@ const mapStorageServer: MapStorageServer = {
                                 message.id,
                                 commandId,
                                 mapUrl.hostname,
-                                hookManager
-                            )
+                                hookManager,
+                            ),
                         );
                         break;
                     }
                     case "uploadEntityMessage": {
+                        assertHasEditorAccess("upload a custom entity");
                         const uploadEntityMessage = editMapMessage.uploadEntityMessage;
+                        // The uploader owns the entity. We overwrite whatever the client sent, and we do it on the
+                        // message itself so that the value is persisted, queued and broadcast to every other client.
+                        uploadEntityMessage.ownerId = userUUID;
                         await entitiesManager.executeCommand(
-                            new UploadEntityMapStorageCommand(uploadEntityMessage, mapUrl.hostname)
+                            new UploadEntityMapStorageCommand(uploadEntityMessage, mapUrl.hostname),
                         );
                         break;
                     }
                     case "modifyCustomEntityMessage": {
                         const modifyCustomEntityMessage = editMapMessage.modifyCustomEntityMessage;
+                        await assertUserCanEditCustomEntity(
+                            mapUrl,
+                            modifyCustomEntityMessage.id,
+                            userUUID,
+                            userCanEdit,
+                            "modify",
+                        );
                         await entitiesManager.executeCommand(
-                            new ModifyCustomEntityMapStorageCommand(modifyCustomEntityMessage, mapUrl.hostname)
+                            new ModifyCustomEntityMapStorageCommand(modifyCustomEntityMessage, mapUrl.hostname),
                         );
                         break;
                     }
                     case "deleteCustomEntityMessage": {
                         const deleteCustomEntityMessage = editMapMessage.deleteCustomEntityMessage;
+                        // This check must happen before the command runs: DeleteCustomEntityCommand.execute()
+                        // mutates the in-memory WAM before touching the collection file, so throwing from
+                        // deeper down would leave map-storage with a corrupted WAM.
+                        await assertUserCanEditCustomEntity(
+                            mapUrl,
+                            deleteCustomEntityMessage.id,
+                            userUUID,
+                            userCanEdit,
+                            "delete",
+                        );
                         await entitiesManager.executeCommand(
-                            new DeleteCustomEntityMapStorageCommand(deleteCustomEntityMessage, wamFile, mapUrl.hostname)
+                            new DeleteCustomEntityMapStorageCommand(
+                                deleteCustomEntityMessage,
+                                wamFile,
+                                mapUrl.hostname,
+                            ),
                         );
                         break;
                     }
@@ -358,7 +416,7 @@ const mapStorageServer: MapStorageServer = {
                         await mapsManager.executeCommand(
                             mapKey,
                             mapUrl.host,
-                            new UpdateWAMSettingCommand(wam, message, commandId)
+                            new UpdateWAMSettingCommand(wam, message, commandId),
                         );
                         break;
                     }
@@ -372,14 +430,15 @@ const mapStorageServer: MapStorageServer = {
                         await mapsManager.executeCommand(
                             mapKey,
                             mapUrl.host,
-                            new UpdateWAMMetadataCommand(wam, message, commandId)
+                            new UpdateWAMMetadataCommand(wam, message, commandId),
                         );
                         break;
                     }
                     case "uploadFileMessage": {
+                        assertHasEditorAccess("upload a file");
                         const uploadFileMessage = editMapMessage.uploadFileMessage;
                         await entitiesManager.executeCommand(
-                            new UploadFileMapStorageCommand(uploadFileMessage, mapUrl.hostname)
+                            new UploadFileMapStorageCommand(uploadFileMessage, mapUrl.hostname),
                         );
                         editMapMessage.uploadFileMessage.file = new Uint8Array(0);
                         break;
@@ -410,6 +469,31 @@ const mapStorageServer: MapStorageServer = {
     },
 };
 
+/**
+ * Throws unless the user is allowed to modify or delete the given custom entity.
+ *
+ * The thrown error is turned into an errorCommandMessage that is sent back to the sender only, and
+ * the command is neither applied nor broadcast.
+ */
+async function assertUserCanEditCustomEntity(
+    mapUrl: URL,
+    entityId: string,
+    userUUID: string,
+    userCanEdit: boolean,
+    action: "modify" | "delete",
+): Promise<void> {
+    if (userCanEdit) {
+        // Short-circuit so that we do not read the collection file for users who are allowed anyway.
+        return;
+    }
+    const entity = await new CustomEntityCollectionService(mapUrl.hostname).getEntity(entityId);
+    if (!canUserEditCustomEntity(entity, userUUID, userCanEdit)) {
+        throw new Error(
+            `User ${userUUID} is not allowed to ${action} the custom entity ${entityId} on map ${mapUrl.toString()}: only its creator or a user with map edit rights can.`,
+        );
+    }
+}
+
 function getMessageFromError(error: unknown): string {
     if (error instanceof Error) {
         return error.message;
@@ -418,13 +502,6 @@ function getMessageFromError(error: unknown): string {
     } else {
         return "Unknown error";
     }
-}
-
-function getEntityCenterCoordinates(entityCoordinates: EntityCoordinates, entityDimensions: EntityDimensions) {
-    return {
-        x: entityCoordinates.x + entityDimensions.width * 0.5,
-        y: entityCoordinates.y + entityDimensions.height * 0.5,
-    };
 }
 
 export { mapStorageServer };

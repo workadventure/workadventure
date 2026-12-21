@@ -1,6 +1,5 @@
 <script lang="ts">
-    import type { Readable } from "svelte/store";
-    import { derived, readable } from "svelte/store";
+    import { derived } from "svelte/store";
     import {
         createVisibleTranscriptionSegmentsStore,
         DEFAULT_FINAL_SEGMENT_TTL_MS,
@@ -11,7 +10,11 @@
         LiveKitTranscriptionState,
     } from "../../Livekit/LiveKitTranscriptionTypes";
 
-    export let transcriptionStateStore: LiveKitTranscriptionState | undefined;
+    interface Props {
+        transcriptionStateStore: LiveKitTranscriptionState;
+    }
+
+    let { transcriptionStateStore }: Props = $props();
 
     type SubtitleLine = {
         segmentId: string;
@@ -33,16 +36,15 @@
             .filter((line) => line.text.length > 0);
     }
 
-    const visibleSegmentsStore: Readable<LiveKitTranscriptionSegmentState[]> = transcriptionStateStore
-        ? createVisibleTranscriptionSegmentsStore(transcriptionStateStore, {
-              finalSegmentTtlMs: DEFAULT_FINAL_SEGMENT_TTL_MS,
-              maxSegments: DEFAULT_VISIBLE_TRANSCRIPTION_MAX_SEGMENTS,
-          })
-        : readable([]);
-
-    const subtitleLinesStore = derived(visibleSegmentsStore, (visibleSegments) => {
-        return toSubtitleLines(visibleSegments);
-    });
+    const subtitleLinesStore = $derived(
+        derived(
+            createVisibleTranscriptionSegmentsStore(transcriptionStateStore, {
+                finalSegmentTtlMs: DEFAULT_FINAL_SEGMENT_TTL_MS,
+                maxSegments: DEFAULT_VISIBLE_TRANSCRIPTION_MAX_SEGMENTS,
+            }),
+            toSubtitleLines,
+        ),
+    );
 </script>
 
 {#if $subtitleLinesStore.length > 0}

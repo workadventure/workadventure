@@ -1,6 +1,6 @@
 /*eslint-disable @typescript-eslint/no-explicit-any*/
 
-import { PassThrough } from "node:stream";
+import { PassThrough } from "stream";
 import { Metadata } from "@grpc/grpc-js";
 import { Status } from "@grpc/grpc-js/build/src/constants";
 import { describe, test, expect, vi, beforeAll, it, beforeEach } from "vitest";
@@ -62,12 +62,12 @@ describe("RoomApiServer", () => {
                                         code: Status.NOT_FOUND,
                                         message: "Variable not found",
                                     },
-                                    null
+                                    null,
                                 );
                             },
                             saveVariable: (
                                 request: SaveVariableRequest,
-                                callback: (error: any, response: any) => void
+                                callback: (error: any, response: any) => void,
                             ) => {
                                 if (
                                     request.room ===
@@ -82,7 +82,7 @@ describe("RoomApiServer", () => {
                                         code: Status.NOT_FOUND,
                                         message: "Variable not found",
                                     },
-                                    null
+                                    null,
                                 );
                             },
                             listenVariable: (request: VariableRequest) => {

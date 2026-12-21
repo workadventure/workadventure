@@ -8,18 +8,28 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     close: "Schließen",
     login: "Anmelden",
     map: "Werkzeuge",
+    participantListPlaceholder: "Teilnehmerliste",
+    participantSendMessage: "Nachricht senden",
+    participantInviteUser: "Benutzer einladen",
+    participantExitFullscreen: "Vollbild beenden",
+    participantShowList: "Teilnehmerliste anzeigen",
+    participantHideList: "Teilnehmerliste ausblenden",
     profil: "Ihren Namen bearbeiten",
-    startScreenSharing: "Bildschirmfreigabe starten",
-    stopScreenSharing: "Bildschirmfreigabe beenden",
-    screenSharingMode: "Bildschirmfreigabemodus",
     calendar: "Kalender",
     todoList: "Aufgabenliste",
     woka: "Ihr Avatar anpassen",
     companion: "Begleiter hinzufügen",
-    test: "Meine Einstellungen testen",
     editCamMic: "Kamera / Mikrofon bearbeiten",
     allSettings: "Alle Einstellungen",
-    globalMessage: "Globale Nachricht senden",
+    installPwa: "Web-App installieren",
+    installDesktopApp: "Desktop-App installieren",
+    sendAnnouncement: "Ankündigung senden",
+    goLive: "Live gehen",
+    desktop: {
+        section: "Desktop-App",
+        openRoom: "Anderen Raum öffnen…",
+        openMiniWindow: "Mini-Fenster öffnen",
+    },
     mapEditor: "Karteneditor",
     mapEditorMobileLocked: "Karteneditor ist im mobilen Modus gesperrt",
     mapEditorLocked: "Karteneditor ist gesperrt 🔐",
@@ -27,25 +37,35 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     camera: {
         disabled: "Ihre Kamera ist deaktiviert",
         activate: "Kamera aktivieren",
-        noDevices: "Kein Kameragerät gefunden",
-        setBackground: "Hintergrund festlegen",
-        blurEffects: "Unschärfeeffekte",
-        disableBackgroundEffects: "Hintergrundeffekte deaktivieren",
-        close: "Schließen",
     },
     microphone: {
         disabled: "Ihr Mikrofon ist deaktiviert",
         activate: "Mikrofon aktivieren",
-        noDevices: "Kein Mikrofon gefunden",
+        noSoundWarning:
+            "Kein Ton von Ihrem Mikrofon erkannt. Möglicherweise liegt ein Problem vor; versuchen Sie, Ihr Mikrofon in den Einstellungen zu wechseln.",
+        advancedNoiseReduction: "Erweiterte Geräuschreduzierung",
+        loudEnvironmentWarning: "An Ihrem Mikrofon wurden anhaltende Hintergrundgeräusche erkannt.",
+        enableNoiseSuppression: "Geräuschunterdrückung aktivieren",
+        noiseSuppressionInitializing: "Benutzerdefinierte Geräuschunterdrückung wird initialisiert...",
+        noiseSuppressionUnsupported:
+            "Dieser Browser kann die benutzerdefinierte Geräuschunterdrückung nicht ausführen.",
+        noiseSuppressionError:
+            "Benutzerdefinierte Geräuschunterdrückung fehlgeschlagen. Es wird auf die native Geräuschunterdrückung des Browsers zurückgegriffen.",
+        noiseSuppressionActive: "Aktiv",
+        openSettings: "Einstellungen öffnen",
+        ignore: "Ignorieren",
     },
     speaker: {
         disabled: "Ihr Lautsprecher ist deaktiviert",
-        activate: "Lautsprecher aktivieren",
+        test: "Audioausgabe testen",
         noDevices: "Kein Lautsprecher gefunden",
+        noDevicesDesc:
+            "Ihr Browser listet keine auswählbare Audioausgabe auf. Einige Browser schränken das ein. Versuchen Sie einen anderen Browser, schließen Sie Kopfhörer oder Lautsprecher erneut an, prüfen Sie die Systemtöne und die Konfiguration des Computers (Datenschutz, Geräte).",
     },
     status: {
         ONLINE: "Online",
         AWAY: "Abwesend",
+        IDLE: "Inaktiv",
         BACK_IN_A_MOMENT: "Bin gleich zurück",
         DO_NOT_DISTURB: "Nicht stören",
         BUSY: "Beschäftigt",
@@ -57,6 +77,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         SPEAKER: "In einer Besprechung",
         LIVEKIT: "In einer Besprechung",
         LISTENER: "In einer Besprechung",
+        SOUND_BLOCKED: "Ton blockiert",
     },
     subtitle: {
         camera: "Kamera",
@@ -72,7 +93,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         blurMiddle: "Mittlere Unschärfe",
         blurHigh: "Starke Unschärfe",
         images: "Bilder",
-        videos: "Videos",
+        image: "Hintergrundbild {index}",
     },
     help: {
         chat: {
@@ -86,6 +107,10 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         emoji: {
             title: "Ein Emoji anzeigen",
             desc: "Drücken Sie mit nur einem Klick Ihre Gefühle mit Emoji-Reaktionen aus. Einfach tippen und los!",
+        },
+        raiseHand: {
+            title: "Hand heben",
+            desc: "Signalisiere, dass du sprechen möchtest. Deine erhobene Hand wird auf der Karte und in deinem Video angezeigt, damit alle wissen, wer als Nächstes dran ist.",
         },
         audioManager: {
             title: "Lautstärke der Umgebungsgeräusche",
@@ -109,6 +134,13 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         lock: {
             title: "Unterhaltung sperren",
             desc: "Durch Aktivierung dieser Funktion stellen Sie sicher, dass niemand der Diskussion beitreten kann. Sie sind der Herr Ihres Raums, und nur die bereits Anwesenden können interagieren.",
+            areaPickerTitle: "Bereich zum Sperren/Entsperren wählen",
+            bubbleLabel: "Diskussionsblase",
+            unnamedArea: "Unbenannter Bereich",
+        },
+        giveBackFloor: {
+            title: "Wort zurückgeben",
+            desc: "Dir wurde das Wort erteilt. Klicke, um aufzuhören zu sprechen und es zurückzugeben.",
         },
         megaphone: {
             title: "Megafon stoppen",
@@ -130,9 +162,17 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "Kamera deaktiviert",
             desc: 'Ihre Kamera ist deaktiviert, weil Sie sich im Status "{status}" befinden.',
         },
+        micPausedByStatus: {
+            title: "Mikrofon pausiert",
+            desc: 'Ihr Mikrofon ist pausiert, weil Sie sich im Status "{status}" befinden. Klicken Sie, um es einzuschalten und wieder verfügbar zu sein.',
+        },
+        camPausedByStatus: {
+            title: "Kamera pausiert",
+            desc: 'Ihre Kamera ist pausiert, weil Sie sich im Status "{status}" befinden. Klicken Sie, um sie einzuschalten und wieder verfügbar zu sein.',
+        },
         share: {
             title: "Ihren Bildschirm teilen",
-            desc: "Möchten Sie Ihren Bildschirm mit anderen Benutzern teilen? Sie können! Sie können Ihren Bildschirm allen im Chat zeigen, und Sie können wählen, ob Sie Ihren gesamten Bildschirm oder nur ein bestimmtes Fenster teilen möchten.",
+            desc: "Möchten Sie Ihren Bildschirm mit anderen Benutzern teilen? Sie können! Sie können Ihren Bildschirm den Personen in Ihrer Blase oder Ihrem Besprechungsraum zeigen, und Sie können wählen, ob Sie Ihren gesamten Bildschirm oder nur ein bestimmtes Fenster teilen möchten.",
         },
         apps: {
             title: "Drittanbieter-Anwendungen",
@@ -142,20 +182,19 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "Raumliste",
             desc: "Durchsuchen Sie die Liste der Räume, um zu sehen, wer anwesend ist, und treten Sie mit einem Klick einer Unterhaltung bei.",
         },
-        calendar: {
-            title: "Kalender",
-            desc: "Sehen Sie sich Ihre bevorstehenden Besprechungen an und treten Sie ihnen direkt von WorkAdventure aus bei.",
-        },
-        todolist: {
-            title: "Aufgabenliste",
-            desc: "Verwalten Sie Ihre Aufgaben des Tages, ohne Ihren Arbeitsbereich zu verlassen.",
-        },
         pictureInPicture: {
             title: "Bild-im-Bild",
-            descDisabled:
-                "Leider ist diese Funktion auf Ihrem Gerät nicht verfügbar ❌. Bitte versuchen Sie, ein anderes Gerät oder einen anderen Browser wie Chrome oder Edge zu verwenden, um auf diese Funktion zuzugreifen.",
-            desc: "Sie können die Bild-im-Bild-Funktion verwenden, um ein Video oder eine Präsentation anzusehen, während Sie sich in einer Unterhaltung befinden. Klicken Sie einfach auf das Bild-im-Bild-Symbol und genießen Sie Ihren Inhalt.",
+            desc: "Zeigt die Videos Ihrer Unterhaltung in einem kleinen schwebenden Fenster an, damit Sie Ihre Gesprächspartner weiterhin sehen, während Sie in einem anderen Tab oder einer anderen App arbeiten.",
         },
+        videoNotSupported: "Ihr Browser unterstützt das Video-Tag nicht.",
+    },
+    raisedHands: {
+        speaking: "Am Wort",
+        title: "Erhobene Hände",
+        empty: "Niemand hat die Hand gehoben",
+        help: "Sieh, wer sich in welcher Reihenfolge gemeldet hat, und erteile das Wort.",
+        lowerHand: "Hand senken",
+        lowerAllHands: "Alle senken",
     },
     listStatusTitle: {
         enable: "Ändern Sie Ihren Status",

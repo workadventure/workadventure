@@ -21,15 +21,13 @@ jobs:
       ghcr-image-name: 'ghcr.io/workadventure/play'
       dockerio-image-name: 'thecodingmachine/workadventure-play'
       # FIXME: Final build should only build on master or tags
-      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
       dockerfile: play/Dockerfile
       short_name: play
       # sentry_project: play
       # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./
-      # Fast build for PRs that do NOT have the 'build-legacy-browsers' label
-      fast_build: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'build-legacy-browsers') == false }}
 
 
   build-back:
@@ -39,25 +37,10 @@ jobs:
       ghcr-dev-build-image-name: 'ghcr.io/workadventure/back-dev-build'
       ghcr-image-name: 'ghcr.io/workadventure/back'
       dockerio-image-name: 'thecodingmachine/workadventure-back'
-      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
       dockerfile: back/Dockerfile
       short_name: back
       sentry_project: back
-      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
-      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
-      context: ./
-
-  build-uploader:
-    uses: ./.github/workflows/build-multi-arch-image.yml
-    secrets: inherit
-    with:
-      ghcr-dev-build-image-name: 'ghcr.io/workadventure/uploader-dev-build'
-      ghcr-image-name: 'ghcr.io/workadventure/uploader'
-      dockerio-image-name: 'thecodingmachine/workadventure-uploader'
-      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
-      dockerfile: uploader/Dockerfile
-      short_name: uploader
-      sentry_project: uploader
       # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./
@@ -69,7 +52,7 @@ jobs:
       ghcr-dev-build-image-name: 'ghcr.io/workadventure/maps-dev-build'
       ghcr-image-name: 'ghcr.io/workadventure/maps'
       dockerio-image-name: 'thecodingmachine/workadventure-maps'
-      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
       dockerfile: maps/Dockerfile
       short_name: maps
       sentry_project: maps
@@ -84,7 +67,7 @@ jobs:
       ghcr-dev-build-image-name: 'ghcr.io/workadventure/map-storage-dev-build'
       ghcr-image-name: 'ghcr.io/workadventure/map-storage'
       dockerio-image-name: 'thecodingmachine/workadventure-map-storage'
-      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
       dockerfile: map-storage/Dockerfile
       short_name: map-storage
       sentry_project: map-storage
@@ -92,185 +75,45 @@ jobs:
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./
 
-  push-to-sentry:
-    runs-on: ubuntu-latest
-    #if: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build')) }}
-    if: ${{ github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
-    needs:
-#      - build-play
-      - build-back
-      - build-map-storage
-    steps:
-#      - name: Sentry push play source maps
-#        continue-on-error: true
-#        env:
-#          SENTRY_URL: ${{ secrets.SENTRY_URL }}
-#          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-#          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-#          SENTRY_PROJECT: pusher
-#          SENTRY_ENVIRONMENT: ${{ github.event_name == 'release' && 'production' || env.GITHUB_REF_NAME == 'master' && 'staging' || null }}
-#          SENTRY_RELEASE: ${{ github.event_name == 'release' && env.GITHUB_REF_NAME || format('{0}@{1}', env.GITHUB_REF_NAME, env.GITHUB_SHA) }}
-#        run: |
-#          docker run --rm \
-#            --user 0       \
-#            -e SENTRY_URL \
-#            -e SENTRY_AUTH_TOKEN \
-#            -e SENTRY_ORG \
-#            -e SENTRY_PROJECT \
-#            -e SENTRY_RELEASE \
-#            -e SENTRY_ENVIRONMENT \
-#            ghcr.io/workadventure/play-dev-build:amd64-${{ github.sha }} \
-#            /bin/sh -c 'npm install --dev && npm run push-sentry-sourcemaps'
-
-      - name: Sentry push back source maps
-        env:
-          SENTRY_URL: ${{ secrets.SENTRY_URL }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-          SENTRY_PROJECT: back
-          SENTRY_ENVIRONMENT: ${{ github.event_name == 'release' && 'production' || env.GITHUB_REF_NAME == 'master' && 'staging' || null }}
-          SENTRY_RELEASE: ${{ github.event_name == 'release' && env.GITHUB_REF_NAME || format('{0}@{1}', env.GITHUB_REF_NAME, env.GITHUB_SHA) }}
-        run: |
-          docker run --rm \
-            --user 0       \
-            -e SENTRY_URL \
-            -e SENTRY_AUTH_TOKEN \
-            -e SENTRY_ORG \
-            -e SENTRY_PROJECT \
-            -e SENTRY_RELEASE \
-            -e SENTRY_ENVIRONMENT \
-            ghcr.io/workadventure/back-dev-build:amd64-${{ github.sha }} \
-            /bin/sh -c 'npm install --dev && npm run push-sentry-sourcemaps'
-
-      - name: Sentry push map-storage source maps
-        env:
-          SENTRY_URL: ${{ secrets.SENTRY_URL }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-          SENTRY_PROJECT: map-storage
-          SENTRY_ENVIRONMENT: ${{ github.event_name == 'release' && 'production' || env.GITHUB_REF_NAME == 'master' && 'staging' || null }}
-          SENTRY_RELEASE: ${{ github.event_name == 'release' && env.GITHUB_REF_NAME || format('{0}@{1}', env.GITHUB_REF_NAME, env.GITHUB_SHA) }}
-        run: |
-          docker run --rm \
-            --user 0       \
-            -e SENTRY_URL \
-            -e SENTRY_AUTH_TOKEN \
-            -e SENTRY_ORG \
-            -e SENTRY_PROJECT \
-            -e SENTRY_RELEASE \
-            -e SENTRY_ENVIRONMENT \
-            ghcr.io/workadventure/map-storage-dev-build:amd64-${{ github.sha }} \
-            /bin/sh -c 'cd /usr/src && npm ci -w map-storage && cd /usr/src/map-storage && npm run push-sentry-sourcemaps'
-
   end-to-end-tests:
-    name: "End to end tests with ${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.nbShards }}"
+    name: "End to end tests with ${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.nbShards }}${{ matrix.electron && ' + Electron' || '' }}"
     strategy:
       fail-fast: false
       matrix:
         include:
-          - browser: chromium
-            parameters: --project=chromium
-            project: chromium
-            shard: 1
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nodesktop"
-          - browser: chromium
-            parameters: --project=chromium
-            project: chromium
-            shard: 2
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nodesktop"
-          - browser: chromium
-            parameters: --project=chromium
-            project: chromium
-            shard: 3
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nodesktop"
-          - browser: chromium
-            parameters: --project=chromium
-            project: chromium
-            shard: 4
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nodesktop"
-          - browser: firefox
-            parameters: --project=firefox
-            project: firefox
-            shard: 1
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nofirefox|@nodesktop"
-          - browser: firefox
-            parameters: --project=firefox
-            project: firefox
-            shard: 2
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nofirefox|@nodesktop"
-          - browser: firefox
-            parameters: --project=firefox
-            project: firefox
-            shard: 3
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nofirefox|@nodesktop"
-          - browser: firefox
-            parameters: --project=firefox
-            project: firefox
-            shard: 4
-            nbShards: 4
-            renderer: auto
-            ignoreTags: "@nofirefox|@nodesktop"
-          - browser: webkit
-            parameters: --project=webkit
-            project: webkit
-            shard: 1
-            nbShards: 3
-            renderer: headless
-            ignoreTags: "@nowebkit|@nodesktop"
-          - browser: webkit
-            parameters: --project=webkit
-            project: webkit
-            shard: 2
-            nbShards: 3
-            renderer: headless
-            ignoreTags: "@nowebkit|@nodesktop"
-          - browser: webkit
-            parameters: --project=webkit
-            project: webkit
-            shard: 3
-            nbShards: 3
-            renderer: headless
-            ignoreTags: "@nowebkit|@nodesktop"
-          - browser: ""
-            parameters: --project=mobilechromium
-            project: mobilechromium
-            shard: 1
-            nbShards: 1
-            renderer: auto
-            ignoreTags: "@nomobile"
-          - browser: ""
-            parameters: --project=mobilefirefox
-            project: mobilefirefox
-            shard: 1
-            nbShards: 1
-            renderer: auto
-            ignoreTags: "@nomobile|@nofirefox"
-          - browser: ""
-            parameters: --project=mobilewebkit
-            project: mobilewebkit
-            shard: 1
-            nbShards: 1
-            renderer: headless
-            ignoreTags: "@nomobile|@nowebkit"
+          # One line per shard. Shard counts and weights come from tests/scripts/shard-weights.mjs: keep its PROJECTS
+          # in step with the counts here, and paste its weights here after adding or substantially changing tests.
+          - { project: chromium, shard: 1, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 2, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 3, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 4, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 5, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 6, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 7, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 8, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 9, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 10, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: chromium, shard: 11, nbShards: 11, browser: chromium, ignoreTags: "@nodesktop", shardWeights: "47:14:19:25:19:16:58:46:19:30:9" }
+          - { project: firefox, shard: 1, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 2, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 3, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 4, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 5, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 6, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          - { project: firefox, shard: 7, nbShards: 7, browser: firefox, ignoreTags: "@nofirefox|@nodesktop", shardWeights: "45:20:24:28:27:61:48" }
+          # Also runs the desktop app tests (*.electron.ts), whose other users are Chromium pages. That makes it one of the
+          # longest jobs: split Electron into its own job if the browser shards get much shorter.
+          - { project: webkit, shard: 1, nbShards: 1, browser: webkit chromium, renderer: headless, ignoreTags: "@nowebkit|@nodesktop", electron: true }
+          - { project: mobilechromium, shard: 1, nbShards: 3, browser: chromium, ignoreTags: "@nomobile", shardWeights: "23:19:46" }
+          - { project: mobilechromium, shard: 2, nbShards: 3, browser: chromium, ignoreTags: "@nomobile", shardWeights: "23:19:46" }
+          - { project: mobilechromium, shard: 3, nbShards: 3, browser: chromium, ignoreTags: "@nomobile", shardWeights: "23:19:46" }
+          - { project: mobilefirefox, shard: 1, nbShards: 2, browser: firefox, ignoreTags: "@nomobile|@nofirefox", shardWeights: "31:52" }
+          - { project: mobilefirefox, shard: 2, nbShards: 2, browser: firefox, ignoreTags: "@nomobile|@nofirefox", shardWeights: "31:52" }
+          - { project: mobilewebkit, shard: 1, nbShards: 1, browser: webkit, renderer: headless, ignoreTags: "@nomobile|@nowebkit" }
     needs:
       - build-play
       - build-back
       - build-maps
-      - build-uploader
       - build-map-storage
     timeout-minutes: 60
     runs-on: ubuntu-24.04
@@ -278,13 +121,31 @@ jobs:
       - uses: actions/checkout@v2
       - uses: actions/setup-node@v3
         with:
-          node-version: 22
+          node-version: 24
+          # tests/ is a workspace: its `npm ci` installs from the root lock
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            libs/room-api-clients/room-api-client-js/package-lock.json
       - name: Install dependencies
         run: npm ci
         working-directory: tests
       - name: Install Playwright
-        run: npx playwright install --with-deps ${{ matrix.browser }}
+        # The Chromium project also launches Firefox users (livekit_video_layers.spec.ts, @nomobile)
+        run: npx playwright install --with-deps ${{ matrix.browser }} ${{ matrix.project == 'chromium' && 'firefox' || '' }}
         working-directory: tests
+      - name: Build the desktop app
+        if: ${{ matrix.electron }}
+        run: npm ci && npm run build
+        working-directory: desktop/electron
+      - name: Set up virtual audio output for Firefox
+        if: ${{ contains(matrix.project, 'firefox') || matrix.project == 'chromium' }}
+        run: |
+          sudo apt-get install --yes pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=ci_null_sink
+          pactl set-default-sink ci_null_sink
+          pactl info
       - name: 'Setup .env file'
         run: cp .env.template .env
       - uses: rlespinasse/github-slug-action@4.2.3
@@ -307,7 +168,6 @@ jobs:
           sed -i "s/KLAXOON_ENABLED=false/KLAXOON_ENABLED=true/g" .env
           sed -i "s/KLAXOON_CLIENT_ID=/KLAXOON_CLIENT_ID=${{ env.KLAXOON_CLIENT_ID }}/g" .env
           sed -i "s/MAP_STORAGE_API_TOKEN=/MAP_STORAGE_API_TOKEN=MYAWESOMEKEY/g" .env  
-          sed -i "s/OPENID_PROMPT=/OPENID_PROMPT=login/g" .env
           sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
           sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=http:\/\/livekit.workadventure.localhost/g" .env
           sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env
@@ -342,12 +202,6 @@ jobs:
         with:
           name: map-storage
           path: /tmp
-      - name: Download artifact
-        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
-        uses: actions/download-artifact@v4
-        with:
-          name: uploader
-          path: /tmp
       - name: Load image
         if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
         run: |
@@ -355,14 +209,15 @@ jobs:
           docker image load --input /tmp/back.tar.gz
           docker image load --input /tmp/maps.tar.gz
           docker image load --input /tmp/map-storage.tar.gz
-          docker image load --input /tmp/uploader.tar.gz
           docker image ls -a
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml up -d
+        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml up -d --scale egress=2
+
+        
       - name: Upload test-map
         run: sleep 5 && npm run upload-test-map
         working-directory: map-storage
-      - name: Check for no-flaky label
+      - name: Check PR labels
         id: check-no-flaky
         if: github.event_name == 'pull_request'
         run: |
@@ -371,15 +226,41 @@ jobs:
           else
             echo "has_no_flaky_label=false" >> $GITHUB_OUTPUT
           fi
+          # Traces always record DOM snapshots off by default, because they cost ~23% of test time while
+          # the rest of a trace costs ~1%. Add the "full-trace" label when hunting a specific flake and the
+          # time-travel DOM viewer is worth that price.
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'full-trace') }}" == "true" ]]; then
+            echo "has_full_trace_label=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_full_trace_label=false" >> $GITHUB_OUTPUT
+          fi
       - name: Run Playwright tests
-        run: npm run test-prod-like -- ${{ matrix.parameters }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
+        run: npm run test-prod-like -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
         working-directory: tests
         env:
-          RENDERER_MODE: ${{ matrix.renderer }}
+          RENDERER_MODE: ${{ matrix.renderer || 'auto' }}
+          # Playwright's --shard balances by TEST COUNT, which left shards 3.5x apart in wall time
+          # (1249s vs 362s on chromium 4-way). PWTEST_SHARD_WEIGHTS sets each shard's test count
+          # explicitly, so the boundaries can be placed to balance DURATION instead. Regenerate with
+          # tests/scripts/shard-weights.mjs after adding or substantially changing tests.
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.shardWeights }}
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
-          IS_FORK: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
+          FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
+          # Secrets are withheld from forks AND from Dependabot PRs, so test for the secret itself.
+          NO_KLAXOON_SECRET: ${{ secrets.KLAXOON_CLIENT_ID == '' }}
+      - name: Run the desktop app tests
+        # Even when the browser tests failed: those say nothing about the desktop app.
+        if: ${{ !cancelled() && matrix.electron }}
+        run: xvfb-run -a npm run test-electron
+        working-directory: tests
+        env:
+          RENDERER_MODE: auto
+          # Next to the browser tests' report, so the artifact below holds both.
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/electron
+          NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
+          FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - name: Display docker compose logs on failure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml logs
+        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml logs
         if: failure()
       - name: Display containers state
         run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ps
@@ -394,150 +275,153 @@ jobs:
           path: tests/playwright-report/
           retention-days: 30
 
-  run-gitlab-saas-tests:
-    name: "Run Gitlab SaaS tests"
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'release') || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
-    runs-on: ubuntu-latest
-    needs:
-      - build-back
-      - build-maps
-      - build-uploader
-      - build-map-storage
-    steps:
-      - name: Set target branch for GitLab pipeline
-        id: set-ref
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            LABELS=$(echo '${{ toJson(github.event.pull_request.labels.*.name) }}')
-            if echo "$LABELS" | grep -q "linked_to_saas_branch"; then
-              REF="${{ github.head_ref }}"
-            elif [[ "${{ github.event.pull_request.base.ref }}" == "develop" ]]; then
-              REF="develop"
-            else
-              REF="master"
-            fi
-          else
-            REF="master"
-          fi
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-      - name: Trigger GitLab Pipeline
-        run: |
-          REF="${{ steps.set-ref.outputs.ref }}"
-          echo "Triggering pipeline for ref: $REF"
+  # Disabled: git.thecodingmachine.com is now only reachable through a VPN, so GitHub runners cannot trigger or
+  # poll the SaaS pipeline (the trigger gets a non-JSON response and the job fails in a few seconds).
+  # Uncomment if the GitLab instance becomes reachable from GitHub Actions again.
+  # run-gitlab-saas-tests:
+  #   name: "Run Gitlab SaaS tests"
+  #   if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'release') || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
+  #   runs-on: ubuntu-latest
+  #   needs:
+  #     - build-back
+  #     - build-maps
+  #     - build-map-storage
+  #   steps:
+  #     - name: Set target branch for GitLab pipeline
+  #       id: set-ref
+  #       run: |
+  #         if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+  #           LABELS=$(echo '${{ toJson(github.event.pull_request.labels.*.name) }}')
+  #           if echo "$LABELS" | grep -q "linked_to_saas_branch"; then
+  #             REF="${{ github.head_ref }}"
+  #           elif [[ "${{ github.event.pull_request.base.ref }}" == "develop" ]]; then
+  #             REF="develop"
+  #           else
+  #             REF="master"
+  #           fi
+  #         else
+  #           REF="master"
+  #         fi
+  #         echo "ref=$REF" >> "$GITHUB_OUTPUT"
+  #     - name: Trigger GitLab Pipeline
+  #       run: |
+  #         REF="${{ steps.set-ref.outputs.ref }}"
+  #         echo "Triggering pipeline for ref: $REF"
+  #
+  #         RESPONSE=$(curl -s -X POST \
+  #           "https://git.thecodingmachine.com/api/v4/projects/${{ secrets.GITLAB_SAAS_PROJECT_ID }}/trigger/pipeline" \
+  #           -H "Content-Type: application/json" \
+  #           -d "{
+  #             \"token\": \"${{ secrets.GITLAB_TOKEN_PIPELINE }}\",
+  #             \"ref\": \"${REF}\",
+  #             \"variables\": {
+  #               \"GITHUB_BRANCH_NAME\": \"${{ github.head_ref }}\"
+  #             }
+  #           }")
+  #
+  #         PIPELINE_ID=$(echo "$RESPONSE" | jq -r '.id')
+  #         if [[ -z "$PIPELINE_ID" || "$PIPELINE_ID" == "null" ]]; then
+  #           echo "❌ Failed to trigger GitLab pipeline. Response: $RESPONSE"
+  #           exit 1
+  #         fi
+  #         echo "PIPELINE_ID=$PIPELINE_ID" >> "$GITHUB_ENV"
+  #
+  #         PIPELINE_URL=$(echo "$RESPONSE" | jq -r '.web_url')
+  #         echo "🌐 Pipeline URL: $PIPELINE_URL"
+  #
+  #         echo "PIPELINE_URL=$PIPELINE_URL" >> "$GITHUB_ENV"
+  #     - name: Add pipeline URL to the PR
+  #       if: github.event_name == 'pull_request' && env.PIPELINE_URL
+  #       uses: hasura/comment-progress@v2.3.0
+  #       with:
+  #         github-token: ${{ secrets.GITHUB_TOKEN }}
+  #         repository: ${{ github.repository }}
+  #         number: ${{ github.event.number }}
+  #         id: deploy-progress
+  #         message: "⏳ GitLab SaaS pipeline in progress... [Check status](${{ env.PIPELINE_URL }})"
+  #         fail: false
+  #         recreate: true
+  #
+  #     - name: Long poll GitLab pipeline until finished
+  #       id: poll-pipeline
+  #       run: |
+  #         REF="${{ steps.set-ref.outputs.ref }}"
+  #         echo "Polling pipeline for ref: $REF"
+  #
+  #         PIPELINE_ID="${{ env.PIPELINE_ID }}"
+  #         if [[ -z "$PIPELINE_ID" || "$PIPELINE_ID" == "null" ]]; then
+  #           echo "❌ No pipeline ID found in environment"
+  #           echo "failed=true" >> "$GITHUB_OUTPUT"
+  #           exit 0
+  #         fi
+  #
+  #         MAX_ATTEMPTS=120  # 60 minutes with 30 second intervals
+  #         ATTEMPT=0
+  #
+  #         while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+  #           RESPONSE=$(curl -s --header "PRIVATE-TOKEN: ${{ secrets.GITLAB_SAAS_READ_API_TOKEN }}" \
+  #             "https://git.thecodingmachine.com/api/v4/projects/${{ secrets.GITLAB_SAAS_PROJECT_ID }}/pipelines/${PIPELINE_ID}")
+  #
+  #           if [[ "$(echo "$RESPONSE" | jq -r '.message')" == "401 Unauthorized" ]]; then
+  #             echo "❌ Unauthorized access to GitLab API. Please check the GITLAB_SAAS_READ_API_TOKEN secret."
+  #             echo "failed=true" >> "$GITHUB_OUTPUT"
+  #             exit 0
+  #           fi
+  #
+  #           if [[ -z "$RESPONSE" || "$RESPONSE" == "null" ]]; then
+  #             echo "❌ Failed to get pipeline status. Empty response from GitLab API."
+  #             echo "failed=true" >> "$GITHUB_OUTPUT"
+  #             exit 0
+  #           fi
+  #
+  #           STATUS=$(echo "$RESPONSE" | jq -r '.status')
+  #           if [[ -z "$STATUS" || "$STATUS" == "null" ]]; then
+  #             echo "❌ Invalid status response from GitLab API: $RESPONSE"
+  #             echo "failed=true" >> "$GITHUB_OUTPUT"
+  #             exit 0
+  #           fi
+  #
+  #           echo "⏳ Pipeline status: $STATUS (attempt $ATTEMPT of $MAX_ATTEMPTS)"
+  #
+  #           case "$STATUS" in
+  #             "success")
+  #               echo "✅ Pipeline succeeded"
+  #               echo "🌐 Pipeline URL: $PIPELINE_URL"
+  #               echo "failed=false" >> "$GITHUB_OUTPUT"
+  #               exit 0
+  #               ;;
+  #             "failed"|"canceled"|"canceling")
+  #               echo "❌ Pipeline ended with status: $STATUS"
+  #               echo "🌐 Pipeline URL: $PIPELINE_URL"
+  #               echo "failed=true" >> "$GITHUB_OUTPUT"
+  #               exit 0
+  #               ;;
+  #             *)
+  #               ATTEMPT=$((ATTEMPT + 1))
+  #               if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+  #                 echo "❌ Pipeline timed out after 60 minutes"
+  #                 echo "🌐 Pipeline URL: $PIPELINE_URL"
+  #                 echo "failed=true" >> "$GITHUB_OUTPUT"
+  #                 exit 0
+  #               fi
+  #               sleep 30
+  #               ;;
+  #           esac
+  #         done
+  #
+  #     - name: Update comment on PR
+  #       if: github.event_name == 'pull_request' && env.PIPELINE_URL
+  #       uses: hasura/comment-progress@v2.3.0
+  #       with:
+  #         github-token: ${{ secrets.GITHUB_TOKEN }}
+  #         repository: ${{ github.repository }}
+  #         number: ${{ github.event.number }}
+  #         id: deploy-progress
+  #         message: |
+  #           ${{ steps.poll-pipeline.outputs.failed == 'true' && '❌ GitLab SaaS pipeline failed. ' || '✅ GitLab SaaS pipeline succeeded. ' }}[Check Pipeline](${{ env.PIPELINE_URL }})
+  #         fail: ${{ steps.poll-pipeline.outputs.failed == 'true' }}
+  #         recreate: true
 
-          RESPONSE=$(curl -s -X POST \
-            "https://git.thecodingmachine.com/api/v4/projects/${{ secrets.GITLAB_SAAS_PROJECT_ID }}/trigger/pipeline" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"token\": \"${{ secrets.GITLAB_TOKEN_PIPELINE }}\",
-              \"ref\": \"${REF}\",
-              \"variables\": {
-                \"GITHUB_BRANCH_NAME\": \"${{ github.head_ref }}\"
-              }
-            }")
-
-          PIPELINE_ID=$(echo "$RESPONSE" | jq -r '.id')
-          if [[ -z "$PIPELINE_ID" || "$PIPELINE_ID" == "null" ]]; then
-            echo "❌ Failed to trigger GitLab pipeline. Response: $RESPONSE"
-            exit 1
-          fi
-          echo "PIPELINE_ID=$PIPELINE_ID" >> "$GITHUB_ENV"
-
-          PIPELINE_URL=$(echo "$RESPONSE" | jq -r '.web_url')
-          echo "🌐 Pipeline URL: $PIPELINE_URL"
-
-          echo "PIPELINE_URL=$PIPELINE_URL" >> "$GITHUB_ENV"
-      - name: Add pipeline URL to the PR
-        if: github.event_name == 'pull_request' && env.PIPELINE_URL
-        uses: hasura/comment-progress@v2.3.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          number: ${{ github.event.number }}
-          id: deploy-progress
-          message: "⏳ GitLab SaaS pipeline in progress... [Check status](${{ env.PIPELINE_URL }})"
-          fail: false
-          recreate: true
-
-      - name: Long poll GitLab pipeline until finished
-        id: poll-pipeline
-        run: |
-          REF="${{ steps.set-ref.outputs.ref }}"
-          echo "Polling pipeline for ref: $REF"
-
-          PIPELINE_ID="${{ env.PIPELINE_ID }}"
-          if [[ -z "$PIPELINE_ID" || "$PIPELINE_ID" == "null" ]]; then
-            echo "❌ No pipeline ID found in environment"
-            echo "failed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          MAX_ATTEMPTS=120  # 60 minutes with 30 second intervals
-          ATTEMPT=0
-
-          while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
-            RESPONSE=$(curl -s --header "PRIVATE-TOKEN: ${{ secrets.GITLAB_SAAS_READ_API_TOKEN }}" \
-              "https://git.thecodingmachine.com/api/v4/projects/${{ secrets.GITLAB_SAAS_PROJECT_ID }}/pipelines/${PIPELINE_ID}")
-
-            if [[ "$(echo "$RESPONSE" | jq -r '.message')" == "401 Unauthorized" ]]; then
-              echo "❌ Unauthorized access to GitLab API. Please check the GITLAB_SAAS_READ_API_TOKEN secret."
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            if [[ -z "$RESPONSE" || "$RESPONSE" == "null" ]]; then
-              echo "❌ Failed to get pipeline status. Empty response from GitLab API."
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            STATUS=$(echo "$RESPONSE" | jq -r '.status')
-            if [[ -z "$STATUS" || "$STATUS" == "null" ]]; then
-              echo "❌ Invalid status response from GitLab API: $RESPONSE"
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            echo "⏳ Pipeline status: $STATUS (attempt $ATTEMPT of $MAX_ATTEMPTS)"
-
-            case "$STATUS" in
-              "success")
-                echo "✅ Pipeline succeeded"
-                echo "🌐 Pipeline URL: $PIPELINE_URL"
-                echo "failed=false" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-              "failed"|"canceled"|"canceling")
-                echo "❌ Pipeline ended with status: $STATUS"
-                echo "🌐 Pipeline URL: $PIPELINE_URL"
-                echo "failed=true" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-              *)
-                ATTEMPT=$((ATTEMPT + 1))
-                if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-                  echo "❌ Pipeline timed out after 60 minutes"
-                  echo "🌐 Pipeline URL: $PIPELINE_URL"
-                  echo "failed=true" >> "$GITHUB_OUTPUT"
-                  exit 0
-                fi
-                sleep 30
-                ;;
-            esac
-          done
-
-      - name: Update comment on PR
-        if: github.event_name == 'pull_request' && env.PIPELINE_URL
-        uses: hasura/comment-progress@v2.3.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          number: ${{ github.event.number }}
-          id: deploy-progress
-          message: |
-            ${{ steps.poll-pipeline.outputs.failed == 'true' && '❌ GitLab SaaS pipeline failed. ' || '✅ GitLab SaaS pipeline succeeded. ' }}[Check Pipeline](${{ env.PIPELINE_URL }})
-          fail: ${{ steps.poll-pipeline.outputs.failed == 'true' }}
-          recreate: true
   prod-single-domain-deploy-tests:
     name: "Test production docker compose (${{ matrix.shard }}/${{ matrix.nbShards }})"
     strategy:
@@ -548,12 +432,11 @@ jobs:
             nbShards: 2
           - shard: 2
             nbShards: 2
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy') }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) }}
     needs:
       - build-play
       - build-back
       - build-maps
-      - build-uploader
       - build-map-storage
     timeout-minutes: 60
     runs-on: ubuntu-24.04
@@ -561,7 +444,12 @@ jobs:
       - uses: actions/checkout@v2
       - uses: actions/setup-node@v3
         with:
-          node-version: 22
+          node-version: 24
+          # tests/ is a workspace: its `npm ci` installs from the root lock
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            libs/room-api-clients/room-api-client-js/package-lock.json
       - name: Install dependencies
         run: npm ci
         working-directory: tests
@@ -590,11 +478,9 @@ jobs:
           sed -i "s/MAP_STORAGE_AUTHENTICATION_PASSWORD=/MAP_STORAGE_AUTHENTICATION_PASSWORD=password/g" .env
           sed -i "s/ADMIN_API_TOKEN=/ADMIN_API_TOKEN=123/g" .env
           sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
-          sed -i "s/FEATURE_FLAG_BROADCAST_AREAS=/FEATURE_FLAG_BROADCAST_AREAS=true/g" .env
           sed -i "s/KLAXOON_ENABLED=false/KLAXOON_ENABLED=true/g" .env
           sed -i "s/KLAXOON_CLIENT_ID=/KLAXOON_CLIENT_ID=${{ env.KLAXOON_CLIENT_ID }}/g" .env
           sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
-          sed -i "s/OPENID_PROMPT=/OPENID_PROMPT=login/g" .env
           sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
           sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=https:\/\/livekit.workadventure.localhost/g" .env
           sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env
@@ -607,12 +493,13 @@ jobs:
           sed -i "s/LIVEKIT_RECORDING_S3_ENDPOINT=/LIVEKIT_RECORDING_S3_ENDPOINT=https:\/\/rustfs-livekit:9000/g" .env
           sed -i "s/MAX_PER_GROUP=4/MAX_PER_GROUP=100/g" .env
           echo "MAX_DISPLAYED_VIDEOS=6" >> .env
+          echo "ENABLE_TUTORIAL=false" >> .env
         env:
           DOCKER_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
           KLAXOON_CLIENT_ID: ${{ secrets.KLAXOON_CLIENT_ID }}
         working-directory: contrib/docker
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml up -d
+        run: docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml up -d --scale egress=2
         env:
           DOCKER_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
         working-directory: contrib/docker
@@ -622,7 +509,7 @@ jobs:
           sleep 10
           npm run upload-test-map-single-domain
         working-directory: map-storage
-      - name: Check for no-flaky label
+      - name: Check PR labels
         id: check-no-flaky
         if: github.event_name == 'pull_request'
         run: |
@@ -631,6 +518,14 @@ jobs:
           else
             echo "has_no_flaky_label=false" >> $GITHUB_OUTPUT
           fi
+          # Traces always record DOM snapshots off by default, because they cost ~23% of test time while
+          # the rest of a trace costs ~1%. Add the "full-trace" label when hunting a specific flake and the
+          # time-travel DOM viewer is worth that price.
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'full-trace') }}" == "true" ]]; then
+            echo "has_full_trace_label=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_full_trace_label=false" >> $GITHUB_OUTPUT
+          fi
       - name: Run Playwright tests
         # Run all tests, except the ones needing to restart Docker and the ones relying on an OIDC server
         run: npm run test-single-domain-install -- --shard ${{ matrix.shard }}/${{ matrix.nbShards }}
@@ -638,6 +533,7 @@ jobs:
         env:
           DOCKER_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
+          FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - name: Display docker compose logs on failure
         run: docker compose  -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml logs
         if: failure()
@@ -669,10 +565,9 @@ jobs:
       - build-play
       - build-back
       - build-maps
-      - build-uploader
       - build-map-storage
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy') }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) }}
 
     steps:
       - name: Checkout
@@ -751,8 +646,28 @@ jobs:
           forceRedeploy: true
           play:
             replicaCount: 2
+            env:
+              PROMETHEUS_PORT: "9090"
             secretEnv:
               ROOM_API_SECRET_KEY: "password"
+            podAnnotations:
+              prometheus.io/scrape: 'true'
+              prometheus.io/path: '/metrics'
+              prometheus.io/port: '9090'
+            ingress:
+              sticky:
+                cookie:
+                  # The affinity cookie needs to be set to "None" for cross-domain cookies to work (pusher vs play/custom domains)
+                  sameSite: "None"
+          back:
+            env:
+              PROMETHEUS_PORT: "9090"
+        
+            podAnnotations:
+              prometheus.io/scrape: 'true'
+              prometheus.io/path: '/metrics'
+              prometheus.io/port: '9090'
+          
           mapstorage:
             env:
               AUTHENTICATION_USER: "john.doe"
@@ -763,7 +678,6 @@ jobs:
           commonEnv:
             ENABLE_MAP_EDITOR: true
             KLAXOON_ENABLED: true
-            FEATURE_FLAG_BROADCAST_AREAS: true
             YOUTUBE_ENABLED: true
             GOOGLE_DRIVE_ENABLED: true
             GOOGLE_DOCS_ENABLED: true
@@ -772,12 +686,15 @@ jobs:
             DEBUG: "*"
             MAX_USERS_FOR_WEBRTC: "3"
             MAX_DISPLAYED_VIDEOS: "6"
+            ENABLE_TUTORIAL: false
           commonSecretEnv:
             ADMIN_API_TOKEN: "${ADMIN_API_TOKEN}"
             ADMIN_SOCKETS_TOKEN: "${ADMIN_SOCKETS_TOKEN}"
             JITSI_ISS: "${JITSI_ISS}"
             JITSI_URL: "${JITSI_URL}"
             SECRET_JITSI_KEY: "${SECRET_JITSI_KEY}"
+            STUN_SERVER: "${STUN_SERVER}"
+            TURN_SERVER: "${TURN_SERVER}"
             TURN_STATIC_AUTH_SECRET: "${TURN_STATIC_AUTH_SECRET}"
             DEPLOY_REF: "${DEPLOY_REF}"
             POSTHOG_API_KEY: "${POSTHOG_API_KEY}"
@@ -823,6 +740,8 @@ jobs:
           JITSI_ISS: ${{ secrets.JITSI_ISS }}
           JITSI_URL: ${{ secrets.JITSI_URL }}
           SECRET_JITSI_KEY: ${{ secrets.SECRET_JITSI_KEY }}
+          STUN_SERVER: ${{ secrets.STUN_SERVER }}
+          TURN_SERVER: ${{ secrets.TURN_SERVER }}
           TURN_STATIC_AUTH_SECRET: ${{ secrets.TURN_STATIC_AUTH_SECRET }}
           DEPLOY_REF: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
           NAMESPACE: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG_URL || env.GITHUB_REF_SLUG_URL }}
@@ -835,9 +754,9 @@ jobs:
           GOOGLE_DRIVE_PICKER_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_PICKER_CLIENT_ID }}
           GOOGLE_DRIVE_PICKER_APP_ID: ${{ secrets.GOOGLE_DRIVE_PICKER_APP_ID }}
           MAP_STORAGE_API_TOKEN: ${{ secrets.MAP_STORAGE_API_TOKEN }}
-          LIVEKIT_HOST: ${{ secrets.LIVEKIT_HOST }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          LIVEKIT_HOST: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) && secrets.LIVEKIT_PRO_HOST || secrets.LIVEKIT_HOST }}
+          LIVEKIT_API_KEY: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) && secrets.LIVEKIT_PRO_API_KEY || secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) && secrets.LIVEKIT_PRO_API_SECRET || secrets.LIVEKIT_API_SECRET }}
           LIVEKIT_RECORDING_S3_ENDPOINT: ${{ secrets.LIVEKIT_RECORDING_S3_ENDPOINT }}
           LIVEKIT_RECORDING_S3_ACCESS_KEY: ${{ secrets.LIVEKIT_RECORDING_S3_ACCESS_KEY }}
           LIVEKIT_RECORDING_S3_SECRET_KEY: ${{ secrets.LIVEKIT_RECORDING_S3_SECRET_KEY }}
@@ -867,6 +786,11 @@ jobs:
       - name: 'Deploy'
         run: "helm upgrade --install --create-namespace -n ${NAMESPACE} --wait -f values.yaml -f values-cd.yaml test ."
         working-directory: contrib/helm
+        env:
+          NAMESPACE: workadventure-${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG_URL || env.GITHUB_REF_SLUG_URL }}
+
+      - name: 'Stamp namespace with deploy timestamp (used by stale-environment cleanup)'
+        run: kubectl annotate namespace "${NAMESPACE}" "workadventure.re/last-deployed=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
         env:
           NAMESPACE: workadventure-${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG_URL || env.GITHUB_REF_SLUG_URL }}
 
@@ -914,7 +838,12 @@ jobs:
 
       - uses: actions/setup-node@v3
         with:
-          node-version: 22
+          node-version: 24
+          # tests/ is a workspace: its `npm ci` installs from the root lock
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            libs/room-api-clients/room-api-client-js/package-lock.json
       - name: Install dependencies
         run: npm ci
         working-directory: tests
@@ -940,7 +869,7 @@ jobs:
         run: rm -f tests/assets.zip && cd tests/assets && zip -r ../assets.zip *
         working-directory: map-storage
 
-      - name: Check for no-flaky label
+      - name: Check PR labels
         id: check-no-flaky
         if: github.event_name == 'pull_request'
         run: |
@@ -948,6 +877,14 @@ jobs:
             echo "has_no_flaky_label=true" >> $GITHUB_OUTPUT
           else
             echo "has_no_flaky_label=false" >> $GITHUB_OUTPUT
+          fi
+          # Traces always record DOM snapshots off by default, because they cost ~23% of test time while
+          # the rest of a trace costs ~1%. Add the "full-trace" label when hunting a specific flake and the
+          # time-travel DOM viewer is worth that price.
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'full-trace') }}" == "true" ]]; then
+            echo "has_full_trace_label=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_full_trace_label=false" >> $GITHUB_OUTPUT
           fi
       - name: Run Playwright tests
         # Run all tests, except the ones needing to restart Docker and the ones relying on an OIDC server
@@ -962,6 +899,7 @@ jobs:
           ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
           MAP_STORAGE_API_TOKEN: ${{ secrets.MAP_STORAGE_API_TOKEN }}
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
+          FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1028,15 +966,3 @@ jobs:
           prune-untagged: true
           prune-tags-regexes: ".*"
 
-
-      - name: Prune uploader
-        uses: vlaurin/action-ghcr-prune@v0.6.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          organization: workadventure
-          container: uploader-dev-build
-          dry-run: false # Dry-run first, then change to `false`
-          keep-younger-than: 7 # days
-          keep-last: 5
-          prune-untagged: true
-          prune-tags-regexes: ".*"

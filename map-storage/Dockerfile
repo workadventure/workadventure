@@ -3,7 +3,7 @@
 # When the issue above is closed, we can move back messages building inside Dockerfile
 
 # protobuf build
-FROM --platform=$BUILDPLATFORM node:22.15-bullseye-slim AS proto-builder
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS proto-builder
 WORKDIR /usr/src
 COPY messages/package-lock.json messages/package.json ./
 RUN npm ci
@@ -12,7 +12,7 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # typescript build
-FROM --platform=$BUILDPLATFORM node:22.15-bullseye-slim AS builder
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS builder
 EXPOSE 3000 50053
 WORKDIR /usr/src
 ENV STORAGE_DIRECTORY=/maps
@@ -26,6 +26,7 @@ COPY libs/math-utils/package.json libs/math-utils/package.json
 COPY libs/tailwind/package.json libs/tailwind/package.json
 COPY libs/store-utils/package.json libs/store-utils/package.json
 COPY libs/shared-utils/package.json libs/shared-utils/package.json
+COPY libs/desktop-api/package.json libs/desktop-api/package.json
 RUN npm ci --workspace map-storage
 COPY libs ./libs
 COPY --from=proto-builder /usr/libs/messages/src ./libs/messages/src
@@ -33,7 +34,7 @@ COPY --chown=node:node map-storage map-storage
 RUN cd map-storage && npm run front:build
 
 # final production image
-FROM node:22.15-bullseye-slim
+FROM node:24-trixie-slim
 EXPOSE 3000 50053
 WORKDIR /usr/src
 ENV STORAGE_DIRECTORY=/maps
@@ -47,12 +48,13 @@ COPY libs/math-utils/package.json libs/math-utils/package.json
 COPY libs/tailwind/package.json libs/tailwind/package.json
 COPY libs/store-utils/package.json libs/store-utils/package.json
 COPY libs/shared-utils/package.json libs/shared-utils/package.json
+COPY libs/desktop-api/package.json libs/desktop-api/package.json
 RUN npm ci --workspace map-storage
 COPY libs ./libs
 COPY --from=proto-builder /usr/libs/messages/src ./libs/messages/src
 COPY --from=builder /usr/src/map-storage/dist-ui ./map-storage/dist-ui
 COPY --chown=node:node map-storage map-storage
-RUN chown node:node -R /usr/src/map-storage/dist-ui
+RUN chown node:node -R /usr/src/map-storage
 WORKDIR /usr/src/map-storage
 RUN mkdir ./dist
 

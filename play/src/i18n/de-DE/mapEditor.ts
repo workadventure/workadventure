@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "Neue Version der Karte erkannt. Aktualisierung erforderlich",
+        deletePrompt: "Diese Karte wurde gelöscht",
+        deletePromptSubtitle: "Du wurdest von diesem Raum getrennt.",
+        deletePromptDetails: "Ein Neuladen stellt diese Karte nicht wieder her, da sie nicht mehr existiert.",
+        editionFailed: "Deine Änderung konnte nicht gespeichert werden und wurde rückgängig gemacht.",
     },
     sideBar: {
         areaEditor: "Fläche bearbeiten",
@@ -46,7 +50,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             durationLabel: "Übergangsdauer (ms)",
         },
         jitsiRoomProperty: {
-            disabled: "Jitsi integration is disabled for this room ❌",
             label: "Jitsi-Raum",
             description: "Starten Sie ein Jitsi-Meeting beim Betreten.",
             roomNameLabel: "Raumname",
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "Lautstärke",
             audioLinkLabel: "Audiolink",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "Datei hochladen",
+            sourceUrl: "URL verwenden",
             defaultButtonLabel: "Musik abspielen",
             error: "Sound konnte nicht geladen werden",
             actionButtonLabel: "Musik abspielen",
+            playForAllUsersLabel: "Für alle Benutzer der Karte abspielen",
+            audibleRadiusLabel: "Hörradius (in Pixeln)",
+            audibleRadiusPlaceholder: "Überall hörbar, wenn leer",
         },
         openWebsite: {
             label: "Link öffnen",
@@ -120,7 +128,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 'Benutzer auf dem Podium (Bühne) können zu allen Teilnehmern im zugehörigen "Publikum"-Bereich sprechen.',
             nameLabel: "Name",
             namePlaceholder: "Hauptbühne",
-            disabled: "Podium ist für diesen Raum deaktiviert ❌",
             actionButtonLabel: "Podium beitreten",
         },
         listenerMegaphone: {
@@ -128,7 +135,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: "Benutzer im Publikumsbereich können den Sprecher auf dem verknüpften Podium hören.",
             nameLabel: "Podiumsname",
             namePlaceholder: "MySpeakerZone",
-            disabled: "Publikum ist für diesen Raum deaktiviert ❌",
             waitingMediaLinkLabel: "Medien, die vor Beginn des Livestreams angezeigt werden",
             waitingMediaLinkPlaceholder: "https://www… (Medien-URL eingeben)",
             waitingMedialLinkError:
@@ -139,6 +145,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
 
         chatEnabled: "Chat aktiviert",
+        allowTalking: "Sprechen und Blasenbildung erlauben",
+        raiseHandEnabled: "Handheben erlauben",
         seeAttendees: "Teilnehmer anzeigen",
         start: {
             label: "Startbereich",
@@ -302,11 +310,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "Mit deaktiviertem Mikrofon starten",
                 startWithVideoMuted: "Mit deaktivierter Kamera starten",
                 disableChat: "Chat deaktivieren",
+                raiseHandEnabled: "Handheben erlauben",
                 livekitRoomAdminTag: "Moderator-Tag für den Besprechungsraum",
                 cancel: "Abbrechen",
                 validate: "Validieren",
             },
             actionButtonLabel: "Besprechung starten",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "Maximale Benutzeranzahl",
+            description: "Legen Sie die maximale Anzahl von Benutzern im Bereich fest.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "Sperrbarer Bereich",
+            description: "Sperren Sie den Bereich, um den Eintritt von außen zu verhindern.",
+            lockLabel: "Bereich sperren",
+            allowedTagsLabel: "Tags, die zum Sperren/Entsperren berechtigt sind",
+            allowedTagsInfo:
+                "Nur Benutzer mit diesen Tags können diesen Bereich sperren oder entsperren. Lassen Sie es leer, um allen zu erlauben.",
         },
         tldraw: {
             label: "tldraw öffnen",
@@ -379,6 +401,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "Bild{{s}}",
         noImage: "Kein Bild",
+        specialTags: {
+            customLabel: "Benutzerdefiniert",
+            mostUsedLabel: "Meistverwendet",
+        },
         customEntityEditorForm: {
             imageName: "Bildname",
             tags: "Tags",
@@ -429,10 +455,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "Rechte",
                 rightsHelper:
                     "Die Rechte, die ein Benutzer haben muss, um das Megaphon zu verwenden. Wenn Sie es leer lassen, kann jeder das Megaphon verwenden.",
+                recording: {
+                    title: "Aufnahme",
+                    enable: "Megaphon-Aufnahme aktivieren",
+                    enableHelper:
+                        "Wenn deaktiviert, können Benutzer keine Aufnahme im Megaphon starten. Laufende Aufnahmen können weiterhin beendet werden.",
+                    rights: "Aufnahmerechte",
+                    rightsHelper:
+                        "Jeder mit mindestens einem dieser Tags kann das Megaphon aufnehmen, wenn er bereits aufnehmen und das Megaphon verwenden darf. Leer lassen, um keine zusätzliche Einschränkung hinzuzufügen.",
+                },
                 audienceVideoFeedbackActivated: "Auditorium-Modus aktiviert",
                 audienceVideoFeedbackActivatedDisabled: "Auditorium-Modus deaktiviert",
                 audienceVideoFeedbackActivatedHelper:
-                    "Auditorium-Modus aktiviert: Empfangen Sie den Kamera- und Mikrofonstream aller Benutzer (mit aktivierter Kamera und Mikrofon) im Raum/der Welt. Der Teilnehmer kann jedoch die anderen Teilnehmer nicht sehen. Standardmäßig deaktiviert.",
+                    "Auditorium-Modus aktiviert: Empfangen Sie den Kamerastream aller Benutzer (mit aktivierter Kamera) im Raum/der Welt, ohne deren Ton. Der Teilnehmer kann jedoch die anderen Teilnehmer nicht sehen. Standardmäßig deaktiviert.",
                 error: {
                     title: "Fehler",
                     save: {

@@ -1,19 +1,43 @@
 <script lang="ts">
+    import type { Snippet } from "svelte";
     import { fly } from "svelte/transition";
+    import { LL } from "../../../i18n/i18n-svelte";
+    import { isMac } from "../../WebRtc/DeviceUtils";
     import tooltipArrow from "../images/arrow-top.svg";
-    export let helpMedia: string | null = null;
-    export let hasImage = true;
-    export let hasDesc = true;
-    export let title = "Find people and navigate to them";
-    export let desc =
-        "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.";
-    export let delayBeforeAppear = 500;
-    export let shortcuts: string[] = [];
+
+    interface Props {
+        helpMedia?: string | null;
+        hasImage?: boolean;
+        hasDesc?: boolean;
+        title?: string;
+        desc?: string;
+        delayBeforeAppear?: number;
+        shortcuts?: string[];
+        children?: Snippet;
+    }
+
+    let {
+        helpMedia = null,
+        hasImage = true,
+        hasDesc = true,
+        title = "Find people and navigate to them",
+        desc = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+        delayBeforeAppear = 500,
+        shortcuts = [],
+        children,
+    }: Props = $props();
 </script>
 
 <link rel="preload" as="image" href={tooltipArrow} />
+<!--
+  pointer-events-none: this is a hover hint, and it is positioned over whatever sits below the
+  action bar — a shared-screen tile, another button. Capturing clicks it never uses means the
+  element underneath silently stops responding while the tooltip is up. Its content is purely
+  informational (media, title, shortcuts, description, and a caller snippet that only ever holds
+  text and icons), so it has nothing to lose by letting clicks through.
+-->
 <div
-    class="sm:block absolute p-1.5 {hasImage && hasDesc
+    class="help-tooltip sm:block pointer-events-none absolute p-1.5 {hasImage && hasDesc
         ? 'w-64'
         : 'min-w-[128px] text-center'} z-[500] text-white rounded-lg top-[70px] -start-2 transform before:content-[''] before:absolute before:w-full before:h-full before:z-1 before:start-0 before:top-0 before:rounded-lg before:bg-contrast/80 before:backdrop-blur after:content-[''] after:absolute after:z-0 after:w-full after:bg-transparent after:h-full after:-top-4 after:-start-0"
     in:fly={{ delay: delayBeforeAppear, y: 40, duration: 150 }}
@@ -30,7 +54,7 @@
             {#if helpMedia.endsWith(".mp4")}
                 <video autoplay muted loop class="w-full rounded-md">
                     <source src={helpMedia} type="video/mp4" />
-                    Your browser does not support the video tag.
+                    {$LL.actionbar.help.videoNotSupported()}
                 </video>
             {:else}
                 <img alt="Help GIF" src={helpMedia} class="w-full rounded-md" loading="lazy" draggable="false" />
@@ -50,7 +74,7 @@
                                     ? ' aspect-square'
                                     : ''}"
                             >
-                                {shortcut}
+                                {isMac() ? shortcut.replace(/\bctrl\b/gi, "cmd") : shortcut}
                             </div>
                             {#if index < shortcuts.length - 1}
                                 <span class="text-sm font-bold"> + </span>
@@ -66,5 +90,5 @@
             {/if}
         </div>
     </div>
-    <slot />
+    {@render children?.()}
 </div>

@@ -7,11 +7,9 @@ const warning: DeepPartial<Translation["warning"]> = {
     limit: "Aquest món està apropant-se al seu límit!",
     accessDenied: {
         camera: "Accés a la càmera denegat. Feu clic aquí i reviseu els permissos del vostre navegador.",
-        screenSharing: "Compartir pantalla denegat. Feu clic aquí i reviseu els permissos del vostre navegador.",
         room: "Accés a l'habitació denegat. No t'és permès entrar a aquesta habitació.",
         teleport: "Não está autorizado a teletransportar-se para este utilizador.",
     },
-    importantMessage: "Missatge important",
     connectionLost: "Conexió perduda. Reconectant...",
     connectionLostTitle: "Conexió perduda",
     connectionLostSubtitle: "Reconectant",
@@ -23,12 +21,20 @@ const warning: DeepPartial<Translation["warning"]> = {
     mapEditorNotEnabled: "L'editor de mapes no està habilitat en aquest món.",
     backgroundProcessing: {
         failedToApply: "Error en aplicar els efectes de fons",
+        notSupportedOnThisBrowser: "Els efectes de fons no són compatibles amb aquest navegador",
     },
     popupBlocked: {
         title: "Bloqueig de finestres emergents",
         content:
             "Si us plau, permeteu finestres emergents per a aquest lloc web en la configuració del vostre navegador.",
         done: "Ok",
+    },
+    duplicateUserConnected: {
+        title: "Ja connectat",
+        message:
+            "Aquest usuari ja està connectat a aquesta sala des d'una altra pestanya o dispositiu. Per evitar conflictes, tanqueu l'altra pestanya o finestra.",
+        confirmContinue: "Ho entenc, continuar",
+        dontRemindAgain: "No tornar a mostrar aquest missatge",
     },
     browserNotSupported: {
         title: "😢 Navegador no compatible",
@@ -41,6 +47,31 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "Actualitzar navegador",
         leave: "Sortir",
     },
+    pwaInstall: {
+        title: "Instal·lar WorkAdventure",
+        description:
+            "Instal·la l'app per a una millor experiència: accés ràpid, càrrega a l'inici i una experiència d'aplicació.",
+        descriptionIos: "Afegeix WorkAdventure a la pantalla d'inici per a una millor experiència i un accés ràpid.",
+        feature1Title: "Accés ràpid",
+        feature1Description: "Obre WorkAdventure des del menú d'inici, el Dock o l'escriptori.",
+        feature2Title: "Finestra d'app dedicada",
+        feature2Description:
+            "Mantén WorkAdventure separat de les pestanyes del navegador i troba'l d'un cop d'ull a la barra de tasques.",
+        feature3Title: "Inicia amb l'ordinador",
+        feature3Description: "Obre WorkAdventure quan el dispositiu s'iniciï.",
+        iosStepsTitle: "Com instal·lar",
+        iosStep1: "Toqueu el botó Compartir (quadrat amb fletxa) a la part inferior de Safari.",
+        iosStep2: "Desplaceu-vos cap avall i toqueu «Afegir a la pantalla d'inici».",
+        iosStep3: "Toqueu «Afegir» per confirmar.",
+        install: "Instal·lar l'app WorkAdventure",
+        installing: "Instal·lant…",
+        skip: "Continuar al navegador",
+        continue: "Continuar al navegador",
+        neverShowPage: "No tornar a preguntar",
+    },
+    otherMeetingMuted:
+        "Ara ets en una reunió aquí. S'han desactivat el micròfon, la càmera i la pantalla compartida a {world}.",
+    desktopAppOutdated: "Hi ha una nova versió de l'aplicació WorkAdventure disponible: {url}",
 };
 
 export default warning;

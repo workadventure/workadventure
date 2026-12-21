@@ -1,33 +1,90 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { get } from "svelte/store";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import type { GameScene } from "../../Phaser/Game/GameScene";
+    import { gameSceneStore } from "../../Stores/GameSceneStore";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
+    import {
+        getInviteEntryPoint,
+        invitePreferencesStore,
+        setInviteEntryPoint,
+    } from "../../Stores/InvitePreferencesStore";
     import InputSwitch from "../Input/InputSwitch.svelte";
     import Select from "../Input/Select.svelte";
+    import Button from "../UI/Button.svelte";
     import { IconCheck, IconShare } from "@wa-icons";
 
     const TIMEOUT_COPY_LINK_BUTTON = 5000;
-    let walkAutomatically = false;
-    let showZoneSelect = false;
-    let linkCopied = false;
-    const gameScene = gameManager.getCurrentGameScene();
-    const currentPlayer = gameScene.CurrentPlayer;
-    const playerPos = { x: Math.floor(currentPlayer.x), y: Math.floor(currentPlayer.y) };
-    const startPositions = gameScene.getStartPositionNames();
-    let entryPoint: string = startPositions[0];
+
+    const initialPrefs = get(invitePreferencesStore);
+
+    let walkAutomatically = $state(initialPrefs.walkAutomatically);
+    let showZoneSelect = $state(initialPrefs.showZoneSelect);
+    let entryPoint = $state("");
+    let linkCopied = $state(false);
     let timeout: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
 
-    function copyLink() {
-        // Analytics Client
-        analyticsClient.inviteCopyLink();
+    function getGameScene(): GameScene | null {
+        try {
+            return gameManager.getCurrentGameScene();
+        } catch {
+            return null;
+        }
+    }
 
-        const input: HTMLInputElement = document.getElementById("input-share-link") as HTMLInputElement;
+    let gameScene = $derived($gameSceneStore ?? getGameScene());
+    let startPositions = $derived(gameScene ? gameScene.getStartPositionNames() : []);
+    let playerPos = $derived(
+        gameScene
+            ? { x: Math.floor(gameScene.CurrentPlayer.x), y: Math.floor(gameScene.CurrentPlayer.y) }
+            : { x: 0, y: 0 },
+    );
+
+    let validEntryPointFromStore = $derived(
+        startPositions.length > 0
+            ? (() => {
+                  const saved = getInviteEntryPoint();
+                  return saved && startPositions.includes(saved) ? saved : (startPositions[0] ?? "");
+              })()
+            : "",
+    );
+
+    $effect(() => {
+        if (startPositions.length > 0 && (entryPoint === "" || !startPositions.includes(entryPoint))) {
+            entryPoint = validEntryPointFromStore;
+        }
+    });
+
+    function syncEntryPointToStore(value: string) {
+        setInviteEntryPoint(value);
+    }
+
+    function syncWalkAutomaticallyToStore(value: boolean) {
+        invitePreferencesStore.update((p) => ({ ...p, walkAutomatically: value }));
+    }
+
+    function syncShowZoneSelectToStore(value: boolean) {
+        invitePreferencesStore.update((p) => ({ ...p, showZoneSelect: value }));
+    }
+
+    async function copyLink() {
+        const input = document.getElementById("input-share-link");
+        if (!(input instanceof HTMLInputElement)) return;
         input.focus();
         input.select();
-        navigator.clipboard
-            .writeText(input.value)
-            .catch((err) => console.error("Navigator clipboard write text error: ", err));
+        try {
+            await navigator.clipboard.writeText(input.value);
+            if (disposed) return;
+            analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
+            changeCopyLinkButtonStatus();
+        } catch (error: unknown) {
+            linkCopied = false;
+            console.error("Navigator clipboard write text error: ", error);
+        }
     }
 
     function getLink() {
@@ -39,27 +96,21 @@
     function updateInputFieldValue() {
         const input = document.getElementById("input-share-link");
         if (input) {
-            const value = getLink();
-            // Analytics Client
-            analyticsClient.inviteCopyLinkWalk(value);
-
-            (input as HTMLInputElement).value = value;
+            (input as HTMLInputElement).value = getLink();
         }
     }
 
     let canShare = navigator.share !== undefined;
 
     async function shareLink() {
-        // Analytics Client
-        analyticsClient.inviteCopyLink();
-
         const shareData = { url: getLink() };
 
         try {
             await navigator.share(shareData);
+            analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
         } catch (err) {
             console.error("Error: " + err);
-            copyLink();
+            await copyLink();
         }
     }
 
@@ -74,6 +125,7 @@
     }
 
     onDestroy(() => {
+        disposed = true;
         if (timeout) clearTimeout(timeout);
     });
 </script>
@@ -89,12 +141,14 @@
                 <div class="pb-4 text-lg font-semibold">
                     {$LL.menu.invite.description()}
                 </div>
-                <button type="button" class="btn btn-secondary w-full" on:click={shareLink}>
-                    <IconShare font-size="20" stroke={1.5} class="me-2" />
+                <Button variant="secondary" class="w-full" onclick={shareLink}>
+                    {#snippet icon()}
+                        <IconShare font-size="20" stroke="1.5" />
+                    {/snippet}
                     <span class="text-lg font-bold">
                         {$LL.menu.invite.share()}
                     </span>
-                </button>
+                </Button>
             </div>
         {/if}
         <div class="share-url w-full block mobile:hidden">
@@ -106,20 +160,20 @@
                     class="grow h-12 text-sm border-white bg-contrast rounded-md border border-solid border-white/20"
                     value={location.toString()}
                 />
-                <button
-                    type="button"
-                    class="flex items-center btn btn-sm absolute right-2 transition-all text-center justify-center {linkCopied
-                        ? 'btn-success'
-                        : 'btn-secondary'}"
-                    on:click={changeCopyLinkButtonStatus}
-                    on:click={copyLink}
+                <Button
+                    variant={linkCopied ? "success" : "secondary"}
+                    size="sm"
+                    class="flex items-center absolute right-2 transition-all text-center"
+                    onclick={copyLink}
                 >
-                    <span class="flex items-center justify-center {linkCopied ? '' : 'hidden'}">
-                        <IconCheck class="text-white" />
-                    </span>
+                    {#snippet icon()}
+                        <span class="flex items-center justify-center {linkCopied ? '' : 'hidden'}">
+                            <IconCheck class="text-white" />
+                        </span>
+                    {/snippet}
                     <div hidden={!linkCopied}>{$LL.menu.invite.copied()}</div>
                     <div hidden={linkCopied}>{$LL.menu.invite.copy()}</div>
-                </button>
+                </Button>
             </div>
         </div>
     </div>
@@ -129,7 +183,8 @@
             <InputSwitch
                 id="showZoneSelect"
                 bind:value={showZoneSelect}
-                onChange={() => {
+                onchange={() => {
+                    syncShowZoneSelectToStore(showZoneSelect);
                     updateInputFieldValue();
                     linkCopied = false;
                 }}
@@ -143,7 +198,8 @@
                 </div>
                 <Select
                     bind:value={entryPoint}
-                    onChange={() => {
+                    onchange={() => {
+                        syncEntryPointToStore(entryPoint);
                         updateInputFieldValue();
                         linkCopied = false;
                     }}
@@ -154,12 +210,16 @@
                 </Select>
             </div>
         {/if}
-        <label for="walkto" class="flex cursor-pointer items-center relative">
+        <label for="walkto" {@attach onboarding("invite.walkToMe")} class="flex cursor-pointer items-center relative">
             <InputSwitch
                 id="walkto"
                 bind:value={walkAutomatically}
-                onChange={() => {
+                onchange={() => {
+                    syncWalkAutomaticallyToStore(walkAutomatically);
                     updateInputFieldValue();
+                    // Report the option, not the link it produces: the link carries the entry point and, when the
+                    // option is on, the player's coordinates, none of which this event is about.
+                    analyticsClient.trackAdminEvent("invite.walk_link_option_changed", { value: walkAutomatically });
                 }}
                 label={$LL.menu.invite.walkAutomaticallyToPosition()}
             />

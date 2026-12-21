@@ -1,4 +1,4 @@
-import merge from "ts-deepmerge";
+import { deepmerge } from "deepmerge-ts";
 import en_US from "../en-US";
 import audio from "./audio";
 import camera from "./camera";
@@ -28,9 +28,11 @@ import locate from "./locate";
 import messageScreen from "./messageScreen";
 import randomNames from "./randomNames";
 import onboarding from "./onboarding";
+import screenAnnotation from "./screenAnnotation";
+import desktop from "./desktop";
 import recording from "./recording";
 
-const it_IT = merge(en_US, {
+const it_IT = deepmerge(en_US, {
     area,
     audio,
     camera,
@@ -60,6 +62,8 @@ const it_IT = merge(en_US, {
     randomNames,
     onboarding,
     recording,
+    screenAnnotation,
+    desktop,
 });
 
 export default it_IT;

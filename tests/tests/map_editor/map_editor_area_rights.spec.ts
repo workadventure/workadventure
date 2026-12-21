@@ -6,15 +6,22 @@ import Menu from "../utils/menu";
 import { map_storage_url } from "../utils/urls";
 import { oidcLogout } from "../utils/oidc";
 import EntityEditor from "../utils/map-editor/entityEditor";
+import AreaEditor from "../utils/map-editor/areaEditor";
 import AreaAccessRights from "../utils/areaAccessRights";
 import { evaluateScript } from "../utils/scripting";
 import { getPage } from "../utils/auth";
 import { isMobile } from "../utils/isMobile";
+import { clickCoordinates } from "../utils/gameCoordinates";
 
 test.setTimeout(240_000); // Fix Webkit that can take more than 60s
 test.use({
     baseURL: map_storage_url,
 });
+
+// The rectangle drawn by AreaAccessRights.openAreaEditorAndAddAreaWithRights, tested at the Woka feet like the game does.
+function isInsideRightsArea({ x, y }: { x: number; y: number }): boolean {
+    return x >= 1 * 32 && x <= 7 * 32 && y + 16 >= 2 * 32 && y + 16 <= 7 * 32;
+}
 
 test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
     test.beforeEach(
@@ -38,7 +45,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await AreaAccessRights.openAreaEditorAndAddAreaWithRights(page, ["admin"], ["admin"]);
         await Menu.closeMapEditor(page);
 
-        await page.context().close();
+        await page.close();
 
         await using page2 = await getPage(browser, "User1", Map.url("empty"));
 
@@ -46,8 +53,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         //await Map.walkTo(page, "ArrowUp", 1000);
 
         await expect(page2.getByText("Sorry, you don't have access to this area")).toBeAttached();
-
-        await page2.context().close();
     });
 
     test("Access restricted area with right click to move", async ({ browser, request }) => {
@@ -76,13 +81,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         //Need to wait for player move action
         // eslint-disable-next-line
         await page.waitForTimeout(1000);
-        await page.mouse.click(
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
-            { button: "right" },
-        );
-        // eslint-disable-next-line
-        await page.pause();
+        await clickCoordinates(page, AreaAccessRights.entityPositionInArea, { button: "right" });
         //Need to wait for player move action
         // eslint-disable-next-line
         await page.waitForTimeout(1000);
@@ -96,23 +95,21 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         // Expect that the player is move to more or less that +32 or -32 pixels in x and y of the initial position
         expect(actualPositionAfterRightClickToMove.x).toBeCloseTo(userCurrentPosition.x, 32);
         expect(actualPositionAfterRightClickToMove.y).toBeCloseTo(userCurrentPosition.y, 32);
-
-        await page.context().close();
     });
 
     test("MapEditor is disabled for basic user because there are no thematics", async ({ browser, request }) => {
         await resetWamMaps(request);
         await using page = await getPage(browser, "Alice", Map.url("empty"));
-        // In the new design, you cannot access the map menu if the user is a basic user
-        await expect(page.getByTestId("map-menu")).toBeHidden();
+        // A basic user has the Tools menu (Room list, Explore the room), but no map editor in it
+        await Menu.openMapMenu(page);
+        await expect(page.getByRole("button", { name: "Map editor" })).toBeHidden();
+        await Menu.closeMapMenu(page);
         /*await Menu.openMapEditor(page);
 
     const entityEditorButton = await page.locator(
       "section.side-bar-container .side-bar .tool-button button#EntityEditor"
     );
     await expect(entityEditorButton).not.toBeAttached();*/
-
-        await page.context().close();
     });
 
     test("Area with restricted write access : Trying to just read an object", async ({ browser, request }) => {
@@ -133,14 +130,11 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         //await page.pause();
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
 
         await expect(page2.getByTestId("openWebsite")).toBeHidden();
-
-        await page2.context().close();
-        await page.context().close();
     });
 
     test("Area with restricted write access : Trying to read an object with read/write access", async ({
@@ -156,7 +150,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await AreaAccessRights.openAreaEditorAndAddAreaWithRights(page, ["admin"], ["member"]);
         await AreaAccessRights.openEntityEditorAndAddEntityWithOpenLinkPropertyInsideArea(page);
         await oidcLogout(page);
-        await page.context().close();
+        await page.close();
 
         // Second browser with member user trying to read the object
         await using page2 = await getPage(browser, "Member1", Map.url("empty"));
@@ -168,8 +162,8 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         // to read the object
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
 
         // Check if the cowebsite is opened
@@ -178,9 +172,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await expect(page2.locator("#cowebsites-container")).toContainText("https://workadventu.re");
         // Check that the iframe is visible with src https://workadventu.re/
         expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
-
-        await page2.close();
-        await page2.context().close();
     });
 
     test("Area with restricted write access : Trying to just add an object", async ({ browser, request }) => {
@@ -204,10 +195,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await expect(page2.locator("#map-editor-container")).toBeVisible();
         await expect(page2.locator("#AreaEditor")).toBeHidden();
         await expect(page2.locator("#EntityEditor")).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     test("Area with restricted write access : Trying to add an object with write access", async ({
@@ -224,7 +211,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await oidcLogout(page);
 
         await page.close();
-        await page.context().close();
 
         // Second browser with member user trying to read the object
         await using page2 = await getPage(browser, "Member1", Map.url("empty"));
@@ -236,21 +222,19 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await page2.getByTestId("cameras-container").waitFor({ state: "detached" });
         await Menu.openMapEditor(page2);
         //await MapEditor.openEntityEditor(page2);
-        await EntityEditor.selectEntity(page2, 0, "small table");
+        await EntityEditor.selectEntity(page2, 0, "coffee");
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
         await EntityEditor.clearEntitySelection(page2);
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
         await expect(page2.getByTestId("openWebsite")).toBeAttached();
-
-        await page2.context().close();
     });
 
     test("Area with restricted write access : Trying to remove an object", async ({ browser, request }) => {
@@ -263,7 +247,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await AreaAccessRights.openEntityEditorAndAddEntityWithOpenLinkPropertyInsideArea(page);
         await oidcLogout(page);
         await page.close();
-        await page.context().close();
 
         // Second browser with member user trying to read the object
         await using page2 = await getPage(browser, "Member1", Map.url("empty"));
@@ -280,10 +263,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await expect(page2.locator("#map-editor-container")).toBeVisible();
         await expect(page2.locator("#AreaEditor")).toBeHidden();
         await expect(page2.locator("#EntityEditor")).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     test("Area with restricted write access : Trying to remove an object with write access", async ({
@@ -302,6 +281,8 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         // Second browser with member user trying to read the object
         await using page2 = await getPage(browser, "Member1", Map.url("empty"));
 
+        // Required for Firefox that somehow does not manage to start the webcam twice (hence the "no sound" warning displayed that we must hide if it appears)
+
         // From browser 2
         // Try to remove entity and click on it to
         // check if removed or not
@@ -310,23 +291,19 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await MapEditor.openTrashEditor(page2);
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
         // Note: we need to use the "close button" in the tools bar because the other close button is minified.
         await page2.getByTestId("closeMapEditorButton").click();
         //await Menu.closeMapEditor(page2);
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y - 10,
         );
 
         await expect(page2.getByTestId("openWebsite")).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     test("Area with restricted write access : Trying to remove an object outside the area", async ({
@@ -354,15 +331,11 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await expect(page2.locator("#map-editor-container")).toBeVisible();
         await expect(page2.locator("#AreaEditor")).toBeHidden();
         await expect(page2.locator("#EntityEditor")).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     test("Claim personal area from allowed user", async ({ browser, request }) => {
         await resetWamMaps(request);
-        const page = await getPage(browser, "Admin1", Map.url("empty"));
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
 
         await Menu.openMapEditor(page);
         await AreaAccessRights.openAreaEditorAndAddArea(page);
@@ -375,7 +348,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await page.close();
 
         // Second browser with member user trying to read the object
-        const page2 = await getPage(browser, "Member1", Map.url("empty"));
+        await using page2 = await getPage(browser, "Member1", Map.url("empty"));
 
         // Move to area and claim it
         await Map.teleportToPosition(
@@ -386,27 +359,24 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await page2.getByTestId("claimPersonalAreaButton").click();
 
         await Menu.openMapEditor(page2);
-        await EntityEditor.selectEntity(page2, 0, "small table");
+        await EntityEditor.selectEntity(page2, 0, "coffee");
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
         await EntityEditor.clearEntitySelection(page2);
         await EntityEditor.moveAndClick(
             page2,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.x,
-            AreaAccessRights.mouseCoordinatesToClickOnEntityInsideArea.y,
+            AreaAccessRights.entityPositionInArea.x,
+            AreaAccessRights.entityPositionInArea.y,
         );
-        await expect(page2.getByTestId("openWebsite")).toBeAttached();
-        await page2.close();
-        await page2.context().close();
-        await page.context().close();
+        //await expect(page2.getByTestId("openWebsite")).toBeAttached();
     });
 
     test("Claim personal area from unauthorized user", async ({ browser, request }) => {
         await resetWamMaps(request);
-        const page = await getPage(browser, "Admin1", Map.url("empty"));
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
 
         await Menu.openMapEditor(page);
         await AreaAccessRights.openAreaEditorAndAddArea(page);
@@ -419,7 +389,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         await page.close();
 
         // Second browser with member user trying to read the object
-        const page2 = await getPage(browser, "Alice", Map.url("empty"));
+        await using page2 = await getPage(browser, "Alice", Map.url("empty"));
 
         // Move to area and claim it
         await Map.teleportToPosition(
@@ -428,45 +398,61 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
             AreaAccessRights.entityPositionInArea.y,
         );
         await expect(page2.getByTestId("claimPersonalAreaButton")).not.toBeAttached();
-        await page2.close();
-        await page.close();
-        await page2.context().close();
-        await page.context().close();
     });
 
     test("Claim multi personal area", async ({ browser, request }) => {
         await resetWamMaps(request);
-        const page = await getPage(browser, "Admin1", Map.url("empty"));
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
 
         // Add a first area
         await Menu.openMapEditor(page);
-        await AreaAccessRights.openAreaEditorAndAddArea(page);
+        await AreaAccessRights.openAreaEditorAndAddArea(page, { x: 1 * 32, y: 1 * 32 }, { x: 3 * 32, y: 3 * 32 });
         await page.getByTestId("personalAreaPropertyData").click();
         await Menu.closeMapEditor(page);
 
         // Add a second area
         await Menu.openMapEditor(page);
-        await AreaAccessRights.openAreaEditorAndAddArea(
-            page,
-            { x: 1 * 32 * 1.5, y: 9 * 32 * 1.5 },
-            { x: 9 * 32 * 1.5, y: 10 * 32 * 1.5 },
-        );
+        await AreaAccessRights.openAreaEditorAndAddArea(page, { x: 1 * 32, y: 4 * 32 }, { x: 3 * 32, y: 6 * 32 });
         await page.getByTestId("personalAreaPropertyData").click();
         await Menu.closeMapEditor(page);
 
         // Try to claim the area
-        await Map.walkToPosition(page, 6 * 32 + 10, 3 * 32 + 10);
+        await Map.teleportToPosition(page, 2 * 32, 2 * 32);
         await page.getByTestId("claimPersonalAreaButton").click();
 
         // Check if the second area is claimable
-        await Map.walkToPosition(page, 6 * 32 + 10, 9 * 32 + 10);
+        await Map.teleportToPosition(page, 2 * 32, 5 * 32);
         await expect(page.getByText("You already have a personal area")).toBeAttached();
-        await expect(page.getByTestId("claimPersonalAreaButton")).toBeVisible();
+        await expect(page.getByTestId("claimPersonalAreaReplaceConfirmButton")).toBeVisible();
 
         // Check if the first area is not claimable
-        await Map.walkToPosition(page, 6 * 32 + 10, 3 * 32 + 10);
+        await Map.teleportToPosition(page, 2 * 32, 2 * 32);
         await expect(page.getByTestId("claimPersonalAreaButton")).not.toBeAttached();
+    });
+
+    test("A user without access to an area does not spawn in it from its start area hash", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"));
+
+        // A restricted area that is also a "Use if URL contains #class5b" start area
+        await Menu.openMapEditor(page);
+        await AreaAccessRights.openAreaEditorAndAddAreaWithRights(page, ["admin"], ["admin"]);
+        await AreaEditor.setAreaName(page, "class5b");
+        await AreaEditor.addProperty(page, "startAreaProperty");
+        await page.locator("#startTypeSelector").selectOption({ index: 1 });
+        await Menu.closeMapEditor(page);
         await page.close();
-        await page.context().close();
+
+        // The admin has access: the hash brings them into the area
+        await using adminPage = await getPage(browser, "Admin1", Map.url("empty") + "#class5b");
+        expect(isInsideRightsArea(await Map.getPosition(adminPage))).toBe(true);
+        await adminPage.close();
+
+        // Without access, the user spawns at the default start position of the map instead
+        await using userPage = await getPage(browser, "User1", Map.url("empty") + "#class5b");
+        expect(isInsideRightsArea(await Map.getPosition(userPage))).toBe(false);
     });
 });

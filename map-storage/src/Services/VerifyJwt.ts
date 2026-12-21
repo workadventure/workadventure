@@ -1,13 +1,13 @@
-import path from "path";
 import fs from "fs/promises";
+import { fileURLToPath } from "url";
 import type { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { jwtVerify } from "jose";
 import z from "zod";
 import type { AreaData } from "@workadventure/map-editor";
 import { WAMFileFormat } from "@workadventure/map-editor";
 import { fileSystem } from "../fileSystem";
-import { PATH_PREFIX, SECRET_KEY } from "../Enum/EnvironmentVariable";
-import { mapPathUsingDomainWithPrefix } from "./PathMapper";
+import { PATH_PREFIX, SECRET_KEY, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
+import { getRequestDomain, mapPathUsingUrl } from "./PathMapper";
 
 const AuthTokenData = z.object({
     wamUrl: z.string().url(),
@@ -26,8 +26,15 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
     }
 
     try {
-        const decoded = jwt.verify(token, SECRET_KEY ?? "");
+        const secret = new TextEncoder().encode(SECRET_KEY ?? "");
+        const decoded = (await jwtVerify(token, secret)).payload;
+
         const parsed = AuthTokenData.parse(decoded);
+        // The token is issued for the caller's own world, and any map may link to any URL: without this
+        // check, a link added to the caller's own map would open another world's file.
+        if (USE_DOMAIN_NAME_IN_PATH && new URL(parsed.wamUrl).hostname !== getRequestDomain(req)) {
+            throw new Error("The token was issued for another world");
+        }
         let pathPrefix = PATH_PREFIX ?? "";
         if (!pathPrefix.endsWith("/")) {
             pathPrefix += "/";
@@ -39,7 +46,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
 
         const url = new URL(
             req.url.split("?")[0].substring(1),
-            new URL(pathPrefix, req.protocol + "://" + host)
+            new URL(pathPrefix, req.protocol + "://" + host),
         ).toString();
 
         await verifyWam(parsed, url);
@@ -57,7 +64,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
 
 async function verifyWam(jwt: AuthTokenData, url: string): Promise<void> {
     const parsedUrl = new URL(jwt.wamUrl);
-    const mapPath = mapPathUsingDomainWithPrefix(parsedUrl.pathname, parsedUrl.hostname);
+    const mapPath = mapPathUsingUrl(parsedUrl);
 
     const test = await getAndCheckWamFile(mapPath, url);
 
@@ -87,7 +94,7 @@ async function verifyWam(jwt: AuthTokenData, url: string): Promise<void> {
 }
 
 async function sendHtmlError(res: Response, message: string, statusCode: number = 403) {
-    const errorFilePath = path.join(__dirname, "../../src-ui/error.html");
+    const errorFilePath = fileURLToPath(new URL("../../src-ui/error.html", import.meta.url));
 
     try {
         let html = await fs.readFile(errorFilePath, "utf-8");

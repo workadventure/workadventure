@@ -1,8 +1,10 @@
 import crypto from "crypto";
 import type {
+    AdminRoomMessage,
     ZoneMessage,
     AskPositionMessage,
-    BanUserMessage,
+    MeetingInvitationRequestMessage,
+    MeetingInvitationResponseMessage,
     BatchToPusherRoomMessage,
     EditMapCommandMessage,
     EditMapCommandsArrayMessage,
@@ -24,8 +26,9 @@ import type {
     QueryMessage,
     RoomDescription,
     RoomsList,
+    WorldUser,
+    WorldUsersAnswer,
     SendEventQuery,
-    SendUserMessage,
     SetPlayerDetailsMessage,
     SubToPusherRoomMessage,
     UpdateMapToNewestWithKeyMessage,
@@ -44,7 +47,11 @@ import type {
     AddSpaceUserToNotifyMessage,
     DeleteSpaceUserToNotifyMessage,
     AbortQueryMessage,
+    SetAreaPropertyVariableMessage,
+    EntityMessage,
     BackEventMessage,
+    ConnectToRoomMessage,
+    HandleLivekitWebhookRequest,
 } from "@workadventure/messages";
 import {
     AnswerMessage,
@@ -53,32 +60,36 @@ import {
     FilterType,
     AskPositionMessage_AskType,
 } from "@workadventure/messages";
-import Jwt from "jsonwebtoken";
+import { SignJWT } from "jose";
 import BigbluebuttonJs from "bigbluebutton-js";
 import Debug from "debug";
 import * as Sentry from "@sentry/node";
 import { z } from "zod";
 import type { ServiceError } from "@grpc/grpc-js";
 import { asError } from "catch-unknown";
+import type { Movable } from "@workadventure/shared-utils";
 import { GameRoom } from "../Model/GameRoom";
 import type { UserSocket } from "../Model/User";
 import { User } from "../Model/User";
 import { ProtobufUtils } from "../Model/Websocket/ProtobufUtils";
 import { Group } from "../Model/Group";
 import { GROUP_RADIUS, MINIMUM_DISTANCE } from "../Enum/EnvironmentVariable";
-import type { Movable } from "../Model/Movable";
 import type { PositionInterface } from "../Model/PositionInterface";
 import type { EventSocket, RoomSocket, VariableSocket } from "../RoomManager";
 import type { Zone, ZonePosition } from "../Model/Zone";
 import type { Admin } from "../Model/Admin";
 import { Space } from "../Model/Space";
+import { findRecording } from "../Model/CommunicationManager";
 import type { SpacesWatcher } from "../Model/SpacesWatcher";
 import { eventProcessor } from "../Model/EventProcessorInit";
+import { applyModerationRights, isModerationEvent, isModeratorOnlyPublicEvent } from "../Model/ModerationRights";
+import type { SessionEndReason } from "../Model/SessionAnalytics";
 import { gaugeManager } from "./GaugeManager";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { getMapStorageClient } from "./MapStorageClient";
-import { emitError } from "./MessageHelpers";
+import { emitError, endUserConnectionWithReason } from "./MessageHelpers";
 import { cpuTracker } from "./CpuTracker";
+import { isValidEmote } from "./EmoteValidator";
 
 const debug = Debug("socketmanager");
 
@@ -96,7 +107,7 @@ export class SocketManager {
      */
     private static toZoneMessage(
         zonePosition: ZonePosition,
-        zonePayload: ZoneMessage["message"]
+        zonePayload: ZoneMessage["message"],
     ): SubToPusherRoomMessage {
         return {
             message: {
@@ -120,14 +131,15 @@ export class SocketManager {
 
     private spaces = new Map<string, Space>();
 
-    public async handleJoinRoom(
+    public async handleConnectToRoom(
         socket: UserSocket,
-        joinRoomMessage: JoinRoomMessage
-    ): Promise<{ room: GameRoom; user: User }> {
-        //join new previous room
-        const { room, user } = await this.joinRoom(socket, joinRoomMessage);
-        const lastCommandId = joinRoomMessage.lastCommandId;
-        let commandsToApply: EditMapCommandMessage[] | undefined = undefined;
+        connectToRoomMessage: ConnectToRoomMessage,
+    ): Promise<GameRoom> {
+        const roomId = connectToRoomMessage.roomId;
+        const lastCommandId = connectToRoomMessage.lastCommandId;
+        let commandsToApply: EditMapCommandMessage[] = [];
+
+        const room = await socketManager.getOrCreateRoom(roomId);
 
         if (room.wamUrl) {
             const updateMapToNewestWithKeyMessage: UpdateMapToNewestWithKeyMessage = {
@@ -142,29 +154,51 @@ export class SocketManager {
                     updateMapToNewestWithKeyMessage,
                     (err: ServiceError | null, message: EditMapCommandsArrayMessage) => {
                         if (err) {
-                            emitError(user.socket, err);
+                            emitError(socket, err);
                             reject(err);
                             return;
                         }
                         resolve(message.editMapCommands);
-                    }
+                    },
                 );
             });
         }
 
+        await new Promise<void>((resolve, reject) => {
+            socket.write(
+                {
+                    message: {
+                        $case: "roomConnectedMessage",
+                        roomConnectedMessage: {
+                            editMapCommandsArrayMessage: {
+                                editMapCommands: commandsToApply,
+                            },
+                            tag: connectToRoomMessage.tag,
+                            canEdit: connectToRoomMessage.canEdit,
+                        },
+                    },
+                },
+                (error: unknown) => {
+                    if (error) {
+                        reject(asError(error));
+                        return;
+                    }
+                    resolve();
+                },
+            );
+        });
+
+        return room;
+    }
+
+    public async handleJoinRoom(socket: UserSocket, room: GameRoom, joinRoomMessage: JoinRoomMessage): Promise<User> {
+        const user = await room.join(socket, joinRoomMessage);
+
+        clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: room.roomUrl });
+
         if (!socket.writable) {
             console.warn("Socket was aborted");
-            return {
-                room,
-                user,
-            };
-        }
-
-        let editMapCommandsArrayMessage: EditMapCommandsArrayMessage | undefined = undefined;
-        if (commandsToApply) {
-            editMapCommandsArrayMessage = {
-                editMapCommands: commandsToApply,
-            };
+            return user;
         }
 
         const itemStateMessage: ItemStateMessage[] = [];
@@ -195,19 +229,21 @@ export class SocketManager {
             });
         }
 
+        // Get area property variables for initial state
+        const areaPropertyVariables = room.getAreaPropertyVariables();
+
         const roomJoinedMessage: Partial<RoomJoinedMessage> = {
-            tag: joinRoomMessage.tag,
             userRoomToken: joinRoomMessage.userRoomToken,
             characterTextures: joinRoomMessage.characterTextures,
             companionTexture: joinRoomMessage.companionTexture,
             canEdit: joinRoomMessage.canEdit,
-            editMapCommandsArrayMessage,
             item: itemStateMessage,
             variable: variablesMessage,
             currentUserId: user.id,
             activatedInviteUser: user.activatedInviteUser != undefined ? user.activatedInviteUser : true,
             applications: user.applications ?? [],
             playerVariable: playerVariablesMessage,
+            areaPropertyVariable: areaPropertyVariables,
         };
 
         user.write({
@@ -215,10 +251,7 @@ export class SocketManager {
             roomJoinedMessage: RoomJoinedMessage.fromPartial(roomJoinedMessage),
         });
 
-        return {
-            room,
-            user,
-        };
+        return user;
     }
 
     handleUserMovesMessage(room: GameRoom, user: User, userMoves: UserMovesMessage) {
@@ -265,6 +298,37 @@ export class SocketManager {
 
     handleVariableEvent(room: GameRoom, user: User, variableMessage: VariableMessage): Promise<void> {
         return room.setVariable(variableMessage.name, variableMessage.value, user);
+    }
+
+    async handleSetAreaPropertyVariableEvent(
+        room: GameRoom,
+        user: User,
+        message: SetAreaPropertyVariableMessage,
+    ): Promise<void> {
+        const result = await room.setAreaPropertyVariableWithPermissionCheck(
+            user.tags,
+            message.areaId,
+            message.propertyId,
+            message.key,
+            message.value,
+        );
+
+        if (!result.success) {
+            // Log the permission denial for monitoring
+            console.warn(
+                `User ${user.uuid} denied permission to set area property variable: ` +
+                    `areaId=${message.areaId}, propertyId=${message.propertyId}, key=${message.key}. ` +
+                    `User tags: [${user.tags.join(", ")}]. Error: ${result.error}`,
+            );
+            // Note: We don't send an error back to the client as this is a security check
+            // The client should have already verified permissions before allowing the action
+        }
+    }
+
+    handleEntityMessage(room: GameRoom, message: EntityMessage): void {
+        if (message.entityEvent) {
+            room.dispatchEntityEvent(message.entityId, message.entityEvent);
+        }
     }
 
     async readVariable(roomUrl: string, variable: string): Promise<string | undefined> {
@@ -322,13 +386,18 @@ export class SocketManager {
                 (
                     currentZone: ZonePosition,
                     playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage,
-                    listener: RoomSocket
+                    listener: RoomSocket,
                 ) => this.onPlayerDetailsUpdated(currentZone, playerDetailsUpdatedMessage, listener),
                 (currentZone: ZonePosition, group: Group, listener: RoomSocket) => {
                     this.onUserEntersOrLeavesBubble(currentZone, group, listener);
-                }
+                },
             )
                 .then((gameRoom) => {
+                    // The room may have been invalidated while it was still loading.
+                    if (this.roomsPromises.get(roomId) !== roomPromise) {
+                        gameRoom.destroy();
+                        return gameRoom;
+                    }
                     gaugeManager.incNbRoomGauge();
                     this.resolvedRooms.set(roomId, gameRoom);
                     return gameRoom;
@@ -340,22 +409,6 @@ export class SocketManager {
             this.roomsPromises.set(roomId, roomPromise);
         }
         return roomPromise;
-    }
-
-    private async joinRoom(
-        socket: UserSocket,
-        joinRoomMessage: JoinRoomMessage
-    ): Promise<{ room: GameRoom; user: User }> {
-        const roomId = joinRoomMessage.roomId;
-
-        const room = await socketManager.getOrCreateRoom(roomId);
-
-        //join world
-        const user = await room.join(socket, joinRoomMessage);
-
-        clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: roomId });
-
-        return { room, user };
     }
 
     private onZoneEnter(thing: Movable, currentZone: ZonePosition, fromZone: Zone | null, listener: RoomSocket) {
@@ -374,7 +427,7 @@ export class SocketManager {
     private static toUserJoinedZoneMessage(
         user: User,
         currentZone: ZonePosition,
-        fromZone?: Zone | null
+        fromZone?: Zone | null,
     ): SubToPusherRoomMessage {
         if (!Number.isInteger(user.id)) {
             throw new Error(`clientUser.userId is not an integer ${user.id}`);
@@ -423,7 +476,7 @@ export class SocketManager {
         thing: Movable,
         currentZone: ZonePosition,
         position: PositionInterface,
-        listener: RoomSocket
+        listener: RoomSocket,
     ): void {
         if (thing instanceof User) {
             // Note: the position parameter is not used because the thing has already been User.setPosition
@@ -442,7 +495,7 @@ export class SocketManager {
                         position: posMsg,
                     },
                 }),
-                listener
+                listener,
             );
         } else if (thing instanceof Group) {
             this.emitCreateUpdateGroupEvent(listener, currentZone, null, thing);
@@ -472,7 +525,7 @@ export class SocketManager {
                     userIds: group.getUsers().map((user) => user.id),
                 },
             }),
-            client
+            client,
         );
     }
 
@@ -483,7 +536,7 @@ export class SocketManager {
                 $case: "emoteEventMessage",
                 emoteEventMessage,
             }),
-            client
+            client,
         );
     }
 
@@ -491,7 +544,7 @@ export class SocketManager {
         currentZone: ZonePosition,
         groupId: number,
         client: RoomSocket,
-        roomPromise: PromiseLike<GameRoom> | undefined
+        roomPromise: PromiseLike<GameRoom> | undefined,
     ): Promise<void> {
         if (!roomPromise) {
             return;
@@ -506,7 +559,7 @@ export class SocketManager {
     private onPlayerDetailsUpdated(
         currentZone: ZonePosition,
         playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage,
-        client: RoomSocket
+        client: RoomSocket,
     ) {
         // Ideally, we should pass the position of the concerned user
         emitZoneMessage(
@@ -514,7 +567,7 @@ export class SocketManager {
                 $case: "playerDetailsUpdatedMessage",
                 playerDetailsUpdatedMessage,
             }),
-            client
+            client,
         );
     }
 
@@ -522,7 +575,7 @@ export class SocketManager {
         client: RoomSocket,
         currentZone: ZonePosition,
         fromZone: Zone | null,
-        group: Group
+        group: Group,
     ): void {
         const position = group.getPosition();
         emitZoneMessage(
@@ -540,7 +593,7 @@ export class SocketManager {
                     userIds: group.getUsers().map((user) => user.id),
                 },
             }),
-            client
+            client,
         );
     }
 
@@ -548,7 +601,7 @@ export class SocketManager {
         client: RoomSocket,
         currentZone: ZonePosition,
         groupId: number,
-        newZone: Zone | null
+        newZone: Zone | null,
     ): void {
         emitZoneMessage(
             SocketManager.toZoneMessage(currentZone, {
@@ -558,7 +611,7 @@ export class SocketManager {
                     toZone: SocketManager.toProtoZone(newZone),
                 },
             }),
-            client
+            client,
         );
     }
 
@@ -566,7 +619,7 @@ export class SocketManager {
         client: RoomSocket,
         currentZone: ZonePosition,
         userId: number,
-        newZone: Zone | null
+        newZone: Zone | null,
     ): void {
         emitZoneMessage(
             SocketManager.toZoneMessage(currentZone, {
@@ -576,7 +629,7 @@ export class SocketManager {
                     toZone: SocketManager.toProtoZone(newZone),
                 },
             }),
-            client
+            client,
         );
     }
 
@@ -634,7 +687,7 @@ export class SocketManager {
                     const answer = await this.handleQueryJitsiJwtMessage(
                         gameRoom,
                         user,
-                        queryMessage.query.jitsiJwtQuery
+                        queryMessage.query.jitsiJwtQuery,
                     );
                     answerMessage.answer = {
                         $case: "jitsiJwtAnswer",
@@ -646,7 +699,7 @@ export class SocketManager {
                     const answer = await this.handleJoinBBBMeetingMessage(
                         gameRoom,
                         user,
-                        queryMessage.query.joinBBBMeetingQuery
+                        queryMessage.query.joinBBBMeetingQuery,
                     );
                     answerMessage.answer = {
                         $case: "joinBBBMeetingAnswer",
@@ -676,8 +729,11 @@ export class SocketManager {
                 case "leaveSpaceQuery":
                 case "mapStorageJwtQuery":
                 case "getRecordingsQuery":
+                case "getRecordingThumbnailsQuery":
+                case "banIpPreviewQuery":
                 case "deleteRecordingQuery":
                 case "getSignedUrlQuery":
+                case "spaceStateQuery":
                 case "enterChatRoomAreaQuery": {
                     break;
                 }
@@ -717,7 +773,7 @@ export class SocketManager {
     public async handleQueryJitsiJwtMessage(
         gameRoom: GameRoom,
         user: User,
-        queryJitsiJwtMessage: JitsiJwtQuery
+        queryJitsiJwtMessage: JitsiJwtQuery,
     ): Promise<JitsiJwtAnswer> {
         const jitsiRoom = queryJitsiJwtMessage.jitsiRoom;
         const jitsiSettings = gameRoom.getJitsiSettings();
@@ -737,37 +793,41 @@ export class SocketManager {
             }
         }
 
-        const jwt = Jwt.sign(
-            {
-                aud: "jitsi",
-                context: {
-                    user: {
-                        id: user.id,
-                        name: user.name,
-                    },
-                    features: {
-                        livestreaming: isAdmin,
-                        recording: isAdmin,
-                    },
+        // Jitsi has two prosody plugins that can grant moderator rights from a JWT:
+        //   - token_moderation reads `moderator` at the top level of the token,
+        //   - token_affiliation reads `context.user.moderator`.
+        // Emit both so deployments using either plugin (#5135) work unchanged.
+        // Dropping the top-level field would break installs still on
+        // token_moderation; adding the context-level field is a no-op for them.
+        const jwt = new SignJWT({
+            context: {
+                user: {
+                    id: user.id,
+                    name: user.name,
+                    moderator: isAdmin,
                 },
-                iss: jitsiSettings.iss,
-                sub: jitsiSettings.url,
-                room: jitsiRoom,
-                moderator: isAdmin,
+                features: {
+                    livestreaming: isAdmin,
+                    recording: isAdmin,
+                },
             },
-            jitsiSettings.secret,
-            {
-                expiresIn: "1d",
-                algorithm: "HS256",
-                header: {
-                    alg: "HS256",
-                    typ: "JWT",
-                },
-            }
-        );
+            sub: jitsiSettings.url,
+            room: jitsiRoom,
+            moderator: isAdmin,
+        })
+            .setProtectedHeader({
+                alg: "HS256",
+                typ: "JWT",
+            })
+            .setAudience("jitsi")
+            .setExpirationTime("1d");
+
+        if (jitsiSettings.iss) {
+            jwt.setIssuer(jitsiSettings.iss);
+        }
 
         return {
-            jwt,
+            jwt: await jwt.sign(new TextEncoder().encode(jitsiSettings.secret)),
             url: jitsiSettings.url,
         };
     }
@@ -775,7 +835,7 @@ export class SocketManager {
     public async handleJoinBBBMeetingMessage(
         gameRoom: GameRoom,
         user: User,
-        joinBBBMeetingQuery: JoinBBBMeetingQuery
+        joinBBBMeetingQuery: JoinBBBMeetingQuery,
     ): Promise<JoinBBBMeetingAnswer> {
         const meetingId = joinBBBMeetingQuery.meetingId;
         const localMeetingId = joinBBBMeetingQuery.localMeetingId;
@@ -785,7 +845,7 @@ export class SocketManager {
         if (bbbSettings === undefined) {
             throw new Error(
                 "Unable to join the conference because either " +
-                    "the BBB_URL or BBB_SECRET environment variables are not set."
+                    "the BBB_URL or BBB_SECRET environment variables are not set.",
             );
         }
 
@@ -822,7 +882,7 @@ export class SocketManager {
             .slice(0, maxPWLen);
 
         // This is idempotent, so we call it on each join in order to be sure that the meeting exists.
-        const createOptions = { attendeePW, moderatorPW, record: true };
+        const createOptions = { attendeePW, moderatorPW, record: true, "meta_worka-room-url": gameRoom.roomUrl };
         const createURL = api.administration.create(meetingName, meetingId, createOptions);
         await BigbluebuttonJs.http(createURL);
 
@@ -838,34 +898,13 @@ export class SocketManager {
         debug(
             `User "${user.name}" (${user.uuid}) joined the BBB meeting "${meetingName}" as ${
                 isAdmin ? "Admin" : "Participant"
-            }.`
+            }.`,
         );
 
         return {
             meetingId,
             clientURL,
         };
-    }
-
-    public handleSendUserMessage(user: User, sendUserMessageToSend: SendUserMessage) {
-        user.write({
-            $case: "sendUserMessage",
-            sendUserMessage: sendUserMessageToSend,
-        });
-    }
-
-    public handleBanUserMessage(room: GameRoom, user: User, banUserMessageToSend: BanUserMessage) {
-        user.write({
-            $case: "sendUserMessage",
-            sendUserMessage: banUserMessageToSend,
-        });
-
-        setTimeout(() => {
-            // Let's leave the room now.
-            room.leave(user);
-            // Let's close the connection when the user is banned.
-            user.socket.end();
-        }, 10000);
     }
 
     public async addZoneListener(call: RoomSocket, roomId: string, x: number, y: number): Promise<void> {
@@ -899,8 +938,8 @@ export class SocketManager {
                                 locked: thing.isLocked(),
                                 userIds: thing.getUsers().map((user) => user.id),
                             },
-                        }
-                    )
+                        },
+                    ),
                 );
             } else {
                 console.error("Unexpected type for Movable returned by setViewport");
@@ -919,6 +958,31 @@ export class SocketManager {
         }
 
         room.removeZoneListener(call, x, y);
+        this.cleanupRoomIfEmpty(room);
+    }
+
+    /**
+     * Removes many zone listeners at once.
+     *
+     * Compared to calling removeZoneListener in a loop, the room is resolved only once and the room cleanup is
+     * only attempted once. It also lets callers get rid of a Promise.all over an unbounded number of zones
+     * (Promise.all throws a RangeError above 2^21 elements).
+     */
+    async removeZoneListeners(
+        call: RoomSocket,
+        roomId: string,
+        zones: Iterable<{ x: number; y: number }>,
+    ): Promise<void> {
+        const room = await this.roomsPromises.get(roomId);
+        if (!room) {
+            console.warn("In removeZoneListeners, could not find room with id '" + roomId + "'");
+            return;
+        }
+
+        // GameRoom.removeZoneListener is synchronous, so no Promise juggling is needed here.
+        for (const zone of zones) {
+            room.removeZoneListener(call, zone.x, zone.y);
+        }
         this.cleanupRoomIfEmpty(room);
     }
 
@@ -977,9 +1041,10 @@ export class SocketManager {
         this.cleanupRoomIfEmpty(room);
     }
 
-    private cleanupRoomIfEmpty(room: GameRoom): void {
+    public cleanupRoomIfEmpty(room: GameRoom): void {
         if (room.isEmpty()) {
             this.roomsPromises.delete(room.roomUrl);
+            this.resolvedRooms.get(room.roomUrl)?.destroy();
             const deleted = this.resolvedRooms.delete(room.roomUrl);
             if (deleted) {
                 gaugeManager.decNbRoomGauge();
@@ -988,60 +1053,43 @@ export class SocketManager {
         }
     }
 
-    public async sendAdminMessage(roomId: string, recipientUuid: string, message: string, type: string): Promise<void> {
-        const room = await this.roomsPromises.get(roomId);
+    public forceRemoveRoom(roomId: string): void {
+        this.roomsPromises.delete(roomId);
+
+        const room = this.resolvedRooms.get(roomId);
         if (!room) {
-            console.error(
-                "In sendAdminMessage, could not find room with id '" +
-                    roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
-            );
-            Sentry.captureException(
-                "In sendAdminMessage, could not find room with id '" +
-                    roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
-            );
             return;
         }
 
-        const recipients = room.getUsersByUuid(recipientUuid);
-        if (recipients.size === 0) {
-            console.error(
-                "In sendAdminMessage, could not find user with id '" +
-                    recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
-            );
-            Sentry.captureException(
-                "In sendAdminMessage, could not find user with id '" +
-                    recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
-            );
-            return;
+        room.destroy();
+        const deleted = this.resolvedRooms.delete(roomId);
+        if (deleted) {
+            gaugeManager.decNbRoomGauge();
         }
-
-        for (const recipient of recipients) {
-            recipient.write({
-                $case: "sendUserMessage",
-                sendUserMessage: {
-                    message,
-                    type,
-                },
-            });
-        }
+        debug('Room "%s" was forcefully deleted from cache', roomId);
     }
 
-    public async banUser(roomId: string, recipientUuid: string, message: string): Promise<void> {
+    /**
+     * Ejects a user from the room.
+     * @param type "banned" (permanent, persisted by the admin) or "kicked" (ejection only)
+     */
+    public async banUser(
+        roomId: string,
+        recipientUuid: string,
+        message: string,
+        type: "banned" | "kicked" = "banned",
+    ): Promise<void> {
         const room = await this.roomsPromises.get(roomId);
         if (!room) {
             console.error(
                 "In banUser, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             Sentry.captureException(
                 "In banUser, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             return;
         }
@@ -1051,12 +1099,12 @@ export class SocketManager {
             console.error(
                 "In banUser, could not find user with id '" +
                     recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?",
             );
             Sentry.captureException(
                 "In banUser, could not find user with id '" +
                     recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?",
             );
             return;
         }
@@ -1070,26 +1118,34 @@ export class SocketManager {
                 $case: "banUserMessage",
                 banUserMessage: {
                     message,
-                    type: "banned",
+                    type,
                 },
             });
-            recipient.socket.end();
+            endUserConnectionWithReason(recipient.socket, `User was ${type}: ${message}`);
         }
     }
 
-    async sendAdminRoomMessage(roomId: string, message: string, type: string) {
+    async sendAdminRoomMessage({
+        roomId,
+        message,
+        type,
+        senderName,
+        senderTextures,
+        broadcastToWorld,
+        joinUrl,
+    }: AdminRoomMessage) {
         const room = await this.roomsPromises.get(roomId);
         if (!room) {
             //todo: this should cause the http call to return a 500
             console.error(
                 "In sendAdminRoomMessage, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             Sentry.captureException(
                 "In sendAdminRoomMessage, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             return;
         }
@@ -1097,10 +1153,7 @@ export class SocketManager {
         room.getUsers().forEach((recipient) => {
             recipient.write({
                 $case: "sendUserMessage",
-                sendUserMessage: {
-                    message,
-                    type,
-                },
+                sendUserMessage: { message, type, senderName, senderTextures, broadcastToWorld, joinUrl },
             });
         });
     }
@@ -1112,12 +1165,12 @@ export class SocketManager {
             console.error(
                 "In dispatchWorldFullWarning, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             Sentry.captureException(
                 "In dispatchWorldFullWarning, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             return;
         }
@@ -1149,6 +1202,11 @@ export class SocketManager {
     }
 
     handleEmoteEventMessage(room: GameRoom, user: User, emotePromptMessage: EmotePromptMessage) {
+        // The emote is relayed to every player nearby: refuse anything that is not an emoji.
+        if (!isValidEmote(emotePromptMessage.emote)) {
+            debug("Invalid emote received. Dropping message.");
+            return;
+        }
         room.emitEmoteEvent(user, {
             emote: emotePromptMessage.emote,
             actorUserId: user.id,
@@ -1206,7 +1264,7 @@ export class SocketManager {
             return;
         }
         group.lock(message.lock);
-        room.emitLockGroupEvent(user, group.getId());
+        room.emitLockGroupEvent(group);
     }
 
     handleUpdateMapToNewestMessage(room: GameRoom, user: User, message: UpdateMapToNewestWithKeyMessage) {
@@ -1226,8 +1284,21 @@ export class SocketManager {
                         },
                     });
                 }
-            }
+            },
         );
+    }
+
+    getWorldUsers(world: string): WorldUsersAnswer {
+        const users: WorldUser[] = [];
+        for (const room of this.resolvedRooms.values()) {
+            if (!room.roomUrl.startsWith(world)) {
+                continue;
+            }
+            for (const user of room.getUsers().values()) {
+                users.push({ uuid: user.uuid, name: user.name, ipAddress: user.IPAddress, roomUrl: room.roomUrl });
+            }
+        }
+        return { users };
     }
 
     getAllRooms(): RoomsList {
@@ -1249,7 +1320,21 @@ export class SocketManager {
 
     handleAskPositionMessage(room: GameRoom, user: User, askPositionMessage: AskPositionMessage) {
         if (room) {
-            const userToJoin = room.getUserByUuid(askPositionMessage.userIdentifier);
+            // Get user by uuid, is obligatory. If userId is provided, use it to get the user.
+            let userToJoin = room.getUserByUuid(askPositionMessage.userIdentifier);
+            if (userToJoin === undefined) {
+                return;
+            }
+            if (askPositionMessage.userId !== undefined) {
+                // Try to get user by id, if it exists.
+                // Improve multi user connected management.
+                // If the user is connected twice, have the same uuid.
+                // In this case, we could apply an ask poition message to the user by id to be more efficient.
+                const userToJoinById = room.getUserById(askPositionMessage.userId);
+                if (userToJoinById !== undefined) {
+                    userToJoin = userToJoinById;
+                }
+            }
             const position = userToJoin?.getPosition();
             if (position && askPositionMessage.askType === AskPositionMessage_AskType.MOVE) {
                 user.write({
@@ -1264,6 +1349,7 @@ export class SocketManager {
                     locatePositionMessage: {
                         position: ProtobufUtils.toPositionMessage(position),
                         userId: userToJoin.id,
+                        userUuid: userToJoin.uuid,
                     },
                 });
             }
@@ -1271,6 +1357,85 @@ export class SocketManager {
             if (room.isEmpty()) {
                 // TODO delete room;
             }
+        }
+    }
+
+    handleMeetingInvitationRequestMessage(
+        room: GameRoom,
+        sender: User,
+        message: MeetingInvitationRequestMessage,
+    ): void {
+        const isAdmin = sender.tags.includes("admin");
+        if (!isAdmin && room.isMeetingInvitationRequestTooHigh(sender.uuid, message.receiverUserUuid)) {
+            sender.write({
+                $case: "meetingInvitationRequestTooHighMessage",
+                meetingInvitationRequestTooHighMessage: {},
+            });
+            return;
+        }
+        if (!isAdmin) {
+            room.logMeetingInvitationRequest(sender.uuid, message.receiverUserUuid);
+        }
+        const invitees = room.getUsersByUuid(message.receiverUserUuid);
+        if (invitees.size === 0) {
+            return;
+        }
+        for (const invitee of invitees) {
+            if (invitee.id === sender.id) {
+                continue;
+            }
+            invitee.write({
+                $case: "meetingInvitationRequestReceivedMessage",
+                meetingInvitationRequestReceivedMessage: {
+                    senderUserUuid: sender.uuid,
+                    senderPlayUri: room.roomUrl,
+                    senderName: sender.name,
+                    senderUserId: sender.id,
+                },
+            });
+        }
+    }
+
+    handleMeetingInvitationResponseMessage(
+        room: GameRoom,
+        responder: User,
+        message: MeetingInvitationResponseMessage,
+    ): void {
+        const requesters = room.getUsersByUuid(message.requestSenderUserUuid);
+        if (requesters.size === 0) {
+            return;
+        }
+        for (const requester of requesters) {
+            if (requester.id === responder.id) {
+                continue;
+            }
+            requester.write({
+                $case: "meetingInvitationResponseReceivedMessage",
+                meetingInvitationResponseReceivedMessage: {
+                    accepted: message.accept,
+                    responderName: responder.name,
+                },
+            });
+        }
+
+        // When the invitee accepts, reset the sender's antispam counter
+        if (message.accept) {
+            room.clearMeetingInvitationRequestLog(message.requestSenderUserUuid);
+        }
+
+        // Clear the invitation if the user accepts or declines the invitation
+        const responders = room.getUsersByUuid(responder.uuid);
+        if (responders.size === 0) {
+            return;
+        }
+        for (const responder_ of responders) {
+            if (responder_.id === responder.id) {
+                continue;
+            }
+            responder_.write({
+                $case: "meetingInvitationRequestClosedMessage",
+                meetingInvitationRequestClosedMessage: {},
+            });
         }
     }
 
@@ -1285,7 +1450,7 @@ export class SocketManager {
                 joinSpaceMessage.filterType,
                 eventProcessor,
                 joinSpaceMessage.propertiesToSync,
-                joinSpaceMessage.world
+                joinSpaceMessage.world,
             );
             this.spaces.set(joinSpaceMessage.spaceName, space);
             clientEventsEmitter.newSpaceSubject.next(space);
@@ -1308,7 +1473,7 @@ export class SocketManager {
         const space: Space | undefined = this.spaces.get(leaveSpaceMessage.spaceName);
         if (!space) {
             throw new Error(
-                `In handleLeaveSpaceMessage, can't unwatch space ${leaveSpaceMessage.spaceName}, space not found`
+                `In handleLeaveSpaceMessage, can't unwatch space ${leaveSpaceMessage.spaceName}, space not found`,
             );
         }
         this.removeSpaceWatcher(pusher, space);
@@ -1361,7 +1526,7 @@ export class SocketManager {
 
     handleUpdateSpaceMetadataMessage(
         pusher: SpacesWatcher,
-        updateSpaceMetadataMessage: UpdateSpaceMetadataPusherToBackMessage
+        updateSpaceMetadataMessage: UpdateSpaceMetadataPusherToBackMessage,
     ) {
         const space = this.spaces.get(updateSpaceMetadataMessage.spaceName);
 
@@ -1371,12 +1536,9 @@ export class SocketManager {
             return;
         }
 
-        if (space) {
-            space.updateMetadata(isMetadata.data, updateSpaceMetadataMessage.senderId).catch((error) => {
-                console.error("Error updating metadata", error);
-                Sentry.captureException(error);
-            });
-        }
+        // Free-form metadata (scripting API, external modules): published as sent. Data the server is the
+        // authority on lives in the space state instead.
+        space?.publishMetadata(isMetadata.data);
     }
 
     handleKickSpaceUserMessage(pusher: SpacesWatcher, kickUserMessage: KickOffMessage) {
@@ -1409,7 +1571,16 @@ export class SocketManager {
         if (!space) {
             throw new Error(`Could not find space ${publicEvent.spaceName} to dispatch public event`);
         }
-        space.dispatchPublicEvent(publicEvent).catch((error) => {
+        const dispatch = isModeratorOnlyPublicEvent(publicEvent.spaceEvent?.event)
+            ? this.canModerateSpace(space, publicEvent.senderUserId).then((canModerate) => {
+                  if (!canModerate) {
+                      debug(`${publicEvent.senderUserId} cannot moderate space ${space.getSpaceName()}, event dropped`);
+                      return;
+                  }
+                  return space.dispatchPublicEvent(publicEvent);
+              })
+            : space.dispatchPublicEvent(publicEvent);
+        dispatch.catch((error) => {
             console.error(error);
             Sentry.captureException(error);
         });
@@ -1420,7 +1591,43 @@ export class SocketManager {
         if (!space) {
             throw new Error(`Could not find space ${privateEvent.spaceName} to dispatch public event`);
         }
-        space.dispatchPrivateEvent(privateEvent);
+        const event = privateEvent.spaceEvent?.event;
+        if (!isModerationEvent(event)) {
+            space.dispatchPrivateEvent(privateEvent);
+            return;
+        }
+        this.canModerateSpace(space, privateEvent.senderUserId)
+            .then((canModerate) => {
+                const moderatedEvent = applyModerationRights(event, canModerate);
+                if (moderatedEvent === undefined) {
+                    debug(`${privateEvent.senderUserId} cannot moderate space ${space.getSpaceName()}, event dropped`);
+                    return;
+                }
+                space.dispatchPrivateEvent({ ...privateEvent, spaceEvent: { event: moderatedEvent } });
+            })
+            .catch((error) => {
+                console.error(error);
+                Sentry.captureException(error);
+            });
+    }
+
+    /**
+     * An admin moderates every conversation; a meeting room can also name a moderator tag in its advanced options
+     * (`livekitRoomAdminTag`).
+     */
+    private async canModerateSpace(space: Space, spaceUserId: string): Promise<boolean> {
+        const sender = space.getUser(spaceUserId);
+        if (!sender) {
+            return false;
+        }
+        if (sender.tags.includes("admin")) {
+            return true;
+        }
+        const room = await this.roomsPromises.get(sender.playUri);
+        // The pusher names the space "<world>.<name>", and a meeting room name is a slug: it holds no dot.
+        const spaceName = space.getSpaceName();
+        const moderatorTag = room?.getModeratorTagForLivekitRoom(spaceName.slice(spaceName.lastIndexOf(".") + 1));
+        return moderatorTag !== undefined && sender.tags.includes(moderatorTag);
     }
 
     handleBackEvent(pusher: SpacesWatcher, backEvent: BackEventMessage) {
@@ -1509,7 +1716,7 @@ export class SocketManager {
             console.info(
                 "In handleExternalModuleMessage, could not find room with id '" +
                     roomId +
-                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the room was closed a few milliseconds ago and there was a race condition?",
             );
             return;
         }
@@ -1519,19 +1726,34 @@ export class SocketManager {
             console.info(
                 "In handleExternalModuleMessage, could not find user with id '" +
                     recipientUuid +
-                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?"
+                    "'. Maybe the user left the room a few milliseconds ago and there was a race condition?",
             );
             return;
         }
 
         for (const recipient of recipients) {
-            recipient.socket.write({
-                message: {
-                    $case: "externalModuleMessage",
-                    externalModuleMessage: externalModuleMessage,
-                },
+            recipient.write({
+                $case: "externalModuleMessage",
+                externalModuleMessage: externalModuleMessage,
             });
         }
+    }
+
+    /**
+     * Ends every open meeting and broadcast, for a shutdown that is about to take the
+     * process with them. A session only exists once it has ended, so a deploy that kills
+     * the back without this loses every live conversation silently.
+     *
+     * Only enqueues — the caller drains afterwards. Returns how many were closed.
+     */
+    closeAllSpaceSessions(endReason: SessionEndReason): number {
+        let closed = 0;
+        for (const space of this.spaces.values()) {
+            if (space.closeSession(endReason)) {
+                closed += 1;
+            }
+        }
+        return closed;
     }
 
     /*
@@ -1579,6 +1801,19 @@ export class SocketManager {
         }
     }
 
+    async handleLivekitWebhook(request: HandleLivekitWebhookRequest): Promise<void> {
+        const recording = findRecording(request.recordingSessionId);
+        if (!recording) {
+            // Retrying cannot recreate a recording session that is already gone, so the pusher should acknowledge this as ignored.
+            console.warn(
+                `Received LiveKit webhook for missing recording session ${request.recordingSessionId}. Ignoring.`,
+            );
+            return;
+        }
+
+        await recording.handleLivekitWebhook(request);
+    }
+
     handleAddSpaceUserToNotifyMessage(pusher: SpacesWatcher, addSpaceUserToNotifyMessage: AddSpaceUserToNotifyMessage) {
         const space = this.spaces.get(addSpaceUserToNotifyMessage.spaceName);
         if (!space) {
@@ -1592,12 +1827,12 @@ export class SocketManager {
 
     handleDeleteSpaceUserToNotifyMessage(
         pusher: SpacesWatcher,
-        deleteSpaceUserToNotifyMessage: DeleteSpaceUserToNotifyMessage
+        deleteSpaceUserToNotifyMessage: DeleteSpaceUserToNotifyMessage,
     ) {
         const space = this.spaces.get(deleteSpaceUserToNotifyMessage.spaceName);
         if (!space) {
             throw new Error(
-                `Could not find space ${deleteSpaceUserToNotifyMessage.spaceName} to delete user to notify`
+                `Could not find space ${deleteSpaceUserToNotifyMessage.spaceName} to delete user to notify`,
             );
         }
         if (!deleteSpaceUserToNotifyMessage.user) {

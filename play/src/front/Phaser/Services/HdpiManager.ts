@@ -8,13 +8,17 @@ export class HdpiManager {
     private _maxZoomOut = 1;
     private _optimalZoomLevel = 1;
     private _maxZoomInReached = false;
+    private _mapSize: Size | undefined;
 
     /**
      *
      * @param minRecommendedGamePixelsNumber The minimum number of pixels we want to display "by default" to the user
      * @param absoluteMinPixelNumber The very minimum of game pixels to display. Below, we forbid zooming more
      */
-    public constructor(private minRecommendedGamePixelsNumber: number, private absoluteMinPixelNumber: number) {}
+    public constructor(
+        private minRecommendedGamePixelsNumber: number,
+        private absoluteMinPixelNumber: number,
+    ) {}
 
     /**
      * Returns the optimal size in "game pixels" based on the screen size in "real pixels".
@@ -38,6 +42,14 @@ export class HdpiManager {
         }
 
         this._optimalZoomLevel = this.getOptimalZoomLevel(realPixelNumber);
+        if (this._mapSize) {
+            // Zoom out down to the default zoom, or further if needed to see the whole map, but not beyond.
+            this._maxZoomOut = Math.min(
+                this._optimalZoomLevel,
+                realPixelScreenSize.width / this._mapSize.width,
+                realPixelScreenSize.height / this._mapSize.height,
+            );
+        }
 
         // Has the canvas more pixels than the screen? This is forbidden
         if (this.isMaximumZoomReached) {
@@ -62,10 +74,10 @@ export class HdpiManager {
         if (gameWidth * gameHeight < this.absoluteMinPixelNumber) {
             this._maxZoomInReached = true;
             const minGameHeight = Math.sqrt(
-                (this.absoluteMinPixelNumber * realPixelScreenSize.height) / realPixelScreenSize.width
+                (this.absoluteMinPixelNumber * realPixelScreenSize.height) / realPixelScreenSize.width,
             );
             const minGameWidth = Math.sqrt(
-                (this.absoluteMinPixelNumber * realPixelScreenSize.width) / realPixelScreenSize.height
+                (this.absoluteMinPixelNumber * realPixelScreenSize.width) / realPixelScreenSize.height,
             );
 
             // Let's reset the zoom modifier (WARNING this is a SIDE EFFECT in a getter)
@@ -112,8 +124,9 @@ export class HdpiManager {
         this._zoomModifier = zoomModifier;
     }
 
-    public set maxZoomOut(maxZoomOut: number) {
-        this._maxZoomOut = maxZoomOut;
+    /** The map size in game pixels. Once set, it decides how far the user can zoom out (see getOptimalGameSize). */
+    public set mapSize(mapSize: Size) {
+        this._mapSize = mapSize;
     }
 
     public get maxZoomOut(): number {

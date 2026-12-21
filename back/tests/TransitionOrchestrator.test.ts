@@ -28,11 +28,14 @@ describe("TransitionOrchestrator", () => {
             getAllUsers: () => [],
             getUsersInFilter: () => [],
             getUsersToNotify: () => [],
+            getRecordingState: () => ({ isRecording: false, recorder: null, status: "idle" }),
             dispatchPrivateEvent: () => {},
             dispatchPublicEvent: () => {},
             getSpaceName: () => "test-space",
             getPropertiesToSync: () => ["cameraState", "microphoneState"],
-            updateMetadata: vi.fn().mockResolvedValue(undefined),
+            updateState: vi.fn(),
+            stopRecordingByServer: vi.fn().mockResolvedValue(undefined),
+            getUser: vi.fn(),
         } as unknown as ICommunicationSpace,
         users: new Map<string, SpaceUser>(),
         usersToNotify: new Map<string, SpaceUser>(),
@@ -90,7 +93,7 @@ describe("TransitionOrchestrator", () => {
                 context.space,
                 context.users,
                 context.usersToNotify,
-                { playUri: context.playUri }
+                { playUri: context.playUri },
             );
         });
 

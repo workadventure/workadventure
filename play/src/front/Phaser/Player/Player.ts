@@ -1,11 +1,15 @@
+import * as Phaser from "phaser";
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
-import type CancelablePromise from "cancelable-promise";
+import type { CancelablePromise } from "cancelable-promise";
 import { AskPositionMessage_AskType, PositionMessage_Direction } from "@workadventure/messages";
 import type { GameScene } from "../Game/GameScene";
 import type { ActiveEventList } from "../UserInput/UserInputManager";
 import { UserInputEvent } from "../UserInput/UserInputManager";
 import { Character } from "../Entity/Character";
+import type { PathFollowResult } from "../Entity/Character";
+import { PathTileType } from "../../Utils/PathfindingManager";
+import { isWaypointBlocked } from "../../Utils/PathValidation";
 
 import { userMovingStore } from "../../Stores/GameStore";
 import { followStateStore, followRoleStore, followUsersStore } from "../../Stores/FollowStore";
@@ -13,18 +17,27 @@ import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
 import { visibilityStore } from "../../Stores/VisibilityStore";
 import { passStatusToOnline } from "../../Rules/StatusRules/statusChangerFunctions";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { ProtobufClientUtils } from "../../Network/ProtobufClientUtils";
+import { WalkDestinationMarker } from "../Components/WalkDestinationMarker";
 
 export const hasMovedEventName = "hasMoved";
+export const startMovingEventName = "startMoving";
 export const requestEmoteEventName = "requestEmote";
 
 export class Player extends Character {
-    private pathToFollow?: { x: number; y: number }[];
-    // Number of pixels the player has walked on the current path segment
-    private currentPathSegmentDistanceFromStart = 0;
-    private followingPathPromiseResolve?: (result: { x: number; y: number; cancelled: boolean }) => void;
-    private pathWalkingSpeed?: number;
     private readonly unsubscribeVisibilityStore: Unsubscriber;
-    //private readonly unsubscribeLayoutManagerActionStore: Unsubscriber;
+    private readonly destinationMarker: WalkDestinationMarker;
+    private isMoving = false;
+    /** Set by a manual rotation, so that facing the bubble doesn't undo it at the next small update. */
+    private hasManualDirection = false;
+    /**
+     * Physics moves the container without going through setPosition: follow it with the depth and the name.
+     * Only the local player has a moving body (velocity, colliders), so remote players do not need this.
+     */
+    private readonly syncDisplayPositionWithPhysics = (): void => {
+        this.setDepthIfNeeded(this.y + 16);
+        this.updateUsernameDisplayPosition();
+    };
 
     constructor(
         Scene: GameScene,
@@ -34,11 +47,13 @@ export class Player extends Character {
         texturesPromise: CancelablePromise<string[]>,
         direction: PositionMessage_Direction,
         moving: boolean,
-        companionTexturePromise: CancelablePromise<string> | undefined
+        companionTexturePromise: CancelablePromise<string> | undefined,
     ) {
         super(Scene, x, y, texturesPromise, name, direction, moving, 1, true, companionTexturePromise, "me");
         //the current player model should be push away by other players to prevent conflict
         this.getBody().setImmovable(false);
+        this.scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
+        this.destinationMarker = new WalkDestinationMarker(Scene);
 
         this.unsubscribeVisibilityStore = visibilityStore.subscribe((isVisible) => {
             if (!isVisible) {
@@ -46,13 +61,6 @@ export class Player extends Character {
                 this.finishFollowingPath(true);
             }
         });
-
-        /*this.unsubscribeLayoutManagerActionStore = layoutManagerActionStore.subscribe((actions) => {
-            this.destroyAllText();
-            actions.forEach((action) => {
-                this.playText(action.uuid, `${action.message}`, -1, action.callback, undefined, action.type);
-            });
-        });*/
     }
 
     public moveUser(delta: number, activeUserInputEvents: ActiveEventList): void {
@@ -84,8 +92,29 @@ export class Player extends Character {
             y: this.y,
         });
         this._lastDirection = direction;
+        this.hasManualDirection = true;
         this.companion?.setTarget(this.x, this.y, this._lastDirection);
         this.playAnimation(this._lastDirection, false);
+    }
+
+    /**
+     * Turns the woka (without moving) to look at a point, e.g. the other members of its bubble.
+     * The new direction is shared like a manual rotation.
+     * @param overrideManualDirection Also turn if the player chose its direction by hand (see rotate).
+     */
+    public faceTowards(x: number, y: number, overrideManualDirection = false): void {
+        if (this.isMoving || this.pathToFollow) return;
+        if (this.hasManualDirection && !overrideManualDirection) return;
+        this.hasManualDirection = false;
+        const dx = x - this.x;
+        const dy = y - this.y;
+        if (dx === 0 && dy === 0) return;
+        const direction = ProtobufClientUtils.directionFromDelta(dx, dy);
+        if (direction === this._lastDirection) return;
+        this._lastDirection = direction;
+        this.emit(hasMovedEventName, { moving: false, direction, x: this.x, y: this.y });
+        this.companion?.setTarget(this.x, this.y, direction);
+        this.playAnimation(direction, false);
     }
 
     public sendFollowRequest() {
@@ -99,54 +128,30 @@ export class Player extends Character {
         this.scene.connection?.emitFollowConfirmation(get(followUsersStore)[0]);
     }
 
-    public async setPathToFollow(
-        path: { x: number; y: number }[],
-        speed?: number
-    ): Promise<{ x: number; y: number; cancelled: boolean }> {
+    public setPathToFollow(path: { x: number; y: number }[], speed?: number): Promise<PathFollowResult> {
+        if (!this.isMoving) {
+            this.isMoving = true;
+            this.emit(startMovingEventName, { direction: this._lastDirection, x: this.x, y: this.y });
+        }
+
         this.getBody().setDirectControl(true);
-        const isPreviousPathInProgress = this.pathToFollow !== undefined && this.pathToFollow.length > 0;
-        // take collider offset into consideration
-        this.pathToFollow = this.adjustPathToFollowToColliderBounds(path);
-        this.pathToFollow.unshift({ x: this.x, y: this.y });
-        this.pathWalkingSpeed = speed;
-        this.currentPathSegmentDistanceFromStart = 0;
-        return new Promise((resolve) => {
-            this.followingPathPromiseResolve?.call(this, { x: this.x, y: this.y, cancelled: isPreviousPathInProgress });
-            this.followingPathPromiseResolve = resolve;
+        // Every walk ends here (taps, right-clicks, scripts, reroutes...): mark where it goes until it ends.
+        const destination = path.at(-1);
+        const walk = destination ? this.destinationMarker.show(destination) : undefined;
+        return super.setPathToFollow(path, speed).finally(() => {
+            this.isMoving = false;
+            if (walk !== undefined) this.destinationMarker.hide(walk);
         });
     }
 
-    public getCurrentPathDestinationPoint(): { x: number; y: number } | undefined {
-        if (!this.pathToFollow) {
-            return undefined;
-        }
-        return this.pathToFollow[this.pathToFollow.length - 1];
-    }
-
-    public finishFollowingPath(cancelled = false): void {
-        let wasFollowing = false;
-        if (this.pathToFollow || this.followingPathPromiseResolve) {
-            wasFollowing = true;
-        }
-        this.pathToFollow = undefined;
-        this.pathWalkingSpeed = undefined;
-        this.currentPathSegmentDistanceFromStart = 0;
-        this.stop();
-        this.followingPathPromiseResolve?.call(this, { x: this.x, y: this.y, cancelled });
-        this.getBody().setDirectControl(false);
-        if (wasFollowing) {
-            this.emit(hasMovedEventName, { moving: false, direction: this._lastDirection, x: this.x, y: this.y });
-        }
+    /** The waypoints still ahead on the current walk, the last one being the destination (empty when not walking). */
+    public getPathAhead(): { x: number; y: number }[] {
+        // The first waypoint is where the current segment started, behind the avatar.
+        return this.pathToFollow?.slice(1) ?? [];
     }
 
     private deduceSpeed(speedUp: boolean, followMode: boolean): number {
         return this.pathWalkingSpeed ? this.pathWalkingSpeed : speedUp && !followMode ? 2.5 * WOKA_SPEED : WOKA_SPEED;
-    }
-
-    private adjustPathToFollowToColliderBounds(path: { x: number; y: number }[]): { x: number; y: number }[] {
-        return path.map((step) => {
-            return { x: step.x, y: step.y - this.getBody().height / 2 - this.getBody().offset.y };
-        });
     }
 
     private inputStep(activeEvents: ActiveEventList, x: number, y: number) {
@@ -171,25 +176,24 @@ export class Player extends Character {
         y = y * moveAmount;
 
         // Compute moving state
-        const joystickMovement = activeEvents.get(UserInputEvent.JoystickMove);
-        const moving = x !== 0 || y !== 0 || joystickMovement;
+        const moving = x !== 0 || y !== 0;
 
         // Compute direction
-        let direction = this._lastDirection;
-        if (moving && !joystickMovement) {
-            if (Math.abs(x) > Math.abs(y)) {
-                direction = x < 0 ? PositionMessage_Direction.LEFT : PositionMessage_Direction.RIGHT;
-            } else {
-                direction = y < 0 ? PositionMessage_Direction.UP : PositionMessage_Direction.DOWN;
-            }
-        }
+        const direction = moving ? ProtobufClientUtils.directionFromDelta(x, y) : this._lastDirection;
 
         // Send movement events
         const emit = () => this.emit(hasMovedEventName, { moving, direction, x: this.x, y: this.y });
         if (moving) {
+            if (!this.isMoving) {
+                this.isMoving = true;
+                this.emit(startMovingEventName, { direction, x: this.x, y: this.y });
+            }
             this.moveBy(x, y);
             emit();
         } else if (get(userMovingStore)) {
+            if (this.isMoving) {
+                this.isMoving = false;
+            }
             this.stop();
             emit();
         }
@@ -215,59 +219,6 @@ export class Player extends Character {
             return [0, 0];
         }
         return this.getMovementDirection(xDistance, yDistance, distance);
-    }
-
-    private followPath(delta: number): void {
-        if (this.pathToFollow !== undefined && this.pathToFollow.length === 1) {
-            this.finishFollowingPath();
-        }
-        if (!this.pathToFollow) {
-            return;
-        }
-        let segmentStartPos = this.pathToFollow[0];
-        let segmentEndPos = this.pathToFollow[1];
-
-        // Compute movement direction
-        let xDistance = segmentEndPos.x - segmentStartPos.x;
-        let yDistance = segmentEndPos.y - segmentStartPos.y;
-        let pathSegmentLength = Math.sqrt(Math.pow(xDistance, 2) + Math.pow(yDistance, 2));
-
-        this.currentPathSegmentDistanceFromStart += (this.deduceSpeed(false, false) * delta * 20) / 1000;
-
-        while (this.currentPathSegmentDistanceFromStart >= pathSegmentLength) {
-            this.currentPathSegmentDistanceFromStart -= pathSegmentLength;
-
-            this.pathToFollow.shift();
-            if (this.pathToFollow.length === 1) {
-                this.x = this.pathToFollow[0].x;
-                this.y = this.pathToFollow[0].y;
-                this.finishFollowingPath();
-                return;
-            }
-            segmentStartPos = this.pathToFollow[0];
-            segmentEndPos = this.pathToFollow[1];
-
-            // Compute movement direction
-            xDistance = segmentEndPos.x - segmentStartPos.x;
-            yDistance = segmentEndPos.y - segmentStartPos.y;
-            pathSegmentLength = Math.sqrt(Math.pow(xDistance, 2) + Math.pow(yDistance, 2));
-        }
-
-        const newX =
-            segmentStartPos.x +
-            (this.currentPathSegmentDistanceFromStart / pathSegmentLength) * (segmentEndPos.x - segmentStartPos.x);
-        const newY =
-            segmentStartPos.y +
-            (this.currentPathSegmentDistanceFromStart / pathSegmentLength) * (segmentEndPos.y - segmentStartPos.y);
-
-        this.moveToPos(newX, newY);
-
-        this.emit(hasMovedEventName, { moving: true, direction: this._lastDirection, x: this.x, y: this.y });
-        this.scene.markDirty();
-        /*if (distance < 200) {
-            this.pathToFollow.shift();
-        }
-        return this.getMovementDirection(xDistance, yDistance, distance);*/
     }
 
     private getMovementDirection(xDistance: number, yDistance: number, distance: number): [number, number] {
@@ -297,54 +248,65 @@ export class Player extends Character {
         }
         passStatusToOnline();
         this.playAnimation(this._lastDirection, true);
-        this.setDepth(this.y + 16);
 
         if (this.companion) {
             this.companion.setTarget(this.x, this.y, this._lastDirection);
         }
     }
 
-    /**
-     * Moves the character to the given position.
-     */
-    private moveToPos(x: number, y: number) {
-        const oldX = this.x;
-        const oldY = this.y;
-        this.x = x;
-        this.y = y;
-        // Keep physics body in sync when moving via pathfinding (direct control mode)
-        this.getBody().updateFromGameObject();
-        // The 1.1 ratio to y is applied here because in path finding mode, the player often moves in diagonal.
-        // In diagonal, the amount of x and y are almost equal. This produces a graphical glitch where on one frame,
-        // the player goes left, and on the next frame, the player goes up. This is because the x and y are almost equal.
-        // To fix this, we apply a ratio of 1.1 to y to make sure that the player goes up/down when the y and x are almost equal.
-        if (Math.abs(x - oldX) > Math.abs((y - oldY) * 1.1)) {
-            if (x < oldX) {
-                this._lastDirection = PositionMessage_Direction.LEFT;
-            } else if (x > oldX) {
-                this._lastDirection = PositionMessage_Direction.RIGHT;
-            }
-        } else {
-            if (y < oldY) {
-                this._lastDirection = PositionMessage_Direction.UP;
-            } else if (y > oldY) {
-                this._lastDirection = PositionMessage_Direction.DOWN;
-            }
+    protected onPathFinished(wasFollowing: boolean): void {
+        this.getBody().setDirectControl(false);
+        if (wasFollowing) {
+            this.emit(hasMovedEventName, { moving: false, direction: this._lastDirection, x: this.x, y: this.y });
         }
+    }
+
+    protected followPath(delta: number): void {
+        super.followPath(delta);
+        this.emit(hasMovedEventName, { moving: true, direction: this._lastDirection, x: this.x, y: this.y });
+    }
+
+    protected moveToPathPosition(x: number, y: number): void {
         passStatusToOnline();
-        this.playAnimation(this._lastDirection, true);
+        super.moveToPathPosition(x, y);
+    }
 
-        this.setDepth(this.y + 16);
+    public finishFollowingPath(cancelled = false, blocked = false): void {
+        const wasFollowing = this.isFollowingPath();
+        super.finishFollowingPath(cancelled, blocked);
+        this.onPathFinished(wasFollowing);
+    }
 
-        if (this.companion) {
-            this.companion.setTarget(this.x, this.y, this._lastDirection);
+    /**
+     * The collision grid can change while a path is being followed (an area gets locked or full, an
+     * entity is dropped...). Since the path following runs with direct body control, colliders would
+     * not stop us: check the next waypoint on each tile change and abort right before walking onto a
+     * tile that started colliding. Only the NEXT waypoint is checked, on purpose: the woka keeps
+     * walking up to the obstacle, so the blocked warning shows next to the area it talks about, and a
+     * lock lifted before the woka reaches the area never interrupts the walk. GameScene.moveTo() then
+     * reroutes to the destination, or stops there when it is not reachable anymore.
+     */
+    protected onPathWaypointReached(): void {
+        if (!this.pathToFollow || this.pathToFollow.length < 2) {
+            return;
+        }
+        const gameMapFrontWrapper = this.scene.getGameMapFrontWrapper();
+        const body = this.getBody();
+        if (
+            isWaypointBlocked(
+                this.pathToFollow[1],
+                gameMapFrontWrapper.getCollisionGrid({ emitMapChangedEvent: false }),
+                gameMapFrontWrapper.getTileDimensions(),
+                body.height / 2 + body.offset.y,
+                PathTileType.Collider,
+            )
+        ) {
+            this.finishFollowingPath(true, true);
         }
     }
 
     public teleportTo(x: number, y: number): void {
-        this.x = x;
-        this.y = y;
-        this.setDepth(this.y + 16);
+        this.setPosition(x, y);
         this.finishFollowingPath(true);
         this.emit(hasMovedEventName, { moving: false, direction: this._lastDirection, x: this.x, y: this.y });
         this.scene.markDirty();
@@ -358,13 +320,14 @@ export class Player extends Character {
         this.scene.connection?.emitAskPosition(
             localUserStore.getLocalUser()?.uuid ?? "",
             this.scene.roomUrl,
-            AskPositionMessage_AskType.LOCATE
+            AskPositionMessage_AskType.LOCATE,
         );
     }
 
     destroy(): void {
+        this.scene?.events.off(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
         this.unsubscribeVisibilityStore();
-        //this.unsubscribeLayoutManagerActionStore();
+        this.destinationMarker.destroy();
         super.destroy();
     }
 }

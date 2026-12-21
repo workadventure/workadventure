@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "检测到新版本的地图。需要刷新",
+        deletePrompt: "此地图已被删除",
+        deletePromptSubtitle: "你已与此房间断开连接。",
+        deletePromptDetails: "刷新不会恢复此地图，因为它已经不存在了。",
+        editionFailed: "您的更改无法保存，已被撤销。",
     },
     sideBar: {
         areaEditor: "区域编辑器工具",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "取消",
                 validate: "验证",
             },
-            disabled: "此房间的 Jitsi 集成已禁用 ❌",
             actionButtonLabel: "开始 Jitsi 会议",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "音量",
             audioLinkLabel: "音频链接",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "上传文件",
+            sourceUrl: "使用 URL",
             defaultButtonLabel: "播放音乐",
             error: "无法加载声音",
             actionButtonLabel: "播放音乐",
+            playForAllUsersLabel: "为地图上所有用户播放",
+            audibleRadiusLabel: "可听半径（像素）",
+            audibleRadiusPlaceholder: "留空则处处可听",
         },
         openWebsite: {
             label: "打开链接",
@@ -118,14 +126,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: '讲台（舞台）上的用户可以向匹配的"观众"区域中的所有与会者讲话。',
             nameLabel: "名称",
             namePlaceholder: "主舞台",
-            disabled: "此房间的讲台已禁用 ❌",
             actionButtonLabel: "加入讲台",
         },
         listenerMegaphone: {
             label: "观众",
             description: "观众区域的用户可以听到链接讲台上的演讲者。",
             nameLabel: "讲台名称",
-            disabled: "此房间的观众已禁用 ❌",
             namePlaceholder: "我的演讲者区域",
             waitingMediaLinkLabel: "直播开始前显示的媒体",
             waitingMediaLinkPlaceholder: "https://www....",
@@ -299,14 +305,29 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "以麦克风静音开始",
                 startWithVideoMuted: "以视频关闭开始",
                 disableChat: "禁用聊天",
+                raiseHandEnabled: "允许举手",
                 livekitRoomAdminTag: "会议室的版主标签",
                 cancel: "取消",
                 validate: "验证",
             },
             actionButtonLabel: "开始会议",
         },
+        maxUsersInAreaPropertyData: {
+            label: "最大用户数",
+            description: "设置区域内的最大用户数。",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "可锁定区域",
+            description: "锁定区域以防止从外部进入。",
+            lockLabel: "锁定区域",
+            allowedTagsLabel: "允许锁定/解锁的标签",
+            allowedTagsInfo: "只有具有这些标签的用户才能锁定或解锁此区域。留空以允许所有人。",
+        },
         advancedOptions: "高级选项",
         chatEnabled: "关联专用聊天频道",
+        allowTalking: "允许交谈和形成气泡",
+        raiseHandEnabled: "允许举手",
         noProperties: "未定义属性",
     },
     areaEditor: {
@@ -371,6 +392,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "图像{{s}}",
         noImage: "无图像",
+        specialTags: {
+            customLabel: "自定义",
+            mostUsedLabel: "最常用",
+        },
         customEntityEditorForm: {
             imageName: "图像名称",
             tags: "标签",
@@ -418,10 +443,18 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "权限",
                 rightsHelper:
                     '权限定义谁可以使用扩音器。如果留空，任何人都可以使用它。如果设置，只有具有这些"标签"之一的用户才能使用它。',
+                recording: {
+                    title: "录制",
+                    enable: "启用扩音器录制",
+                    enableHelper: "禁用后，用户无法在扩音器中开始录制。正在进行的录制仍然可以停止。",
+                    rights: "录制权限",
+                    rightsHelper:
+                        "如果用户已经可以录制并使用扩音器，拥有这些标签中至少一个的用户可以录制扩音器。留空则不添加额外限制。",
+                },
                 audienceVideoFeedbackActivated: "礼堂模式",
                 audienceVideoFeedbackActivatedDisabled: "礼堂模式",
                 audienceVideoFeedbackActivatedHelper:
-                    "礼堂模式已激活：接收房间/世界中所有用户（已激活摄像头和麦克风）的摄像头和麦克风流。但参与者将无法看到其他参与者。默认禁用。",
+                    "礼堂模式已激活：接收房间/世界中所有用户（已激活摄像头）的摄像头流，不含声音。但参与者将无法看到其他参与者。默认禁用。",
                 error: {
                     title: "请输入标题",
                     save: {

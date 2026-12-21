@@ -24,7 +24,6 @@ const menu: DeepPartial<Translation["menu"]> = {
     profile: {
         login: "تسجيل الدخول", // Login
         logout: "تسجيل الخروج", // Logout
-        helpAndTips: "المساعدة والنصائح", // Help & Tips
     },
     settings: {
         videoBandwidth: {
@@ -50,12 +49,31 @@ const menu: DeepPartial<Translation["menu"]> = {
             balancedTitle: "موازنة معدل الإطارات والدقة",
             balancedDescription: "حاول الحفاظ على توازن بين معدل الإطارات والدقة.",
         },
+        microphone: {
+            title: "إعدادات الميكروفون",
+            autoGainControl: "التحكم التلقائي في مستوى الصوت",
+            autoGainControlDescription: "ضبط مستوى صوت الميكروفون تلقائيًا.",
+            echoCancellation: "إلغاء الصدى",
+            enableAdvancedNoiseReduction: "تفعيل تقليل الضوضاء المتقدم",
+            noiseSuppressionMode: "وضع تقليل الضوضاء:",
+            workAdventureNoiseSuppression: "تقليل الضوضاء من WorkAdventure",
+            workAdventureNoiseSuppressionDescription: "معالجة صوت الميكروفون باستخدام تقليل الضوضاء في WorkAdventure.",
+            recommended: "موصى به",
+            browserNoiseSuppression: "تقليل الضوضاء في المتصفح",
+            browserNoiseSuppressionDescription: "استخدام تقليل الضوضاء المدمج في المتصفح.",
+            voiceIsolation: "عزل الصوت",
+            voiceIsolationDescription: "استخدام عزل الصوت في المتصفح ونظام التشغيل عند توفره.",
+            noiseSuppressionEngine: "محرك إلغاء الضوضاء",
+            noiseSuppressionEngineDeepFilterNet: "DeepFilterNet (جديد، صوت كامل النطاق)",
+            noiseSuppressionEngineDtln: "DTLN (المحرك السابق)",
+        },
         language: {
             title: "اللغة", // Language
         },
         privacySettings: {
             title: "وضع الغياب", // Absence mode
-            explanation: 'إذا لم يكن تبويب WorkAdventure نشطًا، سيتم التبديل إلى "وضع الغياب".', // If the WorkAdventure tab is not active, it will switch to "absence mode".
+            explanation:
+                'عند الانتقال إلى نافذة أو تبويب آخر، ينتقل WorkAdventure إلى "وضع الغياب"، إلا أثناء محادثة أو بث.', // When you switch to another window or tab, WorkAdventure switches to "absence mode", except during a conversation or a broadcast.
             cameraToggle: 'اترك الكاميرا مفعلة في "وضع الغياب".', // Keep camera active in "absence mode".
             microphoneToggle: 'اترك الميكروفون مفعلاً في "وضع الغياب".', // Keep microphone active in "absence mode".
         },
@@ -87,18 +105,7 @@ const menu: DeepPartial<Translation["menu"]> = {
         selectEntryPointSelect: "اختر نقطة الدخول التي سيصل من خلالها المستخدمون",
     },
     globalMessage: {
-        text: "نص", // Text
-        audio: "صوت", // Audio
-        warning: "إرسال إلى جميع الغرف في هذا العالم", // Send to all rooms in this world
         enter: "أدخل رسالتك هنا...", // Enter your message here...
-        send: "إرسال", // Send
-    },
-    globalAudio: {
-        uploadInfo: "رفع الملف", // Upload file
-        error: "لم يتم اختيار ملف. يجب عليك رفع ملف قبل الإرسال.", // No file selected. You must upload a file before sending.
-        errorUpload:
-            "خطأ في رفع الملف. يرجى التحقق من ملفك والمحاولة مرة أخرى. إذا استمرت المشكلة، يرجى الاتصال بالمسؤول.", // Error uploading file. Please check your file and try again. If the problem persists, contact the administrator.
-        dragAndDrop: "اسحب الملف هنا أو انقر لرفعه 🎧", // Drag and drop file here or click to upload 🎧
     },
     contact: {
         gettingStarted: {
@@ -112,16 +119,15 @@ const menu: DeepPartial<Translation["menu"]> = {
         },
     },
     chat: {
-        matrixIDLabel: "معرّف Matrix الخاص بك",
-        settings: "الإعدادات",
         resetKeyStorageUpButtonLabel: "إعادة تعيين مخزن المفاتيح",
         resetKeyStorageConfirmationModal: {
-            title: "تأكيد إعادة تعيين مخزن المفاتيح",
-            content: "أنت على وشك إعادة تعيين مخزن المفاتيح. هل أنت متأكد؟",
-            warning:
-                "سيؤدي إعادة تعيين مخزن المفاتيح إلى إزالة جلستك الحالية وجميع المستخدمين الموثوق بهم. قد تفقد الوصول إلى بعض الرسائل السابقة، ولن يتم التعرف عليك كمستخدم موثوق به بعد الآن.",
-            cancel: "إلغاء",
-            continue: "متابعة",
+            newSecretsNext: "ستختار مباشرة بعد ذلك عبارة جديدة وتحصل على مفتاح استرداد جديد.",
+            oldSecretsStop: "ستتوقف عبارتك ومفتاح الاسترداد الحاليان عن العمل.",
+            loseHistory: "قد لا تعود الرسائل المشفرة حتى الآن قابلة للقراءة.",
+            title: "إعادة تعيين التشفير؟",
+            content: "لا تفعل ذلك إلا إذا لم تعد قادرًا على فتح رسائلك المشفرة.",
+            cancel: "الإبقاء على التشفير",
+            continue: "إعادة تعيين التشفير",
         },
     },
     about: {
@@ -146,22 +152,14 @@ const menu: DeepPartial<Translation["menu"]> = {
         profile: "الملف الشخصي", // Profile
         settings: "الإعدادات", // Settings
         credit: "حول هذه الخريطة", // About this map
-        globalMessages: "رسائل عالمية", // Global messages
         contact: "اتصال", // Contact
         report: "الإبلاغ عن خطأ", // Report an error
-        chat: "الدردشة",
         help: "مساعدة وشروحات",
         contextualActions: "إجراءات سياقية",
         shortcuts: "اختصارات",
     },
     shortcuts: {
         title: "اختصارات لوحة المفاتيح",
-        keys: "الاختصار",
-        actions: "الإجراء",
-        moveUp: "تحرك للأعلى",
-        moveDown: "تحرك للأسفل",
-        moveLeft: "تحرك لليسار",
-        moveRight: "تحرك لليمين",
         speedUp: "الركض",
         interact: "تفاعل",
         follow: "اتبع",
@@ -169,15 +167,52 @@ const menu: DeepPartial<Translation["menu"]> = {
         openUserList: "فتح قائمة المستخدمين",
         toggleMapEditor: "إظهار/إخفاء محرر الخرائط",
         rotatePlayer: "تدوير اللاعب",
-        emote1: "تعبير 1",
-        emote2: "تعبير 2",
-        emote3: "تعبير 3",
-        emote4: "تعبير 4",
-        emote5: "تعبير 5",
-        emote6: "تعبير 6",
         openSayPopup: "فتح نافذة قل",
         openThinkPopup: "فتح نافذة فكر",
         walkMyDesk: "الذهاب إلى مكتبي",
+        edit: {
+            start: "تعديل",
+            title: "وضع التعديل",
+            help: "انقر على اختصار ثم اضغط على التركيبة الجديدة. Escape للإلغاء. تُحفظ اختياراتك في هذا المتصفح.",
+            resetAll: "إعادة تعيين الكل",
+            done: "تم",
+            pressKey: "اضغط على مفتاح…",
+            none: "لا شيء",
+            change: "تغيير اختصار «{action}»",
+            reset: "استعادة الاختصار الافتراضي لـ «{action}»",
+            locked: "غير قابل للتعديل",
+            modified: "معدّل",
+            usedBy: "{keys} مستخدم بالفعل لـ «{action}». الاستبدال سيترك «{action}» بلا اختصار.",
+            usedByFixed: "{keys} مستخدم بالفعل لـ «{action}» ولا يمكن تغييره.",
+            reserved: "{keys} محجوز للمتصفح. اختر مفتاحًا آخر.",
+            replace: "استبدال",
+            cancel: "إلغاء",
+        },
+        subtitle: "تُعطَّل أثناء الكتابة في حقل نصي.",
+        searchLabel: "البحث عن اختصار",
+        searchPlaceholder: "ابحث عن إجراء أو مفتاح…",
+        noResult: "لا يوجد اختصار يطابق «{query}».",
+        or: "أو",
+        layout: "تخطيط لوحة المفاتيح",
+        walk: "المشي",
+        sendEmote: "إرسال رمز تعبيري",
+        groups: {
+            move: "التنقل",
+            communicate: "التواصل",
+            express: "التعبير",
+            interact: "التفاعل",
+        },
+        hints: {
+            speedUp: "اضغط مع الاستمرار أثناء التنقل",
+            follow: "بالقرب من شخص ما",
+            emotes: "بترتيب شريط الرموز التعبيرية",
+            mapEditor: "إذا كان بإمكانك تعديل الخريطة",
+        },
+        keyNames: {
+            shift: "Shift",
+            enter: "Enter",
+            space: "مسافة",
+        },
     },
 };
 

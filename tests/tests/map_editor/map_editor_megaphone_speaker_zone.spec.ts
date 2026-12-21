@@ -76,24 +76,17 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.isThereMegaphoneButton(page2);
 
         // Update the megaphone button
-        await Menu.clickSendGlobalMessage(page);
+        await Menu.clickGoLive(page);
 
-        // Click on the button to start live message
-        await expect(page.getByRole("button", { name: "Start live message" })).toBeVisible();
-        await page.getByRole("button", { name: "Start live message" }).click({ timeout: 10_000 });
         // Click on the button to start megaphone
-        await expect(page.getByRole("button", { name: "Start megaphone" })).toBeVisible();
-        await page.getByRole("button", { name: "Start megaphone" }).click({ timeout: 10_000 });
+        await expect(page.getByTestId("go-live-start")).toBeVisible();
+        await page.getByTestId("go-live-start").click({ timeout: 10_000 });
 
         // click on the megaphone button to start the streaming session
-        await expect(page2.getByText("Admin1", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(page2.getByText("Admin1", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
 
-        await page.getByRole("button", { name: "Stop megaphone" }).click();
-        await expect(page.getByRole("heading", { name: "Global communication" })).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
+        await page.getByTestId("go-live-stop").click();
+        await expect(page.getByTestId("go-live-sheet")).toBeHidden();
         // TODO IN THE FUTURE (PlayWright doesn't support it) : Add test if sound is correctly played
     });
 
@@ -148,27 +141,120 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.isThereMegaphoneButton(page2);
 
         // Update the megaphone button
-        await Menu.clickSendGlobalMessage(page);
+        await Menu.clickGoLive(page);
 
-        // Click on the button to start live message
-        await expect(page.getByRole("button", { name: "Start live message" })).toBeVisible();
-        await page.getByRole("button", { name: "Start live message" }).click({ timeout: 10_000 });
         // Click on the button to start megaphone
-        await expect(page.getByRole("button", { name: "Start megaphone" })).toBeVisible();
-        await page.getByRole("button", { name: "Start megaphone" }).click({ timeout: 10_000 });
+        await expect(page.getByTestId("go-live-start")).toBeVisible();
+        await page.getByTestId("go-live-start").click({ timeout: 10_000 });
 
         // click on the megaphone button to start the streaming session
-        await expect(page2.getByText("Admin1", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(page2.getByText("Admin1", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
 
-        await expect(page.getByText("Admin2", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText("Admin2", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
 
-        await page.getByRole("button", { name: "Stop megaphone" }).click();
-        await expect(page.getByRole("heading", { name: "Global communication" })).toBeHidden();
-
-        await page2.context().close();
-
-        await page.context().close();
+        await page.getByTestId("go-live-stop").click();
+        await expect(page.getByTestId("go-live-sheet")).toBeHidden();
         // TODO IN THE FUTURE (PlayWright doesn't support it) : Add test if sound is correctly played
+    });
+
+    /**
+     * E2E 4 users: megaphone with see attendees (auditorium), screen share visibility.
+     * - 2 users "in meeting", 2 "outside" (no proximity bubble).
+     * - One outside starts megaphone; one meeting user starts megaphone + screen share → both outside see.
+     * - Meeting user stops megaphone → outside no longer see screen share.
+     * - Meeting user starts megaphone again → outside see screen share again.
+     * This test is skipped in Firefox because of screen share visibility issues.
+     */
+    test("Megaphone see attendees: outside users see screen share only when sharer is speaker @nofirefox", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using pageMeetingA = await getPage(browser, "Admin1", Map.url("empty"));
+        await Map.teleportToPosition(pageMeetingA, 5 * 32, 5 * 32);
+
+        await Menu.openMapEditor(pageMeetingA);
+        await MapEditor.openConfigureMyRoom(pageMeetingA);
+        await ConfigureMyRoom.selectMegaphoneItemInCMR(pageMeetingA);
+
+        await Megaphone.toggleMegaphone(pageMeetingA);
+        await Megaphone.megaphoneInputNameSpace(pageMeetingA, `${browser.browserType().name()}ScreenShareVisibility`);
+        await Megaphone.megaphoneSelectScope(pageMeetingA);
+        await Megaphone.enableAuditoriumMode(pageMeetingA);
+        await Megaphone.megaphoneSave(pageMeetingA);
+        await Megaphone.isCorrectlySaved(pageMeetingA);
+        await Menu.closeMapEditorConfigureMyRoomPopUp(pageMeetingA);
+        await Menu.closeMapEditor(pageMeetingA);
+
+        await using pageMeetingB = await getPage(browser, "Admin2", Map.url("empty"));
+        await using pageOutsideC = await getPage(browser, "Alice", Map.url("empty"));
+        await using pageOutsideD = await getPage(browser, "Bob", Map.url("empty"));
+
+        await Map.teleportToPosition(pageMeetingB, 5 * 32, 6 * 32);
+        await Map.teleportToPosition(pageOutsideC, 13 * 32, 13 * 32);
+        await Map.teleportToPosition(pageOutsideD, 14 * 32, 13 * 32);
+
+        await Menu.isThereMegaphoneButton(pageMeetingA);
+        await Menu.isThereMegaphoneButton(pageOutsideC);
+
+        // Outside user C starts megaphone (becomes speaker)
+        await Menu.clickGoLive(pageOutsideC);
+        await expect(pageOutsideC.getByTestId("go-live-start")).toBeVisible();
+        await pageOutsideC.getByTestId("go-live-start").click({ timeout: 10_000 });
+        await pageOutsideC.locator(".close-btn").first().click();
+
+        await expect(pageMeetingA.locator("#cameras-container").getByText("Alice", { exact: true })).toBeVisible({
+            timeout: 20_000,
+        });
+
+        // Meeting user A starts megaphone then screen share
+        await Menu.clickGoLive(pageMeetingA);
+        await expect(pageMeetingA.getByTestId("go-live-start")).toBeVisible();
+        await pageMeetingA.getByTestId("go-live-start").click({ timeout: 10_000 });
+        await pageMeetingA.locator(".close-btn").first().click();
+
+        await pageMeetingA.getByTestId("screenShareButton").click();
+        await Menu.expectButtonState(pageMeetingA, "screenShareButton", "active");
+
+        // Both outside users (C and D) must see Admin1's screen share in highlighted media
+        await expect(pageOutsideC.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeVisible({
+            timeout: 20_000,
+        });
+        await expect(pageOutsideD.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeVisible({
+            timeout: 20_000,
+        });
+
+        // A stops megaphone → becomes listener, screen share no longer published → outside must not see it
+        await Menu.clickGoLive(pageMeetingA);
+        await expect(pageMeetingA.getByTestId("go-live-stop")).toBeVisible();
+        await pageMeetingA.getByTestId("go-live-stop").click();
+        await expect(pageMeetingA.getByTestId("go-live-sheet")).toBeHidden();
+
+        await expect(pageOutsideC.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeHidden({
+            timeout: 20_000,
+        });
+        await expect(pageOutsideD.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeHidden({
+            timeout: 20_000,
+        });
+
+        // A starts megaphone again (and screen share if still needed)
+        await Menu.clickGoLive(pageMeetingA);
+        await expect(pageMeetingA.getByTestId("go-live-start")).toBeVisible();
+        await pageMeetingA.getByTestId("go-live-start").click({ timeout: 10_000 });
+        await pageMeetingA.locator(".close-btn").first().click();
+
+        await pageMeetingA.getByTestId("screenShareButton").click();
+        await Menu.expectButtonState(pageMeetingA, "screenShareButton", "active");
+
+        await expect(pageOutsideC.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeVisible({
+            timeout: 20_000,
+        });
+        await expect(pageOutsideD.locator("#highlighted-media").getByText("Admin1", { exact: true })).toBeVisible({
+            timeout: 20_000,
+        });
+
+        await pageMeetingA.getByTestId("screenShareButton").click();
+        await Menu.expectButtonState(pageMeetingA, "screenShareButton", "normal");
     });
 
     test('Successfully set "SpeakerZone" in the map editor', async ({ browser, request }) => {
@@ -181,10 +267,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
         // await expect(page.locator('canvas')).toBeVisible();
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 9 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "speakerMegaphone");
         await AreaEditor.setPodiumNameProperty(page, `${browser.browserType().name()}SpeakerZone`);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 6 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 9 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 6 * 32 }, { x: 9 * 32, y: 9 * 32 });
         await AreaEditor.addProperty(page, "listenerMegaphone");
         await AreaEditor.setMatchingPodiumZoneProperty(
             page,
@@ -218,10 +304,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(2);
         await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(2);
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     // SCENARIO: Listener in audience zone with "See attendees" disabled must not see local camera feedback.
@@ -236,7 +318,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await using page = await getPage(browser, "Admin1", Map.url("empty"));
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 9 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "speakerMegaphone");
         await AreaEditor.setPodiumNameProperty(
             page,
@@ -244,7 +326,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
             false,
             false,
         );
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 6 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 9 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 6 * 32 }, { x: 9 * 32, y: 9 * 32 });
         await AreaEditor.addProperty(page, "listenerMegaphone");
         await AreaEditor.setMatchingPodiumZoneProperty(
             page,
@@ -267,10 +349,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
         // await expect(page.locator('canvas')).toBeVisible();
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 9 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "speakerMegaphone");
         await AreaEditor.setPodiumNameProperty(page, `${browser.browserType().name()}SpeakerZone`, true);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 6 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 9 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 6 * 32 }, { x: 9 * 32, y: 9 * 32 });
         await AreaEditor.addProperty(page, "listenerMegaphone");
         await AreaEditor.setMatchingPodiumZoneProperty(
             page,
@@ -322,10 +404,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await page.getByTestId("messageInput").fill("Hello from Admin1 again");
         await page.getByTestId("sendMessageButton").click();
         await expect(page2.locator("#message").getByText("Hello from Admin1 again")).toBeVisible({ timeout: 20_000 });
-
-        await page2.context().close();
-
-        await page.context().close();
     });
 
     test('Successfully set "SpeakerZone" with see attendees option in the map editor', async ({ browser, request }) => {
@@ -337,10 +415,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await Menu.openMapEditor(page);
         await MapEditor.openAreaEditor(page);
         // await expect(page.locator('canvas')).toBeVisible();
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 2 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 4 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 2 * 32 }, { x: 9 * 32, y: 4 * 32 });
         await AreaEditor.addProperty(page, "speakerMegaphone");
         await AreaEditor.setPodiumNameProperty(page, `${browser.browserType().name()}SpeakerZone`, true, true);
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 6 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 9 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 6 * 32 }, { x: 9 * 32, y: 9 * 32 });
         await AreaEditor.addProperty(page, "listenerMegaphone");
         await AreaEditor.setMatchingPodiumZoneProperty(
             page,
@@ -408,11 +486,6 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await page.getByTestId("messageInput").fill("Hello from Admin1 again");
         await page.getByTestId("sendMessageButton").click();
         await expect(page2.locator("#message").getByText("Hello from Admin1 again")).toBeVisible({ timeout: 20_000 });
-
-        await page2.context().close();
-
-        await page.context().close();
-        await page3.context().close();
     });
 
     test("Megaphone auditorium mode with 5 participants", async ({ browser, request }) => {
@@ -465,13 +538,10 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         }
 
         // Speaker (Admin1) starts the megaphone session
-        await Menu.clickSendGlobalMessage(pageSpeaker);
+        await Menu.clickGoLive(pageSpeaker);
 
-        await expect(pageSpeaker.getByRole("button", { name: "Start live message" })).toBeVisible();
-        await pageSpeaker.getByRole("button", { name: "Start live message" }).click({ timeout: 10_000 });
-
-        await expect(pageSpeaker.getByRole("button", { name: "Start megaphone" })).toBeVisible();
-        await pageSpeaker.getByRole("button", { name: "Start megaphone" }).click({ timeout: 10_000 });
+        await expect(pageSpeaker.getByTestId("go-live-start")).toBeVisible();
+        await pageSpeaker.getByTestId("go-live-start").click({ timeout: 10_000 });
 
         // Verify all listeners can see the speaker (Admin1)
         for (const { page } of listeners) {
@@ -487,28 +557,40 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
             });
         }
 
+        // Only the speaker shares their screen: a listener has no screen sharing button, even though the speaker sees them.
+        await expect(pageListener1.getByTestId("screenShareButton")).toBeHidden();
+        await expect(pageSpeaker.getByTestId("screenShareButton")).toBeVisible();
+
         // Verify listeners cannot see each other (only the speaker)
         // Admin2 (listener1) should NOT see Alice, Bob, and John
-        await expect(pageListener1.locator("#cameras-container").getByText("Alice", { exact: true })).toBeHidden({
+        await expect(
+            pageListener1.locator("#cameras-container").getByText("Alice", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageListener1.locator("#cameras-container").getByText("Bob", { exact: true })).toBeHidden({
+        await expect(pageListener1.locator("#cameras-container").getByText("Bob", { exact: true }).first()).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageListener1.locator("#cameras-container").getByText("John", { exact: true })).toBeHidden({
-            timeout: 20_000,
-        });
+        await expect(pageListener1.locator("#cameras-container").getByText("John", { exact: true }).first()).toBeHidden(
+            {
+                timeout: 20_000,
+            },
+        );
 
         // Alice (listener2) should NOT see Admin2, Bob, and John
-        await expect(pageListener2.locator("#cameras-container").getByText("Admin2", { exact: true })).toBeHidden({
+        await expect(
+            pageListener2.locator("#cameras-container").getByText("Admin2", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageListener2.locator("#cameras-container").getByText("Bob", { exact: true })).toBeHidden({
+        await expect(pageListener2.locator("#cameras-container").getByText("Bob", { exact: true }).first()).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageListener2.locator("#cameras-container").getByText("John", { exact: true })).toBeHidden({
-            timeout: 20_000,
-        });
+        await expect(pageListener2.locator("#cameras-container").getByText("John", { exact: true }).first()).toBeHidden(
+            {
+                timeout: 20_000,
+            },
+        );
 
         // ============================================================
         // SCENARIO: Late listener (Eve) joins while speaker is broadcasting
@@ -531,32 +613,38 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         });
 
         // The late listener should NOT see other listeners (only the speaker)
-        await expect(pageLateListener.locator("#cameras-container").getByText("Admin2", { exact: true })).toBeHidden({
+        await expect(
+            pageLateListener.locator("#cameras-container").getByText("Admin2", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageLateListener.locator("#cameras-container").getByText("Alice", { exact: true })).toBeHidden({
+        await expect(
+            pageLateListener.locator("#cameras-container").getByText("Alice", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageLateListener.locator("#cameras-container").getByText("Bob", { exact: true })).toBeHidden({
+        await expect(
+            pageLateListener.locator("#cameras-container").getByText("Bob", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
-        await expect(pageLateListener.locator("#cameras-container").getByText("John", { exact: true })).toBeHidden({
+        await expect(
+            pageLateListener.locator("#cameras-container").getByText("John", { exact: true }).first(),
+        ).toBeHidden({
             timeout: 20_000,
         });
 
         // Close the late listener context after verification
-        await pageLateListener.context().close();
+        await pageLateListener.close();
 
         // ============================================================
         // SCENARIO: Second speaker (Admin2) joins the megaphone session
         // ============================================================
 
         // Admin2 becomes a second speaker
-        await Menu.clickSendGlobalMessage(pageListener1);
-        await expect(pageListener1.getByRole("button", { name: "Start live message" })).toBeVisible();
-        await pageListener1.getByRole("button", { name: "Start live message" }).click({ timeout: 10_000 });
-        await expect(pageListener1.getByRole("button", { name: "Start megaphone" })).toBeVisible();
-        await pageListener1.getByRole("button", { name: "Start megaphone" }).click({ timeout: 10_000 });
+        await Menu.clickGoLive(pageListener1);
+        await expect(pageListener1.getByTestId("go-live-start")).toBeVisible();
+        await pageListener1.getByTestId("go-live-start").click({ timeout: 10_000 });
 
         // Verify all other listeners can now see both speakers (Admin1 and Admin2)
         const remainingListeners = [
@@ -594,8 +682,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // ============================================================
 
         // Admin2 stops the megaphone
-        await pageListener1.getByRole("button", { name: "Stop megaphone" }).click();
-        await expect(pageListener1.getByRole("heading", { name: "Global communication" })).toBeHidden();
+        await pageListener1.getByTestId("go-live-stop").click();
+        await expect(pageListener1.getByTestId("go-live-sheet")).toBeHidden();
 
         // Verify listeners can no longer see Admin2, but still see Admin1
         for (const { page } of remainingListeners) {
@@ -625,14 +713,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         }
 
         // Stop the megaphone for the first speaker
-        await pageSpeaker.getByRole("button", { name: "Stop megaphone" }).click();
-        await expect(pageSpeaker.getByRole("heading", { name: "Global communication" })).toBeHidden();
-
-        // Close all contexts
-        for (const { page } of listeners) {
-            await page.context().close();
-        }
-        await pageSpeaker.context().close();
+        await pageSpeaker.getByTestId("go-live-stop").click();
+        await expect(pageSpeaker.getByTestId("go-live-sheet")).toBeHidden();
     });
 
     /**
@@ -653,13 +735,13 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Draw a smaller speaker zone (podium) INSIDE the listener zone
         // Zone covers from (3,6) to (7,8) in tile coordinates - completely inside the listener zone
-        await AreaEditor.drawArea(page, { x: 3 * 32 * 1.5, y: 6 * 32 * 1.5 }, { x: 7 * 32 * 1.5, y: 8 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 3 * 32, y: 6 * 32 }, { x: 7 * 32, y: 8 * 32 });
         await AreaEditor.addProperty(page, "speakerMegaphone");
         await AreaEditor.setPodiumNameProperty(page, `${browser.browserType().name()}NestedPodium`);
 
         // Draw a large listener zone (attendees) - this will contain the speaker zone
         // Zone covers from (1,5) to (9,9) in tile coordinates
-        await AreaEditor.drawArea(page, { x: 1 * 32 * 1.5, y: 5 * 32 * 1.5 }, { x: 9 * 32 * 1.5, y: 9 * 32 * 1.5 });
+        await AreaEditor.drawArea(page, { x: 1 * 32, y: 5 * 32 }, { x: 9 * 32, y: 9 * 32 });
         await AreaEditor.addProperty(page, "listenerMegaphone");
         await AreaEditor.setMatchingPodiumZoneProperty(
             page,
@@ -712,8 +794,5 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // The cameras container should be hidden or show no remote streams
         // Wait for the listener to fully leave the space
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeHidden({ timeout: 20_000 });
-
-        await page2.context().close();
-        await page.context().close();
     });
 });

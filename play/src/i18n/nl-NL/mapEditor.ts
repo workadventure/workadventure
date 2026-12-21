@@ -4,6 +4,10 @@ import type { DeepPartial } from "../DeepPartial";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "Nieuwe versie van de kaart gedetecteerd. Vernieuwing nodig",
+        deletePrompt: "Deze kaart is verwijderd",
+        deletePromptSubtitle: "Je bent losgekoppeld van deze ruimte.",
+        deletePromptDetails: "Verversen zal deze kaart niet herstellen omdat deze niet meer bestaat.",
+        editionFailed: "Je wijziging kon niet worden opgeslagen en is ongedaan gemaakt.",
     },
     sideBar: {
         areaEditor: "Gebied editor tool",
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "Annuleren",
                 validate: "Valideren",
             },
-            disabled: "Jitsi-integratie is uitgeschakeld voor deze kamer ❌",
             actionButtonLabel: "Start Jitsi-vergadering",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "Volume",
             audioLinkLabel: "Audiolink",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "Bestand uploaden",
+            sourceUrl: "URL gebruiken",
             defaultButtonLabel: "Speel muziek af",
             error: "Kon geluid niet laden",
             actionButtonLabel: "Speel muziek",
+            playForAllUsersLabel: "Afspelen voor alle gebruikers op de kaart",
+            audibleRadiusLabel: "Hoorbare straal (in pixels)",
+            audibleRadiusPlaceholder: "Overal hoorbaar indien leeg",
         },
         openWebsite: {
             label: "Open Link",
@@ -121,14 +129,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 'Gebruikers op het podium (podium) kunnen spreken tot alle deelnemers in het bijbehorende "Publiek" gebied.',
             nameLabel: "Naam",
             namePlaceholder: "HoofdPodium",
-            disabled: "Podium is uitgeschakeld voor deze kamer ❌",
             actionButtonLabel: "Deelnemen aan podium",
         },
         listenerMegaphone: {
             label: "Publiek",
             description: "Gebruikers in het publieksgebied kunnen de spreker op het gekoppelde podium horen.",
             nameLabel: "Podiumnaam",
-            disabled: "Publiek is uitgeschakeld voor deze kamer ❌",
             namePlaceholder: "MijnSprekerZone",
             waitingMediaLinkLabel: "Media om weer te geven voordat de livestream begint",
             waitingMediaLinkPlaceholder: "https://www… (media-URL invoeren)",
@@ -140,6 +146,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
 
         chatEnabled: "Koppel een speciale chatkanaal",
+        allowTalking: "Praten en bubbels vormen toestaan",
+        raiseHandEnabled: "Handopsteken toestaan",
         seeAttendees: "Deelnemers zien",
         start: {
             label: "Startgebied",
@@ -309,11 +317,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "Start met microfoon gedempt",
                 startWithVideoMuted: "Start met video gesloten",
                 disableChat: "Chat uitschakelen",
+                raiseHandEnabled: "Handopsteken toestaan",
                 livekitRoomAdminTag: "Moderatortag voor de vergaderruimte",
                 cancel: "Annuleren",
                 validate: "Valideren",
             },
             actionButtonLabel: "Start vergadering",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "Maximaal aantal gebruikers",
+            description: "Stel het maximale aantal gebruikers in het gebied in.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "Vergrendelbaar gebied",
+            description: "Vergrendel het gebied om toegang van buitenaf te voorkomen.",
+            lockLabel: "Gebied vergrendelen",
+            allowedTagsLabel: "Tags die mogen vergrendelen/ontgrendelen",
+            allowedTagsInfo:
+                "Alleen gebruikers met deze tags kunnen dit gebied vergrendelen of ontgrendelen. Laat leeg om iedereen toe te staan.",
         },
         noProperties: "Geen eigenschappen gedefinieerd",
     },
@@ -379,6 +401,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "Afbeelding{{s}}",
         noImage: "Geen afbeelding",
+        specialTags: {
+            customLabel: "Aangepast",
+            mostUsedLabel: "Meest gebruikt",
+        },
         customEntityEditorForm: {
             imageName: "Afbeeldingsnaam",
             tags: "Tags",
@@ -429,10 +455,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "Rechten",
                 rightsHelper:
                     "De rechten bepalen wie de megaphone kan gebruiken. Als je het leeg laat, kan iedereen het gebruiken. Als je het instelt, kunnen alleen gebruikers met een van die 'tags' het gebruiken.",
+                recording: {
+                    title: "Opname",
+                    enable: "Megaphone-opname inschakelen",
+                    enableHelper:
+                        "Wanneer uitgeschakeld, kunnen gebruikers geen opname starten in de megaphone. Bestaande opnames kunnen nog steeds worden gestopt.",
+                    rights: "Opnamerechten",
+                    rightsHelper:
+                        "Iedereen met ten minste een van deze tags kan de megaphone opnemen, als die persoon al mag opnemen en de megaphone mag gebruiken. Laat leeg om geen extra beperking toe te voegen.",
+                },
                 audienceVideoFeedbackActivated: "Auditoriummodus geactiveerd",
                 audienceVideoFeedbackActivatedDisabled: "Auditoriummodus gedeactiveerd",
                 audienceVideoFeedbackActivatedHelper:
-                    "Auditoriummodus geactiveerd: Ontvang de camera- en microfoonstream van alle gebruikers (met camera en microfoon geactiveerd) in de ruimte/wereld. Maar de deelnemer kan de andere deelnemers niet zien. Standaard uitgeschakeld.",
+                    "Auditoriummodus geactiveerd: Ontvang de camerastream van alle gebruikers (met camera geactiveerd) in de ruimte/wereld, zonder hun geluid. Maar de deelnemer kan de andere deelnemers niet zien. Standaard uitgeschakeld.",
                 error: {
                     title: "Voer een titel in",
                     save: {

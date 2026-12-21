@@ -8,18 +8,28 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     close: "关闭",
     login: "登录",
     map: "工具",
+    participantListPlaceholder: "参与者列表",
+    participantSendMessage: "发送消息",
+    participantInviteUser: "邀请用户",
+    participantExitFullscreen: "退出全屏",
+    participantShowList: "显示参与者列表",
+    participantHideList: "隐藏参与者列表",
     profil: "编辑您的姓名",
-    startScreenSharing: "开始共享屏幕",
-    stopScreenSharing: "停止共享屏幕",
-    screenSharingMode: "屏幕共享模式",
     calendar: "日历",
     todoList: "待办事项列表",
     woka: "自定义您的头像",
     companion: "添加同伴",
-    test: "测试我的设置",
     editCamMic: "编辑摄像头 / 麦克风",
     allSettings: "所有设置",
-    globalMessage: "发送全局消息",
+    installPwa: "安装网页应用",
+    installDesktopApp: "安装桌面应用",
+    sendAnnouncement: "发送公告",
+    goLive: "开始直播",
+    desktop: {
+        section: "桌面应用",
+        openRoom: "打开其他房间…",
+        openMiniWindow: "打开迷你窗口",
+    },
     mapEditor: "地图编辑器",
     mapEditorMobileLocked: "地图编辑器在移动模式下已锁定",
     mapEditorLocked: "地图编辑器已锁定 🔐",
@@ -27,25 +37,32 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
     camera: {
         disabled: "您的摄像头已禁用",
         activate: "激活您的摄像头",
-        noDevices: "未找到摄像头设备",
-        setBackground: "设置背景",
-        blurEffects: "模糊效果",
-        disableBackgroundEffects: "禁用背景效果",
-        close: "关闭",
     },
     microphone: {
         disabled: "您的麦克风已禁用",
         activate: "激活您的麦克风",
-        noDevices: "未找到麦克风设备",
+        noSoundWarning: "未检测到麦克风声音。可能存在问题 — 请尝试在设置中更换麦克风。",
+        advancedNoiseReduction: "高级降噪",
+        loudEnvironmentWarning: "检测到麦克风中存在持续的背景噪声。",
+        enableNoiseSuppression: "启用噪声抑制",
+        noiseSuppressionInitializing: "正在初始化自定义噪声抑制...",
+        noiseSuppressionUnsupported: "此浏览器无法运行自定义噪声抑制。",
+        noiseSuppressionError: "自定义噪声抑制失败。正在回退到浏览器原生噪声抑制。",
+        noiseSuppressionActive: "已开启",
+        openSettings: "打开设置",
+        ignore: "忽略",
     },
     speaker: {
         disabled: "您的扬声器已禁用",
-        activate: "激活您的扬声器",
+        test: "测试音频输出",
         noDevices: "未找到扬声器设备",
+        noDevicesDesc:
+            "浏览器未列出可选择的音频输出设备。某些浏览器会限制此项。请尝试其他浏览器、重新连接耳机或扬声器，检查系统声音设置和计算机的配置（隐私、设备）。",
     },
     status: {
         ONLINE: "在线",
         AWAY: "离开",
+        IDLE: "空闲",
         BACK_IN_A_MOMENT: "马上回来",
         DO_NOT_DISTURB: "请勿打扰",
         BUSY: "忙碌",
@@ -57,6 +74,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         SPEAKER: "会议中",
         LIVEKIT: "会议中",
         LISTENER: "会议中",
+        SOUND_BLOCKED: "声音被阻止",
     },
     subtitle: {
         camera: "摄像头",
@@ -72,7 +90,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         blurMiddle: "中等模糊",
         blurHigh: "高度模糊",
         images: "图片",
-        videos: "视频",
+        image: "背景图片 {index}",
     },
     help: {
         chat: {
@@ -86,6 +104,10 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         emoji: {
             title: "显示表情符号",
             desc: "只需点击一下即可使用表情符号反应表达您的感受。只需点击即可！",
+        },
+        raiseHand: {
+            title: "举手",
+            desc: "示意你想发言。你举起的手会显示在地图和你的视频上，让大家知道接下来轮到谁。",
         },
         audioManager: {
             title: "环境声音音量",
@@ -109,6 +131,13 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         lock: {
             title: "锁定对话",
             desc: "通过启用此功能，您可以确保没有人可以加入讨论。您是您空间的主人，只有已经存在的人可以互动。",
+            areaPickerTitle: "选择要锁定/解锁的区域",
+            bubbleLabel: "讨论气泡",
+            unnamedArea: "未命名区域",
+        },
+        giveBackFloor: {
+            title: "交回发言权",
+            desc: "你已获得发言权。点击停止发言并交回。",
         },
         megaphone: {
             title: "停止扩音器",
@@ -130,9 +159,17 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "摄像头已禁用",
             desc: '您的摄像头已禁用，因为您处于"{status}"状态。',
         },
+        micPausedByStatus: {
+            title: "麦克风已暂停",
+            desc: '您的麦克风已暂停，因为您处于"{status}"状态。点击即可打开并恢复为在线状态。',
+        },
+        camPausedByStatus: {
+            title: "摄像头已暂停",
+            desc: '您的摄像头已暂停，因为您处于"{status}"状态。点击即可打开并恢复为在线状态。',
+        },
         share: {
             title: "共享您的屏幕",
-            desc: "想与其他用户共享您的屏幕吗？您可以！您可以在聊天中向所有人显示您的屏幕，并且您可以选择共享整个屏幕或仅共享特定窗口。",
+            desc: "想与其他用户共享您的屏幕吗？您可以！您可以向气泡或会议室中的人显示您的屏幕，并且您可以选择共享整个屏幕或仅共享特定窗口。",
         },
         apps: {
             title: "第三方应用程序",
@@ -142,20 +179,19 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
             title: "房间列表",
             desc: "浏览房间列表以查看谁在场并一键加入对话。",
         },
-        calendar: {
-            title: "日历",
-            desc: "查看您即将举行的会议并直接从 WorkAdventure 加入它们。",
-        },
-        todolist: {
-            title: "待办事项列表",
-            desc: "在不离开工作空间的情况下管理您当天的任务。",
-        },
         pictureInPicture: {
             title: "画中画",
-            descDisabled:
-                "不幸的是，此功能在您的设备上不可用 ❌。请尝试使用其他设备或浏览器，如 Chrome 或 Edge，以访问此功能。",
-            desc: "您可以使用画中画功能在对话时观看视频或演示。只需点击画中画图标即可享受您的内容。",
+            desc: "在一个小的悬浮窗口中显示对话的视频，让您在其他标签页或应用中工作时也能继续看到对话的人。",
         },
+        videoNotSupported: "您的浏览器不支持视频标签。",
+    },
+    raisedHands: {
+        speaking: "发言中",
+        title: "举手",
+        empty: "没有人举手",
+        help: "按顺序查看谁举了手，并把发言权交给他。",
+        lowerHand: "放下手",
+        lowerAllHands: "全部放下",
     },
     listStatusTitle: {
         enable: "更改您的状态",

@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "تم اكتشاف إصدار جديد من الخريطة. يتطلب التحديث", // Neue Version der Karte erkannt. Aktualisierung erforderlich
+        deletePrompt: "تم حذف هذه الخريطة",
+        deletePromptSubtitle: "تم قطع اتصالك بهذه الغرفة.",
+        deletePromptDetails: "لن تؤدي إعادة التحميل إلى استعادة هذه الخريطة لأنها لم تعد موجودة.",
+        editionFailed: "تعذر حفظ التغيير الذي أجريته، وتم التراجع عنه.",
     },
     sideBar: {
         areaEditor: "تحرير المنطقة", // Fläche bearbeiten
@@ -72,7 +76,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 cancel: "إلغاء",
                 validate: "اعتماد",
             },
-            disabled: "تم تعطيل تكامل Jitsi لهذه الغرفة ❌",
             actionButtonLabel: "بدء اجتماع Jitsi",
         },
         playAudio: {
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "مستوى الصوت",
             audioLinkLabel: "رابط الصوت",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "رفع ملف",
+            sourceUrl: "استخدام عنوان URL",
             defaultButtonLabel: "تشغيل الموسيقى",
             error: "تعذر تحميل الصوت",
             actionButtonLabel: "تشغيل الموسيقى",
+            playForAllUsersLabel: "تشغيل لجميع المستخدمين على الخريطة",
+            audibleRadiusLabel: "نطاق السماع (بالبكسل)",
+            audibleRadiusPlaceholder: "مسموع في كل مكان إذا كان فارغًا",
         },
         openWebsite: {
             label: "فتح رابط",
@@ -119,14 +127,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             description: 'يمكن للمستخدمين على المنصة (المسرح) التحدث إلى جميع الحاضرين في منطقة "الجمهور" المطابقة.',
             nameLabel: "الاسم",
             namePlaceholder: "المسرح الرئيسي",
-            disabled: "المنصة معطلة لهذه الغرفة ❌",
             actionButtonLabel: "الانضمام إلى المنصة",
         },
         listenerMegaphone: {
             label: "الجمهور",
             description: "يمكن للمستخدمين في منطقة الجمهور سماع المتحدث على المنصة المرتبطة.",
             nameLabel: "اسم المنصة",
-            disabled: "الجمهور معطل لهذه الغرفة ❌",
             waitingMediaLinkLabel: "الوسائط المعروضة قبل بدء البث",
             waitingMediaLinkPlaceholder: "https://www… (أدخل رابط الوسائط)",
             waitingMedialLinkError: "يبدو أن هناك مشكلة في الرابط الذي قدمته. هل يمكنك التحقق منه مرة أخرى؟ 🙏",
@@ -136,6 +142,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             actionButtonLabel: "الانضمام إلى الجمهور",
         },
         chatEnabled: "ربط قناة دردشة مخصصة",
+        allowTalking: "السماح بالتحدث وتشكيل الفقاعات",
+        raiseHandEnabled: "السماح برفع اليد",
         seeAttendees: "عرض الحضور",
         start: {
             label: "منطقة البداية",
@@ -302,11 +310,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "بدء مع ميكروفون مكتوم",
                 startWithVideoMuted: "بدء مع كاميرا مغلقة",
                 disableChat: "تعطيل الدردشة",
+                raiseHandEnabled: "السماح برفع اليد",
                 livekitRoomAdminTag: "وسم المشرف لغرفة الاجتماع",
                 cancel: "إلغاء",
                 validate: "اعتماد",
             },
             actionButtonLabel: "بدء الاجتماع",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "الحد الأقصى للمستخدمين",
+            description: "تعيين الحد الأقصى لعدد المستخدمين في المنطقة.",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "منطقة قابلة للقفل",
+            description: "قفل المنطقة لمنع الدخول من الخارج.",
+            lockLabel: "قفل المنطقة",
+            allowedTagsLabel: "الوسوم المسموح بها للقفل/الفتح",
+            allowedTagsInfo:
+                "يمكن فقط للمستخدمين الذين لديهم هذه الوسوم قفل أو فتح هذه المنطقة. اتركه فارغًا للسماح للجميع.",
         },
         noProperties: "لا توجد خصائص محددة",
     },
@@ -372,6 +394,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "صورة{{s}}", // Image{{s}}
         noImage: "لا توجد صورة", // No image
+        specialTags: {
+            customLabel: "مخصص",
+            mostUsedLabel: "الأكثر استخدامًا",
+        },
         customEntityEditorForm: {
             imageName: "اسم الصورة", // Image name
             tags: "وسوم", // Tags
@@ -419,10 +445,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "الحقوق",
                 rightsHelper:
                     "الحقوق تُحدد من يمكنه استخدام الميغافون. إن تركته فارغًا فالجميع يمكنه استخدامه. وإن وضعته فلا يمكن استخدامه إلا لمن لديه أحد هذه الوسوم.",
+                recording: {
+                    title: "التسجيل",
+                    enable: "تمكين تسجيل الميغافون",
+                    enableHelper:
+                        "عند التعطيل، لا يمكن للمستخدمين بدء تسجيل في الميغافون. يمكن دائمًا إيقاف التسجيلات الجارية.",
+                    rights: "صلاحيات التسجيل",
+                    rightsHelper:
+                        "يمكن لأي شخص لديه أحد هذه الوسوم على الأقل تسجيل الميغافون، إذا كان يستطيع التسجيل واستخدام الميغافون بالفعل. اتركه فارغًا حتى لا تضيف أي قيد إضافي.",
+                },
                 audienceVideoFeedbackActivated: "وضع القاعة مفعّل",
                 audienceVideoFeedbackActivatedDisabled: "وضع القاعة معطّل",
                 audienceVideoFeedbackActivatedHelper:
-                    "وضع القاعة مفعّل: استقبل تدفق الكاميرا والميكروفون لجميع المستخدمين (مع تفعيل الكاميرا والميكروفون) في الغرفة/العالم. لكن الحاضر لن يتمكن من رؤية الحاضرين الآخرين. معطّل افتراضيًا.",
+                    "وضع القاعة مفعّل: استقبل تدفق الكاميرا لجميع المستخدمين (مع تفعيل الكاميرا) في الغرفة/العالم، بدون صوتهم. لكن الحاضر لن يتمكن من رؤية الحاضرين الآخرين. معطّل افتراضيًا.",
                 error: {
                     title: "يرجى إدخال عنوان",
                     save: {

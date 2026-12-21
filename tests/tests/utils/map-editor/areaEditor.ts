@@ -1,7 +1,10 @@
-import path from "path";
+import { fileURLToPath } from "url";
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import Menu from "../menu";
+import { gameToBrowserCoordinates, moveMouseToCoordinates } from "../gameCoordinates";
+
+const CAMERA_PREVIEW_BROWSER_HEIGHT = 5 * 32 * 1.5;
 
 class AreaEditor {
     async selectMegaphoneItemInCMR(page: Page) {
@@ -11,17 +14,23 @@ class AreaEditor {
     async drawArea(page: Page, topLeft: { x: number; y: number }, bottomRight: { x: number; y: number }) {
         await page.mouse.move(1, 1);
         let cameraTurnedOff = false;
+        let browserTopLeft = await gameToBrowserCoordinates(page, topLeft);
+        let browserBottomRight = await gameToBrowserCoordinates(page, bottomRight);
+
         // If the area is towards the top of the screen, we turn off camera,
-        if (bottomRight.y < 5 * 32 * 1.5 || topLeft.y < 5 * 32 * 1.5) {
+        if (browserBottomRight.y < CAMERA_PREVIEW_BROWSER_HEIGHT || browserTopLeft.y < CAMERA_PREVIEW_BROWSER_HEIGHT) {
             await Menu.turnOffCamera(page);
             cameraTurnedOff = true;
-            await expect(page.getByText("You")).toBeHidden({
+            await expect(page.locator("#cameras-container").getByText("You", { exact: true })).toBeHidden({
                 timeout: 20_000,
             });
+            browserTopLeft = await gameToBrowserCoordinates(page, topLeft);
+            browserBottomRight = await gameToBrowserCoordinates(page, bottomRight);
         }
-        await page.mouse.move(topLeft.x, topLeft.y);
+
+        await page.mouse.move(browserTopLeft.x, browserTopLeft.y);
         await page.mouse.down();
-        await page.mouse.move(bottomRight.x, bottomRight.y);
+        await page.mouse.move(browserBottomRight.x, browserBottomRight.y);
         await page.mouse.up();
 
         if (cameraTurnedOff) {
@@ -29,11 +38,22 @@ class AreaEditor {
         }
     }
 
+    async moveArea(
+        page: Page,
+        topLeft: { x: number; y: number },
+        bottomRight: { x: number; y: number },
+        moveBy: { x: number; y: number },
+    ) {
+        const center = { x: (topLeft.x + bottomRight.x) / 2, y: (topLeft.y + bottomRight.y) / 2 };
+        const target = { x: center.x + moveBy.x, y: center.y + moveBy.y };
+
+        await moveMouseToCoordinates(page, center);
+        await page.mouse.down();
+        await moveMouseToCoordinates(page, target);
+        await page.mouse.up();
+    }
+
     async addProperty(page: Page, property: string) {
-        page.locator(".map-editor");
-        page.locator(".map-editor .sidebar");
-        page.locator(".map-editor .sidebar .item-picker-container");
-        page.locator("select#speakerZoneSelector");
         await page.getByTestId(property).click();
     }
 
@@ -41,7 +61,8 @@ class AreaEditor {
         await page.getByPlaceholder("MainStage").click();
         await page.getByPlaceholder("MainStage").fill(name);
         await page.getByPlaceholder("MainStage").press("Enter");
-        if (enableChat) {
+        // Chat is on by default on new zones: click only to reach the requested state.
+        if ((await page.locator("input#chatEnabled").isChecked()) !== enableChat) {
             await page.getByTestId("chatEnabled").click();
         }
 
@@ -54,7 +75,8 @@ class AreaEditor {
         await page
             .locator(".map-editor .sidebar .properties-container select#speakerZoneSelector")
             .selectOption({ label: name.toLowerCase() });
-        if (enableChat) {
+        // Chat is on by default on new zones: click only to reach the requested state.
+        if ((await page.locator("input#chatEnabled").isChecked()) !== enableChat) {
             await page.getByTestId("chatEnabled").click();
         }
     }
@@ -73,7 +95,7 @@ class AreaEditor {
     }
 
     async setAreaSearcheable(page: Page, value: boolean) {
-        await page.locator("label").filter({ hasText: "Searchable in the exploration" }).locator("div").click();
+        await page.getByTestId("searchable").click();
 
         /*    await page
       .locator(".map-editor .sidebar input#searchable")
@@ -106,9 +128,14 @@ class AreaEditor {
         }
     }
 
-    async setAreaLiveKitProperty(page: Page, startWithAudioMuted = false, startWithVideoMuted = false) {
+    async setAreaLiveKitProperty(
+        page: Page,
+        startWithAudioMuted = false,
+        startWithVideoMuted = false,
+        raiseHandEnabled = true,
+    ) {
         await page.getByTestId("livekitRoomProperty").click();
-        if (!startWithAudioMuted && !startWithVideoMuted) {
+        if (!startWithAudioMuted && !startWithVideoMuted && raiseHandEnabled) {
             return;
         }
 
@@ -120,6 +147,12 @@ class AreaEditor {
 
         if (startWithAudioMuted) {
             await page.getByTestId("startWithAudioMuted").check();
+        }
+
+        if (!raiseHandEnabled) {
+            // On by default: one click turns it off. The switch is a styled div over an sr-only checkbox,
+            // so click it rather than using check()/uncheck().
+            await page.getByTestId("raiseHandEnabled").click();
         }
 
         await page.getByTestId("livekitRoomConfigValidateButton").click(); //close the more options
@@ -135,7 +168,7 @@ class AreaEditor {
         const fileChooserPromise = page.waitForEvent("filechooser");
         await page.locator(".map-editor .sidebar .properties-container span#chooseUpload").click();
         const fileChooser = await fileChooserPromise;
-        await fileChooser.setFiles(path.join(__dirname, `../../assets/lorem-ipsum.pdf`));
+        await fileChooser.setFiles(fileURLToPath(new URL(`../../assets/lorem-ipsum.pdf`, import.meta.url)));
     }
 
     async deleteFile(page: Page) {

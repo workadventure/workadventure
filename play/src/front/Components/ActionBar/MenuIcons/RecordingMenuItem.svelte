@@ -1,107 +1,70 @@
 <script lang="ts">
-    import { get } from "svelte/store";
+    import type { Readable } from "svelte/store";
     import { onDestroy } from "svelte";
+    import { derived, get } from "svelte/store";
     import { LL } from "../../../../i18n/i18n-svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
-    import StartRecordingIcon from "../../Icons/StartRecordingIcon.svelte";
-    import StopRecordingIcon from "../../Icons/StopRecordingIcon.svelte";
+    import RecordingIcon from "../../Icons/RecordingIcon.svelte";
+    import RecordingActiveIcon from "../../Icons/RecordingActiveIcon.svelte";
     import { recordingStore } from "../../../Stores/RecordingStore";
-    import { gameManager } from "../../../Phaser/Game/GameManager";
-    import type { SpaceInterface } from "../../../Space/SpaceInterface";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
+    import { gameManager } from "../../../Phaser/Game/GameManager";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import RecordingSpacePicker from "../../PopUp/Recording/RecordingSpacePicker.svelte";
-    import { recordingSchema } from "../../../Space/SpaceMetadataValidator";
+    import { notificationPlayingStore } from "../../../Stores/NotificationStore";
+    import type { RecordingMenuState, RecordingSpaceRow } from "./RecordingMenuUtils";
     import { IconAlertTriangle } from "@wa-icons";
 
-    const currentGameScene = gameManager.getCurrentGameScene();
+    interface Props {
+        recordingMenuState: Readable<RecordingMenuState>;
+    }
+
+    let { recordingMenuState }: Props = $props();
 
     const recording = gameManager.currentStartedRoom.recording;
-    let waitReturnOfRecordingRequest = false;
     let closeFloatingUi: (() => void) | undefined = undefined;
-    let triggerElement: HTMLElement | undefined = undefined;
+    let triggerElement: HTMLElement | undefined = $state(undefined);
 
     function closeSpacePicker(): void {
         closeFloatingUi?.();
         closeFloatingUi = undefined;
     }
 
-    /** Returns the priority recording space: the one where the user is the recorder, otherwise the first recording space. */
-    function getRecordingSpace(spaces: SpaceInterface[]): SpaceInterface | undefined {
-        const localUserUuid = localUserStore.getLocalUser()?.uuid ?? "";
-        let fallbackSpace: SpaceInterface | undefined;
+    // Derived, so that the attachment only runs again when this one changes.
+    let canStart = $derived($recordingMenuState.hasActionableStart && !$recordingMenuState.hasOwnRecording);
 
-        for (const space of spaces) {
-            const recordingMetadata = recordingSchema.safeParse(space.getMetadata().get("recording"));
-            if (!recordingMetadata.success || !recordingMetadata.data.recording) {
-                continue;
-            }
-            if (recordingMetadata.data.recorder === localUserUuid) {
-                return space;
-            }
-            fallbackSpace ??= space;
+    async function applyRecordingAction(row: RecordingSpaceRow): Promise<void> {
+        if (!row.action) {
+            return;
         }
 
-        return fallbackSpace;
-    }
+        closeSpacePicker();
 
-    function toggleRecording(space: SpaceInterface): void {
-        const isRecording = get(recordingStore).isRecording;
+        const requestState = row.action === "start" ? "starting" : "stopping";
+        recordingStore.setRequestState(row.spaceName, requestState);
 
-        if (isRecording) {
-            analyticsClient.recordingStop();
-            space.emitUpdateSpaceMetadata(
-                new Map([
-                    [
-                        "recording",
-                        {
-                            recording: false,
-                        },
-                    ],
-                ])
+        try {
+            if (row.action === "start") {
+                await row.space.state.startRecording();
+                analyticsClient.trackAdminEvent("recording.started");
+            } else {
+                await row.space.state.stopRecording();
+                analyticsClient.trackAdminEvent("recording.stopped");
+            }
+        } catch (error) {
+            recordingStore.clearRequestState(row.spaceName);
+            console.error(`Failed to ${row.action} recording`, error);
+            notificationPlayingStore.playNotification(
+                row.action === "start"
+                    ? get(LL).recording.notification.startFailedNotification()
+                    : get(LL).recording.notification.stopFailedNotification(),
             );
-
-            waitReturnOfRecordingRequest = false;
-        } else {
-            analyticsClient.recordingStart();
-            space.emitUpdateSpaceMetadata(
-                new Map([
-                    [
-                        "recording",
-                        {
-                            recording: true,
-                        },
-                    ],
-                ])
-            );
-
-            waitReturnOfRecordingRequest = true;
         }
     }
 
-    function requestRecording(): void {
-        const spaceRegistry = currentGameScene.spaceRegistry;
-        const spacesWithRecording = get(spaceRegistry.spacesWithRecording);
-        if (spacesWithRecording.length === 0) {
-            return;
-        }
-
-        const isRecording = get(recordingStore).isRecording;
-
-        if (isRecording) {
-            closeSpacePicker();
-            const space = getRecordingSpace(spacesWithRecording) ?? spacesWithRecording[0];
-            toggleRecording(space);
-            return;
-        }
-
-        if (spacesWithRecording.length === 1) {
-            closeSpacePicker();
-            toggleRecording(spacesWithRecording[0]);
-            return;
-        }
-
+    function openSpacePicker(): void {
         if (closeFloatingUi) {
             closeSpacePicker();
             return;
@@ -115,95 +78,117 @@
             triggerElement,
             RecordingSpacePicker,
             {
-                spaces: spacesWithRecording,
-                onSelect: (space: SpaceInterface) => {
-                    toggleRecording(space);
+                rowsStore: derived(recordingMenuState, ($state) => $state.currentRows),
+                onselect: (row: RecordingSpaceRow) => {
+                    applyRecordingAction(row).catch((error) => {
+                        console.error(`Failed to apply recording action`, error);
+                    });
                 },
-                onClose: closeSpacePicker,
+                onclose: closeSpacePicker,
             },
             {
                 placement: "bottom",
             },
             8,
-            true
+            true,
         );
     }
 
-    $: if ($recordingStore.isRecording) {
-        waitReturnOfRecordingRequest = false;
+    async function requestRecording(): Promise<void> {
+        const state = get(recordingMenuState);
+
+        if (state.actionableRows.length === 0) {
+            closeSpacePicker();
+            return;
+        }
+
+        if (state.directRow) {
+            await applyRecordingAction(state.directRow);
+            return;
+        }
+
+        openSpacePicker();
     }
 
     onDestroy(() => {
         closeSpacePicker();
     });
-
-    $: buttonState = ((): "disabled" | "normal" | "active" => {
-        if (!localUserStore.isLogged() || recording?.buttonState !== "enabled" || waitReturnOfRecordingRequest)
-            return "disabled";
-        if ($recordingStore.isCurrentUserRecorder) return "active";
-        if (!$recordingStore.isRecording) return "normal";
-        return "disabled";
-    })();
 </script>
 
 <ActionBarButton
-    on:click={() => {
-        requestRecording();
+    {@attach canStart && onboarding("actionBar.recording")}
+    onclick={() => {
+        requestRecording().catch((error) => {
+            console.error(`Failed to request recording`, error);
+        });
     }}
     classList="group/btn-recording"
-    tooltipTitle={$recordingStore.isRecording
-        ? $recordingStore.isCurrentUserRecorder
-            ? $LL.recording.actionbar.title.stop()
-            : $LL.recording.actionbar.title.inProgress()
-        : $LL.recording.actionbar.title.start()}
-    state={buttonState}
-    dataTestId="recordingButton-{$recordingStore.isRecording ? 'stop' : 'start'}"
+    tooltipTitle={$recordingMenuState.hasOwnRecording
+        ? $LL.recording.actionbar.title.stop()
+        : $recordingMenuState.hasPendingRequest
+          ? $LL.recording.actionbar.title.inProgress()
+          : $recordingMenuState.hasActionableStart
+            ? $LL.recording.actionbar.title.start()
+            : $recordingMenuState.hasOtherRecording
+              ? $LL.recording.actionbar.title.inProgress()
+              : $LL.recording.actionbar.title.start()}
+    state={$recordingMenuState.buttonState}
+    dataTestId="recordingButton-{$recordingMenuState.actionMode}"
     media="./static/Videos/Record.mp4"
     tooltipDelay={0}
     bind:wrapperDiv={triggerElement}
 >
-    {#if $recordingStore.isRecording && $recordingStore.isCurrentUserRecorder}
-        <StopRecordingIcon />
-    {:else if waitReturnOfRecordingRequest}
-        <div class="bg-red-500 rounded-full w-4 h-4 max-w-4 max-h-4 animate-pulse" />
+    {#if $recordingMenuState.hasOwnRecording}
+        <RecordingActiveIcon width="40" height="40" />
     {:else}
-        <StartRecordingIcon />
+        <RecordingIcon
+            status={$recordingMenuState.hasPendingRequest || $recordingMenuState.hasOtherRecording ? "active" : "idle"}
+        />
     {/if}
 
-    <div slot="tooltip" class="text-white relative">
-        <div>
-            {#if !localUserStore.isLogged()}
-                <div class="text-xs italic opacity-80">
-                    {$LL.recording.actionbar.desc.needLogin()}
-                </div>
-            {:else if recording?.buttonState === "disabled" && recording?.disabledReason}
-                <div class="text-xs italic opacity-80">
-                    {recording.disabledReason}
-                </div>
-            {:else if !$recordingStore.isRecording}
-                <div class="text-sm text-whitepx-2 py-1">
-                    <span class="mr-2 -translate-y-1">
-                        <IconAlertTriangle />
-                    </span>
-                    <span class="text-xs italic opacity-80">
-                        {$LL.recording.actionbar.desc.advert()}
-                    </span>
-                </div>
-            {:else if $recordingStore.isCurrentUserRecorder}
-                <div class="text-sm text-white flex flex-row items-center gap-2 px-2 py-1">
-                    <div class="bg-red-500 rounded-full min-w-4 min-h-4 animate-pulse" />
+    {#snippet tooltip()}
+        <div class="text-white relative">
+            <div>
+                {#if !localUserStore.isLogged()}
                     <div class="text-xs italic opacity-80">
-                        {$LL.recording.actionbar.desc.yourRecordInProgress()}
+                        {$LL.recording.actionbar.desc.needLogin()}
                     </div>
-                </div>
-            {:else}
-                <div class="text-sm text-white px-2 py-1 flex flex-row gap-2 items-center">
-                    <div class="bg-red-500 rounded-full w-4 h-4 max-w-4 max-h-4 animate-pulse" />
+                {:else if !$recordingMenuState.hasOwnRecording && recording?.buttonState === "disabled" && recording?.disabledReason}
                     <div class="text-xs italic opacity-80">
-                        {$LL.recording.actionbar.desc.inProgress()}
+                        {recording.disabledReason}
                     </div>
-                </div>
-            {/if}
+                {:else if $recordingMenuState.hasPendingRequest}
+                    <div class="text-sm text-white px-2 py-1 flex flex-row gap-2 items-center">
+                        <div class="bg-red-500 rounded-full w-4 h-4 max-w-4 max-h-4 animate-pulse"></div>
+                        <div class="text-xs italic opacity-80">
+                            {$LL.recording.actionbar.desc.inProgress()}
+                        </div>
+                    </div>
+                {:else if $recordingMenuState.actionableRows.some((row) => row.action === "start")}
+                    <div class="text-sm text-whitepx-2 py-1">
+                        <span class="mr-2 -translate-y-1">
+                            <IconAlertTriangle />
+                        </span>
+                        <span class="text-xs italic opacity-80">
+                            {$LL.recording.actionbar.desc.advert()}
+                        </span>
+                    </div>
+                {:else if $recordingMenuState.hasOwnRecording}
+                    <div class="text-sm text-white flex flex-row items-center gap-2 px-2 py-1">
+                        <div class="bg-red-500 rounded-full min-w-4 min-h-4 animate-pulse"></div>
+                        <div class="text-xs italic opacity-80">
+                            {$LL.recording.actionbar.desc.yourRecordInProgress()}
+                        </div>
+                    </div>
+                {:else}
+                    <div class="text-sm text-white px-2 py-1 flex flex-row gap-2 items-center">
+                        <div class="bg-red-500 rounded-full w-4 h-4 max-w-4 max-h-4 animate-pulse"></div>
+                        <div class="text-xs italic opacity-80">
+                            {$LL.recording.actionbar.desc.inProgress()}
+                        </div>
+                    </div>
+                {/if}
+            </div>
         </div>
-    </div>
+    {/snippet}
 </ActionBarButton>

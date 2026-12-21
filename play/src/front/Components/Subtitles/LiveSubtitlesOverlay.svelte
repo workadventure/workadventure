@@ -4,10 +4,9 @@
     import { highlightFullScreen } from "../../Stores/ActionsCamStore";
     import LiveSubtitlesOverlayForSpace from "./LiveSubtitlesOverlayForSpace.svelte";
 
-    const gameScene = gameManager.getCurrentGameScene();
-    const spaces = gameScene.spaceRegistry.spaces;
+    const spaces = gameManager.getCurrentGameScene().spaceRegistry.spacesWithTranscription;
 
-    $: isActionBarHiddenInFullscreen = $highlightFullScreen && $videoStreamElementsStore.length > 0;
+    let isActionBarHiddenInFullscreen = $derived($highlightFullScreen && $videoStreamElementsStore.length > 0);
 </script>
 
 <div
@@ -15,7 +14,7 @@
     {isActionBarHiddenInFullscreen ? 'bottom-3 mobile:bottom-2' : 'bottom-[5.5rem] mobile:bottom-[6.5rem]'}"
     data-testid="live-subtitles-overlay"
 >
-    {#each [...$spaces.values()] as space (space.getName())}
+    {#each $spaces as space (space.getName())}
         <LiveSubtitlesOverlayForSpace
             transcriptionStateStore={space.spacePeerManager.getLiveKitTranscriptionStateStore()}
         />

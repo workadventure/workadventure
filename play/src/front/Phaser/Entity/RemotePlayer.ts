@@ -1,8 +1,13 @@
 import * as Sentry from "@sentry/svelte";
+import * as Phaser from "phaser";
 import { get } from "svelte/store";
-import type CancelablePromise from "cancelable-promise";
-import { type PositionMessage, PositionMessage_Direction, type SayMessage } from "@workadventure/messages";
-import { openModal } from "svelte-modals";
+import type { CancelablePromise } from "cancelable-promise";
+import {
+    AskPositionMessage_AskType,
+    type PositionMessage,
+    type PositionMessage_Direction,
+    type SayMessage,
+} from "@workadventure/messages";
 import type { WokaMenuAction } from "../../Stores/WokaMenuStore";
 import { wokaMenuStore } from "../../Stores/WokaMenuStore";
 import { Character } from "../Entity/Character";
@@ -11,7 +16,7 @@ import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
 import type { ActivatableInterface } from "../Game/ActivatableInterface";
 import { LL } from "../../../i18n/i18n-svelte";
 import { blackListManager } from "../../WebRtc/BlackListManager";
-import { showReportScreenStore } from "../../Stores/ShowReportScreenStore";
+import { openModerationModal } from "../../Components/Moderation/openModerationModal";
 import { iframeListener } from "../../Api/IframeListener";
 import banIcon from "../../Components/images/ban-icon.svg";
 import { openDirectChatRoom } from "../../Chat/Utils";
@@ -19,11 +24,8 @@ import chat from "../../Components/images/chat.png";
 import { userIsConnected } from "../../Stores/MenuStore";
 import RequiresLoginForChatModal from "../../Chat/Components/RequiresLoginForChatModal.svelte";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
-import { IconCamera } from "@wa-icons";
-
-export enum RemotePlayerEvent {
-    Clicked = "Clicked",
-}
+import { IconCamera, IconUserPlus } from "@wa-icons";
+import { modals } from "@wa-modals";
 
 /**
  * Class representing the sprite of a remote player (a player that plays on another computer)
@@ -34,10 +36,6 @@ export class RemotePlayer extends Character implements ActivatableInterface {
     public readonly activationRadius: number;
 
     private visitCardUrl: string | null;
-    private pathToFollow: { x: number; y: number }[] | undefined;
-    private pathWalkingSpeed: number | undefined;
-    private currentPathSegmentDistanceFromStart = 0;
-    private pathFollowingResolve: ((result: { x: number; y: number; cancelled: boolean }) => void) | undefined;
     private pathFollowingUpdateCallback: (time: number, delta: number) => void;
 
     constructor(
@@ -51,10 +49,10 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         direction: PositionMessage_Direction,
         moving: boolean,
         visitCardUrl: string | null,
-        companionTexturePromise: CancelablePromise<string>,
+        companionTexturePromise: CancelablePromise<string> | undefined,
         activationRadius?: number,
         private chatID: string | undefined = undefined,
-        sayMessage?: SayMessage
+        sayMessage?: SayMessage,
     ) {
         super(Scene, x, y, texturesPromise, name, direction, moving, 1, true, companionTexturePromise);
 
@@ -63,23 +61,19 @@ export class RemotePlayer extends Character implements ActivatableInterface {
         this.userUuid = userUuid;
         this.visitCardUrl = visitCardUrl;
         this.setClickable(this.getDefaultWokaMenuActions().length > 0);
-        this.activationRadius = activationRadius ?? 96;
+        this.activationRadius = activationRadius ?? 76;
 
         if (sayMessage) {
             this.say(sayMessage.message, sayMessage.type);
         }
 
-        this.bindEventHandlers();
-        this.pathFollowingUpdateCallback = this.followPath.bind(this);
+        this.pathFollowingUpdateCallback = (_time: number, delta: number) => this.followPath(delta);
     }
 
     public updatePosition(position: PositionMessage): void {
         this.stopMoveTo();
         this.playAnimation(position.direction, position.moving);
-        this.setX(position.x);
-        this.setY(position.y);
-
-        this.setDepth(position.y); //this is to make sure the perspective (player models closer the bottom of the screen will appear in front of models nearer the top of the screen).
+        this.setPosition(position.x, position.y);
 
         if (this.companion) {
             this.companion.setTarget(position.x, position.y, position.direction);
@@ -98,7 +92,7 @@ export class RemotePlayer extends Character implements ActivatableInterface {
     public async moveToPosition(
         position: { x: number; y: number },
         tryFindingNearestAvailable = false,
-        speed: number | undefined = undefined
+        speed: number | undefined = undefined,
     ): Promise<{ x: number; y: number; cancelled: boolean }> {
         this.stopMoveTo();
 
@@ -111,124 +105,24 @@ export class RemotePlayer extends Character implements ActivatableInterface {
             throw new Error("No path found");
         }
 
-        const pathWalkingSpeed = speed ?? WOKA_SPEED;
-        const adjustedPath = this.adjustPathToColliderBounds(path);
-        adjustedPath.unshift({ x: this.x, y: this.y });
-
-        const wasFollowing = this.pathToFollow !== undefined && this.pathToFollow.length > 0;
-        this.pathToFollow = adjustedPath;
-        this.pathWalkingSpeed = pathWalkingSpeed;
-        this.currentPathSegmentDistanceFromStart = 0;
-
-        return new Promise((resolve) => {
-            this.pathFollowingResolve?.call(this, { x: this.x, y: this.y, cancelled: wasFollowing });
-            this.pathFollowingResolve = resolve;
-            this.scene.events.on(Phaser.Scenes.Events.UPDATE, this.pathFollowingUpdateCallback);
-        });
+        const pathFollowingPromise = this.setPathToFollow(path, speed ?? WOKA_SPEED);
+        this.scene.events.on(Phaser.Scenes.Events.UPDATE, this.pathFollowingUpdateCallback);
+        return pathFollowingPromise;
     }
 
     /**
      * Stop any ongoing moveTo.
      */
     public stopMoveTo(): void {
-        if (this.pathToFollow !== undefined || this.pathFollowingResolve !== undefined) {
+        if (this.isFollowingPath()) {
             this.finishFollowingPath(true);
         }
     }
 
-    private finishFollowingPath(cancelled = false): void {
+    public finishFollowingPath(cancelled = false, blocked = false): void {
+        super.finishFollowingPath(cancelled, blocked);
         this.scene.events.off(Phaser.Scenes.Events.UPDATE, this.pathFollowingUpdateCallback);
-        this.pathToFollow = undefined;
-        this.pathWalkingSpeed = undefined;
-        this.currentPathSegmentDistanceFromStart = 0;
-        this.playAnimation(this._lastDirection, false);
-        const resolve = this.pathFollowingResolve;
-        this.pathFollowingResolve = undefined;
-        resolve?.({ x: this.x, y: this.y, cancelled });
         this.scene.markDirty();
-    }
-
-    private adjustPathToColliderBounds(path: { x: number; y: number }[]): { x: number; y: number }[] {
-        const body = this.getBody();
-        return path.map((step) => ({
-            x: step.x,
-            y: step.y - body.height / 2 - body.offset.y,
-        }));
-    }
-
-    private followPath(_time: number, delta: number): void {
-        if (this.pathToFollow !== undefined && this.pathToFollow.length === 1) {
-            this.finishFollowingPath();
-            return;
-        }
-        if (!this.pathToFollow) {
-            return;
-        }
-
-        let segmentStartPos = this.pathToFollow[0];
-        let segmentEndPos = this.pathToFollow[1];
-        let xDistance = segmentEndPos.x - segmentStartPos.x;
-        let yDistance = segmentEndPos.y - segmentStartPos.y;
-        let pathSegmentLength = Math.sqrt(xDistance * xDistance + yDistance * yDistance);
-
-        const speed = this.pathWalkingSpeed ?? WOKA_SPEED;
-        this.currentPathSegmentDistanceFromStart += (speed * delta * 20) / 1000;
-
-        while (this.currentPathSegmentDistanceFromStart >= pathSegmentLength) {
-            this.currentPathSegmentDistanceFromStart -= pathSegmentLength;
-            this.pathToFollow.shift();
-
-            if (this.pathToFollow.length === 1) {
-                this.x = this.pathToFollow[0].x;
-                this.y = this.pathToFollow[0].y;
-                this.setDepth(this.y);
-                this.finishFollowingPath();
-                return;
-            }
-
-            segmentStartPos = this.pathToFollow[0];
-            segmentEndPos = this.pathToFollow[1];
-            xDistance = segmentEndPos.x - segmentStartPos.x;
-            yDistance = segmentEndPos.y - segmentStartPos.y;
-            pathSegmentLength = Math.sqrt(xDistance * xDistance + yDistance * yDistance);
-        }
-
-        const newX =
-            segmentStartPos.x +
-            (this.currentPathSegmentDistanceFromStart / pathSegmentLength) * (segmentEndPos.x - segmentStartPos.x);
-        const newY =
-            segmentStartPos.y +
-            (this.currentPathSegmentDistanceFromStart / pathSegmentLength) * (segmentEndPos.y - segmentStartPos.y);
-
-        this.moveToPos(newX, newY);
-        this.setDepth(this.y);
-        this.scene.markDirty();
-    }
-
-    private moveToPos(x: number, y: number): void {
-        const oldX = this.x;
-        const oldY = this.y;
-        this.x = x;
-        this.y = y;
-
-        if (Math.abs(x - oldX) > Math.abs((y - oldY) * 1.1)) {
-            if (x < oldX) {
-                this._lastDirection = PositionMessage_Direction.LEFT;
-            } else if (x > oldX) {
-                this._lastDirection = PositionMessage_Direction.RIGHT;
-            }
-        } else {
-            if (y < oldY) {
-                this._lastDirection = PositionMessage_Direction.UP;
-            } else if (y > oldY) {
-                this._lastDirection = PositionMessage_Direction.DOWN;
-            }
-        }
-
-        this.playAnimation(this._lastDirection, true);
-        if (this.companion) {
-            this.companion.setTarget(this.x, this.y, this._lastDirection);
-        }
     }
 
     public getVisitCardUrl(): string | null {
@@ -275,7 +169,7 @@ export class RemotePlayer extends Character implements ActivatableInterface {
 
     private toggleActionsMenu(): void {
         // Track the open woka menu action
-        analyticsClient.openWokaMenu();
+        analyticsClient.trackAdminEvent("user.woka_menu.opened");
 
         // Close the woka menu if it is already open by the same remote player
         const wokaMenuStoreValue = get(wokaMenuStore);
@@ -310,18 +204,16 @@ export class RemotePlayer extends Character implements ActivatableInterface {
     private getDefaultWokaMenuActions(): WokaMenuAction[] {
         const actions: WokaMenuAction[] = [];
         actions.push({
-            actionName: blackListManager.isBlackListed(this.userUuid)
-                ? get(LL).report.block.unblock()
-                : get(LL).report.block.block(),
+            actionName: get(LL).report.moderate.action(),
             protected: true,
             priority: -1,
             style: "is-error bg-white/10 hover:bg-white/30 text-red-500",
             testId: "wokamenu-block-user-button",
             callback: () => {
                 // Track the report user action
-                analyticsClient.reportUser();
+                analyticsClient.trackAdminEvent("user.report.clicked");
 
-                showReportScreenStore.set({ userUuid: this.userUuid, userName: this.playerName });
+                openModerationModal(this.userUuid, this.playerName);
             },
             actionIcon: banIcon,
         });
@@ -333,10 +225,15 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 style: "bg-white/10 hover:bg-white/30",
                 callback: () => {
                     // Track the talk to user action
-                    analyticsClient.goToUser();
+                    analyticsClient.trackAdminEvent("user.go_to_clicked");
 
                     if (this.scene.connection != undefined)
-                        this.scene.connection.emitAskPosition(this.userUuid, this.scene.roomUrl);
+                        this.scene.connection.emitAskPosition(
+                            this.userUuid,
+                            this.scene.roomUrl,
+                            AskPositionMessage_AskType.MOVE,
+                            this.userId,
+                        );
                 },
                 actionIcon: IconCamera,
             });
@@ -346,17 +243,18 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 actionName: get(LL).chat.userList.sendMessage(),
                 protected: false,
                 priority: 2,
+                onboardingAnchor: "wokaMenu.message",
                 style: "bg-white/10 hover:bg-white/30",
                 callback: () => {
                     // Track the opened chat action
-                    analyticsClient.openedChat();
+                    analyticsClient.trackAdminEvent("chat.opened");
 
                     if (!get(userIsConnected)) {
-                        openModal(RequiresLoginForChatModal);
+                        modals.open(RequiresLoginForChatModal);
                         return;
                     }
 
-                    openDirectChatRoom(this.chatID!).catch((error) => {
+                    openDirectChatRoom(this.chatID!, this.playerName).catch((error) => {
                         console.error("Error opening direct chat room:", error);
                         Sentry.captureException(error, {
                             extra: {
@@ -371,15 +269,26 @@ export class RemotePlayer extends Character implements ActivatableInterface {
                 actionIcon: chat,
             });
         }
+        // Add new action invite user to meet me
+        actions.push({
+            actionName: get(LL).chat.userList.invite(),
+            protected: false,
+            priority: 3,
+            onboardingAnchor: "wokaMenu.invite",
+            style: "bg-white/10 hover:bg-white/30",
+            callback: () => {
+                const sent = this.scene.inviteManager?.requestMeetingInvitation(this.userUuid, this.userId);
+                if (sent) {
+                    try {
+                        this.scene.playSound("meeting-in", 0.15);
+                    } catch (error) {
+                        Sentry.captureException(error);
+                    }
+                }
+            },
+            actionIcon: IconUserPlus,
+        });
 
         return actions;
-    }
-
-    private bindEventHandlers(): void {
-        this.on(Phaser.Input.Events.POINTER_DOWN, (event: Phaser.Input.Pointer) => {
-            if (event.downElement.nodeName === "CANVAS" && event.leftButtonDown()) {
-                this.emit(RemotePlayerEvent.Clicked);
-            }
-        });
     }
 }

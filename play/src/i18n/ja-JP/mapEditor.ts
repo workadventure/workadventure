@@ -4,6 +4,10 @@ import type { Translation } from "../i18n-types";
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
     map: {
         refreshPrompt: "新しいバージョンの地図が検出されました。更新してください。",
+        deletePrompt: "このマップは削除されました",
+        deletePromptSubtitle: "このルームから切断されました。",
+        deletePromptDetails: "このマップはもう存在しないため、再読み込みしても復元されません。",
+        editionFailed: "変更を保存できなかったため、元に戻されました。",
     },
     sideBar: {
         areaEditor: "エリアエディターツール",
@@ -46,7 +50,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             durationLabel: "トランジション時間（ミリ秒）",
         },
         jitsiRoomProperty: {
-            disabled: "Jitsi integration is disabled for this room ❌",
             label: "Jitsi ルーム",
             description: "入室時に Jitsi ミーティングを開始します。",
             roomNameLabel: "ルーム名",
@@ -81,9 +84,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             volumeLabel: "音量",
             audioLinkLabel: "オーディオリンク",
             audioLinkPlaceholder: "https://xxx.yyy/smthing.mp3",
+            sourceUpload: "ファイルをアップロード",
+            sourceUrl: "URLを使用",
             defaultButtonLabel: "ミュージックの再生",
             error: "サウンドを読み込めませんでした",
             actionButtonLabel: "ミュージックを再生",
+            playForAllUsersLabel: "マップ上のすべてのユーザーに再生",
+            audibleRadiusLabel: "可聴半径（ピクセル）",
+            audibleRadiusPlaceholder: "空欄の場合はどこでも聞こえます",
         },
         openWebsite: {
             hideUrlLabel: "Hide URL",
@@ -120,14 +128,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 "ポディウム（ステージ）上のユーザーは、対応する「オーディエンス」エリアのすべての参加者に話すことができます。",
             nameLabel: "名前",
             namePlaceholder: "メインステージ",
-            disabled: "この部屋ではポディウムが無効になっています ❌",
             actionButtonLabel: "ポディウムに参加",
         },
         listenerMegaphone: {
             label: "オーディエンス",
             description: "オーディエンスエリアのユーザーは、リンクされたポディウムのスピーカーを聞くことができます。",
             nameLabel: "ポディウム名",
-            disabled: "この部屋ではオーディエンスが無効になっています ❌",
             namePlaceholder: "私のスピーカーゾーン",
             waitingMediaLinkLabel: "配信開始前に表示するメディア",
             waitingMediaLinkPlaceholder: "https://www…（メディアのURLを入力）",
@@ -138,6 +144,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
 
         chatEnabled: "専用チャットチャンネルを開設",
+        allowTalking: "会話とバブルの形成を許可する",
+        raiseHandEnabled: "挙手を許可する",
         seeAttendees: "参加者を表示",
         start: {
             label: "入口エリア",
@@ -306,11 +314,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 startWithAudioMuted: "マイクをミュートした状態で開始",
                 startWithVideoMuted: "ビデオを閉じた状態で開始",
                 disableChat: "チャットを無効化",
+                raiseHandEnabled: "挙手を許可する",
                 livekitRoomAdminTag: "ミーティングルームのモデレータータグ",
                 cancel: "キャンセル",
                 validate: "有効",
             },
             actionButtonLabel: "ミーティングを開始",
+        },
+        maxUsersInAreaPropertyData: {
+            label: "最大ユーザー数",
+            description: "エリア内の最大ユーザー数を設定します。",
+            placeholder: "15",
+        },
+        lockableAreaPropertyData: {
+            label: "ロック可能なエリア",
+            description: "エリアをロックして外部からの入場を防ぎます。",
+            lockLabel: "エリアをロック",
+            allowedTagsLabel: "ロック/ロック解除を許可するタグ",
+            allowedTagsInfo:
+                "これらのタグを持つユーザーのみがこのエリアをロックまたはロック解除できます。空のままにすると、すべてのユーザーに許可されます。",
         },
         noProperties: "プロパティが定義されていません",
     },
@@ -376,6 +398,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         images: "画像",
         noImage: "画像なし",
+        specialTags: {
+            customLabel: "カスタム",
+            mostUsedLabel: "よく使うもの",
+        },
         customEntityEditorForm: {
             imageName: "画像名",
             tags: "タグ",
@@ -425,10 +451,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                 rights: "権限",
                 rightsHelper:
                     "権限によって、誰がメガホンを利用できるかが決まります。空白のままにしておくと、誰でも利用することができます。設定した場合、これらの「タグ」のいずれかに一致するユーザーだけが利用することができます。",
+                recording: {
+                    title: "録画",
+                    enable: "メガホンの録画を有効にする",
+                    enableHelper:
+                        "無効にすると、ユーザーはメガホンで録画を開始できません。進行中の録画は引き続き停止できます。",
+                    rights: "録画権限",
+                    rightsHelper:
+                        "すでに録画とメガホンの利用が許可されている場合、これらのタグのいずれかを持つユーザーがメガホンを録画できます。追加の制限をしない場合は空白にしてください。",
+                },
                 audienceVideoFeedbackActivated: "オーディトリアムモード",
                 audienceVideoFeedbackActivatedDisabled: "オーディトリアムモード",
                 audienceVideoFeedbackActivatedHelper:
-                    "オーディトリアムモードが有効化されました：ルーム/ワールド内のすべてのユーザー（カメラとマイクが有効化されている）のカメラとマイクストリームを受信します。ただし、参加者は他の参加者を見ることができません。デフォルトでは無効です。",
+                    "オーディトリアムモードが有効化されました：ルーム/ワールド内のすべてのユーザー（カメラが有効化されている）のカメラストリームを、音声なしで受信します。ただし、参加者は他の参加者を見ることができません。デフォルトでは無効です。",
                 error: {
                     title: "タイトルを入力してください",
                     save: {

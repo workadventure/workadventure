@@ -1,5 +1,12 @@
 import { isAxiosError } from "axios";
-import type { LegalsData, OpidWokaNamePolicy, RecordingData, TranscriptionData } from "@workadventure/messages";
+import type {
+    CameraBackgroundData,
+    LegalsData,
+    MetaTagManifestIcon,
+    OpidWokaNamePolicy,
+    RecordingData,
+    TranscriptionData,
+} from "@workadventure/messages";
 import { isMapDetailsData, isRoomRedirect, ErrorApiData } from "@workadventure/messages";
 import {
     CONTACT_URL,
@@ -16,10 +23,14 @@ import {
 } from "../Enum/EnvironmentVariable";
 import { ApiError } from "../Stores/Errors/ApiError";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
+import { getMapStorageRootUrl } from "../Utils/MapStorageUrl";
 import { axiosWithRetry } from "./AxiosUtils";
 import { localUserStore } from "./LocalUserStore";
 export class MapDetail {
-    constructor(public readonly mapUrl?: string, public readonly wamUrl?: string) {}
+    constructor(
+        public readonly mapUrl?: string,
+        public readonly wamUrl?: string,
+    ) {}
 }
 
 export interface RoomRedirect {
@@ -27,6 +38,9 @@ export interface RoomRedirect {
 }
 
 export class Room {
+    public static readonly DEFAULT_CAMERA_PRIVACY_SETTINGS = false;
+    public static readonly DEFAULT_MICROPHONE_PRIVACY_SETTINGS = true;
+
     public readonly id: string;
     private _authenticationMandatory: boolean = DISABLE_ANONYMOUS;
     private _opidLogoutRedirectUrl: string = new URL("logout", ABSOLUTE_PUSHER_URL).toString();
@@ -35,6 +49,7 @@ export class Room {
     private _wamUrl: string | undefined;
     private readonly _search: URLSearchParams;
     private _contactPage: string | undefined;
+    private _onboardingUrl: string | undefined;
     private _group: string | null = null;
     private _expireOn: Date | undefined;
     private _canReport = false;
@@ -73,8 +88,13 @@ export class Room {
     private _provideDefaultWokaName: "no" | "random" | "fix" | "fix-plus-random-numbers" = "no";
     private _provideDefaultWokaTexture: "no" | "random" | "fix" = "no";
     private _skipCameraPage: boolean = false;
+    private _bypassApp: boolean = false;
+    private _defaultCameraPrivacySettings: boolean = Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
+    private _defaultMicrophonePrivacySettings: boolean = Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
     private _recording: RecordingData | undefined;
     private _transcription: TranscriptionData | undefined;
+    private _cameraBackgrounds: CameraBackgroundData[] | undefined;
+    private _manifestIcons: MetaTagManifestIcon[] = [];
 
     private constructor(private roomUrl: URL) {
         this.id = roomUrl.pathname;
@@ -120,7 +140,7 @@ export class Room {
     public static getRoomPathFromExitSceneUrl(
         exitSceneUrl: string,
         currentRoomUrl: string,
-        currentMapUrl: string
+        currentMapUrl: string,
     ): URL {
         const absoluteExitSceneUrl = new URL(exitSceneUrl, currentMapUrl);
         const baseUrl = new URL(currentRoomUrl);
@@ -174,6 +194,7 @@ export class Room {
                 this._opidLogoutRedirectUrl =
                     data.opidLogoutRedirectUrl || new URL("logout", ABSOLUTE_PUSHER_URL).toString();
                 this._contactPage = data.contactPage || CONTACT_URL;
+                this._onboardingUrl = data.onboardingUrl ?? undefined;
                 if (data.expireOn) {
                     this._expireOn = new Date(data.expireOn);
                 }
@@ -224,8 +245,15 @@ export class Room {
                 this._provideDefaultWokaName = data.provideDefaultWokaName ?? "no";
                 this._provideDefaultWokaTexture = data.provideDefaultWokaTexture ?? "no";
                 this._skipCameraPage = data.skipCameraPage ?? false;
+                this._bypassApp = data.bypassApp ?? data.bypassPwa ?? false;
+                this._defaultCameraPrivacySettings =
+                    data.defaultCameraPrivacySettings ?? Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
+                this._defaultMicrophonePrivacySettings =
+                    data.defaultMicrophonePrivacySettings ?? Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
                 this._recording = data.recording ?? undefined;
                 this._transcription = data.transcription ?? undefined;
+                this._cameraBackgrounds = data.cameraBackgrounds;
+                this._manifestIcons = data.metatags?.manifestIcons ?? [];
 
                 return new MapDetail(data.mapUrl, data.wamUrl);
             } else if (errorApiDataChecking.success) {
@@ -297,11 +325,7 @@ export class Room {
         if (!this._wamUrl) {
             return undefined;
         }
-        let mapStoragePath = PUBLIC_MAP_STORAGE_PREFIX ?? "";
-        if (!mapStoragePath.endsWith("/")) {
-            mapStoragePath += "/";
-        }
-        return new URL(mapStoragePath, this._wamUrl);
+        return getMapStorageRootUrl(this._wamUrl, PUBLIC_MAP_STORAGE_PREFIX);
     }
 
     get authenticationMandatory(): boolean {
@@ -314,6 +338,10 @@ export class Room {
 
     get contactPage(): string | undefined {
         return this._contactPage;
+    }
+
+    get onboardingUrl(): string | undefined {
+        return this._onboardingUrl;
     }
 
     get group(): string | null {
@@ -493,11 +521,36 @@ export class Room {
         return this._skipCameraPage;
     }
 
+    /** When true (admin / map API), never offer to install an app: the desktop app on a computer, the web app elsewhere. */
+    get bypassApp(): boolean {
+        return this._bypassApp;
+    }
+
+    /** Default for the camera privacy setting ("keep camera enabled when the tab is away") until the user sets their own preference. */
+    get defaultCameraPrivacySettings(): boolean {
+        return this._defaultCameraPrivacySettings;
+    }
+
+    /** Default for the microphone privacy setting ("keep microphone enabled when the tab is away") until the user sets their own preference. */
+    get defaultMicrophonePrivacySettings(): boolean {
+        return this._defaultMicrophonePrivacySettings;
+    }
+
     get recording(): RecordingData | undefined {
         return this._recording;
     }
 
     get transcription(): TranscriptionData | undefined {
         return this._transcription;
+    }
+
+    /** The camera background images sent by the admin; undefined means the built-in images. */
+    get cameraBackgrounds(): CameraBackgroundData[] | undefined {
+        return this._cameraBackgrounds;
+    }
+
+    /** The PWA icons of a white-label world (none for the others). */
+    get manifestIcons(): MetaTagManifestIcon[] {
+        return this._manifestIcons;
     }
 }

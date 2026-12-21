@@ -2,16 +2,40 @@ import type { Command } from "@workadventure/map-editor";
 import { WamFile, WAMFileFormat } from "@workadventure/map-editor";
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
+import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
+import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
 import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
+
+/**
+ * Time after which a map edition lock operation is considered stuck and rejected, so a wedged
+ * operation cannot block map edition forever.
+ */
+const EDITION_LOCK_TIMEOUT_MS = 10_000;
+
 class MapsManager {
     private loadedMaps: Map<string, WamFile>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
+
+    private readonly editionLocks = new LockByKey<string>(
+        (error, key, timeoutMs) => {
+            Sentry.captureException(error, {
+                tags: { key: String(key), location: "withTimeout" },
+                extra: { timeoutMs },
+            });
+        },
+        (error, key) => {
+            console.error(`Edition lock callback failed for key: ${key}`, error);
+            Sentry.captureException(error, {
+                tags: { key: String(key), location: "editionLockCallback" },
+            });
+        },
+    );
 
     private mapListService: MapListService;
 
@@ -34,6 +58,10 @@ class MapsManager {
         this.saveMapIntervals = new Map<string, NodeJS.Timeout>();
         this.mapLastChangeTimestamp = new Map<string, number>();
         this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
+    }
+
+    public waitForLock(mapKey: string, callback: () => Promise<void>): Promise<void> {
+        return this.editionLocks.waitForLock(mapKey, callback, EDITION_LOCK_TIMEOUT_MS);
     }
 
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {
@@ -94,7 +122,7 @@ class MapsManager {
 
     public async loadWAMToMemory(key: string): Promise<WamFile> {
         const file = await fileSystem.readFileAsString(key);
-        const wam = WAMFileFormat.parse(JSON.parse(file));
+        const wam = WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(file)));
 
         const wamFile = new WamFile(wam);
         this.loadedMaps.set(key, wamFile);
@@ -139,9 +167,35 @@ class MapsManager {
             }
             if (queue[0].id === commandId) {
                 queue.splice(0, 1);
+
+                // If we don't have any commands anymore, let's remove the map from memory.
+                // We acquire the per-map lock to ensure we don't evict while a command is
+                // executing or about to be queued (addCommandToQueue is called synchronously
+                // after executeCommand inside the same lock).
+                if (queue.length === 0) {
+                    this.editionLocks
+                        .waitForLock(
+                            mapKey,
+                            () => {
+                                // Re-check after acquiring the lock: a new command may have been
+                                // added while we were waiting.
+                                const currentQueue = this.loadedMapsCommandsQueue.get(mapKey);
+                                if (!currentQueue || currentQueue.length === 0) {
+                                    this.loadedMapsCommandsQueue.delete(mapKey);
+                                    this.loadedMaps.delete(mapKey);
+                                }
+                                return Promise.resolve();
+                            },
+                            EDITION_LOCK_TIMEOUT_MS,
+                        )
+                        .catch((e) => {
+                            console.error("Error while acquiring or processing lock for cleaning map key ", mapKey, e);
+                            Sentry.captureException(e);
+                        });
+                }
             } else {
                 console.error(
-                    `[${new Date().toISOString()}] Command with id ${commandId} that is scheduled from removal in the queue is not the first command. This should never happen (unless the queue was purged and recreated within 30 seconds... unlikely.`
+                    `[${new Date().toISOString()}] Command with id ${commandId} that is scheduled from removal in the queue is not the first command. This should never happen (unless the queue was purged and recreated within 30 seconds... unlikely.`,
                 );
             }
         }, this.COMMAND_TIME_IN_QUEUE_MS);
@@ -163,7 +217,7 @@ class MapsManager {
                     }
                     if (lastChangeTimestamp + this.NO_CHANGE_DETECTED_MS < +new Date()) {
                         console.info(
-                            `[${new Date().toISOString()}] NO CHANGES ON THE MAP ${key} DETECTED. STOP AUTOSAVING`
+                            `[${new Date().toISOString()}] NO CHANGES ON THE MAP ${key} DETECTED. STOP AUTOSAVING`,
                         );
                         this.clearSaveMapInterval(key);
                     }
@@ -172,7 +226,7 @@ class MapsManager {
                     this.clearSaveMapInterval(key);
                     Sentry.captureException(e);
                 });
-            }, intervalMS)
+            }, intervalMS),
         );
     }
 }

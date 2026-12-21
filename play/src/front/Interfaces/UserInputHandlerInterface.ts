@@ -1,17 +1,23 @@
-import type { Shortcut } from "../Phaser/UserInput/UserInputManager";
+import * as Phaser from "phaser";
+
+import Pointer = Phaser.Input.Pointer;
+import GameObject = Phaser.GameObjects.GameObject;
 
 export interface UserInputHandlerInterface {
-    shortcuts: Shortcut[];
     handleMouseWheelEvent: (
-        pointer: Phaser.Input.Pointer,
-        gameObjects: Phaser.GameObjects.GameObject[],
+        pointer: Pointer,
+        gameObjects: GameObject[],
         deltaX: number,
         deltaY: number,
-        deltaZ: number
+        deltaZ: number,
     ) => void;
-    handlePointerUpEvent: (pointer: Phaser.Input.Pointer, gameObjects: Phaser.GameObjects.GameObject[]) => void;
-    handlePointerDownEvent: (pointer: Phaser.Input.Pointer, gameObjects: Phaser.GameObjects.GameObject[]) => void;
-    handlePointerMoveEvent: (pointer: Phaser.Input.Pointer, gameObjects: Phaser.GameObjects.GameObject[]) => void;
+    handlePointerUpEvent: (pointer: Pointer, gameObjects: GameObject[]) => void;
+    handlePointerDownEvent: (pointer: Pointer, gameObjects: GameObject[]) => void;
+    handlePointerMoveEvent: (pointer: Pointer, gameObjects: GameObject[]) => void;
+    handlePointerOutEvent?: () => void;
+    handlePointerCancelEvent?: () => void;
+    /** A pinch step: `centre` is between the fingers, `pan` is how far that point moved (in game pixels). */
+    handlePinch?: (zoomFactor: number, centre: { x: number; y: number }, pan: { x: number; y: number }) => void;
 
     handleKeyUpEvent: (event: KeyboardEvent) => KeyboardEvent;
     handleKeyDownEvent: (event: KeyboardEvent) => KeyboardEvent;

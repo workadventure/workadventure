@@ -1,9 +1,10 @@
+import { v4 } from "uuid";
 import type { AreaData } from "./types";
 import { SpeakerMegaphonePropertyData } from "./types";
 
 export function getSpeakerMegaphoneAreaName(
     areas: Map<string, AreaData> = new Map(),
-    areaId: string
+    areaId: string,
 ): string | undefined {
     for (const area of areas.values()) {
         const speakerMegaphonePropertyRaw = area.properties.find((property) => property.type === "speakerMegaphone");
@@ -25,7 +26,7 @@ export function getSpeakerMegaphoneAreaName(
  */
 export function getSpeakerMegaphoneAreaInfo(
     areas: Map<string, AreaData> = new Map(),
-    areaId: string
+    areaId: string,
 ): { name: string; seeAttendees: boolean } | undefined {
     for (const area of areas.values()) {
         if (area.id !== areaId) {
@@ -42,4 +43,12 @@ export function getSpeakerMegaphoneAreaInfo(
         };
     }
     return undefined;
+}
+
+/**
+ * Deep-copies the properties of an area or entity for its copy, giving each one a new id. Uploaded files, unnamed
+ * meeting rooms and the property editors are keyed by property id: a copy keeping the ids would share them.
+ */
+export function withNewPropertyIds<T extends { id: string }>(properties: T[]): T[] {
+    return structuredClone(properties).map((property) => ({ ...property, id: v4() }));
 }

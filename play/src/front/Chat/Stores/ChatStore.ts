@@ -1,11 +1,12 @@
 import { get, writable } from "svelte/store";
-import type { ComponentType } from "svelte";
-import type { ChatMessage as NewChatMessage } from "../Connection/ChatConnection";
+import type { WorkAdventureComponent, WorkAdventureComponentProps } from "../../../types/component";
+import type { ChatMessage as NewChatMessage, JoinableRoomInfo } from "../Connection/ChatConnection";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { ENABLE_CHAT } from "../../Enum/EnvironmentVariable";
 import { gameManager } from "../../Phaser/Game/GameManager";
-import { matrixSecurity } from "../Connection/Matrix/MatrixSecurity";
+import { getMatrixSecurity } from "../Connection/Matrix/getMatrixSecurity";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
+import { localUserStore } from "../../Connection/LocalUserStore";
 import { selectedRoomStore } from "./SelectRoomStore";
 
 type NavChatTab =
@@ -16,9 +17,18 @@ type NavChatTab =
           key: "users";
       }
     | {
+          key: "settings";
+      }
+    | {
+          key: "create";
+          kind: "room" | "folder";
+          parentID?: string;
+          parentName?: string;
+      }
+    | {
           key: "externalModule";
-          component: ComponentType;
-          props?: Record<string, unknown>;
+          component: WorkAdventureComponent;
+          props?: WorkAdventureComponentProps;
       };
 
 function createNavChatStore() {
@@ -29,7 +39,7 @@ function createNavChatStore() {
         subscribe,
         switchToChat() {
             set({ key: "chat" });
-            analyticsClient.openMessageList();
+            analyticsClient.trackAdminEvent("chat.message_list_opened");
         },
         switchToUserList() {
             const room = gameManager.getCurrentGameScene().room;
@@ -38,10 +48,16 @@ function createNavChatStore() {
 
             if (isChatOnlineListEnabled || isChatDisconnectedListEnabled) {
                 set({ key: "users" });
+                analyticsClient.trackAdminEvent("user_list.opened");
             }
-            analyticsClient.openUserList();
         },
-        switchToCustomComponent(component: ComponentType, props?: Record<string, unknown>) {
+        switchToSettings() {
+            set({ key: "settings" });
+        },
+        switchToCreate(kind: "room" | "folder", parentID?: string, parentName?: string) {
+            set({ key: "create", kind, parentID, parentName });
+        },
+        switchToCustomComponent(component: WorkAdventureComponent, props?: WorkAdventureComponentProps) {
             set({ key: "externalModule", component, props });
         },
     };
@@ -49,8 +65,25 @@ function createNavChatStore() {
 
 export const navChat = createNavChatStore();
 
-export const shownRoomListStore = writable<string>("");
+export const shownRoomListStore = writable<string[]>([]);
 export const chatSearchBarValue = writable<string>("");
+
+/** Matrix room IDs the user chose to hide from suggested / joinable lists (persisted in localStorage). */
+export const ignoredSuggestedRoomIdsStore = writable<Set<string>>(localUserStore.getIgnoredSuggestedRoomIds());
+
+export function ignoreSuggestedRoom(roomId: string): void {
+    localUserStore.addIgnoredSuggestedRoom(roomId);
+    ignoredSuggestedRoomIdsStore.update((ids) => {
+        const next = new Set(ids);
+        next.add(roomId);
+        return next;
+    });
+}
+
+export function clearIgnoredSuggestedRooms(): void {
+    localUserStore.clearIgnoredSuggestedRoomIds();
+    ignoredSuggestedRoomIdsStore.set(new Set());
+}
 
 export function initializeChatVisibilitySubscription() {
     const unsubscriber = chatVisibilityStore.subscribe((visible) => {
@@ -63,9 +96,11 @@ export function initializeChatVisibilitySubscription() {
         const isEncrypted = get(selectedRoom.isEncrypted);
 
         if (visible && isEncrypted) {
-            matrixSecurity.openChooseDeviceVerificationMethodModal().catch((error) => {
-                console.error(error);
-            });
+            getMatrixSecurity()
+                .then((matrixSecurity) => matrixSecurity.openAutomaticChooseDeviceVerificationMethodModal())
+                .catch((error) => {
+                    console.error(error);
+                });
         }
     });
 
@@ -78,7 +113,7 @@ export const selectedChatMessageToReply = writable<NewChatMessage | null>(null);
 
 export const selectedChatMessageToEdit = writable<NewChatMessage | null>(null);
 
-export const joignableRoom = writable<{ id: string; name: string | undefined }[]>([]);
+export const joignableRoom = writable<JoinableRoomInfo[]>([]);
 
 export const shouldRestoreChatStateStore = writable(false);
 

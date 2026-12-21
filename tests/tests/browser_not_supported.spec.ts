@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { RENDERER_MODE } from "./utils/environment";
 import { publicTestMapUrl } from "./utils/urls";
-import { isMobile } from "./utils/isMobile";
+import { isMobileViewport } from "./utils/isMobile";
 
 test.describe("Browser Not Supported Page", () => {
-    test.beforeEach(async ({ page }) => {
-        test.skip(isMobile(page), "Skip on mobile devices");
+    test.beforeEach(async ({ viewport }) => {
+        test.skip(isMobileViewport(viewport), "Skip on mobile devices");
     });
 
     test("should display browser not supported page when structuredClone is not available", async ({
@@ -14,14 +14,13 @@ test.describe("Browser Not Supported Page", () => {
     }) => {
         // Remove structuredClone before page loads to simulate unsupported browser
         await page.addInitScript(() => {
-            // Save original if it exists (for cleanup)
-            if (typeof window.structuredClone === "function") {
-                (
-                    window as unknown as { _originalStructuredClone: typeof window.structuredClone }
-                )._originalStructuredClone = window.structuredClone;
-            }
             // Delete structuredClone to simulate unsupported browser
-            delete (window as unknown as { structuredClone: typeof window.structuredClone }).structuredClone;
+            // We use Object.defineProperty to ensure it cannot be re-added by polyfills
+            Object.defineProperty(window, "structuredClone", {
+                value: undefined,
+                configurable: true,
+                writable: true,
+            });
         });
 
         // Navigate to a WorkAdventure map

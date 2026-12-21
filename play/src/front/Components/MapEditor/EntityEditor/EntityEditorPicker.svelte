@@ -3,9 +3,10 @@
     import { onDestroy } from "svelte";
     import { get } from "svelte/store";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { localUserStore } from "../../../Connection/LocalUserStore";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import type { EntityVariant } from "../../../Phaser/Game/MapEditor/Entities/EntityVariant";
-    import type { SelectableTag } from "../../../Stores/MapEditorStore";
+    import type { CategoryTag, SelectableTag } from "../../../Stores/MapEditorStore";
     import {
         mapEditorDeleteCustomEntityEventStore,
         mapEditorEntityModeStore,
@@ -16,6 +17,8 @@
     } from "../../../Stores/MapEditorStore";
     import Input from "../../Input/Input.svelte";
     import ButtonClose from "../../Input/ButtonClose.svelte";
+    import Button from "../../UI/Button.svelte";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import CustomEntityEditionForm from "./CustomEntityEditionForm/CustomEntityEditionForm.svelte";
     import EntitiesGrid from "./EntitiesGrid.svelte";
     import EntityImage from "./EntityItem/EntityImage.svelte";
@@ -27,17 +30,34 @@
 
     const entitiesCollectionsManager = gameManager.getCurrentGameScene().getEntitiesCollectionsManager();
     const entitiesPrefabsVariants = entitiesCollectionsManager.getEntitiesPrefabsVariantStore();
+    const MOST_USED_CATEGORY_LIMIT = 12;
 
-    let pickedEntity: EntityPrefab | undefined = undefined;
-    let pickedEntityVariant: EntityVariant | undefined = undefined;
-    let selectedColor: string;
+    // Users who only got the map editor through a zone tag or a personal area may upload their own
+    // custom entities, but must not be able to rename or delete somebody else's: the custom entity
+    // collection is shared by every map of the domain. The server enforces this too.
+    const userCanEditMap = gameManager.getCurrentGameScene().connection?.userCanEdit ?? false;
+    const localUserUuid = localUserStore.getLocalUser()?.uuid;
 
-    let searchTerm = "";
+    function canEditCustomEntity(entityPrefab: EntityPrefab): boolean {
+        if (entityPrefab.type !== "Custom") {
+            return false;
+        }
+        if (userCanEditMap) {
+            return true;
+        }
+        return entityPrefab.ownerId !== undefined && entityPrefab.ownerId === localUserUuid;
+    }
+
+    let pickedEntity: EntityPrefab | undefined = $state(undefined);
+    let pickedEntityVariant: EntityVariant | undefined = $state(undefined);
+    let selectedColor = $state("");
+
+    let searchTerm = $state("");
 
     const mapEditorSelectedEntityPrefabStoreUnsubscriber = mapEditorSelectedEntityPrefabStore.subscribe(
         (prefab?: EntityPrefab) => {
             pickedEntity = prefab;
-        }
+        },
     );
 
     const entitiesPrefabsVariantStoreUnsubscriber = entitiesCollectionsManager
@@ -45,7 +65,7 @@
         .subscribe((entitiesPrefabsVariants) => {
             if (pickedEntityVariant) {
                 pickedEntityVariant = entitiesPrefabsVariants.find(
-                    (entityPrefabVariant) => pickedEntityVariant?.id === entityPrefabVariant.id
+                    (entityPrefabVariant) => pickedEntityVariant?.id === entityPrefabVariant.id,
                 );
                 pickedEntity = pickedEntityVariant?.defaultPrefab;
             }
@@ -58,14 +78,12 @@
     }
 
     function saveCustomEntityModifications(customEntity: EntityPrefab) {
-        mapEditorModifyCustomEntityEventStore.set({
-            ...customEntity,
-        });
+        mapEditorModifyCustomEntityEventStore.set($state.snapshot(customEntity));
         setIsEditingCustomEntity(false);
     }
 
     function onPickItem(entityPrefab: EntityPrefab) {
-        mapEditorSelectedEntityPrefabStore.set(entityPrefab);
+        mapEditorSelectedEntityPrefabStore.set($state.snapshot(entityPrefab));
     }
 
     function onPickEntityVariant(entityVariant: EntityVariant) {
@@ -77,10 +95,10 @@
     function onColorChange(color: string) {
         selectedColor = color;
         pickedEntity = pickedEntityVariant?.getEntityPrefabsPositions(color)[0];
-        mapEditorSelectedEntityPrefabStore.set(pickedEntity);
+        mapEditorSelectedEntityPrefabStore.set(pickedEntity ? $state.snapshot(pickedEntity) : undefined);
     }
 
-    function onSelectedTag(tag: string) {
+    function onSelectedTag(tag: CategoryTag) {
         selectCategoryStore.set(tag);
     }
 
@@ -100,14 +118,14 @@
         mapEditorSelectedEntityPrefabStore.set(undefined);
     }
 
-    let isEditingCustomEntity = false;
+    let isEditingCustomEntity = $state(false);
     function setIsEditingCustomEntity(isEditing: boolean) {
         isEditingCustomEntity = isEditing;
     }
 
-    function getEntitiesPrefabsVariantsGroupedByTagWithCustomFirst(entitiesPrefabsVariants: EntityVariant[]): {
-        [tag: string]: EntityVariant[];
-    } {
+    function getForEntitiesPrefabsVariantsWithCategories(
+        entitiesPrefabsVariants: EntityVariant[],
+    ): { category: CategoryTag; entitiesPrefabsVariants: EntityVariant[] }[] {
         const entitiesPrefabsVariantsGroupedByTag = entitiesPrefabsVariants.reduce(
             (groupByTag: { [tag: string]: EntityVariant[] }, entityPrefabVariant) => {
                 const { tags } = entityPrefabVariant.defaultPrefab;
@@ -117,23 +135,93 @@
                 });
                 return groupByTag;
             },
-            {}
+            {},
         );
         const customEntitiesPrefabsVariants = {
             Custom: entitiesPrefabsVariants.filter(
-                (entityPrefabVariant) => entityPrefabVariant.defaultPrefab.type === "Custom"
+                (entityPrefabVariant) => entityPrefabVariant.defaultPrefab.type === "Custom",
             ),
         };
-        return {
-            ...customEntitiesPrefabsVariants,
-            ...Object.fromEntries(Object.entries(entitiesPrefabsVariantsGroupedByTag).sort()),
-        };
+        const mostUsedEntitiesPrefabsVariants = getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants);
+
+        const groupedCategories: { category: CategoryTag; entitiesPrefabsVariants: EntityVariant[] }[] = [];
+
+        if (mostUsedEntitiesPrefabsVariants.length > 0) {
+            groupedCategories.push({
+                category: { kind: "special", tag: "most_used" },
+                entitiesPrefabsVariants: mostUsedEntitiesPrefabsVariants,
+            });
+        }
+
+        groupedCategories.push({
+            category: { kind: "special", tag: "custom" },
+            entitiesPrefabsVariants: customEntitiesPrefabsVariants.Custom,
+        });
+
+        groupedCategories.push(
+            ...Object.entries(entitiesPrefabsVariantsGroupedByTag)
+                .sort()
+                .map(([tag, groupedPrefabsVariants]) => ({
+                    category: { kind: "tag", tag } as const,
+                    entitiesPrefabsVariants: groupedPrefabsVariants,
+                })),
+        );
+
+        return groupedCategories;
+    }
+
+    function getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants: EntityVariant[]): EntityVariant[] {
+        const entities = gameManager
+            .getCurrentGameScene()
+            .getGameMap()
+            .getWamFile()
+            ?.getGameMapEntities()
+            .getEntities();
+
+        if (!entities) {
+            return [];
+        }
+
+        const usageCountByPrefabId = Object.values(entities).reduce((usageCount, entity) => {
+            usageCount.set(entity.prefabRef.id, (usageCount.get(entity.prefabRef.id) ?? 0) + 1);
+            return usageCount;
+        }, new Map<string, number>());
+
+        return entitiesPrefabsVariants
+            .map((entityPrefabVariant) => ({
+                entityPrefabVariant,
+                count: entityPrefabVariant.prefabIds.reduce(
+                    (count, prefabId) => count + (usageCountByPrefabId.get(prefabId) ?? 0),
+                    0,
+                ),
+            }))
+            .filter(({ count }) => count > 0)
+            .sort((a, b) => {
+                if (a.count !== b.count) {
+                    return b.count - a.count;
+                }
+                return a.entityPrefabVariant.defaultPrefab.name.localeCompare(b.entityPrefabVariant.defaultPrefab.name);
+            })
+            .slice(0, MOST_USED_CATEGORY_LIMIT)
+            .map(({ entityPrefabVariant }) => entityPrefabVariant);
+    }
+
+    function getCategoryLabel(category: CategoryTag): string {
+        if (category.kind === "special") {
+            switch (category.tag) {
+                case "custom":
+                    return get(LL).mapEditor.entityEditor.specialTags.customLabel();
+                case "most_used":
+                    return get(LL).mapEditor.entityEditor.specialTags.mostUsedLabel();
+            }
+        }
+        return category.tag;
     }
 
     function getEntitiesPrefabsVariantsFilteredByTag(
         entitiesPrefabsVariants: EntityVariant[],
         tag: SelectableTag,
-        searchTerm: string
+        searchTerm: string,
     ) {
         if (tag === undefined) {
             return entitiesPrefabsVariants.filter(
@@ -142,22 +230,34 @@
                         .join(",")
                         .toLocaleLowerCase()
                         .indexOf(searchTerm.toLocaleLowerCase()) != -1 ||
-                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase())
+                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
             );
         }
-        if ($selectCategoryStore === "Custom") {
+        if (tag.kind === "special" && tag.tag === "custom") {
             return entitiesPrefabsVariants.filter(
                 (entityPrefabVariant) =>
                     entityPrefabVariant.defaultPrefab.type === "Custom" &&
-                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm)
+                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
+            );
+        }
+        if (tag.kind === "special" && tag.tag === "most_used") {
+            return getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants).filter((entityPrefabVariant) =>
+                entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
             );
         }
         return entitiesPrefabsVariants.filter(
             (entityPrefabVariant) =>
-                entityPrefabVariant.defaultPrefab.tags.includes(tag) &&
-                entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm)
+                entityPrefabVariant.defaultPrefab.tags.includes(tag.tag) &&
+                entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
         );
     }
+
+    let entitiesPrefabsVariantsWithCategories = $derived(
+        getForEntitiesPrefabsVariantsWithCategories($entitiesPrefabsVariants),
+    );
+    let filteredEntityPrefabVariants = $derived(
+        getEntitiesPrefabsVariantsFilteredByTag($entitiesPrefabsVariants, $selectCategoryStore, searchTerm),
+    );
 
     onDestroy(() => {
         mapEditorSelectedEntityPrefabStoreUnsubscriber();
@@ -176,7 +276,7 @@
                     <button
                         class="p-2 rounded-full flex flex-row items-center hover:bg-white/10"
                         data-testid="clearCurrentSelection"
-                        on:click={displayTagListAndClearCurrentSelection}
+                        onclick={displayTagListAndClearCurrentSelection}
                     >
                         <IconChevronLeft />{$LL.mapEditor.entityEditor.buttons.back()}
                     </button>
@@ -197,15 +297,16 @@
             <!--            />-->
         </div>
     </div>
-    <div class="flex-1 overflow-auto">
+    <div class="flex-1 overflow-auto" {@attach onboarding("mapEditor.entityList")}>
         {#if $selectCategoryStore === undefined && searchTerm === ""}
             <ul class="list-none !p-0 min-w-full">
-                {#each Object.entries(getEntitiesPrefabsVariantsGroupedByTagWithCustomFirst($entitiesPrefabsVariants)) as [tag, entitiesPrefabsVariants] (tag)}
+                {#each entitiesPrefabsVariantsWithCategories as { category, entitiesPrefabsVariants } (`${category.kind}-${category.tag}`)}
                     <TagListItem
-                        on:onSelectedTag={(event) => {
-                            onSelectedTag(event.detail);
+                        selectedTag={(category) => {
+                            onSelectedTag(category);
                         }}
-                        {tag}
+                        tag={category}
+                        label={getCategoryLabel(category)}
                         {entitiesPrefabsVariants}
                     />
                 {/each}
@@ -213,18 +314,18 @@
         {:else}
             {#if pickedEntityVariant && pickedEntity}
                 <div
-                    class="relative flex flex-row gap-2 items-center justify-center border-b-blue-50 p-4 mb-2 min-h-[200px] bg-white/10 rounded-2xl w-full"
+                    class="fixed left-2 flex flex-row gap-2 items-center justify-center border-b-blue-50 p-4 mb-2 min-h-[200px] bg-white/20 backdrop-blur-xl rounded-2xl w-[calc(100%-16px)]"
                 >
                     {#if isEditingCustomEntity}
                         <CustomEntityEditionForm
                             customEntity={pickedEntity}
-                            on:closeForm={() => {
+                            closeForm={() => {
                                 setIsEditingCustomEntity(false);
                             }}
-                            on:removeEntity={({ detail: { entityId } }) => {
+                            removeEntity={({ entityId }) => {
                                 removeEntity(entityId);
                             }}
-                            on:applyEntityModifications={({ detail: customModifiedEntity }) =>
+                            applyEntityModifications={(customModifiedEntity) =>
                                 saveCustomEntityModifications(customModifiedEntity)}
                         />
                     {:else}
@@ -246,17 +347,21 @@
                                 {onPickItem}
                             />
                         </div>
-                        {#if pickedEntity.type === "Custom"}
-                            <button
-                                class="btn btn-secondary"
-                                data-testid="editEntity"
-                                on:click={() => setIsEditingCustomEntity(true)}
-                                ><IconPencil font-size={16} />{$LL.mapEditor.entityEditor.buttons.editEntity()}</button
+                        {#if canEditCustomEntity(pickedEntity)}
+                            <Button
+                                variant="secondary"
+                                dataTestId="editEntity"
+                                onclick={() => setIsEditingCustomEntity(true)}
                             >
+                                {#snippet icon()}
+                                    <IconPencil font-size={16} />
+                                {/snippet}
+                                {$LL.mapEditor.entityEditor.buttons.editEntity()}
+                            </Button>
                         {/if}
                         <div class="absolute top-1 right-1 p-1">
                             <ButtonClose
-                                on:click={clearEntitySelection}
+                                onclick={clearEntitySelection}
                                 dataTestId="clearEntitySelection"
                                 size="sm"
                                 bgColor="bg-white/30"
@@ -266,24 +371,20 @@
                         <!-- <button
                             class="self-start absolute top-1 right-1"
                             data-testid="clearEntitySelection"
-                            on:click={clearEntitySelection}><IconDeselect font-size={20} /></button
+                            onclick={clearEntitySelection}><IconDeselect font-size={20} /></button
                         > -->
                     {/if}
                 </div>
             {/if}
             {#if !isEditingCustomEntity}
-                <div class="flex flex-col gap-2">
+                <div class="flex flex-col gap-2" class:mt-52={pickedEntityVariant && pickedEntity}>
                     {#if $selectCategoryStore}
                         <span class="font-bold text-lg">
-                            {$selectCategoryStore}
+                            {getCategoryLabel($selectCategoryStore)}
                         </span>
                     {/if}
                     <EntitiesGrid
-                        entityPrefabVariants={getEntitiesPrefabsVariantsFilteredByTag(
-                            $entitiesPrefabsVariants,
-                            $selectCategoryStore,
-                            searchTerm
-                        )}
+                        entityPrefabVariants={filteredEntityPrefabVariants}
                         onSelectEntity={onPickEntityVariant}
                         currentSelectedEntityId={pickedEntity?.id}
                     />

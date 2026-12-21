@@ -1,14 +1,17 @@
+import * as Phaser from "phaser";
 import type { Writable } from "svelte/store";
 import { writable } from "svelte/store";
-import type CancelablePromise from "cancelable-promise";
+import type { CancelablePromise } from "cancelable-promise";
 import { PositionMessage_Direction } from "@workadventure/messages";
 import type { PictureStore } from "../../Stores/PictureStore";
 import { TexturesHelper } from "../Helpers/TexturesHelper";
 import { PlayerAnimationTypes } from "../Player/Animation";
 import { ProtobufClientUtils } from "../../Network/ProtobufClientUtils";
 import { debugRepo } from "../../Utils/Debuggers";
+
 import Sprite = Phaser.GameObjects.Sprite;
 import Container = Phaser.GameObjects.Container;
+import Body = Phaser.Physics.Arcade.Body;
 
 export interface CompanionStatus {
     x: number;
@@ -28,6 +31,7 @@ export class Companion extends Container {
 
     private direction: PositionMessage_Direction;
     private animationType: PlayerAnimationTypes;
+    private playedAnimation: string | undefined;
     private readonly _pictureStore: Writable<string | undefined>;
     private texturePromise: CancelablePromise<string | void> | undefined;
 
@@ -103,25 +107,18 @@ export class Companion extends Container {
             const speed = 256;
             this.getBody().setVelocity(
                 Math.min(Math.abs(xDist * 2.5), speed) * xDir,
-                Math.min(Math.abs(yDist * 2.5), speed) * yDir
+                Math.min(Math.abs(yDist * 2.5), speed) * yDir,
             );
 
-            if (Math.abs(xDist) > Math.abs(yDist)) {
-                if (xDist < 0) {
-                    this.direction = PositionMessage_Direction.LEFT;
-                } else {
-                    this.direction = PositionMessage_Direction.RIGHT;
-                }
-            } else {
-                if (yDist < 0) {
-                    this.direction = PositionMessage_Direction.UP;
-                } else {
-                    this.direction = PositionMessage_Direction.DOWN;
-                }
-            }
+            this.direction = ProtobufClientUtils.directionFromDelta(xDist, yDist);
         }
 
-        this.setDepth(this.y);
+        // Same rule as Character: the bottom of the 32 px frame, so that whoever stands lower is drawn on top.
+        // Setting the depth queues a sort of the whole display list, even with an unchanged value.
+        const depth = this.y + 16;
+        if (this.depth !== depth) {
+            this.setDepth(depth);
+        }
         this.playAnimation(this.direction, this.animationType);
     }
 
@@ -144,9 +141,15 @@ export class Companion extends Container {
     private playAnimation(direction: PositionMessage_Direction, type: PlayerAnimationTypes): void {
         if (this.invisible) return;
 
-        const directionStr = ProtobufClientUtils.toDirectionString(direction);
+        // step() calls this every 128 ms. Playing the one-frame idle animation again once it has completed would keep
+        // the sprite animating, so only play on a change.
+        const animation = `${ProtobufClientUtils.toDirectionString(direction)}-${type}`;
+        if (animation === this.playedAnimation) return;
+        this.playedAnimation = animation;
+
         for (const [resource, sprite] of this.sprites.entries()) {
-            sprite.play(`${resource}-${directionStr}-${type}`, true);
+            sprite.play(`${resource}-${animation}`, true);
+            sprite.setActive(true);
         }
     }
 
@@ -154,6 +157,9 @@ export class Companion extends Container {
         const sprite = new Sprite(this.scene, 0, 0, resource, frame);
 
         this.add(sprite);
+        // Phaser calls preUpdate on every active sprite of the update list each frame: only let it run while an
+        // animation plays. playAnimation() activates the sprite again.
+        sprite.on(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.setActive(false));
 
         this.getAnimations(resource).forEach((animation) => {
             if (!animation.key || !this.scene.anims.exists(animation.key)) {
@@ -218,10 +224,10 @@ export class Companion extends Container {
         ];
     }
 
-    private getBody(): Phaser.Physics.Arcade.Body {
+    private getBody(): Body {
         const body = this.body;
 
-        if (!(body instanceof Phaser.Physics.Arcade.Body)) {
+        if (!(body instanceof Body)) {
             throw new Error("Container does not have arcade body");
         }
 

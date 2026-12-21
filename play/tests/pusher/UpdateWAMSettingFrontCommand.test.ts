@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { writable } from "svelte/store";
 import type { WAMFileFormat } from "@workadventure/map-editor";
@@ -35,7 +36,7 @@ describe("Test UpdateWAMSettingFrontCommand", () => {
             },
             [],
             "https://some-room-url.test",
-            "test-uuid"
+            "test-uuid",
         );
         await command.execute();
         const undoCommand = command.getUndoCommand();
@@ -72,7 +73,7 @@ describe("Test UpdateWAMSettingFrontCommand", () => {
             },
             [],
             "https://some-room-url.test",
-            "test-recording-uuid"
+            "test-recording-uuid",
         );
         await command.execute();
         const undoCommand = command.getUndoCommand();

@@ -84,7 +84,7 @@ integration. This user will be used by WorkAdventure to create rooms and invite 
 You can create a new user in Synapse using the `register_new_matrix_user` script:
 
 ```
-register_new_matrix_user -u @admin-wa:myserver.com -p mypassword -c /etc/matrix-synapse/homeserver.yaml -a http://localhost:8008
+register_new_matrix_user -u admin-wa -p mypassword -c /etc/matrix-synapse/homeserver.yaml -a http://localhost:8008
 ```
 
 See https://manpages.debian.org/testing/matrix-synapse/register_new_matrix_user.1.en.html
@@ -103,9 +103,13 @@ If you are using docker-compose to start WorkAdventure, you can set the followin
 MATRIX_API_URI=
 # The public URL of the Matrix server. This is the URL that the WorkAdventure clients will use to communicate with the Matrix server.
 MATRIX_PUBLIC_URI=
+# The Matrix server name used in Matrix user and room IDs. This must match the server_name in the Synapse configuration.
+MATRIX_DOMAIN=
 # A valid Matrix user that will be used to create rooms and invite users.
 MATRIX_ADMIN_USER=
 MATRIX_ADMIN_PASSWORD=
+# Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
+#MATRIX_ADMIN_ACCESS_TOKEN=
 ```
 
 #### With the Helm chart
@@ -122,11 +126,51 @@ play:
     MATRIX_API_URI: ""
     # The public URL of the Matrix server. This is the URL that the WorkAdventure clients will use to communicate with the Matrix server.
     MATRIX_PUBLIC_URI: ""
+    # The Matrix server name used in Matrix user and room IDs. This must match the server_name in the Synapse configuration.
+    MATRIX_DOMAIN: ""
     # A valid Matrix user that will be used to create rooms and invite users.
     MATRIX_ADMIN_USER: ""
   secretEnv:
     MATRIX_ADMIN_PASSWORD: ""
+    # Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
+    # MATRIX_ADMIN_ACCESS_TOKEN: ""
 ```
+
+#### Using an access token instead of a password
+
+By default, WorkAdventure logs in as `MATRIX_ADMIN_USER` with `MATRIX_ADMIN_PASSWORD` and caches the token it gets.
+If you set `MATRIX_ADMIN_ACCESS_TOKEN`, WorkAdventure uses this token as is and never logs in. The password is then not needed.
+
+You need the token if your Synapse delegates its authentication to the
+[Matrix Authentication Service](https://element-hq.github.io/matrix-authentication-service/) (MAS):
+password login is no longer available to WorkAdventure in that case.
+
+To issue a token:
+
+- **Without MAS**, log in once as the admin user and keep the `access_token` from the response:
+
+  ```bash
+  curl -X POST https://matrix.example.com/_matrix/client/v3/login \
+    -H 'Content-Type: application/json' \
+    -d '{"type":"m.login.password","identifier":{"type":"m.id.user","user":"admin"},"password":"...","initial_device_display_name":"workadventure-services"}'
+  ```
+
+  Do not ask for a refresh token: the access token must not expire.
+- **With MAS**, use `mas-cli manage issue-compatibility-token <admin user> <device id> --yes-i-want-to-grant-synapse-admin-privileges`.
+
+If the token is revoked (for instance by logging out its device), WorkAdventure logs an error mentioning
+`MATRIX_ADMIN_ACCESS_TOKEN` and every Matrix call fails until you set a new token and restart.
+
+## Custom Matrix homeservers (not the reference Synapse setup)
+
+WorkAdventure is tested against a **Synapse**-style stack with **OpenID Connect** configured as described above. If you use **another Matrix server** (Dendrite, Conduit, commercial hosting, etc.) or a **heavily customized Synapse**, be aware that:
+
+1. **The same OIDC issuer** must be trusted by both WorkAdventure and the Matrix server, and user mapping to stable Matrix IDs must be consistent; mismatches break login or room membership.
+2. **Profile APIs** (`/profile` display name and avatar) must behave per the Matrix spec. WorkAdventure syncs the in-game name and WOKA image to the user’s **global Matrix profile**; servers that restrict profile updates or media uploads may cause avatars or names not to match in chat.
+3. **E2E encryption** uses the matrix-js-sdk **Rust crypto** path; very old or unusual server configurations might surface interoperability issues—check client and server logs if sync or decryption fails.
+4. **Federation** is not required for WorkAdventure’s own flows, but if you federate users across rooms, ensure your homeserver’s federation and identity settings match your expectations.
+
+**If something fails:** verify `MATRIX_PUBLIC_URI` / `MATRIX_API_URI` from both browser and server, confirm OIDC client registration (separate clients for WA and Matrix), and compare with a known-good Synapse setup from this repo’s `docker-compose` example. For application-level behaviour, see [Matrix developer notes](../contributing/matrix-dev.md).
 
 ## Developer notes
 

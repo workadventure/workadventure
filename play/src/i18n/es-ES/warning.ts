@@ -7,11 +7,9 @@ const warning: DeepPartial<Translation["warning"]> = {
     limit: "¡Este mundo está acercándose a su límite!",
     accessDenied: {
         camera: "Acceso a la cámara denegado. Haga clic aquí y revise los permisos de su navegador.",
-        screenSharing: "Compartir pantalla denegado. Haga clic aquí y revise los permisos de su navegador.",
         room: "Acceso a la habitación denegado. No tiene permitido entrar en esta habitación.",
         teleport: "No tiene derecho a teletransportarse a este usuario.",
     },
-    importantMessage: "Mensaje importante",
     connectionLost: "Conexión perdida. Reconectando...",
     connectionLostTitle: "Conexión perdida",
     connectionLostSubtitle: "Reconectando",
@@ -22,11 +20,19 @@ const warning: DeepPartial<Translation["warning"]> = {
     mapEditorNotEnabled: "El editor de mapas no está habilitado en este mundo.",
     backgroundProcessing: {
         failedToApply: "Error al aplicar los efectos de fondo",
+        notSupportedOnThisBrowser: "Los efectos de fondo no son compatibles con este navegador",
     },
     popupBlocked: {
         title: "Bloqueo de ventanas emergentes",
         content: "Por favor, permita ventanas emergentes para este sitio web en la configuración de su navegador.",
         done: "Ok",
+    },
+    duplicateUserConnected: {
+        title: "Ya conectado",
+        message:
+            "Este usuario ya está conectado a esta sala desde otra pestaña o dispositivo. Para evitar conflictos, cierre la otra pestaña o ventana.",
+        confirmContinue: "Entendido, continuar",
+        dontRemindAgain: "No volver a mostrar este mensaje",
     },
     browserNotSupported: {
         title: "😢 Navegador no compatible",
@@ -39,6 +45,32 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "Actualizar navegador",
         leave: "Salir",
     },
+    pwaInstall: {
+        title: "Instalar WorkAdventure",
+        description:
+            "Instala la app para disfrutar de una mejor experiencia: acceso rápido, inicio automático y una experiencia similar a la de una aplicación.",
+        descriptionIos:
+            "Añade WorkAdventure a tu pantalla de inicio para disfrutar de una mejor experiencia y un acceso rápido.",
+        feature1Title: "Acceso rápido",
+        feature1Description: "Abre WorkAdventure desde tu menú Inicio, Dock o escritorio.",
+        feature2Title: "Ventana de aplicación dedicada",
+        feature2Description:
+            "Mantén WorkAdventure separado de las pestañas del navegador y encuéntralo de un vistazo en la barra de tareas.",
+        feature3Title: "Iniciar con el ordenador",
+        feature3Description: "Abre WorkAdventure cuando se inicie tu dispositivo.",
+        iosStepsTitle: "Cómo instalar",
+        iosStep1: "Toque el botón Compartir (cuadrado con flecha) en la parte inferior de Safari.",
+        iosStep2: "Desplácese hacia abajo y toque «Añadir a la pantalla de inicio».",
+        iosStep3: "Toque «Añadir» para confirmar.",
+        install: "Instalar la app WorkAdventure",
+        installing: "Instalando…",
+        skip: "Continuar en el navegador",
+        continue: "Continuar en el navegador",
+        neverShowPage: "No volver a preguntar",
+    },
+    otherMeetingMuted:
+        "Ahora estás en una reunión aquí. Se han desactivado tu micrófono, tu cámara y tu pantalla compartida en {world}.",
+    desktopAppOutdated: "Hay una nueva versión de la aplicación WorkAdventure disponible: {url}",
 };
 
 export default warning;

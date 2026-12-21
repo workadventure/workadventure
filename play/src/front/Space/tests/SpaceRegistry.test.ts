@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import * as Phaser from "phaser";
 globalThis.Phaser = Phaser;
 
@@ -5,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Subject } from "rxjs";
 import { get, writable } from "svelte/store";
 import { FilterType } from "@workadventure/messages";
+import { emptySpaceState } from "@workadventure/shared-utils";
 import type { RoomConnectionForSpacesInterface } from "../SpaceRegistry/SpaceRegistry";
 import { SpaceRegistry } from "../SpaceRegistry/SpaceRegistry";
 import type { SpaceInterface } from "../SpaceInterface";
@@ -56,6 +58,7 @@ vi.mock("../../Stores/ScreenSharingStore", () => {
         screenSharingConstraintsStore: writable({ video: false, audio: false }),
         screenSharingAvailableStore: writable(false),
         screenSharingLocalVideoBox: writable(undefined),
+        activeScreenShareSourceStore: writable(undefined),
         screenShareQualityStore: {
             subscribe: writable("recommended").subscribe,
             setQuality: vi.fn(),
@@ -64,11 +67,10 @@ vi.mock("../../Stores/ScreenSharingStore", () => {
     };
 });
 
-vi.mock("../../Enum/EnvironmentVariable.ts", () => {
-    return {
-        PUSHER_URL: "http://localhost",
-    };
-});
+vi.mock(
+    "../../Enum/EnvironmentVariable.ts",
+    () => import("../../../../tests/front/mocks/frontEnvironmentVariableMock"),
+);
 
 vi.mock("../../Stores/MegaphoneStore", () => {
     return {
@@ -76,6 +78,7 @@ vi.mock("../../Stores/MegaphoneStore", () => {
         requestedMegaphoneStore: writable(false),
         megaphoneSpaceStore: writable(undefined),
         megaphoneCanBeUsedStore: writable(false),
+        givenFloorSpaceStore: writable(undefined),
     };
 });
 
@@ -112,35 +115,6 @@ vi.mock("../../Connection/ConnectionManager", () => {
     };
 });
 
-vi.mock("../../Enum/EnvironmentVariable.ts", () => {
-    return {
-        MATRIX_ADMIN_USER: "admin",
-        MATRIX_DOMAIN: "domain",
-        STUN_SERVER: "stun:test.com:19302",
-        TURN_SERVER: "turn:test.com:19302",
-        TURN_USER: "user",
-        TURN_PASSWORD: "password",
-        POSTHOG_API_KEY: "test-api-key",
-        POSTHOG_URL: "https://test.com",
-        MAX_USERNAME_LENGTH: 10,
-        PUSHER_URL: "http://localhost",
-        FALLBACK_LOCALE: "en-US",
-        ENABLE_CHAT: true,
-        KLAXOON_ENABLED: false,
-        KLAXOON_CLIENT_ID: "",
-        YOUTUBE_ENABLED: false,
-        GOOGLE_DRIVE_ENABLED: false,
-        GOOGLE_DOCS_ENABLED: false,
-        GOOGLE_SHEETS_ENABLED: false,
-        GOOGLE_SLIDES_ENABLED: false,
-        ERASER_ENABLED: false,
-        EXCALIDRAW_ENABLED: false,
-        EXCALIDRAW_DOMAINS: [],
-        CARDS_ENABLED: false,
-        TLDRAW_ENABLED: false,
-    };
-});
-
 const defaultRoomConnectionMock: RoomConnectionForSpacesInterface = new MockRoomConnectionForSpaces();
 
 describe("SpaceProviderInterface implementation", () => {
@@ -155,13 +129,13 @@ describe("SpaceProviderInterface implementation", () => {
 
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(
                     defaultRoomConnectionMock,
-                    new Subject()
+                    new Subject(),
                 );
                 await spaceRegistry.joinSpace(
                     newSpace.getName(),
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
                 expect(spaceRegistry.get(newSpace.getName())).toBeInstanceOf(Space);
             });
@@ -174,16 +148,16 @@ describe("SpaceProviderInterface implementation", () => {
 
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(
                     defaultRoomConnectionMock,
-                    new Subject()
+                    new Subject(),
                 );
                 await spaceRegistry.joinSpace(
                     newSpace.getName(),
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
                 await expect(
-                    spaceRegistry.joinSpace(newSpace.getName(), FilterType.ALL_USERS, [], new AbortController().signal)
+                    spaceRegistry.joinSpace(newSpace.getName(), FilterType.ALL_USERS, [], new AbortController().signal),
                 ).rejects.toThrow(SpaceAlreadyExistError);
             });
         });
@@ -197,14 +171,14 @@ describe("SpaceProviderInterface implementation", () => {
 
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(
                     defaultRoomConnectionMock,
-                    new Subject()
+                    new Subject(),
                 );
 
                 await spaceRegistry.joinSpace(
                     newSpace.getName(),
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
 
                 const result: boolean = spaceRegistry.exist(newSpace.getName());
@@ -219,7 +193,7 @@ describe("SpaceProviderInterface implementation", () => {
                 } as SpaceInterface;
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(
                     defaultRoomConnectionMock,
-                    new Subject()
+                    new Subject(),
                 );
                 const result: boolean = spaceRegistry.exist(newSpace.getName());
                 expect(result).toBeFalsy();
@@ -236,7 +210,7 @@ describe("SpaceProviderInterface implementation", () => {
                     "space-to-delete",
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
 
                 await spaceRegistry.leaveSpace(spaceToDelete);
@@ -251,7 +225,7 @@ describe("SpaceProviderInterface implementation", () => {
                 } as SpaceInterface;
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(
                     defaultRoomConnectionMock,
-                    new Subject()
+                    new Subject(),
                 );
 
                 await expect(spaceRegistry.leaveSpace(newSpace)).rejects.toThrow(SpaceDoesNotExistError);
@@ -272,6 +246,128 @@ describe("SpaceProviderInterface implementation", () => {
                 expect(roomConnectionMock.emitLeaveSpace).toHaveBeenCalledTimes(3);
             });
         });
+        describe("SpaceRegistry raisedHandSectionsStore", () => {
+            const replaceState = (
+                roomConnectionMock: MockRoomConnectionForSpaces,
+                space: SpaceInterface,
+                state: Partial<ReturnType<typeof emptySpaceState>>,
+            ) =>
+                roomConnectionMock.spaceStatePatchMessageStream.next({
+                    spaceName: space.getName(),
+                    patch: JSON.stringify([{ op: "replace", path: "", value: { ...emptySpaceState(), ...state } }]),
+                });
+
+            it("should keep one section per space with a raised hand, never merging spaces", async () => {
+                const roomConnectionMock = new MockRoomConnectionForSpaces();
+                const spaceRegistry = new SpaceRegistry(roomConnectionMock, new Subject());
+
+                await spaceRegistry.joinSpace("space-quiet", FilterType.ALL_USERS, [], new AbortController().signal);
+                const bubble = await spaceRegistry.joinSpace(
+                    "space-bubble",
+                    FilterType.ALL_USERS,
+                    [],
+                    new AbortController().signal,
+                );
+                const megaphone = await spaceRegistry.joinSpace(
+                    "space-megaphone",
+                    FilterType.LIVE_STREAMING_USERS,
+                    [],
+                    new AbortController().signal,
+                );
+                replaceState(roomConnectionMock, bubble, {
+                    raisedHands: [{ spaceUserId: "user-1", name: "Alice", at: 1 }],
+                });
+                replaceState(roomConnectionMock, megaphone, {
+                    raisedHands: [
+                        { spaceUserId: "user-2", name: "Bob", at: 2 },
+                        { spaceUserId: "user-1", name: "Alice", at: 3 },
+                    ],
+                });
+
+                const sections = get(spaceRegistry.raisedHandSectionsStore);
+                expect(sections.map((section) => section.space.getName())).toEqual(["space-bubble", "space-megaphone"]);
+                expect(sections[0].hands.map((hand) => hand.name)).toEqual(["Alice"]);
+                expect(sections[1].hands.map((hand) => hand.name)).toEqual(["Bob", "Alice"]);
+            });
+
+            it("should say the local user is on air as a host, but not as a guest given the floor", async () => {
+                const roomConnectionMock = new MockRoomConnectionForSpaces();
+                roomConnectionMock.emitJoinSpace.mockResolvedValue("room_me");
+                const spaceRegistry = new SpaceRegistry(roomConnectionMock, new Subject());
+                const megaphone = await spaceRegistry.joinSpace(
+                    "space-megaphone",
+                    FilterType.LIVE_STREAMING_USERS,
+                    [],
+                    new AbortController().signal,
+                );
+                replaceState(roomConnectionMock, megaphone, {
+                    raisedHands: [{ spaceUserId: "user-2", name: "Bob", at: 2 }],
+                });
+                expect(get(spaceRegistry.raisedHandSectionsStore)[0].onAirHere).toBe(false);
+
+                megaphone.startStreaming();
+                expect(get(spaceRegistry.raisedHandSectionsStore)[0].onAirHere).toBe(true);
+
+                replaceState(roomConnectionMock, megaphone, {
+                    raisedHands: [{ spaceUserId: "user-2", name: "Bob", at: 2 }],
+                    floorHolders: [{ spaceUserId: megaphone.mySpaceUserId, name: "Me" }],
+                });
+                expect(get(spaceRegistry.raisedHandSectionsStore)[0].onAirHere).toBe(false);
+            });
+        });
+        describe("SpaceRegistry shouldPublishScreenShareStore", () => {
+            const megaphoneFields = ["cameraState", "microphoneState", "screenSharingState", "megaphoneState"];
+
+            it("should be true in a bubble and for a speaker, never for an audience", async () => {
+                const spaceRegistry = new SpaceRegistry(new MockRoomConnectionForSpaces(), new Subject());
+                const roomMegaphone = await spaceRegistry.joinSpace(
+                    "room-megaphone",
+                    FilterType.LIVE_STREAMING_USERS,
+                    megaphoneFields,
+                    new AbortController().signal,
+                );
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(false);
+
+                // The speaker sees this audience, which streams its camera: still not its screen.
+                const speakerZone = await spaceRegistry.joinSpace(
+                    "speaker-zone",
+                    FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK,
+                    [...megaphoneFields, "attendeesState"],
+                    new AbortController().signal,
+                );
+                speakerZone.startListenerStreaming();
+                expect(get(spaceRegistry.isLiveStreamingStore)).toBe(true);
+                expect(get(spaceRegistry.isLiveStreamingAudioStore)).toBe(false);
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(false);
+
+                speakerZone.startStreaming();
+                expect(get(spaceRegistry.isLiveStreamingAudioStore)).toBe(true);
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(true);
+                speakerZone.stopStreaming();
+                expect(get(spaceRegistry.isLiveStreamingAudioStore)).toBe(false);
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(false);
+
+                roomMegaphone.startStreaming();
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(true);
+                roomMegaphone.stopStreaming();
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(false);
+
+                const bubble = await spaceRegistry.joinSpace(
+                    "bubble",
+                    FilterType.ALL_USERS,
+                    ["cameraState", "microphoneState", "screenSharingState"],
+                    new AbortController().signal,
+                );
+                expect(get(spaceRegistry.isLiveStreamingStore)).toBe(true);
+                expect(get(spaceRegistry.isLiveStreamingAudioStore)).toBe(true);
+                expect(get(spaceRegistry.shouldPublishScreenShareStore)).toBe(true);
+
+                await spaceRegistry.leaveSpace(bubble);
+                await spaceRegistry.leaveSpace(speakerZone);
+                await spaceRegistry.leaveSpace(roomMegaphone);
+                expect(get(spaceRegistry.isLiveStreamingAudioStore)).toBe(false);
+            });
+        });
         describe("SpaceRegistry race condition handling", () => {
             it("should handle race condition when leaving and joining the same space immediately", async () => {
                 const roomConnectionMock = new MockRoomConnectionForSpaces();
@@ -282,7 +378,7 @@ describe("SpaceProviderInterface implementation", () => {
                     "race-condition-test",
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
                 expect(spaceRegistry.exist("race-condition-test")).toBeTruthy();
 
@@ -304,7 +400,7 @@ describe("SpaceProviderInterface implementation", () => {
                     "race-condition-test",
                     FilterType.ALL_USERS,
                     [],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
 
                 // Complete the leave operation
@@ -318,10 +414,52 @@ describe("SpaceProviderInterface implementation", () => {
                 expect(roomConnectionMock.emitLeaveSpace).toHaveBeenCalledOnce();
                 expect(roomConnectionMock.emitJoinSpace).toHaveBeenCalledTimes(2);
             });
+
+            it("should coalesce concurrent joins of the same space instead of throwing SpaceAlreadyExistError", async () => {
+                const roomConnectionMock = new MockRoomConnectionForSpaces();
+                const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(roomConnectionMock, new Subject());
+
+                // Delay emitJoinSpace so the server round-trip is still in flight when the second
+                // join starts. This is the window where the old "exist() then create" logic would
+                // let both joins pass the existence check.
+                let resolveJoin: (spaceUserId: string) => void;
+                const joinAnswerPromise = new Promise<string>((resolve) => {
+                    resolveJoin = resolve;
+                });
+                roomConnectionMock.emitJoinSpace.mockImplementation(() => joinAnswerPromise);
+
+                const firstJoin = spaceRegistry.joinSpace(
+                    "concurrent-join-test",
+                    FilterType.ALL_USERS,
+                    [],
+                    new AbortController().signal,
+                );
+                const secondJoin = spaceRegistry.joinSpace(
+                    "concurrent-join-test",
+                    FilterType.ALL_USERS,
+                    [],
+                    new AbortController().signal,
+                );
+
+                // Let the in-flight server answer arrive.
+                resolveJoin!("space-user-id");
+
+                const [firstSpace, secondSpace] = await Promise.all([firstJoin, secondJoin]);
+
+                // Both callers get the same instance, no error is thrown, and only one space is
+                // registered (no leak / overwrite).
+                expect(firstSpace).toBe(secondSpace);
+                expect(firstSpace.getName()).toBe("concurrent-join-test");
+                expect(
+                    spaceRegistry.getAll().filter((space) => space.getName() === "concurrent-join-test"),
+                ).toHaveLength(1);
+                // The second join reused the in-flight creation, so the server was only contacted once.
+                expect(roomConnectionMock.emitJoinSpace).toHaveBeenCalledOnce();
+            });
         });
 
         describe("Transcription button visibility", () => {
-            it("should expose spaces with transcription when a media space exists", async () => {
+            it("should expose the spaces eligible for transcription when a media space exists", async () => {
                 const roomConnectionMock = new MockRoomConnectionForSpaces();
                 const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(roomConnectionMock, new Subject());
 
@@ -329,10 +467,10 @@ describe("SpaceProviderInterface implementation", () => {
                     "space-test",
                     FilterType.ALL_USERS,
                     ["microphoneState"],
-                    new AbortController().signal
+                    new AbortController().signal,
                 );
 
-                expect(get(spaceRegistry.spacesWithTranscription).map((space) => space.getName())).toEqual([
+                expect(get(spaceRegistry.spacesEligibleForTranscription).map((space) => space.getName())).toEqual([
                     "space-test",
                 ]);
             });

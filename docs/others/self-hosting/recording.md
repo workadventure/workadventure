@@ -30,6 +30,20 @@ Your S3 bucket must have:
 - **Read and write permissions** for the WorkAdventure back and play services (to save, list, serve and delete recordings)
 - Does not need public access, as recordings are served via signed URLs
 
+### Retention
+
+The recordings list shows an expiry date for each recording, 3 months after it was made. WorkAdventure does not delete recordings itself: that date is only true if the bucket deletes old objects on its own.
+Add a lifecycle rule that expires objects after 90 days. For example, with the AWS CLI:
+
+```bash
+aws s3api put-bucket-lifecycle-configuration \
+  --bucket workadventure-recordings \
+  --lifecycle-configuration '{"Rules":[{"ID":"expire-recordings","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":90}}]}'
+```
+
+On another S3-compatible storage, add `--endpoint-url` with your S3 endpoint, and check that the storage supports lifecycle rules.
+Without such a rule, recordings stay in the bucket until their owner deletes them from the list.
+
 ### Understanding the S3 Endpoints
 
 WorkAdventure uses two endpoint configurations:
@@ -53,6 +67,30 @@ Configure the following environment variables to enable recording:
 | `LIVEKIT_RECORDING_S3_SECRET_KEY` | Yes | The S3 secret access key |
 | `LIVEKIT_RECORDING_S3_BUCKET` | Yes | The S3 bucket name |
 | `LIVEKIT_RECORDING_S3_REGION` | Yes | The S3 region (e.g., `us-east-1`, `eu-west-1`) |
+
+### LiveKit egress webhooks (back and pusher)
+
+The back service registers an egress webhook URL with LiveKit so the pusher can forward recording lifecycle events to the space manager. Configure:
+
+| Variable | Service | Required | Description |
+|----------|-----------|----------|-------------|
+| `PLAY_URL` | Back | Yes | Public URL of the play stack (same host as the pusher HTTP API in typical deployments). Used as the base URL for LiveKit egress webhooks. |
+| `LIVEKIT_API_KEY` | Back + Pusher | Yes | LiveKit API key. Used by the back to sign egress webhooks and by the pusher to validate them. |
+| `LIVEKIT_API_SECRET` | Back + Pusher | Yes | LiveKit API secret. Used by the pusher to verify webhook JWTs. |
+
+To troubleshoot webhook delivery from the back service, set `DEBUG=*` on the back service. There is currently no dedicated LiveKit debug namespace.
+
+**Connectivity check:** from the same network as LiveKit egress (e.g. inside the egress container), run:
+
+The webhook endpoint currently expects a raw body with `Content-Type: application/webhook+json`. Requests sent as `application/json` will not be parsed as a signed LiveKit webhook.
+
+```bash
+curl -v -X POST "${PLAY_URL}/livekit/egress/webhook?space=test&recordingSessionId=test-session" \
+  -H "Content-Type: application/webhook+json" \
+  -d '{}'
+```
+
+You should see an HTTP response from the pusher. Without a valid LiveKit-signed `Authorization` header, expect `401 Unauthorized`. If the request does not reach the pusher, fix DNS or firewall rules so LiveKit egress can reach `PLAY_URL`.
 
 ## Configuration Examples
 
@@ -109,12 +147,14 @@ LIVEKIT_RECORDING_S3_REGION=us-east-1
 Once configured:
 
 1. Start or restart your WorkAdventure services
-2. Log in to WorkAdventure with a user. Only logged in users with the `admin` or `recorder` tag can start recordings.
+2. Log in to WorkAdventure with a user. By default, any logged-in user can start a recording; you can restrict it to some tags in the map editor, **Configure my room** > **Recording** > **Rights** (the `admin` tag is always allowed).
 3. Join a bubble with another user
-4. Click on the recording button in the action bar (video camera icon with a red dot)
-5. The recording should start, and all participants will see a recording indicator
+4. Click on the recording button in the action bar
+5. The recording should start: the other participants see "*Name* has started a recording"
 6. Stop the recording when done
-7. Access your recordings from the recordings menu in the "apps" submenu of the action bar
+7. Access your recordings from **Recordings** in the **Apps** menu of the action bar
+
+For how recording works for users (who can stop, automatic stops, the recordings list), see [Recording meetings](https://docs.workadventu.re/admin/recording).
 
 Recordings are stored with the following path structure in your S3 bucket:
 ```

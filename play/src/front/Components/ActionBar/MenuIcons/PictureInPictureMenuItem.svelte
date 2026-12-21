@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { openedMenuStore } from "../../../Stores/MenuStore";
 
@@ -7,44 +6,54 @@
     import PictureInPictureOffIcon from "../../Icons/PictureInPictureOffIcon.svelte";
     import {
         activePictureInPictureStore,
+        allowPictureInPictureStore,
         askPictureInPictureActivatingStore,
-        pictureInPictureSupportedStore,
     } from "../../../Stores/PeerStore";
-    import { localUserStore } from "../../../Connection/LocalUserStore";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
-    const dispatch = createEventDispatcher<{
-        click: void;
-    }>();
+    interface Props {
+        onclick?: () => void;
+    }
+
+    const { onclick }: Props = $props();
+
+    // The desktop app decides when its mini window opens: the button opens or closes it by hand.
+    const desktopWindows = window.WAD?.desktop ? window.WAD.windows : undefined;
 
     function pictureInPictureClick() {
         // Analytics
-        analyticsClient.clickPictureInPicture(!$askPictureInPictureActivatingStore);
+        analyticsClient.trackAdminEvent("meeting.picture_in_picture.toggled", {
+            open: desktopWindows ? !$activePictureInPictureStore : !$askPictureInPictureActivatingStore,
+        });
 
         // Create request to the navigateur to enter picture in picture mode
-        dispatch("click");
+        onclick?.();
 
         // If the settings of user do not allow picture in picture, we enable it
-        if (!localUserStore.getAllowPictureInPicture()) {
-            localUserStore.setAllowPictureInPicture(true);
+        if (!$allowPictureInPictureStore) {
+            allowPictureInPictureStore.set(true);
         }
 
+        if (desktopWindows) {
+            desktopWindows.toggleMiniWindow();
+            return;
+        }
         askPictureInPictureActivatingStore.set(!$askPictureInPictureActivatingStore);
     }
 </script>
 
 <ActionBarButton
+    {@attach onboarding("actionBar.pictureInPicture")}
     classList="group/btn-picture-in-picture"
     disabledHelp={$openedMenuStore !== undefined}
-    state={$pictureInPictureSupportedStore ? ($activePictureInPictureStore ? "active" : "normal") : "disabled"}
-    dataTestId={$pictureInPictureSupportedStore ? "pictureInPictureButton" : "pictureInPictureButtonDisabled"}
+    state={$activePictureInPictureStore ? "active" : "normal"}
+    dataTestId="pictureInPictureButton"
     tooltipTitle={$LL.actionbar.help.pictureInPicture.title()}
-    desc={$pictureInPictureSupportedStore
-        ? $LL.actionbar.help.pictureInPicture.desc()
-        : $LL.actionbar.help.pictureInPicture.descDisabled()}
+    desc={$LL.actionbar.help.pictureInPicture.desc()}
     media="./static/Videos/PictureInPicture.mp4"
-    on:click={pictureInPictureClick}
+    onclick={pictureInPictureClick}
 >
     {#if $activePictureInPictureStore}
         <PictureInPictureOffIcon />

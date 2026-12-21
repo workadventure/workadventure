@@ -1,5 +1,4 @@
 import type { Readable, Unsubscriber } from "svelte/store";
-import { analyticsClient } from "../../../Administration/AnalyticsClient";
 import { activePictureInPictureStore } from "../../../Stores/PeerStore";
 
 /**
@@ -16,15 +15,17 @@ export class NoVideoOutputDetector {
         private videoElement: HTMLVideoElement,
         private onNoVideo: () => void,
         private onVideo: () => void,
-        activePiPStore: Readable<boolean> = activePictureInPictureStore
+        activePiPStore: Readable<boolean> = activePictureInPictureStore,
     ) {
         // PictureInPicture tends to make the no_video_stream_received message appear when it should not.
         // Not sure why, probably a bug due to the fact the video element is moved in the DOM.
         // We reset the displayNoVideoWarning flag when the PictureInPicture mode is changed.
         this.activePictureInPictureStoreUnsubscriber = activePiPStore.subscribe(() => {
-            clearTimeout(this.noVideoTimeout);
-            this.noVideoTimeout = undefined;
-            onVideo();
+            if (this.noVideoTimeout) {
+                clearTimeout(this.noVideoTimeout);
+                this.noVideoTimeout = undefined;
+                onVideo();
+            }
         });
     }
 
@@ -35,9 +36,14 @@ export class NoVideoOutputDetector {
             }
             // Let's wait 3 seconds before displaying a warning.
             this.noVideoTimeout = setTimeout(() => {
-                this.onNoVideo();
                 this.noVideoTimeout = undefined;
-                analyticsClient.noVideoStreamReceived();
+                // A hidden page renders no frame at all (minimized window, the desktop app's window behind
+                // its mini window, a background tab): there is nothing to judge until it shows again.
+                if (document.visibilityState === "hidden") {
+                    document.addEventListener("visibilitychange", this.onVisibilityChange);
+                    return;
+                }
+                this.onNoVideo();
             }, 5000);
 
             if (this.callbackId !== undefined) {
@@ -57,7 +63,15 @@ export class NoVideoOutputDetector {
         }
     }
 
+    private readonly onVisibilityChange = () => {
+        if (document.visibilityState === "visible") {
+            document.removeEventListener("visibilitychange", this.onVisibilityChange);
+            this.expectVideoWithin5Seconds();
+        }
+    };
+
     public destroy() {
+        document.removeEventListener("visibilitychange", this.onVisibilityChange);
         if (this.noVideoTimeout) {
             clearTimeout(this.noVideoTimeout);
             this.noVideoTimeout = undefined;

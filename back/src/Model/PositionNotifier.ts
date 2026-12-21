@@ -9,7 +9,7 @@
  * number of players around the current player.
  */
 import type { EmoteEventMessage, SetPlayerDetailsMessage } from "@workadventure/messages";
-import type { Movable } from "../Model/Movable";
+import type { Movable } from "@workadventure/shared-utils";
 import type { PositionInterface } from "../Model/PositionInterface";
 import type { RoomSocket } from "../RoomManager";
 import { User } from "../Model/User";
@@ -55,7 +55,7 @@ export class PositionNotifier {
         private onEmote: EmoteCallback,
         private onLockGroup: LockGroupCallback,
         private onPlayerDetailsUpdated: PlayerDetailsUpdatedCallback,
-        private onGroupUsersUpdated: GroupUsersUpdatedCallback
+        private onGroupUsersUpdated: GroupUsersUpdatedCallback,
     ) {}
 
     private getZoneDescriptorFromCoordinates(x: number, y: number): ZoneDescriptor {
@@ -120,7 +120,7 @@ export class PositionNotifier {
                 this.onPlayerDetailsUpdated,
                 this.onGroupUsersUpdated,
                 i,
-                j
+                j,
             );
             this.zones[j][i] = zone;
         }
@@ -144,10 +144,15 @@ export class PositionNotifier {
         zone.emitEmoteEvent(emoteEventMessage);
     }
 
-    public emitLockGroupEvent(user: User, groupId: number) {
-        const zoneDesc = this.getZoneDescriptorFromCoordinates(user.getPosition().x, user.getPosition().y);
+    public emitLockGroupEvent(group: Group) {
+        // The lock state must go to the zone holding the group: in any other zone, the pusher would cache a copy of
+        // the group that its deletion never reaches. A group out of bounds is in no zone (it re-enters one later).
+        if (group.getOutOfBounds) {
+            return;
+        }
+        const zoneDesc = this.getZoneDescriptorFromCoordinates(group.getPosition().x, group.getPosition().y);
         const zone = this.getZone(zoneDesc.i, zoneDesc.j);
-        zone.emitLockGroupEvent(groupId);
+        zone.emitLockGroupEvent(group.getId());
     }
 
     public emitGroupUsersUpdatedEvent(group: Group) {

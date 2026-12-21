@@ -1,5 +1,6 @@
 import type { SignalData } from "@workadventure/simple-peer";
 import type {
+    RoomConnectedMessage,
     ApplicationDefinitionInterface,
     AvailabilityStatus,
     EditMapCommandMessage,
@@ -72,23 +73,33 @@ export interface ItemEventMessageInterface {
     parameters: unknown;
 }
 
+export interface AreaPropertyVariable {
+    areaId: string;
+    propertyId: string;
+    key: string;
+    value: unknown;
+}
+
 export interface RoomJoinedMessageInterface {
     items: { [itemId: number]: unknown };
     variables: Map<string, unknown>;
     playerVariables: Map<string, unknown>;
+    areaPropertyVariables: AreaPropertyVariable[];
     characterTextures: WokaTextureDescriptionInterface[];
     companionTexture?: CompanionTextureDescriptionInterface;
     commandsToApply?: EditMapCommandMessage[];
-    applications?: Array<ApplicationDefinitionInterface> | undefined;
+    applications: ApplicationDefinitionInterface[];
 }
 
 export interface PlayGlobalMessageInterface {
     type: string;
     content: string;
     broadcastToWorld: boolean;
+    /** "<room URL>#moveTo=<area>", or "" for an announcement that leads nowhere. */
+    joinUrl: string;
 }
 
 export interface OnConnectInterface {
     connection: RoomConnection;
-    room: RoomJoinedMessageInterface;
+    roomConnectedMessage: RoomConnectedMessage;
 }

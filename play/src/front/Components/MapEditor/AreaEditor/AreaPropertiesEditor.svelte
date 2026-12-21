@@ -1,11 +1,11 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { SvelteMap } from "svelte/reactivity";
     import type {
         AreaDataProperties,
         AreaDataPropertiesKeys,
         AreaDataProperty,
         OpenWebsitePropertyData,
-        PlayAudioPropertyData,
     } from "@workadventure/map-editor";
     import { PersonalAreaAccessClaimMode, SpeakerMegaphonePropertyData } from "@workadventure/map-editor";
     import type { KlaxoonEvent } from "@workadventure/shared-utils";
@@ -14,9 +14,9 @@
     import { v4 as uuid } from "uuid";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { mapEditorSelectedAreaPreviewStore } from "../../../Stores/MapEditorStore";
-    import { FEATURE_FLAG_BROADCAST_AREAS, MATRIX_PUBLIC_URI, PUSHER_URL } from "../../../Enum/EnvironmentVariable";
+    import { MATRIX_PUBLIC_URI, PUSHER_URL } from "../../../Enum/EnvironmentVariable";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
-    import { connectionManager } from "../../../Connection/ConnectionManager";
+    import { anchorUsed, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import JitsiRoomPropertyEditor from "../PropertyEditor/JitsiRoomPropertyEditor.svelte";
     import PlayAudioPropertyEditor from "../PropertyEditor/PlayAudioPropertyEditor.svelte";
     import OpenWebsitePropertyEditor from "../PropertyEditor/OpenWebsitePropertyEditor.svelte";
@@ -32,7 +32,6 @@
     import RightsPropertyEditor from "../PropertyEditor/RightsPropertyEditor.svelte";
     import { IconChevronDown, IconChevronRight, IconInfoCircle } from "../../Icons";
     import { extensionModuleStore } from "../../../Stores/GameSceneStore";
-    import type { ExtensionModule, ExtensionModuleAreaProperty } from "../../../ExternalModule/ExtensionModule";
     import MatrixRoomPropertyEditor from "../PropertyEditor/MatrixRoomPropertyEditor.svelte";
     import TooltipPropertyButton from "../PropertyEditor/TooltipPropertyButton.svelte";
     import LivekitRoomPropertyEditor from "../PropertyEditor/LivekitRoomPropertyEditor.svelte";
@@ -42,32 +41,44 @@
     import { ON_ACTION_TRIGGER_ENTER } from "../../../WebRtc/LayoutManager";
     import HighlightPropertyEditor from "../PropertyEditor/HighlightPropertyEditor.svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
+    import MaxUsersInAreaPropertyEditor from "../PropertyEditor/MaxUsersInAreaPropertyEditor.svelte";
+    import LockableAreaPropertyEditor from "../PropertyEditor/LockableAreaPropertyEditor.svelte";
+    import { getAreaMapEditors, hasMeetingProperty } from "../../../Rules/MeetingRules";
+    import { keepUnsavedEdits } from "./keepUnsavedEdits";
 
-    let properties: AreaDataProperties = [];
-    let areaName = "";
-    let areaDescription = "";
-    let areaSearchable = false;
-    let hasJitsiRoomProperty: boolean;
-    let hasFocusableProperty: boolean;
-    let hasHighlightProperty: boolean;
-    let hasSilentProperty: boolean;
-    let hasSpeakerMegaphoneProperty: boolean;
-    let hasListenerMegaphoneProperty: boolean;
-    let hasStartProperty: boolean;
-    let hasExitProperty: boolean;
-    let hasplayAudioProperty: boolean;
-    let showDescriptionField = false;
-    let hasPersonalAreaProperty: boolean;
-    let hasRightsProperty: boolean;
-    let hasMatrixRoom: boolean;
-    let hasTooltipPropertyData: boolean;
-    let hasLivekitRoomProperty: boolean;
+    let properties: AreaDataProperties = $state([]);
+    let areaName = $state("");
+    let areaDescription = $state("");
+    let areaSearchable = $state(false);
+    let hasJitsiRoomProperty: boolean = $state(false);
+    let hasFocusableProperty: boolean = $state(false);
+    let hasHighlightProperty: boolean = $state(false);
+    let hasSilentProperty: boolean = $state(false);
+    let hasSpeakerMegaphoneProperty: boolean = $state(false);
+    let hasListenerMegaphoneProperty: boolean = $state(false);
+    let hasStartProperty: boolean = $state(false);
+    let hasExitProperty: boolean = $state(false);
+    let hasplayAudioProperty: boolean = $state(false);
+    let showDescriptionField = $state(false);
+    let hasPersonalAreaProperty: boolean = $state(false);
+    let hasRightsProperty: boolean = $state(false);
+    let hasMatrixRoom: boolean = $state(false);
+    let hasTooltipPropertyData: boolean = $state(false);
+    let hasLivekitRoomProperty: boolean = $state(false);
+    let hasMaxUsersInAreaProperty: boolean = $state(false);
+    let hasLockableAreaProperty: boolean = $state(false);
+
+    const applicationManager = gameManager.getCurrentGameScene().applicationManager;
 
     const ROOM_AREA_PUSHER_URL = new URL("roomArea", PUSHER_URL).toString();
 
+    // The area's properties as the panel last read them (see keepUnsavedEdits).
+    let lastReadProperties: AreaDataProperties = [];
+
     let selectedAreaPreviewUnsubscriber = mapEditorSelectedAreaPreviewStore.subscribe((currentAreaPreview) => {
         if (currentAreaPreview) {
-            properties = structuredClone(currentAreaPreview.getProperties());
+            properties = keepUnsavedEdits(currentAreaPreview.getProperties(), lastReadProperties, properties);
+            lastReadProperties = structuredClone(currentAreaPreview.getProperties());
             areaName = currentAreaPreview.getAreaData().name;
             const descriptionProperty = $mapEditorSelectedAreaPreviewStore
                 ?.getProperties()
@@ -87,8 +98,8 @@
         }
     });
 
-    function getSpeakerMegaphoneAreasName(): Map<string, string> {
-        const areasName = new Map<string, string>();
+    function getSpeakerMegaphoneAreasName(): SvelteMap<string, string> {
+        const areasName = new SvelteMap<string, string>();
         const wamFile = gameManager.getCurrentGameScene().getGameMap().getWamFile();
         if (!wamFile) {
             return areasName;
@@ -99,7 +110,7 @@
             .getAreas()
             .forEach((area) => {
                 const speakerMegaphonePropertyRaw = area.properties?.find(
-                    (property) => property.type === "speakerMegaphone"
+                    (property) => property.type === "speakerMegaphone",
                 );
                 if (speakerMegaphonePropertyRaw) {
                     const speakerMegaphoneProperty =
@@ -156,6 +167,15 @@
             case "jitsiRoomProperty": {
                 // Add highlight property if not present. Use time out to improve UX and add after the listener megaphone property
                 setTimeout(() => {
+                    if (
+                        !$mapEditorSelectedAreaPreviewStore
+                            ?.getProperties()
+                            .find((p) => p.type === "lockableAreaPropertyData")
+                    ) {
+                        $mapEditorSelectedAreaPreviewStore?.addProperty(
+                            getPropertyFromType("lockableAreaPropertyData"),
+                        );
+                    }
                     if (!$mapEditorSelectedAreaPreviewStore?.getProperties().find((p) => p.type === "highlight")) {
                         $mapEditorSelectedAreaPreviewStore?.addProperty(getPropertyFromType("highlight"));
                     }
@@ -167,12 +187,22 @@
                     jitsiRoomConfig: {},
                     hideButtonLabel: true,
                     roomName: $LL.mapEditor.properties.jitsiRoomProperty.label(),
+                    width: 50,
                     trigger: ON_ACTION_TRIGGER_ENTER,
                 };
             }
             case "livekitRoomProperty": {
-                // Add highlight property if not present. Use time out to improve UX and add after the listener megaphone property
+                // Add lockableProperty, then highlight property if not present. Use time out to improve UX and add after the listener megaphone property
                 setTimeout(() => {
+                    if (
+                        !$mapEditorSelectedAreaPreviewStore
+                            ?.getProperties()
+                            .find((p) => p.type === "lockableAreaPropertyData")
+                    ) {
+                        $mapEditorSelectedAreaPreviewStore?.addProperty(
+                            getPropertyFromType("lockableAreaPropertyData"),
+                        );
+                    }
                     if (!$mapEditorSelectedAreaPreviewStore?.getProperties().find((p) => p.type === "highlight")) {
                         $mapEditorSelectedAreaPreviewStore?.addProperty(getPropertyFromType("highlight"));
                     }
@@ -185,6 +215,7 @@
                         startWithAudioMuted: false,
                         startWithVideoMuted: false,
                         disableChat: false,
+                        raiseHandEnabled: true,
                     },
                     livekitRoomAdminTag: "",
                 };
@@ -261,6 +292,15 @@
                 const areasName = getSpeakerMegaphoneAreasName();
                 // Add highlight property if not present. Use time out to improve UX and add after the listener megaphone property
                 setTimeout(() => {
+                    if (
+                        !$mapEditorSelectedAreaPreviewStore
+                            ?.getProperties()
+                            .find((p) => p.type === "lockableAreaPropertyData")
+                    ) {
+                        $mapEditorSelectedAreaPreviewStore?.addProperty(
+                            getPropertyFromType("lockableAreaPropertyData"),
+                        );
+                    }
                     if (!$mapEditorSelectedAreaPreviewStore?.getProperties().find((p) => p.type === "highlight")) {
                         $mapEditorSelectedAreaPreviewStore?.addProperty(getPropertyFromType("highlight"));
                     }
@@ -269,7 +309,7 @@
                     id,
                     type,
                     name: areasName.size > 0 ? `MySpeakerZone${areasName.size + 1}` : "MySpeakerZone1",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     seeAttendees: false,
                 };
             }
@@ -285,7 +325,9 @@
                     id,
                     type,
                     speakerZoneName: areasName.size == 1 ? [...areasName.keys()][0] : "",
-                    chatEnabled: false,
+                    chatEnabled: true,
+                    allowTalking: false,
+                    raiseHandEnabled: true,
                 };
             }
             case "exit":
@@ -352,6 +394,19 @@
                     trigger: ON_ACTION_TRIGGER_ENTER,
                     hideUrl: false,
                 };
+            case "maxUsersInAreaPropertyData":
+                return {
+                    id,
+                    type,
+                    maxUsers: 15,
+                };
+            case "lockableAreaPropertyData":
+                return {
+                    id,
+                    type,
+                    // Note: lock state is stored in area property variables, not in the WAM
+                    allowedTags: [],
+                };
             default:
                 throw new Error(`Unknown property type ${type}`);
         }
@@ -363,7 +418,11 @@
 
     function onAddProperty(type: AreaDataPropertiesKeys, subtype?: string) {
         if ($mapEditorSelectedAreaPreviewStore) {
-            analyticsClient.addMapEditorProperty("area", type || "unknown");
+            analyticsClient.trackAdminEvent("map_editor.property.added", { name: type || "unknown", type: "area" });
+            if (type === "openWebsite" && subtype !== undefined) {
+                // An app opens a website too: what the tip about links is about.
+                anchorUsed.next("mapEditor.property.link");
+            }
             const property = getPropertyFromType(type, subtype);
             $mapEditorSelectedAreaPreviewStore.addProperty(property);
 
@@ -380,7 +439,8 @@
 
     function onAddSpecificProperty(app: ApplicationDefinitionInterface) {
         if (!$mapEditorSelectedAreaPreviewStore) return;
-        analyticsClient.addMapEditorProperty("entity", app.name);
+        analyticsClient.trackAdminEvent("map_editor.property.added", { name: app.name, type: "area" });
+        anchorUsed.next("mapEditor.property.link");
         const property: OpenWebsitePropertyData = {
             id: uuid(),
             type: "openWebsite",
@@ -408,10 +468,10 @@
 
     function onDeleteProperty(id: string, removeAreaEntities?: boolean) {
         if ($mapEditorSelectedAreaPreviewStore) {
-            analyticsClient.removeMapEditorProperty(
-                "area",
-                properties.find((property) => property.id === id)?.type || "unknown"
-            );
+            analyticsClient.trackAdminEvent("map_editor.property.removed", {
+                name: properties.find((property) => property.id === id)?.type || "unknown",
+                type: "area",
+            });
             $mapEditorSelectedAreaPreviewStore.deleteProperty(id, removeAreaEntities);
             // refresh properties
             properties = $mapEditorSelectedAreaPreviewStore.getProperties();
@@ -434,7 +494,7 @@
 
         properties.description = areaDescription;
         if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty(properties);
+            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(properties));
         }
     }
 
@@ -447,13 +507,13 @@
 
         properties.searchable = areaSearchable;
         if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty(properties);
+            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(properties));
         }
     }
 
     function onUpdateProperty(property: AreaDataProperty, removeAreaEntities?: boolean) {
         if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty(property, removeAreaEntities);
+            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(property), removeAreaEntities);
         }
     }
 
@@ -476,40 +536,30 @@
         hasMatrixRoom = hasProperty("matrixRoomPropertyData");
         hasTooltipPropertyData = hasProperty("tooltipPropertyData");
         hasLivekitRoomProperty = hasProperty("livekitRoomProperty");
+        hasMaxUsersInAreaProperty = hasProperty("maxUsersInAreaPropertyData");
+        hasLockableAreaProperty = hasProperty("lockableAreaPropertyData");
     }
 
     function openKlaxoonActivityPicker(app: AreaDataProperty) {
-        if (!connectionManager.klaxoonToolClientId || app.type !== "openWebsite" || app.application !== "klaxoon") {
+        if (!applicationManager.klaxoonToolClientId || app.type !== "openWebsite" || app.application !== "klaxoon") {
             console.info("openKlaxoonActivityPicker: app is not a klaxoon app");
             return;
         }
-        KlaxoonService.openKlaxoonActivityPicker(connectionManager.klaxoonToolClientId, (payload: KlaxoonEvent) => {
-            app.link = KlaxoonService.getKlaxoonEmbedUrl(new URL(payload.url), connectionManager.klaxoonToolClientId);
+        KlaxoonService.openKlaxoonActivityPicker(applicationManager.klaxoonToolClientId, (payload: KlaxoonEvent) => {
+            app.link = KlaxoonService.getKlaxoonEmbedUrl(new URL(payload.url), applicationManager.klaxoonToolClientId);
             app.poster = payload.imageUrl ?? undefined;
             app.buttonLabel = payload.title ?? undefined;
             onUpdateProperty(app);
         });
     }
 
-    // Fixme: this is a hack to force the map editor to update the property
-    function onUpdateAudioProperty(data: CustomEvent<PlayAudioPropertyData>) {
-        onUpdateProperty(data.detail);
-    }
-
     function toggleDescriptionField() {
         showDescriptionField = !showDescriptionField;
     }
 
-    let extensionModulesAreaMapEditor = $extensionModuleStore.reduce(
-        (acc: { [key: string]: ExtensionModuleAreaProperty }[], module: ExtensionModule) => {
-            const areaProperty = module.areaMapEditor?.();
-            if (areaProperty != undefined) {
-                acc.push(areaProperty);
-            }
-            return acc;
-        },
-        []
-    );
+    let extensionModulesAreaMapEditor = getAreaMapEditors($extensionModuleStore);
+
+    let hasMeeting = $derived(hasMeetingProperty(properties, extensionModulesAreaMapEditor));
 </script>
 
 {#if $mapEditorSelectedAreaPreviewStore === undefined}
@@ -520,13 +570,15 @@
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="personalAreaPropertyData"
-                    on:click={() => onAddProperty("personalAreaPropertyData")}
+                    anchor="mapEditor.property.desk"
+                    onclick={() => onAddProperty("personalAreaPropertyData")}
                 />
             {/if}
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="restrictedRightsPropertyData"
-                    on:click={() => onAddProperty("restrictedRightsPropertyData")}
+                    anchor="mapEditor.property.rights"
+                    onclick={() => onAddProperty("restrictedRightsPropertyData")}
                 />
             {/if}
         </div>
@@ -534,7 +586,8 @@
             {#if !hasSilentProperty}
                 <AddPropertyButtonWrapper
                     property="silent"
-                    on:click={() => {
+                    anchor="mapEditor.property.silent"
+                    onclick={() => {
                         onAddProperty("silent");
                     }}
                 />
@@ -542,36 +595,38 @@
             {#if !hasLivekitRoomProperty}
                 <AddPropertyButtonWrapper
                     property="livekitRoomProperty"
-                    on:click={() => {
+                    anchor="mapEditor.property.meetingRoom"
+                    onclick={() => {
                         onAddProperty("livekitRoomProperty");
                     }}
-                    disabled={hasSpeakerMegaphoneProperty || hasListenerMegaphoneProperty}
+                    disabled={hasMeeting}
                 />
             {/if}
-            {#if FEATURE_FLAG_BROADCAST_AREAS}
-                {#if !hasSpeakerMegaphoneProperty}
-                    <AddPropertyButtonWrapper
-                        property="speakerMegaphone"
-                        on:click={() => {
-                            onAddProperty("speakerMegaphone");
-                        }}
-                        disabled={hasListenerMegaphoneProperty || hasLivekitRoomProperty}
-                    />
-                {/if}
-                {#if !hasListenerMegaphoneProperty}
-                    <AddPropertyButtonWrapper
-                        property="listenerMegaphone"
-                        on:click={() => {
-                            onAddProperty("listenerMegaphone");
-                        }}
-                        disabled={hasSpeakerMegaphoneProperty || hasLivekitRoomProperty}
-                    />
-                {/if}
+            {#if !hasSpeakerMegaphoneProperty}
+                <AddPropertyButtonWrapper
+                    property="speakerMegaphone"
+                    anchor="mapEditor.property.podium"
+                    onclick={() => {
+                        onAddProperty("speakerMegaphone");
+                    }}
+                    disabled={hasMeeting}
+                />
+            {/if}
+            {#if !hasListenerMegaphoneProperty}
+                <AddPropertyButtonWrapper
+                    property="listenerMegaphone"
+                    anchor={hasSpeakerMegaphoneProperty ? undefined : "mapEditor.property.audience"}
+                    onclick={() => {
+                        onAddProperty("listenerMegaphone");
+                    }}
+                    disabled={hasMeeting}
+                />
             {/if}
             {#if !hasStartProperty}
                 <AddPropertyButtonWrapper
                     property="start"
-                    on:click={() => {
+                    anchor="mapEditor.property.start"
+                    onclick={() => {
                         onAddProperty("start");
                     }}
                 />
@@ -579,7 +634,8 @@
             {#if !hasExitProperty}
                 <AddPropertyButtonWrapper
                     property="exit"
-                    on:click={() => {
+                    anchor="mapEditor.property.exit"
+                    onclick={() => {
                         onAddProperty("exit");
                     }}
                 />
@@ -587,7 +643,8 @@
             {#if !hasplayAudioProperty}
                 <AddPropertyButtonWrapper
                     property="playAudio"
-                    on:click={() => {
+                    anchor="mapEditor.property.sound"
+                    onclick={() => {
                         onAddProperty("playAudio");
                     }}
                 />
@@ -596,17 +653,18 @@
             {#if !hasMatrixRoom && MATRIX_PUBLIC_URI}
                 <AddPropertyButtonWrapper
                     property="matrixRoomPropertyData"
-                    on:click={() => {
+                    onclick={() => {
                         onAddProperty("matrixRoomPropertyData");
                         if (hasLivekitRoomProperty) {
                             const livekitRoomProperty = properties.find(
-                                (property) => property.type === "livekitRoomProperty"
+                                (property) => property.type === "livekitRoomProperty",
                             );
                             if (livekitRoomProperty) {
                                 const config = livekitRoomProperty.livekitRoomConfig ?? {
                                     startWithAudioMuted: false,
                                     startWithVideoMuted: false,
                                     disableChat: false,
+                                    raiseHandEnabled: true,
                                 };
 
                                 config.disableChat = true;
@@ -621,7 +679,8 @@
             {#if !hasFocusableProperty}
                 <AddPropertyButtonWrapper
                     property="focusable"
-                    on:click={() => {
+                    anchor="mapEditor.property.focusable"
+                    onclick={() => {
                         onAddProperty("focusable");
                     }}
                 />
@@ -629,7 +688,7 @@
             {#if !hasHighlightProperty}
                 <AddPropertyButtonWrapper
                     property="highlight"
-                    on:click={() => {
+                    onclick={() => {
                         onAddProperty("highlight");
                     }}
                 />
@@ -637,8 +696,25 @@
             {#if !hasTooltipPropertyData}
                 <AddPropertyButtonWrapper
                     property="tooltipPropertyData"
-                    on:click={() => {
+                    anchor="mapEditor.property.tooltip"
+                    onclick={() => {
                         onAddProperty("tooltipPropertyData");
+                    }}
+                />
+            {/if}
+            {#if !hasLockableAreaProperty}
+                <AddPropertyButtonWrapper
+                    property="lockableAreaPropertyData"
+                    onclick={() => {
+                        onAddProperty("lockableAreaPropertyData");
+                    }}
+                />
+            {/if}
+            {#if !hasMaxUsersInAreaProperty}
+                <AddPropertyButtonWrapper
+                    property="maxUsersInAreaPropertyData"
+                    onclick={() => {
+                        onAddProperty("maxUsersInAreaPropertyData");
                     }}
                 />
             {/if}
@@ -647,11 +723,11 @@
             <div class="properties-buttons flex flex-row flex-wrap mt-2">
                 {#each extensionModulesAreaMapEditor as extensionModuleAreaMapEditor, index (`extensionModulesAreaMapEditor-${index}`)}
                     {#each Object.entries(extensionModuleAreaMapEditor) as [subtype, areaProperty] (`extensionModuleAreaMapEditor-${subtype}`)}
-                        {#if areaProperty.shouldDisplayButton(properties)}
+                        {#if areaProperty.shouldDisplayButton(properties) && !(areaProperty.isMeeting && hasMeeting)}
                             <AddPropertyButtonWrapper
                                 property="extensionModule"
                                 subProperty={subtype}
-                                on:click={() => {
+                                onclick={() => {
                                     onAddProperty("extensionModule", subtype);
                                 }}
                             />
@@ -661,10 +737,10 @@
                 {#if !hasJitsiRoomProperty}
                     <AddPropertyButtonWrapper
                         property="jitsiRoomProperty"
-                        on:click={() => {
+                        onclick={() => {
                             onAddProperty("jitsiRoomProperty");
                         }}
-                        disabled={hasLivekitRoomProperty || hasSpeakerMegaphoneProperty || hasListenerMegaphoneProperty}
+                        disabled={hasMeeting}
                     />
                 {/if}
             </div>
@@ -672,14 +748,16 @@
         <div class="properties-buttons flex flex-row flex-wrap mt-2">
             <AddPropertyButtonWrapper
                 property="openWebsite"
-                on:click={() => {
+                anchor="mapEditor.property.link"
+                onclick={() => {
                     onAddProperty("openWebsite");
                 }}
             />
 
             <AddPropertyButtonWrapper
                 property="openFile"
-                on:click={() => {
+                anchor="mapEditor.property.file"
+                onclick={() => {
                     onAddProperty("openFile");
                 }}
             />
@@ -687,80 +765,80 @@
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="klaxoon"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "klaxoon");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="youtube"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "youtube");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="googleDrive"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "googleDrive");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="googleDocs"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "googleDocs");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="googleSheets"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "googleSheets");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="googleSlides"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "googleSlides");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="eraser"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "eraser");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="excalidraw"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "excalidraw");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="cards"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "cards");
                 }}
             />
             <AddPropertyButtonWrapper
                 property="openWebsite"
                 subProperty="tldraw"
-                on:click={() => {
+                onclick={() => {
                     onAddProperty("openWebsite", "tldraw");
                 }}
             />
         </div>
         <div class="properties-buttons flex flex-row flex-wrap mt-2">
-            {#each connectionManager.applications as app, index (`my-own-app-${index}`)}
+            {#each applicationManager.applications as app, index (`my-own-app-${index}`)}
                 <AddPropertyButtonWrapper
                     property="openWebsite"
                     subProperty={app.name}
-                    on:click={() => {
+                    onclick={() => {
                         onAddSpecificProperty(app);
                     }}
                 />
@@ -769,11 +847,12 @@
 
         <Input
             id="objectName"
+            {@attach onboarding("mapEditor.areaName")}
             label={$LL.mapEditor.areaEditor.nameLabel()}
             type="text"
             placeholder={$LL.mapEditor.areaEditor.nameLabelPlaceholder()}
             bind:value={areaName}
-            onChange={onUpdateName}
+            onchange={onUpdateName}
         />
         <p class="help-text">
             <IconInfoCircle font-size="18" />
@@ -782,11 +861,11 @@
 
         <div class="area-name-container">
             {#if !showDescriptionField}
-                <button class="ps-0 text-blue-500 flex flex-row items-center" on:click={toggleDescriptionField}>
+                <button class="ps-0 text-blue-500 flex flex-row items-center" onclick={toggleDescriptionField}>
                     <IconChevronRight />{$LL.mapEditor.areaEditor.addDescriptionField()}</button
                 >
             {:else}
-                <button class="ps-0 text-blue-500 flex flex-row items-center" on:click={toggleDescriptionField}>
+                <button class="ps-0 text-blue-500 flex flex-row items-center" onclick={toggleDescriptionField}>
                     <IconChevronDown />{$LL.mapEditor.areaEditor.addDescriptionField()}</button
                 >
 
@@ -795,92 +874,95 @@
                     label={$LL.mapEditor.areaEditor.areaDescription()}
                     placeHolder={$LL.mapEditor.areaEditor.areaDescriptionPlaceholder()}
                     bind:value={areaDescription}
-                    onChange={onUpdateAreaDescription}
-                    onKeyPress={() => {}}
+                    onchange={onUpdateAreaDescription}
+                    onkeypress={() => {}}
                 />
             {/if}
         </div>
 
-        <InputSwitch
-            id="searchable"
-            label={$LL.mapEditor.areaEditor.areaSerchable()}
-            bind:value={areaSearchable}
-            onChange={onUpdateAreaSearchable}
-        />
+        <div {@attach !areaSearchable && areaName.trim() !== "" && onboarding("mapEditor.searchable")}>
+            <InputSwitch
+                id="searchable"
+                label={$LL.mapEditor.areaEditor.areaSerchable()}
+                bind:value={areaSearchable}
+                onchange={onUpdateAreaSearchable}
+            />
+        </div>
 
-        <div class="properties-container p-1">
-            {#each properties as property (property.id)}
+        <div class="properties-container flex flex-col gap-8 p-1">
+            <!-- Keyed by area too: a copied area can share property ids with its original, and the property
+                 editors keep state that must not leak from one area to the next. -->
+            {#each properties as property, i (`${$mapEditorSelectedAreaPreviewStore?.getId()}:${property.id}`)}
                 {#if property.type !== "areaDescriptionProperties"}
-                    <div class="property-box border border-solid border-white/20 bg-white/5 rounded p-2 my-8">
-                        {#if property.type === "focusable"}
+                    <div class="property-box border border-solid border-white/20 bg-white/5 rounded p-2">
+                        {#if properties[i].type === "focusable"}
                             <FocusablePropertyEditor
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "highlight"}
+                        {:else if properties[i].type === "highlight"}
                             <HighlightPropertyEditor
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
                         {:else if property.type === "silent"}
                             <SilentPropertyEditor
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "jitsiRoomProperty"}
+                        {:else if properties[i].type === "jitsiRoomProperty"}
                             <JitsiRoomPropertyEditor
-                                {property}
+                                bind:property={properties[i]}
                                 isArea={true}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "playAudio"}
+                        {:else if properties[i].type === "playAudio"}
                             <PlayAudioPropertyEditor
-                                property={{ ...property, hideButtonLabel: true }}
+                                bind:property={properties[i]}
                                 isArea={true}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:audioLink={onUpdateAudioProperty}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "openWebsite"}
+                        {:else if properties[i].type === "openWebsite"}
                             <OpenWebsitePropertyEditor
-                                {property}
+                                bind:property={properties[i]}
                                 isArea={true}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "speakerMegaphone"}
+                        {:else if properties[i].type === "speakerMegaphone"}
                             <SpeakerMegaphonePropertyEditor
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "listenerMegaphone"}
+                        {:else if properties[i].type === "listenerMegaphone"}
                             <ListenerMegaphonePropertyEditor
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "start"}
+                        {:else if properties[i].type === "start"}
                             <StartPropertyEditor
-                                {property}
+                                bind:property={properties[i]}
                                 startAreaName={areaName}
                                 updateStartAreaNameCallback={(name) => {
                                     // Wait for the name to be updated in the DOM
@@ -890,84 +972,101 @@
                                         onUpdateName();
                                     }, 100);
                                 }}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "exit"}
+                        {:else if properties[i].type === "exit"}
                             <ExitPropertyEditor
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "restrictedRightsPropertyData"}
+                        {:else if properties[i].type === "restrictedRightsPropertyData"}
                             <RightsPropertyEditor
-                                restrictedRightsPropertyData={property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "personalAreaPropertyData"}
+                        {:else if properties[i].type === "personalAreaPropertyData"}
                             <PersonalAreaPropertyEditor
-                                personalAreaPropertyData={property}
-                                on:close={({ detail }) => {
-                                    onDeleteProperty(property.id, detail);
+                                bind:property={properties[i]}
+                                onclose={(removeAreaEntities) => {
+                                    onDeleteProperty(property.id, removeAreaEntities);
                                 }}
-                                on:change={({ detail }) => onUpdateProperty(property, detail)}
+                                onchange={(removeAreaEntities) => onUpdateProperty(property, removeAreaEntities)}
                             />
-                        {:else if property.type === "extensionModule" && extensionModulesAreaMapEditor.length > 0}
+                        {:else if properties[i].type === "extensionModule" && extensionModulesAreaMapEditor.length > 0}
                             {#each extensionModulesAreaMapEditor as extensionModuleAreaMapEditor, index (`extensionModulesAreaMapEditor-${index}`)}
-                                {#if extensionModuleAreaMapEditor[property.subtype] != undefined}
-                                    <svelte:component
-                                        this={extensionModuleAreaMapEditor[property.subtype].AreaPropertyEditor}
+                                {#if extensionModuleAreaMapEditor[properties[i].subtype] != undefined}
+                                    {@const AreaPropertyEditor =
+                                        extensionModuleAreaMapEditor[properties[i].subtype].AreaPropertyEditor}
+                                    <AreaPropertyEditor
                                         {extensionModuleAreaMapEditor}
-                                        {property}
-                                        on:close={() => {
+                                        bind:property={properties[i]}
+                                        onclose={() => {
                                             onDeleteProperty(property.id);
                                         }}
-                                        on:change={() => onUpdateProperty(property)}
+                                        onchange={() => onUpdateProperty(property)}
                                     />
                                 {/if}
                             {/each}
-                        {:else if property.type === "matrixRoomPropertyData"}
+                        {:else if properties[i].type === "matrixRoomPropertyData"}
                             <MatrixRoomPropertyEditor
-                                {property}
-                                on:close={({ detail }) => {
-                                    onDeleteProperty(property.id, detail);
+                                bind:property={properties[i]}
+                                onclose={() => {
+                                    onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "tooltipPropertyData"}
+                        {:else if properties[i].type === "tooltipPropertyData"}
                             <TooltipPropertyButton
-                                {property}
-                                on:close={() => {
+                                bind:property={properties[i]}
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "openFile"}
+                        {:else if properties[i].type === "openFile"}
                             <OpenFilePropertyEditor
-                                {property}
+                                bind:property={properties[i]}
                                 isArea={true}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
+                                onchange={() => onUpdateProperty(property)}
                             />
-                        {:else if property.type === "livekitRoomProperty"}
+                        {:else if properties[i].type === "livekitRoomProperty"}
                             <LivekitRoomPropertyEditor
-                                {property}
+                                bind:property={properties[i]}
                                 {hasHighlightProperty}
                                 shouldDisableDisableChatButton={hasMatrixRoom}
-                                on:close={() => {
+                                onclose={() => {
                                     onDeleteProperty(property.id);
                                 }}
-                                on:change={() => onUpdateProperty(property)}
-                                on:highlightAreaOnEnter={() => onAddProperty("highlight")}
+                                onchange={() => onUpdateProperty(property)}
+                                onhighlightareaonenter={() => onAddProperty("highlight")}
+                            />
+                        {:else if properties[i].type === "lockableAreaPropertyData"}
+                            <LockableAreaPropertyEditor
+                                bind:property={properties[i]}
+                                onclose={() => {
+                                    onDeleteProperty(property.id);
+                                }}
+                                onchange={() => onUpdateProperty(property)}
+                            />
+                        {:else if properties[i].type === "maxUsersInAreaPropertyData"}
+                            <MaxUsersInAreaPropertyEditor
+                                bind:property={properties[i]}
+                                onclose={() => {
+                                    onDeleteProperty(property.id);
+                                }}
+                                onchange={() => onUpdateProperty(property)}
                             />
                         {/if}
                     </div>
@@ -977,7 +1076,7 @@
     </div>
 {/if}
 
-<style lang="scss">
+<style>
     .properties-container {
         overflow-y: auto;
         overflow-x: hidden;
@@ -998,69 +1097,4 @@
             margin-bottom: 0;
         }
     }
-
-    //     .input-switch {
-    //         position: relative;
-    //         top: 0px;
-    //         right: 0px;
-    //         bottom: 0px;
-    //         left: 0px;
-    //         display: inline-block;
-    //         height: 1rem;
-    //         width: 2rem;
-    //         -webkit-appearance: none;
-    //         -moz-appearance: none;
-    //         appearance: none;
-    //         border-radius: 9999px;
-    //         border-width: 1px;
-    //         border-style: solid;
-    //         --border-opacity: 1;
-    //         border-color: rgb(77 75 103 / var(--border-opacity));
-    //         --bg-opacity: 1;
-    //         background-color: rgb(15 31 45 / var(--bg-opacity));
-    //         background-image: none;
-    //         padding: 0px;
-    //         --text-opacity: 1;
-    //         color: rgb(242 253 255 / var(--text-opacity));
-    //         outline: 2px solid transparent;
-    //         outline-offset: 2px;
-    //         cursor: url(../../../../../public/static/images/cursor_pointer.png), pointer;
-    //     }
-
-    //     .input-switch::before {
-    //         position: absolute;
-    //         left: -3px;
-    //         top: -3px;
-    //         height: 1.25rem;
-    //         width: 1.25rem;
-    //         border-radius: 9999px;
-    //         --bg-opacity: 1;
-    //         background-color: rgb(146 142 187 / var(--bg-opacity));
-    //         transition-property: all;
-    //         transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    //         transition-duration: 150ms;
-    //         --content: "";
-    //         content: var(--content);
-    //     }
-
-    //     .input-switch:checked {
-    //         --border-opacity: 1;
-    //         border-color: rgb(146 142 187 / var(--border-opacity));
-    //     }
-
-    //     .input-switch:checked::before {
-    //         left: 13px;
-    //         top: -3px;
-    //         --bg-opacity: 1;
-    //         background-color: rgb(65 86 246 / var(--bg-opacity));
-    //         content: var(--content);
-    //         /*--shadow: 0 0 7px 0 rgba(4, 255, 210, 1);
-    // --shadow-colored: 0 0 7px 0 var(--shadow-color);
-    // box-shadow: var(--ring-offset-shadow, 0 0 #0000), var(--ring-shadow, 0 0 #0000), var(--shadow);*/
-    //     }
-
-    //     .input-switch:disabled {
-    //         cursor: not-allowed;
-    //         opacity: 0.4;
-    //     }
 </style>

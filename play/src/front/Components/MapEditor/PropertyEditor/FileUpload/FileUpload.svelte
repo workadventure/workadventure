@@ -1,8 +1,7 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
     import { v4 as uuidv4 } from "uuid";
-    import type { OpenFilePropertyData } from "@workadventure/map-editor";
-    import { FILE_UPLOAD_SUPPORTED_FORMATS_FRONT } from "@workadventure/map-editor";
+    import type { UploadableFileKind } from "@workadventure/map-editor";
+    import { UPLOADED_FILE_FORMATS } from "@workadventure/map-editor";
     import type { UploadFileMessage } from "@workadventure/messages";
     import { get } from "svelte/store";
     import * as Sentry from "@sentry/svelte";
@@ -14,30 +13,32 @@
     import { gameSceneStore } from "../../../../Stores/GameSceneStore";
     import { IconCloudUpload } from "@wa-icons";
 
-    export let property: OpenFilePropertyData;
+    interface Props {
+        propertyId: string;
+        /** Name of the uploaded file. Empty while there is none, which shows the drop zone. */
+        name: string | null | undefined;
+        /** What the file is for, which decides the formats offered and where map-storage stores it. */
+        kind: UploadableFileKind;
+        onupload: (name: string, link: string) => void;
+        ondeleteFile?: () => void;
+    }
 
-    let selectedFile: File | undefined = undefined;
-    let files: FileList | undefined = undefined;
-    let dropZoneRef: HTMLDivElement;
-    let errorOnFile: string | undefined;
+    let { propertyId, name, kind, onupload, ondeleteFile }: Props = $props();
+
+    let files: FileList | undefined = $state(undefined);
+    let dropZoneRef: HTMLDivElement | undefined = $state();
+    let errorOnFile: string | undefined = $state();
     let fileToUpload: UploadFileMessage | undefined = undefined;
     const BYTES_TO_MB = 1024 * 1024;
 
-    const dispatch = createEventDispatcher<{
-        change: string | null | undefined;
-        deleteFile: undefined;
-    }>();
+    const format = $derived(UPLOADED_FILE_FORMATS[kind]);
+    const acceptedFormats = $derived(format.accept.split(",").map((accepted) => accepted.trim()));
 
-    const filesUploadFormat = FILE_UPLOAD_SUPPORTED_FORMATS_FRONT.split(",").map(
-        (format) => format.trim().split("/")[1]
-    );
-
-    $: {
+    $effect(() => {
         if (files) {
             const file = files.item(0);
-            if (file && isASupportedFormat(file.type)) {
-                selectedFile = file;
-                handleFileChange().catch((error) => {
+            if (file && isASupportedFormat(file)) {
+                handleFileChange(file).catch((error) => {
                     console.error("Error in handleFileChange:", error);
                     Sentry.captureException(error);
                 });
@@ -46,27 +47,25 @@
                 errorOnFile = $LL.mapEditor.properties.openFile.uploadFile.errorOnFileFormat();
             }
         }
-    }
+    });
 
-    async function handleFileChange(): Promise<void> {
-        if (!selectedFile) {
-            return;
-        }
-        if (selectedFile.size > GRPC_MAX_MESSAGE_SIZE) {
+    async function handleFileChange(file: File): Promise<void> {
+        if (file.size > GRPC_MAX_MESSAGE_SIZE) {
             errorOnFile = $LL.mapEditor.properties.openFile.uploadFile.errorOnFileSize({
                 size: GRPC_MAX_MESSAGE_SIZE / BYTES_TO_MB,
             });
             return;
         }
 
-        const fileBuffer = await selectedFile.arrayBuffer();
+        const fileBuffer = await file.arrayBuffer();
         const fileAsUint8Array = new Uint8Array(fileBuffer);
         const generatedId = uuidv4();
         fileToUpload = {
             id: generatedId,
             file: fileAsUint8Array,
-            name: selectedFile.name,
-            propertyId: property.id,
+            name: file.name,
+            propertyId,
+            kind,
         };
 
         const roomConnection = gameManager.getCurrentGameScene()?.connection;
@@ -80,19 +79,21 @@
         const uploadFileCommand = new UploadFileFrontCommand(fileToUpload);
         uploadFileCommand.emitEvent(roomConnection);
 
-        const lastDot = selectedFile.name.lastIndexOf(".");
-        const fileName = selectedFile.name.slice(0, lastDot);
-        const fileExt = selectedFile.name.slice(lastDot + 1);
+        const lastDot = file.name.lastIndexOf(".");
+        const fileName = file.name.slice(0, lastDot);
+        const fileExt = file.name.slice(lastDot + 1);
 
-        const fileUrl = new URL(`private/files/${fileName}-${property.id}.${fileExt}`, mapStorageUrl).toString();
+        const fileUrl = new URL(`${format.folder}/${fileName}-${propertyId}.${fileExt}`, mapStorageUrl).toString();
 
-        property.name = selectedFile.name;
-        property.link = fileUrl;
-        dispatch("change");
+        onupload(file.name, fileUrl);
     }
 
-    function isASupportedFormat(format: string): boolean {
-        return format.trim().length > 0 && FILE_UPLOAD_SUPPORTED_FORMATS_FRONT.includes(format);
+    function isASupportedFormat(file: File): boolean {
+        const accepted = acceptedFormats.some((accepted) =>
+            accepted.startsWith(".") ? file.name.toLowerCase().endsWith(accepted) : accepted === file.type,
+        );
+        // map-storage refuses the others.
+        return accepted && format.extensions.test(file.name);
     }
 
     function dropHandler(event: DragEvent) {
@@ -102,7 +103,8 @@
                 console.error("Only one file is permitted");
                 errorOnFile = $LL.mapEditor.properties.openFile.uploadFile.errorOnFileNumber();
             } else {
-                if (isASupportedFormat(filesFromDropEvent.item(0)?.type ?? "")) {
+                const file = filesFromDropEvent.item(0);
+                if (file && isASupportedFormat(file)) {
                     files = filesFromDropEvent;
                 } else {
                     console.error("File format not supported");
@@ -111,25 +113,35 @@
             }
         }
 
-        dropZoneRef.classList.remove("border-cyan-400");
+        dropZoneRef?.classList.remove("border-cyan-400");
     }
 </script>
 
 <div class="p-1 bg-white/10 rounded-md flex flex-col gap-2">
-    {#if !property.link}
+    {#if !name}
         <p class="m-0">{$LL.mapEditor.properties.openFile.uploadFile.title()}</p>
         <p class="opacity-50">{$LL.mapEditor.properties.openFile.uploadFile.description()}</p>
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-            on:drop|preventDefault|stopPropagation={dropHandler}
-            on:dragover|preventDefault={() => dropZoneRef.classList.add("border-cyan-400")}
-            on:dragleave|preventDefault={() => dropZoneRef.classList.remove("border-cyan-400")}
+            ondrop={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                dropHandler(event);
+            }}
+            ondragover={(event) => {
+                event.preventDefault();
+                dropZoneRef?.classList.add("border-cyan-400");
+            }}
+            ondragleave={(event) => {
+                event.preventDefault();
+                dropZoneRef?.classList.remove("border-cyan-400");
+            }}
             bind:this={dropZoneRef}
-            class="hover:cursor-pointer h-32 flex flex-col border border-dashed rounded-md items-center justify-center bg-white bg-opacity-10"
+            class="hover:cursor-pointer h-32 flex flex-col border border-dashed rounded-md items-center justify-center bg-white/10"
         >
-            <input id="upload" class="hidden" type="file" accept={FILE_UPLOAD_SUPPORTED_FORMATS_FRONT} bind:files />
+            <input id="upload-{propertyId}" class="hidden" type="file" accept={format.accept} bind:files />
 
-            <label class="flex flex-row gap-2 min-w-full p-2 m-0 items-center justify-center" for="upload">
+            <label class="flex flex-row gap-2 min-w-full p-2 m-0 items-center justify-center" for="upload-{propertyId}">
                 <IconCloudUpload font-size={32} />
                 <span class="flex flex-col">
                     <span class="hover:cursor-pointer">
@@ -138,7 +150,9 @@
                             >{$LL.mapEditor.properties.openFile.uploadFile.chooseFile()}</span
                         >
                     </span>
-                    <span class="text-xs m-0 opacity-50">{filesUploadFormat.join(", ")}</span>
+                    <span class="text-xs m-0 opacity-50"
+                        >{acceptedFormats.map((accepted) => accepted.replace(/^.*[./]/, "")).join(", ")}</span
+                    >
                     {#if errorOnFile}
                         <span class="text-xx text-red-500">{errorOnFile}</span>
                     {/if}
@@ -147,17 +161,16 @@
         </div>
     {:else}
         <div class="flex flex-row gap-2 min-w-full p-2 m-0 items-center justify-between">
-            <div>{property.name}</div>
+            <div>{name}</div>
             <ButtonClose
                 dataTestId="closeFileUpload"
                 bgColor="bg-white/10"
                 hoverColor="bg-white/20"
                 textColor="text-white"
                 size="xs"
-                on:click={() => {
-                    selectedFile = undefined;
-                    dispatch("deleteFile");
-                    dispatch("change");
+                onclick={() => {
+                    files = undefined;
+                    ondeleteFile?.();
                 }}
             />
         </div>

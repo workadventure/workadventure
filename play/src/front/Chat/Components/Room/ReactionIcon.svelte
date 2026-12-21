@@ -1,15 +1,35 @@
 <script lang="ts">
     import type { MatrixClient } from "matrix-js-sdk";
+    import { resolveMediaUrl } from "../../Connection/Matrix/MatrixMediaResolver";
 
-    // A valid Matrix reaction key is either a Unicode emoji or an mxc URI pointing to an image, or even some text.
-    export let key: string;
-    export let matrixClient: MatrixClient;
-
-    let imageUrl: string | null = null;
-
-    if (key.startsWith("mxc://")) {
-        imageUrl = matrixClient.mxcUrlToHttp(key, 40, 40);
+    interface Props {
+        // A valid Matrix reaction key is either a Unicode emoji or an mxc URI pointing to an image, or even some text.
+        key: string;
+        // Absent outside Matrix rooms (bubble chat): an mxc key then stays as text.
+        matrixClient?: MatrixClient;
     }
+
+    let { key = $bindable(), matrixClient }: Props = $props();
+
+    let imageUrl: string | null = $state(null);
+    // The image could not be fetched (network, token): shown as ❓ here, without rewriting the bound key, so the
+    // next render of the reaction tries again.
+    let unavailable = $state(false);
+
+    $effect(() => {
+        imageUrl = null;
+        unavailable = false;
+        if (matrixClient && key.startsWith("mxc://")) {
+            const mxcKey = key;
+            resolveMediaUrl(matrixClient, mxcKey, { width: 40, height: 40 })
+                .then((url) => {
+                    if (key !== mxcKey) return;
+                    if (url) imageUrl = url;
+                    else unavailable = true;
+                })
+                .catch(() => undefined);
+        }
+    });
 
     function handleError(event: Event) {
         console.warn(`Failed to load reaction image for key ${key}`, event);
@@ -23,9 +43,7 @@
      */
     function getFirstGrapheme(str: string): string {
         if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-            // Intl.Segmenter is recently supported in modern browsers and can handle complex emojis correctly, but is not yet supported in Typescript's lib.dom.d.ts, so we need to use a type assertion here.
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const segmenter = new (Intl as any).Segmenter(undefined, { granularity: "grapheme" });
+            const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
             const segments = segmenter.segment(str);
             const first = segments[Symbol.iterator]().next().value;
             return first?.segment ?? str;
@@ -34,12 +52,14 @@
         return [...str][0] ?? str;
     }
 
-    $: firstGrapheme = getFirstGrapheme(key);
-    $: isMultiGrapheme = firstGrapheme !== key;
+    let firstGrapheme = $derived(getFirstGrapheme(key));
+    let isMultiGrapheme = $derived(firstGrapheme !== key);
 </script>
 
 {#if imageUrl}
-    <img src={imageUrl} alt="Reaction" class="w-5 h-5" on:error={handleError} />
+    <img src={imageUrl} alt="Reaction" class="w-5 h-5" onerror={handleError} />
+{:else if unavailable}
+    <span title={key}>❓</span>
 {:else if isMultiGrapheme}
     <span title={key}>{firstGrapheme}</span>
 {:else}
