@@ -8,6 +8,7 @@ import {
     pictureInPictureTip,
     raiseHandTip,
     recordingTip,
+    resizeTip,
     screenShareTip,
 } from "./conversation";
 import {
@@ -105,6 +106,7 @@ export const tips: BuiltinOnboardingItem[] = [
     recordingTip,
     raiseHandTip,
     lockBubbleTip,
+    resizeTip,
     pictureInPictureTip,
     backgroundTip,
     inviteTip,

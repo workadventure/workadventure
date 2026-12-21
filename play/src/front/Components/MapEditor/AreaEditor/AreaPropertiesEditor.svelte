@@ -44,7 +44,7 @@
     import MaxUsersInAreaPropertyEditor from "../PropertyEditor/MaxUsersInAreaPropertyEditor.svelte";
     import LockableAreaPropertyEditor from "../PropertyEditor/LockableAreaPropertyEditor.svelte";
     import { getAreaMapEditors, hasMeetingProperty } from "../../../Rules/MeetingRules";
-    import { keepUnsavedEdits } from "./keepUnsavedEdits";
+    import { isUnchanged, keepUnsavedEdits } from "./keepUnsavedEdits";
 
     let properties: AreaDataProperties = $state([]);
     let areaName = $state("");
@@ -512,9 +512,20 @@
     }
 
     function onUpdateProperty(property: AreaDataProperty, removeAreaEntities?: boolean) {
-        if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(property), removeAreaEntities);
+        const area = $mapEditorSelectedAreaPreviewStore;
+        if (!area) {
+            return;
         }
+        const edited = $state.snapshot(property);
+        const saved = area.getProperties().find((candidate) => candidate.id === edited.id);
+        // Editors also save from their own checks: the website editor checks its link each time it opens. Saving an
+        // unchanged property still sends the whole area to everyone, and loops if that save opens the editor again. A
+        // check that ends after the panel moved to another area finds no such property there. Removing entities always
+        // saves.
+        if (!removeAreaEntities && (saved === undefined || isUnchanged(saved, edited))) {
+            return;
+        }
+        area.updateProperty(edited, removeAreaEntities);
     }
 
     function hasProperty(propertyType: AreaDataPropertiesKeys): boolean {

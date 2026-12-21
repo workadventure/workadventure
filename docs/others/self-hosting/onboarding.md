@@ -307,6 +307,7 @@ first dot says where it is.
 | Anchor | |
 |---|---|
 | `conversation.annotate` | Pencil of a screen share, on its tile or enlarged, before drawing starts |
+| `conversation.resizeHandle` | Handle under the videos that resizes them (in a conversation, while standing still) |
 
 **Map editor** (`mapEditor`)
 

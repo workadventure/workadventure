@@ -118,6 +118,10 @@ export default {
             text: "Clique neste botão ou pressione {keys}. Quem aceitar anda com você.",
             textWithoutKey: "Clique neste botão. Quem aceitar anda com você.",
         },
+        resize: {
+            title: "Aumente os vídeos",
+            text: "Arraste esta alça para baixo para dar mais espaço aos vídeos.",
+        },
     },
     mapEditor: {
         selectObject: {

@@ -381,6 +381,11 @@
         },
         {
           "type": "string",
+          "const": "conversation.resizeHandle",
+          "description": "Handle under the videos that resizes them (in a conversation, while standing still)"
+        },
+        {
+          "type": "string",
           "const": "mapMenu.editMap",
           "description": "Map editor entry (in the Tools menu), for users who can edit the map"
         },
@@ -1060,6 +1065,11 @@
           "type": "string",
           "const": "wa.conversation.follow",
           "description": "Tip: asking people to follow"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.resize",
+          "description": "Tip: resizing the videos"
         },
         {
           "type": "string",

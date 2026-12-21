@@ -119,6 +119,10 @@ export default {
             text: "Haz clic en este botón o pulsa {keys}. Quienes acepten caminarán contigo.",
             textWithoutKey: "Haz clic en este botón. Quienes acepten caminarán contigo.",
         },
+        resize: {
+            title: "Agranda los vídeos",
+            text: "Arrastra este tirador hacia abajo para dar más espacio a los vídeos.",
+        },
     },
     mapEditor: {
         selectObject: {

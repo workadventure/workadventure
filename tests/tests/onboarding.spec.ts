@@ -39,6 +39,7 @@ const CONVERSATION_TIPS = [
     ANNOTATE_TIP_ID,
     "wa.conversation.recording",
     "wa.conversation.raiseHand",
+    "wa.conversation.resize",
 ];
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
@@ -307,7 +308,12 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         // The map editor tour would start first, on the Tools menu, and the other tips of the bubble could.
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(1),
-            items: overBut(undefined, [TOUR_ID, "wa.conversation.screenShare", "wa.conversation.pictureInPicture"]),
+            items: overBut(undefined, [
+                TOUR_ID,
+                "wa.conversation.screenShare",
+                "wa.conversation.pictureInPicture",
+                "wa.conversation.resize",
+            ]),
             used: [],
         });
         await Map.teleportToPosition(page, 5 * 32, 5 * 32);
@@ -343,6 +349,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
                 LOCK_TIP_ID,
                 "wa.conversation.screenShare",
                 "wa.conversation.pictureInPicture",
+                "wa.conversation.resize",
             ]),
             used: [],
         });
