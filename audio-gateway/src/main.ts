@@ -4,7 +4,8 @@ import { Redis } from "ioredis";
 import { Counter, Gauge, Histogram } from "prom-client";
 import uWS from "uWebSockets.js";
 import { Stop_Reason } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
-import { env, log, serveMetrics } from "@workadventure/audio-capture-shared";
+import { log, parseEnv, serveMetrics } from "@workadventure/audio-capture-shared";
+import { GatewayEnv } from "./env";
 import { loadPublicKey, verifyToken } from "./jwt";
 import { RedisSink } from "./redisSink";
 import { MAX_MESSAGE_BYTES, Session } from "./session";
@@ -33,12 +34,10 @@ const tracksOpened = new Counter({
     labelNames: ["encoder"],
 });
 
-// Past this many sockets an instance refuses new ones with a 503: the browser retries with backoff and the load
-// balancer sends it elsewhere. Sized from the bench: 1000 tracks used ~31 % of one CPU.
-const MAX_CONNECTIONS = Number(env("MAX_CONNECTIONS", "2000"));
+const config = parseEnv(GatewayEnv);
 
-const publicKey = loadPublicKey(readFileSync(env("AUDIO_JWT_PUBLIC_KEY_FILE"), "utf8"));
-const redis = new Redis(env("REDIS_URL", "redis://localhost:6379"), {
+const publicKey = loadPublicKey(readFileSync(config.AUDIO_JWT_PUBLIC_KEY_FILE, "utf8"));
+const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 2,
 });
 const sink = new RedisSink(redis);
@@ -62,7 +61,7 @@ const app = uWS
         idleTimeout: 60,
         maxBackpressure: 1024 * 1024,
         upgrade: (res, req, context) => {
-            if (sessions.size >= MAX_CONNECTIONS) {
+            if (sessions.size >= config.MAX_CONNECTIONS) {
                 rejections.inc({ reason: "overloaded" });
                 res.writeStatus("503 Service Unavailable").end();
                 return;
@@ -121,13 +120,13 @@ const app = uWS
         res.writeStatus("404 Not Found").end();
     });
 
-const port = Number(env("PORT", "8080"));
+const port = config.PORT;
 app.listen(port, (socket) => {
     if (!socket) throw new Error(`cannot listen on ${port}`);
     listenSocket = socket;
     log("info", "gateway listening", { port });
 });
-serveMetrics(Number(env("METRICS_PORT", "9090")), () => listenSocket !== false && redis.status === "ready");
+serveMetrics(config.METRICS_PORT, () => listenSocket !== false && redis.status === "ready");
 
 const touchTimer = setInterval(() => {
     sink.touch([...byTrack.keys()]).catch((error: unknown) => log("warn", "touch failed", { error: String(error) }));

@@ -26,6 +26,8 @@ The build context is the candidate directory only: no dependency on the npm work
 
 ### Environment variables
 
+Each service checks its variables at startup with a zod schema (`src/env.ts`). A missing or malformed value stops it, with every bad variable listed, so a typo never runs as `NaN`.
+
 | Variable | Service | Meaning |
 |---|---|---|
 | `PORT` | gateway | WebSocket port, default `8080`. Path: `/audio`. Other paths answer 404. |

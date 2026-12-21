@@ -2,15 +2,24 @@
 import { createServer } from "node:http";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import { register } from "prom-client";
+import { z } from "zod";
 
 export function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
     process.stdout.write(JSON.stringify({ time: new Date().toISOString(), level, msg, ...fields }) + "\n");
 }
 
-export function env(name: string, fallback?: string): string {
-    const value = process.env[name] ?? fallback;
-    if (value === undefined) throw new Error(`Missing environment variable ${name}`);
-    return value;
+export const Port = z.coerce.number().int().min(1).max(65535);
+export const PositiveInt = z.coerce.number().int().positive();
+export const RedisUrl = z.string().url().default("redis://localhost:6379");
+
+/** Parses the environment with a zod schema; a missing or malformed variable stops the service at boot, all listed. */
+export function parseEnv<T extends z.ZodTypeAny>(schema: T, source: NodeJS.ProcessEnv = process.env): z.infer<T> {
+    const result = schema.safeParse(source);
+    if (!result.success) {
+        const issues = result.error.issues.map((issue) => `  ${issue.path.join(".")}: ${issue.message}`);
+        throw new Error(`Invalid environment:\n${issues.join("\n")}`);
+    }
+    return result.data as z.infer<T>;
 }
 
 /**

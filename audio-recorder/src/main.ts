@@ -10,7 +10,8 @@ import { randomUUID } from "node:crypto";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Redis, type ChainableCommander } from "ioredis";
 import { Counter, Gauge } from "prom-client";
-import { env, keys, log, RECORDERS_GROUP, serveMetrics } from "@workadventure/audio-capture-shared";
+import { keys, log, parseEnv, RECORDERS_GROUP, serveMetrics } from "@workadventure/audio-capture-shared";
+import { RecorderEnv } from "./env";
 import { excessTracks, fairShare, nextAction, type TrackState } from "./policy";
 import { buildTrack, decodeSegment, encodeSegment, type StreamEntry } from "./track";
 
@@ -27,9 +28,10 @@ const bytesWritten = new Counter({
     help: "Bytes PUT to S3",
 });
 
+const config = parseEnv(RecorderEnv);
 const ID = randomUUID();
-const SEGMENT_MS = Number(env("SEGMENT_SECONDS", "60")) * 1000;
-const IDLE_MS = Number(env("TRACK_IDLE_TIMEOUT_SECONDS", "120")) * 1000;
+const SEGMENT_MS = config.SEGMENT_SECONDS * 1000;
+const IDLE_MS = config.TRACK_IDLE_TIMEOUT_SECONDS * 1000;
 const LEASE_MS = 15_000;
 // Flush early enough that, even if this recorder dies just before flushing, the next owner (after the lease expires)
 // still writes the audio before it is SEGMENT_SECONDS old.
@@ -37,14 +39,14 @@ const FLUSH_MARGIN_MS = Math.min(LEASE_MS + 5_000, SEGMENT_MS / 2);
 const HEARTBEAT_MS = 10_000;
 const CONCURRENCY = 32;
 
-const BUCKET = env("S3_BUCKET");
+const BUCKET = config.S3_BUCKET;
 const s3 = new S3Client({
-    endpoint: env("S3_ENDPOINT"),
-    region: env("S3_REGION", "us-east-1"),
+    endpoint: config.S3_ENDPOINT,
+    region: config.S3_REGION,
     forcePathStyle: true,
     credentials: {
-        accessKeyId: env("S3_ACCESS_KEY_ID"),
-        secretAccessKey: env("S3_SECRET_ACCESS_KEY"),
+        accessKeyId: config.S3_ACCESS_KEY_ID,
+        secretAccessKey: config.S3_SECRET_ACCESS_KEY,
     },
 });
 
@@ -61,7 +63,7 @@ type ScriptPipeline = ChainableCommander & {
     acRenew(lease: string, id: string, ms: number): ScriptPipeline;
     acEvent(meta: string, tracks: string, trk: string, ...fields: string[]): ScriptPipeline;
 };
-const redis = new Redis(env("REDIS_URL", "redis://localhost:6379")) as Scripts;
+const redis = new Redis(config.REDIS_URL) as Scripts;
 redis.defineCommand("acRenew", {
     numberOfKeys: 1,
     lua: `${IF_LEASED} return redis.call('PEXPIRE', KEYS[1], ARGV[2])`,
@@ -311,7 +313,7 @@ async function tick(): Promise<void> {
     });
 }
 
-serveMetrics(Number(env("METRICS_PORT", "9090")), () => redis.status === "ready");
+serveMetrics(config.METRICS_PORT, () => redis.status === "ready");
 await redis.xgroup("CREATE", keys.events, RECORDERS_GROUP, "0", "MKSTREAM").catch((error: unknown) => {
     if (!String(error).includes("BUSYGROUP")) throw error;
 });
