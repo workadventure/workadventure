@@ -31,19 +31,14 @@ import type { GameScene } from "../GameScene";
 import { EntitiesManager } from "./EntitiesManager";
 import { AreasManager } from "./AreasManager";
 import { getTileLayerStats, isWorthRenderingOnGpu } from "./TilemapGpuLayerEligibility";
+import type { RenderableTilemapLayer } from "./TileAnimations";
+import { TileAnimations } from "./TileAnimations";
 
 import TilemapLayer = Phaser.Tilemaps.TilemapLayer;
 import TilemapGPULayer = Phaser.Tilemaps.TilemapGPULayer;
 import Tilemap = Phaser.Tilemaps.Tilemap;
 import Tileset = Phaser.Tilemaps.Tileset;
 import WebGLRenderer = Phaser.Renderer.WebGL.WebGLRenderer;
-
-type RenderableTilemapLayer = TilemapLayer | TilemapGPULayer;
-type TileAnimationData = {
-    animation?: Array<{ duration?: number }>;
-};
-
-const TILE_ANIMATION_REFRESH_FALLBACK_MS = 100;
 
 export type DynamicArea = {
     name: string;
@@ -100,6 +95,7 @@ export class GameMapFrontWrapper {
 
     public readonly phaserMap: Tilemap;
     public readonly phaserLayers: RenderableTilemapLayer[] = [];
+    public readonly tileAnimations: TileAnimations;
     /**
      * Areas that we can do CRUD operations on via scripting API
      */
@@ -187,6 +183,8 @@ export class GameMapFrontWrapper {
                 depth = DEPTH_OVERLAY_INDEX;
             }
         }
+        // Only the map's own layers: the collision layers created below are never drawn.
+        this.tileAnimations = new TileAnimations([...this.phaserLayers], phaserMap);
 
         let nbUnnamedTileArea = 0;
 
@@ -282,200 +280,6 @@ export class GameMapFrontWrapper {
         }
 
         return layerTileset;
-    }
-
-    public getTileAnimationRefreshDelay(): number | undefined {
-        let refreshDelay: number | undefined;
-        for (const phaserLayer of this.phaserLayers) {
-            for (const tileset of this.getTilesetsForLayer(phaserLayer)) {
-                const tilesetDelay = this.getTilesetAnimationRefreshDelay(tileset);
-                if (tilesetDelay === undefined) {
-                    continue;
-                }
-                refreshDelay = refreshDelay === undefined ? tilesetDelay : Math.min(refreshDelay, tilesetDelay);
-            }
-        }
-
-        return refreshDelay;
-    }
-
-    private animatedTileCells:
-        | Array<{
-              layer: RenderableTilemapLayer;
-              worldX: number;
-              worldY: number;
-              width: number;
-              height: number;
-              gid: number;
-          }>
-        | undefined;
-    private hasUnsupportedAnimatedLayer = false;
-    private shownAnimatedFrameByLayer = new WeakMap<RenderableTilemapLayer, Map<number, number>>();
-
-    public invalidateAnimatedTiles(): void {
-        this.animatedTileCells = undefined;
-        this.hasUnsupportedAnimatedLayer = false;
-        this.shownAnimatedFrameByLayer = new WeakMap();
-    }
-
-    public shouldRedrawTileAnimations(worldView: Phaser.Geom.Rectangle | undefined): boolean {
-        if (
-            !worldView ||
-            !Number.isFinite(worldView.x) ||
-            !Number.isFinite(worldView.y) ||
-            !Number.isFinite(worldView.width) ||
-            !Number.isFinite(worldView.height)
-        ) {
-            return true;
-        }
-
-        if (this.animatedTileCells === undefined) {
-            this.buildAnimatedTileIndex();
-        }
-
-        if (this.hasUnsupportedAnimatedLayer) {
-            return true;
-        }
-
-        if (!this.animatedTileCells || this.animatedTileCells.length === 0) {
-            return false;
-        }
-
-        const minX = worldView.x - this.phaserMap.tileWidth;
-        const minY = worldView.y - this.phaserMap.tileHeight;
-        const maxX = worldView.x + worldView.width + this.phaserMap.tileWidth;
-        const maxY = worldView.y + worldView.height + this.phaserMap.tileHeight;
-        let redraw = false;
-
-        for (const cell of this.animatedTileCells) {
-            if (
-                cell.worldX + cell.width < minX ||
-                cell.worldX > maxX ||
-                cell.worldY + cell.height < minY ||
-                cell.worldY > maxY
-            ) {
-                continue;
-            }
-
-            const tileset = this.isGpuTilemapLayer(cell.layer) ? cell.layer.tileset : cell.layer.gidMap[cell.gid];
-            if (!tileset) {
-                return true;
-            }
-
-            const frameId = tileset.getAnimatedTileId(cell.gid, cell.layer.timeElapsed);
-            if (frameId === null || !Number.isFinite(frameId)) {
-                continue;
-            }
-
-            let shownFrames = this.shownAnimatedFrameByLayer.get(cell.layer);
-            if (!shownFrames) {
-                shownFrames = new Map<number, number>();
-                this.shownAnimatedFrameByLayer.set(cell.layer, shownFrames);
-            }
-
-            if (shownFrames.get(cell.gid) !== frameId) {
-                shownFrames.set(cell.gid, frameId);
-                redraw = true;
-            }
-        }
-
-        return redraw;
-    }
-
-    private buildAnimatedTileIndex(): void {
-        const cells: NonNullable<typeof this.animatedTileCells> = [];
-        this.hasUnsupportedAnimatedLayer = false;
-
-        for (const layer of this.phaserLayers) {
-            if (!layer.visible || layer.alpha <= 0) {
-                continue;
-            }
-
-            const animatedGids = new Set<number>();
-            for (const tileset of this.getTilesetsForLayer(layer)) {
-                const tileData = tileset.tileData as Record<string, TileAnimationData | undefined>;
-                for (const [localId, tileDatum] of Object.entries(tileData)) {
-                    const localIndex = Number(localId);
-                    if (Number.isFinite(localIndex) && tileDatum?.animation && tileDatum.animation.length > 0) {
-                        animatedGids.add(tileset.firstgid + localIndex);
-                    }
-                }
-            }
-
-            if (animatedGids.size === 0) {
-                continue;
-            }
-
-            if (layer.scaleX === 0 || layer.scaleY === 0) {
-                continue;
-            }
-
-            if (layer.scrollFactorX !== 1 || layer.scrollFactorY !== 1 || layer.scaleX < 0 || layer.scaleY < 0) {
-                this.hasUnsupportedAnimatedLayer = true;
-                this.animatedTileCells = [];
-                return;
-            }
-
-            const scaleX = layer.scaleX;
-            const scaleY = layer.scaleY;
-            const cellW = this.phaserMap.tileWidth * scaleX;
-            const cellH = this.phaserMap.tileHeight * scaleY;
-            const rows = layer.layer.data;
-
-            for (let y = 0; y < rows.length; y++) {
-                const row = rows[y];
-                for (let x = 0; x < row.length; x++) {
-                    const tile = row[x];
-                    if (tile && animatedGids.has(tile.index)) {
-                        cells.push({
-                            layer,
-                            worldX: layer.x + x * cellW,
-                            worldY: layer.y + y * cellH,
-                            width: cellW,
-                            height: cellH,
-                            gid: tile.index,
-                        });
-                    }
-                }
-            }
-        }
-
-        this.animatedTileCells = cells;
-    }
-
-    public setTileAnimationsPaused(paused: boolean): void {
-        this.invalidateAnimatedTiles();
-        for (const phaserLayer of this.phaserLayers) {
-            phaserLayer.setTimerPaused(paused);
-        }
-    }
-
-    private getTilesetsForLayer(layer: RenderableTilemapLayer): Tileset[] {
-        return this.isGpuTilemapLayer(layer) ? [layer.tileset] : layer.tileset;
-    }
-
-    private getTilesetAnimationRefreshDelay(tileset: Tileset): number | undefined {
-        const tileData = tileset.tileData as Record<string, TileAnimationData | undefined>;
-        let refreshDelay: number | undefined;
-
-        for (const tileDatum of Object.values(tileData)) {
-            if (!tileDatum?.animation) {
-                continue;
-            }
-            const animationDelay =
-                tileDatum.animation.reduce<number | undefined>((minimumDelay, frame) => {
-                    if (!frame.duration || frame.duration <= 0) {
-                        return minimumDelay;
-                    }
-                    return minimumDelay === undefined ? frame.duration : Math.min(minimumDelay, frame.duration);
-                }, undefined) ?? TILE_ANIMATION_REFRESH_FALLBACK_MS;
-            const clampedAnimationDelay = Math.max(16, animationDelay);
-
-            refreshDelay =
-                refreshDelay === undefined ? clampedAnimationDelay : Math.min(refreshDelay, clampedAnimationDelay);
-        }
-
-        return refreshDelay;
     }
 
     private isGpuTilemapLayer(layer: RenderableTilemapLayer): layer is TilemapGPULayer {
@@ -628,7 +432,6 @@ export class GameMapFrontWrapper {
                 this.scriptHiddenLayers.add(layer);
             }
         }
-        this.invalidateAnimatedTiles();
         this.invalidateCollisionGrid();
     }
 
@@ -1031,7 +834,6 @@ export class GameMapFrontWrapper {
     public putTile(tile: string | number | null, x: number, y: number, layer: string): void {
         const phaserLayer = this.findPhaserLayer(layer);
         if (phaserLayer) {
-            this.invalidateAnimatedTiles();
             if (tile === null) {
                 phaserLayer.putTileAt(-1, x, y);
             } else {
@@ -1048,6 +850,7 @@ export class GameMapFrontWrapper {
                 }
                 this.gameMap.putTileInFlatLayer(tileIndex, x, y, layer);
                 const phaserTile = phaserLayer.putTileAt(tileIndex, x, y);
+                this.tileAnimations.onTilePut(phaserLayer, x, y, tileIndex);
                 if (phaserTile !== null) {
                     for (const property of this.gameMap.getTileProperty(tileIndex)) {
                         if (property.name === GameMapProperties.COLLIDES && property.value) {
