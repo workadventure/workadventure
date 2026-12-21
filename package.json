@@ -17,6 +17,8 @@
     "play",
     "back",
     "map-storage",
+    "audio-gateway",
+    "audio-recorder",
     "libs/*",
     "benchmark",
     "play/packages/iframe-api-typings",
