@@ -39,6 +39,7 @@ function setup(maxUnacked?: number) {
     const sockets: FakeSocket[] = [];
     const requestToken = vi.fn();
     const onStopped = vi.fn();
+    const onUnreachable = vi.fn();
     const uplink = new AudioCaptureUplink({
         gatewayUrl: "wss://gateway/audio",
         trackId: "track-1",
@@ -48,13 +49,14 @@ function setup(maxUnacked?: number) {
         encodeStats: () => ({ encodeMsPerSecondP50: 1.5, encodeMsPerSecondP95: 4 }),
         requestToken,
         onStopped,
+        onUnreachable,
         openSocket: () => {
             const socket = new FakeSocket();
             sockets.push(socket);
             return socket;
         },
     });
-    return { uplink, sockets, requestToken, onStopped };
+    return { uplink, sockets, requestToken, onStopped, onUnreachable };
 }
 
 const packet = (n: number) => [new Uint8Array([n])];
@@ -99,6 +101,23 @@ describe("AudioCaptureUplink", () => {
         sockets[1].open();
         sockets[1].receive({ $case: "ack", ack: { seq: 1 } }); // seq 1 had made it before the cut.
         expect(sockets[1].framesSeqs()).toEqual([2, 3]);
+        vi.useRealTimers();
+    });
+
+    it("says once that the gateway is unreachable when no gateway acknowledged it in 30 s", () => {
+        vi.useFakeTimers();
+        const unreachable = setup();
+        unreachable.uplink.setToken("token-1");
+        unreachable.sockets[0].drop();
+        vi.advanceTimersByTime(60_000);
+        expect(unreachable.onUnreachable).toHaveBeenCalledOnce();
+
+        const reached = setup();
+        reached.uplink.setToken("token-1");
+        reached.sockets[0].open();
+        reached.sockets[0].receive({ $case: "ack", ack: { seq: 0 } });
+        vi.advanceTimersByTime(60_000);
+        expect(reached.onUnreachable).not.toHaveBeenCalled();
         vi.useRealTimers();
     });
 

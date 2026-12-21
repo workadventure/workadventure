@@ -27,6 +27,9 @@ export type UplinkOptions = {
     clockNow?: () => { perfNowMs: number; sampleIndex: number };
     /** The encoder's own figures, sent in End. */
     encodeStats?: () => { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number };
+    /** Called once when no gateway acknowledged the track `unreachableAfterMs` after the first connection. */
+    onUnreachable?: () => void;
+    unreachableAfterMs?: number;
     onStopped?: (reason: string) => void;
 };
 
@@ -65,6 +68,7 @@ export class AudioCaptureUplink {
     private stopped = false;
     private lastPingMs = -Infinity;
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    private unreachableTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(private readonly options: UplinkOptions) {}
 
@@ -117,6 +121,7 @@ export class AudioCaptureUplink {
         }
         this.stopped = true;
         clearTimeout(this.reconnectTimer);
+        clearTimeout(this.unreachableTimer);
         const socket = this.socket;
         this.socket = undefined;
         socket?.close();
@@ -171,6 +176,13 @@ export class AudioCaptureUplink {
             return;
         }
         this.token = undefined; // One Hello per token: a reconnection asks for a new one.
+        if (this.everSentUpTo === 0 && !this.unreachableTimer) {
+            this.unreachableTimer = setTimeout(() => {
+                if (!this.ready && !this.stopped) {
+                    this.options.onUnreachable?.();
+                }
+            }, this.options.unreachableAfterMs ?? 30_000);
+        }
         const socket = (this.options.openSocket ?? ((url) => new WebSocket(url)))(this.options.gatewayUrl);
         socket.binaryType = "arraybuffer";
         this.socket = socket;
@@ -217,6 +229,7 @@ export class AudioCaptureUplink {
                 }
                 if (!this.ready) {
                     // The first ack of a connection: resend from what the gateway has.
+                    clearTimeout(this.unreachableTimer);
                     this.ready = true;
                     this.congested = false;
                     this.sentUpTo = content.ack.seq;

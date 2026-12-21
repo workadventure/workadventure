@@ -6,6 +6,7 @@ import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
 import type { BrowserAudioCapture, CapturedTrack } from "../src/Model/BrowserAudioCapture";
 import { tokenSigner } from "../src/Model/BrowserAudioCapture";
 import { AutoRecorder } from "../src/Model/AutoRecorder";
+import { autoRecordingMetrics } from "../src/Services/AutoRecordingMetrics";
 import type { EgressFile } from "../src/Model/Interfaces/ICommunicationState";
 import type { OpenedSession } from "../src/Model/SessionAnalytics";
 
@@ -387,6 +388,7 @@ describe("AutoRecorder with the browser capture", () => {
             noiseSuppression: "workadventure",
             encoder: "webcodecs",
             browser: "Chrome 131",
+            failure: "",
         });
         // b's browser has no Opus encoder.
         recorder.audioCaptureStarted("b", {
@@ -395,6 +397,7 @@ describe("AutoRecorder with the browser capture", () => {
             noiseSuppression: "none",
             encoder: "none",
             browser: "Safari 17",
+            failure: "no_encoder",
         });
         readTracks.mockResolvedValue([sidecar(trackA), sidecar("not-of-this-meeting", { speaker: "uuid-z" })]);
         tick(60);
@@ -426,6 +429,57 @@ describe("AutoRecorder with the browser capture", () => {
         expect(writeManifest.mock.calls[0][1]).toMatchObject({
             tracks: [{ file: null, speaker: "uuid-a", encoder: "none", browser: null, timesFromCapture: false }],
         });
+    });
+
+    const count = async (
+        counter: { get: () => Promise<{ values: { labels: object; value: number }[] }> },
+        labels: object,
+    ) =>
+        (await counter.get()).values.find((value) => JSON.stringify(value.labels) === JSON.stringify(labels))?.value ??
+        0;
+
+    it("counts the captures asked, started, failed, and the manifests written", async () => {
+        const { captureExpected, captureStarted, captureFailed, manifestsWritten } = autoRecordingMetrics;
+        const before = {
+            expected: await count(captureExpected, { mode: "both" }),
+            webcodecs: await count(captureStarted, { encoder: "webcodecs" }),
+            none: await count(captureStarted, { encoder: "none" }),
+            noEncoder: await count(captureFailed, { reason: "no_encoder" }),
+            other: await count(captureFailed, { reason: "other" }),
+            egress: await count(manifestsWritten, { mode: "egress" }),
+            browser: await count(manifestsWritten, { mode: "browser" }),
+        };
+        const { recorder, startOf, events } = captureHarness("both");
+        recorder.userJoined(user("a"));
+        recorder.userJoined(user("b"));
+        recorder.sessionChanged(session());
+        recorder.microphonePublished(user("a"), microphone("TR_a"));
+        await settle();
+        const trackA = startOf(0)?.trackId ?? "";
+        const trackB = startOf(1)?.trackId ?? "";
+        const started = { language: "fr-FR", noiseSuppression: "none", browser: "" };
+        recorder.audioCaptureStarted("a", { ...started, trackId: trackA, encoder: "webcodecs", failure: "" });
+        // A token renewal is not a new capture.
+        recorder.audioCaptureTokenRequested("a", { trackId: trackA });
+        recorder.audioCaptureStarted("b", { ...started, trackId: trackB, encoder: "none", failure: "no_encoder" });
+        // A capture that fails later, with a reason the back does not know.
+        recorder.audioCaptureStarted("a", { ...started, trackId: trackA, encoder: "webcodecs", failure: "weird" });
+        await settle();
+        expect(events().filter((event) => event.spaceEvent?.event?.$case === "audioCaptureStartMessage")).toHaveLength(
+            3,
+        );
+
+        recorder.sessionChanged(undefined);
+        await settle();
+        await settle();
+
+        expect(await count(captureExpected, { mode: "both" })).toBe(before.expected + 2);
+        expect(await count(captureStarted, { encoder: "webcodecs" })).toBe(before.webcodecs + 1);
+        expect(await count(captureStarted, { encoder: "none" })).toBe(before.none + 1);
+        expect(await count(captureFailed, { reason: "no_encoder" })).toBe(before.noEncoder + 1);
+        expect(await count(captureFailed, { reason: "other" })).toBe(before.other + 1);
+        expect(await count(manifestsWritten, { mode: "egress" })).toBe(before.egress + 1);
+        expect(await count(manifestsWritten, { mode: "browser" })).toBe(before.browser + 1);
     });
 });
 

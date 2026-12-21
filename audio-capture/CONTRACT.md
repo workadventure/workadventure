@@ -47,6 +47,15 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 | `audio_recorder_finalize_lag_seconds{cause}` | histogram | recorder: last batch received → final file written |
 | `audio_recorder_errors_total{op}` | counter | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick. |
 
+The back, which asks the browsers to capture, counts what the gateway cannot see (a refused microphone, a browser without an encoder, a WebSocket that never connects). Not required of a candidate:
+
+| Name | Type | Service |
+|---|---|---|
+| `auto_recording_capture_expected_total{mode}` | counter | back: `AudioCaptureStartMessage` sent, token renewals excluded, `mode` = `browser` or `both` |
+| `auto_recording_capture_started_total{encoder}` | counter | back: first `AudioCaptureStartedMessage` of a track, `encoder` = `webcodecs`, `wasm`, `none` (cannot capture) or `unknown` |
+| `auto_recording_capture_failed_total{reason}` | counter | back: `AudioCaptureStartedMessage` with a `failure`, `reason` = `permission_denied`, `no_encoder`, `gateway_unreachable`, `token` or `other` |
+| `auto_recording_manifests_written_total{mode}` | counter | back: meeting manifests, `mode` = `egress` or `browser` (a meeting recorded in both writes one of each) |
+
 Both services also expose the default Node.js process metrics of prom-client (`process_cpu_*`, `process_resident_memory_bytes`, `nodejs_eventloop_lag_*`, `nodejs_gc_*`). Redis memory comes from `redis_exporter`, deployed with the chart.
 
 A Grafana dashboard for all of these is in `audio-capture/grafana/audio-capture.json`: import it by hand (Dashboards → New → Import) and pick the Prometheus data source. It expects the labels of our pod scrape config (`prometheus.io/*` annotations): `kubernetes_namespace` for the namespace filter, and `kubernetes_pod_name` matching `audio-redis-.*` for the Redis row. That row needs `redis_exporter` on the audio Redis, with `--check-streams='audio:*'` for the stream lengths.

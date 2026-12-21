@@ -16,6 +16,7 @@ import {
     LIVEKIT_RECORDING_S3_REGION,
     LIVEKIT_RECORDING_S3_SECRET_KEY,
 } from "../Enum/EnvironmentVariable";
+import { autoRecordingMetrics, encoderLabel, failureLabel } from "../Services/AutoRecordingMetrics";
 import type { ICommunicationSpace } from "./Interfaces/ICommunicationSpace";
 import {
     type BrowserAudioCapture,
@@ -212,11 +213,21 @@ export class AutoRecorder {
         this.startCapture(user.spaceUserId);
     }
 
-    /** The member's browser started the capture the back asked for, or said it cannot (`encoder: "none"`). */
+    /**
+     * The member's browser started the capture the back asked for, said it cannot (`encoder: "none"`), or, later, that
+     * the capture failed (`failure`, same trackId).
+     */
     public audioCaptureStarted(spaceUserId: string, message: AudioCaptureStartedMessage): void {
         const capture = this.captures.get(spaceUserId);
-        if (capture?.trackId === message.trackId) {
+        if (capture?.trackId !== message.trackId) {
+            return;
+        }
+        if (message.failure) {
+            autoRecordingMetrics.captureFailed.inc({ reason: failureLabel(message.failure) });
+        }
+        if (!capture.started) {
             capture.started = message;
+            autoRecordingMetrics.captureStarted.inc({ encoder: encoderLabel(message.encoder) });
         }
     }
 
@@ -391,6 +402,7 @@ export class AutoRecorder {
         };
         meeting.captures.push(capture);
         this.captures.set(spaceUserId, capture);
+        autoRecordingMetrics.captureExpected.inc({ mode: this.egress ? "both" : "browser" });
         this.sendCaptureStart(capture, meeting.captureFolder);
     }
 
@@ -485,6 +497,7 @@ export class AutoRecorder {
                 };
             }),
         });
+        autoRecordingMetrics.manifestsWritten.inc({ mode: "egress" });
     }
 
     /**
@@ -530,5 +543,6 @@ export class AutoRecorder {
                 };
             }),
         });
+        autoRecordingMetrics.manifestsWritten.inc({ mode: "browser" });
     }
 }

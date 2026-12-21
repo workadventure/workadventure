@@ -43,6 +43,8 @@ export class AudioCaptureSession {
             token: string;
             microphone: Readable<MediaStream | undefined>;
             requestToken: () => void;
+            /** The gateway has not answered for a while: the capture goes on trying. */
+            onUnreachable?: () => void;
             onStopped: (reason: string) => void;
         },
     ) {
@@ -202,6 +204,7 @@ export class AudioCaptureSession {
             encoder: "webcodecs",
             encodeStats: () => this.encodeTimes.percentiles(),
             requestToken: this.options.requestToken,
+            onUnreachable: this.options.onUnreachable,
             clockNow: () => {
                 const { contextTime, performanceTime } = this.context.getOutputTimestamp();
                 return {

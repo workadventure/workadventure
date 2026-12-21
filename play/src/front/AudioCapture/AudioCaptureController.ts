@@ -53,7 +53,11 @@ export class AudioCaptureController {
             // No WebCodecs Opus (old Safari, old Firefox): the WASM fallback comes in its own PR. The back lists us
             // in the manifest with encoder "none".
             console.warn("Audio capture: this browser cannot encode Opus, the meeting is recorded without us");
-            this.started(trackId, encoder);
+            this.started(trackId, "none", "no_encoder");
+            return;
+        }
+        if (await microphoneDenied()) {
+            this.started(trackId, "none", "permission_denied");
             return;
         }
         // One capture per page: a capture asked by another space takes the place of ours.
@@ -67,9 +71,14 @@ export class AudioCaptureController {
                 this.space.emitBackEvent({
                     event: { $case: "audioCaptureTokenRequestMessage", audioCaptureTokenRequestMessage: { trackId } },
                 }),
+            onUnreachable: () => this.started(trackId, encoder, "gateway_unreachable"),
             onStopped: (reason) => {
                 if (reason !== "ENDED" && reason !== "ended") {
                     console.warn(`Audio capture of ${trackId} stopped: ${reason}`);
+                }
+                const failure = failureOf(reason);
+                if (failure) {
+                    this.started(trackId, encoder, failure);
                 }
                 if (this.session?.capture === capture) {
                     this.session = undefined;
@@ -82,11 +91,19 @@ export class AudioCaptureController {
         this.session = { trackId, capture };
         active = capture;
         await Promise.all(previous.map((session) => session?.stop() ?? Promise.resolve()));
-        await capture.start();
+        try {
+            await capture.start();
+        } catch (error) {
+            console.error("Audio capture: could not start", error);
+            this.started(trackId, encoder, "other");
+            await capture.stop();
+            return;
+        }
         this.started(trackId, encoder);
     }
 
-    private started(trackId: string, encoder: CaptureEncoder): void {
+    /** Tells the back the capture runs, or why it cannot (`failure`): the back counts both, see AutoRecordingMetrics. */
+    private started(trackId: string, encoder: CaptureEncoder, failure = ""): void {
         this.space.emitBackEvent({
             event: {
                 $case: "audioCaptureStartedMessage",
@@ -98,8 +115,33 @@ export class AudioCaptureController {
                         : "none",
                     encoder,
                     browser: "", // The pusher fills it from the User-Agent.
+                    failure,
                 },
             },
         });
+    }
+}
+
+/** Why a running capture stopped, as the back counts it; "" when it ended as asked or another capture took over. */
+export function failureOf(stopReason: string): string {
+    switch (stopReason) {
+        case "ENDED":
+        case "ended":
+        case "REPLACED":
+            return "";
+        case "TOKEN_INVALID":
+            return "token";
+        case "end-timeout":
+            return "gateway_unreachable";
+        default:
+            return "other";
+    }
+}
+
+async function microphoneDenied(): Promise<boolean> {
+    try {
+        return (await navigator.permissions?.query({ name: "microphone" }))?.state === "denied";
+    } catch {
+        return false; // Firefox and Safari may not know the "microphone" permission: try anyway.
     }
 }

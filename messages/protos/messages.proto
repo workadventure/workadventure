@@ -1726,6 +1726,9 @@ message AudioCaptureStartedMessage {
   string encoder = 4;
   // Browser family and major version (e.g. "Chrome 131"). Filled by the pusher from the User-Agent, never by the client.
   string browser = 5;
+  // Empty while the browser captures. Otherwise why it cannot, or stopped: "permission_denied", "no_encoder",
+  // "gateway_unreachable", "token" or "other". Sent again, with the same trackId, when a running capture fails.
+  string failure = 6;
 }
 
 // The member needs a fresh token to reconnect to the gateway: the back answers with an AudioCaptureStartMessage.
