@@ -7,6 +7,7 @@
 // All state lives in Redis (cursor, segment count, done flag) and S3, so any recorder can resume any track.
 /* eslint-disable no-await-in-loop -- S3 and Redis calls for one track run in order, on purpose */
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Redis, type ChainableCommander } from "ioredis";
 import { Counter, Gauge, Histogram } from "prom-client";
@@ -365,9 +366,7 @@ async function loop(): Promise<void> {
             log("error", "tick failed", { error: String(error) });
         });
         ticking = false;
-        await new Promise((resolve) => {
-            setTimeout(resolve, 1000);
-        });
+        await sleep(1000);
     }
 }
 loop().catch((error: unknown) => log("error", "loop stopped", { error: String(error) }));

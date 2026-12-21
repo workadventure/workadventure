@@ -43,7 +43,6 @@ export const keys = {
 };
 export const RECORDERS_GROUP = "recorders";
 
-/** GET /metrics and GET /healthz on METRICS_PORT. */
 /** Serves /metrics (with the process metrics: CPU, memory, event loop lag, GC) and /healthz. */
 export function serveMetrics(port: number, isReady: () => boolean): void {
     collectDefaultMetrics();

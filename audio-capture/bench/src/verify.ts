@@ -3,7 +3,7 @@ import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/clien
 import { parseOgg, SAMPLES_PER_PACKET, SILENCE_PACKET, sleep } from "./lib";
 import type { TrackClient } from "./client";
 
-export const s3 = new S3Client({
+const s3 = new S3Client({
     endpoint: process.env.BENCH_S3_ENDPOINT ?? "http://localhost:18000",
     region: "eu-west-1",
     forcePathStyle: true,

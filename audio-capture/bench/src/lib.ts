@@ -131,7 +131,4 @@ export function percentile(histogram: Histogram, p: number): number {
     return histogram.max;
 }
 
-export const sleep = (ms: number) =>
-    new Promise<void>((resolve) => {
-        setTimeout(resolve, ms);
-    });
+export { setTimeout as sleep } from "node:timers/promises";

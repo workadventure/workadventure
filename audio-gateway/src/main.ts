@@ -1,5 +1,6 @@
 // audio-gateway: browsers' WebSockets in, Redis Streams out.
 import { createPublicKey } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { Redis } from "ioredis";
 import { Gauge } from "prom-client";
@@ -119,9 +120,7 @@ process.on("SIGTERM", () => {
     clearInterval(touchTimer);
     if (listenSocket) uWS.us_listen_socket_close(listenSocket);
     const inflight = [...sessions].flatMap((s) => [...s.inflight]);
-    const deadline = new Promise((resolve) => {
-        setTimeout(resolve, 8_000);
-    });
+    const deadline = sleep(8_000);
     Promise.race([Promise.allSettled(inflight), deadline])
         .then(() => {
             for (const s of sessions) s.close(); // no Stop: clients reconnect to another instance
