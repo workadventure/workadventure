@@ -28,7 +28,7 @@ describe("VoiceGate", () => {
 
     it("sends the 500 ms before speech as audio, and the silence before that as silence", () => {
         expect(PRE_ROLL_BATCHES).toBe(5);
-        expect(gateOutput("........v")).toBe("sssAAAAAA");
+        expect(gateOutput("v...........v")).toBe("AAAssssAAAAAA");
     });
 
     it("sends 200 ms after speech as audio, then holds, and cuts a long pause", () => {
@@ -43,11 +43,14 @@ describe("VoiceGate", () => {
 
     it("holds back silence until the end, then sends it as silence: the file keeps its length", () => {
         const gate = new VoiceGate<number>();
-        expect(gate.push(0, false)).toEqual([]);
-        expect(gate.push(1, false)).toEqual([]);
+        // The first two batches go at once, as after speech.
+        expect(gate.push(0, false)).toEqual([{ batch: 0, speech: true }]);
+        expect(gate.push(1, false)).toEqual([{ batch: 1, speech: true }]);
+        expect(gate.push(2, false)).toEqual([]);
+        expect(gate.push(3, false)).toEqual([]);
         expect(gate.flush()).toEqual([
-            { batch: 0, speech: false },
-            { batch: 1, speech: false },
+            { batch: 2, speech: false },
+            { batch: 3, speech: false },
         ]);
         expect(gate.flush()).toEqual([]);
     });
@@ -95,6 +98,11 @@ describe("EnergyDetector", () => {
         detect(detector, seconds(6, -50));
         const talk = Array.from({ length: 20 * 50 }, (_, frame) => (frame % 15 < 12 ? -22 : -40));
         expect(detect(detector, talk).every(Boolean)).toBe(true);
+    });
+
+    it("sends everything in a room as loud as speech, rather than cutting someone", () => {
+        const detector = new EnergyDetector();
+        expect(detect(detector, seconds(10, -30)).every(Boolean)).toBe(true);
     });
 
     it("never hears a muted microphone", () => {

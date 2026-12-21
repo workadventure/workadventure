@@ -11,6 +11,11 @@
 
 /** Frames quieter than this are never speech (a muted or absent microphone is -Infinity). */
 const ABSOLUTE_FLOOR_DB = -60;
+/**
+ * A room this loud (a floor near the level of speech, about -25 dBFS) hides speech from an energy detector: everything
+ * is then speech, rather than cutting someone the noise covers.
+ */
+const NOISY_FLOOR_DB = -35;
 /** Above the noise floor, the probability goes from 0 at 3 dB to 1 at 15 dB: 0.5 at 9 dB, 0.35 at 7.2 dB. */
 const SNR_ZERO_DB = 3;
 const SNR_RANGE_DB = 12;
@@ -38,7 +43,11 @@ export class EnergyDetector {
         for (const level of levels) {
             const floor = Math.min(this.currentMinimum, ...this.secondMinima);
             const probability =
-                level < ABSOLUTE_FLOOR_DB ? 0 : Math.min(1, Math.max(0, (level - floor - SNR_ZERO_DB) / SNR_RANGE_DB));
+                floor > NOISY_FLOOR_DB
+                    ? 1
+                    : level < ABSOLUTE_FLOOR_DB
+                      ? 0
+                      : Math.min(1, Math.max(0, (level - floor - SNR_ZERO_DB) / SNR_RANGE_DB));
             this.smoothed = SMOOTHING * probability + (1 - SMOOTHING) * this.smoothed;
             this.active = this.smoothed >= (this.active ? DEACTIVATION : ACTIVATION);
             voiced ||= this.active;
@@ -72,7 +81,11 @@ export const TRAILING_BATCHES = 2;
  */
 export class VoiceGate<T> {
     private readonly held: T[] = [];
-    private silentBatches = Infinity;
+    /**
+     * As if speech had just ended: the first batches go at once, so the gateway's `startMs` (the track's start in the
+     * manifest until the clock has two sync points) and the encoder's pre-skip come without the pre-roll's delay.
+     */
+    private silentBatches = 0;
 
     public push(batch: T, voiced: boolean): { batch: T; speech: boolean }[] {
         if (voiced) {
