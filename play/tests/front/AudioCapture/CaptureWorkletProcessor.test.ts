@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-type Batch = { firstSampleIndex: number; pcm: Float32Array; heard: boolean };
+type Batch = { firstSampleIndex: number; pcm: Float32Array; heard: boolean; levels: number[] };
 type Processor = { process(inputs: Float32Array[][]): boolean; port: { postMessage: (batch: Batch) => void } };
 
 /** The worklet's globals: its base class, the registry, and the context's sample counter. */
@@ -50,6 +50,10 @@ describe("CaptureWorkletProcessor", () => {
         expect(batches[1].pcm[4799]).toBe(0); // Unplugged: silence, counted.
         expect(batches[3].pcm[4799]).toBe(0.75); // Another microphone.
         expect(batches.map((b) => b.heard)).toEqual([true, true, true, true]);
+        // The level of each 20 ms frame, for the voice activity detection: 0.5 is -6 dBFS, nothing is -Infinity.
+        expect(batches[0].levels).toHaveLength(5);
+        expect(batches[0].levels[0]).toBeCloseTo(-6.02);
+        expect(batches[2].levels[0]).toBe(-Infinity);
     });
 
     it("leaves no hole when currentFrame is still 0 in the first quantum, or late in a later one", () => {

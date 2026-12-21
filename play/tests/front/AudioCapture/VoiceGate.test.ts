@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import {
+    EnergyDetector,
+    PRE_ROLL_BATCHES,
+    TRAILING_BATCHES,
+    VoiceGate,
+} from "../../../src/front/AudioCapture/VoiceGate";
+
+/** Pushes one batch per letter ("v" voiced, "." not) and writes what goes out: "A" as audio, "s" as silence. */
+function gateOutput(pattern: string): string {
+    const gate = new VoiceGate<number>();
+    const out: { batch: number; speech: boolean }[] = [];
+    [...pattern].forEach((letter, index) => out.push(...gate.push(index, letter === "v")));
+    out.push(...gate.flush());
+    expect(out.map(({ batch }) => batch)).toEqual([...pattern].map((_, index) => index));
+    return out.map(({ speech }) => (speech ? "A" : "s")).join("");
+}
+
+describe("VoiceGate", () => {
+    it("sends every batch once, in order, whatever the voice does", () => {
+        let seed = 7;
+        const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        for (let run = 0; run < 200; run++) {
+            const pattern = Array.from({ length: 60 }, () => (random() < 0.3 ? "v" : ".")).join("");
+            gateOutput(pattern); // Asserts the order and the count.
+        }
+    });
+
+    it("sends the 500 ms before speech as audio, and the silence before that as silence", () => {
+        expect(PRE_ROLL_BATCHES).toBe(5);
+        expect(gateOutput("........v")).toBe("sssAAAAAA");
+    });
+
+    it("sends 200 ms after speech as audio, then holds, and cuts a long pause", () => {
+        expect(TRAILING_BATCHES).toBe(2);
+        expect(gateOutput("v............")).toBe("AAAssssssssss");
+    });
+
+    it("never cuts a pause shorter than the trailing audio and the pre-roll", () => {
+        expect(gateOutput("v.......v")).toBe("AAAAAAAAA");
+        expect(gateOutput("v........v")).toBe("AAAsAAAAAA");
+    });
+
+    it("holds back silence until the end, then sends it as silence: the file keeps its length", () => {
+        const gate = new VoiceGate<number>();
+        expect(gate.push(0, false)).toEqual([]);
+        expect(gate.push(1, false)).toEqual([]);
+        expect(gate.flush()).toEqual([
+            { batch: 0, speech: false },
+            { batch: 1, speech: false },
+        ]);
+        expect(gate.flush()).toEqual([]);
+    });
+});
+
+/** Batches of five 20 ms frames, at these levels (dBFS). */
+function detect(detector: EnergyDetector, frames: number[]): boolean[] {
+    const batches: boolean[] = [];
+    for (let i = 0; i < frames.length; i += 5) {
+        batches.push(detector.voiced(frames.slice(i, i + 5)));
+    }
+    return batches;
+}
+const seconds = (count: number, level: number) => new Array<number>(Math.round(count * 50)).fill(level);
+
+describe("EnergyDetector", () => {
+    it("hears speech above the room's noise, and not the noise", () => {
+        const detector = new EnergyDetector();
+        // It takes 5 seconds to learn the room: until then, its noise counts as speech.
+        expect(detect(detector, seconds(6, -50)).slice(-5)).toEqual(new Array(5).fill(false));
+        expect(detect(detector, seconds(0.5, -25))).toEqual(new Array(5).fill(true));
+    });
+
+    it("starts at 0.5 and stops under 0.35: a level in between keeps the state it finds", () => {
+        // Floor -50 dB: 8 dB above it is a probability of 0.42.
+        const between = -42;
+        const quiet = new EnergyDetector();
+        detect(quiet, seconds(6, -50));
+        expect(detect(quiet, seconds(1, between)).some(Boolean)).toBe(false);
+
+        const speaking = new EnergyDetector();
+        detect(speaking, seconds(6, -50));
+        detect(speaking, seconds(0.2, -25));
+        expect(detect(speaking, seconds(1, between)).every(Boolean)).toBe(true);
+    });
+
+    it("smooths: one loud frame does not start speech", () => {
+        const detector = new EnergyDetector();
+        detect(detector, seconds(6, -50));
+        expect(detector.voiced([-20, -50, -50, -50, -50])).toBe(false);
+    });
+
+    it("keeps hearing someone who talks for a long time, with the short pauses of speech", () => {
+        const detector = new EnergyDetector();
+        detect(detector, seconds(6, -50));
+        const talk = Array.from({ length: 20 * 50 }, (_, frame) => (frame % 15 < 12 ? -22 : -40));
+        expect(detect(detector, talk).every(Boolean)).toBe(true);
+    });
+
+    it("never hears a muted microphone", () => {
+        const detector = new EnergyDetector();
+        expect(detect(detector, seconds(2, -Infinity)).some(Boolean)).toBe(false);
+    });
+
+    it("hears speech from the start, before it knows the room", () => {
+        expect(new EnergyDetector().voiced([-30, -30, -30, -30, -30])).toBe(true);
+    });
+});
