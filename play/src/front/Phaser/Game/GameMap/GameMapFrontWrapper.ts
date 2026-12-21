@@ -1001,7 +1001,7 @@ export class GameMapFrontWrapper {
         if (yIndex >= height || yIndex < 0 || xIndex >= width || xIndex < 0) {
             return false;
         }
-        return this.collisionGrid[yIndex][xIndex] === PathTileType.Collider;
+        return this.collisionGrid[yIndex][xIndex] !== PathTileType.Collider;
     }
 
     public isOutOfMapBounds(topLeftX: number, topLeftY: number, width = 0, height = 0): boolean {
