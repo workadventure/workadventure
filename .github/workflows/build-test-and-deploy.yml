@@ -117,6 +117,11 @@ jobs:
       - build-map-storage
     timeout-minutes: 60
     runs-on: ubuntu-24.04
+    env:
+      # Matrix authentication is delegated to MAS (docker-compose.mas.yaml), as in production after the migration.
+      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      # Read by tests/utils/containers.ts (restarting a container, mas-cli, MAS's database).
+      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
     steps:
       - uses: actions/checkout@v2
       - uses: actions/setup-node@v3
@@ -211,12 +216,19 @@ jobs:
           docker image load --input /tmp/map-storage.tar.gz
           docker image ls -a
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml up -d --scale egress=2
+        run: docker compose $COMPOSE_FILES up -d --scale egress=2
 
         
       - name: Upload test-map
         run: sleep 5 && npm run upload-test-map
         working-directory: map-storage
+      - name: Read the Matrix admin token
+        # MAS refuses the admin's password login: the tests use the token mas-init issued to the pusher.
+        run: |
+          token=$(docker compose $COMPOSE_FILES exec -T play cat /mas-token/token)
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "MATRIX_ADMIN_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
       - name: Check PR labels
         id: check-no-flaky
         if: github.event_name == 'pull_request'
@@ -235,7 +247,8 @@ jobs:
             echo "has_full_trace_label=false" >> $GITHUB_OUTPUT
           fi
       - name: Run Playwright tests
-        run: npm run test-prod-like -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
+        # npm run test, not test-prod-like: OVERRIDE_DOCKER_COMPOSE comes from the job (with MAS).
+        run: npm run test -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
         working-directory: tests
         env:
           RENDERER_MODE: ${{ matrix.renderer || 'auto' }}
@@ -260,13 +273,13 @@ jobs:
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
           FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - name: Display docker compose logs on failure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml logs
+        run: docker compose $COMPOSE_FILES logs
         if: failure()
       - name: Display containers state
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml ps
+        run: docker compose $COMPOSE_FILES ps
         if: failure()
       - name: Side-load docker compose logs in the playwright report
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml logs > tests/playwright-report/docker-compose.log
+        run: docker compose $COMPOSE_FILES logs > tests/playwright-report/docker-compose.log
         if: failure()
       - uses: actions/upload-artifact@v4
         if: always()

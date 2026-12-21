@@ -449,8 +449,8 @@ export class GameManager {
     /**
      * Spends the Matrix login token this page landed with, as soon as the homeserver is known (right after /me).
      *
-     * The token lives two minutes, and the chat only opens once the game scene starts, after the Woka and camera
-     * screens - or never, on a room where the chat is disabled. openChatConnection() waits for this, so the two never
+     * The token lives two minutes with Synapse, and only 30 seconds with MAS (hardcoded there). The chat only opens
+     * once the game scene starts, after the Woka and camera screens - or never, on a room where the chat is disabled. openChatConnection() waits for this, so the two never
      * race on a single-use token. Exchanging only creates a device: nothing here may ever call /logout.
      */
     public exchangeMatrixLoginToken(loginToken: string): void {
