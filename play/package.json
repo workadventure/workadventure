@@ -91,6 +91,7 @@
     "@anatine/zod-openapi": "^2.2.8",
     "@aws-sdk/client-s3": "^3.1054.0",
     "@aws-sdk/s3-request-presigner": "^3.1054.0",
+    "@evan/opus": "^1.0.3",
     "@floating-ui/dom": "^1.7.6",
     "@fontsource/press-start-2p": "^5.2.7",
     "@fontsource/roboto": "^5.2.10",
