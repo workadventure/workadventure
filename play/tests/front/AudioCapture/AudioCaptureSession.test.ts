@@ -42,3 +42,95 @@ describe("EncodeTimes", () => {
         expect(encodeMsPerSecondP95).toBeCloseTo(20);
     });
 });
+
+describe("AudioCaptureSession batches", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    /** An encoder that outputs a batch's five packets a little later, as WebCodecs does, and drains them on flush. */
+    class LateEncoder {
+        state = "unconfigured";
+        private pending: ReturnType<typeof setTimeout>[] = [];
+        private outputs: (() => void)[] = [];
+        constructor(
+            private readonly init: {
+                output: (chunk: { timestamp: number; byteLength: number; copyTo: () => void }) => void;
+            },
+        ) {}
+        configure() {
+            this.state = "configured";
+        }
+        encode(data: { timestamp: number }) {
+            const output = () => {
+                for (let i = 0; i < 5; i++) {
+                    this.init.output({
+                        timestamp: data.timestamp + i * 20_000,
+                        byteLength: 1,
+                        copyTo: () => undefined,
+                    });
+                }
+            };
+            this.outputs.push(output);
+            this.pending.push(setTimeout(() => this.drain(), 5));
+        }
+        flush() {
+            this.drain();
+            return Promise.resolve();
+        }
+        close() {
+            this.state = "closed";
+        }
+        private drain() {
+            this.pending.forEach(clearTimeout);
+            this.pending = [];
+            const outputs = this.outputs;
+            this.outputs = [];
+            outputs.forEach((output) => output());
+        }
+    }
+
+    it("sends the speech's packets before the silence that follows, and silence without packets", async () => {
+        vi.stubGlobal("AudioContext", class {});
+        vi.stubGlobal("AudioEncoder", LateEncoder);
+        vi.stubGlobal(
+            "AudioData",
+            class {
+                timestamp: number;
+                constructor(init: { timestamp: number }) {
+                    this.timestamp = init.timestamp;
+                }
+                close() {}
+            },
+        );
+        const session = new AudioCaptureSession({
+            gatewayUrl: "wss://gateway/audio",
+            trackId: "track-1",
+            token: "token-1",
+            microphone: { subscribe: () => () => undefined },
+            requestToken: () => undefined,
+            onStopped: () => undefined,
+        });
+        const sent: string[] = [];
+        const uplink = {
+            sendFrames: (first: number, opus: Uint8Array[]) => sent.push(`audio ${first} ×${opus.length}`),
+            sendSilence: (first: number, count: number) => sent.push(`silence ${first} ${count}`),
+        };
+        const internals = session as unknown as {
+            uplink: typeof uplink;
+            handleBatch(batch: { firstSampleIndex: number; pcm: Float32Array; heard: boolean }): Promise<void>;
+        };
+        internals.uplink = uplink;
+        const batch = (firstSampleIndex: number, heard: boolean) => ({
+            firstSampleIndex,
+            pcm: new Float32Array(4800),
+            heard,
+        });
+
+        await internals.handleBatch(batch(0, true));
+        await internals.handleBatch(batch(4800, false));
+        await internals.handleBatch(batch(9600, false));
+
+        expect(sent).toEqual(["audio 0 ×5", "silence 4800 4800", "silence 9600 4800"]);
+    });
+});

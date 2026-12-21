@@ -6,12 +6,12 @@ import { deriveSwitchStore } from "../Stores/InterruptorStore";
 import { effectiveNoiseSuppressionProviderStore, noiseSuppressionEnabledStore } from "../Stores/NoiseSuppressionStore";
 import { AudioCaptureSession, type CaptureEncoder } from "./AudioCaptureSession";
 
-/** The page's one capture: one AudioContext and one microphone stream for the whole page. */
-let active: AudioCaptureSession | undefined;
-
 /**
  * Captures our microphone for the automatic recording when the back asks for it (audioCaptureStartMessage), in LiveKit
- * and in P2P alike. What is captured is what the space publishes: nothing while we are not on air.
+ * and in P2P alike. What is captured is what the space publishes: silence while we are not on air in it.
+ *
+ * One capture per space: in two recorded spaces at once, each has its track, and the one we do not speak in only sends
+ * silence batches. Speaking in both sends the microphone twice, once per meeting.
  */
 export class AudioCaptureController {
     private session: { trackId: string; capture: AudioCaptureSession } | undefined;
@@ -60,8 +60,7 @@ export class AudioCaptureController {
             this.started(trackId, "none", "permission_denied");
             return;
         }
-        // One capture per page: a capture asked by another space takes the place of ours.
-        const previous = [active, this.session?.capture];
+        const previous = this.session?.capture;
         const capture = new AudioCaptureSession({
             gatewayUrl,
             trackId,
@@ -83,14 +82,10 @@ export class AudioCaptureController {
                 if (this.session?.capture === capture) {
                     this.session = undefined;
                 }
-                if (active === capture) {
-                    active = undefined;
-                }
             },
         });
         this.session = { trackId, capture };
-        active = capture;
-        await Promise.all(previous.map((session) => session?.stop() ?? Promise.resolve()));
+        await previous?.stop();
         try {
             await capture.start();
         } catch (error) {

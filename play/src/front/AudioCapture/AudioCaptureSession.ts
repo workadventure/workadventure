@@ -15,7 +15,7 @@ const END_TIMEOUT_MS = 10_000;
 /** How the browser encodes Opus: "webcodecs", or "none" when it cannot (the WASM fallback comes next). */
 export type CaptureEncoder = "webcodecs" | "none";
 
-type WorkletBatch = { firstSampleIndex: number; pcm: Float32Array<ArrayBuffer> };
+type WorkletBatch = { firstSampleIndex: number; pcm: Float32Array<ArrayBuffer>; heard: boolean };
 
 /**
  * Captures the local microphone for the audio gateway, in a context of its own so its sample counter is the track's
@@ -35,6 +35,9 @@ export class AudioCaptureSession {
     private closed = false;
     private endTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly encodeTimes = new EncodeTimes();
+    /** The batches in the worklet's order: a silence batch waits for the packets of the speech before it. */
+    private batches: Promise<void> = Promise.resolve();
+    private speaking = false;
 
     constructor(
         private readonly options: {
@@ -94,7 +97,11 @@ export class AudioCaptureSession {
             channelCount: 1,
             channelCountMode: "explicit",
         });
-        this.worklet.port.onmessage = (event: MessageEvent<WorkletBatch>) => this.encode(event.data);
+        this.worklet.port.onmessage = (event: MessageEvent<WorkletBatch>) => {
+            this.batches = this.batches
+                .then(() => this.handleBatch(event.data))
+                .catch((error: unknown) => console.error("Audio capture: a batch was lost", error));
+        };
         // A worklet only runs when connected to the destination: through a muted gain, so nothing is heard.
         const mute = this.context.createGain();
         mute.gain.value = 0;
@@ -127,11 +134,8 @@ export class AudioCaptureSession {
         if (this.worklet) {
             this.worklet.port.onmessage = null;
         }
-        try {
-            await this.encoder.flush();
-        } catch {
-            // Already closed by an error: nothing more to send.
-        }
+        await this.batches;
+        await this.flushEncoder();
         this.sendPackets();
         if (this.uplink) {
             this.uplink.end();
@@ -154,6 +158,35 @@ export class AudioCaptureSession {
     private unplug(): void {
         this.source?.disconnect();
         this.source = undefined;
+    }
+
+    /**
+     * Encodes what a microphone was connected for. The rest (not on air in this space, muted, no microphone) goes as
+     * silence batches: no Opus packet, just how many samples, so a space we do not speak in costs next to nothing.
+     */
+    private async handleBatch(batch: WorkletBatch): Promise<void> {
+        if (batch.heard) {
+            this.speaking = true;
+            this.encode(batch);
+            return;
+        }
+        if (this.speaking) {
+            // The packets of the speech go first: the recorder wants the batches in sample order.
+            this.speaking = false;
+            await this.flushEncoder();
+            this.sendPackets();
+        }
+        // ponytail: a capture that starts silent announces the default pre-skip, libopus' at 48 kHz as browsers use it.
+        this.uplink ??= this.createUplink(DEFAULT_PRE_SKIP);
+        this.uplink.sendSilence(batch.firstSampleIndex, batch.pcm.length);
+    }
+
+    private async flushEncoder(): Promise<void> {
+        try {
+            await this.encoder.flush();
+        } catch {
+            // Already closed by an error: nothing more to send.
+        }
     }
 
     private encode({ firstSampleIndex, pcm }: WorkletBatch): void {

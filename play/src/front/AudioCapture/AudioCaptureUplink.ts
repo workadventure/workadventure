@@ -81,22 +81,28 @@ export class AudioCaptureUplink {
     }
 
     public sendFrames(firstSampleIndex: number, opus: Uint8Array[]): void {
+        this.queue({ firstSampleIndex, opus, silence: false, sampleCount: 0 }, opus.length * PACKET_SAMPLES);
+    }
+
+    /** `sampleCount` samples of silence, without a packet: the recorder writes Opus silence in their place. */
+    public sendSilence(firstSampleIndex: number, sampleCount: number): void {
+        this.queue({ firstSampleIndex, opus: [], silence: true, sampleCount }, sampleCount);
+    }
+
+    private queue(frames: Omit<AudioIngest.AudioFrames, "seq">, samples: number): void {
         if (this.stopped || this.ending) {
             return;
         }
         if (this.unacked.size >= (this.options.maxUnacked ?? DEFAULT_MAX_UNACKED)) {
             // The gateway has been gone too long: keep what is buffered, give up this audio.
-            this.droppedSamples += opus.length * PACKET_SAMPLES;
+            this.droppedSamples += samples;
             return;
         }
         const seq = this.nextSeq++;
         this.unacked.set(
             seq,
             AudioIngest.AudioClientMessage.encode({
-                message: {
-                    $case: "frames",
-                    frames: { seq, firstSampleIndex, opus, silence: false, sampleCount: 0 },
-                },
+                message: { $case: "frames", frames: { seq, ...frames } },
             }).finish(),
         );
         this.flush();

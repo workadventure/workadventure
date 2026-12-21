@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-type Batch = { firstSampleIndex: number; pcm: Float32Array };
+type Batch = { firstSampleIndex: number; pcm: Float32Array; heard: boolean };
 type Processor = { process(inputs: Float32Array[][]): boolean; port: { postMessage: (batch: Batch) => void } };
 
 /** The worklet's globals: its base class, the registry, and the context's sample counter. */
@@ -49,5 +49,21 @@ describe("CaptureWorkletProcessor", () => {
         expect(batches[0].pcm[0]).toBe(0.5);
         expect(batches[1].pcm[4799]).toBe(0); // Unplugged: silence, counted.
         expect(batches[3].pcm[4799]).toBe(0.5); // Two channels mixed down.
+        expect(batches.map((b) => b.heard)).toEqual([true, true, true, true]);
+    });
+
+    it("says which batches no microphone was connected for, so they go as silence", () => {
+        if (!scope.processor) throw new Error("not registered");
+        const processor = new scope.processor();
+        const batches: Batch[] = [];
+        processor.port.postMessage = (batch) => batches.push(batch);
+        scope.currentFrame = 0;
+
+        run(processor, 50, () => [[new Float32Array(128).fill(0.5)]]); // 6 400 samples on air.
+        run(processor, 100, () => [[]]); // 12 800 off air.
+        run(processor, 38, () => [[new Float32Array(128).fill(0.5)]]); // Back on air.
+
+        // [0, 4800) on air; [4800, 9600) partly; [9600, 14400) and [14400, 19200) off; [19200, 24000) partly.
+        expect(batches.map((b) => b.heard)).toEqual([true, true, false, false, true]);
     });
 });
