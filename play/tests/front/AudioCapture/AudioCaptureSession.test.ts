@@ -48,7 +48,10 @@ describe("AudioCaptureSession batches", () => {
         vi.unstubAllGlobals();
     });
 
-    /** An encoder that outputs a batch's five packets a little later, as WebCodecs does, and drains them on flush. */
+    /**
+     * An encoder that outputs a batch's five packets a little later, as WebCodecs does, and drains them on flush, plus
+     * one packet past the last batch: Chromium's flush pads the encoder's lookahead into one more 20 ms packet.
+     */
     class LateEncoder {
         state = "unconfigured";
         private pending: ReturnType<typeof setTimeout>[] = [];
@@ -61,7 +64,9 @@ describe("AudioCaptureSession batches", () => {
         configure() {
             this.state = "configured";
         }
+        private end: number | undefined;
         encode(data: { timestamp: number }) {
+            this.end = data.timestamp + 100_000;
             const output = () => {
                 for (let i = 0; i < 5; i++) {
                     this.init.output({
@@ -76,6 +81,10 @@ describe("AudioCaptureSession batches", () => {
         }
         flush() {
             this.drain();
+            if (this.end !== undefined) {
+                this.init.output({ timestamp: this.end, byteLength: 1, copyTo: () => undefined });
+                this.end = undefined;
+            }
             return Promise.resolve();
         }
         close() {
