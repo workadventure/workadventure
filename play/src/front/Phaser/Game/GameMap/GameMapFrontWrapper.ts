@@ -968,26 +968,6 @@ export class GameMapFrontWrapper {
         ) {
             return false;
         }
-        const playersPositions = [
-            ...Array.from(this.scene.getRemotePlayersRepository().getPlayers().values()).map(
-                (player) => player.position,
-            ),
-            this.scene.CurrentPlayer.getPosition(),
-        ];
-
-        // check if position is not occupied by a WOKA
-        for (const position of playersPositions) {
-            if (
-                MathUtils.isOverlappingWithRectangle(position, {
-                    x: topLeftX,
-                    y: topLeftY,
-                    width: this.getTileDimensions().width,
-                    height: this.getTileDimensions().height,
-                })
-            ) {
-                return false;
-            }
-        }
 
         if (ignoreCollisionGrid) {
             return true;
