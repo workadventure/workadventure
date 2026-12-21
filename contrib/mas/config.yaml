@@ -116,11 +116,13 @@ upstream_oauth2:
     scope: "openid email profile"
     fetch_userinfo: true
     claims_imports:
+      # As in production: no "Create Account" page at the first sign-in, and the name follows the provider.
+      skip_confirmation: true
       localpart:
         action: require
         template: "{{ user.email.split('@')[0] }}"
       displayname:
-        action: suggest
+        action: force
         template: "{{ user.name }}"
       email:
         action: suggest

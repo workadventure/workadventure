@@ -147,6 +147,18 @@ class MatrixApi {
      * localpart: the first of them to sign in to Matrix gets @john.doe, the other one @john.doe1.
      */
     public async getUserIdOfOidcSubject(subject: string): Promise<string> {
+        if (masAdminAccessToken) {
+            // With MAS, the link between the OIDC subject and the account is MAS's, not Synapse's.
+            const localpart = dockerCompose(
+                `exec -T mas-postgres psql -U mas -d mas -tAc "SELECT u.username FROM upstream_oauth_links l JOIN users u ON u.user_id = l.user_id WHERE l.subject = '${subject.replace(/'/g, "''")}'"`,
+            )
+                .toString()
+                .trim();
+            if (!localpart) {
+                throw new Error(`MAS has no account linked to the OIDC subject ${subject}`);
+            }
+            return `@${localpart}:${matrix_domain}`;
+        }
         await this.ensureAdminAccessToken();
         const response = await axios.get<{ user_id: string }>(
             `${matrix_server_url}/_synapse/admin/v1/auth_providers/oidc-oidc-server-mock/users/${subject}`,
@@ -222,6 +234,9 @@ class MatrixApi {
             if (!token) {
                 throw new Error(`MAS issued no token for ${userId}`);
             }
+            // An ordinary token of the user, whose messages and state events Synapse rate-limits: tests that send
+            // several in a row got a 429 with MAS.
+            await this.overrideRateLimitForUser(userId);
             return token;
         }
         try {

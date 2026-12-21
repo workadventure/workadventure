@@ -4,27 +4,18 @@ import Map from "../utils/map";
 import { oidcMatrixUserLogin } from "../utils/oidc";
 import { getPage } from "../utils/auth";
 import { isMobile } from "../utils/isMobile";
-import { matrix_domain, matrix_server_url } from "../utils/urls";
+import { matrix_server_url } from "../utils/urls";
 import ChatUtils from "./chatUtils";
+import matrixApi from "./matrixApi";
 
 test.setTimeout(120000);
 
-const PASSWORD = "MediaSenderPassword1";
 // 2x2 red PNG.
 const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==",
     "base64",
 );
 const FILE_CONTENT = "Matrix authenticated media check\n";
-
-async function login(user: string, password: string): Promise<string> {
-    const response = await axios.post<{ access_token: string }>(`${matrix_server_url}/_matrix/client/v3/login`, {
-        type: "m.login.password",
-        identifier: { type: "m.id.user", user },
-        password,
-    });
-    return response.data.access_token;
-}
 
 function authHeaders(token: string, contentType?: string) {
     return { headers: { Authorization: `Bearer ${token}`, ...(contentType ? { "Content-Type": contentType } : {}) } };
@@ -47,13 +38,8 @@ test.describe("Matrix chat media @oidc @matrix @nowebkit", () => {
         const sender = `media_sender_${suffix}`;
         const roomName = `Media_${suffix}`;
 
-        const adminToken = await login("admin", "MySecretPassword");
-        await axios.put(
-            `${matrix_server_url}/_synapse/admin/v2/users/${encodeURIComponent(`@${sender}:${matrix_domain}`)}`,
-            { password: PASSWORD, displayname: "Media Sender" },
-            authHeaders(adminToken),
-        );
-        const senderToken = await login(sender, PASSWORD);
+        // Created through MatrixApi, which also works when MAS owns the accounts (no password login there).
+        const { token: senderToken } = await matrixApi.createUser(sender, "Media Sender");
 
         const imageUri = await upload(senderToken, PNG, "image/png", "red.png");
         const fileUri = await upload(senderToken, Buffer.from(FILE_CONTENT), "text/plain", "notes.txt");
@@ -108,11 +94,7 @@ test.describe("Matrix chat media @oidc @matrix @nowebkit", () => {
         await expect
             .poll(async () => (myUserId = await page.evaluate(() => localStorage.getItem("matrixUserId"))))
             .toBeTruthy();
-        await axios.post(
-            `${matrix_server_url}/_synapse/admin/v1/join/${encodedRoomId}`,
-            { user_id: myUserId },
-            authHeaders(adminToken),
-        );
+        await matrixApi.joinRoomAs(myUserId ?? "", roomId);
 
         // The room avatar in the room list.
         const roomEntry = page.getByTestId(roomName);
