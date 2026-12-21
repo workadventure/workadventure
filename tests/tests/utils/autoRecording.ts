@@ -1,8 +1,11 @@
 import { execFileSync } from "child_process";
 import { findContainer } from "./containers";
 
-/** Every object under this prefix of the recordings bucket, read from inside the audio recorder (it has the S3 keys). */
-export async function readRecordings(prefix: string): Promise<Record<string, Buffer>> {
+/**
+ * The objects under this prefix of the recordings bucket whose key ends with `suffix`, read from inside the audio
+ * recorder (it has the S3 keys).
+ */
+export async function readRecordings(prefix: string, suffix = ""): Promise<Record<string, Buffer>> {
     const recorder = await findContainer("audio-recorder");
     const script = `
         import { S3Client, ListObjectsV2Command, GetObjectCommand } from "@aws-sdk/client-s3";
@@ -17,6 +20,7 @@ export async function readRecordings(prefix: string): Promise<Record<string, Buf
         do {
             const page = await s3.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET, Prefix: ${JSON.stringify(prefix)}, ContinuationToken }));
             for (const { Key } of page.Contents ?? []) {
+                if (!Key.endsWith(${JSON.stringify(suffix)})) continue;
                 const object = await s3.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key }));
                 out[Key] = Buffer.from(await object.Body.transformToByteArray()).toString("base64");
             }
@@ -44,31 +48,27 @@ export type ManifestTrack = {
 };
 export type Manifest = { meetingId: string; startedAt: string; endedAt: string; tracks: ManifestTrack[] };
 
-/** The meetings of a room that started after this instant: their manifest, and the objects of their folder. */
-export async function meetingsSince(
+/** The latest meeting of a room that started after this instant: its manifest, and the objects of its folder. */
+export async function latestMeetingSince(
     roomSegment: string,
     sinceMs: number,
-): Promise<{ manifest: Manifest; files: Record<string, Buffer> }[]> {
-    const objects = await readRecordings("auto-recordings/");
-    return Object.entries(objects).flatMap(([key, body]) => {
-        if (!key.endsWith("/manifest.json") || !key.includes(`/${roomSegment}/`)) return [];
-        const manifest = JSON.parse(String(body)) as Manifest;
-        if (Date.parse(manifest.startedAt) < sinceMs) return [];
-        const folder = key.slice(0, -"manifest.json".length);
-        return [
-            {
-                manifest,
-                files: Object.fromEntries(Object.entries(objects).filter(([other]) => other.startsWith(folder))),
-            },
-        ];
-    });
+): Promise<{ manifest: Manifest; files: Record<string, Buffer> } | undefined> {
+    const manifests = Object.entries(await readRecordings("auto-recordings/", "/manifest.json"))
+        .filter(([key]) => key.includes(`/${roomSegment}/`))
+        .map(([key, body]) => ({ key, manifest: JSON.parse(String(body)) as Manifest }))
+        .filter(({ manifest }) => Date.parse(manifest.startedAt) >= sinceMs)
+        .sort((a, b) => Date.parse(a.manifest.startedAt) - Date.parse(b.manifest.startedAt));
+    const latest = manifests[manifests.length - 1];
+    if (!latest) return undefined;
+    const folder = latest.key.slice(0, -"manifest.json".length);
+    return { manifest: latest.manifest, files: await readRecordings(folder) };
 }
 
 /**
  * What an Ogg Opus file says of itself (RFC 7845): the pre-skip of its OpusHead and, from the granule position of its
  * last page, how long it plays.
  */
-export function oggOpusInfo(ogg: Buffer): { preSkip: number; durationSeconds: number; pages: number } {
+export function oggOpusInfo(ogg: Buffer): { preSkip: number; durationSeconds: number } {
     let offset = 0;
     let pages = 0;
     let lastGranule = 0;
@@ -90,5 +90,5 @@ export function oggOpusInfo(ogg: Buffer): { preSkip: number; durationSeconds: nu
         pages++;
         offset = body + size;
     }
-    return { preSkip, durationSeconds: (lastGranule - preSkip) / 48000, pages };
+    return { preSkip, durationSeconds: (lastGranule - preSkip) / 48000 };
 }

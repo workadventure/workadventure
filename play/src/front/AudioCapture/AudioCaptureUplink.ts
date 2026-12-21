@@ -1,16 +1,10 @@
 import { AudioIngest } from "@workadventure/messages";
 
 /** The part of a WebSocket the uplink uses, so tests can drive it. */
-export interface UplinkSocket {
-    readonly readyState: number;
-    readonly bufferedAmount: number;
-    binaryType: BinaryType;
-    send(data: Uint8Array): void;
-    close(): void;
-    onopen: ((event: Event) => void) | null;
-    onmessage: ((event: MessageEvent) => void) | null;
-    onclose: ((event: CloseEvent) => void) | null;
-}
+export type UplinkSocket = Pick<
+    WebSocket,
+    "readyState" | "bufferedAmount" | "binaryType" | "send" | "close" | "onopen" | "onmessage" | "onclose"
+>;
 
 export type UplinkOptions = {
     gatewayUrl: string;
@@ -24,13 +18,13 @@ export type UplinkOptions = {
     /** Batches kept unacknowledged (10 per second); past it, new audio is dropped and declared as a gap. */
     maxUnacked?: number;
     /** A clock fit point: performance.now() and the context sample counter at the same instant. */
-    clockNow?: () => { perfNowMs: number; sampleIndex: number };
+    clockNow: () => { perfNowMs: number; sampleIndex: number };
     /** The encoder's own figures, sent in End. */
     encodeStats?: () => { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number };
     /** Called once when no gateway acknowledged the track `unreachableAfterMs` after the first connection. */
-    onUnreachable?: () => void;
+    onUnreachable: () => void;
     unreachableAfterMs?: number;
-    onStopped?: (reason: string) => void;
+    onStopped: (reason: string) => void;
 };
 
 const OPEN = 1;
@@ -131,7 +125,7 @@ export class AudioCaptureUplink {
         const socket = this.socket;
         this.socket = undefined;
         socket?.close();
-        this.options.onStopped?.(reason);
+        this.options.onStopped(reason);
     }
 
     public get pendingBatches(): number {
@@ -185,7 +179,7 @@ export class AudioCaptureUplink {
         if (this.everSentUpTo === 0 && !this.unreachableTimer) {
             this.unreachableTimer = setTimeout(() => {
                 if (!this.ready && !this.stopped) {
-                    this.options.onUnreachable?.();
+                    this.options.onUnreachable();
                 }
             }, this.options.unreachableAfterMs ?? 30_000);
         }
@@ -245,8 +239,7 @@ export class AudioCaptureUplink {
                 break;
             }
             case "pong": {
-                const clock = this.options.clockNow?.();
-                if (!clock) break;
+                const clock = this.options.clockNow();
                 const rttMs = performance.now() - content.pong.clientPerfNowMs;
                 const serverOffsetMs = content.pong.serverTimeMs - (content.pong.clientPerfNowMs + rttMs / 2);
                 this.send({

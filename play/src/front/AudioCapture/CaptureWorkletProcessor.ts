@@ -20,11 +20,8 @@ class CaptureWorkletProcessor extends AudioWorkletProcessor {
         }
         this.heard ||= channels.length > 0;
         for (let i = 0; i < length; i++) {
-            let sample = 0;
-            for (const channel of channels) {
-                sample += channel[i] / channels.length;
-            }
-            this.buffer[this.filled++] = sample;
+            // The node takes one channel (channelCountMode "explicit"): the browser mixes the microphone down.
+            this.buffer[this.filled++] = channels[0]?.[i] ?? 0;
             if (this.filled === BATCH_SAMPLES) {
                 this.port.postMessage(
                     { firstSampleIndex: this.firstSampleIndex, pcm: this.buffer, heard: this.heard },

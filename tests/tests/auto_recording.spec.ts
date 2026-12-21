@@ -6,7 +6,7 @@ import { isMobile } from "./utils/isMobile";
 import { expectLivekitConnectionsCountToBe, expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
 import { findContainer, startContainer, stopContainer } from "./utils/containers";
 import type { Manifest } from "./utils/autoRecording";
-import { meetingsSince, oggOpusInfo } from "./utils/autoRecording";
+import { latestMeetingSince, oggOpusInfo } from "./utils/autoRecording";
 
 // The mock admin of docker-compose.e2e.yml records the rooms under /_/auto-recording*/, and the back captures in the
 // browsers (AUTO_RECORDING_CAPTURE=browser). The manifest comes 90 s after the meeting.
@@ -17,17 +17,18 @@ test.setTimeout(300_000);
 
 /** The room's latest meeting since then, once the back wrote its manifest. */
 async function waitForTheMeeting(sinceMs: number): Promise<{ manifest: Manifest; files: Record<string, Buffer> }> {
-    let meetings: { manifest: Manifest; files: Record<string, Buffer> }[] = [];
+    let meeting: { manifest: Manifest; files: Record<string, Buffer> } | undefined;
     await expect
         .poll(
             async () => {
-                meetings = await meetingsSince(ROOM_SEGMENT, sinceMs);
-                return meetings.length;
+                meeting = await latestMeetingSince(ROOM_SEGMENT, sinceMs);
+                return meeting !== undefined;
             },
             { timeout: 180_000, intervals: [10_000] },
         )
-        .toBeGreaterThan(0);
-    return meetings[meetings.length - 1];
+        .toBe(true);
+    if (!meeting) throw new Error("No meeting");
+    return meeting;
 }
 
 test.describe("Automatic recording captured in the browser @docker @local @nomobile @nofirefox @nowebkit", () => {

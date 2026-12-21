@@ -72,7 +72,7 @@ export class AudioCaptureController {
                 }),
             onUnreachable: () => this.started(trackId, encoder, "gateway_unreachable"),
             onStopped: (reason) => {
-                if (reason !== "ENDED" && reason !== "ended") {
+                if (reason !== "ENDED") {
                     console.warn(`Audio capture of ${trackId} stopped: ${reason}`);
                 }
                 const failure = failureOf(reason);
@@ -121,7 +121,6 @@ export class AudioCaptureController {
 export function failureOf(stopReason: string): string {
     switch (stopReason) {
         case "ENDED":
-        case "ended":
         case "REPLACED":
             return "";
         case "TOKEN_INVALID":

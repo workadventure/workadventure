@@ -50,6 +50,7 @@ function setup(maxUnacked?: number) {
         requestToken,
         onStopped,
         onUnreachable,
+        clockNow: () => ({ perfNowMs: 0, sampleIndex: 0 }),
         openSocket: () => {
             const socket = new FakeSocket();
             sockets.push(socket);

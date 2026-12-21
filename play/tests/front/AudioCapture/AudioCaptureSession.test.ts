@@ -109,6 +109,7 @@ describe("AudioCaptureSession batches", () => {
             token: "token-1",
             microphone: { subscribe: () => () => undefined },
             requestToken: () => undefined,
+            onUnreachable: () => undefined,
             onStopped: () => undefined,
         });
         const sent: string[] = [];

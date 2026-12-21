@@ -38,7 +38,7 @@ describe("CaptureWorkletProcessor", () => {
 
         const microphone = () => [[new Float32Array(128).fill(0.5)]];
         const unplugged = () => [[]];
-        const otherDevice = () => [[new Float32Array(128).fill(0.25), new Float32Array(128).fill(0.75)]];
+        const otherDevice = () => [[new Float32Array(128).fill(0.75)]];
         run(processor, 50, microphone);
         run(processor, 50, unplugged);
         run(processor, 50, otherDevice);
@@ -48,7 +48,7 @@ describe("CaptureWorkletProcessor", () => {
         expect(batches.every((b) => b.pcm.length === 4800)).toBe(true);
         expect(batches[0].pcm[0]).toBe(0.5);
         expect(batches[1].pcm[4799]).toBe(0); // Unplugged: silence, counted.
-        expect(batches[3].pcm[4799]).toBe(0.5); // Two channels mixed down.
+        expect(batches[3].pcm[4799]).toBe(0.75); // Another microphone.
         expect(batches.map((b) => b.heard)).toEqual([true, true, true, true]);
     });
 

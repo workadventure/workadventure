@@ -47,7 +47,7 @@ export class AudioCaptureSession {
             microphone: Readable<MediaStream | undefined>;
             requestToken: () => void;
             /** The gateway has not answered for a while: the capture goes on trying. */
-            onUnreachable?: () => void;
+            onUnreachable: () => void;
             onStopped: (reason: string) => void;
         },
     ) {
@@ -142,7 +142,7 @@ export class AudioCaptureSession {
             // The gateway is gone for good: what is not acknowledged now is lost (accepted, like a closed tab).
             this.endTimer = setTimeout(() => this.close("end-timeout"), END_TIMEOUT_MS);
         } else {
-            this.close("ended");
+            this.close("ENDED");
         }
     }
 
