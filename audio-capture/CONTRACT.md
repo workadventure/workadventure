@@ -4,9 +4,11 @@ Browser-side audio capture replaces the LiveKit egress used by the auto-record (
 Each speaker's browser encodes its own microphone in Opus and streams it over a WebSocket to `audio-gateway`,
 which stores it in Redis Streams; `audio-recorder` reads Redis and writes one Ogg Opus file per track to S3.
 
-Two candidates implement `audio-gateway` + `audio-recorder`, one in TypeScript (`audio-capture/ts/`), one in Go
-(`audio-capture/go/`). They are compared with the shared bench (`audio-capture/bench/`). **Only what is described
-here is frozen.** Everything else (internal Redis keys and formats, code layout, libraries) is each candidate's choice.
+The TypeScript candidate won the bakeoff against Go and now lives in the monorepo as the `audio-gateway/` and
+`audio-recorder/` workspaces (shared code in `libs/audio-capture-shared/`, protocol in
+`messages/protos/audio_ingest.proto`). The shared bench (`audio-capture/bench/`) builds and checks them; CI runs its
+`correctness` scenario. **Only what is described here is frozen.** Everything else (internal Redis keys and formats,
+code layout, libraries) is the implementation's choice.
 
 ## 1. Deliverables of a candidate
 
@@ -30,6 +32,7 @@ The build context is the candidate directory only: no dependency on the npm work
 | `METRICS_PORT` | both | `GET /metrics` (Prometheus text) and `GET /healthz` (200 when ready). Default `9090`. |
 | `REDIS_URL` | both | e.g. `redis://redis:6379`. |
 | `AUDIO_JWT_PUBLIC_KEY_FILE` | gateway | Path to the PEM (SPKI) ES256 public key. |
+| `MAX_CONNECTIONS` | gateway | Open WebSockets above which an instance answers `503` to new upgrades, so the browser retries elsewhere. Default `2000`. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET` | recorder | Path-style S3 (RustFS in the bench). |
 | `SEGMENT_SECONDS` | recorder | Max audio duration a recorder keeps unwritten to S3. Default `60`. |
 | `TRACK_IDLE_TIMEOUT_SECONDS` | recorder | A track with no new batch, no `End` and no live connection for this long is finalized as if ended. Default `120`. |
@@ -43,7 +46,8 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 | `audio_gateway_connections` | gauge | gateway |
 | `audio_gateway_batches_total` | counter | gateway: batches made durable |
 | `audio_gateway_ack_latency_seconds` | histogram | gateway: batch received → its ack sent |
-| `audio_gateway_rejections_total{reason}` | counter | gateway: one per `Stop` sent, `reason` = enum name in lower case |
+| `audio_gateway_rejections_total{reason}` | counter | gateway: one per `Stop` sent, `reason` = enum name in lower case, plus `overloaded` for upgrades refused by `MAX_CONNECTIONS` |
+| `audio_gateway_tracks_opened_total{encoder}` | counter | gateway: accepted `Hello`s, `encoder` = `webcodecs`, `wasm` or `unknown` |
 | `audio_recorder_tracks_active` | gauge | recorder |
 | `audio_recorder_files_written_total` | counter | recorder: final `.ogg` files |
 | `audio_recorder_bytes_written_total` | counter | recorder: bytes PUT to S3, segments included |
@@ -124,7 +128,9 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
   "firstSampleIndex": 0,
   "sampleCount": 2880000,
   "lostSamples": [[480000, 489600]],
-  "clock": { "a": 1.000041, "b": 1763390000123.4, "uncertaintyMs": 12.5 }
+  "clock": { "a": 1.000041, "b": 1763390000123.4, "uncertaintyMs": 12.5 },
+  "encoder": "webcodecs",
+  "stats": { "encodeMsPerSecondP50": 2.1, "encodeMsPerSecondP95": 6.4, "resentBatches": 3, "droppedSamples": 0 }
 }
 ```
 
@@ -132,6 +138,8 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
   Muted batches are not lost.
 - `clock`: fit of `serverTimeMs = a × (sampleIndex / 48) + b` over the track's `SyncPoint`s
   (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.
+- `encoder`: `Hello.encoder` (`webcodecs`, `wasm`, or `unknown` for any other value).
+- `stats`: `End.stats` as sent by the browser, `null` when the track ended without a clean `End` (idle timeout).
 
 ### Durability and timing
 
