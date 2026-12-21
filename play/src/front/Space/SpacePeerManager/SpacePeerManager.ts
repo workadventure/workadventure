@@ -30,10 +30,10 @@ import { gameManager } from "../../Phaser/Game/GameManager";
 import type { Streamable } from "../Streamable";
 import { deriveSwitchStore } from "../../Stores/InterruptorStore";
 import { playOnSelectedOutput } from "../../WebRtc/AudioOutputManager";
+import { AudioCaptureController } from "../../AudioCapture/AudioCaptureController";
 import { DefaultCommunicationState } from "./DefaultCommunicationState";
 import { CommunicationMessageType } from "./CommunicationMessageType";
 import { WebRTCState } from "./WebRTCState";
-import { AudioCaptureController } from "../../AudioCapture/AudioCaptureController";
 import { LivekitState } from "./LivekitState";
 
 export const debug = Debug("SpacePeerManager");

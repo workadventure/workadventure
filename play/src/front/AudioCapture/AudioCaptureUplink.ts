@@ -3,6 +3,7 @@ import { AudioIngest } from "@workadventure/messages";
 /** The part of a WebSocket the uplink uses, so tests can drive it. */
 export interface UplinkSocket {
     readonly readyState: number;
+    readonly bufferedAmount: number;
     binaryType: BinaryType;
     send(data: Uint8Array): void;
     close(): void;
@@ -15,32 +16,52 @@ export type UplinkOptions = {
     gatewayUrl: string;
     trackId: string;
     preSkip: number;
+    /** "webcodecs" or "wasm": told to the gateway in Hello. */
+    encoder: string;
     /** A fresh token is needed to reconnect: the back answers through `setToken`. */
     requestToken: () => void;
     openSocket?: (url: string) => UplinkSocket;
-    /** Batches kept for a reconnection before giving up (10 per second). */
+    /** Batches kept unacknowledged (10 per second); past it, new audio is dropped and declared as a gap. */
     maxUnacked?: number;
     /** A clock fit point: performance.now() and the context sample counter at the same instant. */
     clockNow?: () => { perfNowMs: number; sampleIndex: number };
+    /** The encoder's own figures, sent in End. */
+    encodeStats?: () => { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number };
     onStopped?: (reason: string) => void;
 };
 
 const OPEN = 1;
 const PING_EVERY_MS = 10_000;
 const RECONNECT_DELAY_MS = 2_000;
+/** Stop handing batches to the socket above this, until it drained below the low mark (LiveKit's 1 MiB / 64 KiB). */
+const HIGH_WATER_BYTES = 1024 * 1024;
+const LOW_WATER_BYTES = 64 * 1024;
+/** Ten minutes of batches. */
+const DEFAULT_MAX_UNACKED = 6000;
+const PACKET_SAMPLES = 960;
 
 /**
  * The browser side of audio-capture/CONTRACT.md for one track: numbers the batches, keeps them until acknowledged,
  * replays them after a reconnection, pings for the clock, and ends with End once everything is durable.
- * No timer drives the sending (background tabs throttle them): batches go out as the worklet produces them.
+ * No timer drives the sending (background tabs throttle them): batches go out as the worklet produces them, as long
+ * as the socket keeps up (`bufferedAmount`). When the buffer is full, new audio is dropped rather than numbered: the
+ * next batch comes with a later `firstSampleIndex`, which the recorder writes as a gap.
  */
 export class AudioCaptureUplink {
     private socket: UplinkSocket | undefined;
     private ready = false;
     private nextSeq = 1;
     private readonly unacked = new Map<number, Uint8Array>();
+    /** Highest seq handed to the current socket. */
+    private sentUpTo = 0;
+    /** Highest seq ever handed to a socket: sending one at or below it again is a resend. */
+    private everSentUpTo = 0;
+    private congested = false;
+    private resentBatches = 0;
+    private droppedSamples = 0;
     private token: string | undefined;
     private ending = false;
+    private endSent = false;
     private stopped = false;
     private lastPingMs = -Infinity;
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -59,21 +80,23 @@ export class AudioCaptureUplink {
         if (this.stopped || this.ending) {
             return;
         }
-        const seq = this.nextSeq++;
-        const bytes = AudioIngest.AudioClientMessage.encode({
-            message: {
-                $case: "frames",
-                frames: { seq, firstSampleIndex, opus, silence: false, sampleCount: 0 },
-            },
-        }).finish();
-        this.unacked.set(seq, bytes);
-        if (this.unacked.size > (this.options.maxUnacked ?? 6000)) {
-            // Ten minutes without the gateway: the gap could not be filled anyway.
-            this.stop("buffer-full");
+        if (this.unacked.size >= (this.options.maxUnacked ?? DEFAULT_MAX_UNACKED)) {
+            // The gateway has been gone too long: keep what is buffered, give up this audio.
+            this.droppedSamples += opus.length * PACKET_SAMPLES;
             return;
         }
+        const seq = this.nextSeq++;
+        this.unacked.set(
+            seq,
+            AudioIngest.AudioClientMessage.encode({
+                message: {
+                    $case: "frames",
+                    frames: { seq, firstSampleIndex, opus, silence: false, sampleCount: 0 },
+                },
+            }).finish(),
+        );
+        this.flush();
         if (this.ready) {
-            this.socket?.send(bytes);
             this.pingIfDue();
         }
     }
@@ -104,6 +127,44 @@ export class AudioCaptureUplink {
         return this.unacked.size;
     }
 
+    public get stats(): AudioIngest.CaptureStats {
+        return {
+            encodeMsPerSecondP50: 0,
+            encodeMsPerSecondP95: 0,
+            ...this.options.encodeStats?.(),
+            resentBatches: this.resentBatches,
+            droppedSamples: this.droppedSamples,
+        };
+    }
+
+    /** Hands the socket the unacknowledged batches it has not had yet, while it keeps up. */
+    private flush(): void {
+        const socket = this.socket;
+        if (!this.ready || !socket) {
+            return;
+        }
+        if (this.congested && socket.bufferedAmount > LOW_WATER_BYTES) {
+            return;
+        }
+        this.congested = false;
+        for (const [seq, bytes] of this.unacked) {
+            if (seq <= this.sentUpTo) {
+                continue;
+            }
+            if (socket.bufferedAmount > HIGH_WATER_BYTES) {
+                this.congested = true;
+                return;
+            }
+            socket.send(bytes);
+            this.sentUpTo = seq;
+            if (seq <= this.everSentUpTo) {
+                this.resentBatches++;
+            } else {
+                this.everSentUpTo = seq;
+            }
+        }
+    }
+
     private connect(): void {
         const token = this.token;
         if (!token) {
@@ -114,6 +175,7 @@ export class AudioCaptureUplink {
         socket.binaryType = "arraybuffer";
         this.socket = socket;
         this.ready = false;
+        this.endSent = false;
         socket.onopen = () => {
             socket.send(
                 AudioIngest.AudioClientMessage.encode({
@@ -124,6 +186,7 @@ export class AudioCaptureUplink {
                             trackId: this.options.trackId,
                             sampleRate: 48000,
                             preSkip: this.options.preSkip,
+                            encoder: this.options.encoder,
                         },
                     },
                 }).finish(),
@@ -153,11 +216,12 @@ export class AudioCaptureUplink {
                     this.unacked.delete(seq);
                 }
                 if (!this.ready) {
+                    // The first ack of a connection: resend from what the gateway has.
                     this.ready = true;
-                    for (const bytes of this.unacked.values()) {
-                        this.socket?.send(bytes);
-                    }
+                    this.congested = false;
+                    this.sentUpTo = content.ack.seq;
                 }
+                this.flush();
                 this.sendEndIfDone();
                 break;
             }
@@ -188,8 +252,9 @@ export class AudioCaptureUplink {
     }
 
     private sendEndIfDone(): void {
-        if (this.ending && this.ready && this.unacked.size === 0) {
-            this.send({ $case: "end", end: { lastSeq: this.nextSeq - 1 } });
+        if (this.ending && !this.endSent && this.ready && this.unacked.size === 0) {
+            this.endSent = true;
+            this.send({ $case: "end", end: { lastSeq: this.nextSeq - 1, stats: this.stats } });
         }
     }
 

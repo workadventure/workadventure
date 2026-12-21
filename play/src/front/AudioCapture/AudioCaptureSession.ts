@@ -7,6 +7,13 @@ const PACKET_SAMPLES = 960;
 const PACKETS_PER_BATCH = 5;
 /** libopus' lookahead at 48 kHz, when the encoder does not give its OpusHead. */
 const DEFAULT_PRE_SKIP = 312;
+/** `resume()` may never settle (no user gesture yet, iOS): the worklet starts counting whenever it does. */
+const RESUME_TIMEOUT_MS = 200;
+/** How long `stop()` waits for the gateway to acknowledge everything before leaving anyway. */
+const END_TIMEOUT_MS = 10_000;
+
+/** How the browser encodes Opus: "webcodecs", or "none" when it cannot (the WASM fallback comes next). */
+export type CaptureEncoder = "webcodecs" | "none";
 
 type WorkletBatch = { firstSampleIndex: number; pcm: Float32Array<ArrayBuffer> };
 
@@ -26,6 +33,8 @@ export class AudioCaptureSession {
     private packetsFirstSampleIndex = 0;
     private stopping = false;
     private closed = false;
+    private endTimer: ReturnType<typeof setTimeout> | undefined;
+    private readonly encodeTimes = new EncodeTimes();
 
     constructor(
         private readonly options: {
@@ -54,16 +63,22 @@ export class AudioCaptureSession {
         });
     }
 
-    public static async isSupported(): Promise<boolean> {
-        if (typeof AudioEncoder === "undefined") {
-            return false;
+    /** Whether this browser has a WebCodecs Opus encoder; a browser that throws on the question has none. */
+    public static async chooseEncoder(): Promise<CaptureEncoder> {
+        try {
+            if (typeof AudioEncoder === "undefined") {
+                return "none";
+            }
+            const { supported } = await AudioEncoder.isConfigSupported({
+                codec: "opus",
+                sampleRate: SAMPLE_RATE,
+                numberOfChannels: 1,
+            });
+            return supported === true ? "webcodecs" : "none";
+        } catch (error) {
+            console.warn("Audio capture: AudioEncoder.isConfigSupported failed", error);
+            return "none";
         }
-        const { supported } = await AudioEncoder.isConfigSupported({
-            codec: "opus",
-            sampleRate: SAMPLE_RATE,
-            numberOfChannels: 1,
-        });
-        return supported === true;
     }
 
     public async start(): Promise<void> {
@@ -83,7 +98,12 @@ export class AudioCaptureSession {
         mute.gain.value = 0;
         this.worklet.connect(mute).connect(this.context.destination);
         this.streamUnsubscriber = this.options.microphone.subscribe((stream) => this.plug(stream));
-        await this.context.resume();
+        await Promise.race([
+            this.context.resume(),
+            new Promise<void>((resolve) => {
+                setTimeout(resolve, RESUME_TIMEOUT_MS);
+            }),
+        ]);
     }
 
     /** The token the back sent after `requestToken`: reconnects the gateway. */
@@ -113,6 +133,8 @@ export class AudioCaptureSession {
         this.sendPackets();
         if (this.uplink) {
             this.uplink.end();
+            // The gateway is gone for good: what is not acknowledged now is lost (accepted, like a closed tab).
+            this.endTimer = setTimeout(() => this.close("end-timeout"), END_TIMEOUT_MS);
         } else {
             this.close("ended");
         }
@@ -144,7 +166,9 @@ export class AudioCaptureSession {
             timestamp: (firstSampleIndex * 1e6) / SAMPLE_RATE,
             data: pcm,
         });
+        const startedAt = performance.now();
         this.encoder.encode(data);
+        this.encodeTimes.add(performance.now() - startedAt, pcm.length);
         data.close();
     }
 
@@ -175,6 +199,8 @@ export class AudioCaptureSession {
             gatewayUrl: this.options.gatewayUrl,
             trackId: this.options.trackId,
             preSkip,
+            encoder: "webcodecs",
+            encodeStats: () => this.encodeTimes.percentiles(),
             requestToken: this.options.requestToken,
             clockNow: () => {
                 const { contextTime, performanceTime } = this.context.getOutputTimestamp();
@@ -198,6 +224,7 @@ export class AudioCaptureSession {
         }
         this.closed = true;
         this.stopping = true;
+        clearTimeout(this.endTimer);
         this.streamUnsubscriber?.();
         this.streamUnsubscriber = undefined;
         this.unplug();
@@ -226,4 +253,30 @@ export function preSkipOf(metadata: EncodedAudioChunkMetadata | undefined): numb
         return DEFAULT_PRE_SKIP;
     }
     return bytes[10] | (bytes[11] << 8);
+}
+
+/**
+ * Time spent encoding each second of audio, on the main thread: WebCodecs encodes on a thread of its own, so this is
+ * what the page pays (the WASM fallback will pay the whole encoding here). Medians and 95th percentiles go in End.
+ */
+export class EncodeTimes {
+    private readonly perSecond: number[] = [];
+    private currentMs = 0;
+    private currentSamples = 0;
+
+    public add(ms: number, samples: number): void {
+        this.currentMs += ms;
+        this.currentSamples += samples;
+        if (this.currentSamples >= SAMPLE_RATE) {
+            this.perSecond.push((this.currentMs * SAMPLE_RATE) / this.currentSamples);
+            this.currentMs = 0;
+            this.currentSamples = 0;
+        }
+    }
+
+    public percentiles(): { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number } {
+        const sorted = [...this.perSecond].sort((a, b) => a - b);
+        const at = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+        return { encodeMsPerSecondP50: at(0.5), encodeMsPerSecondP95: at(0.95) };
+    }
 }

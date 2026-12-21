@@ -5,6 +5,7 @@ import { AudioCaptureUplink } from "../../../src/front/AudioCapture/AudioCapture
 
 class FakeSocket implements UplinkSocket {
     readyState = 0;
+    bufferedAmount = 0;
     binaryType: BinaryType = "blob";
     sent: AudioIngest.AudioClientMessage[] = [];
     closed = false;
@@ -27,14 +28,14 @@ class FakeSocket implements UplinkSocket {
     }
     drop(): void {
         this.readyState = 3;
-        this.onclose?.(new CloseEvent("close"));
+        this.onclose?.(new Event("close") as CloseEvent);
     }
     framesSeqs(): number[] {
         return this.sent.flatMap((m) => (m.message?.$case === "frames" ? [m.message.frames.seq] : []));
     }
 }
 
-function setup() {
+function setup(maxUnacked?: number) {
     const sockets: FakeSocket[] = [];
     const requestToken = vi.fn();
     const onStopped = vi.fn();
@@ -42,6 +43,9 @@ function setup() {
         gatewayUrl: "wss://gateway/audio",
         trackId: "track-1",
         preSkip: 312,
+        encoder: "webcodecs",
+        maxUnacked,
+        encodeStats: () => ({ encodeMsPerSecondP50: 1.5, encodeMsPerSecondP95: 4 }),
         requestToken,
         onStopped,
         openSocket: () => {
@@ -65,7 +69,7 @@ describe("AudioCaptureUplink", () => {
         socket.open();
         expect(socket.sent[0].message).toMatchObject({
             $case: "hello",
-            hello: { token: "token-1", trackId: "track-1" },
+            hello: { token: "token-1", trackId: "track-1", preSkip: 312, encoder: "webcodecs" },
         });
         expect(socket.framesSeqs()).toEqual([]);
 
@@ -108,10 +112,70 @@ describe("AudioCaptureUplink", () => {
         expect(sockets[0].sent.some((m) => m.message?.$case === "end")).toBe(false);
 
         sockets[0].receive({ $case: "ack", ack: { seq: 1 } });
-        expect(sockets[0].sent.at(-1)?.message).toEqual({ $case: "end", end: { lastSeq: 1 } });
+        expect(sockets[0].sent.at(-1)?.message).toEqual({
+            $case: "end",
+            end: {
+                lastSeq: 1,
+                stats: { encodeMsPerSecondP50: 1.5, encodeMsPerSecondP95: 4, resentBatches: 0, droppedSamples: 0 },
+            },
+        });
 
         sockets[0].receive({ $case: "stop", stop: { reason: AudioIngest.Stop_Reason.ENDED } });
         expect(onStopped).toHaveBeenCalledWith("ENDED");
         expect(sockets[0].closed).toBe(true);
+    });
+
+    it("counts the batches it sends again after a cut", () => {
+        vi.useFakeTimers();
+        const { uplink, sockets } = setup();
+        uplink.setToken("token-1");
+        sockets[0].open();
+        sockets[0].receive({ $case: "ack", ack: { seq: 0 } });
+        uplink.sendFrames(0, packet(1));
+        uplink.sendFrames(960, packet(2));
+        sockets[0].drop();
+        uplink.setToken("token-2");
+        sockets[1].open();
+        sockets[1].receive({ $case: "ack", ack: { seq: 0 } });
+
+        expect(sockets[1].framesSeqs()).toEqual([1, 2]);
+        expect(uplink.stats.resentBatches).toBe(2);
+        vi.useRealTimers();
+    });
+
+    it("holds the batches while the socket is congested, and sends them once it drained", () => {
+        const { uplink, sockets } = setup();
+        uplink.setToken("token-1");
+        const socket = sockets[0];
+        socket.open();
+        socket.receive({ $case: "ack", ack: { seq: 0 } });
+        socket.bufferedAmount = 2 * 1024 * 1024;
+        uplink.sendFrames(0, packet(1));
+        uplink.sendFrames(960, packet(2));
+        expect(socket.framesSeqs()).toEqual([]);
+
+        socket.bufferedAmount = 512 * 1024; // Still above the low mark.
+        uplink.sendFrames(1920, packet(3));
+        expect(socket.framesSeqs()).toEqual([]);
+
+        socket.bufferedAmount = 0;
+        uplink.sendFrames(2880, packet(4));
+        expect(socket.framesSeqs()).toEqual([1, 2, 3, 4]);
+        expect(uplink.stats.resentBatches).toBe(0);
+    });
+
+    it("keeps a bounded buffer: past it, new audio is dropped and becomes a gap, not a hole in seq", () => {
+        const { uplink, sockets } = setup(2);
+        uplink.setToken("token-1");
+        uplink.sendFrames(0, packet(1));
+        uplink.sendFrames(960, packet(2));
+        uplink.sendFrames(1920, [new Uint8Array([3]), new Uint8Array([3])]); // Dropped: the buffer holds 2.
+        sockets[0].open();
+        sockets[0].receive({ $case: "ack", ack: { seq: 2 } });
+        uplink.sendFrames(3840, packet(4));
+
+        const frames = sockets[0].sent.flatMap((m) => (m.message?.$case === "frames" ? [m.message.frames] : []));
+        expect(frames.map((f) => [f.seq, f.firstSampleIndex])).toEqual([[3, 3840]]);
+        expect(uplink.stats.droppedSamples).toBe(1920);
     });
 });

@@ -4,7 +4,10 @@ import type { SpaceInterface } from "../Space/SpaceInterface";
 import { localStreamStoreForPublishing } from "../Stores/MediaStore";
 import { deriveSwitchStore } from "../Stores/InterruptorStore";
 import { effectiveNoiseSuppressionProviderStore, noiseSuppressionEnabledStore } from "../Stores/NoiseSuppressionStore";
-import { AudioCaptureSession } from "./AudioCaptureSession";
+import { AudioCaptureSession, type CaptureEncoder } from "./AudioCaptureSession";
+
+/** The page's one capture: one AudioContext and one microphone stream for the whole page. */
+let active: AudioCaptureSession | undefined;
 
 /**
  * Captures our microphone for the automatic recording when the back asks for it (audioCaptureStartMessage), in LiveKit
@@ -45,12 +48,16 @@ export class AudioCaptureController {
             this.session.capture.setToken(token); // The answer to our token request after a cut.
             return;
         }
-        if (!(await AudioCaptureSession.isSupported())) {
-            // ponytail: no WebCodecs Opus (Safari < 26, old Firefox) = not recorded; a WASM encoder goes behind this check.
+        const encoder = await AudioCaptureSession.chooseEncoder();
+        if (encoder === "none") {
+            // No WebCodecs Opus (old Safari, old Firefox): the WASM fallback comes in its own PR. The back lists us
+            // in the manifest with encoder "none".
             console.warn("Audio capture: this browser cannot encode Opus, the meeting is recorded without us");
+            this.started(trackId, encoder);
             return;
         }
-        await this.session?.capture.stop();
+        // One capture per page: a capture asked by another space takes the place of ours.
+        const previous = [active, this.session?.capture];
         const capture = new AudioCaptureSession({
             gatewayUrl,
             trackId,
@@ -67,10 +74,19 @@ export class AudioCaptureController {
                 if (this.session?.capture === capture) {
                     this.session = undefined;
                 }
+                if (active === capture) {
+                    active = undefined;
+                }
             },
         });
         this.session = { trackId, capture };
+        active = capture;
+        await Promise.all(previous.map((session) => session?.stop() ?? Promise.resolve()));
         await capture.start();
+        this.started(trackId, encoder);
+    }
+
+    private started(trackId: string, encoder: CaptureEncoder): void {
         this.space.emitBackEvent({
             event: {
                 $case: "audioCaptureStartedMessage",
@@ -80,6 +96,8 @@ export class AudioCaptureController {
                     noiseSuppression: get(noiseSuppressionEnabledStore)
                         ? get(effectiveNoiseSuppressionProviderStore)
                         : "none",
+                    encoder,
+                    browser: "", // The pusher fills it from the User-Agent.
                 },
             },
         });
