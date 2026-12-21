@@ -914,7 +914,7 @@ export class GameMapFrontWrapper {
             }
             this.invalidateCollisionGrid({ modifiedLayer: phaserLayer });
         } else {
-            console.error("The layer '" + layer + "' does not exist (or is not a tilelaye).");
+            console.error("The layer '" + layer + "' does not exist (or is not a tilelayer).");
         }
     }
 
@@ -994,13 +994,11 @@ export class GameMapFrontWrapper {
                     continue;
                 }
                 if (
-                    !this.scene
-                        .getGameMapFrontWrapper()
-                        .isSpaceAvailable(
-                            topLeftPos.x + x * tileDim.width,
-                            topLeftPos.y + y * tileDim.height,
-                            ignoreCollisionGrid,
-                        )
+                    !this.isSpaceAvailable(
+                        topLeftPos.x + x * tileDim.width,
+                        topLeftPos.y + y * tileDim.height,
+                        ignoreCollisionGrid,
+                    )
                 ) {
                     return false;
                 }
@@ -1053,16 +1051,7 @@ export class GameMapFrontWrapper {
         if (yIndex >= height || yIndex < 0 || xIndex >= width || xIndex < 0) {
             return false;
         }
-        // MeetingRoom and PersonalDesk tiles only weigh on pathfinding
-        const tileType = this.collisionGrid[yIndex][xIndex];
-        if (
-            tileType !== PathTileType.Walkable &&
-            tileType !== PathTileType.MeetingRoom &&
-            tileType !== PathTileType.PersonalDesk
-        ) {
-            return false;
-        }
-        return true;
+        return this.collisionGrid[yIndex][xIndex] === PathTileType.Collider;
     }
 
     public isOutOfMapBounds(topLeftX: number, topLeftY: number, width = 0, height = 0): boolean {
