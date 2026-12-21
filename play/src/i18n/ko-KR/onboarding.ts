@@ -116,6 +116,10 @@ export default {
             text: "이 버튼을 클릭하거나 {keys} 키를 누르세요. 수락한 사람은 나와 함께 걷습니다.",
             textWithoutKey: "이 버튼을 클릭하세요. 수락한 사람은 나와 함께 걷습니다.",
         },
+        resize: {
+            title: "비디오 크게 보기",
+            text: "이 핸들을 아래로 드래그하면 비디오 공간이 넓어집니다.",
+        },
     },
     mapEditor: {
         selectObject: {

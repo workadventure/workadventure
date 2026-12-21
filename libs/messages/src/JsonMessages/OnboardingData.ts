@@ -56,6 +56,11 @@ export const BuiltinOnboardingAnchor = z.union([
       "Pencil of a screen share, on its tile or enlarged, before drawing starts",
     ),
   z
+    .literal("conversation.resizeHandle")
+    .describe(
+      "Handle under the videos that resizes them (in a conversation, while standing still)",
+    ),
+  z
     .literal("mapMenu.editMap")
     .describe(
       "Map editor entry (in the Tools menu), for users who can edit the map",
@@ -434,6 +439,7 @@ export const BuiltinTourId = z.union([
     .literal("wa.conversation.recording")
     .describe("Tip: recording a conversation"),
   z.literal("wa.conversation.follow").describe("Tip: asking people to follow"),
+  z.literal("wa.conversation.resize").describe("Tip: resizing the videos"),
   z
     .literal("wa.navigation.talkTo")
     .describe("Tip: walking up to someone from the user list"),

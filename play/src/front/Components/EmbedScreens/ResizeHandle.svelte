@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
 
     interface Props {
         minHeight: number;
@@ -68,6 +69,7 @@
 <div
     bind:this={dragHandle}
     data-testid={dataTestid}
+    {@attach onboarding("conversation.resizeHandle")}
     class="group/resize-handle relative drag-handle mx-auto mt-3 w-40 h-1 outline outline-4 outline-contrast bg-white cursor-ns-resize transition-colors rounded-lg select-none"
 >
     <div

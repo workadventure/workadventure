@@ -39,6 +39,7 @@ const CONVERSATION_TIPS = [
     ANNOTATE_TIP_ID,
     "wa.conversation.recording",
     "wa.conversation.raiseHand",
+    "wa.conversation.resize",
 ];
 const TUTORIAL_ID = "wa.tutorial";
 const ANNOUNCEMENT_ID = "wa.announcement.v1.35";
@@ -307,7 +308,12 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         // The map editor tour would start first, on the Tools menu, and the other tips of the bubble could.
         await reloadWithState(page, {
             firstVisit: localDateDaysAgo(1),
-            items: overBut(undefined, [TOUR_ID, "wa.conversation.screenShare", "wa.conversation.pictureInPicture"]),
+            items: overBut(undefined, [
+                TOUR_ID,
+                "wa.conversation.screenShare",
+                "wa.conversation.pictureInPicture",
+                "wa.conversation.resize",
+            ]),
             used: [],
         });
         await Map.teleportToPosition(page, 5 * 32, 5 * 32);
@@ -327,6 +333,41 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         await expect.poll(async () => (await readOnboardingState(page))?.items[LOCK_TIP_ID]?.status).toBe("done");
     });
 
+    test("The tip on the handle under the videos shows in a bubble, and ends when the user drags it", async ({
+        browser,
+        request,
+    }) => {
+        await resetWamMaps(request);
+        await using page = await getPage(browser, "Admin1", Map.url("empty"), {
+            pageCreatedHook: (newPage) => setFrontEnvVars(newPage, { ONBOARDING_START_DELAY: 0 }),
+            keepOnboardingTips: true,
+        });
+        const popover = page.getByTestId("onboarding-popover");
+
+        // The lock tip comes first on the same day, in the same bubble.
+        await reloadWithState(page, {
+            firstVisit: localDateDaysAgo(1),
+            items: overBut(undefined, [TOUR_ID, LOCK_TIP_ID]),
+            used: [],
+        });
+        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
+        await using bob = await getPage(browser, "Bob", Map.url("empty"));
+        await Map.teleportToPosition(bob, 5 * 32, 5 * 32);
+
+        await expect(popover).toContainText("Make the videos bigger", { timeout: 30_000 });
+        const handle = page.getByTestId("resize-handle");
+        await expect(handle).toHaveAttribute("data-onboarding-highlight");
+        // Down, below the handle, which sits under a single row of videos.
+        await handle.hover();
+        await page.mouse.down();
+        await page.mouse.move(640, 450, { steps: 5 });
+        await page.mouse.up();
+        await expect(popover).toBeHidden();
+        await expect
+            .poll(async () => (await readOnboardingState(page))?.items["wa.conversation.resize"]?.status)
+            .toBe("done");
+    });
+
     test("A tip of the Help menu that cannot start here starts in the next bubble, if the user asks for it", async ({
         browser,
         request,
@@ -343,6 +384,7 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
                 LOCK_TIP_ID,
                 "wa.conversation.screenShare",
                 "wa.conversation.pictureInPicture",
+                "wa.conversation.resize",
             ]),
             used: [],
         });
