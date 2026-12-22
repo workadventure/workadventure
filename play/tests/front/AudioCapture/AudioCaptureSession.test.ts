@@ -319,6 +319,32 @@ describe("AudioCaptureSession when the browser suspends its context", () => {
         expect(indexes).toEqual([0, 4800, 9600 + 480_000, 14400 + 480_000]);
     });
 
+    it("gives no clock point until the first batch after a pause, then one that includes it", async () => {
+        const { session, context, page, batch } = await startedSession();
+        const internals = session as unknown as {
+            createUplink(preSkip: number): { options: { clockNow: () => { sampleIndex: number } | undefined } };
+        };
+        const { clockNow } = internals.createUplink(312).options;
+        context.allowed = true;
+        page.dispatchEvent(new Event("keydown"));
+        await batch(0);
+        context.currentTime = 0.1;
+        expect(clockNow()?.sampleIndex).toBe(4800);
+
+        context.allowed = false;
+        context.become("interrupted");
+        expect(clockNow()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(10_000);
+        context.allowed = true;
+        page.dispatchEvent(new Event("pointerdown"));
+        expect(context.state).toBe("running");
+        expect(clockNow()).toBeUndefined();
+
+        await batch(4800);
+        context.currentTime = 0.2;
+        expect(clockNow()?.sampleIndex).toBe(9600 + 480_000);
+    });
+
     it("leaves the context alone once stopped", async () => {
         const { session, context, page } = await startedSession();
         await session.stop();

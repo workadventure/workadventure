@@ -303,6 +303,11 @@ export class AudioCaptureSession {
             requestToken: this.options.requestToken,
             onUnreachable: this.options.onUnreachable,
             clockNow: () => {
+                if (this.paused || this.context.state !== "running") {
+                    // Until the first batch after a pause, its length is not in the index yet: the recorder would see
+                    // the clock ahead of the audio, and fill the pause a second time.
+                    return undefined;
+                }
                 const { contextTime, performanceTime } = this.context.getOutputTimestamp();
                 return {
                     perfNowMs: performanceTime ?? performance.now(),

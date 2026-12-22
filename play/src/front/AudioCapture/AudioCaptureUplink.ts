@@ -17,8 +17,11 @@ export type UplinkOptions = {
     openSocket?: (url: string) => UplinkSocket;
     /** Batches kept unacknowledged (10 per second); past it, new audio is dropped and declared as a gap. */
     maxUnacked?: number;
-    /** A clock fit point: performance.now() and the context sample counter at the same instant. */
-    clockNow: () => { perfNowMs: number; sampleIndex: number };
+    /**
+     * A clock fit point: performance.now() and the track's sample counter at the same instant, or undefined while the
+     * counter stands still.
+     */
+    clockNow: () => { perfNowMs: number; sampleIndex: number } | undefined;
     /** The encoder's own figures, sent in End. */
     encodeStats?: () => { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number };
     /** Called once when no gateway acknowledged the track `unreachableAfterMs` after the first connection. */
@@ -252,6 +255,9 @@ export class AudioCaptureUplink {
             }
             case "pong": {
                 const clock = this.options.clockNow();
+                if (!clock) {
+                    break;
+                }
                 const rttMs = performance.now() - content.pong.clientPerfNowMs;
                 const serverOffsetMs = content.pong.serverTimeMs - (content.pong.clientPerfNowMs + rttMs / 2);
                 this.send({

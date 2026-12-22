@@ -40,6 +40,10 @@ function setup(maxUnacked?: number) {
     const requestToken = vi.fn();
     const onStopped = vi.fn();
     const onUnreachable = vi.fn();
+    const clockNow = vi.fn((): { perfNowMs: number; sampleIndex: number } | undefined => ({
+        perfNowMs: 0,
+        sampleIndex: 0,
+    }));
     const uplink = new AudioCaptureUplink({
         gatewayUrl: "wss://gateway/audio",
         trackId: "track-1",
@@ -50,14 +54,14 @@ function setup(maxUnacked?: number) {
         requestToken,
         onStopped,
         onUnreachable,
-        clockNow: () => ({ perfNowMs: 0, sampleIndex: 0 }),
+        clockNow,
         openSocket: () => {
             const socket = new FakeSocket();
             sockets.push(socket);
             return socket;
         },
     });
-    return { uplink, sockets, requestToken, onStopped, onUnreachable };
+    return { uplink, sockets, requestToken, onStopped, onUnreachable, clockNow };
 }
 
 const packet = (n: number) => [new Uint8Array([n])];
@@ -152,6 +156,20 @@ describe("AudioCaptureUplink", () => {
         vi.advanceTimersByTime(60_000);
         expect(reached.onUnreachable).not.toHaveBeenCalled();
         vi.useRealTimers();
+    });
+
+    it("answers a Pong with a SyncPoint, but not while the sample counter stands still", () => {
+        const { uplink, sockets, clockNow } = setup();
+        uplink.setToken("token-1");
+        const socket = sockets[0];
+        socket.open();
+        const syncs = () => socket.sent.filter((m) => m.message?.$case === "sync").length;
+        socket.receive({ $case: "pong", pong: { clientPerfNowMs: 0, serverTimeMs: 0 } });
+        expect(syncs()).toBe(1);
+
+        clockNow.mockReturnValue(undefined);
+        socket.receive({ $case: "pong", pong: { clientPerfNowMs: 0, serverTimeMs: 0 } });
+        expect(syncs()).toBe(1);
     });
 
     it("ends once everything is acknowledged and stops on the gateway's Stop", () => {

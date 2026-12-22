@@ -94,6 +94,7 @@ possibly on different gateway instances.
    within 50 ms of a batch becoming durable. Never ack before durable.
 5. `Ping` → `Pong` immediately, without waiting for Redis. `serverTimeMs` = Unix epoch ms.
 6. `SyncPoint` is stored with the track (durable with the same guarantee as batches, not acknowledged on its own).
+   The client sends none while its sample counter stands still (a suspended audio context).
 7. `End{lastSeq}`: once every batch `<= lastSeq` is durable, the server sends `Ack{lastSeq}`, then
    `Stop{ENDED}`, and closes. The track is then finalized by a recorder.
 8. Two live connections for the same `trackId` must never store a batch twice or out of order, whichever
