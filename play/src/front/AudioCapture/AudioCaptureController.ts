@@ -15,6 +15,8 @@ import { AudioCaptureSession, type CaptureEncoder } from "./AudioCaptureSession"
  */
 export class AudioCaptureController {
     private session: { trackId: string; capture: AudioCaptureSession } | undefined;
+    /** The capture the back wants now, known before `session` is: a Stop may come while `start` is still waiting. */
+    private wantedTrackId: string | undefined;
     private readonly subscriptions: Subscription[];
     private readonly microphone = derived(
         deriveSwitchStore(localStreamStoreForPublishing, this.space.isStreamingAudioStore),
@@ -29,6 +31,9 @@ export class AudioCaptureController {
                 );
             }),
             space.observePrivateEvent("audioCaptureStopMessage").subscribe(({ audioCaptureStopMessage }) => {
+                if (this.wantedTrackId === audioCaptureStopMessage.trackId) {
+                    this.wantedTrackId = undefined;
+                }
                 if (this.session?.trackId === audioCaptureStopMessage.trackId) {
                     this.session.capture.stop().catch((error: unknown) => console.error("Audio capture: stop", error));
                 }
@@ -40,15 +45,22 @@ export class AudioCaptureController {
         for (const subscription of this.subscriptions) {
             subscription.unsubscribe();
         }
+        this.wantedTrackId = undefined;
         this.session?.capture.stop().catch((error: unknown) => console.error("Audio capture: stop", error));
     }
 
     private async start({ gatewayUrl, trackId, token }: { gatewayUrl: string; trackId: string; token: string }) {
-        if (this.session?.trackId === trackId) {
-            this.session.capture.setToken(token); // The answer to our token request after a cut.
+        if (this.wantedTrackId === trackId) {
+            this.session?.capture.setToken(token); // The answer to our token request after a cut.
             return;
         }
+        // After every await below: a Stop, `destroy()` or another Start may have come meanwhile.
+        this.wantedTrackId = trackId;
+        await this.session?.capture.stop();
         const encoder = await AudioCaptureSession.chooseEncoder();
+        if (this.wantedTrackId !== trackId) {
+            return;
+        }
         if (encoder === "none") {
             // No WebCodecs Opus (old Safari, old Firefox): the WASM fallback comes in its own PR. The back lists us
             // in the manifest with encoder "none".
@@ -56,11 +68,14 @@ export class AudioCaptureController {
             this.started(trackId, "none", "no_encoder");
             return;
         }
-        if (await microphoneDenied()) {
+        const denied = await microphoneDenied();
+        if (this.wantedTrackId !== trackId) {
+            return;
+        }
+        if (denied) {
             this.started(trackId, "none", "permission_denied");
             return;
         }
-        const previous = this.session?.capture;
         const capture = new AudioCaptureSession({
             gatewayUrl,
             trackId,
@@ -85,16 +100,20 @@ export class AudioCaptureController {
             },
         });
         this.session = { trackId, capture };
-        await previous?.stop();
         try {
             await capture.start();
         } catch (error) {
+            if (this.wantedTrackId !== trackId) {
+                return; // Stopped while starting: its AudioContext was closed under it.
+            }
             console.error("Audio capture: could not start", error);
             this.started(trackId, encoder, "other");
             await capture.stop();
             return;
         }
-        this.started(trackId, encoder);
+        if (this.wantedTrackId === trackId) {
+            this.started(trackId, encoder);
+        }
     }
 
     /** Tells the back the capture runs, or why it cannot (`failure`): the back counts both, see AutoRecordingMetrics. */
