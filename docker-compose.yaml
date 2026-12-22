@@ -1,6 +1,6 @@
 services:
   reverse-proxy:
-    image: traefik:v3.6.1
+    image: ghcr.io/traefik/traefik:v3.6.1
     expose:
       - "8080"
     ports:
@@ -495,7 +495,7 @@ services:
     # flag even over http: Chromium and Firefox accept them on *.localhost, WebKit (Safari) drops them, so the chat's
     # Matrix login does not complete in Safari on this http stack. The e2e tests skip WebKit for the @matrix specs.
     # Fixed upstream by https://github.com/element-hq/synapse/pull/19309 once it is merged.
-    image: matrixdotorg/synapse:v1.166.0
+    image: ghcr.io/element-hq/synapse:v1.166.0
     entrypoint: /data/start.sh
     labels:
       - "traefik.enable=true"

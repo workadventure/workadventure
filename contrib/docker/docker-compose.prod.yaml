@@ -1,6 +1,6 @@
 services:
   reverse-proxy:
-    image: traefik:v3.6.1
+    image: ghcr.io/traefik/traefik:v3.6.1
     command:
       - --log.level=${LOG_LEVEL}
       - --providers.docker
