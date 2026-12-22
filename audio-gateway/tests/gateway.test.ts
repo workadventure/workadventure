@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { test, vi } from "vitest";
 import {
     AudioClientMessage,
-    AudioFrames,
+    type AudioFrames,
     AudioServerMessage,
     Stop_Reason,
     type CaptureStats,
