@@ -1,24 +1,50 @@
 # Documentation screenshots
 
-Each `<topic>.shots.ts` script drives the local stack and writes the screenshots of one doc page straight into `docs/`. Under each image, the page has a comment pointing back to its script:
+The screenshots of `docs/` are taken by Playwright scripts, so that anybody can take them again when the interface changes.
+A script is in the same folder as its images:
 
-```md
-![](../images/editor/megaphone_menu.png)
-<!-- screenshot: tests/docs-screenshots/megaphone.shots.ts -->
+```
+docs/map-building/images/editor/
+├── area-editor.shots.mts      takes the three images below
+├── area_editor.png
+├── focusable_property.png
+└── silent_property.png
 ```
 
-These are not tests: they sit outside the E2E `testDir`, so CI never runs them.
+- **A script writes only in its own folder**, and can take several images. Group the images that need the same steps, not
+  those of the same page: an image can be used by several pages.
+- **It names each image in full**, in plain text: `shot(page, "silent_property.png")`. To find the script of an image, or
+  the pages that show it, search its name: `git grep silent_property.png docs`.
+- An image that no script names was made by hand. When you retake one, write its script.
 
-## Refreshing screenshots after a design change
+This folder holds what the scripts share: the Playwright configuration and `helpers.ts`. The scripts are not tests, and CI
+does not run them. The documentation site only reads the `.md` and `.mdx` files of `docs/`.
 
-From the repository root, with the local stack running and `DEBUG_MODE=false` on `play` (otherwise Phaser draws magenta physics boxes around every Woka):
+## Taking the screenshots again
+
+With the local stack running and `DEBUG_MODE=false` on `play` (otherwise Phaser draws magenta boxes around every Woka):
 
 ```bash
 DEBUG_MODE=false docker compose up -d --no-deps play   # back to the .env value afterwards: docker compose up -d --no-deps play
-npx playwright test -c tests/docs-screenshots                 # every page
-npx playwright test -c tests/docs-screenshots megaphone       # one page
+cd tests
+npx playwright test -c docs-screenshots                # every image
+npx playwright test -c docs-screenshots area-editor    # one script
 ```
 
-Then `git status docs/` lists the images that changed. Look at each one before committing (a moved button may need its numbered badge adjusted in the script).
+`git status docs/` then lists the images that changed. Look at each one before you commit it.
 
-Scripts that show a camera need `ffmpeg` and read the image or clip from the folder in `WA_DOC_CAMERAS`. Use only images of people who agreed to appear in the public documentation.
+To use a browser of your computer instead of Playwright's, put its path in `CHROME_PATH`.
+
+## Rules
+
+- English interface, the starter map (`putMap`), the name "David".
+- A numbered badge per step (`badge`), with the number of the step in the page, or a red frame around the button to click
+  (`frame`).
+- Never the green picture of Chromium's fake camera: keep the camera off, or use `newCameraPage`. It needs `ffmpeg` and
+  reads an image or a clip from the folder in `WA_DOC_CAMERAS`. Only show people who agreed to appear in the public
+  documentation.
+- No toast, tooltip or loading screen.
+- Close a dropdown by clicking next to it: Escape also closes the window it is in.
+- When a panel is taller than the window, use `page.setViewportSize`. When the image is mostly the map, a height of 800 or
+  900 avoids an empty band below it.
+- Fix the script rather than the image: a change made by hand is lost the next time.

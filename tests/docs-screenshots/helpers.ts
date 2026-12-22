@@ -1,24 +1,49 @@
-// Shared helpers for the documentation screenshot scripts (*.shots.ts).
+// Shared helpers for the documentation screenshot scripts (*.shots.mts, next to their images in docs/).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 import type { APIRequestContext, Browser, Locator, Page } from "@playwright/test";
+import AdmZip from "adm-zip";
+import { closeOnboardingWhenShown } from "../tests/utils/auth";
 import { map_storage_url, play_url } from "../tests/utils/urls";
 
-// Screenshots are written straight into docs/, at the path the Markdown references.
-const DOCS_DIR = fileURLToPath(new URL("../../docs/", import.meta.url));
+const STARTER_MAP_DIR = fileURLToPath(new URL("../../maps/starter/", import.meta.url));
 
 export type Clip = { x: number; y: number; width: number; height: number };
 
 // Top of the screen (action bar + video tiles).
 export const TOP: Clip = { x: 0, y: 0, width: 1280, height: 330 };
 
+// The starter map as a zip, without its script, whose pop-ups would hide the page.
+function starterMap(): Buffer {
+    const map = JSON.parse(readFileSync(join(STARTER_MAP_DIR, "map.json"), "utf8")) as {
+        properties: { name: string }[];
+        tilesets: { image: string }[];
+    };
+    const zip = new AdmZip();
+    map.properties = map.properties.filter(({ name }) => name !== "script");
+    for (const tileset of map.tilesets) {
+        zip.addLocalFile(join(STARTER_MAP_DIR, tileset.image));
+        tileset.image = basename(tileset.image);
+    }
+    zip.addFile("starter.tmj", Buffer.from(JSON.stringify(map)));
+    return zip.toBuffer();
+}
+
 // Fresh map on every run, so settings start from scratch. Use a docs-<topic>/ path of your own:
 // never another session's map or an E2E map.
 export async function putMap(request: APIRequestContext, wam: string) {
+    // Without a directory, map-storage would delete all the other maps
+    const upload = await request.post(new URL("upload", map_storage_url).toString(), {
+        multipart: {
+            directory: dirname(wam),
+            file: { name: "map.zip", mimeType: "application/zip", buffer: starterMap() },
+        },
+    });
+    expect(upload.ok()).toBeTruthy();
     const response = await request.put(new URL(wam, map_storage_url).toString(), {
         multipart: {
             file: {
@@ -27,7 +52,7 @@ export async function putMap(request: APIRequestContext, wam: string) {
                 buffer: Buffer.from(
                     JSON.stringify({
                         version: "1.0.0",
-                        mapUrl: "http://maps.workadventure.localhost/starter/map.json",
+                        mapUrl: "./starter.tmj",
                         areas: [],
                         entities: {},
                         entityCollections: [
@@ -51,13 +76,12 @@ export async function putMap(request: APIRequestContext, wam: string) {
 export async function newPage(browser: Browser): Promise<Page> {
     const context = await browser.newContext({
         permissions: ["microphone", "camera"],
+        locale: "en-US",
         viewport: { width: 1280, height: 1080 },
         deviceScaleFactor: 2,
     });
     const page = await context.newPage();
-    await page.addLocatorHandler(page.getByTestId("onboarding-button-welcome-skip"), async () => {
-        await page.getByTestId("onboarding-button-welcome-skip").click();
-    });
+    await closeOnboardingWhenShown(page);
     return page;
 }
 
@@ -65,6 +89,7 @@ export async function newPage(browser: Browser): Promise<Page> {
 // The Chromium flag applies to the whole browser: one browser per person. Close with page.context().browser()?.close().
 export async function newCameraPage(cameraName: string): Promise<Page> {
     const browser = await chromium.launch({
+        executablePath: process.env.CHROME_PATH,
         args: [
             "--use-fake-ui-for-media-stream",
             "--use-fake-device-for-media-stream",
@@ -97,6 +122,8 @@ function camera(name: string): string {
     return y4m;
 }
 
+// Enters without an account. For an account, call one of the helpers of ../tests/utils/oidc.ts next: the user of
+// oidcAdminTagLogin() can edit maps.
 export async function enter(page: Page, wam: string, name: string) {
     await page.goto(new URL(`/~/${wam}`, play_url).toString());
     await page.getByTestId("loginSceneNameInput").fill(name);
@@ -132,19 +159,45 @@ export async function badge(page: Page, target: Locator, n: number, below = fals
     await badgeAt(page, below ? box.x + box.width / 2 : box.x, below ? box.y + box.height + 4 : box.y, n);
 }
 
-// docsPath is relative to docs/, e.g. "map-building/images/editor/megaphone_menu.png".
-export async function shot(page: Page, docsPath: string, clip?: Clip) {
-    const file = join(DOCS_DIR, docsPath);
-    mkdirSync(dirname(file), { recursive: true });
+// Red frame around the button to click. Drawn inside the button, so that its container does not cut it.
+export async function frame(target: Locator, shown = true) {
+    await target.evaluate((element: HTMLElement, shown) => {
+        element.style.boxShadow = shown ? "inset 0 0 0 3px #e5352b" : "";
+    }, shown);
+}
+
+// The panels are translucent: a close-up of one is only readable without the map behind it.
+export async function showMap(page: Page, shown: boolean) {
+    await page.evaluate((shown) => {
+        document.querySelectorAll<HTMLElement>("#game canvas").forEach((canvas) => {
+            canvas.style.visibility = shown ? "" : "hidden";
+        });
+    }, shown);
+}
+
+// Writes the image next to the script that calls it. Give the whole file name, in plain text: a search for the name of
+// an image must find its script.
+export async function shot(page: Page, fileName: string, clip?: Clip) {
+    await page.mouse.move(1, 1); // No tooltip nor hover style
     await page.waitForTimeout(700);
-    await page.screenshot({ path: file, clip });
+    await page.screenshot({ path: join(dirname(test.info().file), fileName), clip });
     await page.evaluate(() => document.querySelectorAll(".docs-badge").forEach((e) => e.remove()));
 }
 
+// The smallest rectangle that holds every element of the target.
 export async function clipOf(target: Locator, margin = 0): Promise<Clip> {
-    const box = await target.boundingBox();
-    if (!box) throw new Error("no box for clip");
-    return { x: box.x - margin, y: box.y - margin, width: box.width + 2 * margin, height: box.height + 2 * margin };
+    const boxes = (await Promise.all((await target.all()).map((element) => element.boundingBox()))).filter(
+        (box) => box !== null,
+    );
+    if (boxes.length === 0) throw new Error("no box for clip");
+    const x = Math.min(...boxes.map((box) => box.x)) - margin;
+    const y = Math.min(...boxes.map((box) => box.y)) - margin;
+    return {
+        x,
+        y,
+        width: Math.max(...boxes.map((box) => box.x + box.width)) + margin - x,
+        height: Math.max(...boxes.map((box) => box.y + box.height)) + margin - y,
+    };
 }
 
 // Fallback when the play container cannot be recreated with DEBUG_MODE=false: hides the magenta boxes
