@@ -107,6 +107,19 @@ describe("entitiesFileMigration", () => {
         expect(collection.items).toEqual([{ ...item, category: "other" }]);
     });
 
+    it("keeps an item without its properties when it does not know one of them", () => {
+        const item = {
+            name: "Rocket",
+            category: "games",
+            tags: [],
+            properties: [{ type: "launch" }],
+            variants: [{ id: "1", direction: "Down", color: "red", imagePath: "a.png" }],
+        };
+        const collection = entitiesFileMigration.migrate({ version: "2.0", id: "a", name: "A", items: [item] });
+
+        expect(collection.items).toEqual([{ ...item, properties: undefined }]);
+    });
+
     it("rejects a file with an invalid entity", () => {
         expect(() => migrateV0({ ...chair, direction: "front" })).toThrow();
     });

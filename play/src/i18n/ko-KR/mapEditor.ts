@@ -400,6 +400,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         specialTags: {
             customLabel: "사용자 정의",
             mostUsedLabel: "자주 사용됨",
+            interactiveLabel: "상호작용",
         },
         categories: {
             seating: "의자 및 소파",

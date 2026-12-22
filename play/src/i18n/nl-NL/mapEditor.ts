@@ -404,6 +404,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         specialTags: {
             customLabel: "Aangepast",
             mostUsedLabel: "Meest gebruikt",
+            interactiveLabel: "Interactief",
         },
         categories: {
             seating: "Zitmeubels",
