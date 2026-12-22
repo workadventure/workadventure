@@ -223,32 +223,30 @@ test("realign: time the browser did not capture comes back as reported silence",
     ]);
 });
 
-test("realign: a slow drift adds up, noise cancels out, running fast banks no credit", () => {
-    // Sync points a second apart (50 packets), as the capture sends them.
-    const at = (second: number, wallMs: number) => ({
-        sampleIndex: second * 48000,
-        clientPerfNowMs: wallMs,
-        serverOffsetMs: 1_700_000_000_000,
-        rttMs: 10,
-    });
-    const run = (walls: number[]) => {
-        const packets = Array.from({ length: 50 * (walls.length - 1) }, () => new Uint8Array([1]));
+test("realign: a slow drift adds up; a point off alone and a fast context do not", () => {
+    // Sync points a second apart (50 packets), as the capture sends them; `ahead` is how far the wall clock is ahead.
+    const run = (ahead: number[]) => {
+        const packets = Array.from({ length: 50 * (ahead.length - 1) }, () => new Uint8Array([1]));
         const lost: [number, number][] = [];
-        realign(
-            packets,
-            lost,
-            walls.map((wallMs, second) => at(second, wallMs)),
-            0,
-        );
+        const syncs = ahead.map((aheadMs, second) => ({
+            sampleIndex: second * 48000,
+            clientPerfNowMs: second * 1000 + aheadMs,
+            serverOffsetMs: 1_700_000_000_000,
+            rttMs: 10,
+        }));
+        realign(packets, lost, syncs, 0);
         return lost.map(([from, to]) => [from / 960, (to - from) / 960]);
     };
     // 40 ms lost each second, under the tolerance each time: 80 ms (4 packets) go back at seconds 2 and 4.
-    assert.deepEqual(run([0, 1040, 2080, 3120, 4160, 5200]), [
+    assert.deepEqual(run([0, 40, 80, 120, 160, 200]), [
         [100, 4],
         [204, 4],
     ]);
-    // RTT noise, ±50 ms: nothing.
-    assert.deepEqual(run([0, 1050, 1950, 3050, 3950, 5000]), []);
+    // One late timer or RTT spike, up or down (seen in the bench: +95 ms): nothing.
+    assert.deepEqual(run([0, 2, 95, -3, 0, 1]), []);
+    assert.deepEqual(run([0, 2, -95, -3, 0, 1]), []);
+    // A real jump that stays (audio lost for 300 ms) goes back where it happened.
+    assert.deepEqual(run([0, 0, 300, 300, 300]), [[100, 15]]);
     // 500 ms fast, then 200 ms lost: the 200 ms come back but for the 60 ms of tolerance.
-    assert.deepEqual(run([0, 500, 1700]), [[100, 7]]);
+    assert.deepEqual(run([0, -250, -500, -500, -300, -300]), [[200, 7]]);
 });

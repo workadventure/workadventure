@@ -53,11 +53,25 @@ export function decodeSegment(bytes: Buffer): StreamEntry[] {
 const REALIGN_TOLERANCE_MS = 60;
 
 /**
+ * Each value or, inside the series, the median of it and its two neighbours: a point off alone (RTT spike, late
+ * timer) is ignored, a drift or a jump that stays goes through. The last one needs the point before to agree.
+ */
+function steady(values: number[]): number[] {
+    return values.map((value, i) => {
+        const before = values[i - 1];
+        const after = values[i + 1];
+        if (before === undefined) return value;
+        if (after === undefined) return Math.min(before, value);
+        return [before, value, after].sort((a, b) => a - b)[1]!;
+    });
+}
+
+/**
  * Puts back the time the browser did not capture. A browser that misses audio render deadlines (busy machine) sends
  * contiguous sample indexes for less audio than time passed; glued together, the file gets shorter than the meeting
- * and drifts from the other tracks. The wall-clock time beyond the audio time, summed over the sync points, is inserted
- * as silence where the point that takes it past the tolerance stands, and reported in lostSamples. Mutates `packets`
- * and `lostSamples`.
+ * and drifts from the other tracks. The wall-clock time beyond the audio time, since the first sync point or the last
+ * insertion, is inserted as silence where the point that takes it past the tolerance stands, and reported in
+ * lostSamples: a slow drift (a sync point a second, a few ms lost each) adds up. Mutates `packets` and `lostSamples`.
  */
 export function realign(
     packets: Uint8Array[],
@@ -74,19 +88,19 @@ export function realign(
             audioMs: p.sampleIndex / 48,
         }))
         .filter((p) => p.slot <= packets.length);
+    // How far the wall clock is ahead of the audio at each point, against the first one: it grows as audio is lost.
+    const aheadMs = steady(points.map((p) => p.wallMs - p.audioMs));
     const inserts: { slot: number; count: number }[] = [];
-    // Summed from point to point: a slow drift (a sync point a second, a few ms each) adds up until it is more than
-    // RTT noise, and the noise of one interval is paid back by the next.
-    let debtMs = 0;
+    let baseMs = aheadMs[0] ?? 0;
     for (let i = 1; i < points.length; i++) {
-        debtMs += points[i]!.wallMs - points[i - 1]!.wallMs - (points[i]!.audioMs - points[i - 1]!.audioMs);
-        if (debtMs > REALIGN_TOLERANCE_MS) {
-            const count = Math.round(debtMs / 20);
+        const lostMs = aheadMs[i]! - baseMs;
+        if (lostMs > REALIGN_TOLERANCE_MS) {
+            const count = Math.round(lostMs / 20);
             inserts.push({ slot: points[i]!.slot, count });
-            debtMs -= count * 20;
+            baseMs += count * 20;
         }
         // A context running a little fast must not bank credit against the losses that come later.
-        debtMs = Math.max(debtMs, -REALIGN_TOLERANCE_MS);
+        baseMs = Math.min(baseMs, aheadMs[i]! + REALIGN_TOLERANCE_MS);
     }
     // From the end, so earlier slots keep their index.
     for (const { slot, count } of inserts.reverse()) {
