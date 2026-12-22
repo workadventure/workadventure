@@ -105,6 +105,38 @@ describe("AudioCaptureUplink", () => {
         vi.useRealTimers();
     });
 
+    it("asks for the token again until it gets one, and no more once stopped", () => {
+        vi.useFakeTimers();
+        const { uplink, sockets, requestToken } = setup();
+        uplink.setToken("token-1");
+        sockets[0].drop();
+        vi.advanceTimersByTime(2_000);
+        expect(requestToken).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(20_000);
+        expect(requestToken).toHaveBeenCalledTimes(3);
+
+        uplink.setToken("token-2");
+        vi.advanceTimersByTime(60_000);
+        expect(requestToken).toHaveBeenCalledTimes(3);
+
+        sockets[1].drop();
+        vi.advanceTimersByTime(2_000);
+        expect(requestToken).toHaveBeenCalledTimes(4);
+        uplink.stop("test");
+        vi.advanceTimersByTime(60_000);
+        expect(requestToken).toHaveBeenCalledTimes(4);
+        vi.useRealTimers();
+    });
+
+    it("keeps five minutes of batches by default, less than the gateway's Redis stream holds", () => {
+        const { uplink } = setup();
+        for (let i = 0; i < 3100; i++) {
+            uplink.sendSilence(i * 4800, 4800);
+        }
+        expect(uplink.pendingBatches).toBe(3000);
+        expect(uplink.stats.droppedSamples).toBe(100 * 4800);
+    });
+
     it("says once that the gateway is unreachable when no gateway acknowledged it in 30 s", () => {
         vi.useFakeTimers();
         const unreachable = setup();

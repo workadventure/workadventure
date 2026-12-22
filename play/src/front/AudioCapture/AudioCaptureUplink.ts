@@ -30,11 +30,16 @@ export type UplinkOptions = {
 const OPEN = 1;
 const PING_EVERY_MS = 10_000;
 const RECONNECT_DELAY_MS = 2_000;
+/** Without an answer to a token request for this long, ask again: the pusher connection may have been down too. */
+const TOKEN_RETRY_MS = 10_000;
 /** Stop handing batches to the socket above this, until it drained below the low mark (LiveKit's 1 MiB / 64 KiB). */
 const HIGH_WATER_BYTES = 1024 * 1024;
 const LOW_WATER_BYTES = 64 * 1024;
-/** Ten minutes of batches. */
-const DEFAULT_MAX_UNACKED = 6000;
+/**
+ * Five minutes of batches. The gateway's Redis stream keeps about 4000 entries per track (audio-capture/CONTRACT.md,
+ * section 5): a longer catch-up would push out audio the recorder has not copied yet.
+ */
+const DEFAULT_MAX_UNACKED = 3000;
 const PACKET_SAMPLES = 960;
 
 /**
@@ -69,6 +74,7 @@ export class AudioCaptureUplink {
     /** Connects with this token, or reconnects with a fresh one after a cut. */
     public setToken(token: string): void {
         this.token = token;
+        clearTimeout(this.reconnectTimer);
         if (!this.socket && !this.stopped) {
             this.connect();
         }
@@ -215,8 +221,14 @@ export class AudioCaptureUplink {
             }
             this.socket = undefined;
             this.ready = false;
-            this.reconnectTimer = setTimeout(() => this.options.requestToken(), RECONNECT_DELAY_MS);
+            this.reconnectTimer = setTimeout(() => this.askToken(), RECONNECT_DELAY_MS);
         };
+    }
+
+    /** Until `setToken` or `stop`: neither the request nor its answer is sent again by the pusher connection. */
+    private askToken(): void {
+        this.reconnectTimer = setTimeout(() => this.askToken(), TOKEN_RETRY_MS);
+        this.options.requestToken();
     }
 
     private handle(message: AudioIngest.AudioServerMessage): void {
