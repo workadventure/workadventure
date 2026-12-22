@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop -- polling S3 until the recorder is done */
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { parseOgg, SAMPLES_PER_PACKET, SILENCE_PACKET, sleep } from "./lib";
-import type { TrackClient } from "./client";
+import type { SentBatch, TrackClient } from "./client";
 
 const s3 = new S3Client({
     endpoint: process.env.BENCH_S3_ENDPOINT ?? "http://localhost:18000",
@@ -43,37 +43,61 @@ interface Sidecar {
     stats?: { resentBatches?: number } | null;
 }
 
-/** Waits for the track's .ogg and .json, then checks them against what the client produced. Returns the problems. */
+/**
+ * Waits for the track's .ogg and .json, then checks them against what the client produced. Returns the problems. A track
+ * resumed after the idle timeout has several files (`client.files`): together they must hold every batch once.
+ */
 export async function verifyTrack(client: TrackClient, timeoutMs = 60_000): Promise<string[]> {
     const prefix = `${client.fld}/${client.sub}-`;
     const deadline = Date.now() + timeoutMs;
     let keys: string[] = [];
     while (Date.now() < deadline) {
         keys = (await list(prefix)).filter((key) => !key.includes("/.segments/"));
-        if (keys.some((k) => k.endsWith(".ogg")) && keys.some((k) => k.endsWith(".json"))) break;
+        if (keys.length >= 2 * client.files) break;
         await sleep(1000);
     }
-    const oggKeys = keys.filter((k) => k.endsWith(".ogg"));
-    const jsonKeys = keys.filter((k) => k.endsWith(".json"));
-    const [oggKey] = oggKeys;
-    const [jsonKey] = jsonKeys;
-    if (oggKeys.length !== 1 || jsonKeys.length !== 1 || !oggKey || !jsonKey) {
-        return [`${client.trk}: expected 1 .ogg and 1 .json under ${prefix}, found ${JSON.stringify(keys)}`];
+    // <sub>-<startMs>: in time order.
+    const names = [...new Set(keys.map((key) => key.replace(/\.(ogg|json)$/, "")))].sort();
+    if (names.length !== client.files || keys.length !== 2 * client.files) {
+        return [
+            `${client.trk}: expected ${client.files} .ogg and .json under ${prefix}, found ${JSON.stringify(keys)}`,
+        ];
     }
+    const files: { oggKey: string; sidecar: Sidecar }[] = [];
+    for (const name of names) {
+        const sidecar = JSON.parse((await get(`${name}.json`)).toString("utf8")) as Sidecar;
+        files.push({ oggKey: `${name}.ogg`, sidecar });
+    }
+    const problems: string[] = [];
+    for (const [i, { oggKey, sidecar }] of files.entries()) {
+        // Each file starts where the previous one stopped.
+        const from = i === 0 ? 0 : (sidecar.firstSampleIndex ?? 0);
+        const to = files[i + 1]?.sidecar.firstSampleIndex ?? Infinity;
+        const batches = client.batches.filter(({ first }) => first >= from && first < to);
+        problems.push(...(await verifyFile(client, batches, oggKey, sidecar, i === files.length - 1)));
+    }
+    return problems;
+}
 
+async function verifyFile(
+    client: TrackClient,
+    batches: SentBatch[],
+    oggKey: string,
+    sidecar: Sidecar,
+    isLast: boolean,
+): Promise<string[]> {
     const problems: string[] = [];
     const fail = (message: string) => problems.push(`${client.trk}: ${message}`);
-    const sidecar = JSON.parse((await get(jsonKey)).toString("utf8")) as Sidecar;
     const { pages, packets } = parseOgg(await get(oggKey));
 
     // Expected timeline, slot by slot (null = lost).
-    const firstBatch = client.batches[0];
-    const lastBatch = client.batches.at(-1);
+    const firstBatch = batches[0];
+    const lastBatch = batches.at(-1);
     if (!firstBatch || !lastBatch) return [`${client.trk}: the client sent nothing`];
     const origin = firstBatch.first;
     const totalSlots = (lastBatch.first + lastBatch.count * SAMPLES_PER_PACKET - origin) / SAMPLES_PER_PACKET;
     const expected = new Array<Buffer | null>(totalSlots).fill(null);
-    for (const batch of client.batches) {
+    for (const batch of batches) {
         const slot0 = (batch.first - origin) / SAMPLES_PER_PACKET;
         for (let i = 0; i < batch.count; i++) {
             expected[slot0 + i] = batch.silence
@@ -132,7 +156,9 @@ export async function verifyTrack(client: TrackClient, timeoutMs = 60_000): Prom
     if (JSON.stringify(sidecar.lostSamples) !== JSON.stringify(lost)) {
         fail(`json.lostSamples = ${JSON.stringify(sidecar.lostSamples)}, expected ${JSON.stringify(lost)}`);
     }
-    if (typeof sidecar.stats?.resentBatches !== "number") fail(`json.stats = ${JSON.stringify(sidecar.stats)}`);
+    // Only the End of the capture brings the stats.
+    if (isLast && typeof sidecar.stats?.resentBatches !== "number")
+        fail(`json.stats = ${JSON.stringify(sidecar.stats)}`);
     if (!oggKey.endsWith(`-${sidecar.startMs}.ogg`)) fail(`file name does not end with startMs ${sidecar.startMs}`);
     if (client.expectClock) {
         const clock = sidecar.clock;

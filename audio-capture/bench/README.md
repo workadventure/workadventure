@@ -8,6 +8,7 @@ It is a workspace of the monorepo (TypeScript, run with `tsx`) and uses the prot
 npm test                                   # bench self-tests
 npm run bench -- correctness               # 6 tracks, 75 s, mute, lost audio, SyncPoints, both encoders
 npm run bench -- reconnect                 # sockets cut every 10 s
+npm run bench -- outage                    # cut for longer than the idle timeout: every track resumes in a second file
 npm run bench -- crash-gateway             # SIGKILL each gateway once
 npm run bench -- crash-recorder            # SIGKILL each recorder once
 npm run bench -- load --tracks 1000 --duration 300 --procs 4 --gateways 1

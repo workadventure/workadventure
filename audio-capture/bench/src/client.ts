@@ -49,6 +49,8 @@ export class TrackClient {
     /** Batches sent again after a reconnection, reported in End.stats. */
     resent = 0;
     expectClock = false;
+    /** Files the recorder must write: one more per outage longer than its idle timeout. */
+    files = 1;
     ws: WebSocket | undefined;
 
     private readonly histogram: Histogram;
@@ -61,6 +63,7 @@ export class TrackClient {
     private ready = false;
     private ended = false;
     private finished = false;
+    private offline = false;
     private onStop: ((reason: string) => void) | undefined;
 
     constructor(options: TrackClientOptions) {
@@ -81,7 +84,7 @@ export class TrackClient {
     }
 
     private connect(): void {
-        if (this.finished) return;
+        if (this.finished || this.offline) return;
         const url = this.urls[this.urlIndex % this.urls.length] ?? "";
         const ws = new WebSocket(url);
         ws.binaryType = "nodebuffer";
@@ -216,6 +219,16 @@ export class TrackClient {
     /** Simulates a network cut: the socket dies without a close handshake. */
     cut(): void {
         this.ws?.terminate();
+    }
+
+    /** A network outage: the browser keeps recording, and reconnects when it is over. */
+    outage(ms: number): void {
+        this.offline = true;
+        this.cut();
+        setTimeout(() => {
+            this.offline = false;
+            this.connect();
+        }, ms);
     }
 
     /** Stops producing, waits for every batch to be acked, sends End, resolves with the Stop reason. */

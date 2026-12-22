@@ -233,6 +233,20 @@ const scenarios: Record<string, Scenario> = {
         return { clients, histogram, notEnded: await endAll(clients) };
     },
 
+    async outage(fld) {
+        // Cut longer than the idle timeout (shortened, see main): the first file is final before the client is back.
+        const { clients, histogram } = makeClients({ count: 6, fld, urls: GATEWAY_URLS });
+        const d = drive(clients);
+        await sleep(10_000);
+        for (const c of clients) {
+            c.files = 2;
+            c.outage(35_000);
+        }
+        await sleep(45_000);
+        d.stop();
+        return { clients, histogram, notEnded: await endAll(clients) };
+    },
+
     async "crash-gateway"(fld) {
         const { clients, histogram } = makeClients({ count: 20, fld, urls: GATEWAY_URLS });
         const d = drive(clients);
@@ -356,9 +370,12 @@ async function main(): Promise<void> {
     const scenario = positionals[0] ?? "";
     const run = scenarios[scenario];
     if (!run && scenario !== "load") {
-        console.error("usage: npm run bench -- <correctness|reconnect|crash-gateway|crash-recorder|load> [options]");
+        console.error(
+            "usage: npm run bench -- <correctness|reconnect|outage|crash-gateway|crash-recorder|load> [options]",
+        );
         process.exit(2);
     }
+    if (scenario === "outage") process.env.TRACK_IDLE_TIMEOUT_SECONDS ??= "15"; // read by compose.yml
     stackUp();
     await waitHealthy();
     const runId = `${scenario}-${new Date().toISOString().replace(/[:.]/g, "-")}`;

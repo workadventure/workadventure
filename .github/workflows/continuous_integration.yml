@@ -188,6 +188,12 @@ jobs:
         run: npm run bench -- correctness
         working-directory: "audio-capture/bench"
 
+      # The same stack, with every microphone cut for longer than the idle timeout: each track must resume in a second
+      # file, with no batch lost.
+      - name: "Outage scenario"
+        run: npm run bench -- outage
+        working-directory: "audio-capture/bench"
+
       - name: "Logs"
         if: failure()
         run: docker compose -f compose.yml logs --tail=200

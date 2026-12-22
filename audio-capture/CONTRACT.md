@@ -24,7 +24,7 @@ Each service checks its variables at startup with a zod schema (`src/env.ts`). A
 | `MAX_CONNECTIONS` | gateway | Open WebSockets above which an instance answers `503` to new upgrades, so the browser retries elsewhere. Default `2000`. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET` | recorder | Path-style S3 (RustFS in the bench). |
 | `SEGMENT_SECONDS` | recorder | Max audio duration a recorder keeps unwritten to S3. Default `60`. |
-| `TRACK_IDLE_TIMEOUT_SECONDS` | recorder | A track with no new batch, no `End` and no live connection for this long is finalized as if ended. Default `120`. |
+| `TRACK_IDLE_TIMEOUT_SECONDS` | recorder | A track with no new batch, no `End` and no live connection for this long is finalized as if ended; a client that comes back later resumes in a new file. Default `120`. |
 
 Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 s) and log JSON lines to stdout.
 
@@ -92,7 +92,10 @@ possibly on different gateway instances.
    on the same instance.
 9. Limits, per connection:
    - messages larger than 16 KiB → `Stop{PROTOCOL_ERROR}`;
-   - token bucket on received bytes: 12.5 KB/s sustained, 512 KB burst (catch-up after a cut) → `Stop{RATE_LIMITED}`;
+   - token bucket on received bytes: 12.5 KB/s sustained, 2 MiB burst → `Stop{RATE_LIMITED}`. The burst holds a catch-up of
+     5 minutes (3000 batches), the most a client may keep: past it, it drops new audio and leaves a gap;
+   - `Hello.preSkip` above 65535, a batch of more than 50 packets or with an empty one, a silence batch of more than
+     60 s, or a batch that ends past 24 h of samples → `Stop{PROTOCOL_ERROR}`;
    - malformed protobuf, unknown message, `Hello` twice → `Stop{PROTOCOL_ERROR}`.
    Every `Stop` is followed by a close.
 
@@ -106,6 +109,10 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
 ```
 
 `startMs` is the Unix epoch ms at which the gateway made the track's first batch durable.
+
+A client away for longer than `TRACK_IDLE_TIMEOUT_SECONDS` comes back to a track already final. For 24 h, `Hello` still
+answers with its last durable `seq`, and the batches that follow go to **another file** with the same `trackId`, a new
+`startMs` and its own `firstSampleIndex`. Together, the files hold every batch once.
 
 ### The `.ogg`
 
@@ -144,7 +151,8 @@ s3://<S3_BUCKET>/<fld>/<sub>-<startMs>.json
 
 - No acknowledged audio is lost when **any single** gateway or recorder process is killed (`SIGKILL`) at any moment,
   as long as a replacement runs within 5 minutes. Audio older than `SEGMENT_SECONDS` must be on S3 already.
-- Temporary objects (segments) must live under `<fld>/.segments/` and be deleted once the final file is written.
+- Temporary objects (segments) must live under `<fld>/.segments/` and be deleted once the final file is written. The recorder lists them,
+  so its S3 credentials need `ListBucket` on top of get, put and delete.
 - The final `.ogg` and `.json` appear within 30 s of `Stop{ENDED}` (or of the idle timeout).
 
 ## 5. Redis streams (frozen for other consumers)
@@ -157,7 +165,7 @@ writes exactly this; the recorder reads it. Other keys (ownership, locks, offset
 
 | `type` | Other fields | When |
 |---|---|---|
-| `started` | `trk`, `sub`, `fld`, `preSkip`, `startMs` | The first batch of a track became durable (once per track, not per connection). |
+| `started` | `trk`, `sub`, `fld`, `preSkip`, `startMs` | The first batch of a file became durable: once per track, not per connection, and once more each time a track already final resumes (§4). |
 | `ended` | `trk`, `lastSeq` | `End` was handled (after `Ack{lastSeq}`). Not written on an idle timeout. |
 
 **`audio:track:<trk>`**, one stream per track, `MAXLEN ~ 4000` (about 6 minutes of batches and sync points).
@@ -167,6 +175,6 @@ writes exactly this; the recorder reads it. Other keys (ownership, locks, offset
 | `frames` | `seq` (decimal string), `msg` | `msg` = the `AudioFrames` message, protobuf bytes exactly as received. |
 | `sync` | `msg` | `msg` = the `SyncPoint` message, protobuf bytes exactly as received. |
 
-Entries appear in `seq` order, each `seq` once. The recorder may delete `audio:track:<trk>` once the track is final,
+Entries appear in `seq` order, each `seq` once. The recorder may delete `audio:track:<trk>` once the track is final (unless it resumes),
 not earlier than 30 s after its `ended` entry. Each consumer of `audio:tracks` uses its own consumer group
 (`recorders` is the recorder's; the transcriber uses `transcribers`).

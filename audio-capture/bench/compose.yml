@@ -37,7 +37,7 @@ x-recorder: &recorder
     S3_SECRET_ACCESS_KEY: rustfs-secret-access-key
     S3_BUCKET: recordings
     SEGMENT_SECONDS: "60"
-    TRACK_IDLE_TIMEOUT_SECONDS: "120"
+    TRACK_IDLE_TIMEOUT_SECONDS: "${TRACK_IDLE_TIMEOUT_SECONDS:-120}"
   depends_on:
     redis:
       condition: service_healthy
