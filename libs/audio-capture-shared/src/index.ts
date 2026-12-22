@@ -49,7 +49,7 @@ export const META_TTL_MS = 24 * 3600 * 1000;
 
 /** Limits of CONTRACT.md §3.9: the recorder fills the timeline in memory, so a client must not be able to stretch it. */
 const SAMPLES_PER_PACKET = 960;
-const MAX_TRACK_SAMPLES = 24 * 3600 * 48_000;
+export const MAX_TRACK_SAMPLES = 24 * 3600 * 48_000;
 const MAX_SILENCE_SAMPLES = 60 * 48_000;
 const MAX_BATCH_PACKETS = 50;
 export const MAX_PRE_SKIP = 0xffff; // 16 bits in the OpusHead

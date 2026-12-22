@@ -167,6 +167,8 @@ answers with its last durable `seq`, and the batches that follow go to **another
   or because the wall clock ran ahead of the audio by more than 60 ms since the first `SyncPoint` or the last insertion
   (a browser missing audio deadlines on a busy machine): that time is inserted at the point that takes it past 60 ms, so
   the file keeps the meeting's length. A `SyncPoint` off alone among its neighbours is ignored.
+  `SyncPoint`s are the browser's word: one whose server time is more than 60 s outside the track's life (first to last
+  durable batch), or not a number, is ignored. The insertions add at most that life plus 60 s, within the 24 h of §3.9.
   Muted batches are not lost.
 - `clock`: fit of `serverTimeMs = a × (sampleIndex / 48) + b` over the track's `SyncPoint`s
   (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.

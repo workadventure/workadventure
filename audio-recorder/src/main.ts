@@ -244,6 +244,7 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
                 trackId: trk,
                 speaker: meta.sub,
                 startMs: Number(meta.startMs),
+                endMs: Number(meta.seen),
                 preSkip: Number(meta.preSkip),
                 encoder: meta.encoder ?? "unknown",
                 stats: meta.stats ? (JSON.parse(meta.stats) as unknown) : null,
