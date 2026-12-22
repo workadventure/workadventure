@@ -166,7 +166,7 @@ Start the application after `npm ci` has ended:
 docker info >/dev/null 2>&1 || (dockerd >/tmp/dockerd.log 2>&1 &)
 [ -f .env ] || cp .env.template .env
 getent hosts play.workadventure.localhost || echo "127.0.0.1 play.workadventure.localhost map-storage.workadventure.localhost oidc.workadventure.localhost matrix.workadventure.localhost" >> /etc/hosts
-docker compose -f docker-compose.yaml -f .codex/skills/code-cleanup/docker-compose.cloud.yaml up -d reverse-proxy play back map-storage redis oidc-server-mock synapse
+docker compose up -d reverse-proxy play back map-storage redis oidc-server-mock synapse
 ```
 
 It is ready when `http://play.workadventure.localhost/`, `http://map-storage.workadventure.localhost/ping` and
