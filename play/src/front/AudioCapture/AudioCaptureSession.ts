@@ -31,8 +31,12 @@ export class AudioCaptureSession {
     private pendingToken: string | undefined;
     private packets: Uint8Array[] = [];
     private packetsFirstSampleIndex = 0;
-    /** The end of the last batch given to WebCodecs: the packet its flush adds past it overlaps what follows. */
-    private encodedUpTo = 0;
+    /**
+     * The speech encoded since the last flush: the sample index of the next packet, and where the samples given to the
+     * encoder end. Counted here because `chunk.timestamp` is not reliable: Firefox shifts it by the encoder's lookahead
+     * and does not follow the input's timestamps after a flush.
+     */
+    private run: { nextPacket: number; end: number } | undefined;
     private stopping = false;
     private closed = false;
     private endTimer: ReturnType<typeof setTimeout> | undefined;
@@ -189,6 +193,7 @@ export class AudioCaptureSession {
         } catch {
             // Already closed by an error: nothing more to send.
         }
+        this.run = undefined;
     }
 
     private encode({ firstSampleIndex, pcm }: WorkletBatch): void {
@@ -203,7 +208,8 @@ export class AudioCaptureSession {
             timestamp: (firstSampleIndex * 1e6) / SAMPLE_RATE,
             data: pcm,
         });
-        this.encodedUpTo = firstSampleIndex + pcm.length;
+        this.run ??= { nextPacket: firstSampleIndex, end: firstSampleIndex };
+        this.run.end += pcm.length;
         const startedAt = performance.now();
         this.encoder.encode(data);
         this.encodeTimes.add(performance.now() - startedAt, pcm.length);
@@ -214,12 +220,13 @@ export class AudioCaptureSession {
         if (!this.uplink) {
             this.uplink = this.createUplink(preSkipOf(metadata));
         }
-        const sampleIndex = Math.round((chunk.timestamp * SAMPLE_RATE) / 1e6);
-        if (sampleIndex >= this.encodedUpTo) {
+        if (!this.run || this.run.nextPacket >= this.run.end) {
             // Chromium's flush() pads the encoder's lookahead into one more packet, after the batch: the silence
             // batch that follows covers that time, and two batches must never overlap.
             return;
         }
+        const sampleIndex = this.run.nextPacket;
+        this.run.nextPacket += PACKET_SAMPLES;
         const bytes = new Uint8Array(chunk.byteLength);
         chunk.copyTo(bytes);
         if (this.packets.length === 0) {

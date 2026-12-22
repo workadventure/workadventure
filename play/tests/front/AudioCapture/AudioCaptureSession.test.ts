@@ -48,60 +48,74 @@ describe("AudioCaptureSession batches", () => {
         vi.unstubAllGlobals();
     });
 
+    type Output = (chunk: { timestamp: number; byteLength: number; copyTo: () => void }) => void;
+    const toUs = (samples: number) => (samples * 1e6) / 48000;
+
     /**
-     * An encoder that outputs a batch's five packets a little later, as WebCodecs does, and drains them on flush, plus
-     * one packet past the last batch: Chromium's flush pads the encoder's lookahead into one more 20 ms packet.
+     * An encoder that outputs a batch's five packets a little later, as WebCodecs does, and drains them on flush.
+     * Its timestamps count on from the first input since the last flush, whatever the next inputs say, and its flush
+     * pads the lookahead into one more 20 ms packet: Chromium.
      */
-    class LateEncoder {
+    class ChromiumEncoder {
         state = "unconfigured";
+        protected next: number | undefined;
         private pending: ReturnType<typeof setTimeout>[] = [];
-        private outputs: (() => void)[] = [];
-        constructor(
-            private readonly init: {
-                output: (chunk: { timestamp: number; byteLength: number; copyTo: () => void }) => void;
-            },
-        ) {}
+        private queued = 0;
+        constructor(private readonly init: { output: Output }) {}
         configure() {
             this.state = "configured";
         }
-        private end: number | undefined;
         encode(data: { timestamp: number }) {
-            this.end = data.timestamp + 100_000;
-            const output = () => {
-                for (let i = 0; i < 5; i++) {
-                    this.init.output({
-                        timestamp: data.timestamp + i * 20_000,
-                        byteLength: 1,
-                        copyTo: () => undefined,
-                    });
-                }
-            };
-            this.outputs.push(output);
+            this.next ??= Math.round((data.timestamp * 48000) / 1e6);
+            this.queued += 5;
             this.pending.push(setTimeout(() => this.drain(), 5));
         }
         flush() {
             this.drain();
-            if (this.end !== undefined) {
-                this.init.output({ timestamp: this.end, byteLength: 1, copyTo: () => undefined });
-                this.end = undefined;
+            if (this.next !== undefined) {
+                this.output();
             }
+            this.afterFlush();
             return Promise.resolve();
         }
         close() {
             this.state = "closed";
         }
+        protected afterFlush() {
+            this.next = undefined;
+        }
+        protected timestamp(sampleIndex: number) {
+            return toUs(sampleIndex);
+        }
+        private output() {
+            const sampleIndex = this.next ?? 0;
+            this.next = sampleIndex + 960;
+            this.init.output({ timestamp: this.timestamp(sampleIndex), byteLength: 1, copyTo: () => undefined });
+        }
         private drain() {
             this.pending.forEach(clearTimeout);
             this.pending = [];
-            const outputs = this.outputs;
-            this.outputs = [];
-            outputs.forEach((output) => output());
+            for (; this.queued > 0; this.queued--) {
+                this.output();
+            }
         }
     }
 
-    it("sends the speech's packets before the silence that follows, and silence without packets", async () => {
+    /** Firefox: 312 samples early from the second packet on, and counting on from its last output after a flush. */
+    class FirefoxEncoder extends ChromiumEncoder {
+        private first = true;
+        protected override afterFlush() {}
+        protected override timestamp(sampleIndex: number) {
+            const early = this.first ? 0 : 312;
+            this.first = false;
+            return toUs(sampleIndex - early);
+        }
+    }
+
+    /** What a session sends for these batches, with this browser's encoder. */
+    async function sentFor(encoder: typeof ChromiumEncoder, batches: [firstSampleIndex: number, heard: boolean][]) {
         vi.stubGlobal("AudioContext", class {});
-        vi.stubGlobal("AudioEncoder", LateEncoder);
+        vi.stubGlobal("AudioEncoder", encoder);
         vi.stubGlobal(
             "AudioData",
             class {
@@ -131,16 +145,44 @@ describe("AudioCaptureSession batches", () => {
             handleBatch(batch: { firstSampleIndex: number; pcm: Float32Array; heard: boolean }): Promise<void>;
         };
         internals.uplink = uplink;
-        const batch = (firstSampleIndex: number, heard: boolean) => ({
-            firstSampleIndex,
-            pcm: new Float32Array(4800),
-            heard,
-        });
+        await batches.reduce(
+            (previous, [firstSampleIndex, heard]) =>
+                previous.then(() => internals.handleBatch({ firstSampleIndex, pcm: new Float32Array(4800), heard })),
+            Promise.resolve(),
+        );
+        return sent;
+    }
 
-        await internals.handleBatch(batch(0, true));
-        await internals.handleBatch(batch(4800, false));
-        await internals.handleBatch(batch(9600, false));
+    it.each([
+        ["Chromium", ChromiumEncoder],
+        ["Firefox", FirefoxEncoder],
+    ])("sends speech, silence, then speech again at the worklet's indexes (%s)", async (_browser, encoder) => {
+        expect(
+            await sentFor(encoder, [
+                [0, true],
+                [4800, false],
+                [9600, false],
+                [14400, true],
+                [19200, true],
+                [24000, false],
+            ]),
+        ).toEqual([
+            "audio 0 ×5",
+            "silence 4800 4800",
+            "silence 9600 4800",
+            "audio 14400 ×5",
+            "audio 19200 ×5",
+            "silence 24000 4800",
+        ]);
+    });
 
-        expect(sent).toEqual(["audio 0 ×5", "silence 4800 4800", "silence 9600 4800"]);
+    it("drops the packet Chromium's flush adds, even when the context's counter skipped frames", async () => {
+        expect(
+            await sentFor(ChromiumEncoder, [
+                [0, true],
+                [5056, true], // 256 frames skipped.
+                [9856, false],
+            ]),
+        ).toEqual(["audio 0 ×5", "audio 4800 ×5", "silence 9856 4800"]);
     });
 });
