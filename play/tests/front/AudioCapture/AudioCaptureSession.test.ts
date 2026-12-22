@@ -277,7 +277,7 @@ describe("AudioCaptureSession batches", () => {
     it("ends as an encoder error when the WASM worker cannot start", async () => {
         const { internals } = session(false, "wasm");
         const close = vi.spyOn(internals, "close").mockReturnValue(undefined);
-        internals.startOpusWorker({} as WebAssembly.Module);
+        internals.startOpusWorker({});
         await vi.waitFor(() => expect(close).toHaveBeenCalledWith("encoder-error"));
     });
 
