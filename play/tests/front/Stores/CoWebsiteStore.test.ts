@@ -1,8 +1,29 @@
 // @vitest-environment jsdom
+import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@workadventure/messages", () => ({}));
+
+vi.mock("../../../src/front/Stores/MediaStore", async () => {
+    const { writable } = await import("svelte/store");
+    return {
+        inJitsiStore: writable(false),
+        requestedCameraState: writable(true),
+        requestedMicrophoneState: writable(true),
+    };
+});
+
+vi.mock("../../../src/front/WebRtc/JitsiMeetingAnalytics", () => ({
+    jitsiMeetingEnded: vi.fn(),
+}));
+
 import { analyticsClient } from "../../../src/front/Administration/AnalyticsClient";
 import type { CoWebsite } from "../../../src/front/WebRtc/CoWebsite/CoWebsite";
 import { createCoWebsiteStore } from "../../../src/front/Stores/CoWebsiteStore";
+import { inJitsiStore } from "../../../src/front/Stores/MediaStore";
+import { JitsiCoWebsite } from "../../../src/front/WebRtc/CoWebsite/JitsiCoWebsite";
+import { SimpleCoWebsite } from "../../../src/front/WebRtc/CoWebsite/SimpleCoWebsite";
+import { jitsiMeetingEnded } from "../../../src/front/WebRtc/JitsiMeetingAnalytics";
 
 const makeSender = () => vi.fn();
 
@@ -139,5 +160,94 @@ describe("CoWebsiteStore analytics intervals", () => {
 
         expect(sendAdmin).not.toHaveBeenCalled();
         expect(store.findById("cowebsite-1")).toBeUndefined();
+    });
+});
+
+function makeJitsiCoWebsite(roomName = "test-room"): JitsiCoWebsite {
+    return new JitsiCoWebsite(
+        new URL("https://meet.jit.si"),
+        50,
+        true,
+        roomName,
+        "Alice",
+        undefined,
+        undefined,
+        undefined,
+        null,
+    );
+}
+
+describe("CoWebsiteStore Jitsi lifecycle", () => {
+    beforeEach(() => {
+        inJitsiStore.set(false);
+        vi.mocked(jitsiMeetingEnded).mockClear();
+    });
+
+    it("resets inJitsiStore and calls jitsiMeetingEnded when a JitsiCoWebsite is removed", () => {
+        const store = createCoWebsiteStore();
+        const jitsiCoWebsite = makeJitsiCoWebsite();
+
+        store.add(jitsiCoWebsite);
+        inJitsiStore.set(true);
+
+        store.remove(jitsiCoWebsite);
+
+        expect(get(inJitsiStore)).toBe(false);
+        expect(jitsiMeetingEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it("resets inJitsiStore and calls jitsiMeetingEnded when removeAll or keepOnly removes JitsiCoWebsite", () => {
+        const store = createCoWebsiteStore();
+        const jitsi1 = makeJitsiCoWebsite("room-1");
+        const other = new SimpleCoWebsite(new URL("https://example.com"));
+
+        store.add(jitsi1);
+        store.add(other);
+        inJitsiStore.set(true);
+
+        store.keepOnly((coWebsite) => !(coWebsite instanceof JitsiCoWebsite));
+
+        expect(get(inJitsiStore)).toBe(false);
+        expect(jitsiMeetingEnded).toHaveBeenCalledTimes(1);
+
+        vi.mocked(jitsiMeetingEnded).mockClear();
+        const jitsi2 = makeJitsiCoWebsite("room-2");
+        store.add(jitsi2);
+        inJitsiStore.set(true);
+
+        store.removeAll();
+
+        expect(get(inJitsiStore)).toBe(false);
+        expect(jitsiMeetingEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not reset inJitsiStore or call jitsiMeetingEnded when a non-Jitsi co-website is removed while Jitsi is open", () => {
+        const store = createCoWebsiteStore();
+        const jitsiCoWebsite = makeJitsiCoWebsite();
+        const otherCoWebsite = new SimpleCoWebsite(new URL("https://example.com"));
+
+        store.add(jitsiCoWebsite);
+        store.add(otherCoWebsite);
+        inJitsiStore.set(true);
+
+        store.remove(otherCoWebsite);
+
+        expect(get(inJitsiStore)).toBe(true);
+        expect(jitsiMeetingEnded).not.toHaveBeenCalled();
+    });
+
+    it("does not reset inJitsiStore or call jitsiMeetingEnded when one JitsiCoWebsite is removed while another remains", () => {
+        const store = createCoWebsiteStore();
+        const jitsi1 = makeJitsiCoWebsite("room-1");
+        const jitsi2 = makeJitsiCoWebsite("room-2");
+
+        store.add(jitsi1);
+        store.add(jitsi2);
+        inJitsiStore.set(true);
+
+        store.remove(jitsi1);
+
+        expect(get(inJitsiStore)).toBe(true);
+        expect(jitsiMeetingEnded).not.toHaveBeenCalled();
     });
 });

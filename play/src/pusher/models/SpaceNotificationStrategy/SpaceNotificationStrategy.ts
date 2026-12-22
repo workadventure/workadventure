@@ -30,10 +30,6 @@ export interface SpaceNotificationContext {
 /**
  * Strategy interface for handling space notifications based on filter type.
  * Each filter type can have its own implementation of how users see each other.
- *
- * Following the Open/Closed Principle:
- * - Open for extension: Add new filter types by creating new strategy implementations
- * - Closed for modification: No need to modify existing code to add new filters
  */
 export interface SpaceNotificationStrategy {
     /**

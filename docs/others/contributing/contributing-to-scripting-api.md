@@ -27,7 +27,7 @@ evolve (or to deprecate), so the design of the function you add needs to be care
 
 Scripts are executed in the browser, inside an iframe.
 
-![](../images/scripting_1.svg)
+![](../../developer/map-scripting/images/scripting_1.svg)
 
 The iframe allows WorkAdventure to isolate the script in a sandbox. Because the iframe is sandbox (or on a different
 domain than the WorkAdventure server), scripts cannot directly manipulate the DOM of WorkAdventure. They also cannot
@@ -38,7 +38,7 @@ a huge XSS security flaw).
 Instead, the only way the script can interact with WorkAdventure is by sending messages using the
 [postMessage API](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage).
 
-![](../images/scripting_2.svg)
+![](../../developer/map-scripting/images/scripting_2.svg)
 
 We want to make life easy for map developers. So instead of asking them to directly send messages using the postMessage
 API, we provide a nice library that does this work for them. This library is what we call the "Scripting API" (we sometimes

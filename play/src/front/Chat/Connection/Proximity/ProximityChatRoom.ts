@@ -1217,8 +1217,12 @@ export class ProximityChatRoom implements ChatRoom {
         }
     }
 
+    /** No read marker to move here: clears the unread counters the room list and badges show. */
     setTimelineAsRead(): void {
-        console.info("setTimelineAsRead => Method not implemented yet!");
+        this.hasUnreadMessages.set(false);
+        this.unreadMessagesCount.set(0);
+        this.unreadNotificationCount.set(0);
+        chatNotificationStore.clearRoom(this.id);
     }
 
     muteNotification(): Promise<void> {

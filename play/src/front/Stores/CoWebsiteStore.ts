@@ -81,6 +81,7 @@ export function createCoWebsiteStore() {
         for (const coWebsite of before) {
             if (!kept.has(coWebsite.getId())) {
                 openVisits.close(coWebsite.getId());
+                coWebsite.onRemoved?.(after);
             }
         }
     };

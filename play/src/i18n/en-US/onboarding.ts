@@ -127,6 +127,10 @@ export default {
             // On a touch screen, or with the shortcut removed.
             textWithoutKey: "Click this button. Those who accept walk with you.",
         },
+        resize: {
+            title: "Make the videos bigger",
+            text: "Drag this handle down to give more space to videos.",
+        },
     },
     mapEditor: {
         selectObject: {

@@ -13,7 +13,7 @@ No-one can talk to this user, and this user cannot talk to anyone else until the
 
 ## Setting silent area
 
-1. When editing an area, you can add the silent property to it. You must click on the "silent" icon.
+1. When editing an area, you can add the silent property to it. Click the crossed-out microphone icon (its tooltip says **Silent**).
 That's it! Every user who enters this area will be muted and won't be able to talk to each other.
 
 ![](../../images/editor/silent_property.png)

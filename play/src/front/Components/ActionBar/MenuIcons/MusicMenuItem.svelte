@@ -52,11 +52,10 @@
         audioManagerVolumeStore.stopSound(true);
         audioManagerFileStore.unloadAudio();
         audioManagerVisibilityStore.set("hidden");
-        // Clear properties because when the user click on the same audio button or entity, the audio will be played again
-        // Clear because if the user move again in the same area, the audio will be not played again
+        // Clear the map's properties, or the sound would not play again when the player walks back onto the same spot.
+        // (An entity plays its sound on every activation, with nothing to clear.)
         const gameScene = gameManager.getCurrentGameScene();
         if (gameScene) gameScene.getGameMapFrontWrapper().clearCurrentProperties();
-        if (gameScene) gameScene.getGameMapFrontWrapper().getEntitiesManager().clearProperties();
     }}
     tooltipTitle={$LL.actionbar.help.audioManager.stop()}
     state={$audioManagerVisibilityStore === "visible"
