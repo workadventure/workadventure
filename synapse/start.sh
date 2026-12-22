@@ -1,7 +1,5 @@
 #!/bin/bash
-apt update
-apt-get install -y gettext-base sudo wget
-
+# Uses only what the Synapse image contains, so that the container starts quickly and without internet access.
 set -e
 #set -x
 
@@ -18,7 +16,8 @@ do
     fi
 done
 
-envsubst < /data/homeserver.template.yaml > /data/homeserver.yaml
+python3 -c 'import os, sys; sys.stdout.write(os.path.expandvars(sys.stdin.read()))' \
+    < /data/homeserver.template.yaml > /data/homeserver.yaml
 
 # Wait for the OIDC mock server to be up, exit with an error after 2 minutes.
 # With MAS (docker-compose.mas.yaml), Synapse has no oidc_providers and does not wait: the mock is reached through
@@ -26,8 +25,12 @@ envsubst < /data/homeserver.template.yaml > /data/homeserver.yaml
 # can only issue once Synapse is up.
 timeout=120
 elapsed=0
+# Not curl: it always resolves *.localhost to 127.0.0.1, and here it is the reverse proxy
+can_open() {
+    python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5)' "$1" 2>/dev/null
+}
 grep -q '^oidc_providers:' /data/homeserver.yaml && echo "Waiting for OIDC mock server to be up..."
-while grep -q '^oidc_providers:' /data/homeserver.yaml && ! wget -q http://oidc.workadventure.localhost/.well-known/openid-configuration; do
+while grep -q '^oidc_providers:' /data/homeserver.yaml && ! can_open http://oidc.workadventure.localhost/.well-known/openid-configuration; do
     if [ $elapsed -ge $timeout ]; then
         echo "Error: OIDC mock server did not start within 2 minutes."
         exit 1
@@ -42,7 +45,7 @@ python -m synapse.app.homeserver \
     --config-path /data/homeserver.yaml \
     --generate-config \
     --report-stats=yes
-sudo chmod -R 777 /data
+chmod -R 777 /data
 
 # Without a password (docker-compose.mas.yaml), MAS owns the accounts and creates the admin itself.
 if [ -n "${MATRIX_ADMIN_PASSWORD}" ]; then
