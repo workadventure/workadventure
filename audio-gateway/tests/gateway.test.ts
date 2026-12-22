@@ -180,6 +180,13 @@ test("session: resumes at the durable seq after a reconnection", async () => {
     assert.deepEqual(h.acks(), [7]);
 });
 
+const FRAMES_1 = AudioClientMessage.encode({
+    message: {
+        $case: "frames",
+        frames: { seq: 1, firstSampleIndex: 0, opus: [new Uint8Array(80)], silence: false, sampleCount: 0 },
+    },
+}).finish();
+
 test("session: protocol errors", async () => {
     const cases: [string, (h: ReturnType<typeof harness>) => void][] = [
         ["frames before Hello", (h) => h.frames(1)],
@@ -187,6 +194,14 @@ test("session: protocol errors", async () => {
         ["hole", (h) => (h.hello(), h.frames(2))],
         ["malformed", (h) => (h.hello(), h.session.onMessage(new Uint8Array([0xff, 0xff, 0xff])))],
         ["empty message", (h) => (h.hello(), h.session.onMessage(new Uint8Array()))],
+        // The decoder accepts these three, the bytes to store do not: they used to throw out of the socket callback.
+        ["frames then a tag 0", (h) => (h.hello(), h.session.onMessage(new Uint8Array([...FRAMES_1, 0])))],
+        ["sync then a tag 0", (h) => (h.hello(), h.session.onMessage(new Uint8Array([0x22, 0, 0])))],
+        // frames (field 2) of 2 bytes, whose opus packet (field 3) announces 2 bytes: they lie past the end of frames.
+        [
+            "packet past the end of frames",
+            (h) => (h.hello(), h.session.onMessage(new Uint8Array([0x12, 2, 0x1a, 2, 0x38, 1]))),
+        ],
         ["over 16 KiB", (h) => (h.hello(), h.session.onMessage(new Uint8Array(16 * 1024 + 1)))],
         [
             "End with missing batches",

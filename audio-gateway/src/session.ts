@@ -1,9 +1,12 @@
 // One WebSocket connection = one Session: the protocol state machine of CONTRACT.md §3, with no I/O of its own.
 // Storage goes through AudioSink, the socket through Transport, so tests can drive it with fakes.
+import { innerMessage } from "@workadventure/audio-capture-shared";
 import {
     AudioClientMessage,
+    AudioFrames,
     AudioServerMessage,
     Stop_Reason,
+    SyncPoint,
     type CaptureStats,
     type Hello,
 } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
@@ -16,11 +19,11 @@ export interface AudioSink {
     hello(claims: Claims, preSkip: number, encoder: Encoder): Promise<number>;
     /**
      * Stores the batch if seq = last + 1. Returns the highest durable seq after the call, or -1 for a hole.
-     * `raw` is the whole AudioClientMessage as received (likewise for sync).
+     * `frames` is the AudioFrames message as received (likewise the SyncPoint for sync).
      */
-    append(trackId: string, seq: number, raw: Uint8Array): Promise<number>;
+    append(trackId: string, seq: number, frames: Uint8Array): Promise<number>;
     /** Stores a SyncPoint with the track. */
-    sync(trackId: string, raw: Uint8Array): Promise<void>;
+    sync(trackId: string, syncPoint: Uint8Array): Promise<void>;
     /** Marks the track ended if every batch <= lastSeq is durable, keeping the client's stats. Returns false otherwise. */
     end(trackId: string, lastSeq: number, stats: CaptureStats | undefined): Promise<boolean>;
 }
@@ -48,6 +51,25 @@ function toEncoder(value: string): Encoder {
     return value === "webcodecs" || value === "wasm" ? value : "unknown";
 }
 
+/**
+ * The bytes to store for a message, checked the way the recorder will read them. The decoder is more lenient than the
+ * wire format (it stops at a tag 0, and a nested message may read past its own end), so a message it accepted can still
+ * throw here.
+ */
+function storedBytes(raw: Uint8Array, message: AudioClientMessage["message"]): Uint8Array {
+    if (message?.$case === "frames") {
+        const frames = innerMessage(raw, 2);
+        AudioFrames.decode(frames);
+        return frames;
+    }
+    if (message?.$case === "sync") {
+        const syncPoint = innerMessage(raw, 4);
+        SyncPoint.decode(syncPoint);
+        return syncPoint;
+    }
+    return new Uint8Array(); // Nothing else is stored as received.
+}
+
 export const MAX_MESSAGE_BYTES = 16 * 1024;
 const BUCKET_RATE = 12_500; // bytes per second
 const BUCKET_BURST = 512_000;
@@ -63,7 +85,7 @@ export class Session {
     private refilledAt: number;
     /** Messages received while the Hello is checked against Redis, replayed in order once open. */
     private pending: {
-        raw: Uint8Array;
+        stored: Uint8Array;
         message: AudioClientMessage;
         at: number;
     }[] = [];
@@ -90,8 +112,10 @@ export class Session {
         if (this.tokens < 0) return this.stop(Stop_Reason.RATE_LIMITED);
 
         let message: AudioClientMessage;
+        let stored: Uint8Array;
         try {
             message = AudioClientMessage.decode(raw);
+            stored = storedBytes(raw, message.message);
         } catch {
             return this.stop(Stop_Reason.PROTOCOL_ERROR);
         }
@@ -104,10 +128,10 @@ export class Session {
         if (kind === "hello") return this.stop(Stop_Reason.PROTOCOL_ERROR);
         if (kind === "ping") return this.pong(message);
         if (this.state === "opening") {
-            this.pending.push({ raw, message, at });
+            this.pending.push({ stored, message, at });
             return;
         }
-        this.dispatch(raw, message, at);
+        this.dispatch(stored, message, at);
     }
 
     /** The socket closed under us (client gone, network cut). */
@@ -155,7 +179,7 @@ export class Session {
                 this.send({ message: { $case: "ack", ack: { seq: last } } });
                 const pending = this.pending;
                 this.pending = [];
-                for (const p of pending) if (this.state === "open") this.dispatch(p.raw, p.message, p.at);
+                for (const p of pending) if (this.state === "open") this.dispatch(p.stored, p.message, p.at);
             },
             () => this.sinkFailed("hello"),
         );
@@ -166,11 +190,11 @@ export class Session {
         this.close();
     }
 
-    private dispatch(raw: Uint8Array, message: AudioClientMessage, receivedAt: number): void {
+    private dispatch(stored: Uint8Array, message: AudioClientMessage, receivedAt: number): void {
         if (this.state !== "open") return; // after End, the client has nothing more to say
         const m = message.message;
         if (m?.$case === "frames") {
-            this.track(this.deps.sink.append(this.trackId, m.frames.seq, raw)).then(
+            this.track(this.deps.sink.append(this.trackId, m.frames.seq, stored)).then(
                 (last) => {
                     if (last < 0) return this.stop(Stop_Reason.PROTOCOL_ERROR);
                     if (last === m.frames.seq) batches.inc();
@@ -181,7 +205,7 @@ export class Session {
                 () => this.sinkFailed("append"),
             );
         } else if (m?.$case === "sync") {
-            this.track(this.deps.sink.sync(this.trackId, raw)).catch(() => this.sinkFailed("sync"));
+            this.track(this.deps.sink.sync(this.trackId, stored)).catch(() => this.sinkFailed("sync"));
         } else if (m?.$case === "end") {
             this.state = "ending";
             const lastSeq = m.end.lastSeq;

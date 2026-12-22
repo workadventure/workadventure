@@ -2,7 +2,7 @@
 // "seq = last + 1" check and the write are atomic whatever gateway instance runs them (§3.8).
 // One connection: scripts run in call order.
 import type { Redis } from "ioredis";
-import { innerMessage, keys } from "@workadventure/audio-capture-shared";
+import { keys } from "@workadventure/audio-capture-shared";
 import type { CaptureStats } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import type { AudioSink, Encoder } from "./session";
 import type { Claims } from "./jwt";
@@ -66,19 +66,19 @@ export class RedisSink implements AudioSink {
         return this.redis.acHello(keys.meta(claims.trk), claims.fld, claims.sub, preSkip, encoder);
     }
 
-    append(trackId: string, seq: number, raw: Uint8Array): Promise<number> {
+    append(trackId: string, seq: number, frames: Uint8Array): Promise<number> {
         return this.redis.acAppend(
             keys.meta(trackId),
             keys.stream(trackId),
             keys.events,
             seq,
-            toBuffer(innerMessage(raw, 2)),
+            toBuffer(frames),
             trackId,
         );
     }
 
-    async sync(trackId: string, raw: Uint8Array): Promise<void> {
-        await this.redis.acSync(keys.meta(trackId), keys.stream(trackId), toBuffer(innerMessage(raw, 4)));
+    async sync(trackId: string, syncPoint: Uint8Array): Promise<void> {
+        await this.redis.acSync(keys.meta(trackId), keys.stream(trackId), toBuffer(syncPoint));
     }
 
     async end(trackId: string, lastSeq: number, stats: CaptureStats | undefined): Promise<boolean> {
