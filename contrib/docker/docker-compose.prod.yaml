@@ -254,7 +254,7 @@ services:
     restart: ${RESTART_POLICY}
 
   redis:
-    image: redis:6
+    image: ghcr.io/redis/docker-library-redis:6
     volumes:
       - redisdata:/data
     restart: ${RESTART_POLICY}
