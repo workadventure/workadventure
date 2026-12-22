@@ -834,7 +834,7 @@
     {#if inMeeting && ($miniWindowDeskStore === "away" || walkingToDesk)}
         <div class="flex h-10.5 shrink-0 items-center justify-center border-t border-white/10 bg-contrast">
             <button
-                class="{deskButton} h-7.5 rounded-full px-3 text-xs"
+                class="{deskButton} h-7.5 rounded px-3 text-xs"
                 type="button"
                 disabled={walkingToDesk}
                 title={$LL.desktop.miniWindow.leaveMeetingForMyDesk()}
