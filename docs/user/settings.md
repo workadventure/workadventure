@@ -64,7 +64,7 @@ Background effects need a computer with at least 4 processor cores and a recent 
 
 Click your name in the top-right corner, then **All settings** (2 on the image above).
 
-The menu opens on its **Settings** tab. The **Credit**, **Shortcuts** and **Help & tutorials** tabs are always there; other tabs, like **Chat** or **Contact**, depend on your WorkAdventure.
+The menu opens on its **Settings** tab. The **Credit**, **Shortcuts** and **Help & tutorials** tabs are always there; other tabs, like **Chat** or **Contact**, depend on your WorkAdventure. **Help & tutorials** lists the tutorial, the tips and the release news (see [Tips, tutorial and release news](/user/tips-and-help)).
 
 ### Video quality and screen sharing quality
 
