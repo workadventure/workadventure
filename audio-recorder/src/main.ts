@@ -8,7 +8,14 @@
 /* eslint-disable no-await-in-loop -- S3 and Redis calls for one track run in order, on purpose */
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import type { Readable } from "node:stream";
+import {
+    DeleteObjectsCommand,
+    GetObjectCommand,
+    ListObjectsV2Command,
+    PutObjectCommand,
+    S3Client,
+} from "@aws-sdk/client-s3";
 import { Redis, type ChainableCommander } from "ioredis";
 import { Counter, Gauge, Histogram } from "prom-client";
 import { keys, log, parseEnv, RECORDERS_GROUP, serveMetrics } from "@workadventure/audio-capture-shared";
@@ -63,6 +70,8 @@ const LEASE_MS = 15_000;
 const FLUSH_MARGIN_MS = Math.min(LEASE_MS + 5_000, SEGMENT_MS / 2);
 const HEARTBEAT_MS = 10_000;
 const CONCURRENCY = 32;
+/** For a whole S3 call, body included: one that hangs would keep its track busy, unflushed, forever. */
+const S3_TIMEOUT_MS = 60_000;
 
 const BUCKET = config.S3_BUCKET;
 const s3 = new S3Client({
@@ -79,14 +88,15 @@ const s3 = new S3Client({
 const IF_LEASED = `if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end`;
 type Scripts = Redis & {
     acRenew(lease: string, id: string, ms: number): Promise<number>;
-    acCommitSegment(lease: string, meta: string, id: string, cursor: string, nseg: number): Promise<number>;
-    acMarkDone(lease: string, meta: string, id: string): Promise<number>;
-    acEvent(meta: string, tracks: string, trk: string, ...fields: string[]): Promise<number>;
+    acCommitSegment(lease: string, meta: string, id: string, cursor: string, segs: string): Promise<number>;
+    acMarkDone(lease: string, meta: string, id: string, cursor: string): Promise<number>;
+    acFinish(lease: string, meta: string, stream: string, tracks: string, id: string, trk: string): Promise<number>;
+    acForget(lease: string, meta: string, tracks: string, id: string, trk: string): Promise<number>;
 };
 /** A pipeline with our scripts: each queued call returns the pipeline, not a promise. */
 type ScriptPipeline = ChainableCommander & {
     acRenew(lease: string, id: string, ms: number): ScriptPipeline;
-    acEvent(meta: string, tracks: string, trk: string, ...fields: string[]): ScriptPipeline;
+    acStarted(meta: string, tracks: string, trk: string, startMs: string): ScriptPipeline;
 };
 const redis = new Redis(config.REDIS_URL) as Scripts;
 redis.defineCommand("acRenew", {
@@ -95,19 +105,42 @@ redis.defineCommand("acRenew", {
 });
 redis.defineCommand("acCommitSegment", {
     numberOfKeys: 2,
-    lua: `${IF_LEASED} redis.call('HSET', KEYS[2], 'cursor', ARGV[2], 'nseg', ARGV[3]) return 1`,
+    lua: `${IF_LEASED} redis.call('HSET', KEYS[2], 'cursor', ARGV[2], 'segs', ARGV[3]) return 1`,
 });
-// Only for a track still known: a late `ended` must not resurrect the hash of a track already finalized.
-redis.defineCommand("acEvent", {
+// Only for the file this event started: an old one, applied again, must not bring back a track already final.
+redis.defineCommand("acStarted", {
     numberOfKeys: 2,
-    lua: `if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-redis.call('HSET', KEYS[1], unpack(ARGV, 2))
-if redis.call('HEXISTS', KEYS[1], 'startMs') == 1 then redis.call('SADD', KEYS[2], ARGV[1]) end
-return 1`,
+    lua: `if redis.call('HGET', KEYS[1], 'startMs') ~= ARGV[2] then return 0 end
+return redis.call('SADD', KEYS[2], ARGV[1])`,
 });
 redis.defineCommand("acMarkDone", {
     numberOfKeys: 2,
-    lua: `${IF_LEASED} redis.call('HSET', KEYS[2], 'done', 1) return 1`,
+    lua: `${IF_LEASED} redis.call('HSET', KEYS[2], 'done', 1, 'cursor', ARGV[2]) return 1`,
+});
+// The file is written: forgets it, but keeps `last` and `cursor`, so a client that comes back resumes in a new file.
+// Audio that arrived while we were writing (it was acknowledged) starts that new file right away.
+redis.defineCommand("acFinish", {
+    numberOfKeys: 4,
+    lua: `${IF_LEASED}
+redis.call('HDEL', KEYS[2], 'startMs', 'segs', 'done')
+redis.call('DEL', KEYS[1])
+for _, entry in ipairs(redis.call('XRANGE', KEYS[3], '(' .. redis.call('HGET', KEYS[2], 'cursor'), '+')) do
+  if entry[2][2] == 'frames' then
+    redis.call('HSET', KEYS[2], 'startMs', string.match(entry[1], '^%d+'))
+    return 1
+  end
+end
+redis.call('HDEL', KEYS[2], 'ended', 'stats')
+redis.call('SREM', KEYS[4], ARGV[2])
+redis.call('PEXPIRE', KEYS[3], 60000)
+return 1`,
+});
+// A lease taken on a track another recorder was finishing: nothing to record, and it would count in our share forever.
+redis.defineCommand("acForget", {
+    numberOfKeys: 3,
+    lua: `if redis.call('HEXISTS', KEYS[2], 'startMs') == 1 then return 0 end
+redis.call('SREM', KEYS[3], ARGV[2])
+${IF_LEASED} return redis.call('DEL', KEYS[1])`,
 });
 
 interface Meta extends TrackState {
@@ -116,7 +149,8 @@ interface Meta extends TrackState {
     preSkip: string;
     startMs: string;
     seen: string;
-    nseg?: string;
+    /** Names of the segments on S3, in order, separated by spaces. */
+    segs?: string;
     /** Hello.encoder and End.stats (JSON), written by the gateway. */
     encoder?: string;
     stats?: string;
@@ -126,7 +160,9 @@ const owned = new Set<string>();
 const busy = new Set<string>();
 let stopping = false;
 
-const segmentKey = (m: Meta, trk: string, n: number) => `${m.fld}/.segments/${trk}/${String(n).padStart(6, "0")}`;
+const segmentsPrefix = (m: Meta, trk: string) => `${m.fld}/.segments/${trk}/`;
+const segmentsOf = (m: Meta) => m.segs?.split(" ") ?? [];
+const s3Deadline = () => ({ abortSignal: AbortSignal.timeout(S3_TIMEOUT_MS) });
 
 async function put(key: string, body: Buffer | string, contentType: string): Promise<void> {
     await s3.send(
@@ -136,8 +172,16 @@ async function put(key: string, body: Buffer | string, contentType: string): Pro
             Body: body,
             ContentType: contentType,
         }),
+        s3Deadline(),
     );
     bytesWritten.inc(Buffer.byteLength(body));
+}
+
+async function get(key: string): Promise<Buffer> {
+    const { abortSignal } = s3Deadline();
+    const object = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }), { abortSignal });
+    // The body may stall after the headers: the same deadline covers it.
+    return Buffer.concat((await (object.Body as Readable).toArray({ signal: abortSignal })) as Buffer[]);
 }
 
 /** Field/value pairs of a stream entry, as an object. */
@@ -164,23 +208,24 @@ async function readStream(trk: string, after: string | undefined): Promise<{ ids
 async function flush(trk: string, meta: Meta): Promise<void> {
     const { ids, entries } = await readStream(trk, meta.cursor);
     if (ids.length === 0) return;
-    const n = Number(meta.nseg ?? 0);
-    // Same name on retry: a segment PUT before a crash but never committed is overwritten, not duplicated.
-    await put(segmentKey(meta, trk, n), encodeSegment(entries), "application/octet-stream");
-    await redis.acCommitSegment(keys.lease(trk), keys.meta(trk), ID, ids.at(-1)!, n + 1);
+    const last = ids.at(-1)!;
+    // Named by what it holds: a recorder that stalled past its lease cannot overwrite what the next owner committed.
+    const name = `${meta.cursor ?? "0"}_${last}`;
+    await put(segmentsPrefix(meta, trk) + name, encodeSegment(entries), "application/octet-stream");
+    const segs = [...segmentsOf(meta), name].join(" ");
+    await redis.acCommitSegment(keys.lease(trk), keys.meta(trk), ID, last, segs);
 }
 
 async function finalize(trk: string, meta: Meta): Promise<void> {
-    const nseg = Number(meta.nseg ?? 0);
-    const segKeys = Array.from({ length: nseg }, (_, i) => segmentKey(meta, trk, i));
+    const segments = segmentsOf(meta);
     const base = `${meta.fld}/${meta.sub}-${meta.startMs}`;
     if (!meta.done) {
         const entries: StreamEntry[] = [];
-        for (const key of segKeys) {
-            const object = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
-            entries.push(...decodeSegment(Buffer.from(await object.Body!.transformToByteArray())));
+        for (const name of segments) {
+            for (const entry of decodeSegment(await get(segmentsPrefix(meta, trk) + name))) entries.push(entry);
         }
-        entries.push(...(await readStream(trk, meta.cursor)).entries);
+        const rest = await readStream(trk, meta.cursor);
+        for (const entry of rest.entries) entries.push(entry);
         const { ogg, json } = buildTrack(
             {
                 trackId: trk,
@@ -192,10 +237,13 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
             },
             entries,
         );
+        // Another recorder owns the track since we stalled: its file may hold more than ours.
+        if ((await redis.get(keys.lease(trk))) !== ID) return;
         await put(`${base}.ogg`, ogg, "audio/ogg");
         await put(`${base}.json`, json, "application/json");
         // From here the segments are no longer needed: a crash during clean-up must not rebuild from a partial set.
-        if ((await redis.acMarkDone(keys.lease(trk), keys.meta(trk), ID)) !== 1) return;
+        const cursor = rest.ids.at(-1) ?? meta.cursor ?? "0";
+        if ((await redis.acMarkDone(keys.lease(trk), keys.meta(trk), ID, cursor)) !== 1) return;
         filesWritten.inc();
         const cause = finalizeCause(meta);
         tracksFinalized.inc({ cause });
@@ -204,27 +252,25 @@ async function finalize(trk: string, meta: Meta): Promise<void> {
             trackId: trk,
             key: `${base}.ogg`,
             bytes: ogg.length,
-            segments: nseg,
+            segments: segments.length,
         });
     }
-    for (let i = 0; i < segKeys.length; i += 1000) {
-        const batch = segKeys.slice(i, i + 1000).map((Key) => ({ Key }));
-        await s3.send(
-            new DeleteObjectsCommand({
-                Bucket: BUCKET,
-                Delete: { Objects: batch, Quiet: true },
-            }),
+    // Listed rather than taken from `segs`: a recorder that died before its commit left a segment nobody knows.
+    let ContinuationToken: string | undefined;
+    do {
+        const page = await s3.send(
+            new ListObjectsV2Command({ Bucket: BUCKET, Prefix: segmentsPrefix(meta, trk), ContinuationToken }),
+            s3Deadline(),
         );
-    }
+        const Objects = (page.Contents ?? []).map(({ Key }) => ({ Key }));
+        if (Objects.length > 0) {
+            await s3.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects, Quiet: true } }), s3Deadline());
+        }
+        ContinuationToken = page.NextContinuationToken;
+    } while (ContinuationToken);
     // Other consumers (transcriber) may still read the track's stream: §5 allows deleting it 30 s after `ended` at the
     // earliest, so it expires in 60 s.
-    await redis
-        .multi()
-        .del(keys.meta(trk))
-        .pexpire(keys.stream(trk), 60_000)
-        .srem(keys.tracks, trk)
-        .del(keys.lease(trk))
-        .exec();
+    await redis.acFinish(keys.lease(trk), keys.meta(trk), keys.stream(trk), keys.tracks, ID, trk);
     owned.delete(trk);
 }
 
@@ -270,8 +316,8 @@ async function balance(now: number): Promise<void> {
 }
 
 /**
- * `started` / `ended` entries of audio:tracks, through our consumer group. Applying one is idempotent, so entries a
- * dead recorder left pending are simply claimed and applied again.
+ * `started` entries of audio:tracks, through our consumer group (`ended` is already in the track's hash). Applying one
+ * is idempotent, so entries a dead recorder left pending are simply claimed and applied again.
  */
 async function consumeEvents(): Promise<void> {
     type Entry = [Buffer, Buffer[]];
@@ -299,35 +345,22 @@ async function consumeEvents(): Promise<void> {
     if (entries.length === 0) return;
     const apply = redis.pipeline() as ScriptPipeline;
     for (const [, flat] of entries) {
-        const f = Object.fromEntries(Object.entries(fieldsOf(flat)).map(([k, v]) => [k, v.toString()]));
-        if (!f.trk) continue;
-        if (f.type === "started") {
-            apply.acEvent(
-                keys.meta(f.trk),
-                keys.tracks,
-                f.trk,
-                "sub",
-                f.sub ?? "",
-                "fld",
-                f.fld ?? "",
-                "preSkip",
-                f.preSkip ?? "0",
-                "startMs",
-                f.startMs ?? "",
-            );
-        } else if (f.type === "ended") {
-            apply.acEvent(keys.meta(f.trk), keys.tracks, f.trk, "ended", "1");
-        }
+        const { trk, startMs = "" } = fieldsOf(flat);
+        apply.acStarted(keys.meta(String(trk)), keys.tracks, String(trk), String(startMs));
     }
-    apply.xack(keys.events, RECORDERS_GROUP, ...entries.map(([id]) => id));
-    await apply.exec();
+    const results = (await apply.exec()) ?? [];
+    // One that failed (Redis full…) stays pending: it is claimed again later.
+    const applied = entries.filter((_, i) => results[i] && !results[i][0]).map(([id]) => id);
+    if (applied.length > 0) await redis.xack(keys.events, RECORDERS_GROUP, ...applied);
 }
 
 async function tick(): Promise<void> {
     const now = Date.now();
     await consumeEvents();
     await balance(now);
-    const candidates = [...owned].filter((trk) => !busy.has(trk));
+    const candidates = [...owned];
+    // Before the read: a write that ends during it makes the hash we get out of date.
+    const writing = new Set(busy);
     const read = redis.pipeline();
     for (const trk of candidates) read.hgetall(keys.meta(trk));
     const metas = (await read.exec()) ?? [];
@@ -337,9 +370,12 @@ async function tick(): Promise<void> {
         if (state?.startMs && !state.done) oldest = Math.min(oldest, unflushedSince(state));
     }
     oldestUnflushed.set((now - oldest) / 1000);
+    const forgotten: string[] = [];
     candidates.forEach((trk, i) => {
         const meta = metas[i]?.[1] as Meta | undefined;
-        const name = meta && nextAction(meta, now, TIMING);
+        if (!meta || writing.has(trk)) return;
+        if (!meta.startMs) forgotten.push(trk);
+        const name = nextAction(meta, now, TIMING);
         if (!name || busy.size >= CONCURRENCY) return;
         busy.add(trk);
         ACTIONS[name](trk, meta)
@@ -349,6 +385,10 @@ async function tick(): Promise<void> {
             })
             .finally(() => busy.delete(trk));
     });
+    for (const trk of forgotten) {
+        owned.delete(trk);
+        await redis.acForget(keys.lease(trk), keys.meta(trk), keys.tracks, ID, trk);
+    }
 }
 
 serveMetrics(config.METRICS_PORT, () => redis.status === "ready");

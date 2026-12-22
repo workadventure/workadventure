@@ -177,3 +177,24 @@ test("clock fit: recovers drift and offset, favours low-RTT points", () => {
     const same = fitClock([points[0]!, points[0]!])!;
     assert.equal(same.a, 1);
 });
+
+test("track: batches out of the limits are skipped, the rest is still written", () => {
+    const { ogg, json } = buildTrack(
+        { trackId: "trk-12345678", speaker: "spk", startMs: 42, preSkip: 70_000, encoder: "wasm", stats: null },
+        [
+            frames(1, 960, [new Uint8Array([1])]),
+            frames(2, 2 ** 52, [new Uint8Array([2])]),
+            mute(3, 1920, 2 ** 32 - 1),
+            frames(4, 0, [new Uint8Array([4])]), // before the first batch
+            frames(5, 1920, [new Uint8Array([5])]),
+        ],
+    );
+    const audio = readOgg(ogg)
+        .slice(2)
+        .flatMap((x) => x.packets);
+    assert.deepEqual(
+        audio,
+        [1, 5].map((x) => Buffer.from([x])),
+    );
+    assert.equal((JSON.parse(json) as Record<string, unknown>).sampleCount, 2 * 960);
+});

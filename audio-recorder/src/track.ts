@@ -1,5 +1,6 @@
 // Turns the stored client messages of one track into the final .ogg and .json (CONTRACT.md §4). Pure.
 import { AudioFrames, SyncPoint } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
+import { isWithinLimits, MAX_PRE_SKIP } from "@workadventure/audio-capture-shared";
 import { fitClock, type SyncSample } from "./clock";
 import { writeOggOpus } from "./ogg";
 
@@ -61,6 +62,7 @@ export function buildTrack(info: TrackInfo, entries: StreamEntry[]): { ogg: Buff
             continue;
         }
         const f = AudioFrames.decode(msg);
+        if (!isWithinLimits(f)) continue; // The gateway refuses these: one must not make the whole track unwritable.
         origin ??= f.firstSampleIndex;
         const slot = Math.floor((f.firstSampleIndex - origin) / SAMPLES_PER_PACKET);
         if (slot > packets.length) {
@@ -88,7 +90,7 @@ export function buildTrack(info: TrackInfo, entries: StreamEntry[]): { ogg: Buff
         stats: info.stats,
     };
     return {
-        ogg: writeOggOpus(packets, info.preSkip),
+        ogg: writeOggOpus(packets, Math.min(info.preSkip, MAX_PRE_SKIP)),
         json: JSON.stringify(sidecar, null, 2),
     };
 }

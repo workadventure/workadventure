@@ -2,7 +2,7 @@
 // "seq = last + 1" check and the write are atomic whatever gateway instance runs them (§3.8).
 // One connection: scripts run in call order.
 import type { Redis } from "ioredis";
-import { keys } from "@workadventure/audio-capture-shared";
+import { keys, META_TTL_MS } from "@workadventure/audio-capture-shared";
 import type { CaptureStats } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import type { AudioSink, Encoder } from "./session";
 import type { Claims } from "./jwt";
@@ -11,9 +11,12 @@ const NOW_MS = `local t = redis.call('TIME') local now = t[1] * 1000 + math.floo
 
 const HELLO = `${NOW_MS}
 redis.call('HSET', KEYS[1], 'fld', ARGV[1], 'sub', ARGV[2], 'preSkip', ARGV[3], 'encoder', ARGV[4], 'seen', now)
+redis.call('PEXPIRE', KEYS[1], ${META_TTL_MS})
 return tonumber(redis.call('HGET', KEYS[1], 'last') or '0')`;
 
 // KEYS: meta, track stream, audio:tracks. ARGV: seq, AudioFrames bytes, trackId.
+// No startMs: the track's first batch, or its first one since a recorder made it final (a client back from an outage
+// longer than the idle timeout). Either way a new file starts, and the stream must lose the expiry set at the end.
 const APPEND = `
 local last = tonumber(redis.call('HGET', KEYS[1], 'last') or '0')
 local seq = tonumber(ARGV[1])
@@ -23,6 +26,8 @@ ${NOW_MS}
 redis.call('XADD', KEYS[2], 'MAXLEN', '~', 4000, '*', 'type', 'frames', 'seq', ARGV[1], 'msg', ARGV[2])
 redis.call('HSET', KEYS[1], 'last', seq, 'seen', now)
 if redis.call('HSETNX', KEYS[1], 'startMs', now) == 1 then
+  redis.call('HDEL', KEYS[1], 'ended', 'stats')
+  redis.call('PERSIST', KEYS[2])
   local m = redis.call('HMGET', KEYS[1], 'sub', 'fld', 'preSkip')
   redis.call('XADD', KEYS[3], 'MAXLEN', '~', 100000, '*', 'type', 'started', 'trk', ARGV[3],
     'sub', m[1], 'fld', m[2], 'preSkip', m[3], 'startMs', tostring(now))
@@ -91,7 +96,7 @@ export class RedisSink implements AudioSink {
         if (trackIds.length === 0) return;
         const pipeline = this.redis.pipeline();
         const now = Date.now();
-        for (const trk of trackIds) pipeline.hset(keys.meta(trk), "seen", now);
+        for (const trk of trackIds) pipeline.hset(keys.meta(trk), "seen", now).pexpire(keys.meta(trk), META_TTL_MS);
         await pipeline.exec();
     }
 }

@@ -28,7 +28,9 @@ export function parseEnv<T extends z.ZodTypeAny>(schema: T, source: NodeJS.Proce
  *   audio:track:<trk>    stream of `frames` (seq, msg = AudioFrames bytes) and `sync` (msg = SyncPoint bytes) entries
  * Ours (audio:x:):
  *   audio:x:t:<trk>      hash: fld, sub, preSkip, last (highest durable seq), startMs, seen (last activity, ms), ended
- *                        (gateway); cursor (last stream id copied to S3), nseg, done (recorder)
+ *                        (gateway); cursor (last stream id copied to S3), segs (names of the segments, in order), done
+ *                        (recorder). Once the track is final only `last`, `cursor` and the Hello fields stay, so a
+ *                        client back from a long outage resumes at `last` in a new file. Expires after META_TTL_MS.
  *   audio:x:tracks       set of tracks known to the recorders (from `started` entries)
  *   audio:x:lease:<trk>  recorder id owning the track
  *   audio:x:recorders    zset recorder id -> last heartbeat ms
@@ -42,6 +44,32 @@ export const keys = {
     recorders: "audio:x:recorders",
 };
 export const RECORDERS_GROUP = "recorders";
+/** Refreshed by every Hello and while a connection is open: long enough for a recorder outage, and nothing leaks. */
+export const META_TTL_MS = 24 * 3600 * 1000;
+
+/** Limits of CONTRACT.md §3.9: the recorder fills the timeline in memory, so a client must not be able to stretch it. */
+const SAMPLES_PER_PACKET = 960;
+const MAX_TRACK_SAMPLES = 24 * 3600 * 48_000;
+const MAX_SILENCE_SAMPLES = 60 * 48_000;
+const MAX_BATCH_PACKETS = 50;
+export const MAX_PRE_SKIP = 0xffff; // 16 bits in the OpusHead
+
+/** Whether an AudioFrames message respects the limits. The gateway refuses the others, the recorder skips them. */
+export function isWithinLimits(frames: {
+    firstSampleIndex: number;
+    opus: Uint8Array[];
+    silence: boolean;
+    sampleCount: number;
+}): boolean {
+    const samples = frames.silence ? frames.sampleCount : frames.opus.length * SAMPLES_PER_PACKET;
+    return (
+        frames.firstSampleIndex >= 0 &&
+        frames.firstSampleIndex + samples <= MAX_TRACK_SAMPLES &&
+        (frames.silence
+            ? samples <= MAX_SILENCE_SAMPLES
+            : frames.opus.length <= MAX_BATCH_PACKETS && frames.opus.every((packet) => packet.byteLength > 0))
+    );
+}
 
 /** Serves /metrics (with the process metrics: CPU, memory, event loop lag, GC) and /healthz. */
 export function serveMetrics(port: number, isReady: () => boolean): void {

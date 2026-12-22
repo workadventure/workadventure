@@ -18,9 +18,9 @@ export interface Timing {
 
 export type Action = "flush" | "finalize" | null;
 
-/** When the oldest audio not yet on S3 reached Redis: the cursor's time, or the track's start. */
+/** When the oldest audio not yet on S3 reached Redis: the cursor's time, or the start (a resumed track has both). */
 export function unflushedSince(state: TrackState): number {
-    return state.cursor ? Number(state.cursor.split("-")[0]) : Number(state.startMs);
+    return Math.max(Number(state.startMs), Number(state.cursor?.split("-")[0] ?? 0));
 }
 
 export function nextAction(state: TrackState, now: number, timing: Timing): Action {

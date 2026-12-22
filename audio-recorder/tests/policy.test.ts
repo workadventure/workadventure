@@ -50,6 +50,10 @@ describe("metrics inputs", () => {
         expect(unflushedSince({ ...started, cursor: "61000-3" })).toBe(61_000);
     });
 
+    test("a resumed track keeps its old cursor: its unflushed audio dates from the new start", () => {
+        expect(unflushedSince({ startMs: "900000", cursor: "61000-3" })).toBe(900_000);
+    });
+
     test("a track is finalized because it ended, or because it went idle", () => {
         expect(finalizeCause({ ...started, ended: "1" })).toBe("ended");
         expect(finalizeCause(started)).toBe("idle");

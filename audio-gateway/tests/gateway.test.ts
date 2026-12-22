@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { test, vi } from "vitest";
 import {
     AudioClientMessage,
+    AudioFrames,
     AudioServerMessage,
     Stop_Reason,
     type CaptureStats,
@@ -105,14 +106,14 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
     });
     const send = (message: AudioClientMessage["message"]) =>
         session.onMessage(AudioClientMessage.encode({ message }).finish());
-    const hello = (token = "ok", encoder = "webcodecs") =>
+    const hello = (token = "ok", encoder = "webcodecs", preSkip = 312) =>
         send({
             $case: "hello",
             hello: {
                 token,
                 trackId: "trk-12345678",
                 sampleRate: 48000,
-                preSkip: 312,
+                preSkip,
                 encoder,
             },
         });
@@ -127,6 +128,11 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
                 sampleCount: 0,
             },
         });
+    const batch = (fields: Partial<AudioFrames>) =>
+        send({
+            $case: "frames",
+            frames: { seq: 1, firstSampleIndex: 0, opus: [], silence: false, sampleCount: 0, ...fields },
+        });
     const acks = () => out.filter((m) => m?.$case === "ack").map((m) => (m?.$case === "ack" ? m.ack.seq : -1));
     const stops = () => out.flatMap((m) => (m?.$case === "stop" ? [m.stop.reason] : []));
     const sinkErrors = async () =>
@@ -140,6 +146,7 @@ function harness(sink = new FakeSink(), registry = new Map<string, Session>()) {
         send,
         hello,
         frames,
+        batch,
         acks,
         closed: () => closed,
         advance: (ms: number) => (t += ms),
@@ -180,6 +187,7 @@ test("session: resumes at the durable seq after a reconnection", async () => {
     assert.deepEqual(h.acks(), [7]);
 });
 
+const FIFTY_ONE_PACKETS = Array.from({ length: 51 }, () => new Uint8Array(1));
 const FRAMES_1 = AudioClientMessage.encode({
     message: {
         $case: "frames",
@@ -202,6 +210,11 @@ test("session: protocol errors", async () => {
             "packet past the end of frames",
             (h) => (h.hello(), h.session.onMessage(new Uint8Array([0x12, 2, 0x1a, 2, 0x38, 1]))),
         ],
+        ["a jump of days", (h) => (h.hello(), h.batch({ firstSampleIndex: 2 ** 52 }))],
+        ["hours of silence in one batch", (h) => (h.hello(), h.batch({ silence: true, sampleCount: 2 ** 32 - 1 }))],
+        ["empty packets", (h) => (h.hello(), h.batch({ opus: [new Uint8Array()] }))],
+        ["more than a second of packets", (h) => (h.hello(), h.batch({ opus: FIFTY_ONE_PACKETS }))],
+        ["pre-skip over 16 bits", (h) => h.hello("ok", "wasm", 65_536)],
         ["over 16 KiB", (h) => (h.hello(), h.session.onMessage(new Uint8Array(16 * 1024 + 1)))],
         [
             "End with missing batches",
@@ -242,7 +255,11 @@ test("session: rate limit allows the burst, then 12.5 KB/s", async () => {
             sampleCount: 0,
         },
     };
-    for (let i = 0; i < 42; i++) h.send(big); // ~504 KB at once: the catch-up burst
+    // 3000 batches of 5 packets at 32 kbps: what a browser keeps through 5 minutes of outage, sent at once.
+    for (let i = 0; i < 3000; i++) h.batch({ opus: Array.from({ length: 5 }, () => new Uint8Array(80)) });
+    assert.deepEqual(h.stops(), []);
+    h.advance(3_600_000); // the bucket is full again
+    for (let i = 0; i < 174; i++) h.send(big); // ~2 MiB
     assert.deepEqual(h.stops(), []);
     h.advance(1000); // +12.5 KB
     h.send(big);

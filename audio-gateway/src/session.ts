@@ -1,6 +1,6 @@
 // One WebSocket connection = one Session: the protocol state machine of CONTRACT.md §3, with no I/O of its own.
 // Storage goes through AudioSink, the socket through Transport, so tests can drive it with fakes.
-import { innerMessage } from "@workadventure/audio-capture-shared";
+import { innerMessage, isWithinLimits, MAX_PRE_SKIP } from "@workadventure/audio-capture-shared";
 import {
     AudioClientMessage,
     AudioFrames,
@@ -59,7 +59,7 @@ function toEncoder(value: string): Encoder {
 function storedBytes(raw: Uint8Array, message: AudioClientMessage["message"]): Uint8Array {
     if (message?.$case === "frames") {
         const frames = innerMessage(raw, 2);
-        AudioFrames.decode(frames);
+        if (!isWithinLimits(AudioFrames.decode(frames))) throw new Error("frames out of the limits");
         return frames;
     }
     if (message?.$case === "sync") {
@@ -72,7 +72,8 @@ function storedBytes(raw: Uint8Array, message: AudioClientMessage["message"]): U
 
 export const MAX_MESSAGE_BYTES = 16 * 1024;
 const BUCKET_RATE = 12_500; // bytes per second
-const BUCKET_BURST = 512_000;
+/** Everything a browser keeps through a long outage (3000 batches, 5 minutes), sent at once when it is back. */
+const BUCKET_BURST = 2 * 1024 * 1024;
 const HELLO_TIMEOUT_MS = 5_000;
 
 type State = "awaitingHello" | "opening" | "open" | "ending" | "closed";
@@ -156,6 +157,7 @@ export class Session {
 
     private hello(hello: Hello): void {
         clearTimeout(this.helloTimer);
+        if (hello.preSkip > MAX_PRE_SKIP) return this.stop(Stop_Reason.PROTOCOL_ERROR);
         // Messages that arrive while the token and Redis are checked wait in `pending`.
         this.state = "opening";
         this.deps.verify(hello.token, hello.trackId).then(
