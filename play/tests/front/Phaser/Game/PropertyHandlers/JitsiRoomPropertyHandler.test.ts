@@ -93,6 +93,13 @@ describe("JitsiRoomPropertyHandler.activate", () => {
         );
     });
 
+    it("names the meeting after the property when the room has no name", async () => {
+        openCoWebsites.length = 0;
+        new JitsiRoomPropertyHandler(scene).activate(aJitsiProperty({ roomName: " ", noPrefix: true }));
+
+        await vi.waitFor(() => expect(openCoWebsites).toEqual([expect.objectContaining({ roomName: "prop-1" })]));
+    });
+
     it("does not open the meeting twice while its token is on its way", async () => {
         openCoWebsites.length = 0;
         env.privateMode = true;

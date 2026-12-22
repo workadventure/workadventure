@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
+import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import { Jitsi } from "@workadventure/shared-utils";
 import { applyModerationRights, isModerationEvent, isModeratorOnlyPublicEvent } from "../src/Model/ModerationRights";
-import { findLivekitRoomAdminTag } from "../src/Services/ModeratorTagFinder";
+import { findLivekitRoomAdminTag, ModeratorTagFinder } from "../src/Services/ModeratorTagFinder";
 
 const roomUrl = "https://play.workadventure.test/@/tcm/workadventure/map";
 
@@ -53,6 +54,23 @@ describe("findLivekitRoomAdminTag", () => {
         expect(findLivekitRoomAdminTag(wamWithMeetingRoom("Salle 6", "staff"), roomUrl, spaceName)).toBeUndefined();
         expect(findLivekitRoomAdminTag(wamWithMeetingRoom("Salle 5", ""), roomUrl, spaceName)).toBeUndefined();
         expect(findLivekitRoomAdminTag(undefined, roomUrl, spaceName)).toBeUndefined();
+    });
+});
+
+describe("ModeratorTagFinder", () => {
+    it("uses the property id when a Jitsi room has no name, as the front does", () => {
+        const property = {
+            id: "property-1",
+            type: "jitsiRoomProperty",
+            roomName: "",
+            jitsiRoomConfig: {},
+            jitsiRoomAdminTag: "staff",
+        };
+        const wam = { areas: [], entities: { gong: { properties: [property] } } } as unknown as WAMFileFormat;
+        const map = { layers: [], tilesets: [] } as unknown as ITiledMap;
+        const finder = new ModeratorTagFinder(map, () => undefined, roomUrl, wam);
+
+        expect(finder.getModeratorTag(Jitsi.slugifyJitsiRoomName("property-1", roomUrl))).toBe("staff");
     });
 });
 
