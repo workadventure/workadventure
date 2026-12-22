@@ -27,4 +27,4 @@ First, drop a file on the map.
 
 ![entity_picker](../../images/editor/upload_file_entity_picker.png)
 
-If you want to change the settings later, you can do it as described in the [open document property](./open-file.md#open-document-property).
+If you want to change the settings later, you can do it as described in the [open document property](./open-file.md#configuring-an-open-document-entity).

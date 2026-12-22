@@ -7,7 +7,7 @@ sidebar_position: 30
 # Entries and exits
 
 :::caution Important
-While the information below is still valid, we recommend you to use the new [inline map editor](editor/) to define entries and exits.
+While the information below is still valid, we recommend you to use the new [inline map editor](/map-building/inline-editor/area-editor/entry-exit) to define entries and exits.
 The inline map editor is easier to use and can be accessed directly from WorkAdventure.
 :::
 
