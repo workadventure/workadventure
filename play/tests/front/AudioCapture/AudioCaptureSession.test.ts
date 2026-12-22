@@ -301,6 +301,16 @@ describe("AudioCaptureSession when the browser suspends its context", () => {
         expect(indexes).toEqual([0]); // The track starts here: the wait before it is not a pause.
     });
 
+    it("counts no pause when the first batch comes before the state says running, and the second one late", async () => {
+        const { context, batch, indexes } = await startedSession();
+        expect(context.state).toBe("suspended");
+        await batch(0);
+        context.become("running");
+        await vi.advanceTimersByTimeAsync(40);
+        await batch(4800);
+        expect(indexes).toEqual([0, 4800]);
+    });
+
     it("resumes after an interruption, and leaves its length as a gap in the track", async () => {
         const { context, page, batch, indexes } = await startedSession();
         context.allowed = true;

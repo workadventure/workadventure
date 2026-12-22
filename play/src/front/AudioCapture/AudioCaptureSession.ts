@@ -153,7 +153,8 @@ export class AudioCaptureSession {
     /** The batch with its index on the track's timeline, pauses of the context included. */
     private onTimeline(batch: WorkletBatch): WorkletBatch {
         const now = Date.now(); // Unlike performance.now(), it goes on while the computer sleeps.
-        if (this.paused && this.context.state === "running") {
+        // A wait before the first batch is not a pause: that batch may even come before we see the state "running".
+        if (this.paused && (this.lastBatchAtMs === undefined || this.context.state === "running")) {
             this.paused = false;
             if (this.lastBatchAtMs !== undefined) {
                 const elapsed = Math.round(((now - this.lastBatchAtMs) * SAMPLE_RATE) / 1000);
