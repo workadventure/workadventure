@@ -10,8 +10,6 @@ Unlike with Windows and Linux, MacOS developers need to configure an amount of R
 to Docker. If some containers are "Killed", you will need to increase the amount of RAM given
 to Docker. At least 6GB of RAM is needed.
 
-If the performance is poor, you can also try to [run WorkAdventure inside Vagrant](vagrant.md).
-
 ## Windows users
 
 If you find errors in the docker logs that contain the string "\r" or "^M" e.g. "/bin/bash^M: bad interpreter: 
