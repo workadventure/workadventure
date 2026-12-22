@@ -23,7 +23,7 @@ import express from "express";
 import { SignJWT } from "jose";
 import { fileSystem } from "../../fileSystem";
 import { verifyJWT } from "../../Services/VerifyJwt";
-import { isPrivatePath, proxyFiles } from "../FileFetcher";
+import { isPrivatePath, notFound, proxyFiles } from "../FileFetcher";
 
 const VICTIM_FILE = "http://victim.test/private/files/doc-0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90.pdf";
 
@@ -77,7 +77,7 @@ describe("isPrivatePath", () => {
     });
 });
 
-describe("serving private files", () => {
+describe("serving files", () => {
     let server: http.Server;
     let port: number;
 
@@ -92,6 +92,7 @@ describe("serving private files", () => {
             proxyFiles(fileSystem, { allowPrivate: true }),
         );
         app.use(proxyFiles(fileSystem));
+        app.use(notFound);
         server = app.listen(0);
         await new Promise<void>((resolve) => {
             server.once("listening", () => resolve());
@@ -177,5 +178,35 @@ describe("serving private files", () => {
         const response = await request("GET", "/maps/tiles.png", { host: "victim.test" });
 
         expect(response).toEqual({ status: 200, body: "victim.test/maps/tiles.png" });
+    });
+
+    describe("caching an uploaded image", () => {
+        const IMAGE = "0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90-chair.png";
+
+        // The map editor shows a custom entity as soon as it is sent, so its image is requested before it is stored.
+        it("does not let the 404 be cached while the image is not stored yet", async () => {
+            const url = `http://localhost:${port}/entities/${IMAGE}`;
+            vi.mocked(fileSystem.serveStaticFile).mockImplementationOnce((virtualPath, res, next) => next());
+
+            const missing = await fetch(url);
+            expect(missing.status).toBe(404);
+            expect(missing.headers.get("cache-control")).toBe("no-store");
+
+            const stored = await fetch(url);
+            expect(stored.status).toBe(200);
+            expect(stored.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+        });
+
+        it("does not let the 404 of a private image be cached either", async () => {
+            const url = `http://localhost:${port}/private/files/${IMAGE}`;
+            vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamLinking(url));
+            vi.mocked(fileSystem.serveStaticFile).mockImplementationOnce((virtualPath, res, next) => next());
+
+            const missing = await fetch(`${url}?token=${await tokenFor("http://localhost/office.wam")}`);
+
+            expect(fileSystem.serveStaticFile).toHaveBeenCalledOnce();
+            expect(missing.status).toBe(404);
+            expect(missing.headers.get("cache-control")).toBe("no-store");
+        });
     });
 });
