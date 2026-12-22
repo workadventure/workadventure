@@ -79,7 +79,7 @@ import { computeReadReceipts, getReadState } from "../ReadReceipts";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { addPendingMention, chatMessageBannerStore } from "../../Stores/ChatMessageBannerStore";
-import { planMessageNotification } from "../../MessageNotificationPolicy";
+import { NOISY_COUNT, planMessageNotification, recentNotifications } from "../../MessageNotificationPolicy";
 import { getMatrixMessageContent, type MentionCandidate, ROOM_MENTION } from "../../Mentions";
 import { gameManager, GameSceneNotFoundError } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -91,6 +91,7 @@ import { chatVisibilityStore } from "../../../Stores/ChatStore";
 import type { UserProviderMerger } from "../../UserProviderMerger/UserProviderMerger";
 import { waitForGameSceneStore } from "../../../Stores/GameSceneStore";
 import { ProximityChatRoom } from "../Proximity/ProximityChatRoom";
+import { mediaPictureStore } from "./MatrixMediaResolver";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatLightPoll } from "./MatrixChatLightPoll";
 import { MatrixChatPoll } from "./MatrixChatPoll";
@@ -127,8 +128,13 @@ export class MatrixChatRoom
     readonly hasUnreadMessages: Writable<boolean>;
     readonly unreadNotificationCount: Writable<number>;
     readonly hasUnreadMentions: Writable<boolean>;
+    readonly noisy = writable(false);
+    /** The times of the recent notifications, for `noisy`. */
+    private notificationTimes: number[] = [];
     readonly lastMessagePreview: Readable<ChatMessagePreview | undefined>;
+    readonly lastMessageTimestampStore: Readable<number>;
     readonly readReceipts: Readable<ChatReadReceipts>;
+    readonly unreadHighlightCount: Writable<number>;
     readonly initializationState: Writable<ChatRoomInitializationState> = writable("idle");
     readonly initializationError: Writable<Error | undefined> = writable(undefined);
     pictureStore: LazyPictureStore;
@@ -160,6 +166,7 @@ export class MatrixChatRoom
     readonly canSendMessages: Readable<boolean>;
     readonly canSendReactions: Readable<boolean>;
     typingMembers: Readable<Array<{ id: string; name: string | null; pictureStore: PictureStore }>>;
+    readonly typingNames: Readable<string[]>;
     isRoomFolder = false;
     areNotificationsMuted = writable(false);
     currentRoomMember: Readable<MatrixChatRoomMember | undefined>;
@@ -174,6 +181,7 @@ export class MatrixChatRoom
     private handleStateEvent = this.onRoomStateEvent.bind(this);
     private handleNewMember = this.onRoomNewMember.bind(this);
     private handleRoomStateMembers = this.onRoomStateMembers.bind(this);
+    private handleCurrentStateUpdated = this.onCurrentStateUpdated.bind(this);
     private handleMyMembership = this.onRoomMyMembership.bind(this);
     private updateUnreadNotificationCount = this.onRoomUpdateUnreadNotificationCount.bind(this);
     private readonly openThreadConversations = new Map<string, MatrixChatThread>();
@@ -219,6 +227,13 @@ export class MatrixChatRoom
                 mentionsMe,
                 direct,
             });
+            // What the user hears or sees in the app. A browser notification only shows while the tab has no focus.
+            if (plan.sound || plan.toast || plan.banner) {
+                this.notificationTimes = recentNotifications(this.notificationTimes, Date.now());
+                if (this.notificationTimes.length >= NOISY_COUNT) {
+                    this.noisy.set(true);
+                }
+            }
             if (plan.sound && localUserStore.getChatSounds()) {
                 try {
                     gameManager.getCurrentGameScene().playSound("new-message");
@@ -279,9 +294,12 @@ export class MatrixChatRoom
         this.hasUnreadMessages = writable(matrixRoom.getUnreadNotificationCount() > 0);
         this.unreadNotificationCount = writable(matrixRoom.getUnreadNotificationCount());
         this.hasUnreadMentions = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight) > 0);
-        const roomAvatarStore: PictureStore = readable(
-            matrixRoom.getAvatarUrl(matrixRoom.client.baseUrl, 24, 24, "scale") ?? undefined,
-        );
+        this.unreadHighlightCount = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight));
+        const roomAvatarStore: PictureStore = mediaPictureStore(matrixRoom.client, matrixRoom.getMxcAvatarUrl(), {
+            width: 24,
+            height: 24,
+            method: "scale",
+        });
         // No disposeCallback here (unlike the thread reply store): this store is append-only and mutated in
         // place. handleNewMessage / readEventsToAddMessagesAndReactions skip events already present, so an
         // instance is never swapped out during the room's life. A disposeCallback firing on a same-id
@@ -308,6 +326,16 @@ export class MatrixChatRoom
                 matrixRoom.off(RoomEvent.Redaction, update);
                 matrixRoom.off(RoomEvent.Receipt, update);
                 matrixRoom.client.off(MatrixEventEvent.Decrypted, updateOnDecrypted);
+            };
+        });
+        this.lastMessageTimestampStore = readable(matrixRoom.getLastActiveTimestamp(), (set) => {
+            const update = () => set(matrixRoom.getLastActiveTimestamp());
+            update();
+            matrixRoom.on(RoomEvent.Timeline, update);
+            matrixRoom.on(RoomEvent.LocalEchoUpdated, update);
+            return () => {
+                matrixRoom.off(RoomEvent.Timeline, update);
+                matrixRoom.off(RoomEvent.LocalEchoUpdated, update);
             };
         });
         this.readReceipts = readable<ChatReadReceipts>(this.computeReadReceipts(), (set) => {
@@ -448,7 +476,6 @@ export class MatrixChatRoom
                     matrixAvatarProfile.resolveAvatarUrl(
                         this.directRoomPeerAvatarMember!.userId,
                         this.directRoomPeerAvatarMember!,
-                        this.matrixRoom.client.baseUrl,
                         this.matrixRoom.client,
                         get(this.userProviderMergerStore),
                     ),
@@ -579,6 +606,23 @@ export class MatrixChatRoom
             },
             [],
         );
+        this.typingNames = readable<string[]>([], (set) => {
+            const update = () =>
+                set(
+                    this.matrixRoom
+                        .getMembers()
+                        .filter((member) => member.typing && member.userId !== this.matrixRoom.myUserId)
+                        .map((member) => member.name),
+                );
+            const onTyping = (_event: MatrixEvent, member: RoomMember) => {
+                if (member.roomId === this.id) {
+                    update();
+                }
+            };
+            update();
+            this.matrixRoom.client.on(RoomMemberEvent.Typing, onTyping);
+            return () => this.matrixRoom.client.off(RoomMemberEvent.Typing, onTyping);
+        });
         this.isRoomFolder = matrixRoom.isSpaceRoom();
         this.inMemoryEventsContent = new Map<EventId, MatrixEvent>();
 
@@ -1045,11 +1089,7 @@ export class MatrixChatRoom
         }
         const merger = get(this.userProviderMergerStore);
         const members = this.matrixRoom.getMembers().map((member) => {
-            const wrappedMember = new MatrixChatRoomMember(
-                member,
-                this.matrixRoom.client.baseUrl,
-                this.matrixRoom.client,
-            );
+            const wrappedMember = new MatrixChatRoomMember(member, this.matrixRoom.client);
             if (merger) {
                 wrappedMember.setUserProviderMergerContext(merger);
             }
@@ -1206,6 +1246,20 @@ export class MatrixChatRoom
         this.matrixRoom.on(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.on(RoomEvent.UnreadNotifications, this.updateUnreadNotificationCount);
         this.matrixRoom.currentState.on(RoomStateEvent.Members, this.handleRoomStateMembers);
+        this.matrixRoom.on(RoomEvent.CurrentStateUpdated, this.handleCurrentStateUpdated);
+    }
+
+    /** A new live timeline (refreshLiveTimeline, a gappy sync) comes with a new state and new RoomMember objects. */
+    private onCurrentStateUpdated(_room: Room, previousState: RoomState, currentState: RoomState): void {
+        previousState.off(RoomStateEvent.Members, this.handleRoomStateMembers);
+        currentState.on(RoomStateEvent.Members, this.handleRoomStateMembers);
+        for (const member of get(this.members)) {
+            const roomMember = currentState.getMember(member.id);
+            if (roomMember) {
+                member.rebind(roomMember);
+            }
+        }
+        this.setCurrentUserRoomMember(currentState.getMember(this.matrixRoom.client.getSafeUserId()) ?? undefined);
     }
 
     private startHandlingChatRoomInitializedEvents() {
@@ -1454,7 +1508,7 @@ export class MatrixChatRoom
         // A re-emitted membership event for an already-known member must not append a
         // duplicate wrapper: stores deriving from this list count members.
         if (!get(this.members).some((existingMember) => existingMember.id === member.userId)) {
-            const newWrapper = new MatrixChatRoomMember(member, this.matrixRoom.client.baseUrl, this.matrixRoom.client);
+            const newWrapper = new MatrixChatRoomMember(member, this.matrixRoom.client);
             const merger = get(this.userProviderMergerStore);
             if (merger) {
                 newWrapper.setUserProviderMergerContext(merger);
@@ -1625,6 +1679,7 @@ export class MatrixChatRoom
         // The server counts the messages that highlight us (mentions, @room) apart: that count also covers the
         // threads and, unlike the total, survives a room muted to mentions only.
         this.hasUnreadMentions.set(this.matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight) > 0);
+        this.unreadHighlightCount.set(this.matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight));
     }
 
     public async retrySendingEvents(): Promise<void> {
@@ -1909,6 +1964,7 @@ export class MatrixChatRoom
         this.hasUnreadMessages.set(false);
         this.unreadNotificationCount.set(0);
         this.hasUnreadMentions.set(false);
+        this.unreadHighlightCount.set(0);
         // Read receipt must target the live timeline; getLastLiveEvent() matches the data.liveEvent semantics used in onRoomTimeline.
         this.matrixRoom.client
             .sendReadReceipt(this.matrixRoom.getLastLiveEvent() ?? null, ReceiptType.Read)
@@ -2180,6 +2236,15 @@ export class MatrixChatRoom
             );
     }
 
+    /** Display name of whoever sent my pending invitation, when the invite state carries it. */
+    get inviterName(): string | undefined {
+        const myUserId = this.matrixRoom.myUserId;
+        const inviterId = this.matrixRoom.getMember(myUserId)?.events.member?.getSender();
+        if (!inviterId || inviterId === myUserId) return undefined;
+        const name = this.matrixRoom.getMember(inviterId)?.name;
+        return name && name !== inviterId ? name : undefined;
+    }
+
     private getMatrixRoomType(): "direct" | "multiple" {
         if (this.hasMatrixSpaceParent()) {
             return "multiple";
@@ -2352,6 +2417,7 @@ export class MatrixChatRoom
         this.currentUserRoomMember?.off(RoomMemberEvent.PowerLevel, this.handleCurrentUserRoomMemberPowerLevel);
         this.currentUserRoomMember = undefined;
         this.matrixRoom.currentState.off(RoomStateEvent.Members, this.handleRoomStateMembers);
+        this.matrixRoom.off(RoomEvent.CurrentStateUpdated, this.handleCurrentStateUpdated);
         this.matrixRoom.off(RoomEvent.Timeline, this.handleRoomTimeline);
         this.matrixRoom.off(PollEvent.New, this.handleNewPoll);
         this.matrixRoom.off(RoomEvent.Name, this.handleRoomName);

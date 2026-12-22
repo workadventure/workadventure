@@ -45,10 +45,11 @@ test.describe("OpenId connect @oidc mobile @nofirefox @nodesktop", () => {
         // Check user is Logout
         await expect(page.getByRole("button", { name: "Login" })).toBeVisible();
 
-        // Let's try to login using the scripting API
+        // Let's try to login using the scripting API. The page leaves for the login page as soon as the game gets the
+        // query, so the answer can arrive after the script is gone: do not wait for it.
         await evaluateScript(page, async () => {
             await WA.onInit();
-            await WA.nav.goToLogin();
+            WA.nav.goToLogin().catch((error: unknown) => console.error(error));
         });
 
         // On page Login (WA.nav.goToLogin()) we should be logged in using the oidcLogin function

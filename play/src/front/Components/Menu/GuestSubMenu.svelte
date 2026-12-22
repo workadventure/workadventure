@@ -6,6 +6,7 @@
     import { gameManager } from "../../Phaser/Game/GameManager";
     import type { GameScene } from "../../Phaser/Game/GameScene";
     import { gameSceneStore } from "../../Stores/GameSceneStore";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import {
         getInviteEntryPoint,
         invitePreferencesStore,
@@ -25,6 +26,7 @@
     let entryPoint = $state("");
     let linkCopied = $state(false);
     let timeout: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
 
     function getGameScene(): GameScene | null {
         try {
@@ -69,16 +71,20 @@
         invitePreferencesStore.update((p) => ({ ...p, showZoneSelect: value }));
     }
 
-    function copyLink() {
-        // Analytics Client
-        analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
-
-        const input: HTMLInputElement = document.getElementById("input-share-link") as HTMLInputElement;
+    async function copyLink() {
+        const input = document.getElementById("input-share-link");
+        if (!(input instanceof HTMLInputElement)) return;
         input.focus();
         input.select();
-        navigator.clipboard
-            .writeText(input.value)
-            .catch((err) => console.error("Navigator clipboard write text error: ", err));
+        try {
+            await navigator.clipboard.writeText(input.value);
+            if (disposed) return;
+            analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
+            changeCopyLinkButtonStatus();
+        } catch (error: unknown) {
+            linkCopied = false;
+            console.error("Navigator clipboard write text error: ", error);
+        }
     }
 
     function getLink() {
@@ -90,29 +96,21 @@
     function updateInputFieldValue() {
         const input = document.getElementById("input-share-link");
         if (input) {
-            const value = getLink();
-            // Report the option, not the link it produces: the event records whether
-            // walk-to-me is on. The link carries the entry point and, when the option
-            // is on, the player's coordinates — none of which this event is about.
-            analyticsClient.trackAdminEvent("invite.walk_link_option_changed", { value: walkAutomatically });
-
-            (input as HTMLInputElement).value = value;
+            (input as HTMLInputElement).value = getLink();
         }
     }
 
     let canShare = navigator.share !== undefined;
 
     async function shareLink() {
-        // Analytics Client
-        analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
-
         const shareData = { url: getLink() };
 
         try {
             await navigator.share(shareData);
+            analyticsClient.trackAdminEvent("invite.sent", { inviteType: "copy_link" });
         } catch (err) {
             console.error("Error: " + err);
-            copyLink();
+            await copyLink();
         }
     }
 
@@ -127,6 +125,7 @@
     }
 
     onDestroy(() => {
+        disposed = true;
         if (timeout) clearTimeout(timeout);
     });
 </script>
@@ -165,10 +164,7 @@
                     variant={linkCopied ? "success" : "secondary"}
                     size="sm"
                     class="flex items-center absolute right-2 transition-all text-center"
-                    onclick={() => {
-                        changeCopyLinkButtonStatus();
-                        copyLink();
-                    }}
+                    onclick={copyLink}
                 >
                     {#snippet icon()}
                         <span class="flex items-center justify-center {linkCopied ? '' : 'hidden'}">
@@ -214,13 +210,16 @@
                 </Select>
             </div>
         {/if}
-        <label for="walkto" class="flex cursor-pointer items-center relative">
+        <label for="walkto" {@attach onboarding("invite.walkToMe")} class="flex cursor-pointer items-center relative">
             <InputSwitch
                 id="walkto"
                 bind:value={walkAutomatically}
                 onchange={() => {
                     syncWalkAutomaticallyToStore(walkAutomatically);
                     updateInputFieldValue();
+                    // Report the option, not the link it produces: the link carries the entry point and, when the
+                    // option is on, the player's coordinates, none of which this event is about.
+                    analyticsClient.trackAdminEvent("invite.walk_link_option_changed", { value: walkAutomatically });
                 }}
                 label={$LL.menu.invite.walkAutomaticallyToPosition()}
             />

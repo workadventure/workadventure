@@ -8,11 +8,11 @@
   "contributors": [
     {
       "name": "Grégoire Parant",
-      "email": "g.parant@thecodingmachine.com"
+      "email": "g.parant@workadventu.re"
     },
     {
       "name": "David Négrier",
-      "email": "d.negrier@thecodingmachine.com"
+      "email": "d.negrier@workadventu.re"
     },
     {
       "name": "Arthmaël Poly",
@@ -25,6 +25,6 @@
     "@workadventure/messages": "1.0.0",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.9.3",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   }
 }

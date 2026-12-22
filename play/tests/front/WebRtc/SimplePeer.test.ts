@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Subject } from "rxjs";
 import { writable } from "svelte/store";
@@ -74,6 +75,11 @@ vi.mock("../../../src/front/Stores/OrderedStreamableCollectionStore", async () =
 vi.mock("../../../src/front/Stores/StreamableCollectionStore", async () => {
     const { writable } = await import("svelte/store");
     return { streamableCollectionStore: writable([]) };
+});
+// Reached again through MediaStore -> ... -> GameScene -> Space -> SpacePeerManager, while MediaStore is still loading.
+vi.mock("../../../src/front/Stores/HeldMediaStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { heldMediaStore: writable({ camera: false, microphone: false, status: undefined }) };
 });
 
 import { SimplePeer } from "../../../src/front/WebRtc/SimplePeer";

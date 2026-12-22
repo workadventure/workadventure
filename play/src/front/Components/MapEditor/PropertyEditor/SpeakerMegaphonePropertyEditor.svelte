@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { SpeakerMegaphonePropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import Input from "../../Input/Input.svelte";
     import InputSwitch from "../../Input/InputSwitch.svelte";
@@ -41,6 +42,7 @@
             <div class="value-input">
                 <Input
                     id="tabLink"
+                    {@attach onboarding("mapEditor.podium.name")}
                     type="text"
                     label={$LL.mapEditor.properties.speakerMegaphone.nameLabel()}
                     placeholder={$LL.mapEditor.properties.speakerMegaphone.namePlaceholder()}

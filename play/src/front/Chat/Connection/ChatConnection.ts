@@ -1,4 +1,4 @@
-import type { Readable, Writable } from "svelte/store";
+import { derived, readable, type Readable, type Writable } from "svelte/store";
 import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { MatrixClient, StateEvents } from "matrix-js-sdk";
@@ -135,6 +135,9 @@ export interface ChatConversation {
     readonly unreadNotificationCount: Readable<number>;
     /** Some unread message mentions the current user: the unread badge takes the mention color. */
     readonly hasUnreadMentions?: Readable<boolean>;
+    /** Unread @-mentions / highlights only (subset of unreadNotificationCount). Optional: not every
+     * conversation kind tracks highlights separately. */
+    readonly unreadHighlightCount?: Readable<number>;
     readonly initializationState: Readable<ChatRoomInitializationState>;
     readonly initializationError?: Readable<Error | undefined>;
     readonly ensureInitialized: () => Promise<void>;
@@ -164,10 +167,14 @@ export interface ChatConversation {
     readonly loadMorePreviousMessages: () => Promise<void>;
     readonly isEncrypted: Readable<boolean>;
     readonly typingMembers: Readable<Array<{ id: string; name: string | null; pictureStore: PictureStore }>>;
+    /** Who is typing, known before the members are loaded: what the room list shows. */
+    readonly typingNames?: Readable<string[]>;
     readonly startTyping: () => Promise<object>;
     readonly stopTyping: () => Promise<object>;
     readonly isRoomFolder: boolean;
     readonly lastMessageTimestamp: number;
+    /** The same, as a store: a list sorted on it moves a conversation up when a message arrives. */
+    readonly lastMessageTimestampStore?: Readable<number>;
     readonly getMessageById?: (messageId: string) => Promise<ChatMessage | undefined>;
     readonly ensureTimelineEventVisible?: (eventId: string) => Promise<boolean>;
     /**
@@ -244,10 +251,14 @@ export interface ChatRoomMembershipManagement {
     readonly ensureMembersInitialized: () => Promise<void>;
     readonly joinRoom: () => Promise<void>;
     readonly leaveRoom: () => Promise<void>;
+    /** Who sent the pending invitation, when known. */
+    readonly inviterName?: string;
 }
 
 export interface ChatRoomNotificationControl {
     readonly areNotificationsMuted: Readable<boolean>;
+    /** It notified the user 5 times within a minute during this visit (see `NOISY_COUNT`): a tip suggests muting it. */
+    readonly noisy?: Readable<boolean>;
     readonly unmuteNotification: () => Promise<void>;
     readonly muteNotification: () => Promise<void>;
 }
@@ -553,7 +564,8 @@ export type ChatRoomPrivacyState = {
 export type JoinableRoomInfo = {
     id: string;
     name: string;
-    avatarUrl: string;
+    /** The room avatar; empty until it is downloaded, and when the room has none. */
+    pictureStore: PictureStore;
     topic?: string;
     memberCount?: number;
     /** Name of a joined folder that lists the room, when one does. */
@@ -664,7 +676,7 @@ export interface ChatConnectionInterface {
     retryConnection: () => boolean;
     nbUnreadRoomsMessages: Readable<number>;
     nbUnreadDirectRoomsMessages: Readable<number>;
-    nbUnreadInvitationsMessages: Readable<number>;
+    nbPendingInvitations: Readable<number>;
 
     /**
      * Matrix backend only — see {@link MatrixChatCapabilities}.
@@ -726,6 +738,13 @@ export function hasChatRoomNotificationControl(
         typeof candidate.muteNotification === "function" &&
         typeof candidate.unmuteNotification === "function"
     );
+}
+
+/** The conversation notified the user a lot (see `noisy`) and still notifies: a tip suggests muting it. */
+export function stillNoisy(conversation: ChatConversation | undefined): Readable<boolean> {
+    return hasChatRoomNotificationControl(conversation) && conversation.noisy
+        ? derived([conversation.noisy, conversation.areNotificationsMuted], ([noisy, muted]) => noisy && !muted)
+        : readable(false);
 }
 
 export function hasProximityChatSidePanel(

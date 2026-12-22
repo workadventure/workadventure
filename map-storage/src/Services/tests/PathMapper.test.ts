@@ -103,6 +103,22 @@ describe("mapPathUsingUrl", () => {
     });
 });
 
+describe("mapPathUsingDomain", () => {
+    it("never leaves the domain's folder", () => {
+        expect(() => mapPathUsingDomain("/../other.example.com/private/files/doc.pdf", DOMAIN)).toThrow(
+            "Invalid path provided",
+        );
+        expect(() => mapPathUsingDomain("/maps/../..", DOMAIN)).toThrow("Invalid path provided");
+        expect(mapPathUsingDomain("/maps/../office.wam", DOMAIN)).toBe(`${DOMAIN}/office.wam`);
+        expect(mapPathUsingDomain(".", DOMAIN)).toBe(DOMAIN);
+    });
+
+    it("refuses a domain that is not a world's folder", () => {
+        expect(() => mapPathUsingDomain("/other.example.com/private/files/doc.pdf", "")).toThrow();
+        expect(() => mapPathUsingDomain("/other.example.com/private/files/doc.pdf", ".")).toThrow();
+    });
+});
+
 describe("getRequestDomain", () => {
     const req = (headers: Record<string, string>) =>
         ({ headers, hostname: "direct-upload.example.com" }) as unknown as Request;

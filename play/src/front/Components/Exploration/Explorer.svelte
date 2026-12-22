@@ -22,6 +22,7 @@
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconChevronUp, IconEye, IconWalk } from "@wa-icons";
 
     let filter = $state("");
@@ -260,7 +261,7 @@
         <h3 class="text-l text-left">{$LL.mapEditor.explorer.title()}</h3>
     </div>
     <div class="flex flex-col gap-2 justify-center">
-        <div class="flex *:w-full">
+        <div class="flex *:w-full" {@attach onboarding("explorer.search")}>
             <Input
                 rounded
                 bind:value={filter}

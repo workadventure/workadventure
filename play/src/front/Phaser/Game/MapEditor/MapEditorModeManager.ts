@@ -76,7 +76,7 @@ export class MapEditorModeManager {
     /**
      * Commands sent by us that are still to be acknowledged by the server
      */
-    private pendingCommands: FrontCommand[];
+    private pendingCommands: { command: FrontCommand; revertHistory: () => void }[];
     /**
      * Which command was called most recently
      */
@@ -142,11 +142,15 @@ export class MapEditorModeManager {
                 this.emitMapEditorUpdate(command, delay);
 
                 if (!(command instanceof UpdateWAMSettingCommand)) {
-                    // if we are not at the end of commands history and perform an action, get rid of commands later in history than our current point in time
-                    if (this.currentCommandIndex !== this.localCommandsHistory.length - 1) {
-                        this.localCommandsHistory.splice(this.currentCommandIndex + 1);
-                    }
-                    this.pendingCommands.push(command);
+                    const redoTail = this.localCommandsHistory.splice(this.currentCommandIndex + 1);
+                    this.pendingCommands.push({
+                        command,
+                        revertHistory: () => {
+                            this.localCommandsHistory.pop();
+                            this.localCommandsHistory.push(...redoTail);
+                            this.currentCommandIndex -= 1;
+                        },
+                    });
                     logger("adding command to pendingList : ", command);
                     this.localCommandsHistory.push(command);
                     this.currentCommandIndex += 1;
@@ -182,6 +186,7 @@ export class MapEditorModeManager {
     private runningUndoRedoCommand: Promise<void> = Promise.resolve();
 
     public async undoCommand(): Promise<void> {
+        await this.isReverting;
         if (this.localCommandsHistory.length === 0 || this.currentCommandIndex === -1) {
             return;
         }
@@ -189,12 +194,17 @@ export class MapEditorModeManager {
             const command = this.localCommandsHistory[this.currentCommandIndex];
             const undoCommand = command.getUndoCommand();
             await undoCommand.execute();
-            this.pendingCommands.push(undoCommand);
             logger("adding command to pendingList : ", undoCommand);
 
             // this should not be called with every change. Use some sort of debounce
             this.emitMapEditorUpdate(undoCommand);
             this.currentCommandIndex -= 1;
+            this.pendingCommands.push({
+                command: undoCommand,
+                revertHistory: () => {
+                    this.currentCommandIndex += 1;
+                },
+            });
         } catch (e) {
             this.localCommandsHistory.splice(this.currentCommandIndex, 1);
             this.currentCommandIndex -= 1;
@@ -204,6 +214,7 @@ export class MapEditorModeManager {
     }
 
     public async redoCommand(): Promise<void> {
+        await this.isReverting;
         if (
             this.localCommandsHistory.length === 0 ||
             this.currentCommandIndex === this.localCommandsHistory.length - 1
@@ -213,7 +224,6 @@ export class MapEditorModeManager {
         try {
             const command = this.localCommandsHistory[this.currentCommandIndex + 1];
             await command.execute();
-            this.pendingCommands.push(command);
             logger("adding command to pendingList : ", command);
 
             // do any necessary changes for active tool interface
@@ -222,6 +232,12 @@ export class MapEditorModeManager {
             // this should not be called with every change. Use some sort of debounce
             this.emitMapEditorUpdate(command);
             this.currentCommandIndex += 1;
+            this.pendingCommands.push({
+                command,
+                revertHistory: () => {
+                    this.currentCommandIndex -= 1;
+                },
+            });
         } catch (e) {
             this.localCommandsHistory.splice(this.currentCommandIndex, 1);
             this.currentCommandIndex -= 1;
@@ -343,10 +359,10 @@ export class MapEditorModeManager {
                     // failure analytics belongs — reporting it next to the send would
                     // have counted every rejected edit as a success.
                     analyticsClient.trackAdminEvent("map_editor.save.failed", { reason });
-                    const command = this.pendingCommands.find(
-                        (command) => command.commandId === editMapCommandMessage.id,
+                    const pending = this.pendingCommands.some(
+                        ({ command }) => command.commandId === editMapCommandMessage.id,
                     );
-                    if (command) {
+                    if (pending) {
                         // The server refused the command, so the optimistic local state is now wrong.
                         // Roll back every pending command: the ones the server did accept come back
                         // through this same stream and are re-applied as remote commands.
@@ -363,9 +379,9 @@ export class MapEditorModeManager {
 
                 // Local command execution (undo/redo)
                 if (this.pendingCommands.length > 0) {
-                    if (this.pendingCommands[0].commandId === editMapCommandMessage.id) {
+                    if (this.pendingCommands[0].command.commandId === editMapCommandMessage.id) {
                         logger("removing command of pendingList : ", editMapCommandMessage.id);
-                        const command = this.pendingCommands.shift();
+                        const command = this.pendingCommands.shift()?.command;
 
                         const message = editMapCommandMessage.editMapMessage?.message;
 
@@ -435,18 +451,11 @@ export class MapEditorModeManager {
         // We are blocking the normal execution of commands until we revert all pending commands
         this.isReverting = (async () => {
             while (this.pendingCommands.length > 0) {
-                const command = this.pendingCommands.pop();
-                if (command) {
+                const pending = this.pendingCommands.pop();
+                if (pending) {
                     //eslint-disable-next-line no-await-in-loop
-                    await command.getUndoCommand().execute();
-                    // also remove from local history of commands as this is invalid
-                    const index = this.localCommandsHistory.findIndex(
-                        (localCommand) => localCommand.commandId === command.commandId,
-                    );
-                    if (index !== -1) {
-                        this.localCommandsHistory.splice(index, 1);
-                        this.currentCommandIndex -= 1;
-                    }
+                    await pending.command.getUndoCommand().execute();
+                    pending.revertHistory();
                 }
             }
         })();

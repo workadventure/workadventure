@@ -36,6 +36,7 @@ export async function deleteAllRecordings(page: Page) {
             .catch(() => false)
     ) {
         await page.getByTestId("recording-delete-0").click();
+        await page.getByTestId("recording-delete-confirm-0").click();
         const deleteToast = page.getByText("Recording deleted successfully").last();
         await expect(deleteToast).toBeVisible();
         await expect(deleteToast).toBeHidden();
@@ -155,7 +156,7 @@ export async function openRecordingSpacePicker(page: Page, action: RecordingSpac
 
 export async function waitForMegaphoneToBeStreaming(page: Page) {
     // The modal must remain open: closing it resets the local streaming megaphone state.
-    await expect(page.getByRole("button", { name: "Stop megaphone" })).toBeVisible();
+    await expect(page.getByTestId("go-live-stop")).toBeVisible();
 }
 
 async function ensureRecordingSpacePickerOpen(page: Page, action: RecordingSpacePickerAction) {

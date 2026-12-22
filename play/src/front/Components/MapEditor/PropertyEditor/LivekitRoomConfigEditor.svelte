@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import type { LivekitRoomConfigData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import InputSwitch from "../../Input/InputSwitch.svelte";
     import Input from "../../Input/Input.svelte";
@@ -100,7 +101,10 @@
                 </div>
                 <div class="config-element-container mt-5">
                     {#each defaultConfigKeys as configKey (configKey)}
-                        <div class="config-element">
+                        <div
+                            class="config-element"
+                            {@attach configKey === "startWithAudioMuted" && onboarding("mapEditor.meetingRoom.muted")}
+                        >
                             {#if typeof defaultConfig[configKey] === "string"}
                                 <input id={configKey} type="text" bind:value={currentConfig[configKey]} />
                             {:else if typeof defaultConfig[configKey] === "boolean"}

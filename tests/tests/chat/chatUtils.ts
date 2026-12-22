@@ -34,10 +34,11 @@ class ChatUtils {
     }
 
     /**
-     * Extracts a Matrix room id (`!opaque:server`) from the manage-participants room label text.
+     * Extracts a Matrix room id from the manage-participants room label text: `!opaque:server`, or `!hash`
+     * without a server part for room version 12 (Synapse's default since our 1.166 upgrade).
      */
     public parseMatrixRoomIdFromRoomLabelText(text: string): string {
-        const match = text.match(/![^\s]+:[^\s]+/);
+        const match = text.match(/![^\s]+/);
         if (!match) {
             throw new Error(`Could not parse Matrix room ID from room label (got: ${JSON.stringify(text)})`);
         }
@@ -82,9 +83,9 @@ class ChatUtils {
 
         await page.getByTestId("passphraseInput").fill(DEFAULT_PASSPHRASE);
         await page.getByTestId("passphraseConfirmInput").fill(DEFAULT_PASSPHRASE);
-        await page.getByText("Generate").click();
+        await page.getByTestId("generateRecoveryKeyButton").click();
         await page.getByTestId("downloadRecoveryKeyButton").click();
-        await page.getByText("Continue").click();
+        await page.getByTestId("continueRecoveryKeyButton").click();
     }
 
     /** A new room opens by itself: check it is the one just created, then go back to the room list. */

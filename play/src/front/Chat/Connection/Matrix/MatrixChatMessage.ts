@@ -1,10 +1,11 @@
 import type { MatrixEvent, Room } from "matrix-js-sdk";
-import { Direction, EventTimeline, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
+import { Direction, EventTimeline, EventType, MatrixEventEvent, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
-import { derived, get, readable, writable } from "svelte/store";
+import { derived, get, readable, readonly, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
 import type {
+    ChatAttachmentConsent,
     ChatAttachmentStatus,
     ChatMessage,
     ChatMessageAttachment,
@@ -16,12 +17,21 @@ import type {
 } from "../ChatConnection";
 import { canRenderImageOrVideoInline } from "../../../Utils/InlineMimeType";
 import LL from "../../../../i18n/i18n-svelte";
-import { MATRIX_HTML_FORMAT, markOwnMentions, pillRoomMention, ROOM_MENTION_ID } from "../../Mentions";
+import {
+    getMatrixMessageContent,
+    MATRIX_HTML_FORMAT,
+    markOwnMentions,
+    pillRoomMention,
+    ROOM_MENTION_ID,
+} from "../../Mentions";
+import { HtmlUtils } from "../../../WebRtc/HtmlUtils";
 import { chatUserFactoryFromEvent } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
-import { resolveAttachmentMediaFromEvent, resolveImageMediaFromEvent } from "./MatrixMediaResolver";
+import { isMediaAuthEnabled, resolveAttachmentMediaFromEvent, resolveImageMediaFromEvent } from "./MatrixMediaResolver";
 import { shouldRenderQuotedReply } from "./MatrixThreadUtils";
+
+const ON_DEMAND_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export class MatrixChatMessage implements ChatMessage {
     id: string;
@@ -43,6 +53,20 @@ export class MatrixChatMessage implements ChatMessage {
     openThread: (() => Promise<ChatThread | undefined>) | undefined;
     readonly attachment: ChatMessageAttachment | undefined;
     private readonly attachmentStatus = writable<ChatAttachmentStatus>({ state: "ready" });
+    // A homeserver with authenticated media makes us download a file whole before showing it: above
+    // ON_DEMAND_ATTACHMENT_BYTES, that waits for the user to ask, instead of starting for the whole history.
+    private readonly attachmentDecision = writable<"pending" | "accepted" | "declined">("accepted");
+    private attachmentRequested = false;
+    private readonly attachmentConsent: ChatAttachmentConsent = {
+        decision: readonly(this.attachmentDecision),
+        accept: () => {
+            this.attachmentRequested = true;
+            this.attachmentDecision.set("accepted");
+            this.loadAttachmentMediaIfNeeded();
+            return Promise.resolve();
+        },
+        decline: () => this.attachmentDecision.set("declined"),
+    };
     private imageMediaCleanup: () => void = () => undefined;
     private imageMediaAbortController: AbortController | undefined;
     private attachmentMediaCleanup: () => void = () => undefined;
@@ -72,7 +96,11 @@ export class MatrixChatMessage implements ChatMessage {
         this.attachment =
             this.type === "text"
                 ? undefined
-                : { status: this.attachmentStatus, size: typeof size === "number" ? size : undefined };
+                : {
+                      status: this.attachmentStatus,
+                      size: typeof size === "number" ? size : undefined,
+                      consent: this.type === "image" ? undefined : this.attachmentConsent,
+                  };
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
@@ -160,19 +188,10 @@ export class MatrixChatMessage implements ChatMessage {
             };
         }
 
-        if (this.type === "image") {
-            return {
-                body: content.body,
-                url: this.room.client.mxcUrlToHttp(content.url ?? content.file?.url) ?? undefined,
-                thumbnailUrl: this.room.client.mxcUrlToHttp(content.info?.thumbnail_url) ?? undefined,
-            };
-        }
-
-        if (this.type === "file" || this.type === "audio" || this.type === "video") {
-            return {
-                body: content.body,
-                url: this.room.client.mxcUrlToHttp(content.url ?? content.file?.url) ?? undefined,
-            };
+        // The media URLs are filled in by the resolvers: a URL built here would point at the legacy endpoint,
+        // which a homeserver with authenticated media answers with a 404.
+        if (this.type === "image" || this.type === "file" || this.type === "audio" || this.type === "video") {
+            return { body: content.body, url: undefined };
         }
 
         // A message mentioning someone is rendered from its HTML, where the mentions are pills (whether they come
@@ -188,6 +207,11 @@ export class MatrixChatMessage implements ChatMessage {
             formattedBody = withPills(html ?? content.body);
         } else if (mentionsUsers && html !== undefined) {
             formattedBody = withPills(html);
+        } else if (html !== undefined) {
+            // The body is plain text (ours since the composer sends it so, Element's always): its markdown is what we
+            // render, so a "<b>" typed in it must stay text. Older messages of ours, without HTML, keep their
+            // already escaped body.
+            formattedBody = HtmlUtils.escapeHtml(content.body);
         }
         return { body: content.body, url: undefined, formattedBody, mentionsMe };
     }
@@ -240,11 +264,8 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private loadAttachmentMediaIfNeeded() {
+        // Also for unencrypted media: a homeserver with authenticated media needs them fetched with a token.
         if (this.type !== "file" && this.type !== "audio" && this.type !== "video") {
-            return;
-        }
-        const rawContent = this.event.getOriginalContent();
-        if (typeof rawContent !== "object" || rawContent === null || rawContent.file === undefined) {
             return;
         }
         this.attachmentMediaAbortController?.abort();
@@ -253,7 +274,28 @@ export class MatrixChatMessage implements ChatMessage {
         const abortController = new AbortController();
         this.attachmentMediaAbortController = abortController;
 
-        this.resolveAttachmentMedia(abortController.signal).catch(() => undefined);
+        this.loadAttachmentMedia(abortController.signal).catch(() => undefined);
+    }
+
+    private async loadAttachmentMedia(signal: AbortSignal): Promise<void> {
+        if (get(this.attachmentDecision) === "declined") {
+            return;
+        }
+        const content = this.event.getOriginalContent();
+        const size: unknown = content.info?.size;
+        const large = typeof size === "number" && size > ON_DEMAND_ATTACHMENT_BYTES;
+        // Encrypted media are downloaded and decrypted whatever the homeserver, as before.
+        if (!this.attachmentRequested && large && content.file === undefined) {
+            const authenticated = await isMediaAuthEnabled(this.room.client);
+            if (signal.aborted) {
+                return;
+            }
+            if (authenticated) {
+                this.attachmentDecision.set("pending");
+                return;
+            }
+        }
+        await this.resolveAttachmentMedia(signal);
     }
 
     private async resolveAttachmentMedia(signal: AbortSignal): Promise<void> {
@@ -288,8 +330,15 @@ export class MatrixChatMessage implements ChatMessage {
         }
         const sortedReactionByKey = reactionByKey.getSortedAnnotationsByKey() ?? [];
         sortedReactionByKey.forEach(([reactionKey, events]) => {
+            // One reaction per key, holding every user who reacted with it.
+            let reaction: MatrixChatMessageReaction | undefined;
             events.forEach((event) => {
-                this.reactions.set(reactionKey, new MatrixChatMessageReaction(this.room, event, this.canReact));
+                if (reaction) {
+                    reaction.addUser(event);
+                    return;
+                }
+                reaction = new MatrixChatMessageReaction(this.room, event, this.canReact);
+                this.reactions.set(reactionKey, reaction);
             });
         });
     }
@@ -352,9 +401,6 @@ export class MatrixChatMessage implements ChatMessage {
         return content.formatted_body;
     }
 
-    public mxcUrlToHttp(url: string) {
-        return this.room.client.mxcUrlToHttp(url);
-    }
     private mapMatrixMessageTypeToChatMessage() {
         const content = this.event.getOriginalContent();
         switch (content.msgtype) {
@@ -383,11 +429,13 @@ export class MatrixChatMessage implements ChatMessage {
             throw new Error("Missing permission to edit this message");
         }
         try {
+            const edited = getMatrixMessageContent(newContent);
             await this.room.client.sendEvent(this.room.roomId, EventType.RoomMessage, {
-                msgtype: MsgType.Text,
+                ...edited,
+                // Whoever the message already mentioned was notified then: an edit must not notify them again.
+                "m.mentions": {},
                 "m.relates_to": { rel_type: RelationType.Replace, event_id: this.id },
-                "m.new_content": { msgtype: MsgType.Text, body: newContent },
-                body: newContent,
+                "m.new_content": edited,
             });
         } catch (error) {
             console.error(error);

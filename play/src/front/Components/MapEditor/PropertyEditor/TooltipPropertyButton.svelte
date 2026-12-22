@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { TooltipPropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import TextArea from "../../Input/TextArea.svelte";
     import InputSwitch from "../../Input/InputSwitch.svelte";
@@ -45,13 +46,15 @@
     {/snippet}
     {#snippet content()}
         <span>
-            <TextArea
-                id="contentTooltip"
-                label={$LL.mapEditor.properties.tooltipPropertyData.description()}
-                placeHolder={$LL.mapEditor.properties.tooltipPropertyData.contentPlaceholder()}
-                bind:value={property.content}
-                onchange={onValueChange}
-            />
+            <div {@attach onboarding("mapEditor.tooltip.text")}>
+                <TextArea
+                    id="contentTooltip"
+                    label={$LL.mapEditor.properties.tooltipPropertyData.description()}
+                    placeHolder={$LL.mapEditor.properties.tooltipPropertyData.contentPlaceholder()}
+                    bind:value={property.content}
+                    onchange={onValueChange}
+                />
+            </div>
 
             <div class="value-switch">
                 <InputSwitch

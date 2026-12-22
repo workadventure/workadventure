@@ -3,6 +3,7 @@ import { arrow, autoUpdate, computePosition, flip, limitShift, offset, shift } f
 import { writable } from "svelte/store";
 import { v4 } from "uuid";
 import type { WorkAdventureComponent, WorkAdventureComponentProps } from "../../types/component";
+import { inOnboardingPopover } from "../Onboarding/OnboardingAnchors";
 import type { ArrowAction, ContentAction } from "./svelte-floatingui";
 
 export const floatingUiComponents = writable(
@@ -14,6 +15,8 @@ export const floatingUiComponents = writable(
             action: ContentAction;
             arrowAction: ArrowAction | undefined;
             zIndex: number;
+            /** The document of the reference element: the popup renders there (the desktop companion is another one). */
+            ownerDocument: Document;
         }
     >(),
 );
@@ -67,22 +70,26 @@ export function showFloatingUi(
         if (closeOnClickOutside) {
             clickOutsideHandler = (e: MouseEvent | TouchEvent) => {
                 const target = e.target as Node;
-                if (referenceNode.contains(target) || (contentNode && contentNode.contains(target))) {
+                if (
+                    referenceNode.contains(target) ||
+                    (contentNode && contentNode.contains(target)) ||
+                    inOnboardingPopover(e)
+                ) {
                     return;
                 }
                 close();
             };
             // Listen to touchstart too: on the game canvas Phaser swallows the compatibility
             // mousedown, so a mousedown-only listener never fires on touch devices.
-            document.addEventListener("mousedown", clickOutsideHandler);
-            document.addEventListener("touchstart", clickOutsideHandler);
+            referenceNode.ownerDocument.addEventListener("mousedown", clickOutsideHandler);
+            referenceNode.ownerDocument.addEventListener("touchstart", clickOutsideHandler);
         }
 
         return {
             destroy() {
                 if (clickOutsideHandler) {
-                    document.removeEventListener("mousedown", clickOutsideHandler);
-                    document.removeEventListener("touchstart", clickOutsideHandler);
+                    referenceNode.ownerDocument.removeEventListener("mousedown", clickOutsideHandler);
+                    referenceNode.ownerDocument.removeEventListener("touchstart", clickOutsideHandler);
                 }
                 deinitFloatingUi();
             },
@@ -107,6 +114,7 @@ export function showFloatingUi(
             action: contentAction,
             arrowAction: withArrow ? arrowAction : undefined,
             zIndex,
+            ownerDocument: referenceNode.ownerDocument,
         });
         return components;
     });
@@ -114,7 +122,14 @@ export function showFloatingUi(
     const updatePosition = () => {
         if (referenceNode && contentNode) {
             const middlewares = [
-                flip(),
+                flip(
+                    // By default, flip() only tries the opposite side. On a phone, there is no room on either side of a
+                    // target: below, then. Only when both sides lack room: shift() corrects an overflow at the top or
+                    // bottom. Top and bottom placements stay as they are: a tall menu must not jump to the side.
+                    /^(left|right)/.test(options?.placement ?? "")
+                        ? { fallbackAxisSideDirection: "end", crossAxis: "alignment" }
+                        : undefined,
+                ),
                 shift({ padding: 5, limiter: limitShift() }),
                 offset({ mainAxis: offsetMainAxis }),
             ];
