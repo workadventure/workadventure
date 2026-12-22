@@ -19,8 +19,7 @@ When editing an area or an entity, you can add the play sound property to it. Yo
 2. You can define the volume of the sound. (0 to 1)
 3. You can define the label of the button that plays the sound of an entity. (optional)
 
-The volume and the label are under **Advanced Options**. Entities have two more settings: **Play for all users on the map**, and
-**Audible radius** to make the sound fade with the distance.
+The volume and the label are under **Advanced Options**.
 
 ![](../../images/editor/play_sound.png)
 
