@@ -313,9 +313,31 @@ export const EntityRawPrefab = z.object({
 
 export const EntityPrefabType = z.union([z.literal("Default"), z.literal("Custom")]);
 
+/** What an entity is, not where it goes. The picker of the map editor shows the categories in this order. */
+export const ENTITY_CATEGORIES = [
+    "seating",
+    "tables",
+    "storage",
+    "decoration",
+    "small-items",
+    "plants",
+    "electronics",
+    "boards",
+    "food",
+    "bathroom",
+    "games",
+    "lighting",
+    "structures",
+    "street",
+    "other",
+] as const;
+
+export const EntityCategory = z.enum(ENTITY_CATEGORIES);
+
 export const EntityPrefab = EntityRawPrefab.extend({
     collectionName: z.string(),
     type: EntityPrefabType,
+    category: EntityCategory,
 });
 
 export const EntityPrefabRef = z.object({
@@ -323,12 +345,40 @@ export const EntityPrefabRef = z.object({
     id: z.string(),
 });
 
-export const EntityCollection = z.object({
-    collectionName: z.string(),
-    tags: z.array(z.string()),
-    collection: z.array(EntityPrefab),
+export const EntityCollectionVariant = z.object({
+    id: z.string().describe("Unique in the collection. Maps refer to it: never change it once published."),
+    direction: z.enum(["Left", "Up", "Down", "Right"]),
+    color: z.string().describe("A CSS color"),
+    imagePath: z.string().describe("An absolute URL, or a path relative to the collection file"),
+    collisionGrid: CollisionGrid.optional().describe("One number per 32x32 tile: 1 where the entity blocks movement"),
+    depthOffset: z.number().optional().describe("Added to the bottom of the image to sort the entity by depth"),
 });
 
+export const EntityCollectionItem = z.object({
+    name: z.string(),
+    // A category added by a newer version of WorkAdventure must not make the whole collection unreadable.
+    category: EntityCategory.catch("other"),
+    tags: z.array(z.string()).describe("Search keywords"),
+    ownerId: z.string().optional().describe("UUID of the user who uploaded the item. Set by map-storage"),
+    variants: z
+        .array(EntityCollectionVariant)
+        .min(1)
+        .describe("The images of the item. Each pair of color and direction appears once"),
+});
+
+/** An entity collection file, in the latest version of the format. */
+export const EntityCollection = z.object({
+    version: z.string(),
+    id: z.string().describe("Unique per collection. Maps refer to it: never change it once published."),
+    name: z.string(),
+    description: z.string().optional(),
+    author: z.string().optional(),
+    license: z.string().optional().describe("Free text or URL"),
+    thumbnail: z.string().optional().describe("An absolute URL, or a path relative to the collection file"),
+    items: z.array(EntityCollectionItem),
+});
+
+/** An entity collection file in version 1.0, which is how map-storage stores the uploaded entities. */
 export const EntityCollectionRaw = z.object({
     collectionName: z.string(),
     tags: z.array(z.string()),
@@ -457,7 +507,10 @@ export const MapsCacheFileFormat = z.object({
 export type EntityRawPrefab = z.infer<typeof EntityRawPrefab>;
 export type EntityPrefab = z.infer<typeof EntityPrefab>;
 export type EntityPrefabType = z.infer<typeof EntityPrefabType>;
+export type EntityCategory = z.infer<typeof EntityCategory>;
 export type EntityCollection = z.infer<typeof EntityCollection>;
+export type EntityCollectionItem = z.infer<typeof EntityCollectionItem>;
+export type EntityCollectionVariant = z.infer<typeof EntityCollectionVariant>;
 export type EntityCollectionRaw = z.infer<typeof EntityCollectionRaw>;
 export type CollectionUrl = z.infer<typeof CollectionUrl>;
 export type CollisionGrid = z.infer<typeof CollisionGrid>;

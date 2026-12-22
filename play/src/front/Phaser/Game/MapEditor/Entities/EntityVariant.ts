@@ -1,15 +1,19 @@
 import type { EntityPrefab } from "@workadventure/map-editor";
 import * as Sentry from "@sentry/svelte";
 
+/** An item of an entity collection, with its images by color and direction. */
 export class EntityVariant {
     private readonly _id: string;
     private readonly _defaultPrefab: EntityPrefab;
     private variants: Map<string, Map<string, EntityPrefab>>;
-    constructor(defaultPrefab: EntityPrefab) {
+    constructor(public readonly prefabs: EntityPrefab[]) {
+        const defaultPrefab = prefabs[0];
         this._id = defaultPrefab.id;
         this._defaultPrefab = defaultPrefab;
         this.variants = new Map();
-        this.addPrefab(defaultPrefab);
+        for (const prefab of prefabs) {
+            this.addPrefab(prefab);
+        }
     }
 
     public get id(): string {
@@ -34,12 +38,10 @@ export class EntityVariant {
     }
 
     public get prefabIds(): string[] {
-        return [...this.variants.values()].flatMap((entityPrefabsPositions) =>
-            [...entityPrefabsPositions.values()].map((prefab) => prefab.id),
-        );
+        return this.prefabs.map((prefab) => prefab.id);
     }
 
-    public addPrefab(prefab: EntityPrefab) {
+    private addPrefab(prefab: EntityPrefab) {
         let colorMap = this.variants.get(prefab.color);
         if (colorMap === undefined) {
             colorMap = new Map<string, EntityPrefab>();
