@@ -13,17 +13,36 @@ import type {
     ModifyCustomEntityMessage,
     UploadEntityMessage,
 } from "@workadventure/messages";
+import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import { fileSystem } from "../fileSystem";
 import { mapPathUsingDomainWithPrefix } from "./PathMapper";
+
+/**
+ * All the maps of a domain share one collection file, and every command creates its own service. The lock is therefore
+ * shared by all the instances, and must be held from the read to the write.
+ *
+ * It only covers this process: two map-storage replicas can still overwrite each other's changes.
+ *
+ * The callbacks are empty because the callers already report the errors, and no operation has a timeout.
+ */
+const collectionFileLocks = new LockByKey<string>(
+    () => {},
+    () => {},
+);
 
 export class CustomEntityCollectionService {
     private readonly hostname: string;
 
-    private lock: Promise<void>;
-
     constructor(hostname: string) {
         this.hostname = hostname;
-        this.lock = Promise.resolve();
+    }
+
+    /**
+     * The key is the path of the file and not the hostname: hostnames share the same file when
+     * USE_DOMAIN_NAME_IN_PATH is off.
+     */
+    private withCollectionFileLock<T>(callback: () => Promise<T>): Promise<T> {
+        return collectionFileLocks.waitForLock(this.getEntityCollectionFileVirtualPath(), callback);
     }
 
     private getEntityCollectionFileVirtualPath() {
@@ -49,7 +68,8 @@ export class CustomEntityCollectionService {
     }
 
     public async getEntity(id: string): Promise<EntityRawPrefab | undefined> {
-        const customEntityCollection = await this.getCollection();
+        // Reading needs the lock too: it creates the file when it is missing.
+        const customEntityCollection = await this.withCollectionFileLock(() => this.getCollection());
         return customEntityCollection.collection.find((entity) => entity.id === id);
     }
 
@@ -59,34 +79,38 @@ export class CustomEntityCollectionService {
         if (modifyCustomEntityMessage.collisionGrid) {
             collisionGrid = CollisionGrid.parse(modifyCustomEntityMessage.collisionGrid);
         }
-        const customEntityCollection = await this.getCollection();
-        const indexOfEntityToModify = customEntityCollection.collection.findIndex((entity) => entity.id === id);
-        if (indexOfEntityToModify !== -1) {
-            const entityToModify = customEntityCollection.collection[indexOfEntityToModify];
-            customEntityCollection.collection[indexOfEntityToModify] = {
-                ...entityToModify,
-                name,
-                tags,
-                depthOffset,
-                collisionGrid,
-            };
-            await fileSystem.writeStringAsFile(
-                this.getEntityCollectionFileVirtualPath(),
-                JSON.stringify(customEntityCollection),
-            );
-        } else {
-            console.error(`[${new Date().toISOString()}] Unable to find the entity to modify in custom entities file`);
-        }
+        await this.withCollectionFileLock(async () => {
+            const customEntityCollection = await this.getCollection();
+            const indexOfEntityToModify = customEntityCollection.collection.findIndex((entity) => entity.id === id);
+            if (indexOfEntityToModify !== -1) {
+                const entityToModify = customEntityCollection.collection[indexOfEntityToModify];
+                customEntityCollection.collection[indexOfEntityToModify] = {
+                    ...entityToModify,
+                    name,
+                    tags,
+                    depthOffset,
+                    collisionGrid,
+                };
+                await fileSystem.writeStringAsFile(
+                    this.getEntityCollectionFileVirtualPath(),
+                    JSON.stringify(customEntityCollection),
+                );
+            } else {
+                console.error(
+                    `[${new Date().toISOString()}] Unable to find the entity to modify in custom entities file`,
+                );
+            }
+        });
     }
 
     public async deleteEntity(deleteCustomEntityMessage: DeleteCustomEntityMessage) {
         const { id } = deleteCustomEntityMessage;
-        const customEntityCollection = await this.getCollection();
-        const customEntityToDelete = customEntityCollection.collection.find((entity) => entity.id === id);
-        customEntityCollection.collection = customEntityCollection.collection.filter(
-            (customEntity) => customEntity.id !== id,
-        );
-        this.lock = this.lock.then(async () => {
+        await this.withCollectionFileLock(async () => {
+            const customEntityCollection = await this.getCollection();
+            const customEntityToDelete = customEntityCollection.collection.find((entity) => entity.id === id);
+            customEntityCollection.collection = customEntityCollection.collection.filter(
+                (customEntity) => customEntity.id !== id,
+            );
             await fileSystem.writeStringAsFile(
                 this.getEntityCollectionFileVirtualPath(),
                 JSON.stringify(customEntityCollection),
@@ -130,9 +154,9 @@ export class CustomEntityCollectionService {
     }
 
     private async addEntityInEntityCollectionFile(entityToAddInCollection: EntityRawPrefab) {
-        const customEntityCollection = await this.getCollection();
-        customEntityCollection.collection.push(entityToAddInCollection);
-        this.lock = this.lock.then(async () => {
+        await this.withCollectionFileLock(async () => {
+            const customEntityCollection = await this.getCollection();
+            customEntityCollection.collection.push(entityToAddInCollection);
             await fileSystem.writeStringAsFile(
                 this.getEntityCollectionFileVirtualPath(),
                 JSON.stringify(customEntityCollection),

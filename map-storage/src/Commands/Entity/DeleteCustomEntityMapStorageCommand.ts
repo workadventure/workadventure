@@ -11,7 +11,9 @@ export class DeleteCustomEntityMapStorageCommand extends DeleteCustomEntityComma
         this.customEntityCollectionService = new CustomEntityCollectionService(hostName);
     }
     async execute(): Promise<void> {
+        // The collection file first: if it cannot be written, the WAM in memory must keep the placed entities, because
+        // the command is refused and no client removes them.
+        await this.customEntityCollectionService.deleteEntity(this.deleteCustomEntityMessage);
         await super.execute();
-        return this.customEntityCollectionService.deleteEntity(this.deleteCustomEntityMessage);
     }
 }

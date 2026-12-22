@@ -1,7 +1,8 @@
+import { setTimeout } from "node:timers/promises";
 import { EntityCollectionRaw } from "@workadventure/map-editor";
 import { CustomEntityDirection } from "@workadventure/messages";
-import type { UploadEntityMessage } from "@workadventure/messages";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModifyCustomEntityMessage, UploadEntityMessage } from "@workadventure/messages";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = new Map<string, string>();
 
@@ -23,8 +24,10 @@ vi.mock("../../fileSystem", () => ({
     },
 }));
 
+import { fileSystem } from "../../fileSystem";
 import { CustomEntityCollectionService } from "../CustomEntityCollectionService";
 
+const HOSTNAME = "play.workadventure.localhost";
 const OWNER_UUID = "998ce839-3dea-4698-8b41-ebbdf7688ad9";
 
 function uploadMessage(overrides: Partial<UploadEntityMessage> = {}): UploadEntityMessage {
@@ -43,6 +46,22 @@ function uploadMessage(overrides: Partial<UploadEntityMessage> = {}): UploadEnti
     };
 }
 
+/** Each command creates its own service: so do the tests of concurrent commands. */
+function newService() {
+    return new CustomEntityCollectionService(HOSTNAME);
+}
+
+function modifyMessage(id: string, name: string): ModifyCustomEntityMessage {
+    return { id, name, tags: [], collisionGrid: undefined, depthOffset: undefined };
+}
+
+function storedNames(): Record<string, string> {
+    const [content] = [...files.values()];
+    return Object.fromEntries(
+        EntityCollectionRaw.parse(JSON.parse(content)).collection.map((entity) => [entity.id, entity.name]),
+    );
+}
+
 async function readCollection(service: CustomEntityCollectionService) {
     const entity = await service.getEntity("entity-1");
     expect(entity).toBeDefined();
@@ -52,6 +71,10 @@ async function readCollection(service: CustomEntityCollectionService) {
 describe("CustomEntityCollectionService", () => {
     beforeEach(() => {
         files.clear();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
     });
 
     it("persists the ownerId set on the upload message", async () => {
@@ -87,5 +110,56 @@ describe("CustomEntityCollectionService", () => {
         const [content] = [...files.values()];
         expect(() => EntityCollectionRaw.parse(JSON.parse(content))).not.toThrow();
         expect((await readCollection(service))?.ownerId).toBeUndefined();
+    });
+
+    it("loses nothing when separate instances upload, modify and delete at the same time", async () => {
+        for (const id of ["modified-1", "modified-2", "deleted-1", "deleted-2"]) {
+            // eslint-disable-next-line no-await-in-loop
+            await newService().uploadEntity(uploadMessage({ id, name: "Original" }));
+        }
+
+        await Promise.all([
+            newService().uploadEntity(uploadMessage({ id: "uploaded-1", name: "New" })),
+            newService().modifyEntity(modifyMessage("modified-1", "Renamed")),
+            newService().deleteEntity({ id: "deleted-1" }),
+            newService().uploadEntity(uploadMessage({ id: "uploaded-2", name: "New" })),
+            newService().modifyEntity(modifyMessage("modified-2", "Renamed")),
+            newService().deleteEntity({ id: "deleted-2" }),
+        ]);
+
+        expect(storedNames()).toEqual({
+            "modified-1": "Renamed",
+            "modified-2": "Renamed",
+            "uploaded-1": "New",
+            "uploaded-2": "New",
+        });
+    });
+
+    it("does not let a read that creates the missing file overwrite a concurrent upload", async () => {
+        // The first write is the one of the read, which creates the empty file: let the upload overtake it.
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementationOnce(async (path, content) => {
+            await setTimeout(10);
+            files.set(path, content);
+        });
+
+        await Promise.all([newService().getEntity("unknown"), newService().uploadEntity(uploadMessage())]);
+
+        expect(storedNames()).toEqual({ "entity-1": "My asset" });
+    });
+
+    it.each([
+        ["uploadEntity", () => newService().uploadEntity(uploadMessage({ id: "entity-2" }))],
+        ["modifyEntity", () => newService().modifyEntity(modifyMessage("entity-1", "Renamed"))],
+        ["deleteEntity", () => newService().deleteEntity({ id: "entity-1" })],
+    ])("rejects %s when the write fails, and still runs the next operation", async (_name, operation) => {
+        await newService().uploadEntity(uploadMessage());
+        vi.spyOn(fileSystem, "writeStringAsFile").mockRejectedValueOnce(new Error("Disk full"));
+
+        const failing = operation();
+        const next = newService().uploadEntity(uploadMessage({ id: "entity-3", name: "Next" }));
+
+        await expect(failing).rejects.toThrow("Disk full");
+        await next;
+        expect(storedNames()).toEqual({ "entity-1": "My asset", "entity-3": "Next" });
     });
 });
