@@ -349,7 +349,7 @@ services:
       - ./libs:/usr/src/libs
 
   redis:
-    image: redis:6
+    image: ghcr.io/redis/docker-library-redis:6
 
   redisinsight:
     image: redislabs/redisinsight:latest
