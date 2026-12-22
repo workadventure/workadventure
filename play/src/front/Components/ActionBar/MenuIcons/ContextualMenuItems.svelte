@@ -11,7 +11,6 @@
     import { requestedMegaphoneStore } from "../../../Stores/MegaphoneStore";
     import { currentPlayerLockableAreasStore } from "../../../Stores/CurrentPlayerAreaLockStore";
     import { currentPlayerGroupLockStateStore } from "../../../Stores/CurrentPlayerGroupStore";
-    import { localUserStore } from "../../../Connection/LocalUserStore";
     import LL from "../../../../i18n/i18n-svelte";
 
     import AppsMenuItem from "./AppsMenuItem.svelte";
@@ -23,17 +22,12 @@
     import MegaphoneMenuItem from "./MegaphoneMenuItem.svelte";
     import RaiseHandMenuItem from "./RaiseHandMenuItem.svelte";
     import RecordingMenuItem from "./RecordingMenuItem.svelte";
-    import { createRecordingMenuStateStore } from "./RecordingMenuUtils";
+    import { createSceneRecordingMenuStateStore } from "./RecordingActions";
 
     const inProfileMenu = getContext("profileMenu");
 
     const gameScene = gameManager.getCurrentGameScene();
-    const recording = gameManager.currentStartedRoom.recording;
-    const recordingMenuState = createRecordingMenuStateStore(gameScene.spaceRegistry, {
-        canStartRecording: localUserStore.isLogged() && recording?.buttonState === "enabled",
-        isUserLoggedIn: localUserStore.isLogged(),
-        roomButtonState: recording?.buttonState,
-    });
+    const recordingMenuState = createSceneRecordingMenuStateStore(gameScene);
 
     // These menu items are displayed to the left of the camera/microphone icons.
     // They switch automatically to the profile menu when the screen is small.

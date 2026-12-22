@@ -22,12 +22,24 @@
     import ScreenSharingMenuItem from "../../ActionBar/MenuIcons/ScreenSharingMenuItem.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { bindingKeys, findShortcutAction, shortcutsStore } from "../../../Stores/ShortcutsStore";
-    import { IconDesk } from "../../Icons";
+    import { IconDesk, IconLock } from "../../Icons";
+    import RaiseHandIcon from "../../Icons/RaiseHandIcon.svelte";
+    import RecordingIcon from "../../Icons/RecordingIcon.svelte";
+    import { giveBackFloor, toggleHand } from "../../ActionBar/MenuIcons/RaiseHandActions";
+    import { applyRecordingAction } from "../../ActionBar/MenuIcons/RecordingActions";
+    import type { RecordingSpaceRow } from "../../ActionBar/MenuIcons/RecordingMenuUtils";
+    import { localUserStore } from "../../../Connection/LocalUserStore";
+    import { gameSceneStore } from "../../../Stores/GameSceneStore";
+    import { givenFloorSpaceStore } from "../../../Stores/MegaphoneStore";
+    import { raiseHandAvailableStore, raiseHandSpacesStore } from "../../../Stores/RaiseHandAvailabilityStore";
+    import { isHandRaisedStore, requestedHandRaiseState } from "../../../Stores/RaiseHandStore";
+    import { spaceLabel } from "../../../Space/spaceLabel";
     import { matrixUnreadMessagesCountStore } from "../../../Chat/Stores/UnreadMessagesCountStore";
     import {
         miniWindowAgendaStore,
         miniWindowDeskStore,
         miniWindowMediaStore,
+        miniWindowRecordingStore,
         miniWindowUsersStore,
         createMiniWindowChat,
         inviteUser,
@@ -200,6 +212,63 @@
         ownerDocument.addEventListener("keydown", onKeydown);
         return () => ownerDocument.removeEventListener("keydown", onKeydown);
     });
+
+    // Raising the hand and recording: offered in the status menu when the app shows their buttons.
+    let canRaiseHand = $derived(!$inExternalServiceStore && $raiseHandAvailableStore);
+    let showRecording = $derived($miniWindowRecordingStore?.shouldDisplayButton ?? false);
+    let recordingRows = $derived($miniWindowRecordingStore?.currentRows ?? []);
+    // Whoever records: the app announces it in its own window only.
+    let isRecorded = $derived(
+        Boolean($miniWindowRecordingStore?.hasOwnRecording || $miniWindowRecordingStore?.hasOtherRecording),
+    );
+    let recordingDisabledReason = $derived(
+        localUserStore.isLogged()
+            ? $gameSceneStore?.room.recording?.disabledReason
+            : $LL.recording.actionbar.desc.needLogin(),
+    );
+    let statusTitle = $derived(
+        [
+            media.statusLabel,
+            $isHandRaisedStore && $LL.actionbar.raisedHands.title(),
+            isRecorded && $LL.recording.actionbar.title.inProgress(),
+        ]
+            .filter(Boolean)
+            .join(" · "),
+    );
+
+    function recordingLabel(row: RecordingSpaceRow): string {
+        const titles = $LL.recording.actionbar.title;
+        switch (row.status) {
+            case "available":
+                return titles.start();
+            case "starting":
+                return `${titles.start()}…`;
+            case "stopping":
+                return `${titles.stop()}…`;
+            case "recording-self":
+                return titles.stop();
+            case "recording-other":
+                return titles.inProgress();
+        }
+    }
+
+    function recordingDetail(row: RecordingSpaceRow): string | undefined {
+        if (row.status === "recording-other" && row.recorderName) {
+            return $LL.recording.notification.recordingStarted({ name: row.recorderName });
+        }
+        // Several conversations: say which one.
+        if (recordingRows.length > 1) return spaceLabel(row.space);
+        return row.status === "available" ? $LL.desktop.miniWindow.everyoneNotified() : undefined;
+    }
+
+    function toggleRecording(row: RecordingSpaceRow) {
+        applyRecordingAction(row)
+            .then((done) => {
+                // The app says that it failed: bring it to the front.
+                if (!done) windows.focusMain();
+            })
+            .catch((error: unknown) => console.error("Failed to apply recording action", error));
+    }
 
     function initials(name: string): string {
         const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -376,9 +445,9 @@
             <!-- At the default width (340px), the name does not fit with the close button: the dot alone says the
                  status, the menu still opens on it. -->
             <button
-                class="inline-flex h-8 max-w-[140px] items-center gap-2 rounded border border-solid border-white/10 bg-white/10 px-2 text-white hover:bg-white/20 [-webkit-app-region:no-drag]"
+                class="relative inline-flex h-8 max-w-[140px] items-center gap-2 rounded border border-solid border-white/10 bg-white/10 px-2 text-white hover:bg-white/20 [-webkit-app-region:no-drag]"
                 type="button"
-                title={media.statusLabel}
+                title={statusTitle}
                 aria-haspopup="true"
                 aria-expanded={statusMenuOpen}
                 data-testid="mini-window-status"
@@ -403,6 +472,26 @@
                     stroke-linejoin="round"
                     aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg
                 >
+                {#if $isHandRaisedStore}
+                    <span
+                        class="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-white"
+                        data-testid="mini-window-status-hand-raised"
+                    >
+                        <RaiseHandIcon
+                            height="h-3"
+                            width="w-3"
+                            strokeColor="stroke-contrast"
+                            strokeWidth="2"
+                            hover=""
+                        />
+                    </span>
+                {/if}
+                {#if isRecorded}
+                    <span
+                        class="absolute -right-0.5 -bottom-0.5 box-content size-2 rounded-full border-2 border-solid border-contrast bg-danger"
+                        data-testid="mini-window-status-recorded"
+                    ></span>
+                {/if}
             </button>
             <button
                 class="{iconButton} hover:bg-white/10"
@@ -443,32 +532,143 @@
 
     {#if statusMenuOpen}
         <div
-            class="absolute top-[46px] right-2.5 z-40 w-56 rounded-2xl border border-solid border-white/15 bg-contrast p-1.5 shadow-xl"
+            class="absolute top-[46px] right-2.5 z-40 max-h-[calc(100vh-56px)] w-56 overflow-y-auto rounded-2xl border border-solid border-white/15 bg-contrast p-1.5 shadow-xl"
             role="menu"
         >
-            {#each statusChoices as choice (choice.status)}
-                {@const current = !media.statusLocked && media.status === choice.status}
-                <button
-                    class={[menuRow, current && "font-bold", media.statusLocked && "pointer-events-none opacity-40"]}
-                    role="menuitemradio"
-                    aria-checked={media.status === choice.status}
-                    type="button"
-                    onclick={() => {
-                        if (media.statusLocked) return;
-                        setMiniWindowStatus(choice.status);
-                        statusMenuOpen = false;
-                    }}
-                >
+            {#if media.statusLocked}
+                <!-- Nothing to pick: one line for the four statuses. -->
+                <div class="flex items-center gap-2.5 p-2" data-testid="mini-window-status-locked">
                     <span class="flex w-4 shrink-0 justify-center"
-                        ><span class="size-2.5 rounded-full" style:background-color={statusDotColor(choice.status)}
+                        ><span class="size-2.5 rounded-full" style:background-color={statusDotColor(selfStatus)}
                         ></span></span
                     >
-                    <span>{choice.label()}</span>
-                    {#if current}<span class="ms-auto text-white/60">✓</span>{/if}
-                </button>
-            {/each}
-            {#if media.statusLocked}
-                <div class="px-2 pt-2 pb-1 text-xxs text-white/40">{$LL.desktop.miniWindow.statusLocked()}</div>
+                    <span class="flex min-w-0 flex-col">
+                        <span>{media.statusLabel}</span>
+                        <span class="text-xxs text-white/70">{$LL.desktop.miniWindow.statusLocked()}</span>
+                    </span>
+                    <IconLock class="ms-auto size-3.5 shrink-0 text-white/60" aria-hidden="true" />
+                </div>
+            {:else}
+                {#each statusChoices as choice (choice.status)}
+                    {@const current = media.status === choice.status}
+                    <button
+                        class={[menuRow, current && "font-bold"]}
+                        role="menuitemradio"
+                        aria-checked={current}
+                        type="button"
+                        onclick={() => {
+                            setMiniWindowStatus(choice.status);
+                            statusMenuOpen = false;
+                        }}
+                    >
+                        <span class="flex w-4 shrink-0 justify-center"
+                            ><span class="size-2.5 rounded-full" style:background-color={statusDotColor(choice.status)}
+                            ></span></span
+                        >
+                        <span>{choice.label()}</span>
+                        {#if current}<span class="ms-auto text-white/60">✓</span>{/if}
+                    </button>
+                {/each}
+            {/if}
+            {#if canRaiseHand || showRecording}
+                <div class="mx-2 my-1.5 h-px bg-white/10" role="separator"></div>
+            {/if}
+            {#if canRaiseHand}
+                {#if $givenFloorSpaceStore}
+                    <button
+                        class="{menuRow} text-success"
+                        role="menuitem"
+                        type="button"
+                        data-testid="mini-window-status-give-back-floor"
+                        onclick={giveBackFloor}
+                    >
+                        <RaiseHandIcon height="h-4" width="w-4" strokeColor="stroke-current" hover="" />
+                        <span>{$LL.actionbar.help.giveBackFloor.title()}</span>
+                    </button>
+                {:else}
+                    <!-- One line per conversation, where the app's button opens a picker. -->
+                    {#each $raiseHandSpacesStore as space (space.getName())}
+                        {@const raised = $requestedHandRaiseState.has(space.getName())}
+                        <button
+                            class={[menuRow, raised && "bg-white/10"]}
+                            role="menuitemcheckbox"
+                            aria-checked={raised}
+                            type="button"
+                            data-testid="mini-window-status-raise-hand"
+                            onclick={() => toggleHand(space.getName())}
+                        >
+                            <RaiseHandIcon
+                                height="h-4"
+                                width="w-4"
+                                strokeColor={raised ? "stroke-contrast" : "stroke-white"}
+                                fillColor={raised ? "fill-white" : "fill-transparent"}
+                                hover=""
+                            />
+                            <span class="flex min-w-0 flex-col">
+                                <span
+                                    >{raised
+                                        ? $LL.actionbar.raisedHands.lowerHand()
+                                        : $LL.actionbar.help.raiseHand.title()}</span
+                                >
+                                {#if $raiseHandSpacesStore.length > 1}
+                                    <span class="truncate text-xxs text-white/70">{spaceLabel(space)}</span>
+                                {/if}
+                            </span>
+                            {#if raised}<span class="ms-auto text-white/60">✓</span>{/if}
+                        </button>
+                    {/each}
+                {/if}
+            {/if}
+            {#if showRecording}
+                {#each recordingRows as row (row.spaceName)}
+                    {@const detail = recordingDetail(row)}
+                    <button
+                        class={[
+                            menuRow,
+                            "disabled:pointer-events-none disabled:text-white/60",
+                            row.action === "stop" && "text-danger-400",
+                        ]}
+                        role="menuitem"
+                        type="button"
+                        disabled={row.action === null}
+                        data-testid="mini-window-status-recording"
+                        onclick={() => toggleRecording(row)}
+                    >
+                        <span class="flex w-4 shrink-0 justify-center">
+                            {#if row.action === "stop"}
+                                <span class="size-3 rounded-xs bg-current"></span>
+                            {:else}
+                                <RecordingIcon
+                                    width="16"
+                                    height="16"
+                                    status={row.status === "recording-other" ? "active" : "idle"}
+                                    hoverClass=""
+                                />
+                            {/if}
+                        </span>
+                        <span class="flex min-w-0 flex-col">
+                            <span>{recordingLabel(row)}</span>
+                            {#if detail}<span class="text-xxs text-white/70">{detail}</span>{/if}
+                        </span>
+                    </button>
+                {:else}
+                    <!-- The app shows its button grayed out: same here, with the reason. -->
+                    <button
+                        class="{menuRow} pointer-events-none text-white/60"
+                        role="menuitem"
+                        type="button"
+                        disabled
+                        data-testid="mini-window-status-recording"
+                    >
+                        <RecordingIcon width="16" height="16" hoverClass="" classList="shrink-0" />
+                        <span class="flex min-w-0 flex-col">
+                            <span>{$LL.recording.actionbar.title.start()}</span>
+                            {#if recordingDisabledReason}
+                                <span class="text-xxs text-white/70">{recordingDisabledReason}</span>
+                            {/if}
+                        </span>
+                    </button>
+                {/each}
             {/if}
             {#if $miniWindowDeskStore !== "none"}
                 {@const away = $miniWindowDeskStore === "away" && !walkingToDesk}
