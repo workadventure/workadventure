@@ -12,9 +12,9 @@
     import { spaceLabel } from "../../../Space/spaceLabel";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import { LL } from "../../../../i18n/i18n-svelte";
-    import { giveBackFloor, toggleHand } from "./RaiseHandActions";
     import RaiseHandIcon from "../../Icons/RaiseHandIcon.svelte";
     import RaiseHandSpacePicker, { type RaiseHandSpaceEntry } from "../../PopUp/RaiseHandSpacePicker.svelte";
+    import { giveBackFloor, toggleHand } from "./RaiseHandActions";
 
     // A single control for the whole "ask to speak" lifecycle, so the raise-hand and give-back buttons are
     // never shown at once:
