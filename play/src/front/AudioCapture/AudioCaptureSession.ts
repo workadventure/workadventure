@@ -9,6 +9,8 @@ const PACKETS_PER_BATCH = 5;
 const DEFAULT_PRE_SKIP = 312;
 /** `resume()` may never settle (no user gesture yet, iOS): the worklet starts counting whenever it does. */
 const RESUME_TIMEOUT_MS = 200;
+/** The gestures that let a page play audio, mouse, touch and keyboard, and the return to a tab put to sleep. */
+const RESUME_EVENTS = ["pointerdown", "pointerup", "touchend", "keydown", "visibilitychange"] as const;
 /** How long `stop()` waits for the gateway to acknowledge everything before leaving anyway. */
 const END_TIMEOUT_MS = 10_000;
 
@@ -37,6 +39,13 @@ export class AudioCaptureSession {
      * and does not follow the input's timestamps after a flush.
      */
     private run: { nextPacket: number; end: number } | undefined;
+    /**
+     * The context's counter stands still while the browser suspends it: what the pauses lasted is added to its indexes,
+     * or all that follows would be placed too early in the recording.
+     */
+    private pausedSamples = 0;
+    private paused = false;
+    private lastBatchAtMs: number | undefined;
     private stopping = false;
     private closed = false;
     private endTimer: ReturnType<typeof setTimeout> | undefined;
@@ -104,8 +113,9 @@ export class AudioCaptureSession {
             channelCountMode: "explicit",
         });
         this.worklet.port.onmessage = (event: MessageEvent<WorkletBatch>) => {
+            const batch = this.onTimeline(event.data);
             this.batches = this.batches
-                .then(() => this.handleBatch(event.data))
+                .then(() => this.handleBatch(batch))
                 .catch((error: unknown) => console.error("Audio capture: a batch was lost", error));
         };
         // A worklet only runs when connected to the destination: through a muted gain, so nothing is heard.
@@ -113,12 +123,45 @@ export class AudioCaptureSession {
         mute.gain.value = 0;
         this.worklet.connect(mute).connect(this.context.destination);
         this.streamUnsubscriber = this.options.microphone.subscribe((stream) => this.plug(stream));
+        this.context.addEventListener("statechange", this.resumeIfPaused);
+        for (const event of RESUME_EVENTS) {
+            document.addEventListener(event, this.resumeIfPaused, true);
+        }
+        this.resumeIfPaused();
         await Promise.race([
-            this.context.resume(),
+            this.context.resume().catch(() => undefined), // `resumeIfPaused` tries again.
             new Promise<void>((resolve) => {
                 setTimeout(resolve, RESUME_TIMEOUT_MS);
             }),
         ]);
+    }
+
+    /**
+     * The browser suspends a context without a user gesture, when the audio device changes, or during a call (iOS,
+     * "interrupted"): tried again on each change of state, and on each gesture since only a gesture may be allowed to.
+     */
+    private readonly resumeIfPaused = (): void => {
+        if (this.stopping || this.context.state === "running" || this.context.state === "closed") {
+            return;
+        }
+        this.paused = true;
+        this.context
+            .resume()
+            .catch((error: unknown) => console.warn("Audio capture: could not resume the context", error));
+    };
+
+    /** The batch with its index on the track's timeline, pauses of the context included. */
+    private onTimeline(batch: WorkletBatch): WorkletBatch {
+        const now = Date.now(); // Unlike performance.now(), it goes on while the computer sleeps.
+        if (this.paused && this.context.state === "running") {
+            this.paused = false;
+            if (this.lastBatchAtMs !== undefined) {
+                const elapsed = Math.round(((now - this.lastBatchAtMs) * SAMPLE_RATE) / 1000);
+                this.pausedSamples += Math.max(0, elapsed - batch.pcm.length);
+            }
+        }
+        this.lastBatchAtMs = now;
+        return { ...batch, firstSampleIndex: batch.firstSampleIndex + this.pausedSamples };
     }
 
     /** The token the back sent after `requestToken`: reconnects the gateway. */
@@ -173,6 +216,11 @@ export class AudioCaptureSession {
     private async handleBatch(batch: WorkletBatch): Promise<void> {
         if (batch.heard) {
             this.speaking = true;
+            if (this.run && this.run.end !== batch.firstSampleIndex) {
+                // The counter jumped: the packets of a run follow each other, so what comes after starts another one.
+                await this.flushEncoder();
+                this.sendPackets();
+            }
             this.encode(batch);
             return;
         }
@@ -258,7 +306,8 @@ export class AudioCaptureSession {
                 const { contextTime, performanceTime } = this.context.getOutputTimestamp();
                 return {
                     perfNowMs: performanceTime ?? performance.now(),
-                    sampleIndex: Math.round((contextTime ?? this.context.currentTime) * SAMPLE_RATE),
+                    sampleIndex:
+                        Math.round((contextTime ?? this.context.currentTime) * SAMPLE_RATE) + this.pausedSamples,
                 };
             },
             onStopped: (reason) => this.close(reason),
@@ -277,6 +326,10 @@ export class AudioCaptureSession {
         this.closed = true;
         this.stopping = true;
         clearTimeout(this.endTimer);
+        this.context.removeEventListener("statechange", this.resumeIfPaused);
+        for (const event of RESUME_EVENTS) {
+            document.removeEventListener(event, this.resumeIfPaused, true);
+        }
         this.streamUnsubscriber?.();
         this.streamUnsubscriber = undefined;
         this.unplug();

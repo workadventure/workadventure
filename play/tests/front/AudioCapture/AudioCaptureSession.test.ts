@@ -183,6 +183,148 @@ describe("AudioCaptureSession batches", () => {
                 [5056, true], // 256 frames skipped.
                 [9856, false],
             ]),
-        ).toEqual(["audio 0 ×5", "audio 4800 ×5", "silence 9856 4800"]);
+        ).toEqual(["audio 0 ×5", "audio 5056 ×5", "silence 9856 4800"]);
+    });
+});
+
+describe("AudioCaptureSession when the browser suspends its context", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    /** Like a browser's: resume() stays pending until it is allowed, and the state changes with an event. */
+    class FakeContext extends EventTarget {
+        state = "suspended";
+        allowed = false;
+        currentTime = 0;
+        destination = {};
+        audioWorklet = { addModule: () => Promise.resolve() };
+        resume = vi.fn(() => {
+            if (this.allowed) {
+                this.become("running");
+                return Promise.resolve();
+            }
+            return new Promise<void>(() => {});
+        });
+        close() {
+            this.become("closed");
+            return Promise.resolve();
+        }
+        createGain() {
+            return { gain: { value: 1 }, connect: () => undefined };
+        }
+        getOutputTimestamp() {
+            return { contextTime: this.currentTime, performanceTime: 0 };
+        }
+        become(state: string) {
+            if (this.state !== state) {
+                this.state = state;
+                this.dispatchEvent(new Event("statechange"));
+            }
+        }
+    }
+
+    async function startedSession() {
+        vi.useFakeTimers();
+        const context = new FakeContext();
+        const page = new EventTarget();
+        const port: { onmessage?: (event: { data: object }) => void } = {};
+        vi.stubGlobal("document", page);
+        vi.stubGlobal(
+            "AudioContext",
+            // eslint-disable-next-line prefer-arrow-callback
+            vi.fn(function () {
+                return context;
+            }),
+        );
+        vi.stubGlobal(
+            "AudioWorkletNode",
+            class {
+                port = port;
+                connect(node: object) {
+                    return node;
+                }
+                disconnect() {}
+            },
+        );
+        vi.stubGlobal(
+            "AudioEncoder",
+            class {
+                state = "configured";
+                configure() {}
+                flush() {
+                    return Promise.resolve();
+                }
+                close() {
+                    this.state = "closed";
+                }
+            },
+        );
+        const session = new AudioCaptureSession({
+            gatewayUrl: "wss://gateway/audio",
+            trackId: "track-1",
+            token: "",
+            microphone: { subscribe: () => () => undefined },
+            requestToken: () => undefined,
+            onUnreachable: () => undefined,
+            onStopped: () => undefined,
+        });
+        const start = session.start();
+        await vi.advanceTimersByTimeAsync(200);
+        await start;
+        const indexes: number[] = [];
+        const internals = session as unknown as { uplink: object };
+        internals.uplink = {
+            sendSilence: (first: number) => indexes.push(first),
+            end: () => undefined,
+            stop: () => undefined,
+        };
+        /** 100 ms go by, then the worklet posts them. */
+        const batch = async (firstSampleIndex: number) => {
+            await vi.advanceTimersByTimeAsync(100);
+            port.onmessage?.({ data: { firstSampleIndex, pcm: new Float32Array(4800), heard: false } });
+            await vi.advanceTimersByTimeAsync(0);
+        };
+        return { session, context, page, batch, indexes };
+    }
+
+    it("resumes on the first gesture when the page had none at the start", async () => {
+        const { context, page, batch, indexes } = await startedSession();
+        expect(context.state).toBe("suspended");
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        context.allowed = true;
+        page.dispatchEvent(new Event("pointerdown"));
+        expect(context.state).toBe("running");
+        await batch(0);
+        expect(indexes).toEqual([0]); // The track starts here: the wait before it is not a pause.
+    });
+
+    it("resumes after an interruption, and leaves its length as a gap in the track", async () => {
+        const { context, page, batch, indexes } = await startedSession();
+        context.allowed = true;
+        page.dispatchEvent(new Event("keydown"));
+        await batch(0);
+        await batch(4800);
+
+        context.allowed = false;
+        context.become("interrupted");
+        await vi.advanceTimersByTimeAsync(10_000);
+        context.allowed = true;
+        page.dispatchEvent(new Event("visibilitychange"));
+        expect(context.state).toBe("running");
+        await batch(9600);
+        await batch(14400);
+        expect(indexes).toEqual([0, 4800, 9600 + 480_000, 14400 + 480_000]);
+    });
+
+    it("leaves the context alone once stopped", async () => {
+        const { session, context, page } = await startedSession();
+        await session.stop();
+        const calls = context.resume.mock.calls.length;
+        page.dispatchEvent(new Event("pointerdown"));
+        context.dispatchEvent(new Event("statechange"));
+        expect(context.resume.mock.calls.length).toBe(calls);
     });
 });
