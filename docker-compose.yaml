@@ -215,7 +215,7 @@ services:
       - "traefik.http.services.play-ws.loadbalancer.sticky.cookie.sameSite=lax"
 
   maps:
-    image: thecodingmachine/php:8.1-v4-apache-node12
+    image: ghcr.io/thecodingmachine/php:8.6-v5-apache-node24
     environment:
       DEBUG_MODE: "$DEBUG_MODE"
       HOST: "0.0.0.0"
