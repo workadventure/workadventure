@@ -9,28 +9,28 @@ const BATCH_SAMPLES = 4800;
 class CaptureWorkletProcessor extends AudioWorkletProcessor {
     private buffer = new Float32Array(BATCH_SAMPLES);
     private filled = 0;
-    private firstSampleIndex = -1;
+    /** Where the next quantum starts, at the least. */
+    private nextFrame = 0;
     private heard = false;
 
     process(inputs: Float32Array[][]): boolean {
         const channels = inputs[0] ?? [];
         const length = channels[0]?.length ?? 128;
-        if (this.firstSampleIndex < 0) {
-            this.firstSampleIndex = currentFrame;
-        }
+        // Chromium updates `currentFrame` after each quantum, or not at all when it is busy: it can be late, never
+        // early. In the first quantum it is still 0, however long the context ran while this module was loading.
+        const frame = Math.max(this.nextFrame, currentFrame);
+        this.nextFrame = frame + length;
         this.heard ||= channels.length > 0;
         for (let i = 0; i < length; i++) {
             // The node takes one channel (channelCountMode "explicit"): the browser mixes the microphone down.
             this.buffer[this.filled++] = channels[0]?.[i] ?? 0;
             if (this.filled === BATCH_SAMPLES) {
-                this.port.postMessage(
-                    { firstSampleIndex: this.firstSampleIndex, pcm: this.buffer, heard: this.heard },
-                    [this.buffer.buffer],
-                );
+                // Counted back from the batch's end: at its start, `currentFrame` may not be right yet.
+                const firstSampleIndex = frame + i + 1 - BATCH_SAMPLES;
+                this.port.postMessage({ firstSampleIndex, pcm: this.buffer, heard: this.heard }, [this.buffer.buffer]);
                 this.buffer = new Float32Array(BATCH_SAMPLES);
                 this.filled = 0;
                 this.heard = channels.length > 0 && i + 1 < length;
-                this.firstSampleIndex = currentFrame + i + 1;
             }
         }
         return true;

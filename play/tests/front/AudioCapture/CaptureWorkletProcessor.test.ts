@@ -52,6 +52,26 @@ describe("CaptureWorkletProcessor", () => {
         expect(batches.map((b) => b.heard)).toEqual([true, true, true, true]);
     });
 
+    it("leaves no hole when currentFrame is still 0 in the first quantum, or late in a later one", () => {
+        if (!scope.processor) throw new Error("not registered");
+        const processor = new scope.processor();
+        const batches: Batch[] = [];
+        processor.port.postMessage = (batch) => batches.push(batch);
+        const microphone = () => [[new Float32Array(128).fill(0.5)]];
+
+        // The context ran for 1 024 samples while the module was loading.
+        scope.currentFrame = 0;
+        processor.process(microphone());
+        scope.currentFrame = 1024 + 128;
+        run(processor, 74, microphone);
+        scope.currentFrame -= 128; // Not updated after the last quantum.
+        processor.process(microphone());
+        scope.currentFrame += 256;
+        run(processor, 74, microphone);
+
+        expect(batches.map((b) => b.firstSampleIndex)).toEqual([1024, 5824, 10624, 15424]);
+    });
+
     it("says which batches no microphone was connected for, so they go as silence", () => {
         if (!scope.processor) throw new Error("not registered");
         const processor = new scope.processor();
