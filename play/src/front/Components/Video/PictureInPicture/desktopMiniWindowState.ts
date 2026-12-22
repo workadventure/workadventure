@@ -237,7 +237,7 @@ export function locateUser(userId: string): void {
 }
 
 /** The recordings around the user, as the app's recording button knows them; follows the user from map to map. */
-export const miniWindowRecordingStore: Readable<RecordingMenuState | undefined> = derived(
+export const miniWindowRecordingStore = derived<typeof gameSceneStore, RecordingMenuState | undefined>(
     gameSceneStore,
     ($scene, set) => {
         if (!$scene) {
@@ -246,7 +246,6 @@ export const miniWindowRecordingStore: Readable<RecordingMenuState | undefined> 
         }
         return createSceneRecordingMenuStateStore($scene).subscribe(set);
     },
-    undefined as RecordingMenuState | undefined,
 );
 
 /** Where the user's personal desk is: none claimed, the user is at it, or elsewhere. */
