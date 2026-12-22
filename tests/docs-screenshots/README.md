@@ -22,16 +22,24 @@ does not run them. The documentation site only reads the `.md` and `.mdx` files 
 
 ## Taking the screenshots again
 
-With the local stack running and `DEBUG_MODE=false` on `play` (otherwise Phaser draws magenta boxes around every Woka):
+With the local stack running:
 
 ```bash
-DEBUG_MODE=false docker compose up -d --no-deps play   # back to the .env value afterwards: docker compose up -d --no-deps play
 cd tests
 npx playwright test -c docs-screenshots                # every image
-npx playwright test -c docs-screenshots area-editor    # one script
+npx playwright test -c docs-screenshots area-editor    # only the scripts with "area-editor" in their path
+git status ../docs                                     # the images that changed
 ```
 
-`git status docs/` then lists the images that changed. Look at each one before you commit it.
+`docs-screenshots` is the folder of the configuration, `tests/docs-screenshots/`. Playwright finds the scripts in `docs/`.
+Look at each image before you commit it.
+
+`DEBUG_MODE` must be `false`, as in `.env.template`: otherwise Phaser draws magenta boxes around every Woka. If your `.env`
+says `true`, restart `play` without it. The same command without `DEBUG_MODE=false` goes back to your `.env`:
+
+```bash
+DEBUG_MODE=false docker compose up -d --no-deps play
+```
 
 To use a browser of your computer instead of Playwright's, put its path in `CHROME_PATH`.
 
