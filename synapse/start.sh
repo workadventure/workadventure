@@ -1,5 +1,4 @@
 #!/bin/bash
-# Uses only what the Synapse image contains, so that the container starts quickly and without internet access.
 set -e
 #set -x
 
