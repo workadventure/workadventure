@@ -9,16 +9,23 @@
  * from the frame's level above the noise floor.
  */
 
-/** Frames quieter than this are never speech (a muted or absent microphone is -Infinity). */
-const ABSOLUTE_FLOOR_DB = -60;
+/**
+ * Frames quieter than this are never speech (a muted or absent microphone is -Infinity). Low, because a microphone with
+ * little gain gives speech around -70 dBFS.
+ */
+const ABSOLUTE_FLOOR_DB = -80;
 /**
  * A room this loud (a floor near the level of speech, about -25 dBFS) hides speech from an energy detector: everything
  * is then speech, rather than cutting someone the noise covers.
  */
 const NOISY_FLOOR_DB = -35;
-/** Above the noise floor, the probability goes from 0 at 3 dB to 1 at 15 dB: 0.5 at 9 dB, 0.35 at 7.2 dB. */
-const SNR_ZERO_DB = 3;
-const SNR_RANGE_DB = 12;
+/**
+ * Above the noise floor, the probability goes from 0 at 1 dB to 1 at 7 dB: 0.5 at 4 dB, 0.35 at 3.1 dB. When in doubt
+ * it is speech: a word cut from a recording is lost, noise sent as audio only costs bandwidth. So a noise that swells
+ * by more than that (a fan) goes partly as audio.
+ */
+const SNR_ZERO_DB = 1;
+const SNR_RANGE_DB = 6;
 const ACTIVATION = 0.5;
 const DEACTIVATION = 0.35;
 const SMOOTHING = 0.35;

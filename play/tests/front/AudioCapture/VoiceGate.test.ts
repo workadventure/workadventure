@@ -66,6 +66,16 @@ function detect(detector: EnergyDetector, frames: number[]): boolean[] {
 }
 const seconds = (count: number, level: number) => new Array<number>(Math.round(count * 50)).fill(level);
 
+/** 20 ms frame levels of steady noise, which moves by up to 1 dB from frame to frame, with speech on top or not. */
+function noisy(count: number, noise: number, speech = (_frame: number) => -Infinity): number[] {
+    return Array.from({ length: count * 50 }, (_, frame) => {
+        const moving = noise + Math.sin(frame * 2.4) / 2;
+        return 10 * Math.log10(10 ** (moving / 10) + 10 ** (speech(frame) / 10));
+    });
+}
+/** Syllables of 160 ms, 80 ms apart. */
+const syllables = (level: number) => (frame: number) => (frame % 12 < 8 ? level : -Infinity);
+
 describe("EnergyDetector", () => {
     it("hears speech above the room's noise, and not the noise", () => {
         const detector = new EnergyDetector();
@@ -75,8 +85,8 @@ describe("EnergyDetector", () => {
     });
 
     it("starts at 0.5 and stops under 0.35: a level in between keeps the state it finds", () => {
-        // Floor -50 dB: 8 dB above it is a probability of 0.42.
-        const between = -42;
+        // Floor -50 dB: 3.5 dB above it is a probability of 0.42.
+        const between = -46.5;
         const quiet = new EnergyDetector();
         detect(quiet, seconds(6, -50));
         expect(detect(quiet, seconds(1, between)).some(Boolean)).toBe(false);
@@ -85,6 +95,30 @@ describe("EnergyDetector", () => {
         detect(speaking, seconds(6, -50));
         detect(speaking, seconds(0.2, -25));
         expect(detect(speaking, seconds(1, between)).every(Boolean)).toBe(true);
+    });
+
+    /** What is sent of these levels after 6 s of the noise alone: "A" audio, "s" silence. */
+    function sentAfterNoise(noise: number, levels: number[]): string {
+        const detector = new EnergyDetector();
+        detect(detector, noisy(6, noise));
+        return gateOutput(
+            detect(detector, levels)
+                .map((voiced) => (voiced ? "v" : "."))
+                .join(""),
+        );
+    }
+
+    it.each([3, 4, 6])("sends all of quiet speech %i dB above the noise", (snr) => {
+        expect(sentAfterNoise(-50, noisy(4, -50, syllables(-50 + snr)))).toBe("A".repeat(40));
+    });
+
+    it("sends all the speech of a microphone with little gain", () => {
+        expect(sentAfterNoise(-85, noisy(4, -85, syllables(-70)))).toBe("A".repeat(40));
+    });
+
+    it.each([-90, -70, -50, -40])("drops steady noise at %i dBFS, once learnt", (noise) => {
+        // The gate starts open: its first two batches go as audio.
+        expect(sentAfterNoise(noise, noisy(20, noise))).toBe("AA" + "s".repeat(198));
     });
 
     it("smooths: one loud frame does not start speech", () => {
