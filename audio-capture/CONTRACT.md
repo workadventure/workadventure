@@ -164,8 +164,9 @@ answers with its last durable `seq`, and the batches that follow go to **another
 ```
 
 - `lostSamples`: half-open ranges (track-relative sample indices) filled with silence because no batch covered them,
-  or because the wall clock ran ahead of the audio between two `SyncPoint`s by more than 60 ms (a browser missing
-  audio deadlines on a busy machine): that time is inserted at the second point, so the file keeps the meeting's length.
+  or because the wall clock ran ahead of the audio by more than 60 ms, summed from `SyncPoint` to `SyncPoint` (a browser
+  missing audio deadlines on a busy machine): that time is inserted at the point that takes it past 60 ms, so the file
+  keeps the meeting's length.
   Muted batches are not lost.
 - `clock`: fit of `serverTimeMs = a × (sampleIndex / 48) + b` over the track's `SyncPoint`s
   (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.

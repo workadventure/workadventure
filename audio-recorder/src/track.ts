@@ -49,14 +49,15 @@ export function decodeSegment(bytes: Buffer): StreamEntry[] {
     return out;
 }
 
-/** Below this, a gap between sync points is RTT noise (a point is off by up to rtt / 2). */
+/** Below this, the time beyond the audio is RTT noise (a point is off by up to rtt / 2). */
 const REALIGN_TOLERANCE_MS = 60;
 
 /**
  * Puts back the time the browser did not capture. A browser that misses audio render deadlines (busy machine) sends
  * contiguous sample indexes for less audio than time passed; glued together, the file gets shorter than the meeting
- * and drifts from the other tracks. Between two sync points, the wall-clock time beyond the audio time is inserted as
- * silence where the second point stands, and reported in lostSamples. Mutates `packets` and `lostSamples`.
+ * and drifts from the other tracks. The wall-clock time beyond the audio time, summed over the sync points, is inserted
+ * as silence where the point that takes it past the tolerance stands, and reported in lostSamples. Mutates `packets`
+ * and `lostSamples`.
  */
 export function realign(
     packets: Uint8Array[],
@@ -74,9 +75,18 @@ export function realign(
         }))
         .filter((p) => p.slot <= packets.length);
     const inserts: { slot: number; count: number }[] = [];
+    // Summed from point to point: a slow drift (a sync point a second, a few ms each) adds up until it is more than
+    // RTT noise, and the noise of one interval is paid back by the next.
+    let debtMs = 0;
     for (let i = 1; i < points.length; i++) {
-        const gapMs = points[i]!.wallMs - points[i - 1]!.wallMs - (points[i]!.audioMs - points[i - 1]!.audioMs);
-        if (gapMs > REALIGN_TOLERANCE_MS) inserts.push({ slot: points[i]!.slot, count: Math.round(gapMs / 20) });
+        debtMs += points[i]!.wallMs - points[i - 1]!.wallMs - (points[i]!.audioMs - points[i - 1]!.audioMs);
+        if (debtMs > REALIGN_TOLERANCE_MS) {
+            const count = Math.round(debtMs / 20);
+            inserts.push({ slot: points[i]!.slot, count });
+            debtMs -= count * 20;
+        }
+        // A context running a little fast must not bank credit against the losses that come later.
+        debtMs = Math.max(debtMs, -REALIGN_TOLERANCE_MS);
     }
     // From the end, so earlier slots keep their index.
     for (const { slot, count } of inserts.reverse()) {
