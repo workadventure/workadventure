@@ -9,6 +9,11 @@ import { EnergyDetector, VoiceGate } from "./VoiceGate";
 const SAMPLE_RATE = 48000;
 const PACKET_SAMPLES = 960;
 const PACKETS_PER_BATCH = 5;
+/**
+ * Nobody listens to this context, so it can wait: with the default buffer (5 ms), a busy audio thread loses speech.
+ * Not more: at 170 ms, `getOutputTimestamp()` goes wrong when the audio thread is busy, and the sync points with it.
+ */
+const LATENCY_HINT_S = 0.04;
 /** libopus' lookahead at 48 kHz, when the encoder does not give its OpusHead. */
 const DEFAULT_PRE_SKIP = 312;
 /** `resume()` may never settle (no user gesture yet, iOS): the worklet starts counting whenever it does. */
@@ -53,7 +58,7 @@ export function loadOpusWasm(): Promise<WebAssembly.Module> {
  * timeline: it keeps counting whatever happens to the microphone (muted, changed, gone), and the gaps are silence.
  */
 export class AudioCaptureSession {
-    private readonly context = new AudioContext({ sampleRate: SAMPLE_RATE });
+    private readonly context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: LATENCY_HINT_S });
     private worklet: AudioWorkletNode | undefined;
     private source: MediaStreamAudioSourceNode | undefined;
     private streamUnsubscriber: Unsubscriber | undefined;
