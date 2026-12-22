@@ -2,20 +2,19 @@
     import { onDestroy } from "svelte";
     import type { Readable } from "svelte/store";
     import { derived, get } from "svelte/store";
-    import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import ActionBarButton from "../ActionBarButton.svelte";
     import { isHandRaisedStore, requestedHandRaiseState } from "../../../Stores/RaiseHandStore";
     import { raiseHandSpacesStore } from "../../../Stores/RaiseHandAvailabilityStore";
-    import { isSpeakerStore, silentStore } from "../../../Stores/MediaStore";
+    import { silentStore } from "../../../Stores/MediaStore";
     import { givenFloorSpaceStore } from "../../../Stores/MegaphoneStore";
     import { openedMenuStore } from "../../../Stores/MenuStore";
-    import { notificationPlayingStore } from "../../../Stores/NotificationStore";
     import { spaceLabel } from "../../../Space/spaceLabel";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import { LL } from "../../../../i18n/i18n-svelte";
     import RaiseHandIcon from "../../Icons/RaiseHandIcon.svelte";
     import RaiseHandSpacePicker, { type RaiseHandSpaceEntry } from "../../PopUp/RaiseHandSpacePicker.svelte";
+    import { giveBackFloor, toggleHand } from "./RaiseHandActions";
 
     // A single control for the whole "ask to speak" lifecycle, so the raise-hand and give-back buttons are
     // never shown at once:
@@ -43,26 +42,6 @@
     function closePicker(): void {
         closeFloatingUi?.();
         closeFloatingUi = undefined;
-    }
-
-    // On stage: hand the floor back yourself (same effect as the former dedicated give-back button).
-    function giveBackFloor(): void {
-        const space = get(givenFloorSpaceStore);
-        if (!space) {
-            return;
-        }
-        analyticsClient.trackAdminEvent("meeting.floor.given_back");
-        space.stopStreaming();
-        isSpeakerStore.set(false);
-        givenFloorSpaceStore.set(undefined);
-        notificationPlayingStore.playNotification(get(LL).notification.floorGivenBack(), "microphone-off.png");
-    }
-
-    function toggleHand(spaceName: string): void {
-        analyticsClient.trackAdminEvent("meeting.hand.toggled", {
-            raised: !get(requestedHandRaiseState).has(spaceName),
-        });
-        requestedHandRaiseState.toggle(spaceName);
     }
 
     function onClick(): void {

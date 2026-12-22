@@ -6,14 +6,12 @@
     import ActionBarButton from "../ActionBarButton.svelte";
     import RecordingIcon from "../../Icons/RecordingIcon.svelte";
     import RecordingActiveIcon from "../../Icons/RecordingActiveIcon.svelte";
-    import { recordingStore } from "../../../Stores/RecordingStore";
     import { localUserStore } from "../../../Connection/LocalUserStore";
-    import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import RecordingSpacePicker from "../../PopUp/Recording/RecordingSpacePicker.svelte";
-    import { notificationPlayingStore } from "../../../Stores/NotificationStore";
+    import { applyRecordingAction } from "./RecordingActions";
     import type { RecordingMenuState, RecordingSpaceRow } from "./RecordingMenuUtils";
     import { IconAlertTriangle } from "@wa-icons";
 
@@ -35,35 +33,6 @@
     // Derived, so that the attachment only runs again when this one changes.
     let canStart = $derived($recordingMenuState.hasActionableStart && !$recordingMenuState.hasOwnRecording);
 
-    async function applyRecordingAction(row: RecordingSpaceRow): Promise<void> {
-        if (!row.action) {
-            return;
-        }
-
-        closeSpacePicker();
-
-        const requestState = row.action === "start" ? "starting" : "stopping";
-        recordingStore.setRequestState(row.spaceName, requestState);
-
-        try {
-            if (row.action === "start") {
-                await row.space.state.startRecording();
-                analyticsClient.trackAdminEvent("recording.started");
-            } else {
-                await row.space.state.stopRecording();
-                analyticsClient.trackAdminEvent("recording.stopped");
-            }
-        } catch (error) {
-            recordingStore.clearRequestState(row.spaceName);
-            console.error(`Failed to ${row.action} recording`, error);
-            notificationPlayingStore.playNotification(
-                row.action === "start"
-                    ? get(LL).recording.notification.startFailedNotification()
-                    : get(LL).recording.notification.stopFailedNotification(),
-            );
-        }
-    }
-
     function openSpacePicker(): void {
         if (closeFloatingUi) {
             closeSpacePicker();
@@ -80,6 +49,7 @@
             {
                 rowsStore: derived(recordingMenuState, ($state) => $state.currentRows),
                 onselect: (row: RecordingSpaceRow) => {
+                    closeSpacePicker();
                     applyRecordingAction(row).catch((error) => {
                         console.error(`Failed to apply recording action`, error);
                     });
@@ -103,6 +73,7 @@
         }
 
         if (state.directRow) {
+            closeSpacePicker();
             await applyRecordingAction(state.directRow);
             return;
         }

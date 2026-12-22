@@ -216,6 +216,44 @@ test("a message sent from the mini window does not freeze the map once the user 
     await alice.keyboard.up("ArrowDown");
 });
 
+test("the hand is raised and lowered from the mini window's status menu", async ({ browser }) => {
+    const url = publicTestMapUrl("tests/E2E/empty.json", "desktop_mini_window_hand");
+    await using app = await launchDesktopApp(url);
+    const alice = await getWorldPage(app);
+    await logIn(alice, "Alice");
+    await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+    await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
+    await expect.poll(() => isMiniWindowShown(app)).toBe(true);
+    const miniWindow = await getMiniWindow(app);
+    const status = miniWindow.getByTestId("mini-window-status");
+    const raiseHand = miniWindow.getByTestId("mini-window-status-raise-hand");
+    const raisedBadge = miniWindow.getByTestId("mini-window-status-hand-raised");
+
+    // Alone, there is nobody to raise a hand to.
+    await status.click();
+    await expect(miniWindow.getByRole("menuitemradio", { name: "Available" })).toBeVisible();
+    await expect(raiseHand).toBeHidden();
+    await status.click();
+
+    await using bob = await getPage(browser, "Bob", url);
+    await Map.teleportToPosition(bob, 4 * 32 + 16, 4 * 32);
+    await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
+
+    await status.click();
+    await expect(raiseHand).toHaveText("Raise your hand");
+    await raiseHand.click();
+    // The badge says so once the menu is closed, and Bob sees the hand.
+    await expect(raiseHand).toBeHidden();
+    await expect(raisedBadge).toBeVisible();
+    await expect(bob.getByTestId("raised-hand-badge").first()).toBeVisible({ timeout: 20_000 });
+
+    await status.click();
+    await expect(raiseHand).toContainText("Lower hand");
+    await raiseHand.click();
+    await expect(raisedBadge).toBeHidden();
+    await expect(bob.getByTestId("raised-hand-badge").first()).toBeHidden({ timeout: 20_000 });
+});
+
 test("the mini window walks the user back to their desk, out of a meeting too @oidc", async ({ browser, request }) => {
     test.setTimeout(240_000);
     await resetWamMaps(request);
@@ -278,6 +316,10 @@ test("the mini window walks the user back to their desk, out of a meeting too @o
     await miniWindow.getByTestId("mini-window-status").click();
     const menuDeskButton = miniWindow.getByTestId("mini-window-status-my-desk");
     await expect(menuDeskButton).toContainText("Leaves the meeting");
+    // A signed-in user can record the bubble from the same menu.
+    const recordButton = miniWindow.getByTestId("mini-window-status-recording");
+    await expect(recordButton).toContainText("Start recording");
+    await expect(recordButton).toBeEnabled();
     await menuDeskButton.click();
     await expectWebRtcConnectionsCountToBe(alice, 0, 30_000);
     await expect(menuDeskButton).toBeHidden();

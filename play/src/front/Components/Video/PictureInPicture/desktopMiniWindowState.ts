@@ -6,7 +6,7 @@ import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { isInActiveConversationStore } from "../../../Stores/StreamableCollectionStore";
 import { idleStore } from "../../../Stores/IdleStore";
 import { requestedScreenSharingState } from "../../../Stores/ScreenSharingStore";
-import { gameSceneIsLoadedStore } from "../../../Stores/GameSceneStore";
+import { gameSceneIsLoadedStore, gameSceneStore } from "../../../Stores/GameSceneStore";
 import { meetingInvitationRequestStore } from "../../../Stores/MeetingInvitationStore";
 import { calendarEventsStore, isActivatedStore as isCalendarActivatedStore } from "../../../Stores/CalendarStore";
 import { isActivatedStore as isTodoListActivatedStore, todoListsStore } from "../../../Stores/TodoListStore";
@@ -29,6 +29,8 @@ import { mentionsToPlainText } from "../../../Chat/Mentions";
 import { decodeHtmlEntities } from "../../../Chat/decodeHtmlEntities";
 import { buildMiniWindowAgenda, type MiniWindowAgenda } from "../../../Api/Desktop/MiniWindowAgenda";
 import { LL } from "../../../../i18n/i18n-svelte";
+import { createSceneRecordingMenuStateStore } from "../../ActionBar/MenuIcons/RecordingActions";
+import type { RecordingMenuState } from "../../ActionBar/MenuIcons/RecordingMenuUtils";
 import { getColorHexOfStatus, getStatusLabel } from "../../../Utils/AvailabilityStatus";
 import { shouldPreviewMessage, type MiniWindowPreview } from "./miniWindowMessagePreview";
 
@@ -233,6 +235,18 @@ export function locateUser(userId: string): void {
     const scene = gameManager.getCurrentGameScene();
     scene.connection?.emitAskPosition(player.userUuid, scene.roomUrl, AskPositionMessage_AskType.MOVE, player.userId);
 }
+
+/** The recordings around the user, as the app's recording button knows them; follows the user from map to map. */
+export const miniWindowRecordingStore = derived<typeof gameSceneStore, RecordingMenuState | undefined>(
+    gameSceneStore,
+    ($scene, set) => {
+        if (!$scene) {
+            set(undefined);
+            return;
+        }
+        return createSceneRecordingMenuStateStore($scene).subscribe(set);
+    },
+);
 
 /** Where the user's personal desk is: none claimed, the user is at it, or elsewhere. */
 export const miniWindowDeskStore: Readable<"none" | "here" | "away"> = derived(
