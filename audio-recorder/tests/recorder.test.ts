@@ -322,3 +322,27 @@ test("track: time lost after a long outage still comes back", () => {
     assert.equal(lostSeconds, 1);
     assert.deepEqual((JSON.parse(json) as Record<string, unknown>).lostSamples, [[305 * 48000, 306 * 48000]]);
 });
+
+test("track: a suspended audio context is filled once, by its index jump", () => {
+    const START = 1_700_000_000_000;
+    // 5 s, then 30 s suspended (no batch and no sync point), then 5 s: the index has jumped by as much as the clock.
+    const entries = [0, 1, 2, 3, 4, 35, 36, 37, 38, 39].flatMap((s, i) => [
+        frames(i + 1, s * 48000, new Array<Uint8Array>(50).fill(new Uint8Array([1]))),
+        sync(s * 48000, s * 1000, START, 10),
+    ]);
+    const { seconds, clockSlope, json } = buildTrack(
+        {
+            trackId: "trk-12345678",
+            speaker: "spk",
+            startMs: START,
+            endMs: START + 40_000,
+            preSkip: 312,
+            encoder: "webcodecs",
+            stats: null,
+        },
+        entries,
+    );
+    assert.equal(seconds, 40);
+    assert.deepEqual((JSON.parse(json) as Record<string, unknown>).lostSamples, [[5 * 48000, 35 * 48000]]);
+    assert.ok(Math.abs(clockSlope! - 1) < 1e-9);
+});
