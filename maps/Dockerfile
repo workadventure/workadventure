@@ -1,4 +1,4 @@
-FROM thecodingmachine/php:8.1-v4-apache-node12
+FROM ghcr.io/thecodingmachine/php:8.6-v5-apache-node24
 
 COPY --chown=docker:docker . .
 #RUN yarn install
