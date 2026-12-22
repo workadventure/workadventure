@@ -28,7 +28,7 @@ services:
     restart: ${RESTART_POLICY}
 
   play:
-    image: thecodingmachine/workadventure-play:${VERSION}
+    image: ghcr.io/workadventure/play:${VERSION}
     environment:
       - DESKTOP_APP_RECOMMENDED_VERSION
       - DESKTOP_APP_MINIMUM_VERSION
@@ -171,7 +171,7 @@ services:
     restart: ${RESTART_POLICY}
 
   back:
-    image: thecodingmachine/workadventure-back:${VERSION}
+    image: ghcr.io/workadventure/back:${VERSION}
     environment:
       - PLAY_URL=https://${DOMAIN}
       - MINIMUM_DISTANCE=${MINIMUM_DISTANCE}
@@ -260,7 +260,7 @@ services:
     restart: ${RESTART_POLICY}
 
   map-storage:
-    image: thecodingmachine/workadventure-map-storage:${VERSION}
+    image: ghcr.io/workadventure/map-storage:${VERSION}
     environment:
       API_URL: back:50051
       PROMETHEUS_AUTHORIZATION_TOKEN: "$PROMETHEUS_AUTHORIZATION_TOKEN"
