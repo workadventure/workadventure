@@ -382,10 +382,7 @@ function isBrowserFlowPendingScreen(contents: Electron.WebContents) {
     return contents.getURL().startsWith("data:");
 }
 
-/**
- * Its Back link when there is no world to go back to: a data: page cannot open the Landing (file:), and Chromium
- * refuses a "#" link there (a data: URL in the top frame). will-navigate catches it: it is never loaded.
- */
+/** Back with no world to return to. Never loaded: a data: page cannot link to the Landing (file:), so will-navigate opens it. */
 const BACK_TO_LANDING = "https://landing.invalid/";
 
 async function showDesktopBrowserFlowPendingScreen(title: string, message: string, actionUrl: string) {
