@@ -949,7 +949,14 @@ jobs:
           chmod a+r tests/certs/key.pem
         working-directory: contrib/docker
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml -f tests/docker-compose.server.yaml up -d --scale egress=2
+        # Now and then the reverse proxy cannot bind the runner's port 443 ("address already in use"): show what holds
+        # it, then try once more.
+        run: |
+          compose="docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml -f tests/docker-compose.server.yaml"
+          $compose up -d --scale egress=2 && exit 0
+          sudo ss -ltnp 'sport = :443' || true
+          sleep 5
+          $compose up -d --scale egress=2
         env:
           DOCKER_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
         working-directory: contrib/docker
