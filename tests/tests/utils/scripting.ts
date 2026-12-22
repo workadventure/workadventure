@@ -1,5 +1,4 @@
-//import {} from "../../../play/src/front/iframe_api";
-import {} from "../../../play/packages/iframe-api-typings/iframe_api";
+import type {} from "../../../play/src/iframe_api";
 
 import type { Frame, Page } from "@playwright/test";
 import { expect } from "@playwright/test";

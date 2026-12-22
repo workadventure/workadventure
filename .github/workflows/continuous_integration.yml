@@ -494,10 +494,6 @@ jobs:
         run: npm run ts-proto
         working-directory: "libs/room-api-clients/room-api-client-js"
 
-      - name: "Build API typings"
-        run: npm run build-typings
-        working-directory: "play"
-
       - name: "Lint"
         run: npm run lint
         working-directory: "tests"
