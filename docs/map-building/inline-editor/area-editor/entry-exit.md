@@ -11,7 +11,7 @@ sidebar_position: 40
 In order to let user spawn on your map in a defined area you will need to create a start area.
 To do that, you must follow those instructions :
 1. Open the map editor.
-2. Access the "area map editor" section.
+2. Select the "Area editor" tool in the side bar.
 3. Create an area by clicking on the map directly or by selecting a zone.
 4. Click on the "start" icon.
 
@@ -34,7 +34,7 @@ If your map already has start positions defined in Tiled, areas defined in the m
 In order to let user leave your map in a defined area you will need to create an exit area.
 To do that, you must follow those instructions :
 1. Open the map editor.
-2. Access the "area map editor" section.
+2. Select the "Area editor" tool in the side bar.
 3. Create an area by clicking on the map directly or by selecting a zone.
 4. Click on the "exit" icon.
 

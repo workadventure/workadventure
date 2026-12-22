@@ -13,11 +13,16 @@ An area with rights access is a restricted area. In this kind of area, you can c
 
 ## Create a restricted area
 
-While editing an area, select the area rights option.
+While editing an area, click the shield icon (its tooltip says **Add rights**).
 
 ![](../../images/editor/restricted-area/restricted-area-1.png)
 
-You can now define editing and access rights by specifying the user tags you want to allow.
+You can now define editing and access rights by specifying the user tags you want to allow:
+
+- **Edition rights**: users with one of these tags can enter the area and place objects in it.
+- **Access rights**: users with one of these tags can enter the area and use its objects.
+
+If both lists are empty, everybody can enter. Users who can edit the map can always enter.
 
 ![](../../images/editor/restricted-area/restricted-area-2.png)
 
