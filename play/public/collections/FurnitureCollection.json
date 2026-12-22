@@ -160,9 +160,9 @@
                     "color": "orange",
                     "imagePath": "Furniture/Table/TableBrown.png",
                     "collisionGrid": [
-                        [0, 0],
-                        [1, 1],
-                        [1, 1]
+                        [ 0, 0 ],
+                        [ 1, 1 ],
+                        [ 1, 1 ]
                     ],
                     "depthOffset": -64
                 },
@@ -172,9 +172,9 @@
                     "color": "brown",
                     "imagePath": "Furniture/Table/TableDarkBrown.png",
                     "collisionGrid": [
-                        [0, 0],
-                        [1, 1],
-                        [1, 1]
+                        [ 0, 0 ],
+                        [ 1, 1 ],
+                        [ 1, 1 ]
                     ],
                     "depthOffset": -64
                 }
@@ -190,7 +190,11 @@
                     "direction": "Down",
                     "color": "orange",
                     "imagePath": "Furniture/Table/TableNarrowBrown.png",
-                    "collisionGrid": [[0], [1], [1]],
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ],
+                        [ 1 ]
+                    ],
                     "depthOffset": -64
                 },
                 {
@@ -198,7 +202,11 @@
                     "direction": "Down",
                     "color": "brown",
                     "imagePath": "Furniture/Table/TableNarrowDarkBrown.png",
-                    "collisionGrid": [[0], [1], [1]],
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ],
+                        [ 1 ]
+                    ],
                     "depthOffset": -64
                 }
             ]
@@ -213,7 +221,10 @@
                     "direction": "Down",
                     "color": "grey",
                     "imagePath": "Furniture/Table/TableSmallGrey.png",
-                    "collisionGrid": [[0], [1]],
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ]
+                    ],
                     "depthOffset": -32
                 },
                 {
@@ -221,7 +232,10 @@
                     "direction": "Down",
                     "color": "white",
                     "imagePath": "Furniture/Table/TableSmallWhite.png",
-                    "collisionGrid": [[0], [1]],
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ]
+                    ],
                     "depthOffset": -32
                 }
             ]
@@ -559,10 +573,10 @@
                     "color": "white",
                     "imagePath": "Furniture/Pannel/PannelLeft.png",
                     "collisionGrid": [
-                        [0, 0],
-                        [0, 0],
-                        [0, 0],
-                        [1, 1]
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 1, 1 ]
                     ]
                 },
                 {
@@ -571,10 +585,10 @@
                     "color": "white",
                     "imagePath": "Furniture/Pannel/PannelRight.png",
                     "collisionGrid": [
-                        [0, 0],
-                        [0, 0],
-                        [0, 0],
-                        [1, 1]
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 1, 1 ]
                     ]
                 }
             ]
