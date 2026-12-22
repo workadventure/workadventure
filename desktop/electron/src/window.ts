@@ -382,8 +382,8 @@ function isBrowserFlowPendingScreen(contents: Electron.WebContents) {
     return contents.getURL().startsWith("data:");
 }
 
-/** Its Back link when there is no world to go back to: a data: page cannot open the Landing (file:). */
-const BACK_TO_LANDING = "#landing";
+/** Back with no world to return to. Never loaded: a data: page cannot link to the Landing (file:), so will-navigate opens it. */
+const BACK_TO_LANDING = "https://landing.invalid/";
 
 async function showDesktopBrowserFlowPendingScreen(title: string, message: string, actionUrl: string) {
     const contents = getActiveWorldContents();
@@ -755,6 +755,11 @@ function configureNavigationSecurity(webContents: Electron.WebContents) {
     // A world tab may move within its own server, to another world, or to its sign-out page, which comes back to
     // it. Anything else goes where a link would.
     window.webContents.on("will-navigate", (event, url) => {
+        if (url === BACK_TO_LANDING && isBrowserFlowPendingScreen(webContents)) {
+            event.preventDefault();
+            void loadLandingPage();
+            return;
+        }
         const config = getDesktopConfig();
         const staysInApp = opensInApp(url, config, webContents.getURL()) || isWorldSignOutUrl(url, config);
         if (isDesktopBrowserFlowUrl(url, config) || !staysInApp) {
@@ -805,10 +810,6 @@ function configureNavigationSecurity(webContents: Electron.WebContents) {
     // handler, only the initial cold-launch URL ever lands in Recent rooms.
     window.webContents.on("did-navigate-in-page", (event, url, isMainFrame) => {
         if (!isMainFrame) {
-            return;
-        }
-        if (url.endsWith(BACK_TO_LANDING) && isBrowserFlowPendingScreen(webContents)) {
-            void loadLandingPage();
             return;
         }
         rememberWorldUrl(url);
