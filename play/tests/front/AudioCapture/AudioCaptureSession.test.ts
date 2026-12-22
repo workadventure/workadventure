@@ -1,29 +1,40 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioCaptureSession, EncodeTimes } from "../../../src/front/AudioCapture/AudioCaptureSession";
+import type { WorkletBatch } from "../../../src/front/AudioCapture/CaptureWorkletProcessor";
 
 describe("AudioCaptureSession.chooseEncoder", () => {
+    const wasmLoads = () => Promise.resolve({} as WebAssembly.Module);
+    const wasmFails = () => Promise.reject(new Error("404"));
+
     afterEach(() => {
         vi.unstubAllGlobals();
     });
 
-    it("takes WebCodecs when it encodes Opus", async () => {
+    it("takes WebCodecs when it encodes Opus, without loading the WASM", async () => {
         vi.stubGlobal("AudioEncoder", { isConfigSupported: vi.fn().mockResolvedValue({ supported: true }) });
-        expect(await AudioCaptureSession.chooseEncoder()).toBe("webcodecs");
+        const loadWasm = vi.fn(wasmLoads);
+        expect(await AudioCaptureSession.chooseEncoder(loadWasm)).toBe("webcodecs");
+        expect(loadWasm).not.toHaveBeenCalled();
     });
 
-    it("has none when WebCodecs does not encode Opus", async () => {
+    it("falls back to WASM when WebCodecs does not encode Opus", async () => {
         vi.stubGlobal("AudioEncoder", { isConfigSupported: vi.fn().mockResolvedValue({ supported: false }) });
-        expect(await AudioCaptureSession.chooseEncoder()).toBe("none");
+        expect(await AudioCaptureSession.chooseEncoder(wasmLoads)).toBe("wasm");
     });
 
-    it("has none when asking throws", async () => {
+    it("falls back to WASM when asking WebCodecs throws", async () => {
         vi.stubGlobal("AudioEncoder", { isConfigSupported: vi.fn().mockRejectedValue(new TypeError("opus?")) });
-        expect(await AudioCaptureSession.chooseEncoder()).toBe("none");
+        expect(await AudioCaptureSession.chooseEncoder(wasmLoads)).toBe("wasm");
     });
 
-    it("has none without WebCodecs", async () => {
+    it("falls back to WASM without WebCodecs", async () => {
         vi.stubGlobal("AudioEncoder", undefined);
-        expect(await AudioCaptureSession.chooseEncoder()).toBe("none");
+        expect(await AudioCaptureSession.chooseEncoder(wasmLoads)).toBe("wasm");
+    });
+
+    it("has none when the WASM does not load either", async () => {
+        vi.stubGlobal("AudioEncoder", undefined);
+        expect(await AudioCaptureSession.chooseEncoder(wasmFails)).toBe("none");
     });
 });
 
@@ -112,10 +123,13 @@ describe("AudioCaptureSession batches", () => {
         }
     }
 
-    /** What a session sends for these batches, with this browser's encoder. */
-    async function sentFor(encoder: typeof ChromiumEncoder, batches: [firstSampleIndex: number, heard: boolean][]) {
+    /** What a session sends for these batches, with this browser's encoder or packets encoded in the worklet. */
+    async function sentFor(
+        encoder: typeof ChromiumEncoder | "wasm",
+        batches: [firstSampleIndex: number, heard: boolean][],
+    ) {
         vi.stubGlobal("AudioContext", class {});
-        vi.stubGlobal("AudioEncoder", encoder);
+        vi.stubGlobal("AudioEncoder", encoder === "wasm" ? undefined : encoder);
         vi.stubGlobal(
             "AudioData",
             class {
@@ -129,6 +143,7 @@ describe("AudioCaptureSession batches", () => {
         const session = new AudioCaptureSession({
             gatewayUrl: "wss://gateway/audio",
             trackId: "track-1",
+            encoder: encoder === "wasm" ? "wasm" : "webcodecs",
             token: "token-1",
             microphone: { subscribe: () => () => undefined },
             requestToken: () => undefined,
@@ -142,12 +157,16 @@ describe("AudioCaptureSession batches", () => {
         };
         const internals = session as unknown as {
             uplink: typeof uplink;
-            handleBatch(batch: { firstSampleIndex: number; pcm: Float32Array; heard: boolean }): Promise<void>;
+            handleBatch(batch: WorkletBatch): Promise<void>;
         };
         internals.uplink = uplink;
+        const audio = (heard: boolean) =>
+            encoder === "wasm"
+                ? { packets: heard ? Array.from({ length: 5 }, () => new Uint8Array(1)) : [], encodeMs: 1 }
+                : { pcm: new Float32Array(4800) };
         await batches.reduce(
             (previous, [firstSampleIndex, heard]) =>
-                previous.then(() => internals.handleBatch({ firstSampleIndex, pcm: new Float32Array(4800), heard })),
+                previous.then(() => internals.handleBatch({ firstSampleIndex, samples: 4800, heard, ...audio(heard) })),
             Promise.resolve(),
         );
         return sent;
@@ -184,6 +203,16 @@ describe("AudioCaptureSession batches", () => {
                 [9856, false],
             ]),
         ).toEqual(["audio 0 ×5", "audio 5056 ×5", "silence 9856 4800"]);
+    });
+
+    it("sends the worklet's WASM packets at their own indexes, a jump of the counter included", async () => {
+        expect(
+            await sentFor("wasm", [
+                [0, true],
+                [484800, true], // The context was suspended for 10 s.
+                [489600, false],
+            ]),
+        ).toEqual(["audio 0 ×5", "audio 484800 ×5", "silence 489600 4800"]);
     });
 });
 
@@ -264,6 +293,7 @@ describe("AudioCaptureSession when the browser suspends its context", () => {
         const session = new AudioCaptureSession({
             gatewayUrl: "wss://gateway/audio",
             trackId: "track-1",
+            encoder: "webcodecs",
             token: "",
             microphone: { subscribe: () => () => undefined },
             requestToken: () => undefined,
@@ -283,7 +313,8 @@ describe("AudioCaptureSession when the browser suspends its context", () => {
         /** 100 ms go by, then the worklet posts them. */
         const batch = async (firstSampleIndex: number) => {
             await vi.advanceTimersByTimeAsync(100);
-            port.onmessage?.({ data: { firstSampleIndex, pcm: new Float32Array(4800), heard: false } });
+            const data = { firstSampleIndex, samples: 4800, pcm: new Float32Array(4800), heard: false };
+            port.onmessage?.({ data });
             await vi.advanceTimersByTimeAsync(0);
         };
         return { session, context, page, batch, indexes };
