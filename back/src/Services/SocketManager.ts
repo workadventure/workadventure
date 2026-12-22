@@ -82,7 +82,12 @@ import { Space } from "../Model/Space";
 import { findRecording } from "../Model/CommunicationManager";
 import type { SpacesWatcher } from "../Model/SpacesWatcher";
 import { eventProcessor } from "../Model/EventProcessorInit";
-import { applyModerationRights, isModerationEvent, isModeratorOnlyPublicEvent } from "../Model/ModerationRights";
+import {
+    applyModerationRights,
+    isAudioCaptureOrder,
+    isModerationEvent,
+    isModeratorOnlyPublicEvent,
+} from "../Model/ModerationRights";
 import type { SessionEndReason } from "../Model/SessionAnalytics";
 import { gaugeManager } from "./GaugeManager";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
@@ -1592,6 +1597,13 @@ export class SocketManager {
             throw new Error(`Could not find space ${privateEvent.spaceName} to dispatch public event`);
         }
         const event = privateEvent.spaceEvent?.event;
+        if (isAudioCaptureOrder(event)) {
+            // Everything that comes through here was sent by a client: the back's own orders go straight to the space.
+            console.warn(
+                `${privateEvent.senderUserId} sent ${event?.$case} in ${privateEvent.spaceName}, event dropped`,
+            );
+            return;
+        }
         if (!isModerationEvent(event)) {
             space.dispatchPrivateEvent(privateEvent);
             return;
