@@ -1,0 +1,12 @@
+# On top of docker-compose.yaml, for a machine whose containers have no internet access.
+# They normally install the npm packages when they start. Here, `npm ci` has already put them in the shared folder.
+services:
+  play:
+    environment:
+      STARTUP_COMMAND_2: "true"
+  back:
+    environment:
+      STARTUP_COMMAND_2: "true"
+  map-storage:
+    environment:
+      STARTUP_COMMAND_2: "true"
