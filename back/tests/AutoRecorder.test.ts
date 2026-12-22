@@ -228,7 +228,10 @@ describe("AutoRecorder with the browser capture", () => {
         ...overrides,
     });
 
-    const captureHarness = (mode: "browser" | "both" = "browser") => {
+    const captureHarness = (
+        mode: "browser" | "both" = "browser",
+        delays: { captureManifestDelayMs?: number } = { captureManifestDelayMs: 0 },
+    ) => {
         const dispatchPrivateEvent = vi.fn((_event: PrivateEvent) => undefined);
         const sign = vi.fn(({ trackId }: { trackId: string; speaker: string; folder: string }) =>
             Promise.resolve(`token-${trackId}`),
@@ -260,7 +263,7 @@ describe("AutoRecorder with the browser capture", () => {
                 writeManifest,
                 nowMs: () => now,
                 manifestDelayMs: 0,
-                captureManifestDelayMs: 0,
+                ...delays,
             },
         );
         recorder.decide(true);
@@ -448,6 +451,46 @@ describe("AutoRecorder with the browser capture", () => {
             JSON.stringify(manifest).replaceAll(trackA, "<track a>").replaceAll(trackB, "<track b>"),
         ) as unknown;
         expect(withoutIds).toEqual(JSON.parse(readFileSync(join(__dirname, "fixtures/capture-manifest.json"), "utf8")));
+    });
+
+    it("lists every file of a track the recorder resumed, in start order", async () => {
+        const { recorder, enter, readTracks, writeManifest, startOf } = captureHarness();
+        enter(user("a"));
+        recorder.sessionChanged(session());
+        await settle();
+        const trackId = startOf(0)?.trackId ?? "";
+        const file = (name: string, startMs: number) => sidecar(trackId, { file: name, startMs, clock: null });
+        readTracks.mockResolvedValue([
+            file("resumed.ogg", OPENED_AT_MS + 200_000),
+            file("first.ogg", OPENED_AT_MS + 1_000),
+        ]);
+
+        recorder.sessionChanged(undefined);
+        await settle();
+        await settle();
+
+        expect(writeManifest.mock.calls[0][1]).toMatchObject({
+            tracks: [
+                { file: "first.ogg", captureId: trackId, offsetSeconds: 1 },
+                { file: "resumed.ogg", captureId: trackId, offsetSeconds: 200 },
+            ],
+        });
+    });
+
+    it("waits for the recorder to finalize a tab closed without End before writing the manifest", () => {
+        vi.useFakeTimers();
+        try {
+            const { recorder, enter, readTracks } = captureHarness("browser", {});
+            enter(user("a"));
+            recorder.sessionChanged(session());
+            recorder.sessionChanged(undefined);
+            vi.advanceTimersByTime(150_000); // The recorder's idle timeout, then its 30 s to write.
+            expect(readTracks).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(30_000);
+            expect(readTracks).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("lists a member whose browser never answered with encoder none", async () => {

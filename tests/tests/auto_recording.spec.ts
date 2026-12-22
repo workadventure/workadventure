@@ -9,11 +9,11 @@ import type { Manifest } from "./utils/autoRecording";
 import { latestMeetingSince, oggOpusInfo } from "./utils/autoRecording";
 
 // The mock admin of docker-compose.e2e.yml records the rooms under /_/auto-recording*/, and the back captures in the
-// browsers (AUTO_RECORDING_CAPTURE=browser). The manifest comes 90 s after the meeting.
+// browsers (AUTO_RECORDING_CAPTURE=browser). The manifest comes 180 s after the meeting.
 const ROOM = publicTestMapUrl("tests/E2E/empty.json", "auto-recording");
 const ROOM_SEGMENT = "empty.json";
 
-test.setTimeout(300_000);
+test.setTimeout(400_000);
 
 /** The room's latest meeting since then, once the back wrote its manifest. */
 async function waitForTheMeeting(sinceMs: number): Promise<{ manifest: Manifest; files: Record<string, Buffer> }> {
@@ -24,7 +24,7 @@ async function waitForTheMeeting(sinceMs: number): Promise<{ manifest: Manifest;
                 meeting = await latestMeetingSince(ROOM_SEGMENT, sinceMs);
                 return meeting !== undefined;
             },
-            { timeout: 180_000, intervals: [10_000] },
+            { timeout: 270_000, intervals: [10_000] },
         )
         .toBe(true);
     if (!meeting) throw new Error("No meeting");

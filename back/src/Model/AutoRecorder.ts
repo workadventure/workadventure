@@ -122,7 +122,10 @@ export type AutoRecorderDependencies = {
     nowMs?: () => number;
     /** How long after a meeting the egress manifest is written: the egresses need that long to report their files. */
     manifestDelayMs?: number;
-    /** How long after a meeting the browser manifest is written: the last batches, then the recorder's 30 s. */
+    /**
+     * How long after a meeting the browser manifest is written. A tab closed without End is only finalized after the
+     * recorder's TRACK_IDLE_TIMEOUT_SECONDS (120 s by default), plus up to 30 s of writing: raise the two together.
+     */
     captureManifestDelayMs?: number;
     /** Who records the microphones: LiveKit track egresses, the members' browsers, or both. Defaults to the env's. */
     mode?: EnvironmentVariables["AUTO_RECORDING_CAPTURE"];
@@ -180,7 +183,7 @@ export class AutoRecorder {
         this.writeManifest = dependencies.writeManifest ?? writeManifestToBucket;
         this.nowMs = dependencies.nowMs ?? Date.now;
         this.manifestDelayMs = dependencies.manifestDelayMs ?? 30_000;
-        this.captureManifestDelayMs = dependencies.captureManifestDelayMs ?? 90_000;
+        this.captureManifestDelayMs = dependencies.captureManifestDelayMs ?? 180_000;
     }
 
     /**
@@ -499,16 +502,20 @@ export class AutoRecorder {
      * The egress manifest's keys (`captureId` for `egressId`, `timesFromCapture` for `timesFromEgress`), from the
      * `.json` the audio recorder leaves next to each track, plus how each browser encoded. Every member asked to
      * capture is listed: one that never sent a file has no `file` and, if its browser could not capture at all,
-     * `encoder: "none"`.
+     * `encoder: "none"`. A track resumed after the recorder had finalized it has several files, each with its entry.
      */
     private async writeCaptureManifestOf(
         meeting: Meeting,
         endedAtMs: number,
         capture: BrowserAudioCapture,
     ): Promise<void> {
-        const tracks = new Map<string, CapturedTrack>(
-            (await capture.readTracks(meeting.captureFolder)).map((track) => [track.trackId, track]),
+        const tracks = (await capture.readTracks(meeting.captureFolder)).sort(
+            (a, b) => capturedStartMs(a) - capturedStartMs(b),
         );
+        const filesOf = (trackId: string): (CapturedTrack | undefined)[] => {
+            const files = tracks.filter((track) => track.trackId === trackId);
+            return files.length > 0 ? files : [undefined];
+        };
         const iso = (ms: number) => new Date(ms).toISOString();
         await this.writeManifest(`${meeting.captureFolder}/manifest.json`, {
             meetingId: meeting.session.eventId,
@@ -517,26 +524,27 @@ export class AutoRecorder {
             kind: meeting.session.kind,
             startedAt: iso(meeting.session.openedAtMs),
             endedAt: iso(endedAtMs),
-            tracks: meeting.captures.map((recording) => {
-                const track = tracks.get(recording.trackId);
-                const startedAtMs = track ? capturedStartMs(track) : recording.requestedAtMs;
-                return {
-                    file: track?.file ?? null,
-                    speaker: recording.speaker,
-                    captureId: recording.trackId,
-                    trackSid: null,
-                    codec: "opus",
-                    language: recording.started?.language ?? "",
-                    noiseSuppression: recording.started?.noiseSuppression ?? "",
-                    startedAt: iso(startedAtMs),
-                    offsetSeconds: (startedAtMs - meeting.session.openedAtMs) / 1000,
-                    durationSeconds: track ? track.sampleCount / track.sampleRate : null,
-                    timesFromCapture: track !== undefined,
-                    encoder: track?.encoder ?? (recording.started?.encoder || "none"),
-                    browser: recording.started?.browser || null,
-                    stats: track?.stats ?? null,
-                };
-            }),
+            tracks: meeting.captures.flatMap((recording) =>
+                filesOf(recording.trackId).map((track) => {
+                    const startedAtMs = track ? capturedStartMs(track) : recording.requestedAtMs;
+                    return {
+                        file: track?.file ?? null,
+                        speaker: recording.speaker,
+                        captureId: recording.trackId,
+                        trackSid: null,
+                        codec: "opus",
+                        language: recording.started?.language ?? "",
+                        noiseSuppression: recording.started?.noiseSuppression ?? "",
+                        startedAt: iso(startedAtMs),
+                        offsetSeconds: (startedAtMs - meeting.session.openedAtMs) / 1000,
+                        durationSeconds: track ? track.sampleCount / track.sampleRate : null,
+                        timesFromCapture: track !== undefined,
+                        encoder: track?.encoder ?? (recording.started?.encoder || "none"),
+                        browser: recording.started?.browser || null,
+                        stats: track?.stats ?? null,
+                    };
+                }),
+            ),
         });
         autoRecordingMetrics.manifestsWritten.inc({ mode: "browser" });
     }
