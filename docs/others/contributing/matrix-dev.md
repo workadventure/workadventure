@@ -272,7 +272,7 @@ Matrix room is created (with a new ID).
 This is not ideal because in other Matrix clients (like Element), the user will see the list of rooms
 he was kicked of in the "History" section of the chat.
 
-![Element history](./images/element-history.png)
+![Element history](../self-hosting/images/element-history.png)
 
 Now, try to imagine a user entering and leaving a WorkAdventure area 10 times in a row. The user will have 10 rooms
 in his history, and it will be tedious to remove them one by one.
