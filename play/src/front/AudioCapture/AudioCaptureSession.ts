@@ -1,7 +1,9 @@
 import type { Readable, Unsubscriber } from "svelte/store";
 import captureWorkletUrl from "./CaptureWorkletProcessor.ts?worker&url";
 import { AudioCaptureUplink } from "./AudioCaptureUplink";
-import type { WorkletBatch, WorkletMessage } from "./CaptureWorkletProcessor";
+import type { WorkletBatch } from "./CaptureWorkletProcessor";
+import type { EncodedBatch, OpusWorkerReply } from "./OpusEncoderWorker";
+import OpusEncoderWorker from "./OpusEncoderWorker?worker&inline";
 import { EnergyDetector, VoiceGate } from "./VoiceGate";
 
 const SAMPLE_RATE = 48000;
@@ -17,17 +19,17 @@ const RESUME_EVENTS = ["pointerdown", "pointerup", "touchend", "keydown", "visib
 const END_TIMEOUT_MS = 10_000;
 
 /**
- * How the browser encodes Opus: "webcodecs" (AudioEncoder), "wasm" (libopus in the worklet, when AudioEncoder has no
- * Opus), or "none" when neither works.
+ * How the browser encodes Opus: "webcodecs" (AudioEncoder), "wasm" (libopus, when AudioEncoder has no Opus), or "none"
+ * when neither works.
  */
 export type CaptureEncoder = "webcodecs" | "wasm" | "none";
 
 let opusModule: Promise<WebAssembly.Module> | undefined;
 
 /**
- * Compiles libopus once per page, on the main thread (a worklet cannot fetch). The dynamic import keeps the .wasm out
- * of the pages that encode with WebCodecs: they never call this. Not `compileStreaming`: it needs the `application/wasm`
- * type, which an ASSETS_URL origin may not send.
+ * Compiles libopus once per page. The dynamic import keeps the .wasm out of the pages that encode with WebCodecs: they
+ * never call this. Not `compileStreaming`: it needs the `application/wasm` type, which an ASSETS_URL origin may not
+ * send.
  */
 export function loadOpusWasm(): Promise<WebAssembly.Module> {
     opusModule ??= import("@evan/opus/wasm/opus.wasm?url")
@@ -55,8 +57,10 @@ export class AudioCaptureSession {
     private worklet: AudioWorkletNode | undefined;
     private source: MediaStreamAudioSourceNode | undefined;
     private streamUnsubscriber: Unsubscriber | undefined;
-    /** The WebCodecs encoder; none in the WASM fallback, where the worklet encodes. */
+    /** The WebCodecs encoder, or in the WASM fallback the worker libopus runs in, and what waits for its answer. */
     private readonly encoder: AudioEncoder | undefined;
+    private opusWorker: Worker | undefined;
+    private onEncoded: ((batch?: EncodedBatch) => void) | undefined;
     private uplink: AudioCaptureUplink | undefined;
     private pendingToken: string | undefined;
     private packets: Uint8Array[] = [];
@@ -144,6 +148,13 @@ export class AudioCaptureSession {
 
     public async start(): Promise<void> {
         await this.context.audioWorklet.addModule(captureWorkletUrl);
+        if (this.options.encoder === "wasm") {
+            const opus = await loadOpusWasm(); // Already compiled by chooseEncoder().
+            if (this.stopping) {
+                return;
+            }
+            this.startOpusWorker(opus);
+        }
         if (this.stopping) {
             return;
         }
@@ -152,25 +163,10 @@ export class AudioCaptureSession {
             numberOfOutputs: 1,
             channelCount: 1,
             channelCountMode: "explicit",
-            processorOptions: { encoder: this.options.encoder },
         });
-        this.worklet.port.onmessage = (event: MessageEvent<WorkletMessage>) => {
-            const message = event.data;
-            if ("error" in message) {
-                console.error("Audio capture: libopus WASM failed in the worklet", message.error);
-                this.close("encoder-error");
-                return;
-            }
-            this.release(this.decide(this.onTimeline(message)));
+        this.worklet.port.onmessage = (event: MessageEvent<WorkletBatch>) => {
+            this.release(this.decide(this.onTimeline(event.data)));
         };
-        if (this.options.encoder === "wasm") {
-            // The worklet starts counting once libopus is ready there.
-            const opus = await loadOpusWasm(); // Already compiled by chooseEncoder().
-            if (this.stopping) {
-                return;
-            }
-            this.worklet.port.postMessage(opus);
-        }
         // A worklet only runs when connected to the destination: through a muted gain, so nothing is heard.
         const mute = this.context.createGain();
         mute.gain.value = 0;
@@ -187,6 +183,36 @@ export class AudioCaptureSession {
                 setTimeout(resolve, RESUME_TIMEOUT_MS);
             }),
         ]);
+    }
+
+    private startOpusWorker(opus: WebAssembly.Module): void {
+        const failed = (error: string) => {
+            console.error("Audio capture: libopus WASM failed in its worker", error);
+            this.close("encoder-error");
+        };
+        try {
+            this.opusWorker = new OpusEncoderWorker();
+            this.opusWorker.onmessage = ({ data }: MessageEvent<OpusWorkerReply>) => {
+                if ("error" in data) {
+                    failed(data.error);
+                } else {
+                    this.onEncoded?.(data);
+                }
+            };
+            // Also a worker that could not load, or that the page's CSP refused.
+            this.opusWorker.onerror = (event) => failed(event.message);
+            this.opusWorker.postMessage(opus);
+        } catch (error) {
+            failed(String(error));
+        }
+    }
+
+    /** One batch at a time: `batches` waits for each before the next. Nothing when the session closes meanwhile. */
+    private encodeInWorker(worker: Worker, pcm: Float32Array<ArrayBuffer>): Promise<EncodedBatch | undefined> {
+        return new Promise((resolve) => {
+            this.onEncoded = resolve;
+            worker.postMessage(pcm, [pcm.buffer]);
+        });
     }
 
     /**
@@ -290,19 +316,21 @@ export class AudioCaptureSession {
     /**
      * Encodes what a microphone was connected for and, with the voice activity detection, someone spoke in. The rest
      * (silence, not on air in this space, muted, no microphone) goes as silence batches: no Opus packet, just how many
-     * samples, so a space we do not speak in costs next to nothing. In the WASM fallback the worklet has encoded every
-     * heard frame already: the detection only decides which packets are sent.
+     * samples, so a space we do not speak in costs next to nothing.
      */
     private async handleBatch(batch: WorkletBatch, speech = true): Promise<void> {
         if (batch.heard && speech) {
             this.speaking = true;
             this.voicedSamples += batch.samples;
-            if (batch.packets) {
-                // Encoded in the worklet, whose lookahead is the default pre-skip. Each batch has its own index, so a
-                // jump of the counter needs nothing here. What it took goes in the same figures as WebCodecs'.
-                this.encodeTimes.add(batch.encodeMs ?? 0, batch.samples);
-                this.uplink ??= this.createUplink(DEFAULT_PRE_SKIP);
-                this.uplink.sendFrames(batch.firstSampleIndex, batch.packets);
+            if (this.opusWorker) {
+                // Its lookahead is the default pre-skip. The packets come at once, with the batch's own index, so a
+                // jump of the counter needs nothing here.
+                const encoded = await this.encodeInWorker(this.opusWorker, batch.pcm);
+                if (encoded) {
+                    this.encodeTimes.add(encoded.encodeMs, batch.samples);
+                    this.uplink ??= this.createUplink(DEFAULT_PRE_SKIP);
+                    this.uplink.sendFrames(batch.firstSampleIndex, encoded.packets);
+                }
                 return;
             }
             if (this.run && this.run.end !== batch.firstSampleIndex) {
@@ -334,7 +362,7 @@ export class AudioCaptureSession {
     }
 
     private encode({ firstSampleIndex, pcm }: WorkletBatch): void {
-        if (this.encoder?.state !== "configured" || !pcm) {
+        if (this.encoder?.state !== "configured") {
             return;
         }
         const data = new AudioData({
@@ -437,6 +465,9 @@ export class AudioCaptureSession {
         if (this.encoder && this.encoder.state !== "closed") {
             this.encoder.close();
         }
+        this.opusWorker?.terminate();
+        this.opusWorker = undefined;
+        this.onEncoded?.(); // The worker will not answer: do not leave stop() waiting for it.
         this.uplink?.stop(reason);
         if (this.context.state !== "closed") {
             this.context.close().catch((error: unknown) => console.warn("Audio capture: closing the context", error));
@@ -481,8 +512,7 @@ async function webCodecsEncodesOpus(): Promise<boolean> {
 /**
  * Time spent encoding each second of heard audio. The two encoders do not measure the same thing:
  * - WebCodecs: the `encode()` call on the main thread, which hands the work to a thread of its own: what the page pays.
- * - WASM: the whole libopus encoding, on the audio thread, timed with `Date.now()` there (no `performance` in a
- *   worklet), so in 1 ms steps that only average out over a second.
+ * - WASM: the whole libopus encoding, in its worker.
  * Medians and 95th percentiles go in End.
  */
 export class EncodeTimes {
