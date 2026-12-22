@@ -1,0 +1,119 @@
+# Login (Keycloak) do WorkAdventure, em auth.work.solutionsti.com.br.
+# É um recurso SEPARADO no Coolify. Os segredos ficam nas variáveis do Coolify.
+# O realm é criado só na primeira subida; depois, mudanças são feitas na tela do Keycloak.
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      KC_HOSTNAME: https://auth.work.solutionsti.com.br
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      OPENID_CLIENT_SECRET: ${OPENID_CLIENT_SECRET}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        mkdir -p /opt/keycloak/data/import
+        cat > /opt/keycloak/data/import/workadventure-realm.json <<JSON
+        {
+          "realm": "workadventure",
+          "displayName": "Solutions TI",
+          "enabled": true,
+          "sslRequired": "external",
+          "registrationAllowed": false,
+          "registrationEmailAsUsername": true,
+          "loginWithEmailAllowed": true,
+          "duplicateEmailsAllowed": false,
+          "editUsernameAllowed": false,
+          "resetPasswordAllowed": true,
+          "bruteForceProtected": true,
+          "failureFactor": 10,
+          "passwordPolicy": "length(10) and notUsername and notEmail",
+          "internationalizationEnabled": true,
+          "supportedLocales": ["pt-BR"],
+          "defaultLocale": "pt-BR",
+          "accessTokenLifespan": 3600,
+          "ssoSessionIdleTimeout": 604800,
+          "ssoSessionMaxLifespan": 2592000,
+          "actionTokenGeneratedByAdminLifespan": 259200,
+          "roles": { "realm": [ { "name": "admin" }, { "name": "editor" } ] },
+          "clients": [
+            {
+              "clientId": "workadventure",
+              "enabled": true,
+              "protocol": "openid-connect",
+              "publicClient": false,
+              "secret": "$$OPENID_CLIENT_SECRET",
+              "standardFlowEnabled": true,
+              "implicitFlowEnabled": false,
+              "directAccessGrantsEnabled": false,
+              "baseUrl": "https://work.solutionsti.com.br/",
+              "redirectUris": ["https://work.solutionsti.com.br/openid-callback"],
+              "attributes": {
+                "pkce.code.challenge.method": "S256",
+                "post.logout.redirect.uris": "https://work.solutionsti.com.br/logout-callback"
+              },
+              "protocolMappers": [
+                {
+                  "name": "tags",
+                  "protocol": "openid-connect",
+                  "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                  "config": {
+                    "claim.name": "tags",
+                    "jsonType.label": "String",
+                    "multivalued": "true",
+                    "userinfo.token.claim": "true",
+                    "id.token.claim": "true",
+                    "access.token.claim": "true"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+        JSON
+        exec /opt/keycloak/bin/kc.sh start --import-realm
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.wa-kc.rule=Host(`auth.work.solutionsti.com.br`)
+      - traefik.http.routers.wa-kc.entrypoints=https
+      - traefik.http.routers.wa-kc.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-kc.service=wa-kc
+      # A API de usuários do realm fica de fora: o painel a usa, e ela exige credencial.
+      # A tela de administração só abre para os IPs abaixo. Troque 127.0.0.1/32 pelo seu IP.
+      - traefik.http.middlewares.wa-kc-allow.ipallowlist.sourcerange=127.0.0.1/32
+      - traefik.http.routers.wa-kc-admin.rule=Host(`auth.work.solutionsti.com.br`) && ((PathPrefix(`/admin`) && !PathPrefix(`/admin/realms/workadventure/users`)) || PathPrefix(`/realms/master`))
+      - traefik.http.routers.wa-kc-admin.entrypoints=https
+      - traefik.http.routers.wa-kc-admin.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-kc-admin.middlewares=wa-kc-allow
+      - traefik.http.routers.wa-kc-admin.service=wa-kc
+      - traefik.http.services.wa-kc.loadbalancer.server.port=8080
+
+  keycloak-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD}
+    volumes:
+      - keycloak-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  keycloak-db-data:

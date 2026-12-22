@@ -356,6 +356,9 @@ export const EnvironmentVariables = z.object({
     ONBOARDING_START_DELAY: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 30))
         .describe("Seconds a user spends in a world before onboarding tips can start by themselves. Defaults to 30."),
+    AGENDA_URL: AbsoluteOrRelativeUrl.optional().describe(
+        "Address of the Google Calendar service. When set, and no Admin API is configured, the agenda module is loaded.",
+    ),
     ONBOARDING_URL: AbsoluteOrRelativeUrl.optional().describe(
         "URL of a JSON file of onboarding tips and announcements (format: https://docs.workadventu.re/docs/schema/onboarding.json). Browsers fetch it, so its server must allow CORS. It is public. Its mistakes show in the browser console. Without it, only the built-in tips and announcements show.",
     ),
