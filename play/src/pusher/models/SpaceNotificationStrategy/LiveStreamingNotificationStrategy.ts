@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import debug from "debug";
+import type { PusherWebSocket } from "../../services/PusherWebSocket";
 import type { SpaceUserExtended, PartialSpaceUser } from "../Space";
 import type { SpaceNotificationContext, SpaceNotificationStrategy } from "./SpaceNotificationStrategy";
 
@@ -12,7 +13,7 @@ type UserRole = "speaker" | "listener" | "none";
  * Notification strategy for LIVE_STREAMING_USERS_WITH_FEEDBACK filter type.
  *
  * Visibility rules:
- * - Speakers (megaphoneState=true) see everyone (speakers + listeners)
+ * - Speakers (megaphoneState=true) see speakers and listeners
  * - Listeners (attendeesState=true, megaphoneState=false) only see speakers
  * - None (megaphoneState=false, attendeesState=false) only see speakers
  *
@@ -31,20 +32,7 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         const newUserMessage = newUserRole !== "none" ? context.createAddUserMessage(user) : undefined;
 
         // Single loop: iterate over all watchers to handle both directions
-        context.localWatchers.forEach((watcherId) => {
-            const watcher = context.localConnectedUser.get(watcherId);
-            if (!watcher) {
-                console.error(`Watcher ${watcherId} not found`);
-                Sentry.captureException(`Watcher ${watcherId} not found`);
-                return;
-            }
-
-            const observer = context.localConnectedUserWithSpaceUser.get(watcher);
-            if (!observer) {
-                console.error(`Observer not found for watcher ${watcherId}`);
-                return;
-            }
-
+        this.forEachWatcher(context, (watcherId, watcher, observer) => {
             // Case 1: This watcher IS the new user → send them all existing users they can see
             if (watcherId === user.spaceUserId) {
                 if (newUserRole !== "none") {
@@ -67,23 +55,18 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         _partialUser: PartialSpaceUser,
         updateMask: string[],
     ): void {
-        // Check if this update affects role (megaphoneState or attendeesState)
-        const affectsRole = updateMask.includes("megaphoneState") || updateMask.includes("attendeesState");
+        const subMessage = context.createUpdateUserMessage(user, updateMask);
 
-        if (affectsRole) {
-            // For role changes, we need special handling
-            // Since the update is already applied, we can only do filtered updates
-            // The caller should use handleRoleChange for proper role transitions
-            this.notifyUpdateWithFiltering(context, user, updateMask);
-        } else {
-            // No role change, just filter updates normally
-            this.notifyUpdateWithFiltering(context, user, updateMask);
-        }
+        this.forEachWatcher(context, (_watcherId, watcher, observer) => {
+            if (this.shouldObserverSeeUser(observer, user)) {
+                context.notifyMe(watcher, subMessage);
+            }
+        });
     }
 
     /**
      * Handle a role transition explicitly.
-     * This should be called by SpaceToFrontDispatcher when it detects a role change.
+     * SpaceToFrontDispatcher calls it instead of onUserUpdated when a role changes.
      */
     handleRoleChange(
         context: SpaceNotificationContext,
@@ -106,20 +89,7 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         }
 
         // Then, notify all OTHER watchers about this user's role change
-        context.localWatchers.forEach((watcherId) => {
-            const watcher = context.localConnectedUser.get(watcherId);
-            if (!watcher) {
-                console.error(`Watcher ${watcherId} not found`);
-                Sentry.captureException(`Watcher ${watcherId} not found`);
-                return;
-            }
-
-            const observer = context.localConnectedUserWithSpaceUser.get(watcher);
-            if (!observer) {
-                console.error(`Observer not found for watcher ${watcherId}`);
-                return;
-            }
-
+        this.forEachWatcher(context, (_watcherId, watcher, observer) => {
             const observerRole = this.getUserRole(observer);
             this.handleOtherWatcherNotification(
                 context,
@@ -198,27 +168,10 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         return undefined;
     }
 
-    private sendExistingUsersToWatcher(
+    private forEachWatcher(
         context: SpaceNotificationContext,
-        watcher: ReturnType<typeof context.localConnectedUser.get>,
-        observer: SpaceUserExtended,
+        callback: (watcherId: string, watcher: PusherWebSocket, observer: SpaceUserExtended) => void,
     ) {
-        if (!watcher) return;
-
-        for (const existingUser of context.users.values()) {
-            if (this.shouldObserverSeeUser(observer, existingUser)) {
-                context.notifyMe(watcher, context.createAddUserMessage(existingUser));
-            }
-        }
-    }
-
-    private notifyUpdateWithFiltering(
-        context: SpaceNotificationContext,
-        user: SpaceUserExtended,
-        updateMask: string[],
-    ) {
-        const subMessage = context.createUpdateUserMessage(user, updateMask);
-
         context.localWatchers.forEach((watcherId) => {
             const watcher = context.localConnectedUser.get(watcherId);
             if (!watcher) {
@@ -233,23 +186,29 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
                 return;
             }
 
-            if (!this.shouldObserverSeeUser(observer, user)) {
-                return;
-            }
-
-            context.notifyMe(watcher, subMessage);
+            callback(watcherId, watcher, observer);
         });
+    }
+
+    private sendExistingUsersToWatcher(
+        context: SpaceNotificationContext,
+        watcher: PusherWebSocket,
+        observer: SpaceUserExtended,
+    ) {
+        for (const existingUser of context.users.values()) {
+            if (this.shouldObserverSeeUser(observer, existingUser)) {
+                context.notifyMe(watcher, context.createAddUserMessage(existingUser));
+            }
+        }
     }
 
     private handleSelfRoleChange(
         context: SpaceNotificationContext,
-        watcher: ReturnType<typeof context.localConnectedUser.get>,
+        watcher: PusherWebSocket,
         user: SpaceUserExtended,
         previousRole: UserRole,
         newRole: UserRole,
     ) {
-        if (!watcher) return;
-
         this.log(`${context.spaceName} : handleSelfRoleChange for ${user.spaceUserId}`);
 
         for (const existingUser of context.users.values()) {
@@ -267,15 +226,13 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
 
     private handleOtherWatcherNotification(
         context: SpaceNotificationContext,
-        watcher: ReturnType<typeof context.localConnectedUser.get>,
+        watcher: PusherWebSocket,
         observerRole: UserRole,
         user: SpaceUserExtended,
         previousRole: UserRole,
         newRole: UserRole,
         updateMask: string[],
     ) {
-        if (!watcher) return;
-
         const wasVisible = this.couldRoleSeeRole(observerRole, previousRole);
         const isVisible = this.couldRoleSeeRole(observerRole, newRole);
 
