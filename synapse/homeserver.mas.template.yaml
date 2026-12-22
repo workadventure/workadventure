@@ -17,6 +17,8 @@ public_baseurl: http://matrix.workadventure.localhost/
 pid_file: /data/homeserver.pid
 listeners:
   - port: 8008
+    # By default, Synapse also listens on IPv6, and stops on a machine that has no IPv6
+    bind_addresses: ['0.0.0.0']
     tls: false
     type: http
     x_forwarded: true
