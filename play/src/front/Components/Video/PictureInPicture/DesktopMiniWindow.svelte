@@ -34,6 +34,7 @@
     import { raiseHandAvailableStore, raiseHandSpacesStore } from "../../../Stores/RaiseHandAvailabilityStore";
     import { isHandRaisedStore, requestedHandRaiseState } from "../../../Stores/RaiseHandStore";
     import { spaceLabel } from "../../../Space/spaceLabel";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { matrixUnreadMessagesCountStore } from "../../../Chat/Stores/UnreadMessagesCountStore";
     import {
         miniWindowAgendaStore,
@@ -451,6 +452,7 @@
                 aria-haspopup="true"
                 aria-expanded={statusMenuOpen}
                 data-testid="mini-window-status"
+                {@attach onboarding("miniWindow.status")}
                 onclick={(event) => {
                     event.stopPropagation();
                     statusMenuOpen = !statusMenuOpen;

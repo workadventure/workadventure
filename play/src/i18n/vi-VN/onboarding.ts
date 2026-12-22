@@ -57,6 +57,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         inUserList: "Trong danh sách người dùng",
         inChat: "Trong khung chat",
         inWokaMenu: "Khi bạn nhấp vào ai đó trên bản đồ",
+        inMiniWindow: "Trong cửa sổ thu nhỏ của ứng dụng máy tính",
         notHere: "Hiện không khả dụng ở đây",
         remindMe: "Nhắc tôi",
         showTips: "Tự động hiển thị mẹo",
@@ -99,6 +100,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
         annotate: {
             title: "Vẽ lên màn hình được chia sẻ",
             text: "Nhấp vào bút chì để chỉ vào thứ gì đó hoặc vẽ. Mọi người trong cuộc trò chuyện đều thấy ngay lập tức.",
+        },
+        miniWindowStatus: {
+            title: "Làm được nhiều hơn từ cửa sổ này",
+            text: "Mở menu trạng thái của bạn để giơ tay, bắt đầu ghi hoặc đi tới bàn làm việc của bạn.",
         },
         raiseHand: {
             title: "Xin phát biểu",

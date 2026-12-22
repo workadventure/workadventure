@@ -374,6 +374,12 @@ first dot says where it is.
 |---|---|
 | `goLive.start` | Go live button (in the Go live window) |
 
+**Desktop app's mini window** (`miniWindow`)
+
+| Anchor | |
+|---|---|
+| `miniWindow.status` | Status button of the desktop app's mini window |
+
 <!-- anchors:end -->
 
 The list grows with each release. The JSON Schema, [`docs/schema/onboarding.json`](../../schema/onboarding.json), has

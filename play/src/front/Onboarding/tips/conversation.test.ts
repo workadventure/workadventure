@@ -65,7 +65,7 @@ vi.mock("../../Touch/TouchScreenManager", () => ({ touchScreenManager: touch }))
 
 const tips = await import("./conversation");
 const { annotateTip, backgroundTip, followTip, inviteTip, lockBubbleTip, pictureInPictureTip } = tips;
-const { raiseHandTip, recordingTip } = tips;
+const { miniWindowStatusTip, raiseHandTip, recordingTip } = tips;
 
 /** Why the tip starts or not, for someone who has come for 40 days and used these. */
 function reason(tip: OnboardingItem, used: string[] = [], days = 40) {
@@ -200,6 +200,21 @@ describe("conversation tips", () => {
         expect(reason(inviteTip)).toBe("starts");
         stores.scene.set({ room: { isChatOnlineListEnabled: false } });
         expect(reason(inviteTip)).toBe("notInAudience");
+    });
+
+    it("about the mini window needs the desktop app and a conversation, off stage", () => {
+        vi.stubGlobal("window", {});
+        expect(reason(miniWindowStatusTip)).toBe("notInAudience");
+        vi.stubGlobal("window", { WAD: { desktop: true } });
+        expect(reason(miniWindowStatusTip, [], 2)).toBe("tooEarly");
+        expect(reason(miniWindowStatusTip, [], 3)).toBe("starts");
+        expect(reason(miniWindowStatusTip, ["miniWindow.status"])).toBe("used");
+        stores.sharing.set(true);
+        expect(reason(miniWindowStatusTip)).toBe("startWhen");
+        stores.sharing.set(false);
+        stores.group.set(undefined);
+        expect(reason(miniWindowStatusTip)).toBe("startWhen");
+        vi.unstubAllGlobals();
     });
 
     it("about following names the user's own key, if there is one to press", () => {

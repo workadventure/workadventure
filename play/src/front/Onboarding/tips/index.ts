@@ -5,6 +5,7 @@ import {
     followTip,
     inviteTip,
     lockBubbleTip,
+    miniWindowStatusTip,
     pictureInPictureTip,
     raiseHandTip,
     recordingTip,
@@ -102,6 +103,7 @@ export const tips: BuiltinOnboardingItem[] = [
     shareLinkTip,
     explorerSearchTip,
     // In a conversation: the rarest occasion first.
+    miniWindowStatusTip,
     annotateTip,
     recordingTip,
     raiseHandTip,

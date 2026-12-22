@@ -54,6 +54,7 @@ export default {
         inUserList: "사용자 목록에서 사용할 수 있습니다",
         inChat: "채팅에서 사용할 수 있습니다",
         inWokaMenu: "지도에서 누군가를 클릭하면 사용할 수 있습니다",
+        inMiniWindow: "데스크톱 앱의 미니 창에서",
         notHere: "지금 여기에서는 사용할 수 없습니다",
         remindMe: "알림 받기",
         showTips: "팁 자동으로 보기",
@@ -96,6 +97,10 @@ export default {
         annotate: {
             title: "공유 화면에 그리기",
             text: "연필을 클릭하여 무언가를 가리키거나 그려 보세요. 대화 중인 모든 사람에게 실시간으로 보입니다.",
+        },
+        miniWindowStatus: {
+            title: "이 창에서 더 많은 작업하기",
+            text: "상태 메뉴를 열어 손을 들거나, 녹화를 시작하거나, 내 책상으로 이동하세요.",
         },
         raiseHand: {
             title: "발언 요청하기",
