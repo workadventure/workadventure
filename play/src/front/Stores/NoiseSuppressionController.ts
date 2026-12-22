@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/svelte";
 import { get } from "svelte/store";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import type { NoiseSuppressionEngine } from "../Connection/LocalUserStore";
@@ -144,6 +145,12 @@ export class NoiseSuppressionController {
 
     private trackFailure(status: "error" | "unsupported", reason: string): void {
         this.initStartedAt = undefined;
+        Sentry.addBreadcrumb({
+            category: "noise-suppression",
+            level: "warning",
+            message: "Noise suppression failed, back to the raw microphone",
+            data: { engine: this.engine, status, reason },
+        });
         analyticsClient.trackAdminEvent("media.noise_suppression.failed", {
             engine: this.engine,
             status,
