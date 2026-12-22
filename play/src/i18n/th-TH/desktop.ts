@@ -64,6 +64,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         atMyDesk: "อยู่ที่โต๊ะของคุณ",
         goingToMyDesk: "กำลังไป…",
         leaveMeetingForMyDesk: "ออกจากการประชุมและไปที่โต๊ะของฉัน",
+        leavesMeeting: "จะออกจากการประชุม",
         statusOnline: "ว่าง",
         statusBusy: "ไม่ว่าง",
         statusBackInAMoment: "เดี๋ยวกลับมา",

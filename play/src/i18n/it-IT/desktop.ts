@@ -68,6 +68,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         atMyDesk: "Alla tua scrivania",
         goingToMyDesk: "In arrivo…",
         leaveMeetingForMyDesk: "Lascia la riunione e vai alla mia scrivania",
+        leavesMeeting: "Lascia la riunione",
         statusOnline: "Disponibile",
         statusBusy: "Occupato",
         statusBackInAMoment: "Torno subito",

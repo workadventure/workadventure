@@ -67,6 +67,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         atMyDesk: "Ets al teu escriptori",
         goingToMyDesk: "De camí…",
         leaveMeetingForMyDesk: "Sortir de la reunió i anar al meu escriptori",
+        leavesMeeting: "Surt de la reunió",
         statusOnline: "Disponible",
         statusBusy: "Ocupat",
         statusBackInAMoment: "Torno en un moment",

@@ -267,7 +267,7 @@ test("the mini window walks the user back to their desk, out of a meeting too @o
     await expect(deskButton).toHaveText("At your desk", { timeout: 30_000 });
     await expect(deskButton).toBeDisabled();
 
-    // Away from the desk again, then in a meeting: the window shows the cameras, the way back is under them.
+    // Away from the desk again, then in a meeting: the window shows the cameras, the way back is in the status menu.
     await aliceWindow.evaluate((window) => window.show());
     await Map.teleportToPosition(alice, 12 * 32, 12 * 32);
     await expect(deskButton).toHaveText("My desk");
@@ -275,9 +275,18 @@ test("the mini window walks the user back to their desk, out of a meeting too @o
     await using bob = await getPage(browser, "Bob", url);
     await Map.teleportToPosition(bob, 12 * 32 + 16, 12 * 32);
     await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
-    const meetingDeskButton = miniWindow.getByTestId("mini-window-meeting-my-desk");
-    await meetingDeskButton.click();
+    await miniWindow.getByTestId("mini-window-status").click();
+    const menuDeskButton = miniWindow.getByTestId("mini-window-status-my-desk");
+    await expect(menuDeskButton).toContainText("Leaves the meeting");
+    await menuDeskButton.click();
     await expectWebRtcConnectionsCountToBe(alice, 0, 30_000);
-    await expect(meetingDeskButton).toBeHidden();
+    await expect(menuDeskButton).toBeHidden();
+    await expect(deskButton).toHaveText("At your desk", { timeout: 30_000 });
+
+    // The app's shortcut works from the mini window too.
+    await aliceWindow.evaluate((window) => window.show());
+    await Map.teleportToPosition(alice, 4 * 32, 12 * 32);
+    await expect(deskButton).toHaveText("My desk");
+    await miniWindow.locator("body").press("ControlOrMeta+d");
     await expect(deskButton).toHaveText("At your desk", { timeout: 30_000 });
 });

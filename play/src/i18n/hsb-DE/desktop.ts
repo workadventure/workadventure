@@ -68,6 +68,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         atMyDesk: "Při wašim pisanskim blidźe",
         goingToMyDesk: "Na puću…",
         leaveMeetingForMyDesk: "Zetkanje wopušćić a k mojemu pisanskemu blidej hić",
+        leavesMeeting: "Wopušći zetkanje",
         statusOnline: "K dispoziciji",
         statusBusy: "Zabuzowany",
         statusBackInAMoment: "Wróću so bórze",

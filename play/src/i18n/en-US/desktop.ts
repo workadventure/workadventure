@@ -66,6 +66,7 @@ const desktop: BaseTranslation = {
         atMyDesk: "At your desk",
         goingToMyDesk: "On my way…",
         leaveMeetingForMyDesk: "Leave the meeting and go to my desk",
+        leavesMeeting: "Leaves the meeting",
         statusOnline: "Available",
         statusBusy: "Busy",
         statusBackInAMoment: "Be right back",
