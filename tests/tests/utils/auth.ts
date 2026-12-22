@@ -249,7 +249,7 @@ export async function getPage(
  * a persisted player variable), so a tour can also show up in any test from the user's second day on a long-lived
  * stack. Closing them records them as dismissed, and they do not come back.
  */
-async function closeOnboardingWhenShown(page: Page) {
+export async function closeOnboardingWhenShown(page: Page) {
     for (const [shown, close] of [
         ["onboarding-modal", "onboarding-modal-close"],
         ["onboarding-popover", "onboarding-popover-close"],
