@@ -6,6 +6,7 @@
   "description": "Correctness and load bench for audio-gateway + audio-recorder. See ../CONTRACT.md.",
   "scripts": {
     "bench": "tsx src/run.ts",
+    "compare": "tsx src/compare.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src tests",

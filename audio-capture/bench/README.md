@@ -37,4 +37,17 @@ Host ports are `18xxx`. `--no-up` reuses the running stack.
 
 The exit code is 0 only if every track ended with `Stop{ENDED}` and its files are exact.
 
+**Real recordings.** `npm run compare` checks the browsers' files of a server in `AUTO_RECORDING_CAPTURE=both` against the egress's. Copy `auto-recordings/` and `auto-recordings-browser/` from its bucket into one folder first; it needs `ffmpeg`.
+
+```bash
+npm run compare -- <folder>
+```
+
+It pairs the files with the two `manifest.json` (same meeting, same speaker) and compares their loudness, 10 ms by 10 ms. For each speaker it prints:
+- the lag between the two files, every 10 s: flat is good, a ramp is a clock drift, a step is a hole;
+- the voice that only one of the two has;
+- missing files, and files whose length is not the one in the manifest.
+
+The exit code is 0 only if no speaker has a problem. Use it without the VAD: it leaves out what is not voice.
+
 `keys/TEST-ONLY-*` is a throwaway ES256 key pair for the bench. Never use it anywhere else.
