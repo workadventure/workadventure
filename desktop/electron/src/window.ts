@@ -7,7 +7,7 @@ import path from "path";
 import settings from "./settings";
 import { configureSessionPermissions } from "./session-permissions";
 import { createDesktopCallbackPage } from "./desktop-callback-page";
-import { getDesktopConfig, isWorkAdventureServer } from "./origin-verification";
+import { checkUnknownServer, getDesktopConfig } from "./origin-verification";
 import { nativeLocale, t } from "./i18n";
 import { textDirection } from "./native-locale-policy";
 import { createDesktopWindowTitle } from "./app-name-policy";
@@ -1031,9 +1031,7 @@ export async function loadDesktopTarget(requestedUrl?: string): Promise<boolean>
     // server an update stopped trusting): never open another world or the portal in its place. A WorkAdventure
     // server is offered to be added, anything else gets an error.
     if (!isAllowedNavigationUrl(target, getDesktopConfig())) {
-        await loadLandingPage(
-            (await isWorkAdventureServer(target)) ? { trust: target } : { error: t("landing.urlNotAllowed") }
-        );
+        await loadLandingPage(await checkUnknownServer(target));
         return true;
     }
     try {

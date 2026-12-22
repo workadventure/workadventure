@@ -39,6 +39,8 @@ const ca: NativeStrings = {
         "Aquest enllaç està incomplet o conté un nom d'usuari o una contrasenya. Copia l'enllaç de la sala des de la teva invitació.",
     "landing.urlNotAllowed":
         "Aquesta adreça no és en un servidor de WorkAdventure que l'aplicació conegui. Comprova l'enllaç o pregunta-ho al teu administrador.",
+    "landing.unreachable":
+        "No s'ha pogut connectar amb {host} ({code}). Comprova la connexió a Internet, la VPN o el tallafoc i torna-ho a provar.",
     "landing.trustTitle": "Vols afegir aquest servidor?",
     "landing.trustBody":
         "{origin} no és un servidor de WorkAdventure que l'aplicació conegui. Afegeix només un servidor de confiança, com el de la teva empresa.",

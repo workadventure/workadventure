@@ -39,6 +39,8 @@ const nl: NativeStrings = {
         "Deze link is onvolledig of bevat een gebruikersnaam of wachtwoord. Kopieer de link naar de kamer uit je uitnodiging.",
     "landing.urlNotAllowed":
         "Dit adres staat niet op een WorkAdventure-server die de app kent. Controleer de link of vraag het je beheerder.",
+    "landing.unreachable":
+        "{host} is niet bereikbaar ({code}). Controleer je internetverbinding, VPN of firewall en probeer het opnieuw.",
     "landing.trustTitle": "Deze server toevoegen?",
     "landing.trustBody":
         "{origin} is geen WorkAdventure-server die de app kent. Voeg alleen een server toe die je vertrouwt, zoals die van je bedrijf.",

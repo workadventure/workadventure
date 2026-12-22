@@ -36,6 +36,8 @@ const ar: NativeStrings = {
     "landing.urlHost": "هذا الرابط غير مكتمل أو يحتوي على اسم مستخدم أو كلمة مرور. انسخ رابط الغرفة من دعوتك.",
     "landing.urlNotAllowed":
         "هذا العنوان ليس على خادم WorkAdventure يعرفه التطبيق. تحقّق من الرابط أو اسأل المسؤول لديك.",
+    "landing.unreachable":
+        "تعذّر الوصول إلى {host} ({code}). تحقّق من اتصالك بالإنترنت أو شبكة VPN أو جدار الحماية، ثم حاول مرة أخرى.",
     "landing.trustTitle": "هل تريد إضافة هذا الخادم؟",
     "landing.trustBody": "{origin} ليس خادم WorkAdventure يعرفه التطبيق. لا تُضف إلا خادمًا تثق به، مثل خادم شركتك.",
     "landing.trustConfirm": "إضافة وفتح",

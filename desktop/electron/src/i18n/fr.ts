@@ -39,6 +39,8 @@ const fr: NativeStrings = {
         "Ce lien est incomplet ou contient un nom d'utilisateur ou un mot de passe. Copiez le lien de la salle depuis votre invitation.",
     "landing.urlNotAllowed":
         "Cette adresse n'est pas sur un serveur WorkAdventure connu de l'application. Vérifiez le lien ou demandez à votre administrateur.",
+    "landing.unreachable":
+        "Impossible de joindre {host} ({code}). Vérifiez votre connexion Internet, votre VPN ou votre pare-feu, puis réessayez.",
     "landing.trustTitle": "Ajouter ce serveur ?",
     "landing.trustBody":
         "{origin} n'est pas un serveur WorkAdventure connu de l'application. N'ajoutez qu'un serveur de confiance, comme celui de votre entreprise.",

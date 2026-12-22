@@ -35,6 +35,7 @@ const zhTW: NativeStrings = {
     "landing.urlProtocol": "連結必須以 https:// 或 http:// 開頭。",
     "landing.urlHost": "此連結不完整，或包含使用者名稱或密碼。請從邀請中複製房間連結。",
     "landing.urlNotAllowed": "此網址不在應用程式可辨識的 WorkAdventure 伺服器上。請檢查連結，或聯絡你的管理員。",
+    "landing.unreachable": "無法連線至 {host}（{code}）。請檢查你的網路連線、VPN 或防火牆，然後再試一次。",
     "landing.trustTitle": "要新增此伺服器嗎？",
     "landing.trustBody":
         "{origin} 不是應用程式已知的 WorkAdventure 伺服器。請只新增你信任的伺服器，例如你公司的伺服器。",
