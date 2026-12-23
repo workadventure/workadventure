@@ -50,21 +50,18 @@ export class PathfindingManager {
         tryFindingNearestAvailable = false,
     ): Promise<{ x: number; y: number }[]> {
         const startTile = this.mapPixelsToTileUnits(this.clampToMap(start));
-        const endTile = this.mapPixelsToTileUnits(this.clampToMap(end));
+        const clampedEnd = this.clampToMap(end);
+        const endTile = this.mapPixelsToTileUnits(clampedEnd);
         const result = await this.findPath(startTile, endTile, tryFindingNearestAvailable);
         const path = result.path;
         if (path.length > 1) {
             // Replace the first element of the path with the actual start position
             path[0] = { x: start.x, y: start.y + this.tileDimensions.height * 0.5 }; // We need to add half of the tile height to get the bottom center of the tile as long as the player origin is centered
             if (result.isExactTarget) {
-                // Let's put back the exact position.
-                // Actually, we are not targeting always the absolutely exact pixel-perfect position.
-                // Indeed, we want the hitbox of the sprite to be completely inside the tile.
-                // Otherwise, the hitbox of the sprite could overflow a collide tile, so the player could use
-                // his keyboard to move the sprite inside the wall.
+                // Use the same clamped target as the tile lookup and keep the hitbox inside that tile.
                 path[path.length - 1] = this.fitBodyWithinTile(
-                    end.x,
-                    end.y,
+                    clampedEnd.x,
+                    clampedEnd.y,
                     this.tileDimensions.width,
                     this.tileDimensions.height,
                 );
@@ -192,10 +189,10 @@ export class PathfindingManager {
         if (y < 0) {
             y = 0;
         }
-        if (x > mapWidth * this.tileDimensions.width) {
+        if (x >= mapWidth * this.tileDimensions.width) {
             x = mapWidth * this.tileDimensions.width - 1;
         }
-        if (y > mapHeight * this.tileDimensions.height) {
+        if (y >= mapHeight * this.tileDimensions.height) {
             y = mapHeight * this.tileDimensions.height - 1;
         }
 
