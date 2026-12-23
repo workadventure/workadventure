@@ -3,7 +3,8 @@
 //
 //   node slices.mjs pick [code|docs|architecture|docs-structure]    prints JSON, changes nothing
 //   node slices.mjs record <commit> [--note "<text>"]... <key>...   updates the ledger issue
-//   node slices.mjs links                                           prints the broken links of the docs
+//   node slices.mjs links                                           prints the broken links of the docs, except those
+//                                                                   in the files of active pull requests
 //
 // It reads the files of the current checkout.
 import { execFile, execFileSync } from "node:child_process";
@@ -271,10 +272,12 @@ function readFiles(kind) {
         .map((file) => ({ path: file, size: kind.size(readFileSync(file, "utf8")) }));
 }
 
-const allBrokenLinks = () =>
-    readFiles(KINDS.docs).flatMap(({ path: page }) =>
-        brokenLinks(page, readFileSync(page, "utf8"), existsSync).map((link) => `${page}: ${link}`),
-    );
+const allBrokenLinks = (ignoredPages) =>
+    readFiles(KINDS.docs)
+        .filter(({ path: page }) => !ignoredPages.has(page))
+        .flatMap(({ path: page }) =>
+            brokenLinks(page, readFileSync(page, "utf8"), existsSync).map((link) => `${page}: ${link}`),
+        );
 
 async function filesOfActivePullRequests(today) {
     const since = Date.parse(today) - BUSY_DAYS * 86_400_000;
@@ -326,11 +329,12 @@ async function pick(requestedMode, today) {
         return { ...common, stop: `${openPullRequests} cleanup pull requests are waiting for a review` };
     }
 
+    const busy = await filesOfActivePullRequests(today);
     const slice = pickSlice({
         units: splitIntoUnits(readFiles(kind), kind.cap),
         ledger,
         cap: kind.cap,
-        busy: await filesOfActivePullRequests(today),
+        busy,
         changedSince: changedFilesSince(),
         rescanUnchanged: kind.rescanUnchanged,
     });
@@ -345,7 +349,7 @@ async function pick(requestedMode, today) {
     return {
         ...common,
         ...slice,
-        ...(mode === "docs" && { brokenLinks: allBrokenLinks() }),
+        ...(mode === "docs" && { brokenLinks: allBrokenLinks(busy) }),
         earlierPullRequests: related.filter(Boolean),
     };
 }
@@ -387,7 +391,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else if (command === "record") {
         console.info(await record(args, today));
     } else if (command === "links") {
-        console.info(allBrokenLinks().join("\n"));
+        console.info(allBrokenLinks(await filesOfActivePullRequests(today)).join("\n"));
     } else if (command === "empty-ledger") {
         console.info(formatLedger({ started: today, scanned: {}, notes: [] }));
     } else {

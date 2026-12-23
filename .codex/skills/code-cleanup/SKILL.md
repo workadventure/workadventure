@@ -25,10 +25,12 @@ End by showing the diff.
     ```
 
 2. A [cloud environment](https://code.claude.com/docs/en/cloud-environments): network access "Limited", with "Allow package
-   managers" and the domain `pkg-containers.githubusercontent.com`, where the images of `ghcr.io` are stored. It needs no
-   secret and no setup script.
+   managers" and two domains: `pkg-containers.githubusercontent.com`, where the images of `ghcr.io` are stored, and
+   `node-precompiled-binaries.grpc.io`, from which `messages/` downloads its compiler. It needs no secret and no setup
+   script.
 3. A [scheduled task](https://code.claude.com/docs/en/routines) on this repository and that environment, without any
-   connector. Schedule: `0 1 * * 1-5`, in UTC. Prompt: `Run the code-cleanup skill.`
+   connector. Schedule: `0 1 * * 1-5`, in UTC. Prompt:
+   `Run the code-cleanup skill and open its pull request.`
 
 A missed night costs nothing.
 
@@ -69,11 +71,13 @@ node .codex/skills/code-cleanup/slices.mjs pick
 Add the mode after `pick` if you were given one. When the result has a `stop`, report it and end the run. Otherwise keep
 `commit` and `keys` for the last step, and leave `busyFiles` alone: an active pull request is changing them.
 
-For `code` and `docs`, install what the checks need:
+Install the packages only when you need them: for a `code` run, to run a generator of the docs, or to take screenshots.
 
 ```bash
-npm ci --no-audit --no-fund && (cd messages && npm ci --no-audit --no-fund && npm run ts-proto) && (cd play && npm run typesafe-i18n)
+npm ci --no-audit --no-fund && (cd messages && npm_config_proxy="$HTTPS_PROXY" npm ci --no-audit --no-fund && npm run ts-proto) && (cd play && npm run typesafe-i18n)
 ```
+
+`npm_config_proxy` is for the compiler of `messages/`: its download does not use the proxy of the session otherwise.
 
 Never run `npm ci` in `tests/` or `contrib/tools/*`: they are workspaces, and it would remove the root dependencies.
 
@@ -122,18 +126,22 @@ what is right, drop what is taste, and run the checks again.
 
 ## 3. Docs run
 
-Start with `brokenLinks`, which covers all the docs, not only the slice. Before you change a link, look for the missing
-page on the other branches: `git log --remotes --oneline -1 -- '*<page>.md'`. When one adds it, the link is right and only
-early: leave it.
+Start with `brokenLinks`, which covers all the docs, not only the slice, except the files that an active pull request is
+changing. Before you change a link, look for the missing page on the other branches:
+`git log --remotes --oneline -1 -- '*<page>.md'`. When one adds it, the link is right and only early: leave it.
 
 1. **Is it true?** Check each statement a reader could act on against its source: paths and commands in the repository,
    button and menu names in `play/src/i18n/en-US` (copy them, capitals included), environment variables and defaults in the
    `EnvironmentVariable` files, functions and types in the code. For who can see or do something, read the code that
    decides: the help texts of the interface can be wrong too. Fix a wrong name in every page that has it.
+   When you cannot find a feature, look for the commit that removed it (`git log --oneline -S"<name>"`). If there is one,
+   remove what the page says about it, and say so in the pull request. If there is none, the feature may come from a module
+   that is not in this repository: leave the page, and mention it under "Noticed, not changed".
 2. **Is it understandable?** Give the pages, and nothing else, to a new agent that plays their reader: a user
-   (`docs/user`), a map builder (`docs/map-building`), a developer (`docs/developer`, `docs/agent`) or a self-hoster
-   (`docs/others/self-hosting`). One agent per kind of reader. It answers one question: where did you have to stop or
-   guess? Fix the places where it could not go on, once you have checked the right answer in the code. Leave the rest.
+   (`docs/user`), a map builder (`docs/map-building`), a developer (`docs/developer`, `docs/agent`, and what is outside
+   `docs/`, such as `AGENTS.md`) or a self-hoster (`docs/others/self-hosting`). One agent per kind of reader. It answers
+   one question: where did you have to stop or guess? Fix the places where it could not go on, once you have checked the
+   right answer in the code. Leave the rest.
 3. **Are the images current?** See the next step.
 
 Do not reword sentences that are correct and clear.
@@ -153,14 +161,14 @@ Open each image of the slice's pages, and those that a note asks to retake. An i
 for something that is no longer there: another layout, another icon, another label, or an interface that is not in English.
 A different shade or a different Woka is not enough.
 
-Some images cannot be retaken here: Tiled, other websites, videos, animated images, and people on camera. List them in the
-pull request.
+Some images cannot be retaken here: Tiled, other websites, videos, animated images, and people on camera. When one of them
+is outdated, correct the text and keep the image. List it in the pull request, and leave a note if there is none yet.
 
 For the others, read `tests/docs-screenshots/README.md`: it says where the scripts are, how to run them and the style to
 follow. If a script names the image, run it, and fix it when the interface has moved. If none does, write one: the image and
 its script go in the same pull request.
 
-Start the application after `npm ci` has ended:
+Install the packages first, as in step 1. Once that has ended, start the application:
 
 ```bash
 docker info >/dev/null 2>&1 || (dockerd >/tmp/dockerd.log 2>&1 &)
@@ -171,7 +179,8 @@ docker compose up -d reverse-proxy play back map-storage redis oidc-server-mock 
 
 It is ready when `http://play.workadventure.localhost/`, `http://map-storage.workadventure.localhost/ping` and
 `http://matrix.workadventure.localhost/_matrix/client/versions` answer to `curl --noproxy '*' -sf`. The machine has its own
-Chrome, whose path is in `CHROME_PATH`: do not install Playwright's.
+Chrome, whose path is in `CHROME_PATH`: do not install Playwright's. Stop waiting as soon as `docker compose ps -a` shows a
+container that has exited, and read its logs.
 
 - The first run of a script can fail or hang, because Vite reloads the page once it has prepared its dependencies. Run it
   again, with `--reporter=list`.
@@ -201,8 +210,8 @@ small enough for one pull request; and what would make it a bad idea. Check ever
 ## 6. Publish and remember
 
 Commit only the files you changed, by name, never `git add -A`: the application and its containers leave files behind. One
-commit per kind of change, so that the reviewer can drop one. Then push a `claude/cleanup-<short-name>` branch and write the
-text of the pull request to a file:
+commit per kind of change, so that the reviewer can drop one. Then push to the branch the session gave you, or to
+`claude/cleanup-<short-name>` if it gave none, and write the text of the pull request to a file:
 
 - the title says what is simpler, not "cleanup";
 - the text lists each change and what it makes easier to understand, how it was checked, then "Noticed, not changed" if
