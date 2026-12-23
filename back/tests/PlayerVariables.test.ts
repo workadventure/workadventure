@@ -1,0 +1,68 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PlayersVariablesRepositoryInterface } from "../src/Services/PlayersRepository/PlayersVariablesRepositoryInterface";
+
+const environment = vi.hoisted(() => ({ PLAYER_VARIABLES_MAX_TTL: -1 }));
+vi.mock("../src/Enum/EnvironmentVariable", () => environment);
+
+const { PlayerVariables } = await import("../src/Services/PlayersRepository/PlayerVariables");
+
+const NOW = new Date("2026-01-01T00:00:00.000Z").getTime();
+const FIVE_MINUTES = 5 * 60;
+const ONE_HOUR = 60 * 60;
+const ONE_DAY = 24 * ONE_HOUR;
+
+describe("PlayerVariables", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        environment.PLAYER_VARIABLES_MAX_TTL = -1;
+    });
+
+    async function getSavedTtl(
+        scope: "room" | "world",
+        maxTtl: number,
+        requestedTtl: number | undefined,
+    ): Promise<number | undefined> {
+        environment.PLAYER_VARIABLES_MAX_TTL = maxTtl;
+        const saveVariable = vi.fn<PlayersVariablesRepositoryInterface["saveVariable"]>().mockResolvedValue();
+        const repository: PlayersVariablesRepositoryInterface = {
+            loadVariables: () => Promise.resolve({ maxExpire: 0, variables: new Map() }),
+            saveVariable,
+        };
+        const variables = new PlayerVariables("user", "http://play.test/~/room.wam", "world", repository, true);
+        await variables.load();
+
+        if (scope === "room") {
+            await variables.saveRoomVariable("key", "value", false, requestedTtl, true);
+        } else {
+            await variables.saveWorldVariable("key", "value", false, requestedTtl, true);
+        }
+
+        expect(saveVariable).toHaveBeenCalledOnce();
+        const expire = saveVariable.mock.calls[0][4];
+        return expire === undefined ? undefined : (expire - NOW) / 1000;
+    }
+
+    describe.each(["room", "world"] as const)("TTL of a %s variable", (scope) => {
+        it("should be capped to the maximum when it is longer", async () => {
+            expect(await getSavedTtl(scope, ONE_HOUR, ONE_DAY)).toBe(ONE_HOUR);
+        });
+
+        it("should be kept when it is shorter than the maximum", async () => {
+            expect(await getSavedTtl(scope, ONE_HOUR, FIVE_MINUTES)).toBe(FIVE_MINUTES);
+        });
+
+        it("should be the maximum when none is requested", async () => {
+            expect(await getSavedTtl(scope, ONE_HOUR, undefined)).toBe(ONE_HOUR);
+        });
+
+        it("should not be limited when the maximum is -1", async () => {
+            expect(await getSavedTtl(scope, -1, ONE_DAY)).toBe(ONE_DAY);
+            expect(await getSavedTtl(scope, -1, undefined)).toBeUndefined();
+        });
+    });
+});
