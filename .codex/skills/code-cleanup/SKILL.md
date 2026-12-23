@@ -137,6 +137,7 @@ changing. Before you change a link, look for the missing page on the other branc
    When you cannot find a feature, look for the commit that removed it (`git log --oneline -S"<name>"`). If there is one,
    remove what the page says about it, and say so in the pull request. If there is none, the feature may come from a module
    that is not in this repository: leave the page, and mention it under "Noticed, not changed".
+   Do the same when the source is a website that you cannot open: do not correct from memory.
 2. **Is it understandable?** Give the pages, and nothing else, to a new agent that plays their reader: a user
    (`docs/user`), a map builder (`docs/map-building`), a developer (`docs/developer`, `docs/agent`, and what is outside
    `docs/`, such as `AGENTS.md`) or a self-hoster (`docs/others/self-hosting`). One agent per kind of reader. It answers
@@ -172,6 +173,7 @@ Install the packages first, as in step 1. Once that has ended, start the applica
 
 ```bash
 docker info >/dev/null 2>&1 || (dockerd >/tmp/dockerd.log 2>&1 &)
+timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
 [ -f .env ] || cp .env.template .env
 getent hosts play.workadventure.localhost || echo "127.0.0.1 play.workadventure.localhost map-storage.workadventure.localhost oidc.workadventure.localhost matrix.workadventure.localhost" >> /etc/hosts
 docker compose up -d reverse-proxy play back map-storage redis oidc-server-mock synapse
@@ -179,16 +181,18 @@ docker compose up -d reverse-proxy play back map-storage redis oidc-server-mock 
 
 It is ready when `http://play.workadventure.localhost/`, `http://map-storage.workadventure.localhost/ping` and
 `http://matrix.workadventure.localhost/_matrix/client/versions` answer to `curl --noproxy '*' -sf`. The machine has its own
-Chrome, whose path is in `CHROME_PATH`: do not install Playwright's. Stop waiting as soon as `docker compose ps -a` shows a
-container that has exited, and read its logs.
+Chrome, whose path is in `CHROME_PATH`: do not install Playwright's.
+
+If an address does not answer after two minutes, stop waiting and read `docker compose logs --tail 50`: a server can crash
+while its container stays up. A try counts once the containers have started. After two tries, go on without the images, and
+do not write a script that you could not run: leave a note with the paths of the images and the error. A note is settled once
+the last commit of the image is newer than it.
 
 - The first run of a script can fail or hang, because Vite reloads the page once it has prepared its dependencies. Run it
   again, with `--reporter=list`.
 - **Open every new image** before you keep it, and compare it with the old one: is everything there that the page talks
-  about?
-
-If the application does not start after two tries, go on without the images: leave a note with their paths and the error. A
-note is settled once the last commit of the image is newer than it.
+  about? A script can take several images: restore those where only the Woka or a position changed.
+- When you are done, stop what you started: `docker compose down`.
 
 ## 5. Architecture and docs structure runs
 
