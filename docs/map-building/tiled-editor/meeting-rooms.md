@@ -66,9 +66,6 @@ If your customizations are not working:
 
 :::info
 Moderator controls are linked to member tags. You need a pro account to edit member tags.
-
-On a self-hosted WorkAdventure, they only work with a Jitsi server that uses JWT authentication
-(`JITSI_PRIVATE_MODE=true`).
 :::
 
 You can grant moderator rights to some of your members. Jitsi moderators can:
