@@ -8,6 +8,7 @@ import { chromium, expect, test } from "@playwright/test";
 import type { APIRequestContext, Browser, Locator, Page } from "@playwright/test";
 import AdmZip from "adm-zip";
 import { closeOnboardingWhenShown } from "../tests/utils/auth";
+import Menu from "../tests/utils/menu";
 import { map_storage_url, play_url } from "../tests/utils/urls";
 
 const STARTER_MAP_DIR = fileURLToPath(new URL("../../maps/starter/", import.meta.url));
@@ -43,7 +44,7 @@ export async function putMap(request: APIRequestContext, wam: string) {
             file: { name: "map.zip", mimeType: "application/zip", buffer: starterMap() },
         },
     });
-    expect(upload.ok()).toBeTruthy();
+    await expect(upload).toBeOK();
     const response = await request.put(new URL(wam, map_storage_url).toString(), {
         multipart: {
             file: {
@@ -70,7 +71,7 @@ export async function putMap(request: APIRequestContext, wam: string) {
             },
         },
     });
-    expect(response.ok()).toBeTruthy();
+    await expect(response).toBeOK();
 }
 
 export async function newPage(browser: Browser): Promise<Page> {
@@ -130,9 +131,10 @@ export async function enter(page: Page, wam: string, name: string) {
     await page.getByTestId("loginSceneNameInput").press("Enter");
     await page.locator("button.selectCharacterSceneFormSubmit").click();
     await expect(page.locator("h2", { hasText: "Turn on your camera and microphone" })).toBeVisible();
-    // We arrive with camera and microphone off: keep the camera off (no green fake camera in the docs).
     await page.locator("text=Save").click();
     await expect(page.getByTestId("microphone-button")).toBeVisible({ timeout: 120_000 });
+    // No green fake camera in the docs. With newCameraPage(), turn it on afterwards.
+    await Menu.turnOffCamera(page);
 }
 
 // Numbered red badge, same style as the older doc screenshots.

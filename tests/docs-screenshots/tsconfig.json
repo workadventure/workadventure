@@ -1,4 +1,7 @@
 {
-  "extends": "../tests/tsconfig.json",
-  "include": [".", "../../docs/**/*.shots.mts"]
+    "extends": "../tests/tsconfig.json",
+    "compilerOptions": {
+        "skipLibCheck": true
+    },
+    "include": [".", "../../docs/**/*.shots.mts"]
 }

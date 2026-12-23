@@ -22,7 +22,7 @@ does not run them. The documentation site only reads the `.md` and `.mdx` files 
 
 ## Taking the screenshots again
 
-With the local stack running:
+With `play`, `back`, `map-storage`, `redis`, `oidc-server-mock` and `synapse` of the local stack running:
 
 ```bash
 cd tests
@@ -48,9 +48,9 @@ To use a browser of your computer instead of Playwright's, put its path in `CHRO
 - English interface, the starter map (`putMap`), the name "David".
 - A numbered badge per step (`badge`), with the number of the step in the page, or a red frame around the button to click
   (`frame`).
-- Never the green picture of Chromium's fake camera: keep the camera off, or use `newCameraPage`. It needs `ffmpeg` and
-  reads an image or a clip from the folder in `WA_DOC_CAMERAS`. Only show people who agreed to appear in the public
-  documentation.
+- Never the green picture of Chromium's fake camera: `enter` turns the camera off. To show somebody on camera, use
+  `newCameraPage`, then `Menu.turnOnCamera` after `enter`. It needs `ffmpeg` and reads an image or a clip from the folder
+  in `WA_DOC_CAMERAS`. Only show people who agreed to appear in the public documentation.
 - No toast, tooltip or loading screen.
 - Close a dropdown by clicking next to it: Escape also closes the window it is in.
 - When a panel is taller than the window, use `page.setViewportSize`. When the image is mostly the map, a height of 800 or
