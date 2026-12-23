@@ -35,11 +35,9 @@ A user without access to an area will be stopped near the restricted zone. A mes
 
 ## Place objects for allowed users
 
-Allowed users can place objects inside the area. They have access to the entity editor and are guided to place the object in the appropriate zone.
+Users with one of the **Edition rights** tags can place objects inside the area, even if they cannot edit the rest of the map. They have access to the entity editor and are guided to place the object in the appropriate zone.
 
 ![](../../images/editor/restricted-area/restricted-area-4.gif)
-
-Only users with the edit access tag can place objects inside the area. Users with the read access tag can only access the area and view and interact with its objects.
 
 
 
