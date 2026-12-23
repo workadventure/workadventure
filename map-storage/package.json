@@ -72,7 +72,7 @@
     "mime": "^4.1.0",
     "multer": "^2.1.1",
     "nodemon": "^3.1.14",
-    "npm-check-updates": "^22.2.1",
+    "npm-check-updates": "^23.1.0",
     "p-limit": "^7.3.0",
     "passport": "^0.7.0",
     "passport-http": "^0.3.0",
