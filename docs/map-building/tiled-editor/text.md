@@ -24,11 +24,5 @@ WorkAdventure will do its best to display the text properly. However, you need t
 
 To circumvent this problem, in your text object in Tiled, you can add an additional property: `font-family`.
 
-The `font-family` property can contain any "web-font" that can be loaded by your browser.
-
-:::info Pro-tip
-By default, WorkAdventure uses the **'"Press Start 2P"'** font, which is a great pixelated
-font that has support for a variety of accents. It renders great when used at *8px* size.
-:::
-
-![The "font-family" property](../images/text-object.png)
+WorkAdventure does not load fonts for this property: a font only shows on the computers where it is installed.
+To get a similar result everywhere, use a generic name, such as `monospace`, `serif` or `sans-serif`.

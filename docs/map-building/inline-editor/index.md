@@ -18,7 +18,7 @@ and then use the inline map editor for finishing.
 ## How to access the inline map editor
 
 In order to use the inline map editor, you must be inside your map and logged with an account that has the
-"admin" or "editor" tag. The map editor icon will be visible in the action bar at the bottom of the screen.
+"admin" or "editor" tag. Click **Tools** in the action bar at the top of the screen, then **Map editor**.
 
 ![Map editor icon](../images/editor/map-editor-icon.png)
 
