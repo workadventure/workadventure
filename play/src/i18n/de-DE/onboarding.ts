@@ -57,6 +57,7 @@ export default {
         inUserList: "In der Benutzerliste",
         inChat: "Im Chat",
         inWokaMenu: "Wenn Sie auf der Karte auf jemanden klicken",
+        inMiniWindow: "Im Mini-Fenster der Desktop-App",
         notHere: "Hier gerade nicht verfügbar",
         remindMe: "Erinnern",
         showTips: "Tipps automatisch anzeigen",
@@ -99,6 +100,10 @@ export default {
         annotate: {
             title: "Auf dem geteilten Bildschirm zeichnen",
             text: "Klicken Sie auf den Stift, um auf etwas zu zeigen oder zu zeichnen. Alle im Gespräch sehen es live.",
+        },
+        miniWindowStatus: {
+            title: "Mehr tun in diesem Fenster",
+            text: "Öffne dein Statusmenü, um die Hand zu heben, eine Aufnahme zu starten oder zu deinem Schreibtisch zu gehen.",
         },
         raiseHand: {
             title: "Ums Wort bitten",

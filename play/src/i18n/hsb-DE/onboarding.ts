@@ -56,6 +56,7 @@ export default {
         inUserList: "In the user list",
         inChat: "In the chat",
         inWokaMenu: "When you click someone on the map",
+        inMiniWindow: "W mini-woknje desktopoweje aplikacije",
         notHere: "Not available here right now",
         remindMe: "Remind me",
         showTips: "Show tips automatically",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "Draw on the shared screen",
             text: "Click the pencil to point at something or draw. Everyone in the conversation sees it live.",
+        },
+        miniWindowStatus: {
+            title: "Čińće wjace w tutym woknje",
+            text: "Wočińće meni swojeho statusa, zo byšće ruku zběhnył, nahraće startował abo k swojemu pisaćemu blidkej šoł.",
         },
         raiseHand: {
             title: "Ask to speak",

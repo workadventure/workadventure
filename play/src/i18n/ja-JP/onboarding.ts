@@ -56,6 +56,7 @@ export default {
         inUserList: "ユーザーリストで使えます",
         inChat: "チャットで使えます",
         inWokaMenu: "マップ上の誰かをクリックすると使えます",
+        inMiniWindow: "デスクトップアプリのミニウィンドウで",
         notHere: "ここでは今は使えません",
         remindMe: "リマインド",
         showTips: "ヒントを自動で表示",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "共有画面に描き込む",
             text: "鉛筆をクリックすると、指し示したり描いたりできます。会話中の全員にリアルタイムで表示されます。",
+        },
+        miniWindowStatus: {
+            title: "このウィンドウでできること",
+            text: "ステータスメニューを開くと、挙手、録画の開始、自分のデスクへの移動ができます。",
         },
         raiseHand: {
             title: "発言を求める",

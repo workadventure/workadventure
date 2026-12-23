@@ -56,6 +56,7 @@ export default {
         inUserList: "A la llista d'usuaris",
         inChat: "Al xat",
         inWokaMenu: "Quan fas clic a algú al mapa",
+        inMiniWindow: "A la minifinestra de l'app d'escriptori",
         notHere: "No disponible aquí ara mateix",
         remindMe: "Recorda-m'ho",
         showTips: "Mostra els consells automàticament",
@@ -98,6 +99,10 @@ export default {
         annotate: {
             title: "Dibuixa a la pantalla compartida",
             text: "Fes clic al llapis per assenyalar alguna cosa o dibuixar. Tothom a la conversació ho veu en directe.",
+        },
+        miniWindowStatus: {
+            title: "Fes més coses des d'aquesta finestra",
+            text: "Obre el menú del teu estat per aixecar la mà, iniciar un enregistrament o anar al teu escriptori.",
         },
         raiseHand: {
             title: "Demana la paraula",

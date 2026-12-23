@@ -222,6 +222,14 @@ test("the hand is raised and lowered from the mini window's status menu", async 
     const alice = await getWorldPage(app);
     await logIn(alice, "Alice");
     await Map.teleportToPosition(alice, 4 * 32, 4 * 32);
+    // The tip about the status menu, asked for in the Help menu: it waits for the mini window.
+    await Menu.openMenu(alice);
+    await alice.getByRole("button", { name: "All settings" }).click();
+    await alice.getByRole("button", { name: "Help & tutorials" }).click();
+    await alice.getByTestId("onboarding-help-group-conversation").locator("summary").click();
+    await alice.getByTestId("onboarding-help-remind-wa.conversation.miniWindowStatus").click();
+    await alice.locator("#closeMenu").click();
+
     await alice.evaluate(() => window.WAD?.windows?.openMiniWindow());
     await expect.poll(() => isMiniWindowShown(app)).toBe(true);
     const miniWindow = await getMiniWindow(app);
@@ -229,8 +237,12 @@ test("the hand is raised and lowered from the mini window's status menu", async 
     const raiseHand = miniWindow.getByTestId("mini-window-status-raise-hand");
     const raisedBadge = miniWindow.getByTestId("mini-window-status-hand-raised");
 
+    // It shows in the mini window, and ends when the menu opens.
+    const tip = miniWindow.getByTestId("onboarding-popover");
+    await expect(tip).toContainText("Do more from this window", { timeout: 30_000 });
     // Alone, there is nobody to raise a hand to.
     await status.click();
+    await expect(tip).toBeHidden();
     await expect(miniWindow.getByRole("menuitemradio", { name: "Available" })).toBeVisible();
     await expect(raiseHand).toBeHidden();
     await status.click();

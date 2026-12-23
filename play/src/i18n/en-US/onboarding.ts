@@ -57,6 +57,7 @@ export default {
         inUserList: "In the user list",
         inChat: "In the chat",
         inWokaMenu: "When you click someone on the map",
+        inMiniWindow: "In the desktop app's mini window",
         notHere: "Not available here right now",
         // A toggle: the item starts when its target shows up.
         remindMe: "Remind me",
@@ -104,6 +105,10 @@ export default {
         annotate: {
             title: "Draw on the shared screen",
             text: "Click the pencil to point at something or draw. Everyone in the conversation sees it live.",
+        },
+        miniWindowStatus: {
+            title: "Do more from this window",
+            text: "Open your status menu to raise your hand, start a recording or walk to your desk.",
         },
         raiseHand: {
             title: "Ask to speak",

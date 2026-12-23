@@ -803,6 +803,11 @@
           "type": "string",
           "const": "tutorial.simulatedUser",
           "description": "Video of the tutorial's fake user"
+        },
+        {
+          "type": "string",
+          "const": "miniWindow.status",
+          "description": "Status button of the desktop app's mini window"
         }
       ]
     },
@@ -892,6 +897,11 @@
           "type": "string",
           "const": "goLive",
           "description": "Go live window"
+        },
+        {
+          "type": "string",
+          "const": "miniWindow",
+          "description": "Desktop app's mini window"
         }
       ]
     },
@@ -1045,6 +1055,11 @@
           "type": "string",
           "const": "wa.conversation.annotate",
           "description": "Tip: drawing on a shared screen"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.miniWindowStatus",
+          "description": "Tip: the status menu of the mini window (desktop app)"
         },
         {
           "type": "string",

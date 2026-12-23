@@ -50,6 +50,7 @@ export default {
         inUserList: "在使用者清單中可用",
         inChat: "在聊天中可用",
         inWokaMenu: "在地圖上點選某人時可用",
+        inMiniWindow: "在桌面應用程式的迷你視窗中",
         notHere: "此處暫不可用",
         remindMe: "提醒我",
         showTips: "自動顯示提示",
@@ -92,6 +93,10 @@ export default {
         annotate: {
             title: "在分享畫面上繪圖",
             text: "點選鉛筆，即可指出內容或繪圖。對話中的所有人都能即時看到。",
+        },
+        miniWindowStatus: {
+            title: "在此視窗中完成更多操作",
+            text: "開啟您的狀態選單，即可舉手、開始錄製或前往您的辦公桌。",
         },
         raiseHand: {
             title: "請求發言",

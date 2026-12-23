@@ -69,6 +69,8 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
             return ll.inChat();
         case "wokaMenu":
             return ll.inWokaMenu();
+        case "miniWindow":
+            return ll.inMiniWindow();
         default:
             return ll.notHere();
     }
@@ -148,19 +150,27 @@ export function onboarding(anchor: OnboardingAnchor): Attachment<HTMLElement> {
 
         // Mounted is not visible: the action bar keeps the buttons that do not fit mounted in a clipped row.
         // With the viewport as root, the observer accounts for clipping by overflow-hidden ancestors and display: none.
+        // From the node's own window, for a node in a desktop child window: an observer of this page does not see it.
+        // After a microtask: Svelte builds the node in this page's document, then inserts it.
         let observer: IntersectionObserver | undefined;
-        if (typeof IntersectionObserver === "undefined") {
-            setVisible(anchor, node, true);
-        } else {
-            observer = new IntersectionObserver((entries) => {
+        let detached = false;
+        queueMicrotask(() => {
+            if (detached) return;
+            const view = node.ownerDocument.defaultView ?? window;
+            if (typeof view.IntersectionObserver === "undefined") {
+                setVisible(anchor, node, true);
+                return;
+            }
+            observer = new view.IntersectionObserver((entries) => {
                 for (const entry of entries) {
                     setVisible(anchor, node, entry.isIntersecting);
                 }
             });
             observer.observe(node);
-        }
+        });
 
         return () => {
+            detached = true;
             node.removeEventListener("click", onClick, { capture: true });
             mountedNodes.get(anchor)?.delete(node);
             observer?.disconnect();

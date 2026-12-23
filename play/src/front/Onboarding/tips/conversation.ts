@@ -1,4 +1,4 @@
-import { derived, get } from "svelte/store";
+import { derived, get, readable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { LL } from "../../../i18n/i18n-svelte";
 // First: the stores import each other, and another one first would be read before it is initialized.
@@ -74,6 +74,27 @@ export const annotateTip: BuiltinOnboardingItem = {
             side: "top",
             title: () => get(LL).onboarding.conversation.annotate.title(),
             text: () => get(LL).onboarding.conversation.annotate.text(),
+        },
+    ],
+};
+
+/** The status menu of the desktop app's mini window also acts on the conversation, which nothing shows when closed. */
+export const miniWindowStatusTip: BuiltinOnboardingItem = {
+    id: "wa.conversation.miniWindowStatus",
+    kind: "tour",
+    title: () => get(LL).onboarding.conversation.miniWindowStatus.title(),
+    // Only the desktop app has the mini window.
+    audience: { allowed: readable(false, (set) => set(window.WAD?.desktop !== undefined)) },
+    when: { minDaysSinceFirstVisit: 3, onAnchor: "miniWindow.status" },
+    startWhen: derived([notPresenting, inBubbleOrMeetingRoom], ([off, talking]) => off && talking),
+    skipIfUsed: ["miniWindow.status"],
+    steps: [
+        {
+            type: "popover",
+            anchor: "miniWindow.status",
+            side: "bottom",
+            title: () => get(LL).onboarding.conversation.miniWindowStatus.title(),
+            text: () => get(LL).onboarding.conversation.miniWindowStatus.text(),
         },
     ],
 };
