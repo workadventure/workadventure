@@ -103,8 +103,7 @@ export default {
         },
         miniWindowStatus: {
             title: "Mehr tun in diesem Fenster",
-            text:
-                "Öffne dein Statusmenü, um die Hand zu heben, eine Aufnahme zu starten oder zu deinem Schreibtisch zu gehen.",
+            text: "Öffne dein Statusmenü, um die Hand zu heben, eine Aufnahme zu starten oder zu deinem Schreibtisch zu gehen.",
         },
         raiseHand: {
             title: "Ums Wort bitten",

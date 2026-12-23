@@ -102,8 +102,7 @@ export default {
         },
         miniWindowStatus: {
             title: "Čińće wjace w tutym woknje",
-            text:
-                "Wočińće meni swojeho statusa, zo byšće ruku zběhnył, nahraće startował abo k swojemu pisaćemu blidkej šoł.",
+            text: "Wočińće meni swojeho statusa, zo byšće ruku zběhnył, nahraće startował abo k swojemu pisaćemu blidkej šoł.",
         },
         raiseHand: {
             title: "Ask to speak",

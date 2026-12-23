@@ -103,8 +103,7 @@ export default {
         },
         miniWindowStatus: {
             title: "Fai di più da questa finestra",
-            text:
-                "Apri il menu del tuo stato per alzare la mano, avviare una registrazione o andare alla tua scrivania.",
+            text: "Apri il menu del tuo stato per alzare la mano, avviare una registrazione o andare alla tua scrivania.",
         },
         raiseHand: {
             title: "Chiedi la parola",

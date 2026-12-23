@@ -102,8 +102,7 @@ export default {
         },
         miniWindowStatus: {
             title: "Cyńśo wěcej w toś tom woknje",
-            text:
-                "Wócyńśo meni swójogo statusa, aby ruku zwignuł, nagraśe zachopił abo k swójomu pisanjejomu blidkoju šeł.",
+            text: "Wócyńśo meni swójogo statusa, aby ruku zwignuł, nagraśe zachopił abo k swójomu pisanjejomu blidkoju šeł.",
         },
         raiseHand: {
             title: "Ask to speak",
