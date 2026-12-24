@@ -9,7 +9,7 @@
     "@types/dockerode": "^3.3.11",
     "@workadventure/eslint-config": "1.0.0",
     "adm-zip": "^0.6.0",
-    "axios": "^1.15.2",
+    "axios": "^1.20.0",
     "dockerode": "^3.3.4",
     "dotenv-cli": "^6.0.0",
     "eslint": "^9.39.4",
