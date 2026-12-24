@@ -1,7 +1,6 @@
 import axios from "axios";
 import { YoutubeException } from "./Exception/YoutubeException";
 
-// Create type data for Youtube embed
 export type YoutubeEmbedData = {
     title: string;
     html: string;
@@ -44,13 +43,11 @@ export const getYoutubeEmbedUrl = async (url: URL): Promise<string | undefined> 
 
 const YOUTUBE_HOSTS = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"];
 
-// Matching on the host: a substring test on the whole URL missed youtu.be short links and
-// let https://example.com/?q=youtube through to the oembed endpoint.
+// Match on the host, not on the whole URL: https://example.com/?q=youtube is not a YouTube link.
 export const isYoutubeLink = (url: URL): boolean => {
     return YOUTUBE_HOSTS.includes(url.hostname);
 };
 
-// Create function to check if the Youtbe link in parameter is embedable or not
 export const isEmbeddableYoutubeLink = (url: URL): boolean => {
     return url.pathname.startsWith("/embed/");
 };
