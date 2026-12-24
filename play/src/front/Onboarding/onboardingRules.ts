@@ -64,7 +64,15 @@ export interface SimulatedConversationStep extends StepBase, StepContent {
     type: "simulatedConversation";
 }
 
-export type OnboardingStep = ModalStep | PopoverStep | MovementStep | SimulatedConversationStep;
+/**
+ * Built-in items only, in the map editor: a popover on an object placed on the map, which the game draws and so is no
+ * anchor, until the user selects an object.
+ */
+export interface MapObjectStep extends StepBase, StepContent {
+    type: "mapObject";
+}
+
+export type OnboardingStep = ModalStep | PopoverStep | MovementStep | SimulatedConversationStep | MapObjectStep;
 
 export interface OnboardingItem {
     /** Unique and stable: the state is keyed by it. Built-in ids start with "wa.". */
@@ -255,9 +263,18 @@ function afterSatisfied(
     return ended === undefined || ctx.now.getTime() - Date.parse(ended.at) >= minHours * 3_600_000;
 }
 
-/** The step shows by itself, not at an anchor that must be on screen. */
+/** Undefined: the step shows by itself, not at an anchor that must be on screen. */
 export function stepAnchor(step: OnboardingStep): OnboardingAnchor | undefined {
-    return step.type === "popover" ? step.anchor : undefined;
+    switch (step.type) {
+        case "popover":
+            return step.anchor;
+        case "mapObject":
+            // Not what the click opens: what must be on screen for the step to show. A click on the map selects an
+            // object only while the object list shows, with no object picked in it.
+            return "mapEditor.entityList";
+        default:
+            return undefined;
+    }
 }
 
 export function isStepSkipped(step: OnboardingStep, used: readonly string[]): boolean {

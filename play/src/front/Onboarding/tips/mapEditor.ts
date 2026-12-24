@@ -4,6 +4,7 @@ import { mapEditorMenuVisibleStore } from "../../Stores/MenuStore";
 import { gameSceneStore } from "../../Stores/GameSceneStore";
 import { mapEditorSelectedEntityPrefabStore } from "../../Stores/MapEditorStore";
 import type { BuiltinOnboardingItem, PopoverStep } from "../onboardingRules";
+import { objectsInView } from "../objectsInView";
 
 /** Tours of the map editor, for the users who can edit the map. */
 
@@ -47,13 +48,13 @@ const editors = { allowed: mapEditorMenuVisibleStore, touch: false };
 
 /**
  * A placed object opens its options when clicked on the map, provided no object is picked in the list (a click then
- * places another one). Counted at each check, because the map loads after the scene starts.
+ * places another one). The tip points at one that shows in the view. Looked for at each check, because the map loads
+ * after the scene starts, and the view moves.
  */
 const canSelectObject = readable(false, (set) => {
-    const map = get(gameSceneStore)?.getGameMapFrontWrapper();
+    const scene = get(gameSceneStore);
     set(
-        get(mapEditorSelectedEntityPrefabStore) === undefined &&
-            (map?.getEntitiesManager().getEntities().size ?? 0) > 0,
+        get(mapEditorSelectedEntityPrefabStore) === undefined && scene !== undefined && objectsInView(scene).length > 0,
     );
 });
 
@@ -64,15 +65,22 @@ export const selectObjectTip: BuiltinOnboardingItem = {
     audience: editors,
     when: { minDaysSinceFirstVisit: 2, onAnchor: "mapEditor.entityList" },
     startWhen: canSelectObject,
-    // Marked each time the options of an object open.
+    // A click in the options of an object. Opening them is not a use: the first step asks for it, and a use ends the
+    // tip.
     skipIfUsed: ["mapEditor.objectOptions"],
     steps: [
         {
-            type: "popover",
-            anchor: "mapEditor.entityList",
-            side: "left",
+            // On an object of the map, not on the list: a click in the list picks an object to place.
+            type: "mapObject",
             title: () => get(LL).onboarding.mapEditor.selectObject.title(),
             text: () => get(LL).onboarding.mapEditor.selectObject.text(),
+        },
+        {
+            type: "popover",
+            anchor: "mapEditor.objectOptions",
+            side: "left",
+            title: () => get(LL).onboarding.mapEditor.selectObject.title(),
+            text: () => get(LL).onboarding.mapEditor.selectObject.options(),
         },
     ],
 };

@@ -124,8 +124,9 @@ export default {
     },
     mapEditor: {
         selectObject: {
-            title: "Objecten kunnen meer",
-            text: "Klik op een object op de kaart om er een link, een bestand of een geluid aan toe te voegen.",
+            title: "Het object interactief maken",
+            text: "Klik op het gemarkeerde object op de kaart. Daarna kun je documenten, webpagina's of geluiden kiezen om aan dit object te koppelen.",
+            options: "Voeg hier een link, een bestand of een geluid toe. Bijvoorbeeld het dagprogramma op een poster.",
         },
         upload: {
             title: "Je eigen afbeeldingen",
