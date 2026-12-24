@@ -191,7 +191,6 @@
         onclick={handleClick}
         classList="group/btn-lock"
         tooltipTitle={$LL.actionbar.help.lock.title()}
-        tooltipDesc={$LL.actionbar.help.lock.desc()}
         disabledHelp={$openedMenuStore !== undefined || (showAreaLock && !canLockSomething)}
         state={buttonState}
         dataTestId="lock-button"

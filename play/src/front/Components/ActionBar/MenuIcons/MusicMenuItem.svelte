@@ -89,7 +89,7 @@
     tooltipTitle={$audioManagerPlayerState !== "not_allowed"
         ? $LL.actionbar.help.audioManager.title()
         : $LL.actionbar.help.audioManagerNotAllowed.title()}
-    tooltipDesc={$audioManagerPlayerState !== "not_allowed"
+    desc={$audioManagerPlayerState !== "not_allowed"
         ? $LL.actionbar.help.audioManager.desc()
         : $LL.actionbar.help.audioManagerNotAllowed.desc()}
     state={$audioManagerVisibilityStore === "visible"

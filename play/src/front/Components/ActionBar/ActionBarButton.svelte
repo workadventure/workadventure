@@ -8,7 +8,6 @@
     interface Props {
         label?: string;
         tooltipTitle?: string;
-        tooltipDesc?: string;
         disabledHelp?: boolean;
         tooltipDelay?: number;
         state?: "normal" | "active" | "forbidden" | "live" | "disabled" | "disabledForbidden";
@@ -55,7 +54,6 @@
     let {
         label = undefined,
         tooltipTitle = "",
-        tooltipDesc = "",
         disabledHelp = false,
         tooltipDelay = 500,
         state: buttonState = "normal",
@@ -184,7 +182,7 @@
             {/if}
             {#if label}<span class={boldLabel ? "font-bold" : ""}>{label}</span>{/if}
         </button>
-        {#if !compact && helpActive && !$helpTextDisabledStore && !disabledHelp && (tooltipTitle || tooltipDesc || tooltip)}
+        {#if !compact && helpActive && !$helpTextDisabledStore && !disabledHelp && (tooltipTitle || desc || tooltip)}
             <HelpTooltip
                 title={tooltipTitle}
                 helpMedia={media}

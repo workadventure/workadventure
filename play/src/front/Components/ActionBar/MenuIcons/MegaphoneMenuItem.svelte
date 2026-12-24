@@ -10,7 +10,6 @@
     onclick={stopMegaphoneLive}
     classList="group/btn-megaphone"
     tooltipTitle={$LL.actionbar.help.megaphone.title()}
-    tooltipDesc={$LL.actionbar.help.megaphone.desc()}
     state={$requestedMegaphoneStore ? "forbidden" : "normal"}
     dataTestId="Megaphone-button"
     desc={$LL.actionbar.help.megaphone.desc()}
