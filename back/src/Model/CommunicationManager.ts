@@ -21,6 +21,8 @@ import { VoidState } from "./States/VoidState";
 import { livekitCredentialsFromAdmin } from "./States/StateFactory";
 import type { IRecordingManager, ManagedRecordingState } from "./RecordingManager";
 import { RecordingManager } from "./RecordingManager";
+import type { ITranscriptionManager } from "./TranscriptionManager";
+import { TranscriptionManager } from "./TranscriptionManager";
 import { SessionAnalytics, type SessionEndReason } from "./SessionAnalytics";
 import { AutoRecorder } from "./AutoRecorder";
 import { UserRegistry } from "./Services/UserRegistry";
@@ -92,6 +94,7 @@ export interface CommunicationManagerDependencies {
     initialStateFactory?: InitialStateFactory;
     livekitToWebRTCDelayMs?: number;
     recordingManager?: IRecordingManager;
+    transcriptionManager?: ITranscriptionManager;
     sessionAnalytics?: SessionAnalytics;
     autoRecorder?: AutoRecorder;
     /** Where recording lifecycle events go; the admin API by default. */
@@ -116,6 +119,7 @@ export class CommunicationManager implements ICommunicationManager {
     private readonly lifecycleManager: IStateLifecycleManager;
     private readonly space: ICommunicationSpace;
     private readonly _recordingManager: IRecordingManager;
+    private readonly _transcriptionManager: ITranscriptionManager;
     /**
      * The meetings and broadcasts this space held, measured. Owned here like the
      * recording, the other session a space keeps: both begin and end inside the space,
@@ -173,6 +177,9 @@ export class CommunicationManager implements ICommunicationManager {
         this._recordingManager =
             dependencies.recordingManager ??
             new RecordingManager(this.space, this.orchestrator, this.userRegistry, this.lifecycleManager);
+        this._transcriptionManager =
+            dependencies.transcriptionManager ??
+            new TranscriptionManager(this.space, this.orchestrator, this.userRegistry, this.lifecycleManager);
         this._recordingManager.onSessionAdded = (recordingSessionId) =>
             recordingsBySession.set(recordingSessionId, this);
         this._recordingManager.onSessionRemoved = (recordingSessionId) =>
@@ -208,6 +215,7 @@ export class CommunicationManager implements ICommunicationManager {
                 LIVEKIT_SWITCH_ON_CPU_LIMITATION,
                 this.autoRecorder,
                 this.world,
+                this._transcriptionManager,
             );
     }
 
@@ -570,7 +578,7 @@ export class CommunicationManager implements ICommunicationManager {
                 }
 
                 if (!result.hasActiveSessions) {
-                    this.scheduleTransitionAfterRecordingStops(result.recorder);
+                    this.scheduleTransitionToWebRTC(result.recorder);
                 }
                 return;
             }
@@ -610,7 +618,7 @@ export class CommunicationManager implements ICommunicationManager {
         });
     }
 
-    private scheduleTransitionAfterRecordingStops(user: SpaceUser): void {
+    private scheduleTransitionToWebRTC(user: SpaceUser): void {
         const context: TransitionContext = {
             space: this.space,
             users: this.userRegistry.getUsers(),
@@ -618,6 +626,25 @@ export class CommunicationManager implements ICommunicationManager {
             playUri: user.playUri,
         };
         this.scheduleDelayedTransitionWithValidation(CommunicationType.WEBRTC, context);
+    }
+
+    public async handleStartTranscription(user: SpaceUser): Promise<void> {
+        this.cancelPendingTransitionIfNeeded();
+        await this._transcriptionManager.startTranscription(user);
+    }
+
+    public async handleStopTranscription(user: SpaceUser): Promise<void> {
+        await this._transcriptionManager.stopTranscription(user);
+        this.scheduleTransitionToWebRTC(user);
+    }
+
+    public async handleTranscriberLeftSpace(spaceUserId: string): Promise<boolean> {
+        const transcriber = await this._transcriptionManager.stopTranscriptionIfTranscriberMatches(spaceUserId);
+        if (!transcriber) {
+            return false;
+        }
+        this.scheduleTransitionToWebRTC(transcriber);
+        return true;
     }
 
     private isRecordableState(
@@ -710,6 +737,7 @@ export class CommunicationManager implements ICommunicationManager {
         this.destroyed = true;
         this._sessionAnalytics.close();
         this._recordingManager.destroy();
+        this._transcriptionManager.destroy();
         for (const recordingSessionId of this._recordingManager.getRecordingSessionIds()) {
             setTimeout(() => recordingsBySession.delete(recordingSessionId), ORPHANED_RECORDING_TTL_MS).unref();
         }

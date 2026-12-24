@@ -48,6 +48,9 @@ export type RoomConnectionForSpacesInterface = Pick<
 export class SpaceRegistry implements SpaceRegistryInterface {
     private spaces: MapStore<string, Space> = new MapStore<string, Space>();
     public readonly spacesEligibleForRecording: Readable<Space[]>;
+    public readonly spacesEligibleForTranscription: Readable<Space[]>;
+    // The spaces being transcribed, where subtitles are displayed.
+    public readonly spacesWithTranscription: Readable<Space[]>;
     // Spaces the local user currently syncs their media (and raised hand) with: the candidates for raising a hand.
     public readonly spacesSynchronizingMedia: Readable<Space[]>;
     private leavingSpacesPromises: Map<string, Promise<void>> = new Map<string, Promise<void>>();
@@ -214,6 +217,10 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         );
 
         this.spacesEligibleForRecording = this.spacesWhere((space) => space.shouldDisplayRecordButton);
+        this.spacesEligibleForTranscription = this.spacesWhere((space) => space.shouldDisplayTranscriptionButton);
+        this.spacesWithTranscription = this.spacesWhere((space) =>
+            derived(space.state.observe("transcription"), ($transcription) => $transcription.transcriber !== null),
+        );
         this.spacesSynchronizingMedia = this.spacesWhere((space) => space.spacePeerManager.mediaSynchronizedStore);
 
         this.addSpaceUserMessageStreamSubscription = roomConnection.addSpaceUserMessageStream.subscribe((message) => {

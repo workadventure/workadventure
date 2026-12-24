@@ -329,5 +329,13 @@ class AnalyticsClient {
     closeCowebsite(): void {
         this.posthog?.capture("wa_close_cowebsite");
     }
+
+    transcriptionStart(): void {
+        this.posthog?.capture("wa_transcription_start");
+    }
+
+    transcriptionStop(): void {
+        this.posthog?.capture("wa_transcription_stop");
+    }
 }
 export const analyticsClient = new AnalyticsClient();

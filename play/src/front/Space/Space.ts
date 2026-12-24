@@ -121,6 +121,7 @@ export class Space implements SpaceInterface {
     private activeSpeakerIds: SpaceUser["spaceUserId"][] = [];
 
     public readonly shouldDisplayRecordButton: Readable<boolean>;
+    public readonly shouldDisplayTranscriptionButton: Readable<boolean>;
 
     private _isDestroyed = false;
     private initPromise: Deferred<void> | undefined;
@@ -357,6 +358,20 @@ export class Space implements SpaceInterface {
                     (($isStreamingStore || $videoPeers.size > 0 || $screenSharingPeers.size > 0) && $canRecord)
                 );
             },
+        );
+
+        this.shouldDisplayTranscriptionButton = derived(
+            [
+                this.isStreamingVideoStore,
+                this.videoStreamStore,
+                this.screenShareStreamStore,
+                this.state.observe("transcription"),
+            ],
+            ([$isStreamingStore, $videoPeers, $screenSharingPeers, $transcription]) =>
+                $transcription.transcriber !== null ||
+                $isStreamingStore ||
+                $videoPeers.size > 0 ||
+                $screenSharingPeers.size > 0,
         );
     }
 

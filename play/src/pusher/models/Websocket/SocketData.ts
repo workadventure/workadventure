@@ -75,6 +75,7 @@ export type ConnectingSocketData = {
     // The abort controllers for each queries received
     queryAbortControllers: Map<number, AbortController>;
     canRecord: boolean;
+    canTranscribe: boolean;
 };
 
 export type SocketData = ConnectingSocketData & {

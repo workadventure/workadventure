@@ -198,6 +198,7 @@ describe("LiveKitRoom", () => {
             canPlaybackAudio: false,
             startAudio: vi.fn(),
             off: vi.fn(),
+            unregisterTextStreamHandler: vi.fn(),
             disconnect: vi.fn().mockResolvedValue(undefined),
         } as never;
         liveKitRoom["handleAudioPlaybackStatusChanged"]();
@@ -464,7 +465,11 @@ describe("LiveKitRoom", () => {
                 livekitRoomCounter: { increment: vi.fn(), decrement },
                 emitBackEvent,
             });
-            room["room"] = { off: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined) } as never;
+            room["room"] = {
+                off: vi.fn(),
+                unregisterTextStreamHandler: vi.fn(),
+                disconnect: vi.fn().mockResolvedValue(undefined),
+            } as never;
             room["everConnected"] = true;
             return { room, decrement, emitBackEvent };
         }
@@ -512,6 +517,7 @@ describe("LiveKitRoom", () => {
             const { room } = createDisconnectedRoom();
             room["room"] = {
                 off: vi.fn(),
+                unregisterTextStreamHandler: vi.fn(),
                 disconnect: vi.fn().mockResolvedValue(undefined),
                 engine: { latestJoinResponse: { serverInfo: { region: "ojohannesburg1a" } } },
             } as never;
@@ -630,6 +636,7 @@ describe("LiveKitRoom", () => {
             name: "Alice",
             on: vi.fn(),
             off: vi.fn(),
+            unregisterTextStreamHandler: vi.fn(),
             getTrackPublications: () => [],
         };
         const removed: Streamable[] = [];

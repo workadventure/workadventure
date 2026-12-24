@@ -29,5 +29,7 @@ export interface SpaceRegistryInterface {
     readonly raisedHandSectionsStore: Readable<RaisedHandSection[]>;
     readonly shouldPublishScreenShareStore: Readable<boolean>;
     spacesEligibleForRecording: Readable<SpaceInterface[]>;
+    readonly spacesEligibleForTranscription: Readable<SpaceInterface[]>;
+    readonly spacesWithTranscription: Readable<SpaceInterface[]>;
     readonly spacesSynchronizingMedia: Readable<SpaceInterface[]>;
 }

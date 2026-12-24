@@ -1048,6 +1048,8 @@ message SpaceStateQuery {
     UpsertScreenAnnotationQuery upsertScreenAnnotation = 17;
     RemoveScreenAnnotationQuery removeScreenAnnotation = 18;
     ClearScreenAnnotationsQuery clearScreenAnnotations = 19;
+    StartTranscriptionQuery startTranscription = 20;
+    StopTranscriptionQuery stopTranscription = 21;
   }
 }
 
@@ -1093,6 +1095,12 @@ message RevokeFloorQuery {
 message StartRecordingQuery {
 }
 message StopRecordingQuery {
+}
+// Dispatches the transcription agent to the space's LiveKit room (switching the space to LiveKit if needed).
+message StartTranscriptionQuery {
+}
+// Only the user who started the transcription can stop it.
+message StopTranscriptionQuery {
 }
 message CreatePollQuery {
   string question = 1;

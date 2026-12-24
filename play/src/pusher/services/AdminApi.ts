@@ -100,6 +100,9 @@ export const isFetchMemberDataByUuidSuccessResponse = z.object({
         description:
             "True if the user can record the room. In addition to this, the user still needs to have the correct tags as defined in the WAM settings.",
     }),
+    canTranscribe: extendApi(z.boolean().optional(), {
+        description: "True if the user can start the live transcription of a meeting. False if absent.",
+    }),
     analyticsEventsEnabled: extendApi(z.boolean().optional(), {
         description: "True if admin analytics events can be sent for this world.",
     }),

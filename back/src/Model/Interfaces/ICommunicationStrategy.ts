@@ -31,3 +31,8 @@ export interface IRecordableStrategy extends ICommunicationStrategy {
         recordingSessionId: string,
     ): Promise<HandleRecordingWebhookRequest | "ignored">;
 }
+
+export interface ITranscribableStrategy extends ICommunicationStrategy {
+    startTranscription(): Promise<void>;
+    stopTranscription(): Promise<void>;
+}

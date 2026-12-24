@@ -716,6 +716,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 return this.startRecording(sender);
             case "stopRecording":
                 return this.stopRecording(sender);
+            case "startTranscription":
+                return this.startTranscription(sender);
+            case "stopTranscription":
+                return this.stopTranscription(sender);
             case "createPoll":
                 return this.proximityPollManager.create(sender, query.createPoll);
             case "votePoll":
@@ -892,6 +896,20 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     public async stopRecording(user: SpaceUser) {
         await this.communicationManager.handleStopRecording(user);
     }
+
+    public async startTranscription(user: SpaceUser) {
+        try {
+            await this.communicationManager.handleStartTranscription(user);
+        } catch (error) {
+            Sentry.captureException(error);
+            throw error;
+        }
+    }
+
+    public async stopTranscription(user: SpaceUser) {
+        await this.communicationManager.handleStopTranscription(user);
+    }
+
     public async stopRecordingByServer(): Promise<void> {
         await this.communicationManager.handleServerStopRecording();
     }
@@ -944,10 +962,11 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             return;
         }
 
-        const didStop = await this.communicationManager.handleRecorderLeftSpace(spaceUserId);
-        if (!didStop) {
-            return;
-        }
+        // A recording and a transcription belong to the user who started them: both end when that user leaves.
+        await Promise.all([
+            this.communicationManager.handleRecorderLeftSpace(spaceUserId),
+            this.communicationManager.handleTranscriberLeftSpace(spaceUserId),
+        ]);
     }
 
     private isUserStillPresentInSpace(spaceUserId: string): boolean {

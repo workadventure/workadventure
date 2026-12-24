@@ -5,8 +5,9 @@ import { TimeoutError } from "@workadventure/shared-utils/src/Abort/TimeoutError
 import type { Subscription } from "rxjs";
 import { Subject } from "rxjs";
 import * as Sentry from "@sentry/svelte";
+import { ForwardableStore } from "@workadventure/store-utils";
 import type { Readable, Unsubscriber } from "svelte/store";
-import { derived, get, writable } from "svelte/store";
+import { derived, get, readable, writable } from "svelte/store";
 import { cpuLimitedStore } from "../../WebRtc/CpuLimitationDetector";
 import type { SpaceInterface } from "../SpaceInterface";
 import type { LocalStreamStoreValue } from "../../Stores/MediaStore";
@@ -20,6 +21,11 @@ import { nbSoundPlayedInBubbleStore } from "../../Stores/ApparentMediaContraintS
 import { bindMuteEventsToSpace, watchRaiseHandState } from "../Utils/BindMuteEvents";
 import { bindScreenAnnotationEventsToSpace } from "../Utils/BindScreenAnnotationEvents";
 import { CommunicationType } from "../../Livekit/LivekitConnection";
+import type {
+    LiveKitTranscriptionSegmentState,
+    LiveKitTranscriptionState,
+    LiveKitTranscriptionStateSnapshot,
+} from "../../Livekit/LiveKitTranscriptionTypes";
 import { meetingEnded, meetingStarted } from "../../Administration/CurrentMeeting";
 import { isMeetingSpace } from "../../Rules/MeetingRules";
 import { microphoneValidatedForDeviceIdStore } from "../../Stores/MicrophoneValidatedForDeviceIdStore";
@@ -65,6 +71,7 @@ export interface ICommunicationState {
      * This method is for development/testing purposes only.
      */
     forceWebSocketClose?(): boolean;
+    getLiveKitTranscriptionStateStore?(): LiveKitTranscriptionState | undefined;
 }
 
 export interface StreamableSubjects {
@@ -138,6 +145,12 @@ export interface PeerFactoryInterface {
 }
 export class SpacePeerManager {
     private unsubscribes: Unsubscriber[] = [];
+    private readonly emptyLiveKitTranscriptionStateStore: LiveKitTranscriptionState = readable(
+        new Map<string, LiveKitTranscriptionSegmentState>(),
+    );
+    private readonly liveKitTranscriptionStateStore = new ForwardableStore<LiveKitTranscriptionStateSnapshot>(
+        new Map<string, LiveKitTranscriptionSegmentState>(),
+    );
     private readonly _mediaSynchronizedStore = writable(false);
 
     private _communicationState: ICommunicationState;
@@ -600,6 +613,8 @@ export class SpacePeerManager {
     }
 
     destroy(): void {
+        this.liveKitTranscriptionStateStore.forward(this.emptyLiveKitTranscriptionStateStore);
+
         if (this._toFinalizeState) {
             this._toFinalizeState.destroy();
         }
@@ -650,6 +665,10 @@ export class SpacePeerManager {
         meetingEnded(this.space.getName());
     }
 
+    getLiveKitTranscriptionStateStore(): LiveKitTranscriptionState {
+        return this.liveKitTranscriptionStateStore;
+    }
+
     getPeer(): SimplePeerConnectionInterface | undefined {
         return this._communicationState.getPeer();
     }
@@ -679,6 +698,9 @@ export class SpacePeerManager {
         }
 
         this._communicationState = state;
+        this.liveKitTranscriptionStateStore.forward(
+            state.getLiveKitTranscriptionStateStore?.() ?? this.emptyLiveKitTranscriptionStateStore,
+        );
         if (this.currentMediaStream) {
             // If we have a current media stream, we need to dispatch it to the new state
             this._communicationState.dispatchStream(this.currentMediaStream);

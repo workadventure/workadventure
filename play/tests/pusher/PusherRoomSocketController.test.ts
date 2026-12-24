@@ -591,6 +591,7 @@ function createSocket(overrides: Partial<SocketData> = {}): RawSocket {
         attendeesState: false,
         queryAbortControllers: new Map(),
         canRecord: false,
+        canTranscribe: false,
         name: "name",
         viewport: {} as never,
         availabilityStatus: "online" as never,

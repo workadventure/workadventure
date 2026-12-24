@@ -123,6 +123,15 @@ export class SpaceStateManager {
         await this.alter({ $case: "stopRecording", stopRecording: {} }, { timeout: RECORDING_QUERY_TIMEOUT_MS });
     }
 
+    // A refused transcription is only logged by the caller (the subtitles menu).
+    public async startTranscription(): Promise<void> {
+        await this.alter({ $case: "startTranscription", startTranscription: {} }, {});
+    }
+
+    public async stopTranscription(): Promise<void> {
+        await this.alter({ $case: "stopTranscription", stopTranscription: {} }, {});
+    }
+
     /** Tells the back what the space is (for its analytics). The front itself reads Space.kind. */
     public setKind(kind: SpaceKind): void {
         this.alter({ $case: "setKind", setKind: { kind } }, {}).catch((error) => {

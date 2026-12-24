@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { HandleRecordingWebhookRequest, RecordingWebhookPhase, type SpaceUser } from "@workadventure/messages";
 import {
     RoomServiceClient,
+    AgentDispatchClient,
     AccessToken,
     TrackSource,
     EgressClient,
@@ -23,10 +24,14 @@ import {
     LIVEKIT_RECORDING_S3_ACCESS_KEY,
     LIVEKIT_RECORDING_S3_SECRET_KEY,
     LIVEKIT_RECORDING_S3_REGION,
+    LIVEKIT_AGENT_NAME,
 } from "../../Enum/EnvironmentVariable";
 
 const defaultRoomServiceClient = (livekitHost: string, livekitApiKey: string, livekitApiSecret: string) =>
     new RoomServiceClient(livekitHost, livekitApiKey, livekitApiSecret);
+
+const defaultAgentDispatchClient = (livekitHost: string, livekitApiKey: string, livekitApiSecret: string) =>
+    new AgentDispatchClient(livekitHost, livekitApiKey, livekitApiSecret);
 
 const defaultEgressClient = (livekitHost: string, livekitApiKey: string, livekitApiSecret: string) =>
     new EgressClient(livekitHost, livekitApiKey, livekitApiSecret);
@@ -79,6 +84,7 @@ export function getLivekitRoomName(roomName: string): string {
 
 export class LiveKitService {
     private roomServiceClient: RoomServiceClient;
+    private agentDispatchClient: AgentDispatchClient;
     private egressClient: EgressClient;
     private readonly webhookReceiver: WebhookReceiverLike;
     private readonly activeRecordings = new Map<string, EgressInfo>();
@@ -100,14 +106,29 @@ export class LiveKitService {
             livekitApiSecret: string,
         ) => EgressClient = defaultEgressClient,
         createWebhookReceiver: CreateWebhookReceiver = (apiKey, apiSecret) => new WebhookReceiver(apiKey, apiSecret),
+        createAgentDispatchClient: (
+            livekitHost: string,
+            livekitApiKey: string,
+            livekitApiSecret: string,
+        ) => AgentDispatchClient = defaultAgentDispatchClient,
     ) {
         if (!this.livekitHost || !this.livekitApiKey || !this.livekitApiSecret) {
             throw new Error("Livekit host, api key or secret is not set");
         }
         this.roomServiceClient = createRoomServiceClient(this.livekitHost, this.livekitApiKey, this.livekitApiSecret);
+        this.agentDispatchClient = createAgentDispatchClient(
+            this.livekitHost,
+            this.livekitApiKey,
+            this.livekitApiSecret,
+        );
         this.egressClient = createEgressClient(this.livekitHost, this.livekitApiKey, this.livekitApiSecret);
         this.webhookReceiver = createWebhookReceiver(this.livekitApiKey, this.livekitApiSecret);
     }
+
+    private currentTranscriptionDispatch: {
+        roomName: string;
+        dispatchId: string;
+    } | null = null;
 
     async createRoom(roomName: string): Promise<void> {
         // First check if the room already exists
@@ -155,6 +176,7 @@ export class LiveKitService {
     }
 
     async deleteRoom(roomName: string): Promise<void> {
+        await this.stopTranscription(roomName);
         try {
             await this.roomServiceClient.deleteRoom(getLivekitRoomName(roomName));
         } catch (error) {
@@ -220,6 +242,35 @@ export class LiveKitService {
             throw new Error("Livekit frontend URL is not set");
         }
         return this.livekitFrontendUrl;
+    }
+
+    async startTranscription(roomName: string): Promise<void> {
+        const livekitRoomName = getLivekitRoomName(roomName);
+        if (this.currentTranscriptionDispatch?.roomName === livekitRoomName) {
+            return;
+        }
+
+        const dispatch = await this.agentDispatchClient.createDispatch(livekitRoomName, LIVEKIT_AGENT_NAME);
+        this.currentTranscriptionDispatch = {
+            roomName: livekitRoomName,
+            dispatchId: dispatch.id,
+        };
+    }
+
+    async stopTranscription(roomName: string): Promise<void> {
+        const dispatch = this.currentTranscriptionDispatch;
+        if (!dispatch || dispatch.roomName !== getLivekitRoomName(roomName)) {
+            return;
+        }
+
+        try {
+            await this.agentDispatchClient.deleteDispatch(dispatch.dispatchId, dispatch.roomName);
+        } catch (error) {
+            console.error("Error stopping transcription dispatch:", error);
+            Sentry.captureException(error);
+        } finally {
+            this.currentTranscriptionDispatch = null;
+        }
     }
 
     async startRecording(
