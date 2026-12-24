@@ -4,6 +4,7 @@ import type { EditMapCommandMessage } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
+import { registerDrainableService } from "@workadventure/shared-utils/src/ShutdownDrains";
 import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
@@ -20,6 +21,7 @@ class MapsManager {
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
+    private savesInFlight = new Map<string, Promise<void>>();
     private mapLastChangeTimestamp: Map<string, number>;
 
     private readonly editionLocks = new LockByKey<string>(
@@ -201,16 +203,44 @@ class MapsManager {
         }, this.COMMAND_TIME_IN_QUEUE_MS);
     }
 
+    private saveMap(key: string): Promise<void> {
+        const inFlight = this.savesInFlight.get(key);
+        if (inFlight) return inFlight;
+        const wamFile = this.loadedMaps.get(key);
+        if (!wamFile) return Promise.resolve();
+        const promise = fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam())).finally(() => {
+            this.savesInFlight.delete(key);
+        });
+        this.savesInFlight.set(key, promise);
+        return promise;
+    }
+
+    public stopAllSaveIntervals(): void {
+        for (const key of Array.from(this.saveMapIntervals.keys())) {
+            this.clearSaveMapInterval(key);
+        }
+    }
+
+    public async drain(): Promise<void> {
+        const keys = new Set<string>([...this.saveMapIntervals.keys(), ...this.savesInFlight.keys()]);
+        this.stopAllSaveIntervals();
+        await Promise.allSettled(
+            Array.from(keys, (key) =>
+                this.saveMap(key).catch((e) => {
+                    console.error(`[${new Date().toISOString()}] Error saving map ${key} during drain`, e);
+                    Sentry.captureException(e);
+                }),
+            ),
+        );
+    }
+
     private startSavingMapInterval(key: string, intervalMS: number): void {
         this.saveMapIntervals.set(
             key,
             setInterval(() => {
                 (async () => {
                     console.info(`[${new Date().toISOString()}] saving map ${key}`);
-                    const wamFile = this.loadedMaps.get(key);
-                    if (wamFile) {
-                        await fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam()));
-                    }
+                    await this.saveMap(key);
                     const lastChangeTimestamp = this.mapLastChangeTimestamp.get(key);
                     if (lastChangeTimestamp === undefined) {
                         return;
@@ -232,3 +262,9 @@ class MapsManager {
 }
 
 export const mapsManager = new MapsManager();
+
+registerDrainableService({
+    name: "maps-manager",
+    drain: () => mapsManager.drain(),
+    stop: () => mapsManager.stopAllSaveIntervals(),
+});

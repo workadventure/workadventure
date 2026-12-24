@@ -7,6 +7,7 @@ import { MapStorageService } from "@workadventure/messages/src/ts-proto-generate
 import passport from "passport";
 import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
+import { runDrains } from "@workadventure/shared-utils/src/ShutdownDrains";
 import { mapStorageServer } from "./MapStorageServer";
 
 import { notFound, proxyFiles } from "./FileFetcher/FileFetcher";
@@ -222,6 +223,25 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
     next(err);
 });
 
-app.listen(3000, () => {
+const httpServer = app.listen(3000, () => {
     console.info(`[${new Date().toISOString()}] Application is running on port 3000`);
+});
+
+let shuttingDown = false;
+const shutdown = (reason: string, exitCode: number): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.info(`${reason}: closing HTTP server and draining maps before exit…`);
+    httpServer.close();
+    runDrains(5000)
+        .catch((error: unknown) => console.error("Unexpected error while draining during shutdown", error))
+        .finally(() => process.exit(exitCode));
+};
+
+process.once("SIGTERM", (signal) => shutdown(`Received ${signal}`, 0));
+process.once("SIGINT", (signal) => shutdown(`Received ${signal}`, 0));
+process.once("uncaughtException", (error) => {
+    console.error("Uncaught exception", error);
+    Sentry.captureException(error);
+    process.exit(1);
 });
