@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.1](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0...desktop-v2.0.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **desktop:** leave the main window in place when the mini window is closed on macOS ([#7287](https://github.com/workadventure/workadventure/issues/7287)) ([eef6e4d](https://github.com/workadventure/workadventure/commit/eef6e4df987c3adb1c0cf6d8e9dcfeda6a1bb1ce))
+* **desktop:** make Back leave the "Signing in…" screen when the world requires a sign-in ([#7297](https://github.com/workadventure/workadventure/issues/7297)) ([2fb8810](https://github.com/workadventure/workadventure/commit/2fb881095255911e1c153bf229007e68492545a5))
+
 ## [2.0.0](https://github.com/workadventure/workadventure/compare/desktop-v2.0.0-beta.11...desktop-v2.0.0) (2026-12-20)
 
 
