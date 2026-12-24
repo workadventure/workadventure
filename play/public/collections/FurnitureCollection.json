@@ -1,596 +1,596 @@
 {
-    "collectionName":"basic furniture",
-    "tags":["furniture","office", "basic"],
-    "collection":[
+    "version": "2.0",
+    "id": "basic furniture",
+    "name": "Basic furniture",
+    "items": [
         {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreyDown.png",
-            "direction":"Down",
-            "color":"grey"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairBlueDown.png",
-            "direction":"Down",
-            "color":"blue"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreenDown.png",
-            "direction":"Down",
-            "color":"green"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairLightRedDown.png",
-            "direction":"Down",
-            "color":"pink"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairRedDown.png",
-            "direction":"Down",
-            "color":"red"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairBlueUp.png",
-            "direction":"Up",
-            "color":"blue"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreenUp.png",
-            "direction":"Up",
-            "color":"green"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreyUp.png",
-            "direction":"Up",
-            "color":"grey"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairLightRedUp.png",
-            "direction":"Up",
-            "color":"pink"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairRedUp.png",
-            "direction":"Up",
-            "color":"red"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairBlueLeft.png",
-            "direction":"Left",
-            "color":"blue"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreenLeft.png",
-            "direction":"Left",
-            "color":"green"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreyLeft.png",
-            "direction":"Left",
-            "color":"grey"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairLightRedLeft.png",
-            "direction":"Left",
-            "color":"pink"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairRedLeft.png",
-            "direction":"Left",
-            "color":"red"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairBlueRight.png",
-            "direction":"Right",
-            "color":"blue"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreenRight.png",
-            "direction":"Right",
-            "color":"green"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairGreyRight.png",
-            "direction":"Right",
-            "color":"grey"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairLightRedRight.png",
-            "direction":"Right",
-            "color":"pink"
-        },
-        {
-            "name":"Basic Chair",
-            "tags":["furniture","basic"],
-            "imagePath":"Furniture/Chair/ChairRedRight.png",
-            "direction":"Right",
-            "color":"red"
-        },
-        {
-            "name":"Pouf",
-            "tags":["furniture"],
-            "imagePath":"Furniture/PoufBrown.png",
-            "direction":"Down",
-            "color":"brown"
-        },
+            "name": "Basic Chair",
+            "category": "seating",
+            "tags": ["furniture", "basic"],
+            "variants": [
                 {
-            "name":"Pouf",
-            "tags":["furniture"],
-            "imagePath":"Furniture/PoufOrange.png",
-            "direction":"Down",
-            "color":"orange"
-        },
-        {
-            "name":"Basic Wood Table",
-            "tags":["basic", "furniture"],
-            "collisionGrid": [
-                [ 0, 0 ],
-                [ 1, 1 ],
-                [ 1, 1 ]
-            ],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Table/TableBrown.png",
-            "direction":"Down",
-            "color":"orange"
-        },
-        {
-            "name":"Basic Wood Table",
-            "tags":["basic", "furniture"],
-            "collisionGrid": [
-                [ 0, 0 ],
-                [ 1, 1 ],
-                [ 1, 1 ]
-            ],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Table/TableDarkBrown.png",
-            "direction":"Down",
-            "color":"brown"
-        },
-        {
-            "name":"Basic Narrow Wood Table",
-            "tags":["basic", "furniture"],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Table/TableNarrowBrown.png",
-            "collisionGrid": [
-                [ 0],
-                [ 1],
-                [ 1]
-            ],
-            "direction":"Down",
-            "color":"orange"
-        },
-        {
-            "name":"Basic Narrow Wood Table",
-            "tags":["basic", "furniture"],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Table/TableNarrowDarkBrown.png",
-            "collisionGrid": [
-                [ 0],
-                [ 1],
-                [ 1]
-            ],
-            "direction":"Down",
-            "color":"brown"
-        },
-        {
-            "name":"Basic Small Table",
-            "tags":["basic", "furniture"],
-            "depthOffset": -32,
-            "imagePath":"Furniture/Table/TableSmallGrey.png",
-            "collisionGrid": [
-                [ 0],
-                [ 1]
-            ],
-            "direction":"Down",
-            "color":"grey"
-        },
-        {
-            "name":"Basic Small Table",
-            "tags":["basic", "furniture"],
-            "depthOffset": -32,
-            "imagePath":"Furniture/Table/TableSmallWhite.png",
-            "collisionGrid": [
-                [ 0],
-                [ 1]
-            ],
-            "direction":"Down",
-            "color":"white"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture" ],
-            "imagePath":"Furniture/Armchair/ArmchairGreyDown.png",
-            "direction":"Down",
-            "color":"grey"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture" ],
-            "imagePath":"Furniture/Armchair/ArmchairBlackDown.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture" ],
-            "imagePath":"Furniture/Armchair/ArmchairBlueDown.png",
-            "direction":"Down",
-            "color":"blue"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture" ],
-            "imagePath":"Furniture/Armchair/ArmchairGreenDown.png",
-            "direction":"Down",
-            "color":"green"
-        },
-        
-        {
-            "name":"Armchair",
-            "tags":["furniture" ],
-            "imagePath":"Furniture/Armchair/ArmchairRedDown.png",
-            "direction":"Down",
-            "color":"red"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlackLeft.png",
-            "direction":"Left",
-            "color":"black"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlueLeft.png",
-            "direction":"Left",
-            "color":"blue"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreenLeft.png",
-            "direction":"Left",
-            "color":"green"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreyLeft.png",
-            "direction":"Left",
-            "color":"grey"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairRedLeft.png",
-            "direction":"Left",
-            "color":"red"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlackRight.png",
-            "direction":"Right",
-            "color":"black"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlueRight.png",
-            "direction":"Right",
-            "color":"blue"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreenRight.png",
-            "direction":"Right",
-            "color":"green"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreyRight.png",
-            "direction":"Right",
-            "color":"grey"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairRedRight.png",
-            "direction":"Right",
-            "color":"red"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlackUp.png",
-            "direction":"Up",
-            "color":"black"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairBlueUp.png",
-            "direction":"Up",
-            "color":"blue"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreenUp.png",
-            "direction":"Up",
-            "color":"green"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairGreyUp.png",
-            "direction":"Up",
-            "color":"grey"
-        },
-        {
-            "name":"Armchair",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Armchair/ArmchairRedUp.png",
-            "direction":"Up",
-            "color":"red"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreyDown.png",
-            "direction":"Down",
-            "color":"grey"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreenDown.png",
-            "direction":"Down",
-            "color":"green"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBrownDown.png",
-            "direction":"Down",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchRedDown.png",
-            "direction":"Down",
-            "color":"red"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBlueDown.png",
-            "direction":"Down",
-            "color":"blue"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreyRight.png",
-            "direction":"Right",
-            "color":"grey"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreenRight.png",
-            "direction":"Right",
-            "color":"green"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBrownRight.png",
-            "direction":"Right",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchRedRight.png",
-            "direction":"Right",
-            "color":"red"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBlueRight.png",
-            "direction":"Right",
-            "color":"blue"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreyUp.png",
-            "direction":"Up",
-            "color":"grey"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreenUp.png",
-            "direction":"Up",
-            "color":"green"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBrownUp.png",
-            "direction":"Up",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchRedUp.png",
-            "direction":"Up",
-            "color":"red"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBlueUp.png",
-            "direction":"Up",
-            "color":"blue"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreyLeft.png",
-            "direction":"Left",
-            "color":"grey"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchGreenLeft.png",
-            "direction":"Left",
-            "color":"green"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBrownLeft.png",
-            "direction":"Left",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchRedLeft.png",
-            "direction":"Left",
-            "color":"red"
-        },
-        {
-            "name":"Couch",
-            "tags":["furniture"],
-            "imagePath":"Furniture/Couch/CouchBlueLeft.png",
-            "direction":"Left",
-            "color":"blue"
-        },
-        {
-            "name":"Mural Shelf",
-            "tags":["mural","furniture"],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Shelf/MuralShelf.png",
-            "direction":"Down",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Shelf",
-            "tags":["basic", "furniture"],
-            "depthOffset": -96,
-            "imagePath":"Furniture/Shelf/Shelf.png",
-            "direction":"Down",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Big Shelf",
-            "tags":["basic", "furniture"],
-            "depthOffset": -96,
-            "imagePath":"Furniture/Shelf/ShelfBig.png",
-            "direction":"Down",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Bathroom Sink",
-            "tags":["basic", "bathroom"],
-            "imagePath":"Furniture/Bathroom/Sink.png",
-            "direction":"Down",
-            "color":"brown"
-        },
-        {
-            "name":"Toilet",
-            "tags":["basic", "bathroom"],
-            "imagePath":"Furniture/Bathroom/Toilet.png",
-            "direction":"Down",
-            "color":"white"
-        },
-        {
-            "name":"Pannel - Kakemono",
-            "tags":["basic", "furniture"],
-            "imagePath":"Furniture/Pannel/PannelLeft.png",
-            "direction":"Left",
-            "color":"white",
-            "collisionGrid": [
-                [
-                    0,0
-                ],
-                [
-                    0,0
-                ],
-                [
-                    0,0
-                ],
-                [
-                    1,1
-                ]
+                    "id": "basic furniture:Basic Chair:grey:Down",
+                    "direction": "Down",
+                    "color": "grey",
+                    "imagePath": "Furniture/Chair/ChairGreyDown.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:blue:Down",
+                    "direction": "Down",
+                    "color": "blue",
+                    "imagePath": "Furniture/Chair/ChairBlueDown.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Furniture/Chair/ChairGreenDown.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:pink:Down",
+                    "direction": "Down",
+                    "color": "pink",
+                    "imagePath": "Furniture/Chair/ChairLightRedDown.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:red:Down",
+                    "direction": "Down",
+                    "color": "red",
+                    "imagePath": "Furniture/Chair/ChairRedDown.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:blue:Up",
+                    "direction": "Up",
+                    "color": "blue",
+                    "imagePath": "Furniture/Chair/ChairBlueUp.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:green:Up",
+                    "direction": "Up",
+                    "color": "green",
+                    "imagePath": "Furniture/Chair/ChairGreenUp.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:grey:Up",
+                    "direction": "Up",
+                    "color": "grey",
+                    "imagePath": "Furniture/Chair/ChairGreyUp.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:pink:Up",
+                    "direction": "Up",
+                    "color": "pink",
+                    "imagePath": "Furniture/Chair/ChairLightRedUp.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:red:Up",
+                    "direction": "Up",
+                    "color": "red",
+                    "imagePath": "Furniture/Chair/ChairRedUp.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:blue:Left",
+                    "direction": "Left",
+                    "color": "blue",
+                    "imagePath": "Furniture/Chair/ChairBlueLeft.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:green:Left",
+                    "direction": "Left",
+                    "color": "green",
+                    "imagePath": "Furniture/Chair/ChairGreenLeft.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:grey:Left",
+                    "direction": "Left",
+                    "color": "grey",
+                    "imagePath": "Furniture/Chair/ChairGreyLeft.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:pink:Left",
+                    "direction": "Left",
+                    "color": "pink",
+                    "imagePath": "Furniture/Chair/ChairLightRedLeft.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:red:Left",
+                    "direction": "Left",
+                    "color": "red",
+                    "imagePath": "Furniture/Chair/ChairRedLeft.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:blue:Right",
+                    "direction": "Right",
+                    "color": "blue",
+                    "imagePath": "Furniture/Chair/ChairBlueRight.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:green:Right",
+                    "direction": "Right",
+                    "color": "green",
+                    "imagePath": "Furniture/Chair/ChairGreenRight.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:grey:Right",
+                    "direction": "Right",
+                    "color": "grey",
+                    "imagePath": "Furniture/Chair/ChairGreyRight.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:pink:Right",
+                    "direction": "Right",
+                    "color": "pink",
+                    "imagePath": "Furniture/Chair/ChairLightRedRight.png"
+                },
+                {
+                    "id": "basic furniture:Basic Chair:red:Right",
+                    "direction": "Right",
+                    "color": "red",
+                    "imagePath": "Furniture/Chair/ChairRedRight.png"
+                }
             ]
         },
         {
-            "name":"Pannel - Kakemono",
-            "tags":["basic", "furniture"],
-            "imagePath":"Furniture/Pannel/PannelRight.png",
-            "direction":"Right",
-            "color":"white",
-            "collisionGrid": [
-                [
-                    0,0
-                ],
-                [
-                    0,0
-                ],
-                [
-                    0,0
-                ],
-                [
-                    1,1
-                ]
+            "name": "Pouf",
+            "category": "seating",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Pouf:brown:Down",
+                    "direction": "Down",
+                    "color": "brown",
+                    "imagePath": "Furniture/PoufBrown.png"
+                },
+                {
+                    "id": "basic furniture:Pouf:orange:Down",
+                    "direction": "Down",
+                    "color": "orange",
+                    "imagePath": "Furniture/PoufOrange.png"
+                }
+            ]
+        },
+        {
+            "name": "Basic Wood Table",
+            "category": "tables",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Basic Wood Table:orange:Down",
+                    "direction": "Down",
+                    "color": "orange",
+                    "imagePath": "Furniture/Table/TableBrown.png",
+                    "collisionGrid": [
+                        [ 0, 0 ],
+                        [ 1, 1 ],
+                        [ 1, 1 ]
+                    ],
+                    "depthOffset": -64
+                },
+                {
+                    "id": "basic furniture:Basic Wood Table:brown:Down",
+                    "direction": "Down",
+                    "color": "brown",
+                    "imagePath": "Furniture/Table/TableDarkBrown.png",
+                    "collisionGrid": [
+                        [ 0, 0 ],
+                        [ 1, 1 ],
+                        [ 1, 1 ]
+                    ],
+                    "depthOffset": -64
+                }
+            ]
+        },
+        {
+            "name": "Basic Narrow Wood Table",
+            "category": "tables",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Basic Narrow Wood Table:orange:Down",
+                    "direction": "Down",
+                    "color": "orange",
+                    "imagePath": "Furniture/Table/TableNarrowBrown.png",
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ],
+                        [ 1 ]
+                    ],
+                    "depthOffset": -64
+                },
+                {
+                    "id": "basic furniture:Basic Narrow Wood Table:brown:Down",
+                    "direction": "Down",
+                    "color": "brown",
+                    "imagePath": "Furniture/Table/TableNarrowDarkBrown.png",
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ],
+                        [ 1 ]
+                    ],
+                    "depthOffset": -64
+                }
+            ]
+        },
+        {
+            "name": "Basic Small Table",
+            "category": "tables",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Basic Small Table:grey:Down",
+                    "direction": "Down",
+                    "color": "grey",
+                    "imagePath": "Furniture/Table/TableSmallGrey.png",
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ]
+                    ],
+                    "depthOffset": -32
+                },
+                {
+                    "id": "basic furniture:Basic Small Table:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Furniture/Table/TableSmallWhite.png",
+                    "collisionGrid": [
+                        [ 0 ],
+                        [ 1 ]
+                    ],
+                    "depthOffset": -32
+                }
+            ]
+        },
+        {
+            "name": "Armchair",
+            "category": "seating",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Armchair:grey:Down",
+                    "direction": "Down",
+                    "color": "grey",
+                    "imagePath": "Furniture/Armchair/ArmchairGreyDown.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Furniture/Armchair/ArmchairBlackDown.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:blue:Down",
+                    "direction": "Down",
+                    "color": "blue",
+                    "imagePath": "Furniture/Armchair/ArmchairBlueDown.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Furniture/Armchair/ArmchairGreenDown.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:red:Down",
+                    "direction": "Down",
+                    "color": "red",
+                    "imagePath": "Furniture/Armchair/ArmchairRedDown.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:black:Left",
+                    "direction": "Left",
+                    "color": "black",
+                    "imagePath": "Furniture/Armchair/ArmchairBlackLeft.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:blue:Left",
+                    "direction": "Left",
+                    "color": "blue",
+                    "imagePath": "Furniture/Armchair/ArmchairBlueLeft.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:green:Left",
+                    "direction": "Left",
+                    "color": "green",
+                    "imagePath": "Furniture/Armchair/ArmchairGreenLeft.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:grey:Left",
+                    "direction": "Left",
+                    "color": "grey",
+                    "imagePath": "Furniture/Armchair/ArmchairGreyLeft.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:red:Left",
+                    "direction": "Left",
+                    "color": "red",
+                    "imagePath": "Furniture/Armchair/ArmchairRedLeft.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:black:Right",
+                    "direction": "Right",
+                    "color": "black",
+                    "imagePath": "Furniture/Armchair/ArmchairBlackRight.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:blue:Right",
+                    "direction": "Right",
+                    "color": "blue",
+                    "imagePath": "Furniture/Armchair/ArmchairBlueRight.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:green:Right",
+                    "direction": "Right",
+                    "color": "green",
+                    "imagePath": "Furniture/Armchair/ArmchairGreenRight.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:grey:Right",
+                    "direction": "Right",
+                    "color": "grey",
+                    "imagePath": "Furniture/Armchair/ArmchairGreyRight.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:red:Right",
+                    "direction": "Right",
+                    "color": "red",
+                    "imagePath": "Furniture/Armchair/ArmchairRedRight.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:black:Up",
+                    "direction": "Up",
+                    "color": "black",
+                    "imagePath": "Furniture/Armchair/ArmchairBlackUp.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:blue:Up",
+                    "direction": "Up",
+                    "color": "blue",
+                    "imagePath": "Furniture/Armchair/ArmchairBlueUp.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:green:Up",
+                    "direction": "Up",
+                    "color": "green",
+                    "imagePath": "Furniture/Armchair/ArmchairGreenUp.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:grey:Up",
+                    "direction": "Up",
+                    "color": "grey",
+                    "imagePath": "Furniture/Armchair/ArmchairGreyUp.png"
+                },
+                {
+                    "id": "basic furniture:Armchair:red:Up",
+                    "direction": "Up",
+                    "color": "red",
+                    "imagePath": "Furniture/Armchair/ArmchairRedUp.png"
+                }
+            ]
+        },
+        {
+            "name": "Couch",
+            "category": "seating",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Couch:grey:Down",
+                    "direction": "Down",
+                    "color": "grey",
+                    "imagePath": "Furniture/Couch/CouchGreyDown.png"
+                },
+                {
+                    "id": "basic furniture:Couch:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Furniture/Couch/CouchGreenDown.png"
+                },
+                {
+                    "id": "basic furniture:Couch:saddlebrown:Down",
+                    "direction": "Down",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Couch/CouchBrownDown.png"
+                },
+                {
+                    "id": "basic furniture:Couch:red:Down",
+                    "direction": "Down",
+                    "color": "red",
+                    "imagePath": "Furniture/Couch/CouchRedDown.png"
+                },
+                {
+                    "id": "basic furniture:Couch:blue:Down",
+                    "direction": "Down",
+                    "color": "blue",
+                    "imagePath": "Furniture/Couch/CouchBlueDown.png"
+                },
+                {
+                    "id": "basic furniture:Couch:grey:Right",
+                    "direction": "Right",
+                    "color": "grey",
+                    "imagePath": "Furniture/Couch/CouchGreyRight.png"
+                },
+                {
+                    "id": "basic furniture:Couch:green:Right",
+                    "direction": "Right",
+                    "color": "green",
+                    "imagePath": "Furniture/Couch/CouchGreenRight.png"
+                },
+                {
+                    "id": "basic furniture:Couch:saddlebrown:Right",
+                    "direction": "Right",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Couch/CouchBrownRight.png"
+                },
+                {
+                    "id": "basic furniture:Couch:red:Right",
+                    "direction": "Right",
+                    "color": "red",
+                    "imagePath": "Furniture/Couch/CouchRedRight.png"
+                },
+                {
+                    "id": "basic furniture:Couch:blue:Right",
+                    "direction": "Right",
+                    "color": "blue",
+                    "imagePath": "Furniture/Couch/CouchBlueRight.png"
+                },
+                {
+                    "id": "basic furniture:Couch:grey:Up",
+                    "direction": "Up",
+                    "color": "grey",
+                    "imagePath": "Furniture/Couch/CouchGreyUp.png"
+                },
+                {
+                    "id": "basic furniture:Couch:green:Up",
+                    "direction": "Up",
+                    "color": "green",
+                    "imagePath": "Furniture/Couch/CouchGreenUp.png"
+                },
+                {
+                    "id": "basic furniture:Couch:saddlebrown:Up",
+                    "direction": "Up",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Couch/CouchBrownUp.png"
+                },
+                {
+                    "id": "basic furniture:Couch:red:Up",
+                    "direction": "Up",
+                    "color": "red",
+                    "imagePath": "Furniture/Couch/CouchRedUp.png"
+                },
+                {
+                    "id": "basic furniture:Couch:blue:Up",
+                    "direction": "Up",
+                    "color": "blue",
+                    "imagePath": "Furniture/Couch/CouchBlueUp.png"
+                },
+                {
+                    "id": "basic furniture:Couch:grey:Left",
+                    "direction": "Left",
+                    "color": "grey",
+                    "imagePath": "Furniture/Couch/CouchGreyLeft.png"
+                },
+                {
+                    "id": "basic furniture:Couch:green:Left",
+                    "direction": "Left",
+                    "color": "green",
+                    "imagePath": "Furniture/Couch/CouchGreenLeft.png"
+                },
+                {
+                    "id": "basic furniture:Couch:saddlebrown:Left",
+                    "direction": "Left",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Couch/CouchBrownLeft.png"
+                },
+                {
+                    "id": "basic furniture:Couch:red:Left",
+                    "direction": "Left",
+                    "color": "red",
+                    "imagePath": "Furniture/Couch/CouchRedLeft.png"
+                },
+                {
+                    "id": "basic furniture:Couch:blue:Left",
+                    "direction": "Left",
+                    "color": "blue",
+                    "imagePath": "Furniture/Couch/CouchBlueLeft.png"
+                }
+            ]
+        },
+        {
+            "name": "Mural Shelf",
+            "category": "storage",
+            "tags": ["mural", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Mural Shelf:saddlebrown:Down",
+                    "direction": "Down",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Shelf/MuralShelf.png",
+                    "depthOffset": -64
+                }
+            ]
+        },
+        {
+            "name": "Shelf",
+            "category": "storage",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Shelf:saddlebrown:Down",
+                    "direction": "Down",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Shelf/Shelf.png",
+                    "depthOffset": -96
+                }
+            ]
+        },
+        {
+            "name": "Big Shelf",
+            "category": "storage",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Big Shelf:saddlebrown:Down",
+                    "direction": "Down",
+                    "color": "saddlebrown",
+                    "imagePath": "Furniture/Shelf/ShelfBig.png",
+                    "depthOffset": -96
+                }
+            ]
+        },
+        {
+            "name": "Bathroom Sink",
+            "category": "bathroom",
+            "tags": ["basic", "bathroom"],
+            "variants": [
+                {
+                    "id": "basic furniture:Bathroom Sink:brown:Down",
+                    "direction": "Down",
+                    "color": "brown",
+                    "imagePath": "Furniture/Bathroom/Sink.png"
+                }
+            ]
+        },
+        {
+            "name": "Toilet",
+            "category": "bathroom",
+            "tags": ["basic", "bathroom"],
+            "variants": [
+                {
+                    "id": "basic furniture:Toilet:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Furniture/Bathroom/Toilet.png"
+                }
+            ]
+        },
+        {
+            "name": "Pannel - Kakemono",
+            "category": "boards",
+            "tags": ["basic", "furniture"],
+            "variants": [
+                {
+                    "id": "basic furniture:Pannel - Kakemono:white:Left",
+                    "direction": "Left",
+                    "color": "white",
+                    "imagePath": "Furniture/Pannel/PannelLeft.png",
+                    "collisionGrid": [
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 1, 1 ]
+                    ]
+                },
+                {
+                    "id": "basic furniture:Pannel - Kakemono:white:Right",
+                    "direction": "Right",
+                    "color": "white",
+                    "imagePath": "Furniture/Pannel/PannelRight.png",
+                    "collisionGrid": [
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 0, 0 ],
+                        [ 1, 1 ]
+                    ]
+                }
             ]
         }
     ]
