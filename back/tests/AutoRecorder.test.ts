@@ -237,7 +237,7 @@ describe("AutoRecorder with the browser capture", () => {
             Promise.resolve(`token-${trackId}`),
         );
         const readTracks = vi.fn((_folder: string) => Promise.resolve<CapturedTrack[]>([]));
-        const capture: BrowserAudioCapture = { gatewayUrl: "wss://audio.example/audio", sign, readTracks };
+        const capture: BrowserAudioCapture = { gatewayUrl: "wss://audio.example/audio", vad: true, sign, readTracks };
         /** The space's members, as getUsersInFilter gives them. */
         const users: SpaceUser[] = [];
         const state = {
@@ -312,6 +312,7 @@ describe("AutoRecorder with the browser capture", () => {
             ["b", "b", "audioCaptureStartMessage"],
         ]);
         expect(startOf(0)?.gatewayUrl).toBe("wss://audio.example/audio");
+        expect(startOf(0)?.vad).toBe(true);
         expect(startOf(0)?.token).toBe(`token-${startOf(0)?.trackId}`);
         expect(startOf(0)?.trackId).not.toBe(startOf(1)?.trackId);
         // In browser mode, nothing looks at the transport: P2P is fine.

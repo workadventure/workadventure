@@ -30,22 +30,23 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 
 ### Required metrics
 
-| Name                                           | Type      | Service                                                                                                                                                    |
-| ---------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audio_gateway_connections`                    | gauge     | gateway                                                                                                                                                    |
-| `audio_gateway_batches_total`                  | counter   | gateway: batches made durable                                                                                                                              |
-| `audio_gateway_ack_latency_seconds`            | histogram | gateway: batch received → its ack sent                                                                                                                     |
-| `audio_gateway_rejections_total{reason}`       | counter   | gateway: one per `Stop` sent, `reason` = enum name in lower case, plus `overloaded` for upgrades refused by `MAX_CONNECTIONS`                              |
-| `audio_gateway_tracks_opened_total{encoder}`   | counter   | gateway: accepted `Hello`s, `encoder` = `webcodecs`, `wasm` or `unknown`                                                                                   |
-| `audio_recorder_tracks_active`                 | gauge     | recorder                                                                                                                                                   |
-| `audio_recorder_files_written_total`           | counter   | recorder: final `.ogg` files                                                                                                                               |
-| `audio_recorder_bytes_written_total`           | counter   | recorder: bytes PUT to S3, segments included                                                                                                               |
-| `audio_gateway_sink_errors_total{op}`          | counter   | gateway: Redis writes that failed, `op` = `hello`, `append`, `sync`, `end` or `touch`. The socket is closed without `Stop` and the client resends.         |
-| `audio_recorder_tracks_total`                  | gauge     | recorder: tracks known in Redis, owned or not. Same value on every recorder: `max()` minus `sum(audio_recorder_tracks_active)` = tracks no recorder holds. |
-| `audio_recorder_oldest_unflushed_seconds`      | gauge     | recorder: age of the oldest audio it holds only in Redis. Above `SEGMENT_SECONDS`, a crash would lose audio.                                               |
-| `audio_recorder_tracks_finalized_total{cause}` | counter   | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab)                                                |
-| `audio_recorder_finalize_lag_seconds{cause}`   | histogram | recorder: last batch received → final file written                                                                                                         |
-| `audio_recorder_errors_total{op}`              | counter   | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick.                                                                    |
+| Name                                           | Type      | Service                                                                                                                                                     |
+| ---------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audio_gateway_connections`                    | gauge     | gateway                                                                                                                                                     |
+| `audio_gateway_batches_total`                  | counter   | gateway: batches made durable                                                                                                                               |
+| `audio_gateway_ack_latency_seconds`            | histogram | gateway: batch received → its ack sent                                                                                                                      |
+| `audio_gateway_samples_total{kind}`            | counter   | gateway: samples of the batches made durable, `kind` = `audio` (Opus packets) or `silence` (muted, or no speech for the browser's voice activity detection) |
+| `audio_gateway_rejections_total{reason}`       | counter   | gateway: one per `Stop` sent, `reason` = enum name in lower case, plus `overloaded` for upgrades refused by `MAX_CONNECTIONS`                               |
+| `audio_gateway_tracks_opened_total{encoder}`   | counter   | gateway: accepted `Hello`s, `encoder` = `webcodecs`, `wasm` or `unknown`                                                                                    |
+| `audio_recorder_tracks_active`                 | gauge     | recorder                                                                                                                                                    |
+| `audio_recorder_files_written_total`           | counter   | recorder: final `.ogg` files                                                                                                                                |
+| `audio_recorder_bytes_written_total`           | counter   | recorder: bytes PUT to S3, segments included                                                                                                                |
+| `audio_gateway_sink_errors_total{op}`          | counter   | gateway: Redis writes that failed, `op` = `hello`, `append`, `sync`, `end` or `touch`. The socket is closed without `Stop` and the client resends.          |
+| `audio_recorder_tracks_total`                  | gauge     | recorder: tracks known in Redis, owned or not. Same value on every recorder: `max()` minus `sum(audio_recorder_tracks_active)` = tracks no recorder holds.  |
+| `audio_recorder_oldest_unflushed_seconds`      | gauge     | recorder: age of the oldest audio it holds only in Redis. Above `SEGMENT_SECONDS`, a crash would lose audio.                                                |
+| `audio_recorder_tracks_finalized_total{cause}` | counter   | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab)                                                 |
+| `audio_recorder_finalize_lag_seconds{cause}`   | histogram | recorder: last batch received → final file written                                                                                                          |
+| `audio_recorder_errors_total{op}`              | counter   | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick.                                                                     |
 
 The back, which asks the browsers to capture, counts what the gateway cannot see (a refused microphone, a browser without an encoder, a WebSocket that never connects). Not required of a candidate:
 
@@ -150,7 +151,11 @@ answers with its last durable `seq`, and the batches that follow go to **another
     "encodeMsPerSecondP50": 2.1,
     "encodeMsPerSecondP95": 6.4,
     "resentBatches": 3,
-    "droppedSamples": 0
+    "droppedSamples": 0,
+    "vad": true,
+    "heardSamples": 2400000,
+    "voicedSamples": 840000,
+    "vadMsPerSecond": 0.06
   }
 }
 ```
@@ -161,6 +166,8 @@ answers with its last durable `seq`, and the batches that follow go to **another
   (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.
 - `encoder`: `Hello.encoder` (`webcodecs`, `wasm`, or `unknown` for any other value).
 - `stats`: `End.stats` as sent by the browser, `null` when the track ended without a clean `End` (idle timeout).
+  With the voice activity detection (`vad`), the browser sends the moments without speech as silence batches:
+  `voicedSamples / heardSamples` is the share of the unmuted time that went as audio.
 
 ### Durability and timing
 

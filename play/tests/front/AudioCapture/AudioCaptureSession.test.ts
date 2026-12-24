@@ -123,11 +123,11 @@ describe("AudioCaptureSession batches", () => {
         }
     }
 
-    /** What a session sends for these batches, with this browser's encoder or packets encoded in the worklet. */
-    async function sentFor(
-        encoder: typeof ChromiumEncoder | "wasm",
-        batches: [firstSampleIndex: number, heard: boolean][],
-    ) {
+    /**
+     * A session with this browser's encoder, or packets encoded in the worklet, whose uplink writes down what it is
+     * given.
+     */
+    function session(vad: boolean, encoder: typeof ChromiumEncoder | "wasm") {
         vi.stubGlobal("AudioContext", class {});
         vi.stubGlobal("AudioEncoder", encoder === "wasm" ? undefined : encoder);
         vi.stubGlobal(
@@ -145,6 +145,7 @@ describe("AudioCaptureSession batches", () => {
             trackId: "track-1",
             encoder: encoder === "wasm" ? "wasm" : "webcodecs",
             token: "token-1",
+            vad,
             microphone: { subscribe: () => () => undefined },
             requestToken: () => undefined,
             onUnreachable: () => undefined,
@@ -157,16 +158,48 @@ describe("AudioCaptureSession batches", () => {
         };
         const internals = session as unknown as {
             uplink: typeof uplink;
+            batches: Promise<void>;
             handleBatch(batch: WorkletBatch): Promise<void>;
+            port(batch: WorkletBatch): void;
+            end(): void;
+        };
+        // What the worklet's messages go through.
+        internals.port = (batch) => {
+            const s = session as unknown as {
+                onTimeline(batch: WorkletBatch): WorkletBatch;
+                decide(batch: WorkletBatch): unknown;
+                release(batches: unknown): void;
+            };
+            s.release(s.decide(s.onTimeline(batch)));
+        };
+        internals.end = () => {
+            const s = session as unknown as { gate: { flush(): unknown }; release(batches: unknown): void };
+            s.release(s.gate.flush());
         };
         internals.uplink = uplink;
-        const audio = (heard: boolean) =>
-            encoder === "wasm"
+        const batch = (firstSampleIndex: number, heard: boolean, level = -20) => ({
+            firstSampleIndex,
+            samples: 4800,
+            heard,
+            levels: new Array<number>(5).fill(level),
+            levelMs: 0,
+            ...(encoder === "wasm"
                 ? { packets: heard ? Array.from({ length: 5 }, () => new Uint8Array(1)) : [], encodeMs: 1 }
-                : { pcm: new Float32Array(4800) };
+                : { pcm: new Float32Array(4800) }),
+        });
+
+        return { internals, sent, batch };
+    }
+
+    /** What a session sends for these batches, without the voice activity detection. */
+    async function sentFor(
+        encoder: typeof ChromiumEncoder | "wasm",
+        batches: [firstSampleIndex: number, heard: boolean][],
+    ) {
+        const { internals, sent, batch } = session(false, encoder);
         await batches.reduce(
             (previous, [firstSampleIndex, heard]) =>
-                previous.then(() => internals.handleBatch({ firstSampleIndex, samples: 4800, heard, ...audio(heard) })),
+                previous.then(() => internals.handleBatch(batch(firstSampleIndex, heard))),
             Promise.resolve(),
         );
         return sent;
@@ -213,6 +246,62 @@ describe("AudioCaptureSession batches", () => {
                 [489600, false],
             ]),
         ).toEqual(["audio 0 ×5", "audio 484800 ×5", "silence 489600 4800"]);
+    });
+
+    it.each([
+        ["Chromium", ChromiumEncoder],
+        ["Firefox", FirefoxEncoder],
+        ["WASM", "wasm" as const],
+    ])(
+        "with the voice activity detection, sends silence as silence, and the 500 ms before speech as audio (%s)",
+        async (_browser, encoder) => {
+            const { internals, sent, batch } = session(true, encoder);
+            let first = 0;
+            const next = (level: number) => {
+                internals.port(batch(first, true, level));
+                first += 4800;
+            };
+            for (let i = 0; i < 60; i++) next(-50); // 6 s of a quiet room, learnt after 5: until then, it is speech.
+            for (let i = 0; i < 10; i++) next(-20); // 1 s of speech.
+            for (let i = 0; i < 10; i++) next(-50);
+            internals.end(); // What stop() releases: the silence held back.
+            await internals.batches;
+
+            // One letter per batch from the 6th second: "A" audio, "s" silence.
+            const kinds = new Map<number, string>();
+            for (const line of sent) {
+                const [kind, first, count] = line.split(" ");
+                const packets = kind === "audio" ? Number(count.slice(1)) : Number(count) / 960;
+                for (let packet = 0; packet < packets; packet++) {
+                    kinds.set(Number(first) / 960 + packet, kind === "audio" ? "A" : "s");
+                }
+            }
+            const batches = Array.from({ length: 30 }, (_, i) => kinds.get((50 + i) * 5) ?? "?").join("");
+            // The end of the learning (its last voiced batch and 200 ms after it), silence, the 500 ms pre-roll, speech
+            // and the batch its smoothed probability takes to fall, 200 ms after it, silence.
+            expect(batches).toBe("AAA" + "ss" + "AAAAA" + "AAAAAAAAAA" + "A" + "AA" + "sssssss");
+            // Every sample of the track went, once, in order.
+            expect(kinds.size).toBe(80 * 5);
+        },
+    );
+
+    it("with the voice activity detection, a pause of the context while silence is held back stays a gap", async () => {
+        const { internals, sent, batch } = session(true, ChromiumEncoder);
+        for (let i = 0; i < 80; i++) internals.port(batch(i * 4800, true, -50));
+        const resumed = 80 * 4800 + 480_000; // 10 s later, with five batches held back.
+        for (let i = 0; i < 2; i++) internals.port(batch(resumed + i * 4800, true, -50));
+        for (let i = 2; i < 5; i++) internals.port(batch(resumed + i * 4800, true, -20));
+        internals.port(batch(resumed + 5 * 4800, false)); // Muted: the encoder gives its last packets.
+        await internals.batches;
+
+        // The 500 ms before speech, on both sides of the gap, then the speech.
+        const before = [77, 78, 79].map((i) => i * 4800);
+        const after = [0, 1, 2, 3, 4].map((i) => resumed + i * 4800);
+        expect(sent.slice(-10)).toEqual([
+            `silence ${76 * 4800} 4800`,
+            ...[...before, ...after].map((first) => `audio ${first} ×5`),
+            `silence ${resumed + 5 * 4800} 4800`,
+        ]);
     });
 });
 
@@ -295,6 +384,7 @@ describe("AudioCaptureSession when the browser suspends its context", () => {
             trackId: "track-1",
             encoder: "webcodecs",
             token: "",
+            vad: false,
             microphone: { subscribe: () => () => undefined },
             requestToken: () => undefined,
             onUnreachable: () => undefined,

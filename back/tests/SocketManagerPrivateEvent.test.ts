@@ -31,7 +31,12 @@ describe("SocketManager.handlePrivateEvent", () => {
         expect(
             send({
                 $case: "audioCaptureStartMessage",
-                audioCaptureStartMessage: { gatewayUrl: "wss://attacker.example", trackId: "track", token: "token" },
+                audioCaptureStartMessage: {
+                    gatewayUrl: "wss://attacker.example",
+                    trackId: "track",
+                    token: "token",
+                    vad: true,
+                },
             }),
         ).not.toHaveBeenCalled();
         expect(

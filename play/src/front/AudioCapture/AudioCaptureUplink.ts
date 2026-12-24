@@ -22,8 +22,8 @@ export type UplinkOptions = {
      * counter stands still.
      */
     clockNow: () => { perfNowMs: number; sampleIndex: number } | undefined;
-    /** The encoder's own figures, sent in End. */
-    encodeStats?: () => { encodeMsPerSecondP50: number; encodeMsPerSecondP95: number };
+    /** The capture's own figures (encoder, voice activity detection), sent in End. */
+    encodeStats?: () => Partial<AudioIngest.CaptureStats>;
     /** Called once when no gateway acknowledged the track `unreachableAfterMs` after the first connection. */
     onUnreachable: () => void;
     unreachableAfterMs?: number;
@@ -145,6 +145,10 @@ export class AudioCaptureUplink {
         return {
             encodeMsPerSecondP50: 0,
             encodeMsPerSecondP95: 0,
+            vad: false,
+            heardSamples: 0,
+            voicedSamples: 0,
+            vadMsPerSecond: 0,
             ...this.options.encodeStats?.(),
             resentBatches: this.resentBatches,
             droppedSamples: this.droppedSamples,

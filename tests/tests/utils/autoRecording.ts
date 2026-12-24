@@ -44,7 +44,13 @@ export type ManifestTrack = {
     timesFromCapture: boolean;
     encoder: string;
     browser: string | null;
-    stats: { resentBatches: number; droppedSamples: number } | null;
+    stats: {
+        resentBatches: number;
+        droppedSamples: number;
+        vad?: boolean;
+        heardSamples?: number;
+        voicedSamples?: number;
+    } | null;
 };
 export type Manifest = { meetingId: string; startedAt: string; endedAt: string; tracks: ManifestTrack[] };
 
