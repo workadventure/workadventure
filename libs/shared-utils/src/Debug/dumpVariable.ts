@@ -16,7 +16,7 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
 
     const queue: QueueItem[] = [{ value: variable, path: "root", depth: 0, parentNode: null }];
     const visited = new Map<unknown, string>();
-    let rootNode = null as OutputNode | null;
+    let rootNode: OutputNode | null = null;
 
     while (queue.length > 0) {
         const { value: originalValue, path, depth, parentNode } = queue.shift()!;
