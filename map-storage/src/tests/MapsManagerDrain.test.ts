@@ -38,6 +38,7 @@ describe("MapsManager shutdown drain", () => {
     });
 
     afterEach(() => {
+        mapsManager.stopAllSaveIntervals();
         vi.useRealTimers();
     });
 
@@ -94,12 +95,26 @@ describe("MapsManager shutdown drain", () => {
         expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(1);
 
         // Mutate the map while write #1 is still in flight, then start drain().
-        await mapsManager.executeCommand("trailing.wam", "example.com", noopCommand);
+        const mutateCommand = {
+            execute: vi.fn(() => {
+                const wam = mapsManager.getWamFile("trailing.wam")?.getWam();
+                if (wam) {
+                    wam.metadata = { name: "mutated-during-save" };
+                }
+                return Promise.resolve();
+            }),
+        } as unknown as Command;
+        await mapsManager.executeCommand("trailing.wam", "example.com", mutateCommand);
         const drainPromise = runDrains(5000);
 
         resolveFirstWrite();
         await drainPromise;
 
         expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(2);
+        expect(fileSystem.writeStringAsFile).toHaveBeenNthCalledWith(
+            2,
+            "trailing.wam",
+            expect.stringContaining("mutated-during-save"),
+        );
     });
 });

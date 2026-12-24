@@ -231,20 +231,19 @@ class MapsManager {
     }
 
     private async flushKey(key: string): Promise<void> {
-        if (
-            (this.dirtyVersions.get(key) ?? 0) <= (this.flushedVersions.get(key) ?? 0) &&
-            !this.savesInFlight.has(key)
+        while (
+            (this.dirtyVersions.get(key) ?? 0) > (this.flushedVersions.get(key) ?? 0) ||
+            this.savesInFlight.has(key)
         ) {
-            return;
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                await this.saveMap(key);
+            } catch (e) {
+                console.error(`[${new Date().toISOString()}] Error saving map ${key} during drain`, e);
+                Sentry.captureException(e);
+                return;
+            }
         }
-        try {
-            await this.saveMap(key);
-        } catch (e) {
-            console.error(`[${new Date().toISOString()}] Error saving map ${key} during drain`, e);
-            Sentry.captureException(e);
-            return;
-        }
-        return this.flushKey(key);
     }
 
     public async drain(): Promise<void> {
