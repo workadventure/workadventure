@@ -147,7 +147,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "Activar/desactivar el teu micròfon",
-            desc: "Activa o talla el teu micròfon perquè altres et sentin durant la discussió.",
         },
         micDisabledByStatus: {
             title: "Micròfon desactivat",
@@ -155,7 +154,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "Activar/desactivar la teva càmera",
-            desc: "Activa o talla la teva càmera per mostrar el teu vídeo als altres participants.",
         },
         camDisabledByStatus: {
             title: "Càmera desactivada",
@@ -179,7 +177,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "Llista de sales",
-            desc: "Explora la llista de sales per veure qui està present i unir-te a una conversa amb un clic.",
         },
         pictureInPicture: {
             title: "Imatge en imatge",

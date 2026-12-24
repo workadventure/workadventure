@@ -145,7 +145,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "تمكين/تعطيل الميكروفون",
-            desc: "قم بتشغيل أو إيقاف الميكروفون بسهولة.",
         },
         micDisabledByStatus: {
             title: "الميكروفون معطل",
@@ -153,7 +152,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "تمكين/تعطيل الكاميرا",
-            desc: "قم بتشغيل أو إيقاف الكاميرا بسهولة.",
         },
         camDisabledByStatus: {
             title: "الكاميرا معطلة",
@@ -177,7 +175,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "قائمة الغرف",
-            desc: "عرض قائمة الغرف المتاحة.",
         },
         pictureInPicture: {
             title: "صورة داخل صورة",
