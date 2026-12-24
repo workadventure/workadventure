@@ -84,6 +84,10 @@ export class MediaPipeTasksVisionWorkerRuntime {
             this.stopStream(message.streamId);
             return;
         }
+        if (message.type === "schedule-tick") {
+            setTimeout(() => this.post({ type: "tick", tickId: message.tickId }), message.delayMs);
+            return;
+        }
         this.messageQueue = this.messageQueue
             .then(async () => {
                 if (message.type === "initialize") {
