@@ -51,7 +51,8 @@ export type TasksVisionWorkerStats = {
     type: "stats";
     delegate: TasksVisionWorkerDelegate;
     model: SegmenterModel;
-    meanSegmentationMs: number;
+    /** Until the GPU is done, see GpuCompletionTimer. Null when no measurement completed in the window. */
+    meanSegmentationMs: number | null;
     fps: number;
     resegmentInterval: number;
 };
