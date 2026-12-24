@@ -22,6 +22,8 @@ class MapsManager {
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private savesInFlight = new Map<string, Promise<void>>();
+    private dirtyVersions = new Map<string, number>();
+    private flushedVersions = new Map<string, number>();
     private mapLastChangeTimestamp: Map<string, number>;
 
     private readonly editionLocks = new LockByKey<string>(
@@ -72,6 +74,7 @@ class MapsManager {
             throw new Error('Could not find WAM file with key "' + mapKey + '"');
         }
         this.mapLastChangeTimestamp.set(mapKey, +new Date());
+        this.dirtyVersions.set(mapKey, (this.dirtyVersions.get(mapKey) ?? 0) + 1);
         if (!this.saveMapIntervals.has(mapKey)) {
             this.startSavingMapInterval(mapKey, this.AUTO_SAVE_INTERVAL_MS);
         }
@@ -208,9 +211,15 @@ class MapsManager {
         if (inFlight) return inFlight;
         const wamFile = this.loadedMaps.get(key);
         if (!wamFile) return Promise.resolve();
-        const promise = fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam())).finally(() => {
-            this.savesInFlight.delete(key);
-        });
+        const targetVersion = this.dirtyVersions.get(key) ?? 0;
+        const promise = fileSystem
+            .writeStringAsFile(key, JSON.stringify(wamFile.getWam()))
+            .then(() => {
+                this.flushedVersions.set(key, Math.max(this.flushedVersions.get(key) ?? 0, targetVersion));
+            })
+            .finally(() => {
+                this.savesInFlight.delete(key);
+            });
         this.savesInFlight.set(key, promise);
         return promise;
     }
@@ -221,17 +230,27 @@ class MapsManager {
         }
     }
 
+    private async flushKey(key: string): Promise<void> {
+        if (
+            (this.dirtyVersions.get(key) ?? 0) <= (this.flushedVersions.get(key) ?? 0) &&
+            !this.savesInFlight.has(key)
+        ) {
+            return;
+        }
+        try {
+            await this.saveMap(key);
+        } catch (e) {
+            console.error(`[${new Date().toISOString()}] Error saving map ${key} during drain`, e);
+            Sentry.captureException(e);
+            return;
+        }
+        return this.flushKey(key);
+    }
+
     public async drain(): Promise<void> {
         const keys = new Set<string>([...this.saveMapIntervals.keys(), ...this.savesInFlight.keys()]);
         this.stopAllSaveIntervals();
-        await Promise.allSettled(
-            Array.from(keys, (key) =>
-                this.saveMap(key).catch((e) => {
-                    console.error(`[${new Date().toISOString()}] Error saving map ${key} during drain`, e);
-                    Sentry.captureException(e);
-                }),
-            ),
-        );
+        await Promise.allSettled(Array.from(keys, (key) => this.flushKey(key)));
     }
 
     private startSavingMapInterval(key: string, intervalMS: number): void {

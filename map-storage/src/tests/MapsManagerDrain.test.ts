@@ -74,4 +74,32 @@ describe("MapsManager shutdown drain", () => {
         await expect(runDrains(5000)).resolves.toBeUndefined();
         expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(1);
     });
+
+    it("flushes trailing edits that arrive while an in-flight save is running", async () => {
+        let resolveFirstWrite!: () => void;
+        vi.mocked(fileSystem.writeStringAsFile)
+            .mockImplementationOnce(
+                () =>
+                    new Promise<void>((resolve) => {
+                        resolveFirstWrite = resolve;
+                    }),
+            )
+            .mockResolvedValueOnce(undefined);
+
+        await mapsManager.getOrLoadWamFile("trailing.wam");
+        await mapsManager.executeCommand("trailing.wam", "example.com", noopCommand);
+
+        // Trigger the 15s interval save so write #1 is in flight.
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(1);
+
+        // Mutate the map while write #1 is still in flight, then start drain().
+        await mapsManager.executeCommand("trailing.wam", "example.com", noopCommand);
+        const drainPromise = runDrains(5000);
+
+        resolveFirstWrite();
+        await drainPromise;
+
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(2);
+    });
 });
