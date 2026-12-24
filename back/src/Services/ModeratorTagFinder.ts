@@ -84,7 +84,9 @@ export class ModeratorTagFinder {
         }
         // Register the properties
         for (const jitsiRoom of jitsiRooms) {
-            const jitsiRoomId = slugifyJitsiRoomName(jitsiRoom.roomName, this.roomId as string, jitsiRoom.noPrefix);
+            // Same as in the front: a room without a name is named after its property.
+            const roomName = jitsiRoom.roomName.trim() || jitsiRoom.id;
+            const jitsiRoomId = slugifyJitsiRoomName(roomName, this.roomId as string, jitsiRoom.noPrefix);
             this._roomModerators.set(jitsiRoomId, jitsiRoom.jitsiRoomAdminTag as string);
         }
     }

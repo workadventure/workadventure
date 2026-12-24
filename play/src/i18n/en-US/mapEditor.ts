@@ -398,6 +398,7 @@ const mapEditor: BaseTranslation = {
         specialTags: {
             customLabel: "Custom",
             mostUsedLabel: "Most used",
+            interactiveLabel: "Interactive",
         },
         categories: {
             seating: "Seating",

@@ -78,6 +78,16 @@ describe("EntitiesCollectionsManager", () => {
         expect(await getItems(manager)).toEqual([{ name: "Chair", category: "seating", prefabIds: ["chair"] }]);
     });
 
+    it("gives an item its properties, with links relative to the collection file", async () => {
+        const collection = collectionV2("a", "a.png");
+        const properties = [{ type: "playAudio", audioLink: "sounds/gong.mp3" }];
+        files["https://a.test/dir/a.json"] = { ...collection, items: [{ ...collection.items[0], properties }] };
+
+        expect((await load().getEntityPrefab("a", "chair"))?.properties).toEqual([
+            { type: "playAudio", audioLink: "https://a.test/dir/sounds/gong.mp3" },
+        ]);
+    });
+
     it("adds, modifies and deletes a custom entity, whatever the moment", async () => {
         files["https://a.test/a.json"] = collectionV2("a", "a.png");
         files[customUrl] = { version: "1.0", collectionName: "custom entities", tags: [], collection: [upload] };
@@ -120,6 +130,13 @@ describe.each(["FurnitureCollection.json", "OfficeCollection.json"])("the defaul
         for (const { variants } of items) {
             expect(new Set(variants.map(({ color, direction }) => `${color} ${direction}`)).size).toBe(variants.length);
         }
+    });
+
+    it("has the sounds of its items", () => {
+        const sounds = items
+            .flatMap(({ properties }) => properties ?? [])
+            .flatMap((property) => (property.type === "playAudio" ? property.audioLink : []));
+        expect(sounds.filter((sound) => !fs.existsSync(path.join(folder, sound)))).toEqual([]);
     });
 
     it("has a category for every item", () => {

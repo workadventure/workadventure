@@ -86,5 +86,5 @@ export const mapExplorationAreasStore = writable<Map<string, AreaPreview> | unde
 export const mapEditorAskToClaimPersonalAreaStore = writable<AreaData | undefined>(undefined);
 
 /** A section of the entity picker. */
-export type EntityPickerSection = "most_used" | "custom" | EntityCategory;
+export type EntityPickerSection = "most_used" | "interactive" | "custom" | EntityCategory;
 export const selectCategoryStore = writable<EntityPickerSection | undefined>(undefined);
