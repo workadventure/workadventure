@@ -6,7 +6,6 @@ import { GameMapProperties } from "@workadventure/map-editor";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import type {
-    EditMapCommandMessage,
     EmoteEventMessage,
     EntityEvent,
     JoinRoomMessage,
@@ -18,7 +17,12 @@ import type {
     SetPlayerDetailsMessage,
     SubToPusherRoomMessage,
 } from "@workadventure/messages";
-import { isMapDetailsData, RefreshRoomMessage, VariableWithTagMessage } from "@workadventure/messages";
+import {
+    EditMapCommandMessage,
+    isMapDetailsData,
+    RefreshRoomMessage,
+    VariableWithTagMessage,
+} from "@workadventure/messages";
 import { Jitsi, type Movable, SpatialMap } from "@workadventure/shared-utils";
 import type { ITiledMap, ITiledMapProperty, Json } from "@workadventure/tiled-map-type-guard";
 import { asError } from "catch-unknown";
@@ -54,6 +58,7 @@ import type { EventSocket, RoomSocket, VariableSocket } from "../RoomManager";
 import { adminApi } from "../Services/AdminApi";
 import { MapLoadingError } from "../Services/MapLoadingError";
 import { getMapStorageClient } from "../Services/MapStorageClient";
+import { gaugeManager } from "../Services/GaugeManager";
 import { emitError, emitErrorOnRoomSocket, endUserConnectionWithReason } from "../Services/MessageHelpers";
 import { findLivekitRoomAdminTag, ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
@@ -1517,6 +1522,10 @@ export class GameRoom implements BrothersFinder {
 
                             this.applyMapStorageCommandToLocalState(editMapCommandMessage)
                                 .then(() => {
+                                    gaugeManager.countEditMapCommand(
+                                        editMapCommandMessage.editMapMessage?.message?.$case ?? "unknown",
+                                        EditMapCommandMessage.encode(editMapCommandMessage).finish().length,
+                                    );
                                     this.dispatchRoomMessage({
                                         message: {
                                             $case: "editMapCommandMessage",
