@@ -21,9 +21,12 @@
     import CameraMenuItem from "../../ActionBar/MenuIcons/CameraMenuItem.svelte";
     import ScreenSharingMenuItem from "../../ActionBar/MenuIcons/ScreenSharingMenuItem.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { bindingKeys, findShortcutAction, shortcutsStore } from "../../../Stores/ShortcutsStore";
+    import { IconDesk } from "../../Icons";
     import { matrixUnreadMessagesCountStore } from "../../../Chat/Stores/UnreadMessagesCountStore";
     import {
         miniWindowAgendaStore,
+        miniWindowDeskStore,
         miniWindowMediaStore,
         miniWindowUsersStore,
         createMiniWindowChat,
@@ -32,6 +35,7 @@
         respondToInvitation,
         setMiniWindowStatus,
         statusDotColor,
+        walkToMyDesk,
         type MiniWindowStatus,
     } from "./desktopMiniWindowState";
     import { chatBadge } from "./miniWindowMessagePreview";
@@ -170,6 +174,33 @@
             });
     }
 
+    // From the click until the player reaches the desk (or the walk fails).
+    let walkingToDesk = $state(false);
+    function goToMyDesk() {
+        if (walkingToDesk) return;
+        walkingToDesk = true;
+        walkToMyDesk()
+            .catch((error: unknown) => {
+                console.error("Error while walking to the personal desk", error);
+                // The app says why (warningMessageStore): bring it to the front.
+                windows.focusMain();
+            })
+            .finally(() => (walkingToDesk = false));
+    }
+
+    // The app only hears the keys of its own window: its "go to my desk" shortcut is heard here too.
+    $effect(() => {
+        const onKeydown = (event: KeyboardEvent) => {
+            if (findShortcutAction(event) !== "walkMyDesk") return;
+            // No instanceof: this window has its own HTMLInputElement.
+            if ((event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+            event.preventDefault();
+            if ($miniWindowDeskStore === "away") goToMyDesk();
+        };
+        ownerDocument.addEventListener("keydown", onKeydown);
+        return () => ownerDocument.removeEventListener("keydown", onKeydown);
+    });
+
     function initials(name: string): string {
         const parts = name.trim().split(/\s+/).filter(Boolean);
         if (parts.length === 0) return "?";
@@ -201,6 +232,10 @@
         "absolute top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xxs leading-none font-bold";
     const count =
         "inline-flex h-4.5 min-w-5 items-center justify-center rounded-full bg-white/10 px-1.5 text-xxs font-bold text-white/60";
+    const deskButton =
+        "inline-flex shrink-0 items-center gap-1.5 bg-secondary font-bold text-white hover:bg-secondary-600 disabled:bg-white/10 disabled:text-white/60";
+    // 9px: the menu's 16px corners less its 6px padding and 1px border.
+    const menuRow = "flex w-full items-center gap-2.5 rounded-[9px] p-2 text-start text-white hover:bg-white/10";
     const listRow = "flex items-center gap-2.5 rounded px-2 py-1.5 hover:bg-white/5";
     const rowButton =
         "inline-flex size-7 items-center justify-center rounded text-white/60 hover:bg-white/10 hover:text-white [&>svg]:size-3.75";
@@ -408,17 +443,13 @@
 
     {#if statusMenuOpen}
         <div
-            class="absolute top-[46px] right-2.5 z-40 min-w-44 rounded-md border border-solid border-white/15 bg-contrast p-1.5 shadow-xl"
+            class="absolute top-[46px] right-2.5 z-40 w-56 rounded-2xl border border-solid border-white/15 bg-contrast p-1.5 shadow-xl"
             role="menu"
         >
             {#each statusChoices as choice (choice.status)}
                 {@const current = !media.statusLocked && media.status === choice.status}
                 <button
-                    class={[
-                        "flex w-full items-center gap-2.5 rounded p-2 text-start text-white hover:bg-white/10",
-                        current && "font-bold",
-                        media.statusLocked && "pointer-events-none opacity-40",
-                    ]}
+                    class={[menuRow, current && "font-bold", media.statusLocked && "pointer-events-none opacity-40"]}
                     role="menuitemradio"
                     aria-checked={media.status === choice.status}
                     type="button"
@@ -428,14 +459,53 @@
                         statusMenuOpen = false;
                     }}
                 >
-                    <span class="size-2.5 shrink-0 rounded-full" style:background-color={statusDotColor(choice.status)}
-                    ></span>
+                    <span class="flex w-4 shrink-0 justify-center"
+                        ><span class="size-2.5 rounded-full" style:background-color={statusDotColor(choice.status)}
+                        ></span></span
+                    >
                     <span>{choice.label()}</span>
                     {#if current}<span class="ms-auto text-white/60">✓</span>{/if}
                 </button>
             {/each}
             {#if media.statusLocked}
                 <div class="px-2 pt-2 pb-1 text-xxs text-white/40">{$LL.desktop.miniWindow.statusLocked()}</div>
+            {/if}
+            {#if $miniWindowDeskStore !== "none"}
+                {@const away = $miniWindowDeskStore === "away" && !walkingToDesk}
+                <div class="mx-2 my-1.5 h-px bg-white/10" role="separator"></div>
+                <button
+                    class="{menuRow} disabled:pointer-events-none disabled:text-white/60"
+                    role="menuitem"
+                    type="button"
+                    disabled={!away}
+                    data-testid="mini-window-status-my-desk"
+                    onclick={goToMyDesk}
+                >
+                    <IconDesk class="size-4 shrink-0" aria-hidden="true" />
+                    <span class="flex min-w-0 flex-col">
+                        <span
+                            >{walkingToDesk
+                                ? $LL.desktop.miniWindow.goingToMyDesk()
+                                : away
+                                  ? $LL.actionbar.personalDesk.label()
+                                  : $LL.desktop.miniWindow.atMyDesk()}</span
+                        >
+                        {#if away && inMeeting}
+                            <span class="text-xxs text-white/70">{$LL.desktop.miniWindow.leavesMeeting()}</span>
+                        {/if}
+                    </span>
+                    {#if away && $shortcutsStore.walkMyDesk}
+                        {@const shift = $LL.menu.shortcuts.keyNames.shift()}
+                        <span class="ms-auto flex shrink-0 gap-0.5">
+                            {#each bindingKeys($shortcutsStore.walkMyDesk, shift) as key (key)}
+                                <kbd
+                                    class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded bg-white/10 px-1 font-sans text-xxs font-bold text-white"
+                                    >{key}</kbd
+                                >
+                            {/each}
+                        </span>
+                    {/if}
+                </button>
             {/if}
         </div>
     {/if}
@@ -531,7 +601,25 @@
                                 ? $LL.desktop.miniWindow.you()
                                 : user.name || $LL.desktop.miniWindow.someone()}</span
                         >
-                        {#if user.isSelf}
+                        {#if user.isSelf && $miniWindowDeskStore !== "none"}
+                            <button
+                                class="{deskButton} h-6.5 rounded px-2 text-xxs"
+                                type="button"
+                                disabled={$miniWindowDeskStore === "here" || walkingToDesk}
+                                title={inMeeting
+                                    ? $LL.desktop.miniWindow.leaveMeetingForMyDesk()
+                                    : $LL.actionbar.personalDesk.label()}
+                                data-testid="mini-window-my-desk"
+                                onclick={goToMyDesk}
+                            >
+                                <IconDesk class="size-3.5 shrink-0" aria-hidden="true" />
+                                {walkingToDesk
+                                    ? $LL.desktop.miniWindow.goingToMyDesk()
+                                    : $miniWindowDeskStore === "here"
+                                      ? $LL.desktop.miniWindow.atMyDesk()
+                                      : $LL.desktop.miniWindow.myDesk()}
+                            </button>
+                        {:else if user.isSelf}
                             <span class="shrink-0 text-xxs text-white/40">{$LL.desktop.miniWindow.youChip()}</span>
                         {:else}
                             <div class="hidden shrink-0 gap-0.5 group-hover:flex">
