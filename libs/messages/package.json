@@ -24,7 +24,7 @@
   "devDependencies": {
     "@types/node": "^25.9.1",
     "tsx": "^4.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "zod-to-json-schema": "^3.25.2"
   },
   "files": [

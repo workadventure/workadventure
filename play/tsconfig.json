@@ -9,6 +9,8 @@
     "sourceMap": true,
     "inlineSources": true,
     "declaration": false,
+    // vite.config.ts imports a file from ../libs/messages
+    "rootDir": "..",
     "outDir": "./dist/public",
 
     "strict": true,
