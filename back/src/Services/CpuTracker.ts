@@ -21,6 +21,15 @@ function parsePositiveInt(raw: string | undefined): number | undefined {
     return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+function quotaToCapacity(quotaStr: string | undefined, periodStr: string | undefined): number {
+    const quota = parsePositiveInt(quotaStr);
+    const period = parsePositiveInt(periodStr);
+    if (quota !== undefined && period !== undefined) {
+        return Math.min(1, quota / period);
+    }
+    return 1;
+}
+
 export function parseCgroupCpuCapacity(readFile: (path: string) => string | undefined = readOptionalFile): number {
     const v2Raw = readFile(CGROUP_V2_CPU_MAX);
     if (v2Raw !== undefined) {
@@ -28,12 +37,7 @@ export function parseCgroupCpuCapacity(readFile: (path: string) => string | unde
         if (quotaStr === "max") {
             return 1;
         }
-        const quota = parsePositiveInt(quotaStr);
-        const period = parsePositiveInt(periodStr);
-        if (quota !== undefined && period !== undefined) {
-            return Math.min(1, quota / period);
-        }
-        return 1;
+        return quotaToCapacity(quotaStr, periodStr);
     }
 
     const v1QuotaRaw = readFile(CGROUP_V1_QUOTA)?.trim();
@@ -41,13 +45,7 @@ export function parseCgroupCpuCapacity(readFile: (path: string) => string | unde
     if (v1QuotaRaw === "-1") {
         return 1;
     }
-    const v1Quota = parsePositiveInt(v1QuotaRaw);
-    const v1Period = parsePositiveInt(v1PeriodRaw);
-    if (v1Quota !== undefined && v1Period !== undefined) {
-        return Math.min(1, v1Quota / v1Period);
-    }
-
-    return 1;
+    return quotaToCapacity(v1QuotaRaw, v1PeriodRaw);
 }
 
 function secNSec2ms(secNSec: Array<number> | number) {
