@@ -3,7 +3,6 @@
 export function dumpVariable(variable: unknown, customReplacer?: (value: unknown, path: string) => unknown): string {
     type QueueItem = {
         value: unknown;
-        originalValue: unknown;
         path: string;
         depth: number;
         parentNode: OutputNode | null;
@@ -15,9 +14,9 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
         depth: number;
     }
 
-    const queue: QueueItem[] = [{ value: variable, originalValue: variable, path: "root", depth: 0, parentNode: null }];
+    const queue: QueueItem[] = [{ value: variable, path: "root", depth: 0, parentNode: null }];
     const visited = new Map<unknown, string>();
-    let rootNode: OutputNode | null = null;
+    let rootNode = null as OutputNode | null;
 
     while (queue.length > 0) {
         const { value: originalValue, path, depth, parentNode } = queue.shift()!;
@@ -27,50 +26,18 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
             value = customReplacer(value, path);
         }
 
-        let line: string;
-
         if (typeof value === "function") {
             // Handle functions by outputting a placeholder without the body
             const functionName = value.name ? `: ${value.name}` : "";
-            line = `${path}: [Function${functionName}]`;
-            const currentNode: OutputNode = {
-                line,
-                children: [],
-                depth,
-            };
-            if (parentNode) {
-                parentNode.children.push(currentNode);
-            } else {
-                rootNode = currentNode;
-            }
+            addNode(`${path}: [Function${functionName}]`, depth, parentNode);
         } else if (value !== null && typeof value === "object") {
             if (visited.has(value)) {
                 const originalPath = visited.get(value);
-                line = `${path}: [Circular Reference to ${originalPath}]`;
-                const currentNode: OutputNode = {
-                    line,
-                    children: [],
-                    depth,
-                };
-                if (parentNode) {
-                    parentNode.children.push(currentNode);
-                } else {
-                    rootNode = currentNode;
-                }
+                addNode(`${path}: [Circular Reference to ${originalPath}]`, depth, parentNode);
             } else {
                 visited.set(value, path);
                 const typeName = getTypeName(value);
-                line = `${path}: ${typeName}`;
-                const currentNode: OutputNode = {
-                    line,
-                    children: [],
-                    depth,
-                };
-                if (parentNode) {
-                    parentNode.children.push(currentNode);
-                } else {
-                    rootNode = currentNode;
-                }
+                const currentNode = addNode(`${path}: ${typeName}`, depth, parentNode);
 
                 // Enqueue child properties based on type
                 if (value instanceof Map) {
@@ -94,7 +61,6 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
 
                         queue.push({
                             value: val,
-                            originalValue: val,
                             path: keyPath,
                             depth: depth + 1,
                             parentNode: currentNode,
@@ -106,7 +72,6 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
                     for (const item of value) {
                         queue.push({
                             value: item,
-                            originalValue: item,
                             path: `${path}[${index}]`,
                             depth: depth + 1,
                             parentNode: currentNode,
@@ -118,7 +83,6 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
                     for (const item of value) {
                         queue.push({
                             value: item,
-                            originalValue: item,
                             path: `${path}[${index}]`,
                             depth: depth + 1,
                             parentNode: currentNode,
@@ -131,7 +95,6 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
                         if (Object.prototype.hasOwnProperty.call(value, key)) {
                             queue.push({
                                 value: (value as any)[key],
-                                originalValue: (value as any)[key],
                                 path: `${path}.${key}`,
                                 depth: depth + 1,
                                 parentNode: currentNode,
@@ -142,17 +105,7 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
             }
         } else {
             // Handle primitive values
-            line = `${path}: ${String(value)}`;
-            const currentNode: OutputNode = {
-                line,
-                children: [],
-                depth,
-            };
-            if (parentNode) {
-                parentNode.children.push(currentNode);
-            } else {
-                rootNode = currentNode;
-            }
+            addNode(`${path}: ${String(value)}`, depth, parentNode);
         }
     }
 
@@ -174,6 +127,16 @@ export function dumpVariable(variable: unknown, customReplacer?: (value: unknown
     return outputLines.join("\n");
 
     // Helper functions
+    function addNode(line: string, depth: number, parentNode: OutputNode | null): OutputNode {
+        const node: OutputNode = { line, children: [], depth };
+        if (parentNode) {
+            parentNode.children.push(node);
+        } else {
+            rootNode = node;
+        }
+        return node;
+    }
+
     function isIterable(obj: unknown): obj is Iterable<unknown> {
         return obj != null && typeof (obj as any)[Symbol.iterator] === "function";
     }
