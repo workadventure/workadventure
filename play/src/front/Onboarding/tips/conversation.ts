@@ -1,4 +1,4 @@
-import { derived, get } from "svelte/store";
+import { derived, get, readable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { LL } from "../../../i18n/i18n-svelte";
 // First: the stores import each other, and another one first would be read before it is initialized.
@@ -74,6 +74,36 @@ export const annotateTip: BuiltinOnboardingItem = {
             side: "top",
             title: () => get(LL).onboarding.conversation.annotate.title(),
             text: () => get(LL).onboarding.conversation.annotate.text(),
+        },
+    ],
+};
+
+/**
+ * On the pencil of the desktop app's meeting bar, which shows while the user shares their screen. It renders in the
+ * bar's own window, outside the app. The pencil is greyed while a window is shared: the text says so, and a click on
+ * it then does not end the tip.
+ */
+export const desktopAnnotateTip: BuiltinOnboardingItem = {
+    id: "wa.conversation.desktopAnnotate",
+    kind: "tour",
+    title: () => get(LL).onboarding.conversation.desktopAnnotate.title(),
+    // Only the desktop app has the bar: a browser does not list it in the Help menu.
+    // Read on subscribe: this module also loads where there is no window (tests).
+    audience: { allowed: readable(false, (set) => set(window.WAD?.desktop !== undefined)) },
+    when: { minDaysSinceFirstVisit: 2, onAnchor: "meetingBar.annotate" },
+    // Always while sharing: the bar only shows then, and the shared screen does not capture it.
+    startWhen: offStage,
+    skipIfUsed: ["meeting.annotation.started"],
+    steps: [
+        {
+            type: "popover",
+            anchor: "meetingBar.annotate",
+            side: "top",
+            title: () => get(LL).onboarding.conversation.desktopAnnotate.title(),
+            text: () =>
+                get(LL).onboarding.conversation.desktopAnnotate.text({
+                    switchShare: get(LL).desktop.meetingBar.switchSharedScreen(),
+                }),
         },
     ],
 };

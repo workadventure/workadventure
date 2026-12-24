@@ -21,10 +21,15 @@
     } from "../../../Stores/MyMediaStore";
     import { activeScreenShareSourceStore, startScreenShareWithSource } from "../../../Stores/ScreenSharingStore";
     import { localUserStore } from "../../../Connection/LocalUserStore";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
+    import { floatingUiComponents } from "../../../Utils/svelte-floatingui-show";
+    import FloatingUiPopupList from "../../Util/FloatingUiPopupList.svelte";
+    import OnboardingPopover from "../../Onboarding/OnboardingPopover.svelte";
     import { LL } from "../../../../i18n/i18n-svelte";
     import MicrophoneMenuItem from "../../ActionBar/MenuIcons/MicrophoneMenuItem.svelte";
     import CameraMenuItem from "../../ActionBar/MenuIcons/CameraMenuItem.svelte";
     import ScreenSharingMenuItem from "../../ActionBar/MenuIcons/ScreenSharingMenuItem.svelte";
+    import { observeElementSize } from "./childWindow";
     import {
         IconCamera,
         IconCheck,
@@ -71,6 +76,25 @@
     // The width the desktop app opens the window at: the panels fill it.
     const EXPANDED_WIDTH = 680;
 
+    // An onboarding tip on a button of the bar renders in this window, above the pill: the window grows to fit it.
+    let tipShown = $derived(
+        [...$floatingUiComponents.values()].some(
+            (popup) => popup.ownerDocument === ownerDocument && popup.componentType === OnboardingPopover,
+        ),
+    );
+    let tipHeight = $state(0);
+    // The tip's width (w-72) and the 1rem margins of its max width.
+    const TIP_WIDTH = 320;
+    $effect(() => {
+        if (!tipShown) {
+            tipHeight = 0;
+            return;
+        }
+        const tip = ownerDocument.querySelector<HTMLElement>("[data-onboarding-popover]");
+        if (!tip) return;
+        return observeElementSize(tip, (_width, height) => (tipHeight = height));
+    });
+
     let menuOpen = $state(false);
     let pickerOpen = $state(false);
     let devicesOpen = $state(false);
@@ -94,11 +118,19 @@
     let pillElement: HTMLDivElement | undefined = $state();
     function fitWindow() {
         const expanded = menuOpen || pickerOpen || devicesOpen;
+        // Read before the early return: the effect only re-runs on what it read.
+        const tip = tipShown;
+        const tipH = tipHeight;
         const win = ownerDocument.defaultView;
         if (!win || win.outerWidth === 0 || !pillElement) return;
-        const height = expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
+        // Only as big as the tip: the pixels around it would swallow the clicks meant for the shared screen.
+        const height = expanded
+            ? EXPANDED_HEIGHT
+            : tip
+              ? Math.min(EXPANDED_HEIGHT, COLLAPSED_HEIGHT + tipH)
+              : COLLAPSED_HEIGHT;
         // + the 4px padding on each side of the pill's row.
-        const width = expanded ? EXPANDED_WIDTH : pillElement.offsetWidth + 8;
+        const width = expanded ? EXPANDED_WIDTH : Math.max(pillElement.offsetWidth + 8, tip ? TIP_WIDTH : 0);
         if (win.outerHeight === height && win.outerWidth === width) return;
         const left = Math.round(win.screenX + (win.outerWidth - width) / 2);
         const bottom = win.screenY + win.outerHeight;
@@ -423,6 +455,7 @@
                           ? 'cursor-not-allowed opacity-40'
                           : 'hover:bg-white/10'}"
                     data-testid="desktop-annotate"
+                    {@attach onboarding("meetingBar.annotate")}
                     title={annotateUnavailable
                         ? $LL.desktop.meetingBar.annotateScreenOnly()
                         : $LL.desktop.meetingBar.annotate()}
@@ -474,3 +507,5 @@
         </div>
     </div>
 </div>
+
+<FloatingUiPopupList targetDocument={ownerDocument} />

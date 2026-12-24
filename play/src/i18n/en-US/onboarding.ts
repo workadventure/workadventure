@@ -57,6 +57,7 @@ export default {
         inUserList: "In the user list",
         inChat: "In the chat",
         inWokaMenu: "When you click someone on the map",
+        inMeetingBar: "On the desktop app's bar, while you share your screen",
         notHere: "Not available here right now",
         // A toggle: the item starts when its target shows up.
         remindMe: "Remind me",
@@ -104,6 +105,10 @@ export default {
         annotate: {
             title: "Draw on the shared screen",
             text: "Click the pencil to point at something or draw. Everyone in the conversation sees it live.",
+        },
+        desktopAnnotate: {
+            title: "Draw on what you share",
+            text: "Click the pencil to point at something or draw on your screen: the people watching see it live. It works on a whole screen: if you share a window, choose a screen in **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Ask to speak",
