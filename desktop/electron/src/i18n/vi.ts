@@ -39,6 +39,8 @@ const vi: NativeStrings = {
         "Liên kết này chưa đầy đủ hoặc chứa tên người dùng hay mật khẩu. Hãy sao chép liên kết phòng từ lời mời của bạn.",
     "landing.urlNotAllowed":
         "Địa chỉ này không nằm trên máy chủ WorkAdventure mà ứng dụng nhận biết. Hãy kiểm tra liên kết hoặc hỏi quản trị viên của bạn.",
+    "landing.unreachable":
+        "Không thể kết nối tới {host} ({code}). Hãy kiểm tra kết nối Internet, VPN hoặc tường lửa của bạn, rồi thử lại.",
     "landing.trustTitle": "Thêm máy chủ này?",
     "landing.trustBody":
         "{origin} không phải là máy chủ WorkAdventure mà ứng dụng biết. Chỉ thêm máy chủ bạn tin cậy, chẳng hạn máy chủ của công ty bạn.",

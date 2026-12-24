@@ -39,6 +39,8 @@ const hsb: NativeStrings = {
         "Tutón wotkaz je njedospołny abo wobsahuje wužiwarske mjeno abo hesło. Kopěrujće wotkaz ruma z wašeho přeprošenja.",
     "landing.urlNotAllowed":
         "Tuta adresa njeje na serwerje WorkAdventure, kotryž aplikacija znaje. Přepruwujće wotkaz abo so swojeho administratora prašejće.",
+    "landing.unreachable":
+        "{host} njeda so docpěć ({code}). Přepruwujće swój internetny zwisk, VPN abo firewall a spytajće hišće raz.",
     "landing.trustTitle": "Tutón serwer přidać?",
     "landing.trustBody":
         "{origin} njeje serwer WorkAdventure, kotryž aplikacija znaje. Přidajće jenož serwer, kotremuž dowěrjeće, na přikład serwer wašeho předewzaća.",

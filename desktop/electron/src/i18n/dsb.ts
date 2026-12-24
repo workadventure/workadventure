@@ -39,6 +39,8 @@ const dsb: NativeStrings = {
         "Toś ten wótkaz njejo dopołny abo wopśimujo wužywaŕske mě abo gronidło. Kopěrujśo wótkaz śpy z Wašeje pśepšosynki.",
     "landing.urlNotAllowed":
         "Toś ta adresa njejo na serwerje WorkAdventure, kótaryž aplikacija znajo. Pśeglědajśo wótkaz abo se pšašajśo swójogo administratora.",
+    "landing.unreachable":
+        "{host} njedajo se dojśpiś ({code}). Pśeglědajśo swój internetny zwisk, VPN abo firewall a wopytajśo hyšći raz.",
     "landing.trustTitle": "Toś ten serwer pśidaś?",
     "landing.trustBody":
         "{origin} njejo serwer WorkAdventure, kótaryž aplikacija znajo. Pśidajśo jano serwer, kótaremuž dowěrjaśo, na pśikład serwer wašogo pśedewześa.",
