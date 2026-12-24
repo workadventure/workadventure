@@ -11,6 +11,7 @@ import {
     type LoadReport,
 } from "@workadventure/noise-suppression/deepfilternet";
 import type { NoiseSuppressionEngine } from "../../Connection/LocalUserStore";
+import { SLOW_CONTEXT_WINDOW_MS, SlowContextRule } from "./SlowContextRule";
 
 export interface NoiseSuppressionStatusMessage {
     status: "initializing" | "ready" | "error";
@@ -49,6 +50,8 @@ export class NoiseSuppressionTransformer {
     private destinationNode: MediaStreamAudioDestinationNode | undefined;
     private outputTrack: MediaStreamTrack | undefined;
     private inputTrack: MediaStreamTrack | undefined;
+    private readonly slowContextRule = new SlowContextRule();
+    private slowContextTimer: ReturnType<typeof setInterval> | undefined;
 
     constructor(options: NoiseSuppressionTransformerOptions) {
         this.engine = options.engine;
@@ -119,11 +122,16 @@ export class NoiseSuppressionTransformer {
 
         this.outputTrack = outputTrack;
         this.inputTrack = inputTrack;
+        this.checkContextPace();
+        this.slowContextTimer = setInterval(this.checkContextPace, SLOW_CONTEXT_WINDOW_MS);
 
         return outputTrack;
     }
 
     public stop(): void {
+        clearInterval(this.slowContextTimer);
+        this.slowContextRule.reset();
+
         const workletNode = this.workletHandle?.node;
 
         if (this.sourceNode && workletNode) {
@@ -238,7 +246,29 @@ export class NoiseSuppressionTransformer {
         this.onStatusChange?.({ status: "error", message: "The noise suppression AudioWorklet processor failed." });
     };
 
+    /**
+     * The context misses its render deadlines: the voice we send has holes. The engine's own `onOverload` only times
+     * its model, not what else slows the audio thread down. Hand over like any other failure.
+     */
+    private readonly checkContextPace = (): void => {
+        if (this.audioContext.state !== "running") {
+            this.slowContextRule.reset();
+            return;
+        }
+        const lostShare = this.slowContextRule.push(performance.now(), this.audioContext.currentTime * 1000);
+        if (lostShare === undefined) {
+            return;
+        }
+        clearInterval(this.slowContextTimer);
+        this.lastProcessorStatus = "error";
+        this.onStatusChange?.({
+            status: "error",
+            message: `Noise suppression cannot keep up on this device (${Math.round(lostShare * 100)} % of the voice lost).`,
+        });
+    };
+
     private readonly resumeIfSuspended = (): void => {
+        this.slowContextRule.reset();
         if (this.audioContext.state !== "suspended" || !this.outputTrack) {
             return;
         }
