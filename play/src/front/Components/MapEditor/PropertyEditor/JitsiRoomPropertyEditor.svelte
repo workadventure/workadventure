@@ -115,7 +115,7 @@
                             max={85}
                             placeholder="50"
                             bind:value={property.width}
-                            onchange={onValueChange}
+                            oncommit={onValueChange}
                             variant="secondary"
                             buttonShape="square"
                         />
