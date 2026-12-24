@@ -4,7 +4,7 @@ export default [
     ...generateConfig(import.meta.dirname),
     {
         rules: {
-            // Custom rules for map-editor goes here.
+            // Custom rules for store-utils goes here.
         }
     }
 ];

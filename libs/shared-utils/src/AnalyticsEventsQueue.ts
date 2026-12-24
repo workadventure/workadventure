@@ -32,11 +32,7 @@ export type AnalyticsEventsQueueStats = {
     flushErrors: number;
 };
 
-/**
- * Derived from the schema Swagger publishes, rather than written out again here:
- * the two used to be separate declarations that could disagree without anything
- * noticing.
- */
+/** Derived from the schema Swagger publishes, so that the two cannot disagree. */
 export type AnalyticsEventsBatch = AnalyticsEventsBatchPayload;
 
 export type AnalyticsEventsHttpPost = (
@@ -349,9 +345,8 @@ export class AnalyticsEventsQueue {
     }
 
     private retryDelayMs(attempt = 0): number {
-        // Exponential backoff with full-jitter, capped at RETRY_MAX_DELAY_MS.
-        // attempt is 0-based. attempt=0 ⇒ ~RETRY_BASE_DELAY_MS,
-        // attempt=1 ⇒ up to 2x, attempt=2 ⇒ up to 4x, …
+        // Exponential backoff capped at RETRY_MAX_DELAY_MS, plus a small random jitter.
+        // attempt is 0-based: RETRY_BASE_DELAY_MS, then 2x, then 4x, …
         const exponential = Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, RETRY_MAX_DELAY_MS);
         const jitter =
             RETRY_JITTER_MIN_MS + Math.floor(this.random() * (RETRY_JITTER_MAX_MS - RETRY_JITTER_MIN_MS + 1));
