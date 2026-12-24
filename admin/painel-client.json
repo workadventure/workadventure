@@ -1,0 +1,17 @@
+{
+    "clientId": "painel",
+    "name": "Painel de cadastro",
+    "enabled": true,
+    "protocol": "openid-connect",
+    "publicClient": false,
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "serviceAccountsEnabled": true,
+    "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email", "kc-admin-api"],
+    "redirectUris": ["https://painel.work.solutionsti.com.br/callback", "https://work.solutionsti.com.br/"],
+    "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://painel.work.solutionsti.com.br/login"
+    }
+}
