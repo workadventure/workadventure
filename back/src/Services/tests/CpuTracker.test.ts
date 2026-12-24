@@ -99,4 +99,25 @@ describe("CpuTracker", () => {
         expect(tracker.getCpuPercent()).toBe(90);
         expect(tracker.isOverHeating()).toBe(true);
     });
+
+    it("does not overheat for the same CPU usage when capacity is 1.0 core", () => {
+        vi.useFakeTimers();
+
+        let nowNs = 0n;
+        vi.spyOn(process.hrtime, "bigint").mockImplementation(() => nowNs);
+        vi.spyOn(process, "cpuUsage").mockImplementation((prev?: NodeJS.CpuUsage) => {
+            if (prev) {
+                return { user: 45_000, system: 0 };
+            }
+            return { user: 0, system: 0 };
+        });
+
+        tracker = new CpuTracker(1.0);
+
+        nowNs = 100_000_000n;
+        vi.advanceTimersByTime(100);
+
+        expect(tracker.getCpuPercent()).toBe(45);
+        expect(tracker.isOverHeating()).toBe(false);
+    });
 });
