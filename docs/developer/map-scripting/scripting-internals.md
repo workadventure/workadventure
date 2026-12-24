@@ -8,8 +8,8 @@ Internally, scripts are always loaded inside `iframes`.
 
 You can load a script:
 
-1. Using the [`script` property in your map properties](index.md#adding-a-script-in-the-map)
-2. or from an iframe [opened as a co-website](index.md#adding-a-script-in-an-iframe) or [embedded in the map](/map-building/tiled-editor/website-in-map) or [attached to the UI](references/api-ui#content-manage-fixed-iframes)
+1. Using the [`script` property in your map properties](/developer/map-scripting/#adding-a-script-in-the-map)
+2. or from an iframe [opened as a co-website](/developer/map-scripting/#adding-a-script-in-an-iframe) or [embedded in the map](/map-building/tiled-editor/website-in-map) or [attached to the UI](references/api-ui#manage-fixed-iframes)
 
 ## Script restrictions
 
@@ -19,7 +19,7 @@ WorkAdventure will generate an iframe, and will load the script inside this ifra
 Things you should know:
 
 :::caution
-The [iframe is sandboxed](https://blog.dareboost.com/en/2015/07/securing-iframe-sandbox-attribute/)
+The [iframe is sandboxed](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox)
 :::
 
 This means that the iframe is generated with:
