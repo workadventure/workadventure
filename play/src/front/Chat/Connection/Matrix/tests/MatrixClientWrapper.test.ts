@@ -3,7 +3,12 @@ import type { ICreateClientOpts } from "matrix-js-sdk";
 import { MatrixError } from "matrix-js-sdk";
 import type { SecretStorageKeyDescriptionAesV1 } from "matrix-js-sdk/lib/secret-storage";
 import type { MatrixClientWrapperInterface, MatrixLocalUserStore } from "../MatrixClientWrapper";
-import { InvalidLoginTokenError, MatrixClientWrapper, MissingMatrixCredentialsError } from "../MatrixClientWrapper";
+import {
+    InvalidLoginTokenError,
+    UnexpectedMatrixAccountError,
+    MatrixClientWrapper,
+    MissingMatrixCredentialsError,
+} from "../MatrixClientWrapper";
 import { matrixSecurity } from "../MatrixSecurity";
 import { modals } from "@wa-modals";
 
@@ -122,6 +127,7 @@ describe("MatrixClientWrapper", () => {
                     matrixUserId: "",
                 }),
                 getMatrixAccessToken: vi.fn().mockReturnValue("accessToken"),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("myUuid"),
                 getMatrixUserId: vi.fn().mockReturnValue(null),
             };
 
@@ -151,6 +157,7 @@ describe("MatrixClientWrapper", () => {
                     matrixUserId: "",
                 }),
                 getMatrixAccessToken: vi.fn().mockReturnValue("accessToken"),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("myUuid"),
                 getMatrixUserId: vi.fn().mockReturnValue("matrixUserId"),
                 getMatrixDeviceId: vi.fn().mockReturnValue(null),
             };
@@ -183,6 +190,7 @@ describe("MatrixClientWrapper", () => {
                 ...basicLocalUserStoreMock,
                 getMatrixUserId: vi.fn().mockReturnValue("userID"),
                 getMatrixAccessToken: vi.fn().mockReturnValue("accessToken"),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("myUuid"),
                 getMatrixStoresNeedClearing: vi.fn().mockReturnValue(true),
                 getLocalUser: vi.fn().mockReturnValue({
                     uuid: "myUuid",
@@ -225,6 +233,7 @@ describe("MatrixClientWrapper", () => {
                     matrixUserId: "",
                 }),
                 getMatrixAccessToken: vi.fn().mockReturnValue(accessToken),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("myUuid"),
                 getMatrixRefreshToken: vi.fn().mockReturnValue(refreshToken),
                 getMatrixUserId: vi.fn().mockReturnValue(userId),
                 getMatrixDeviceId: vi.fn().mockReturnValue(deviceId),
@@ -279,6 +288,7 @@ describe("MatrixClientWrapper", () => {
                     matrixUserId: userId,
                 }),
                 getMatrixAccessToken: vi.fn().mockReturnValue(accessToken),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("myUuid"),
                 getMatrixRefreshToken: vi.fn().mockReturnValue(refreshToken),
                 getMatrixUserId: vi.fn().mockReturnValue(userId),
                 getMatrixDeviceId: vi.fn().mockReturnValue(deviceId),
@@ -376,6 +386,41 @@ describe("MatrixClientWrapper", () => {
             await new MatrixClientWrapper("testUrl", localUserStoreMock, createClient).exchangeLoginToken("LoginToken");
 
             expect(localUserStoreMock.setMatrixStoresNeedClearing).not.toHaveBeenCalled();
+        });
+
+        it("should log out and never store the session of another account than the expected one", async () => {
+            const loginRequest = vi.fn().mockResolvedValue(loginResponse);
+            const logout = vi.fn().mockResolvedValue({});
+            const createClient = vi.fn().mockReturnValue({ loginRequest, logout });
+            const localUserStoreMock: MatrixLocalUserStore = { ...basicLocalUserStoreMock };
+
+            await expect(
+                new MatrixClientWrapper("testUrl", localUserStoreMock, createClient).exchangeLoginToken(
+                    "LoginToken",
+                    [0, 0],
+                    "bob",
+                ),
+            ).rejects.toBeInstanceOf(UnexpectedMatrixAccountError);
+
+            // Not retried: the token is spent.
+            expect(loginRequest).toHaveBeenCalledOnce();
+            expect(createClient).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "accessToken" }));
+            expect(logout).toHaveBeenCalledOnce();
+            expect(localUserStoreMock.setMatrixUserId).not.toHaveBeenCalled();
+            expect(localUserStoreMock.setMatrixAccessToken).not.toHaveBeenCalled();
+        });
+
+        it("should store the session of the expected account", async () => {
+            const createClient = vi.fn().mockReturnValue({ loginRequest: vi.fn().mockResolvedValue(loginResponse) });
+            const localUserStoreMock: MatrixLocalUserStore = { ...basicLocalUserStoreMock };
+
+            await new MatrixClientWrapper("testUrl", localUserStoreMock, createClient).exchangeLoginToken(
+                "LoginToken",
+                [],
+                "alice",
+            );
+
+            expect(localUserStoreMock.setMatrixUserId).toHaveBeenCalledWith("@alice:example.org");
         });
 
         it("should give up at once when the homeserver refuses the token", async () => {
@@ -482,6 +527,47 @@ describe("MatrixClientWrapper", () => {
             ).rejects.toThrow("Failed to fetch");
 
             expect(localUserStoreMock.clearMatrixSession).not.toHaveBeenCalled();
+        });
+    });
+    describe("dropSessionOfAnotherUser on init", () => {
+        /* eslint-disable @typescript-eslint/unbound-method */
+        it("should log out and clear the session another WorkAdventure user opened", async () => {
+            const logout = vi.fn().mockResolvedValue({});
+            const createClient = vi.fn().mockReturnValue({ ...basicMockClient, logout });
+            const localUserStoreMock: MatrixLocalUserStore = {
+                ...basicLocalUserStoreMock,
+                getLocalUser: vi.fn().mockReturnValue({ uuid: "bob" }),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("alice"),
+                getMatrixAccessToken: vi.fn().mockReturnValue("alicesToken"),
+                clearMatrixSession: vi.fn(),
+            };
+
+            await new MatrixClientWrapper("testUrl", localUserStoreMock, createClient)
+                .initMatrixClient()
+                .catch(() => undefined);
+
+            expect(createClient.mock.calls[0][0]).toMatchObject({ accessToken: "alicesToken" });
+            expect(logout).toHaveBeenCalledOnce();
+            expect(localUserStoreMock.clearMatrixSession).toHaveBeenCalledOnce();
+        });
+
+        it("should clear the session even when the logout fails", async () => {
+            const createClient = vi
+                .fn()
+                .mockReturnValue({ ...basicMockClient, logout: vi.fn().mockRejectedValue(new Error("offline")) });
+            const localUserStoreMock: MatrixLocalUserStore = {
+                ...basicLocalUserStoreMock,
+                getLocalUser: vi.fn().mockReturnValue({ uuid: "bob" }),
+                getMatrixSessionOwner: vi.fn().mockReturnValue("alice"),
+                getMatrixAccessToken: vi.fn().mockReturnValue("alicesToken"),
+                clearMatrixSession: vi.fn(),
+            };
+
+            await new MatrixClientWrapper("testUrl", localUserStoreMock, createClient)
+                .initMatrixClient()
+                .catch(() => undefined);
+
+            expect(localUserStoreMock.clearMatrixSession).toHaveBeenCalledOnce();
         });
     });
 });
