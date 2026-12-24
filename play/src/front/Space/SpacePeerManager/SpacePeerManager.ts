@@ -30,6 +30,7 @@ import { gameManager } from "../../Phaser/Game/GameManager";
 import type { Streamable } from "../Streamable";
 import { deriveSwitchStore } from "../../Stores/InterruptorStore";
 import { playOnSelectedOutput } from "../../WebRtc/AudioOutputManager";
+import { AudioCaptureController } from "../../AudioCapture/AudioCaptureController";
 import { DefaultCommunicationState } from "./DefaultCommunicationState";
 import { CommunicationMessageType } from "./CommunicationMessageType";
 import { WebRTCState } from "./WebRTCState";
@@ -173,6 +174,7 @@ export class SpacePeerManager {
     private readonly raiseHandStateUnsubscriber: Unsubscriber;
     private pendingRecorderNameResolutionBySpace = new Map<string, PendingRecorderNameResolution>();
     private nextRecorderNameResolutionToken = 0;
+    private readonly audioCapture: AudioCaptureController;
 
     constructor(
         private space: SpaceInterface,
@@ -299,6 +301,7 @@ export class SpacePeerManager {
             }),
         );
 
+        this.audioCapture = new AudioCaptureController(this.space);
         _bindMuteEventsToSpace(this.space);
         this.raiseHandStateUnsubscriber = watchRaiseHandState(this.space);
         bindScreenAnnotationEventsToSpace(this.space, this.screenSharingPeerRemoved);
@@ -620,6 +623,7 @@ export class SpacePeerManager {
 
         this.recordingStateUnsubscriber();
         this.raiseHandStateUnsubscriber();
+        this.audioCapture.destroy();
         this.cancelPendingRecorderNameResolution(this.space.getName());
         this._recordingStore.removeSpace(this.space.getName());
         this.forgetCurrentMeeting();

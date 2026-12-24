@@ -201,6 +201,9 @@ Environment variables for the Back service (backend API).
 | `LIVEKIT_RECORDING_S3_SECRET_KEY` | No | The S3 secret key for Livekit recording. |
 | `LIVEKIT_RECORDING_S3_REGION` | No | The S3 region for Livekit recording. |
 | `LIVEKIT_RECORDING_S3_BUCKET` | No | The S3 bucket for Livekit recording. |
+| `AUTO_RECORDING_CAPTURE` | No | Who records the microphones of an automatically recorded world: "egress" (a LiveKit track egress per microphone; the space stays on LiveKit), "browser" (each browser streams its microphone to the audio gateway, P2P included; needs AUDIO_CAPTURE_GATEWAY_URL and AUDIO_CAPTURE_PRIVATE_KEY) or "both" (the two side by side, the browsers' copy under auto-recordings-browser/, to compare them). Defaults to "egress". |
+| `AUDIO_CAPTURE_GATEWAY_URL` | No | WebSocket URL the browsers open to the audio gateway, path included (e.g. wss://audio.example.com/audio). Used when AUTO_RECORDING_CAPTURE is browser or both. |
+| `AUDIO_CAPTURE_PRIVATE_KEY` | No | PEM (PKCS#8) ES256 private key signing the audio gateway tokens (\n for line breaks is accepted). The gateway holds the public key. Used when AUTO_RECORDING_CAPTURE is browser or both. |
 
 ## Map Storage Service
 
