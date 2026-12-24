@@ -91,6 +91,8 @@ const api: WorkAdventureDesktopApi = {
               getDesktopCapturerSources: (
                   options: Parameters<NonNullable<WorkAdventureDesktopApi["getDesktopCapturerSources"]>>[0]
               ) => ipcRenderer.invoke("app:getDesktopCapturerSources", options),
+              selectDisplayMediaSource: (sourceId: string) =>
+                  ipcRenderer.invoke("app:selectDisplayMediaSource", sourceId),
               identifyScreens: () => ipcRenderer.invoke("app:screen-identify:start"),
               cancelIdentifyScreens: () => ipcRenderer.send("app:screen-identify:cancel"),
           }),

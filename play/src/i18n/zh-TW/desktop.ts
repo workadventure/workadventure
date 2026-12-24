@@ -47,6 +47,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         identify: "識別螢幕",
         identifying: "點選你要分享的螢幕。",
         identifyError: "無法識別螢幕。",
+        shareAudio: "分享電腦聲音",
         cancel: "取消",
     },
     miniWindow: {

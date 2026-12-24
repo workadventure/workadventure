@@ -51,6 +51,7 @@ const desktop: BaseTranslation = {
         identify: "Identify screens",
         identifying: "Click the screen you want to share.",
         identifyError: "Unable to identify the screens.",
+        shareAudio: "Share computer sound",
         cancel: "Cancel",
     },
     miniWindow: {
