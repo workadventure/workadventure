@@ -13,7 +13,6 @@ import type {
     MapBbbData,
     MapDetailsData,
     MapJitsiData,
-    MapThirdPartyData,
     ServerToClientMessage,
     SetPlayerDetailsMessage,
     SubToPusherRoomMessage,
@@ -129,7 +128,6 @@ export class GameRoom implements BrothersFinder {
         onLockGroup: LockGroupCallback,
         onPlayerDetailsUpdated: PlayerDetailsUpdatedCallback,
         onGroupUsersUpdated: GroupUsersUpdatedCallback,
-        private thirdParty: MapThirdPartyData | undefined,
         private editable: boolean,
         private _mapUrl: string,
         private _wamUrl?: string,
@@ -203,7 +201,6 @@ export class GameRoom implements BrothersFinder {
             onLockGroup,
             onPlayerDetailsUpdated,
             onGroupUsersUpdated,
-            mapDetails.thirdParty ?? undefined,
             mapDetails.editable ?? false,
             mapUrl,
             wamUrl,
@@ -1378,8 +1375,10 @@ export class GameRoom implements BrothersFinder {
         }
     }
 
-    public getJitsiSettings(): MapJitsiData | undefined {
-        const jitsi = this.thirdParty?.jitsi;
+    // The world's meeting servers are read from the admin at each join, never kept with the room: a room stays loaded
+    // while anyone is in it (the admin dashboard counts), so settings saved meanwhile would never reach it.
+    public async getJitsiSettings(): Promise<MapJitsiData | undefined> {
+        const jitsi = (await GameRoom.getMapDetails(this._roomUrl)).thirdParty?.jitsi;
 
         if (jitsi) {
             return jitsi;
@@ -1394,8 +1393,8 @@ export class GameRoom implements BrothersFinder {
         return undefined;
     }
 
-    public getBbbSettings(): MapBbbData | undefined {
-        const bbb = this.thirdParty?.bbb;
+    public async getBbbSettings(): Promise<MapBbbData | undefined> {
+        const bbb = (await GameRoom.getMapDetails(this._roomUrl)).thirdParty?.bbb;
         if (bbb) {
             return bbb;
         }
