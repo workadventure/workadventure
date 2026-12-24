@@ -1,7 +1,7 @@
 /**
  * libopus compiled to WASM (the build of @evan/opus: the plain libopus C API, no container, no Emscripten glue), for
- * browsers without a WebCodecs Opus encoder. Runs in the capture AudioWorklet, which has no `fetch`, no `performance`
- * and no `TextDecoder`: the main thread compiles the module and hands it over, and this glue uses none of them.
+ * browsers without a WebCodecs Opus encoder. Runs in a worker, after the voice activity detection: in the
+ * capture worklet, before it, silence was encoded too, nearly half of what a member who mostly listens costs.
  */
 
 /** The libopus functions the encoder uses (opus.h), on pointers into the module's memory. */
@@ -24,7 +24,7 @@ const OPUS_SET_BITRATE_REQUEST = 4002;
 /** opus_encode's advice for one packet. */
 const MAX_PACKET_BYTES = 4000;
 
-/** Throws on libopus' negative error codes (no strings: opus_strerror needs a TextDecoder). */
+/** Throws on libopus' negative error codes. */
 function check(code: number, what: string): number {
     if (code < 0) {
         throw new Error(`libopus ${what} failed with error ${code}`);

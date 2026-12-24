@@ -1,6 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioCaptureSession, EncodeTimes } from "../../../src/front/AudioCapture/AudioCaptureSession";
 import type { WorkletBatch } from "../../../src/front/AudioCapture/CaptureWorkletProcessor";
+import type { EncodedBatch } from "../../../src/front/AudioCapture/OpusEncoderWorker";
+
+vi.mock("../../../src/front/AudioCapture/OpusEncoderWorker?worker&inline", () => ({
+    default: class {
+        onerror: ((event: { message: string }) => void) | null = null;
+        // Refused by the page's CSP, or not loaded: only an error event says it.
+        postMessage(): void {
+            setTimeout(() => this.onerror?.({ message: "Security Error" }));
+        }
+    },
+}));
 
 describe("AudioCaptureSession.chooseEncoder", () => {
     const wasmLoads = () => Promise.resolve({} as WebAssembly.Module);
@@ -124,11 +135,16 @@ describe("AudioCaptureSession batches", () => {
     }
 
     /**
-     * A session with this browser's encoder, or packets encoded in the worklet, whose uplink writes down what it is
-     * given.
+     * A session with this browser's encoder, or a stand-in for libopus WASM, whose uplink writes down what it is given.
      */
     function session(vad: boolean, encoder: typeof ChromiumEncoder | "wasm") {
-        vi.stubGlobal("AudioContext", class {});
+        vi.stubGlobal(
+            "AudioContext",
+            class {
+                state = "closed";
+                removeEventListener() {}
+            },
+        );
         vi.stubGlobal("AudioEncoder", encoder === "wasm" ? undefined : encoder);
         vi.stubGlobal(
             "AudioData",
@@ -155,10 +171,15 @@ describe("AudioCaptureSession batches", () => {
         const uplink = {
             sendFrames: (first: number, opus: Uint8Array[]) => sent.push(`audio ${first} ×${opus.length}`),
             sendSilence: (first: number, count: number) => sent.push(`silence ${first} ${count}`),
+            stop: () => undefined,
         };
         const internals = session as unknown as {
             uplink: typeof uplink;
+            opusWorker: { postMessage(pcm: Float32Array): void; terminate(): void } | undefined;
+            onEncoded(batch: EncodedBatch): void;
             batches: Promise<void>;
+            startOpusWorker(opus: WebAssembly.Module): void;
+            close(reason: string): void;
             handleBatch(batch: WorkletBatch): Promise<void>;
             port(batch: WorkletBatch): void;
             end(): void;
@@ -177,15 +198,20 @@ describe("AudioCaptureSession batches", () => {
             s.release(s.gate.flush());
         };
         internals.uplink = uplink;
+        if (encoder === "wasm") {
+            internals.opusWorker = {
+                postMessage: (pcm) =>
+                    internals.onEncoded({ packets: new Array(pcm.length / 960).fill(new Uint8Array(1)), encodeMs: 1 }),
+                terminate: () => undefined,
+            };
+        }
         const batch = (firstSampleIndex: number, heard: boolean, level = -20) => ({
             firstSampleIndex,
             samples: 4800,
             heard,
+            pcm: new Float32Array(4800),
             levels: new Array<number>(5).fill(level),
             levelMs: 0,
-            ...(encoder === "wasm"
-                ? { packets: heard ? Array.from({ length: 5 }, () => new Uint8Array(1)) : [], encodeMs: 1 }
-                : { pcm: new Float32Array(4800) }),
         });
 
         return { internals, sent, batch };
@@ -238,7 +264,7 @@ describe("AudioCaptureSession batches", () => {
         ).toEqual(["audio 0 ×5", "audio 5056 ×5", "silence 9856 4800"]);
     });
 
-    it("sends the worklet's WASM packets at their own indexes, a jump of the counter included", async () => {
+    it("sends the WASM packets at their batch's index, a jump of the counter included", async () => {
         expect(
             await sentFor("wasm", [
                 [0, true],
@@ -246,6 +272,25 @@ describe("AudioCaptureSession batches", () => {
                 [489600, false],
             ]),
         ).toEqual(["audio 0 ×5", "audio 484800 ×5", "silence 489600 4800"]);
+    });
+
+    it("ends as an encoder error when the WASM worker cannot start", async () => {
+        const { internals } = session(false, "wasm");
+        const close = vi.spyOn(internals, "close").mockReturnValue(undefined);
+        internals.startOpusWorker({});
+        await vi.waitFor(() => expect(close).toHaveBeenCalledWith("encoder-error"));
+    });
+
+    it("does not wait for the WASM worker once closed, nor sends anything more", async () => {
+        const { internals, sent, batch } = session(false, "wasm");
+        vi.stubGlobal("document", { removeEventListener: () => undefined });
+        internals.opusWorker = { postMessage: () => undefined, terminate: () => undefined }; // It never answers.
+        internals.port(batch(0, true));
+        internals.port(batch(4800, true));
+        await Promise.resolve();
+        internals.close("encoder-error");
+        await internals.batches;
+        expect(sent).toEqual([]);
     });
 
     it.each([

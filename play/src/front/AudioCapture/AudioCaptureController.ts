@@ -154,6 +154,8 @@ export function failureOf(stopReason: string): string {
         case "ENDED":
         case "REPLACED":
             return "";
+        case "encoder-error":
+            return "no_encoder";
         case "TOKEN_INVALID":
             return "token";
         case "end-timeout":
