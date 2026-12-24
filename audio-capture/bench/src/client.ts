@@ -58,6 +58,8 @@ export class TrackClient {
     private readonly plan: (seq: number) => Action;
     private sampleIndex: number;
     private fixturePos = 0;
+    /** The last ping and the sample counter at that instant, for the SyncPoint its Pong brings. */
+    private pinged = { atMs: -1, sampleIndex: 0 };
     private readonly unacked = new Map<number, Pending>();
     private urlIndex = 0;
     private ready = false;
@@ -139,12 +141,13 @@ export class TrackClient {
         } else if (message?.$case === "pong") {
             const now = performance.now();
             const { clientPerfNowMs, serverTimeMs } = message.pong;
+            if (clientPerfNowMs !== this.pinged.atMs) return;
             const rttMs = now - clientPerfNowMs;
             ws.send(
                 encodeClient({
                     $case: "sync",
                     sync: {
-                        sampleIndex: this.sampleIndex - Math.round(((now - clientPerfNowMs) * 48000) / 1000),
+                        sampleIndex: this.pinged.sampleIndex,
                         clientPerfNowMs,
                         serverOffsetMs: serverTimeMs - (clientPerfNowMs + rttMs / 2),
                         rttMs,
@@ -216,8 +219,15 @@ export class TrackClient {
         this.send(batch);
     }
 
-    ping(): void {
-        if (this.ready) this.ws?.send(encodeClient({ $case: "ping", ping: { clientPerfNowMs: performance.now() } }));
+    /**
+     * `dueMs`: when the tick that just ran was due. The samples follow the wall clock, not the timer: when it fires
+     * late, the counter has moved on by as much, as the browser's `getOutputTimestamp()` would tell.
+     */
+    ping(dueMs: number): void {
+        if (!this.ready) return;
+        const atMs = performance.now();
+        this.pinged = { atMs, sampleIndex: this.sampleIndex + Math.round((atMs - dueMs) * 48) };
+        this.ws?.send(encodeClient({ $case: "ping", ping: { clientPerfNowMs: atMs } }));
     }
 
     /** Simulates a network cut: the socket dies without a close handshake. */

@@ -155,7 +155,7 @@ function drive(clients: TrackClient[], rampMs = 0) {
                 const c = clients[i];
                 if (!c?.ws) continue;
                 c.tick();
-                if (i % 500 === pingSlot) c.ping();
+                if (i % 500 === pingSlot) c.ping(started + tick * 10);
             }
         }
     }, 10);

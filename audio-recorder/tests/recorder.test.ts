@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { AudioFrames, SyncPoint } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import { fitClock } from "../src/clock";
 import { oggCrc, writeOggOpus } from "../src/ogg";
-import { buildTrack, decodeSegment, encodeSegment, SILENCE_PACKET } from "../src/track";
+import { buildTrack, realign, decodeSegment, encodeSegment, SILENCE_PACKET } from "../src/track";
 
 /** Minimal Ogg reader for the assertions: pages with their packets, CRC checked. */
 function readOgg(buf: Buffer) {
@@ -121,11 +121,12 @@ test("track: mute, lost audio and the timeline", () => {
         frames(3, 96000 + 3840 + 2880, [p(3)]), // 3 packets never received
     ];
     const roundTrip = decodeSegment(encodeSegment(messages.slice(0, 2))).concat(messages.slice(2));
-    const { ogg, json } = buildTrack(
+    const { ogg, json, seconds, lostSeconds, clockSlope } = buildTrack(
         {
             trackId: "trk-12345678",
             speaker: "spk",
-            startMs: 42,
+            startMs: 1_700_000_000_000,
+            endMs: 1_700_000_000_300,
             preSkip: 312,
             encoder: "wasm",
             stats: { resentBatches: 1 },
@@ -147,6 +148,9 @@ test("track: mute, lost audio and the timeline", () => {
     assert.equal(sidecar.clock, null); // a single SyncPoint
     assert.equal(sidecar.encoder, "wasm");
     assert.deepEqual(sidecar.stats, { resentBatches: 1 });
+    assert.equal(seconds, (8 * 960) / 48000);
+    assert.equal(lostSeconds, (6720 - 3840) / 48000);
+    assert.equal(clockSlope, null);
 });
 
 test("clock fit: recovers drift and offset, favours low-RTT points", () => {
@@ -180,7 +184,15 @@ test("clock fit: recovers drift and offset, favours low-RTT points", () => {
 
 test("track: batches out of the limits are skipped, the rest is still written", () => {
     const { ogg, json } = buildTrack(
-        { trackId: "trk-12345678", speaker: "spk", startMs: 42, preSkip: 70_000, encoder: "wasm", stats: null },
+        {
+            trackId: "trk-12345678",
+            speaker: "spk",
+            startMs: 42,
+            endMs: 82,
+            preSkip: 70_000,
+            encoder: "wasm",
+            stats: null,
+        },
         [
             frames(1, 960, [new Uint8Array([1])]),
             frames(2, 2 ** 52, [new Uint8Array([2])]),
@@ -197,4 +209,140 @@ test("track: batches out of the limits are skipped, the rest is still written", 
         [1, 5].map((x) => Buffer.from([x])),
     );
     assert.equal((JSON.parse(json) as Record<string, unknown>).sampleCount, 2 * 960);
+});
+
+test("realign: time the browser did not capture comes back as reported silence", () => {
+    const p = (b: number) => new Uint8Array([b]);
+    const packets = Array.from({ length: 10 }, (_, i) => p(i));
+    const lost: [number, number][] = [[7 * 960, 8 * 960]];
+    const at = (sampleIndex: number, wallMs: number) => ({
+        sampleIndex,
+        clientPerfNowMs: wallMs,
+        serverOffsetMs: 1_700_000_000_000,
+        rttMs: 10,
+    });
+    // 100 ms of audio while 300 ms passed: 200 ms (10 packets) go back in before slot 5.
+    // 100 ms of audio in 130 ms: within the RTT tolerance, left alone.
+    realign(packets, lost, [at(96000, 0), at(96000 + 4800, 300), at(96000 + 9600, 430)], 96000, Infinity);
+    assert.equal(packets.length, 20);
+    assert.deepEqual(packets.slice(4, 16), [p(4), ...new Array<Uint8Array>(10).fill(SILENCE_PACKET), p(5)]);
+    assert.deepEqual(lost, [
+        [5 * 960, 15 * 960],
+        [17 * 960, 18 * 960],
+    ]);
+});
+
+test("realign: a slow drift adds up; a point off alone and a fast context do not", () => {
+    // Sync points a second apart (50 packets), as the capture sends them; `ahead` is how far the wall clock is ahead.
+    const run = (ahead: number[]) => {
+        const packets = Array.from({ length: 50 * (ahead.length - 1) }, () => new Uint8Array([1]));
+        const lost: [number, number][] = [];
+        const syncs = ahead.map((aheadMs, second) => ({
+            sampleIndex: second * 48000,
+            clientPerfNowMs: second * 1000 + aheadMs,
+            serverOffsetMs: 1_700_000_000_000,
+            rttMs: 10,
+        }));
+        realign(packets, lost, syncs, 0, Infinity);
+        return lost.map(([from, to]) => [from / 960, (to - from) / 960]);
+    };
+    // 40 ms lost each second, under the tolerance each time: 80 ms (4 packets) go back at seconds 2 and 4.
+    assert.deepEqual(run([0, 40, 80, 120, 160, 200]), [
+        [100, 4],
+        [204, 4],
+    ]);
+    // One late timer or RTT spike, up or down (seen in the bench: +95 ms): nothing.
+    assert.deepEqual(run([0, 2, 95, -3, 0, 1]), []);
+    assert.deepEqual(run([0, 2, -95, -3, 0, 1]), []);
+    // A real jump that stays (audio lost for 300 ms) goes back where it happened.
+    assert.deepEqual(run([0, 0, 300, 300, 300]), [[100, 15]]);
+    // 500 ms fast, then 200 ms lost: the 200 ms come back but for the 60 ms of tolerance.
+    assert.deepEqual(run([0, -250, -500, -500, -300, -300]), [[200, 7]]);
+});
+
+test("track: sync points no honest browser sends cannot blow the file up", () => {
+    const START = 1_700_000_000_000;
+    const packet = new Uint8Array([1]);
+    // 10 s of audio over `wallMs` of real time, one sync point a second, `offsets` ms off.
+    const build = (wallMs: number, offsets: number[], rttMs = 10) =>
+        buildTrack(
+            {
+                trackId: "trk-12345678",
+                speaker: "spk",
+                startMs: START,
+                endMs: START + wallMs,
+                preSkip: 312,
+                encoder: "webcodecs",
+                stats: null,
+            },
+            offsets.flatMap((offset, s) => [
+                frames(s + 1, s * 48000, new Array<Uint8Array>(50).fill(packet)),
+                sync(s * 48000, s * 1000, START + offset, rttMs),
+            ]),
+        );
+    const after = (offset: number) => [0, 0, 0, 0, 0, offset, offset, offset, offset, offset];
+
+    // Out of the time the server saw, or not a number: ignored, for the timeline and for the clock.
+    for (const offset of [1e12, 1e300, Infinity, -Infinity, NaN]) {
+        const { seconds, lostSeconds, clockSlope } = build(10_000, after(offset));
+        assert.equal(seconds, 10);
+        assert.equal(lostSeconds, 0);
+        assert.ok(Math.abs(clockSlope! - 1) < 1e-9, `offset ${offset}: slope ${clockSlope}`);
+    }
+    assert.equal(build(10_000, after(0), NaN).clockSlope, null);
+    // Up and down within that time: each climb would insert 50 s, all of them together add 10 s + 60 s at most.
+    const zigzag = build(10_000, [0, 0, 50_000, 50_000, 0, 0, 50_000, 50_000, 0, 0]);
+    assert.equal(zigzag.seconds, 80);
+    // A real gap still comes back whole, even a long one (1 h = 180 000 packets).
+    assert.equal(build(3_610_000, after(3_600_000)).lostSeconds, 3600);
+});
+
+test("track: time lost after a long outage still comes back", () => {
+    const START = 1_700_000_000_000;
+    const second = (s: number) => frames(s + 1, s * 48000, new Array<Uint8Array>(50).fill(new Uint8Array([1])));
+    // The browser kept 5 minutes of audio: they open the new file, all at once. Then 10 s live, with 1 s lost halfway.
+    const kept = Array.from({ length: 300 }, (_, s) => second(s));
+    const live = Array.from({ length: 10 }, (_, s) => [
+        second(300 + s),
+        sync((300 + s) * 48000, (s < 5 ? s : s + 1) * 1000, START, 10),
+    ]);
+    const { seconds, lostSeconds, json } = buildTrack(
+        {
+            trackId: "trk-12345678",
+            speaker: "spk",
+            startMs: START,
+            endMs: START + 11_000,
+            preSkip: 312,
+            encoder: "webcodecs",
+            stats: null,
+        },
+        [...kept, ...live.flat()],
+    );
+    assert.equal(seconds, 311);
+    assert.equal(lostSeconds, 1);
+    assert.deepEqual((JSON.parse(json) as Record<string, unknown>).lostSamples, [[305 * 48000, 306 * 48000]]);
+});
+
+test("track: a suspended audio context is filled once, by its index jump", () => {
+    const START = 1_700_000_000_000;
+    // 5 s, then 30 s suspended (no batch and no sync point), then 5 s: the index has jumped by as much as the clock.
+    const entries = [0, 1, 2, 3, 4, 35, 36, 37, 38, 39].flatMap((s, i) => [
+        frames(i + 1, s * 48000, new Array<Uint8Array>(50).fill(new Uint8Array([1]))),
+        sync(s * 48000, s * 1000, START, 10),
+    ]);
+    const { seconds, clockSlope, json } = buildTrack(
+        {
+            trackId: "trk-12345678",
+            speaker: "spk",
+            startMs: START,
+            endMs: START + 40_000,
+            preSkip: 312,
+            encoder: "webcodecs",
+            stats: null,
+        },
+        entries,
+    );
+    assert.equal(seconds, 40);
+    assert.deepEqual((JSON.parse(json) as Record<string, unknown>).lostSamples, [[5 * 48000, 35 * 48000]]);
+    assert.ok(Math.abs(clockSlope! - 1) < 1e-9);
 });
