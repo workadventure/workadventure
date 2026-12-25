@@ -17,6 +17,7 @@ interest* within your map.
 
 In order to use the inline map editor, you must be inside your map and logged with an account that has the
 "admin" or "editor" tag. Click **Tools** in the action bar at the top of the screen, then **Map editor**.
+To give one of these tags to a member of your world, see the [admin documentation](/admin/members).
 
 
 ![Map editor icon](./images/editor/map-editor-icon.png)
