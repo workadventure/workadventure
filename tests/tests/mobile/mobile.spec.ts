@@ -44,8 +44,16 @@ test.describe("Mobile @nowebkit @nodesktop", () => {
         await Menu.openMenu(pageAlice);
         await Menu.closeMenu(pageAlice);
 
-        // check if we can zoom the camera of other user
-        await pageAlice.locator("#cameras-container").locator("button.full-screen-button").nth(1).click();
+        // The expand control must leave the middle of Bob's video clear on touch screens.
+        const bobCamera = pageAlice.locator("#cameras-container .camera-box").filter({ hasText: "Bob" });
+        const expand = bobCamera.locator("button.full-screen-button");
+        await expect(expand).toBeVisible();
+        const tileBounds = await bobCamera.boundingBox();
+        const buttonBounds = await expand.boundingBox();
+        expect(buttonBounds.x + buttonBounds.width).toBeLessThan(tileBounds.x + tileBounds.width / 2);
+
+        await expand.tap();
+        await expect(pageAlice.getByTestId("highlight-minimize-button")).toBeVisible();
 
         // Second browser
         await using pageJohn = await getPage(browser, "John", Map.url("empty"));

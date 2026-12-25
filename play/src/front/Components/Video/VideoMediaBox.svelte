@@ -670,20 +670,22 @@
             isScreenShare &&
             !!annotationTargetUserId &&
             (isLocalUser || ($screenAnnotationEnabledStore.get(annotationTargetUserId) ?? false))}
+        <!-- Keep the center of the video clear, with a larger tap target around each icon. -->
         <div
-            class="absolute top-0 bottom-0 right-0 left-0 m-auto h-14 w-fit z-20 flex items-center justify-center gap-2 opacity-0 group-hover/screenshare:opacity-100 has-[[data-onboarding-highlight]]:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all"
+            class="absolute top-0 left-0 z-20 flex opacity-0 group-hover/screenshare:opacity-100 focus-within:opacity-100 has-[[data-onboarding-highlight]]:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-opacity"
         >
             <button
-                class="full-screen-button h-14 w-14 p-4 rounded-lg bg-contrast/50 backdrop-blur hover:bg-white/10 cursor-pointer"
+                class="full-screen-button grid size-11 cursor-pointer place-items-center rounded-lg"
                 data-testid={isScreenShare ? "screenshare-fullscreen-button" : undefined}
+                aria-label={$LL.mapEditor.explorer.zoomIn()}
                 onclick={highlightPeer}
             >
-                <IconArrowsMaximize font-size="20" class="text-white" />
+                <IconArrowsMaximize class="size-7 rounded-lg bg-contrast/60 p-1.5 text-white hover:bg-contrast/80" />
             </button>
             {#if canAnnotate}
                 <button
                     {@attach onboarding("conversation.annotate")}
-                    class="h-14 w-14 p-4 rounded-lg bg-contrast/50 backdrop-blur hover:bg-white/10 cursor-pointer"
+                    class="grid size-11 cursor-pointer place-items-center rounded-lg"
                     data-testid="screenshare-annotate-button"
                     title={$LL.screenAnnotation.startAnnotating()}
                     aria-label={$LL.screenAnnotation.startAnnotating()}
@@ -693,7 +695,7 @@
                         }
                     }}
                 >
-                    <IconPencil font-size="20" class="text-white" />
+                    <IconPencil class="size-7 rounded-lg bg-contrast/60 p-1.5 text-white hover:bg-contrast/80" />
                 </button>
             {/if}
         </div>
