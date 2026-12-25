@@ -10,7 +10,7 @@ describe("parseCgroupCpuCapacity", () => {
         const capacity = parseCgroupCpuCapacity(
             makeReader({
                 "/sys/fs/cgroup/cpu.max": "50000 100000\n",
-            })
+            }),
         );
         expect(capacity).toBe(0.5);
     });
@@ -19,7 +19,7 @@ describe("parseCgroupCpuCapacity", () => {
         const capacity = parseCgroupCpuCapacity(
             makeReader({
                 "/sys/fs/cgroup/cpu.max": "max 100000\n",
-            })
+            }),
         );
         expect(capacity).toBe(1);
     });
@@ -28,7 +28,7 @@ describe("parseCgroupCpuCapacity", () => {
         const capacity = parseCgroupCpuCapacity(
             makeReader({
                 "/sys/fs/cgroup/cpu.max": "200000 100000\n",
-            })
+            }),
         );
         expect(capacity).toBe(1);
     });
@@ -38,7 +38,7 @@ describe("parseCgroupCpuCapacity", () => {
             makeReader({
                 "/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "50000\n",
                 "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000\n",
-            })
+            }),
         );
         expect(capacity).toBe(0.5);
     });
@@ -48,7 +48,7 @@ describe("parseCgroupCpuCapacity", () => {
             makeReader({
                 "/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "-1\n",
                 "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000\n",
-            })
+            }),
         );
         expect(capacity).toBe(1);
     });
@@ -63,8 +63,8 @@ describe("parseCgroupCpuCapacity", () => {
                 makeReader({
                     "/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "abc",
                     "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000",
-                })
-            )
+                }),
+            ),
         ).toBe(1);
     });
 });

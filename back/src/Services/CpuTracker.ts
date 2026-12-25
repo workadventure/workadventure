@@ -74,7 +74,7 @@ export class CpuTracker {
             const elapUserMS = secNSec2ms(elapUsage.user);
             const elapSystMS = secNSec2ms(elapUsage.system);
             this.cpuPercent = Math.round(
-                ((100 * (elapUserMS + elapSystMS)) / (Number(elapTimeMS) * this.cpuCapacityCores)) * 1000000
+                ((100 * (elapUserMS + elapSystMS)) / (Number(elapTimeMS) * this.cpuCapacityCores)) * 1000000,
             );
 
             time = elapTime;
