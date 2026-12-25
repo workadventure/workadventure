@@ -146,7 +146,7 @@ const actionbar: BaseTranslation = {
         },
         mic: {
             title: "Enable/disable your microphone",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+            desc: "Turn your microphone on or off so others can hear you during a conversation.",
         },
         micDisabledByStatus: {
             title: "Microphone disabled",
@@ -154,7 +154,7 @@ const actionbar: BaseTranslation = {
         },
         cam: {
             title: "Enable/disable your camera",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+            desc: "Turn your camera on or off to share your video with other participants.",
         },
         camDisabledByStatus: {
             title: "Camera disabled",
@@ -178,7 +178,7 @@ const actionbar: BaseTranslation = {
         },
         roomList: {
             title: "Room list",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+            desc: "Browse the room list to see who is here and join a conversation in one click.",
         },
         pictureInPicture: {
             title: "Picture in picture",
