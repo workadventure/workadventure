@@ -365,3 +365,96 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
     play_server.await.unwrap();
     admin_server.await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_another_server() {
+    use pb::client_to_server_message::Message as M;
+    use redis::AsyncCommands;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::oneshot;
+
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = relay.local_addr().unwrap().port().to_string();
+    let (disconnect, cut) = oneshot::channel();
+    let (offline, disconnected) = oneshot::channel();
+    let (resume, reconnect) = oneshot::channel();
+
+    // Disconnect the first server's multiplexed connection without touching Redis.
+    let proxy = tokio::spawn(async move {
+        let forward = || async {
+            let (mut client, _) = relay.accept().await.unwrap();
+            let mut upstream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        };
+        tokio::select! {
+            _ = cut => (),
+            _ = forward() => panic!("Redis connection ended before the outage"),
+        }
+        offline.send(()).unwrap();
+        reconnect.await.unwrap();
+        loop {
+            forward().await;
+        }
+    });
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = std::env::temp_dir().join(&id);
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(
+        dir.join(format!("maps/{id}.wam")),
+        r#"{"version":"2.1.0","mapUrl":"./state.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
+    )
+    .unwrap();
+    let map = serde_json::json!({"layers":[{"type":"objectgroup","objects":[
+        {"name":"door","class":"variable","properties":[{"name":"persist","value":true}]},
+        {"name":"light","class":"variable","properties":[]}
+    ]}]});
+    std::fs::write(dir.join("maps/state.tmj"), map.to_string()).unwrap();
+    let mut vars = [
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("REDIS_HOST", "127.0.0.1"),
+        ("REDIS_PORT", proxy_port.as_str()),
+    ];
+    let (first, _) = start_with(&vars).await;
+    let room = format!("http://play.test/~/maps/{id}.wam");
+    let (mut alice, mut incoming) = bot(&first, &room, "Alice", 100, 100).await;
+    disconnect.send(()).unwrap();
+    tokio::time::timeout(WAIT, disconnected).await.unwrap().unwrap();
+    for (name, value) in [("door", "1"), ("light", "true"), ("door", "2")] {
+        alice.send(M::VariableMessage(pb::VariableMessage { name: name.into(), value: value.into() })).await.unwrap();
+        incoming
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::VariableMessage(v)) if v.name == name && v.value == value => Some(()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+    }
+    let mut redis = redis::Client::open(format!("redis://127.0.0.1:{port}"))
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    assert!(!redis.exists::<_, bool>(&room).await.unwrap());
+    resume.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while redis.hget::<_, _, Option<String>>(&room, "door").await.unwrap().as_deref() != Some("2") {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("queued room writes did not reach Redis after reconnect");
+    assert_eq!(redis.hlen::<_, usize>(&room).await.unwrap(), 1);
+    let direct_port = port.to_string();
+    vars[3].1 = &direct_port;
+    let (second, _) = start_with(&vars).await;
+    let (bob, _) = bot(&second, &room, "Bob", 100, 100).await;
+    let restored: Vec<_> = bob.joined.variable.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    assert_eq!(restored, [("door", "2")]);
+    redis.del::<_, ()>(&room).await.unwrap();
+    proxy.abort();
+    std::fs::remove_dir_all(dir).unwrap();
+}
