@@ -62,8 +62,8 @@ export class AudioCaptureController {
             return;
         }
         if (encoder === "none") {
-            // No WebCodecs Opus (old Safari, old Firefox): the WASM fallback comes in its own PR. The back lists us
-            // in the manifest with encoder "none".
+            // Neither a WebCodecs Opus encoder nor libopus in WASM: the back lists us in the manifest with encoder
+            // "none".
             console.warn("Audio capture: this browser cannot encode Opus, the meeting is recorded without us");
             this.started(trackId, "none", "no_encoder");
             return;
@@ -80,6 +80,7 @@ export class AudioCaptureController {
             gatewayUrl,
             trackId,
             token,
+            encoder,
             microphone: this.microphone,
             requestToken: () =>
                 this.space.emitBackEvent({

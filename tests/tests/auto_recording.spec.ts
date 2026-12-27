@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import Map from "./utils/map";
 import { publicTestMapUrl } from "./utils/urls";
@@ -31,6 +32,13 @@ async function waitForTheMeeting(sinceMs: number): Promise<{ manifest: Manifest;
     return meeting;
 }
 
+async function withoutAudioEncoder(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+        // @ts-expect-error The point is a browser that does not have it.
+        delete window.AudioEncoder;
+    });
+}
+
 test.describe("Automatic recording captured in the browser @docker @local @nomobile @nofirefox @nowebkit", () => {
     test.beforeEach(({ browserName, page }) => {
         // WebCodecs Opus and the fake microphone: Chromium only.
@@ -39,51 +47,57 @@ test.describe("Automatic recording captured in the browser @docker @local @nomob
         }
     });
 
-    test("records each member to its own file, of the meeting's length, in P2P, a muted microphone included", async ({
-        browser,
-    }) => {
-        const sinceMs = Date.now();
-        await using alice = await getPage(browser, "Alice", ROOM);
-        await Map.teleportToPosition(alice, 160, 160);
-        await using bob = await getPage(browser, "Bob", ROOM);
-        await Map.teleportToPosition(bob, 160, 160);
+    for (const { encoder, pageCreatedHook } of [
+        { encoder: "webcodecs", pageCreatedHook: undefined },
+        // A browser without WebCodecs Opus (older Safari and Firefox): the capture falls back to libopus in WASM.
+        { encoder: "wasm", pageCreatedHook: withoutAudioEncoder },
+    ]) {
+        test(`records each member to its own file, of the meeting's length, in P2P, a muted microphone included, with ${encoder}`, async ({
+            browser,
+        }) => {
+            const sinceMs = Date.now();
+            await using alice = await getPage(browser, "Alice", ROOM, { pageCreatedHook });
+            await Map.teleportToPosition(alice, 160, 160);
+            await using bob = await getPage(browser, "Bob", ROOM, { pageCreatedHook });
+            await Map.teleportToPosition(bob, 160, 160);
 
-        // (e) Captured in the browsers, a meeting of two stays in P2P.
-        await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
-        await expectLivekitConnectionsCountToBe(alice, 0);
-        const meetingStartMs = Date.now();
+            // (e) Captured in the browsers, a meeting of two stays in P2P.
+            await expectWebRtcConnectionsCountToBe(alice, 1, 30_000);
+            await expectLivekitConnectionsCountToBe(alice, 0);
+            const meetingStartMs = Date.now();
 
-        // (b) Bob mutes his microphone for 10 s in the middle.
-        await alice.waitForTimeout(5_000);
-        await bob.getByTestId("microphone-button").click();
-        await alice.waitForTimeout(10_000);
-        await bob.getByTestId("microphone-button").click();
-        await alice.waitForTimeout(5_000);
+            // (b) Bob mutes his microphone for 10 s in the middle.
+            await alice.waitForTimeout(5_000);
+            await bob.getByTestId("microphone-button").click();
+            await alice.waitForTimeout(10_000);
+            await bob.getByTestId("microphone-button").click();
+            await alice.waitForTimeout(5_000);
 
-        await Map.teleportToPosition(bob, 600, 600);
-        const meetingSeconds = (Date.now() - meetingStartMs) / 1000;
+            await Map.teleportToPosition(bob, 600, 600);
+            const meetingSeconds = (Date.now() - meetingStartMs) / 1000;
 
-        // (a) A manifest and one readable file per member, as long as the meeting.
-        const { manifest, files } = await waitForTheMeeting(sinceMs);
-        expect(manifest.tracks).toHaveLength(2);
-        for (const track of manifest.tracks) {
-            expect(track).toMatchObject({ encoder: "webcodecs", timesFromCapture: true });
-            expect(track.browser).toMatch(/^(Chrome|Edge) \d+$/);
-            expect(track.stats).not.toBeNull();
-            expect(track.file).not.toBeNull();
-            const ogg = files[track.file ?? ""];
-            expect(ogg, `${track.file} is in the bucket`).toBeDefined();
-            const info = oggOpusInfo(ogg ?? Buffer.alloc(0));
-            expect(info.preSkip).toBeGreaterThan(0);
-            // The capture starts when the back asks, a moment before the test sees P2P, and ends a moment after.
-            expect(info.durationSeconds).toBeGreaterThan(meetingSeconds - 3);
-            expect(info.durationSeconds).toBeLessThan(meetingSeconds + 8);
-            expect(Math.abs(info.durationSeconds - (track.durationSeconds ?? 0))).toBeLessThan(0.1);
-        }
-        // (b) The muted microphone did not shorten Bob's file: both last the meeting.
-        const [first, second] = manifest.tracks.map((track) => track.durationSeconds ?? 0);
-        expect(Math.abs(first - second)).toBeLessThan(2);
-    });
+            // (a) A manifest and one readable file per member, as long as the meeting.
+            const { manifest, files } = await waitForTheMeeting(sinceMs);
+            expect(manifest.tracks).toHaveLength(2);
+            for (const track of manifest.tracks) {
+                expect(track).toMatchObject({ encoder, timesFromCapture: true });
+                expect(track.browser).toMatch(/^(Chrome|Edge) \d+$/);
+                expect(track.stats).not.toBeNull();
+                expect(track.file).not.toBeNull();
+                const ogg = files[track.file ?? ""];
+                expect(ogg, `${track.file} is in the bucket`).toBeDefined();
+                const info = oggOpusInfo(ogg ?? Buffer.alloc(0));
+                expect(info.preSkip).toBeGreaterThan(0);
+                // The capture starts when the back asks, a moment before the test sees P2P, and ends a moment after.
+                expect(info.durationSeconds).toBeGreaterThan(meetingSeconds - 3);
+                expect(info.durationSeconds).toBeLessThan(meetingSeconds + 8);
+                expect(Math.abs(info.durationSeconds - (track.durationSeconds ?? 0))).toBeLessThan(0.1);
+            }
+            // (b) The muted microphone did not shorten Bob's file: both last the meeting.
+            const [first, second] = manifest.tracks.map((track) => track.durationSeconds ?? 0);
+            expect(Math.abs(first - second)).toBeLessThan(2);
+        });
+    }
 
     test("loses no acknowledged audio when the gateway restarts in the middle of a meeting", async ({ browser }) => {
         const sinceMs = Date.now();

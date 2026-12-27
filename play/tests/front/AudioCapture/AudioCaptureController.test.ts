@@ -12,12 +12,12 @@ vi.mock("../../../src/front/Stores/NoiseSuppressionStore", () => ({
 /** The sessions the controller made, each with whether it runs. */
 const { sessions, gate } = vi.hoisted(() => ({
     sessions: [] as { trackId: string; token: string; running: boolean }[],
-    gate: { start: Promise.resolve() },
+    gate: { chooseEncoder: Promise.resolve("webcodecs"), start: Promise.resolve() },
 }));
 
 vi.mock("../../../src/front/AudioCapture/AudioCaptureSession", () => ({
     AudioCaptureSession: class {
-        static chooseEncoder = () => Promise.resolve("webcodecs");
+        static chooseEncoder = () => gate.chooseEncoder;
         private readonly state: (typeof sessions)[number];
         constructor(private readonly options: { trackId: string; token: string; onStopped: (reason: string) => void }) {
             this.state = { trackId: options.trackId, token: options.token, running: true };
@@ -69,6 +69,7 @@ const running = () => sessions.filter((session) => session.running).map((session
 describe("AudioCaptureController", () => {
     beforeEach(() => {
         sessions.length = 0;
+        gate.chooseEncoder = Promise.resolve("webcodecs");
         gate.start = Promise.resolve();
     });
 
@@ -115,6 +116,21 @@ describe("AudioCaptureController", () => {
         start("c");
         await settle();
         expect(running()).toEqual(["c"]);
+    });
+
+    it("starts nothing when the Stop comes while libopus WASM is loading", async () => {
+        const { start, stop, emitBackEvent } = setup();
+        let loaded = (_encoder: string) => {};
+        gate.chooseEncoder = new Promise<string>((resolve) => {
+            loaded = resolve;
+        });
+        start("a");
+        await settle();
+        stop("a");
+        loaded("wasm");
+        await settle();
+        expect(sessions).toEqual([]);
+        expect(emitBackEvent).not.toHaveBeenCalled();
     });
 
     it("does not tell the back it started when the Stop came while the capture was starting", async () => {
