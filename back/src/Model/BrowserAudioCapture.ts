@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
     AUDIO_CAPTURE_GATEWAY_URL,
     AUDIO_CAPTURE_PRIVATE_KEY,
+    AUDIO_CAPTURE_VAD,
     LIVEKIT_RECORDING_S3_ACCESS_KEY,
     LIVEKIT_RECORDING_S3_BUCKET,
     LIVEKIT_RECORDING_S3_ENDPOINT,
@@ -28,6 +29,10 @@ export const CapturedTrackSidecar = z.object({
             encodeMsPerSecondP95: z.number(),
             resentBatches: z.number(),
             droppedSamples: z.number(),
+            vad: z.boolean().optional(),
+            heardSamples: z.number().optional(),
+            voicedSamples: z.number().optional(),
+            vadMsPerSecond: z.number().optional(),
         })
         .nullable(),
 });
@@ -39,6 +44,8 @@ export type CapturedTrack = z.infer<typeof CapturedTrackSidecar> & { file: strin
  */
 export interface BrowserAudioCapture {
     readonly gatewayUrl: string;
+    /** The browsers send the moments without speech as silence. */
+    readonly vad: boolean;
     /** A token for one Hello on the gateway (about 2 minutes). */
     sign(claims: { speaker: string; trackId: string; folder: string }): Promise<string>;
     /** The tracks the recorder finished in a meeting folder. */
@@ -85,6 +92,7 @@ export function browserAudioCaptureFromEnv(): BrowserAudioCapture | undefined {
     }
     return {
         gatewayUrl,
+        vad: AUDIO_CAPTURE_VAD,
         sign: tokenSigner(privateKeyPem),
         async readTracks(folder) {
             const client = recordingsS3();

@@ -83,6 +83,9 @@ test.describe("Automatic recording captured in the browser @docker @local @nomob
                 expect(track).toMatchObject({ encoder, timesFromCapture: true });
                 expect(track.browser).toMatch(/^(Chrome|Edge) \d+$/);
                 expect(track.stats).not.toBeNull();
+                // The voice activity detection is on by default: it sends at most what was heard.
+                expect(track.stats?.vad).toBe(true);
+                expect(track.stats?.voicedSamples ?? 0).toBeLessThanOrEqual(track.stats?.heardSamples ?? 0);
                 expect(track.file).not.toBeNull();
                 const ogg = files[track.file ?? ""];
                 expect(ogg, `${track.file} is in the bucket`).toBeDefined();

@@ -10,6 +10,8 @@ import { createOpusEncoder, FRAME_SAMPLES } from "./OpusWasm";
  * "wasm") it waits for the compiled libopus module on its port (or posts `{ error }`), only then starts counting, and
  * posts the packets: each 20 ms frame of a heard batch is encoded as soon as it is full, and when a microphone comes in
  * the middle of a batch, the frames of the batch before it are encoded first.
+ *
+ * Each batch also carries the level of its five frames, from which the main thread tells speech from silence.
  */
 const BATCH_SAMPLES = 4800;
 
@@ -22,6 +24,9 @@ export type WorkletBatch = {
     /** WASM: the batch's packets when heard, and the time they took. */
     packets?: Uint8Array[];
     encodeMs?: number;
+    /** The level of each 20 ms frame, in dBFS (-Infinity for digital silence), and the time measuring it took. */
+    levels: number[];
+    levelMs: number;
 };
 export type WorkletMessage = WorkletBatch | { error: string };
 
@@ -38,6 +43,8 @@ class CaptureWorkletProcessor extends AudioWorkletProcessor {
     private encode: ((frame: Float32Array) => Uint8Array) | undefined;
     private packets: Uint8Array[] = [];
     private encodeMs = 0;
+    private levels: number[] = [];
+    private levelMs = 0;
 
     constructor(options?: AudioWorkletNodeOptions) {
         super();
@@ -66,13 +73,23 @@ class CaptureWorkletProcessor extends AudioWorkletProcessor {
         for (let i = 0; i < length; i++) {
             // The node takes one channel (channelCountMode "explicit"): the browser mixes the microphone down.
             this.buffer[this.filled++] = channels[0]?.[i] ?? 0;
-            if (this.encode && this.heard && this.filled % FRAME_SAMPLES === 0) {
-                this.encodeUpTo(this.filled / FRAME_SAMPLES);
+            if (this.filled % FRAME_SAMPLES === 0) {
+                this.measureLevel(this.filled - FRAME_SAMPLES);
+                if (this.encode && this.heard) {
+                    this.encodeUpTo(this.filled / FRAME_SAMPLES);
+                }
             }
             if (this.filled === BATCH_SAMPLES) {
-                // Counted back from the batch's end: at its start, `currentFrame` may not be right yet.
-                const firstSampleIndex = frame + i + 1 - BATCH_SAMPLES;
-                const batch = { firstSampleIndex, samples: BATCH_SAMPLES, heard: this.heard };
+                const batch = {
+                    // Counted back from the batch's end: at its start, `currentFrame` may not be right yet.
+                    firstSampleIndex: frame + i + 1 - BATCH_SAMPLES,
+                    samples: BATCH_SAMPLES,
+                    heard: this.heard,
+                    levels: this.levels,
+                    levelMs: this.levelMs,
+                };
+                this.levels = [];
+                this.levelMs = 0;
                 if (this.encode) {
                     this.port.postMessage({ ...batch, packets: this.packets, encodeMs: this.encodeMs });
                     this.packets = [];
@@ -86,6 +103,17 @@ class CaptureWorkletProcessor extends AudioWorkletProcessor {
             }
         }
         return true;
+    }
+
+    /** The level of the frame starting there. Timed like the encoding: `Date.now()` steps average out over a second. */
+    private measureLevel(start: number): void {
+        const startedAt = now();
+        let energy = 0;
+        for (let i = start; i < start + FRAME_SAMPLES; i++) {
+            energy += this.buffer[i] * this.buffer[i];
+        }
+        this.levels.push(10 * Math.log10(energy / FRAME_SAMPLES));
+        this.levelMs += now() - startedAt;
     }
 
     /** Encodes the batch's frames, in order, up to `frames` (the first ones may be done already). */

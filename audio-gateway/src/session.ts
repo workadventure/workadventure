@@ -11,7 +11,10 @@ import {
     type Hello,
 } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import type { Claims } from "./jwt";
-import { ackLatency, batches, rejections, sinkErrors, tracksOpened } from "./metrics";
+import { ackLatency, batches, rejections, samples, sinkErrors, tracksOpened } from "./metrics";
+
+/** Every Opus packet is 20 ms at 48 kHz (CONTRACT.md §3). */
+const PACKET_SAMPLES = 960;
 
 /** Where durable audio goes (Redis in production). Calls for one track must be applied in call order. */
 export interface AudioSink {
@@ -199,7 +202,14 @@ export class Session {
             this.track(this.deps.sink.append(this.trackId, m.frames.seq, stored)).then(
                 (last) => {
                     if (last < 0) return this.stop(Stop_Reason.PROTOCOL_ERROR);
-                    if (last === m.frames.seq) batches.inc();
+                    if (last === m.frames.seq) {
+                        batches.inc();
+                        const { silence, sampleCount, opus } = m.frames;
+                        samples.inc(
+                            silence ? { kind: "silence" } : { kind: "audio" },
+                            silence ? sampleCount : opus.length * PACKET_SAMPLES,
+                        );
+                    }
                     this.acked = Math.max(this.acked, last);
                     this.send({ message: { $case: "ack", ack: { seq: this.acked } } });
                     ackLatency.observe((this.now() - receivedAt) / 1000);

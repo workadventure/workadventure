@@ -80,6 +80,13 @@ message CaptureStats {
   uint32 resentBatches = 3;
   // Samples the client could not keep (resend buffer full) and declared as a gap.
   uint64 droppedSamples = 4;
+  // Whether the voice activity detection was on: the batches without speech then went as silence.
+  bool vad = 5;
+  // Samples a microphone was connected for (not muted), and how many of them went as audio (all of them without VAD).
+  uint64 heardSamples = 6;
+  uint64 voicedSamples = 7;
+  // Mean time the voice activity detection took per second of audio, in milliseconds.
+  double vadMsPerSecond = 8;
 }
 
 // Every batch with seq <= this value is durable (in Redis). Cumulative.

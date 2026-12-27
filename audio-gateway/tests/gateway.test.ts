@@ -9,7 +9,7 @@ import {
     type CaptureStats,
 } from "@workadventure/messages/src/ts-proto-generated/audio_ingest";
 import { verifyToken, type Claims } from "../src/jwt";
-import { sinkErrors as sinkErrorsMetric } from "../src/metrics";
+import { samples as samplesMetric, sinkErrors as sinkErrorsMetric } from "../src/metrics";
 import { Session, type AudioSink, type Encoder } from "../src/session";
 
 // ---------- JWT ----------
@@ -178,6 +178,24 @@ test("session: Hello, frames buffered while opening, cumulative acks, End", asyn
     assert.ok(h.closed());
 });
 
+test("session: counts the samples made durable, audio and silence apart", async () => {
+    const count = async (kind: string) =>
+        (await samplesMetric.get()).values.find((v) => v.labels.kind === kind)?.value ?? 0;
+    const [audio, silence] = [await count("audio"), await count("silence")];
+    const h = harness();
+    h.hello();
+    await flush();
+    h.frames(1); // One packet: 960 samples.
+    h.send({
+        $case: "frames",
+        frames: { seq: 2, firstSampleIndex: 5760, opus: [], silence: true, sampleCount: 4800 },
+    });
+    h.frames(1); // A replay: not counted again.
+    await flush();
+    assert.equal((await count("audio")) - audio, 960);
+    assert.equal((await count("silence")) - silence, 4800);
+});
+
 test("session: resumes at the durable seq after a reconnection", async () => {
     const sink = new FakeSink();
     sink.last = 7;
@@ -317,6 +335,10 @@ test("session: End hands the client's stats to the sink", async () => {
         encodeMsPerSecondP95: 9,
         resentBatches: 2,
         droppedSamples: 0,
+        vad: true,
+        heardSamples: 96000,
+        voicedSamples: 24000,
+        vadMsPerSecond: 0.1,
     };
     h.send({ $case: "end", end: { lastSeq: 1, stats } });
     await flush();

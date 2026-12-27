@@ -1618,6 +1618,8 @@ message AudioCaptureStartMessage {
   string trackId = 2;
   // Short-lived ES256 JWT for the gateway's Hello (audio-capture/CONTRACT.md).
   string token = 3;
+  // Send the batches without speech as silence batches (voice activity detection in the browser).
+  bool vad = 4;
 }
 
 // The capture of this track is over: the member sends End and closes.

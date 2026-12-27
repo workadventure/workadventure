@@ -186,7 +186,16 @@ describe("AudioCaptureUplink", () => {
             $case: "end",
             end: {
                 lastSeq: 1,
-                stats: { encodeMsPerSecondP50: 1.5, encodeMsPerSecondP95: 4, resentBatches: 0, droppedSamples: 0 },
+                stats: {
+                    encodeMsPerSecondP50: 1.5,
+                    encodeMsPerSecondP95: 4,
+                    vad: false,
+                    heardSamples: 0,
+                    voicedSamples: 0,
+                    vadMsPerSecond: 0,
+                    resentBatches: 0,
+                    droppedSamples: 0,
+                },
             },
         });
 

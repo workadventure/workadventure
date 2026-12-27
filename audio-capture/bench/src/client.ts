@@ -173,6 +173,10 @@ export class TrackClient {
             encodeMsPerSecondP95: 2,
             resentBatches: this.resent,
             droppedSamples: 0,
+            vad: false,
+            heardSamples: 0,
+            voicedSamples: 0,
+            vadMsPerSecond: 0,
         };
         return encodeClient({ $case: "end", end: { lastSeq: this.nextSeq - 1, stats } });
     }

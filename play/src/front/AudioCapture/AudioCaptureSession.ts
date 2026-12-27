@@ -2,6 +2,7 @@ import type { Readable, Unsubscriber } from "svelte/store";
 import captureWorkletUrl from "./CaptureWorkletProcessor.ts?worker&url";
 import { AudioCaptureUplink } from "./AudioCaptureUplink";
 import type { WorkletBatch, WorkletMessage } from "./CaptureWorkletProcessor";
+import { EnergyDetector, VoiceGate } from "./VoiceGate";
 
 const SAMPLE_RATE = 48000;
 const PACKET_SAMPLES = 960;
@@ -80,6 +81,13 @@ export class AudioCaptureSession {
     /** The batches in the worklet's order: a silence batch waits for the packets of the speech before it. */
     private batches: Promise<void> = Promise.resolve();
     private speaking = false;
+    /** With the voice activity detection: what decides which heard batches go as audio. */
+    private readonly gate: VoiceGate<WorkletBatch> | undefined;
+    private readonly detector = new EnergyDetector();
+    private heardSamples = 0;
+    private voicedSamples = 0;
+    private capturedSamples = 0;
+    private vadMs = 0;
 
     constructor(
         private readonly options: {
@@ -87,6 +95,8 @@ export class AudioCaptureSession {
             trackId: string;
             encoder: "webcodecs" | "wasm";
             token: string;
+            /** Send the batches without speech as silence. */
+            vad: boolean;
             microphone: Readable<MediaStream | undefined>;
             requestToken: () => void;
             /** The gateway has not answered for a while: the capture goes on trying. */
@@ -95,6 +105,7 @@ export class AudioCaptureSession {
         },
     ) {
         this.pendingToken = options.token;
+        this.gate = options.vad ? new VoiceGate() : undefined;
         if (options.encoder === "wasm") {
             return;
         }
@@ -150,10 +161,7 @@ export class AudioCaptureSession {
                 this.close("encoder-error");
                 return;
             }
-            const batch = this.onTimeline(message);
-            this.batches = this.batches
-                .then(() => this.handleBatch(batch))
-                .catch((error: unknown) => console.error("Audio capture: a batch was lost", error));
+            this.release(this.decide(this.onTimeline(message)));
         };
         if (this.options.encoder === "wasm") {
             // The worklet starts counting once libopus is ready there.
@@ -229,6 +237,7 @@ export class AudioCaptureSession {
         if (this.worklet) {
             this.worklet.port.onmessage = null;
         }
+        this.release(this.gate?.flush() ?? []);
         await this.batches;
         await this.flushEncoder();
         this.sendPackets();
@@ -255,13 +264,39 @@ export class AudioCaptureSession {
         this.source = undefined;
     }
 
-    /**
-     * Encodes what a microphone was connected for. The rest (not on air in this space, muted, no microphone) goes as
-     * silence batches: no Opus packet, just how many samples, so a space we do not speak in costs next to nothing.
-     */
-    private async handleBatch(batch: WorkletBatch): Promise<void> {
+    /** Whether each batch goes as audio, in order: all of them without the voice activity detection. */
+    private decide(batch: WorkletBatch): { batch: WorkletBatch; speech: boolean }[] {
+        this.capturedSamples += batch.samples;
         if (batch.heard) {
+            this.heardSamples += batch.samples;
+        }
+        if (!this.gate) {
+            return [{ batch, speech: true }];
+        }
+        const startedAt = performance.now();
+        const released = this.gate.push(batch, this.detector.voiced(batch.levels));
+        this.vadMs += batch.levelMs + performance.now() - startedAt;
+        return released;
+    }
+
+    private release(batches: { batch: WorkletBatch; speech: boolean }[]): void {
+        for (const { batch, speech } of batches) {
+            this.batches = this.batches
+                .then(() => this.handleBatch(batch, speech))
+                .catch((error: unknown) => console.error("Audio capture: a batch was lost", error));
+        }
+    }
+
+    /**
+     * Encodes what a microphone was connected for and, with the voice activity detection, someone spoke in. The rest
+     * (silence, not on air in this space, muted, no microphone) goes as silence batches: no Opus packet, just how many
+     * samples, so a space we do not speak in costs next to nothing. In the WASM fallback the worklet has encoded every
+     * heard frame already: the detection only decides which packets are sent.
+     */
+    private async handleBatch(batch: WorkletBatch, speech = true): Promise<void> {
+        if (batch.heard && speech) {
             this.speaking = true;
+            this.voicedSamples += batch.samples;
             if (batch.packets) {
                 // Encoded in the worklet, whose lookahead is the default pre-skip. Each batch has its own index, so a
                 // jump of the counter needs nothing here. What it took goes in the same figures as WebCodecs'.
@@ -353,7 +388,13 @@ export class AudioCaptureSession {
             trackId: this.options.trackId,
             preSkip,
             encoder: this.options.encoder,
-            encodeStats: () => this.encodeTimes.percentiles(),
+            encodeStats: () => ({
+                ...this.encodeTimes.percentiles(),
+                vad: this.gate !== undefined,
+                heardSamples: this.heardSamples,
+                voicedSamples: this.voicedSamples,
+                vadMsPerSecond: this.capturedSamples > 0 ? (this.vadMs * SAMPLE_RATE) / this.capturedSamples : 0,
+            }),
             requestToken: this.options.requestToken,
             onUnreachable: this.options.onUnreachable,
             clockNow: () => {

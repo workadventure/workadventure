@@ -49,7 +49,17 @@ export class AudioCaptureController {
         this.session?.capture.stop().catch((error: unknown) => console.error("Audio capture: stop", error));
     }
 
-    private async start({ gatewayUrl, trackId, token }: { gatewayUrl: string; trackId: string; token: string }) {
+    private async start({
+        gatewayUrl,
+        trackId,
+        token,
+        vad,
+    }: {
+        gatewayUrl: string;
+        trackId: string;
+        token: string;
+        vad: boolean;
+    }) {
         if (this.wantedTrackId === trackId) {
             this.session?.capture.setToken(token); // The answer to our token request after a cut.
             return;
@@ -81,6 +91,7 @@ export class AudioCaptureController {
             trackId,
             token,
             encoder,
+            vad,
             microphone: this.microphone,
             requestToken: () =>
                 this.space.emitBackEvent({
