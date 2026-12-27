@@ -19,6 +19,8 @@ pub struct Config {
     pub prometheus_port: u16,
     pub prometheus_token: Option<String>,
     pub room_api_port: u16,
+    /// GRPC_BIND_HOST: bind host for the Room API gRPC server (default `[::]`, dual-stack).
+    pub grpc_bind_host: std::net::IpAddr,
     pub drain_timeout_ms: u64,
     pub allowed_cors_origin: String,
     pub enable_openapi_endpoint: bool,
@@ -227,11 +229,22 @@ impl Config {
             },
             None => LocalAdminRoomMetadata::default(),
         };
+        let grpc_bind_host = match env.str("GRPC_BIND_HOST") {
+            None => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+            Some(raw) => {
+                let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
+                trimmed.parse::<std::net::IpAddr>().unwrap_or_else(|_| {
+                    env.errors.push(format!("GRPC_BIND_HOST: expected an IP address, got {raw:?}"));
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
+                })
+            }
+        };
         let config = Config {
             http_port,
             prometheus_port: if prometheus_port == http_port { 0 } else { prometheus_port },
             prometheus_token: env.str("PROMETHEUS_AUTHORIZATION_TOKEN"),
             room_api_port: env.number("ROOM_API_PORT", 50051),
+            grpc_bind_host,
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
             allowed_cors_origin: env.str("ALLOWED_CORS_ORIGIN").unwrap_or_default(),
             enable_openapi_endpoint: env.bool("ENABLE_OPENAPI_ENDPOINT", false),
@@ -301,6 +314,20 @@ mod tests {
         assert_eq!(c.client_disconnection_retention, Duration::from_secs(30));
         assert_eq!(c.batch, BatchTiming::DEFAULT);
         assert_eq!(c.viewer_budget, None);
+        assert_eq!(c.grpc_bind_host, std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED));
+    }
+
+    #[test]
+    fn grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets() {
+        let default = Config::load(env(&[("SECRET_KEY", "s")])).unwrap();
+        assert_eq!(default.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
+        let empty = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "")])).unwrap();
+        assert_eq!(empty.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
+        let bracketed = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "[::1]")])).unwrap();
+        assert_eq!(bracketed.grpc_bind_host, "::1".parse::<std::net::IpAddr>().unwrap());
+        let ipv4 = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "0.0.0.0")])).unwrap();
+        assert_eq!(ipv4.grpc_bind_host, "0.0.0.0".parse::<std::net::IpAddr>().unwrap());
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "not-an-ip")])).is_err());
     }
 
     #[test]

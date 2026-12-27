@@ -109,7 +109,7 @@ async fn serve(config: Config) {
     tokio::spawn(async move { axum::serve(maps, app).await });
 
     if wa_server::room_api::enabled(&state) {
-        let addr = SocketAddr::from(([0, 0, 0, 0], state.config.room_api_port));
+        let addr = SocketAddr::new(state.config.grpc_bind_host, state.config.room_api_port);
         let grpc = tokio::net::TcpListener::bind(addr).await.expect("bind ROOM_API_PORT");
         tracing::info!(%addr, "Room API listening");
         let app = tonic::service::Routes::new(wa_server::room_api::service(state.clone())).into_axum_router();
