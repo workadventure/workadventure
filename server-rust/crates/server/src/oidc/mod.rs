@@ -33,6 +33,7 @@ pub use config::{OidcConfig, Provider};
 use config::{basic_auth, identity, provider, same_domain, token_request};
 pub use crypto::seal;
 use crypto::{clear_cookie, clear_cookie_at, cookie, random_token, set_cookie, set_cookie_at, unseal};
+pub(crate) use desktop::Codes as DesktopCodes;
 use profile::{profile, profile_callback};
 
 const ID_TOKEN_COOKIE: &str = "oidc_id_token";
@@ -420,7 +421,7 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     consumed.push(clear_cookie("desktopAuth"));
     if let Some(callback) = desktop_cb {
         let payload = desktop::Payload { token: token.clone(), target_url: play_uri.clone() };
-        let Ok(code) = oidc.desktop_codes.issue(payload).await else {
+        let Ok(code) = state.desktop_codes.issue(payload).await else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         let Ok(pusher) = reqwest::Url::parse(&state.config.pusher_url) else {

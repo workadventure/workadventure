@@ -75,6 +75,7 @@ pub struct AppState {
     pub page_script: Arc<str>,
     pub http: reqwest::Client,
     pub oidc: Option<Arc<oidc::OidcConfig>>,
+    desktop_codes: Arc<oidc::DesktopCodes>,
     /// The provider's endpoints, discovered on first use.
     pub oidc_provider: Arc<parking_lot::Mutex<Option<oidc::Provider>>>,
     pub budgets: session::Budgets,
@@ -128,6 +129,7 @@ impl AppState {
             matrix: matrix::Matrix::from_config(&config, reqwest::Client::new()),
             http,
             oidc: oidc::OidcConfig::from(&config).map(Arc::new),
+            desktop_codes: Arc::new(oidc::DesktopCodes::new(&config)),
             oidc_provider: Arc::new(parking_lot::Mutex::new(None)),
             budgets: session::Budgets {
                 outboxes: Arc::new(budget::Budget::new(config.outbox_budget)),

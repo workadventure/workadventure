@@ -23,7 +23,7 @@ pub(super) struct Payload {
 const TTL: u64 = 300;
 const LIMIT: usize = 10_000;
 
-pub(super) struct Codes {
+pub(crate) struct Codes {
     redis: Option<redis::aio::ConnectionManager>,
     memory: parking_lot::Mutex<VecDeque<(Instant, String, Payload)>>,
 }
@@ -33,7 +33,7 @@ impl Codes {
         Self { redis: crate::redis_store::connect(config, None), memory: Default::default() }
     }
 
-    pub async fn issue(&self, payload: Payload) -> redis::RedisResult<String> {
+    pub(super) async fn issue(&self, payload: Payload) -> redis::RedisResult<String> {
         let code = uuid::Uuid::new_v4().to_string();
         if let Some(mut conn) = self.redis.clone() {
             redis::cmd("SET")
@@ -77,14 +77,14 @@ pub(super) async fn exchange(State(state): State<AppState>, body: Result<Json<Va
         )
             .into_response();
     };
-    if let Some(oidc) = state.oidc.as_ref() {
-        match oidc.desktop_codes.take(code).await {
-            Ok(Some(payload)) => return (no_store, Json(payload)).into_response(),
-            Err(_) => return (StatusCode::SERVICE_UNAVAILABLE, no_store).into_response(),
-            Ok(None) => {}
+    // The callback and exchange may reach different pushers during a rolling deployment.
+    match state.desktop_codes.take(code).await {
+        Ok(Some(payload)) => (no_store, Json(payload)).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, no_store).into_response(),
+        Ok(None) => {
+            (StatusCode::GONE, no_store, Json(json!({"error":"desktop_auth_code_expired_or_consumed"}))).into_response()
         }
     }
-    (StatusCode::GONE, no_store, Json(json!({"error":"desktop_auth_code_expired_or_consumed"}))).into_response()
 }
 
 #[cfg(test)]
@@ -92,9 +92,58 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn desktop_handoff_uses_the_pusher_wire_format_and_only_one_server_can_redeem_it() {
+        use crate::config::Env;
+        use redis::AsyncCommands;
+        let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap().to_string();
+        let issuer = super::super::tests::oidc_state(&[("REDIS_HOST", "127.0.0.1"), ("REDIS_PORT", &port)]);
+        let other = AppState::new(
+            Config::load(Env::new(
+                [
+                    ("SECRET_KEY".into(), "test-secret".into()),
+                    ("REDIS_HOST".into(), "127.0.0.1".into()),
+                    ("REDIS_PORT".into(), port),
+                ]
+                .into(),
+            ))
+            .unwrap(),
+        );
+        assert!(other.oidc.is_none());
+        let mut conn = crate::redis_store::connect(&other.config, None).unwrap();
+        let target = "https://play.example.com/room?x=1&y=2";
+        let code =
+            issuer.desktop_codes.issue(Payload { token: "test".into(), target_url: target.into() }).await.unwrap();
+        let key = format!("desktop-auth:{code}");
+        let raw: String = conn.get(&key).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), json!({"token":"test","targetUrl":target}));
+        assert!((1..=300).contains(&conn.ttl::<_, i64>(&key).await.unwrap()));
+
+        let redeem = |state: AppState| exchange(State(state), Ok(Json(json!({"code":code}))));
+        let (a, b) = tokio::join!(redeem(issuer), redeem(other.clone()));
+        let mut statuses = [a.status(), b.status()];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::OK, StatusCode::GONE]);
+        assert!(!conn.exists::<_, bool>(&key).await.unwrap());
+
+        // The pusher writes JSON.stringify({token, targetUrl}) to the same key.
+        conn.set_ex::<_, _, ()>(&key, r#"{"token":"pusher","targetUrl":"https://play.example.com/room"}"#, 300)
+            .await
+            .unwrap();
+        let response = redeem(other).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"token":"pusher","targetUrl":"https://play.example.com/room"})
+        );
+    }
+
+    #[tokio::test]
     async fn exchange_returns_the_target_once_and_never_caches() {
         let state = super::super::tests::oidc_state(&[]);
-        let codes = &state.oidc.as_ref().unwrap().desktop_codes;
+        let codes = &state.desktop_codes;
         let code = codes
             .issue(Payload { token: "token".into(), target_url: "https://play.example.com/room".into() })
             .await
