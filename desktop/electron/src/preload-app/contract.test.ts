@@ -38,6 +38,7 @@ const CONTRACT_2 = [
     "startAtLogin",
     "openSettings",
     "openLanding",
+    "selectDisplayMediaSource",
 ];
 
 const sent: unknown[][] = [];

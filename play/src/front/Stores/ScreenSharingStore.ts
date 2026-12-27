@@ -218,8 +218,19 @@ async function getDesktopCapturerSources() {
     }
     // Retain the chosen source so the meeting bar can target its display.
     activeScreenShareSourceStore.set(source);
-    // Note: getUserMedia with chromeMediaSource does not support audio capture.
-    // Audio is only available with getDisplayMedia when sharing a browser tab.
+    const selectDisplayMediaSource = window.WAD?.selectDisplayMediaSource;
+    if (selectDisplayMediaSource && get(desktopShareAudioStore)) {
+        try {
+            // Only getDisplayMedia carries the computer sound: the desktop app answers it with this source.
+            if (await selectDisplayMediaSource(source.id)) {
+                return await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+            }
+        } catch (e) {
+            // An OS that cannot capture the sound (Electron documents Windows and macOS 14.2+).
+            console.warn("Could not share the computer sound, sharing the screen without it", e);
+        }
+    }
+    // getUserMedia with a desktop source captures no sound.
     return navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
@@ -230,6 +241,12 @@ async function getDesktopCapturerSources() {
         },
     });
 }
+
+/** Desktop apps that can share the picker's source with the computer sound. */
+export const canShareDesktopAudio = Boolean(window.WAD?.selectDisplayMediaSource);
+
+/** The "share computer sound" choice of the desktop source picker, kept for the next share. */
+export const desktopShareAudioStore = writable(false);
 
 /**
  * When set, the next call to `getDesktopCapturerSources()` skips the in-app picker and uses this

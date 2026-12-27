@@ -83,6 +83,8 @@ mac:
         # macOS screen recording prompt copy. The system also requires the user to grant Screen Recording
         # in System Settings > Privacy & Security on first use.
         NSScreenCaptureDescription: "WorkAdventure uses screen capture for screen sharing in virtual worlds."
+        # macOS 14.2+ asks for it the first time a screen is shared with the computer sound.
+        NSAudioCaptureUsageDescription: "WorkAdventure shares your computer sound along with your screen when you ask it to."
     # zip is REQUIRED for electron-updater on macOS (delta + diff updates).
     # One universal build (Intel + Apple Silicon in the same app) rather than one per architecture: with
     # two DMGs, Apple Silicon users who pick the Intel one run it under Rosetta, slowly, without knowing.

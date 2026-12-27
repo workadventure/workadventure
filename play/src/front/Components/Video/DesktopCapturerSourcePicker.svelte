@@ -2,7 +2,9 @@
     import { onDestroy, onMount } from "svelte";
     import type { DesktopCapturerSource } from "@workadventure/desktop-api";
     import {
+        canShareDesktopAudio,
         desktopCapturerSourcePromiseResolve,
+        desktopShareAudioStore,
         showDesktopCapturerSourcePicker,
     } from "../../Stores/ScreenSharingStore";
     import { LL } from "../../../i18n/i18n-svelte";
@@ -195,6 +197,12 @@
             {:else}
                 <span></span>
             {/if}
+            {#if canShareDesktopAudio}
+                <label class="share-audio">
+                    <input type="checkbox" bind:checked={$desktopShareAudioStore} />
+                    {$LL.desktop.sourcePicker.shareAudio()}
+                </label>
+            {/if}
             <button type="button" class="secondary-button" onclick={cancel}>{$LL.desktop.sourcePicker.cancel()}</button>
         </footer>
     </div>
@@ -373,6 +381,16 @@
         justify-content: space-between;
         padding: 14px 24px 20px;
         border-top: 1px solid rgb(255 255 255 / 10%);
+    }
+
+    .share-audio {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-left: auto;
+        color: #e2e8f0;
+        font-size: 14px;
+        cursor: pointer;
     }
 
     .secondary-button {

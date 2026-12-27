@@ -53,6 +53,7 @@ const desktop: DeepPartial<Translation["desktop"]> = {
         identify: "Wobrazowki identificěrowaś",
         identifying: "Klikniśo na wobrazowku, kótaruž cośo źěliś.",
         identifyError: "Wobrazowki njedaju se identificěrowaś.",
+        shareAudio: "Zuk licadła źěliś",
         cancel: "Pśetergnuś",
     },
     miniWindow: {
