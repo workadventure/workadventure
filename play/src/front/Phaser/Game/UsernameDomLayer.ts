@@ -5,6 +5,11 @@ import type { GameScene } from "./GameScene";
 // Side of the square probe used to measure the ancestor scale. Large enough that sub-pixel rounding
 // on the measured on-screen size is negligible.
 const SCALE_PROBE_SIZE = 100;
+// A name that starts talking while this many names talk (itself included) draws its sound waves as one ")))" image per
+// side instead of three arcs fading on their own: 3 compositor layers per name instead of 8, whose style and layer
+// updates cost the main thread about 0.15 ms per talker per frame (see .sonar-light in style.css). So at most 2 names
+// draw the full waves at a time.
+const MANY_TALKERS = 3;
 
 export class UsernameDomLayer {
     private readonly container: HTMLDivElement;
@@ -17,6 +22,7 @@ export class UsernameDomLayer {
     private readonly scaleProbe: HTMLDivElement;
     private ancestorScale = 1;
     private ancestorScaleStale = true;
+    private talkers = 0;
 
     constructor(private readonly scene: GameScene) {
         this.container = document.createElement("div");
@@ -49,6 +55,14 @@ export class UsernameDomLayer {
 
     public addUsername(usernameDisplayElement: HTMLDivElement): void {
         this.container.appendChild(usernameDisplayElement);
+    }
+
+    /**
+     * Counts the talking names, and tells whether one that starts talking now draws the light sound waves.
+     */
+    public countTalker(talking: boolean): boolean {
+        this.talkers += talking ? 1 : -1;
+        return this.talkers >= MANY_TALKERS;
     }
 
     /**
