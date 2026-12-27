@@ -1,5 +1,6 @@
 //! `POST /upload` of a zip and `GET /download` of a directory (UploadController).
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -35,7 +36,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
         return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
     }
     let directory = match super::domain_dir(&state, &headers, true) {
-        Some(dir) => format!("{dir}{}", directory.trim_start_matches('/')),
+        Some(dir) => normalize(&dir, &directory),
         None => return super::invalid_domain(),
     };
     // A28: the WAM a map uploaded without one starts from, if the admin gives one.
@@ -68,14 +69,19 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
     if !errors.is_empty() {
         return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
-    let dir = directory.clone();
-    let result = state
-        .storage
-        .change(&[directory.as_str()], move |root| {
-            let target = super::resolve(root, &dir).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".to_owned()))?;
-            unpack(&target, &files, template.as_deref())
-        })
-        .await;
+    let result = if let Some(objects) = &state.storage.objects {
+        state.storage.change_objects(&[&directory], unpack_objects(objects, &directory, files, template)).await
+    } else {
+        let dir = directory.clone();
+        state
+            .storage
+            .change(&[directory.as_str()], move |root| {
+                let target =
+                    super::resolve(root, &dir).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".to_owned()))?;
+                unpack(&target, &files, template.as_deref())
+            })
+            .await
+    };
     match result {
         Ok(()) => {
             // Like the backs on handleMapStorageUploadMapDetected: rooms drop their copy and their users refresh.
@@ -219,14 +225,87 @@ fn unpack(dir: &Path, files: &[(String, Vec<u8>)], template: Option<&[u8]>) -> R
     for (name, tmj) in files.iter().filter(|(n, _)| n.ends_with(".tmj")) {
         let wam = dir.join(name.replace(".tmj", ".wam"));
         if !wam.exists() {
-            let map_url = format!("./{}", name.rsplit('/').next().unwrap_or(name));
-            let fresh = match template {
-                Some(t) => Wam::fresh_from_template(t, &map_url, tmj)
-                    .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned()))?,
-                None => Wam::fresh(&map_url, tmj),
-            };
+            let fresh = fresh_wam(name, tmj, template)?;
             std::fs::write(&wam, fresh.to_json()).map_err(io)?;
         }
+    }
+    Ok(())
+}
+
+fn fresh_wam(name: &str, tmj: &[u8], template: Option<&[u8]>) -> Result<Wam, Refusal> {
+    let map_url = format!("./{}", name.rsplit('/').next().unwrap_or(name));
+    match template {
+        Some(t) => Wam::fresh_from_template(t, &map_url, tmj)
+            .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned())),
+        None => Ok(Wam::fresh(&map_url, tmj)),
+    }
+}
+
+fn object_prefix(directory: &str) -> String {
+    if directory.is_empty() { String::new() } else { format!("{directory}/") }
+}
+
+struct ObjectUpload {
+    writes: Vec<(String, Vec<u8>)>,
+    deletes: Vec<String>,
+}
+
+/// Keep the old WAM only if its TMJ returns without a WAM. Prepare all generated
+/// files before changing storage, so a bad template leaves the directory intact.
+fn plan_upload(
+    prefix: &str,
+    existing: Vec<String>,
+    mut files: Vec<(String, Vec<u8>)>,
+    template: Option<&[u8]>,
+) -> Result<ObjectUpload, Refusal> {
+    let incoming: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let mut kept = HashSet::new();
+    let mut deletes = Vec::new();
+    for key in existing {
+        let Some(name) = key.strip_prefix(prefix) else { continue };
+        if incoming.contains(name) {
+            continue;
+        }
+        if let Some(base) = name.strip_suffix(".wam")
+            && incoming.contains(format!("{base}.tmj").as_str())
+        {
+            kept.insert(name.to_owned());
+        } else {
+            deletes.push(key);
+        }
+    }
+    let mut generated = Vec::new();
+    for (name, tmj) in &files {
+        let Some(base) = name.strip_suffix(".tmj") else { continue };
+        let wam = format!("{base}.wam");
+        if !incoming.contains(wam.as_str()) && kept.insert(wam.clone()) {
+            generated.push((wam, fresh_wam(name, tmj, template)?.to_json()));
+        }
+    }
+    files.extend(generated);
+    Ok(ObjectUpload { writes: files, deletes })
+}
+
+async fn unpack_objects(
+    objects: &super::Objects,
+    directory: &str,
+    files: Vec<(String, Vec<u8>)>,
+    template: Option<Vec<u8>>,
+) -> Result<(), Refusal> {
+    let io = |error: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    let prefix = object_prefix(directory);
+    let existing = objects.list(&prefix).await.map_err(io)?;
+    let plan = {
+        let prefix = prefix.clone();
+        tokio::task::spawn_blocking(move || plan_upload(&prefix, existing, files, template.as_deref()))
+            .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??
+    };
+    for (name, bytes) in plan.writes {
+        objects.put(&format!("{prefix}{name}"), bytes).await.map_err(io)?;
+    }
+    for key in plan.deletes {
+        objects.delete(&key).await.map_err(io)?;
     }
     Ok(())
 }
@@ -246,21 +325,76 @@ pub(super) async fn download(
         return refused;
     }
     let directory = q.directory.unwrap_or_default();
+    if directory.contains("..") {
+        return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
+    }
     let scoped = match super::domain_dir(&state, &headers, true) {
-        Some(dir) => format!("{dir}{}", directory.trim_start_matches('/')),
+        Some(dir) => normalize(&dir, &directory),
         None => return super::invalid_domain(),
     };
-    let Some(dir) = state.storage.path(&scoped) else {
-        return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
+    let zipped = if let Some(objects) = &state.storage.objects {
+        zip_objects(objects, &scoped).await
+    } else {
+        let Some(dir) = state.storage.path(&scoped) else {
+            return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
+        };
+        tokio::task::spawn_blocking(move || zip_dir(&dir))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|result| result.map_err(std::io::Error::other))
     };
-    let zipped = tokio::task::spawn_blocking(move || zip_dir(&dir)).await;
-    let Ok(Ok(bytes)) = zipped else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Could not create the archive").into_response();
+    let bytes = match zipped {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "Could not create the map archive");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Could not create the archive").into_response();
+        }
     };
-    let base = directory.trim_matches('/').rsplit('/').next().filter(|b| !b.is_empty()).unwrap_or("map");
+    let base = directory.rsplit('/').find(|part| !part.is_empty() && *part != ".").unwrap_or("map");
     let disposition = format!("attachment; filename=\"{base}.zip\"");
     ([(header::CONTENT_TYPE, "application/zip".to_owned()), (header::CONTENT_DISPOSITION, disposition)], bytes)
         .into_response()
+}
+
+fn archive_name<'a>(prefix: &str, key: &'a str) -> Option<&'a str> {
+    let name = key.strip_prefix(prefix)?;
+    if name.contains("__cache.json")
+        || name.contains(['\\', '\0'])
+        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some(name)
+}
+
+async fn zip_objects(objects: &super::Objects, directory: &str) -> std::io::Result<Vec<u8>> {
+    let prefix = object_prefix(directory);
+    let keys = objects.list(&prefix).await?;
+    zip_keys(&prefix, keys, |key| async move { objects.get(&key).await }).await
+}
+
+async fn zip_keys<F: Future<Output = std::io::Result<Vec<u8>>>>(
+    prefix: &str,
+    keys: Vec<String>,
+    get: impl Fn(String) -> F,
+) -> std::io::Result<Vec<u8>> {
+    // Compress off the runtime. One queued entry bounds the number of raw files in memory.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Vec<u8>)>(1);
+    let task = tokio::task::spawn_blocking(move || {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        while let Some((name, bytes)) = rx.blocking_recv() {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(&bytes)?;
+        }
+        zip.finish().map(|cursor| cursor.into_inner())
+    });
+    for key in keys {
+        let Some(name) = archive_name(prefix, &key) else { continue };
+        let Ok(permit) = tx.reserve().await else { break };
+        permit.send((name.to_owned(), get(key).await?));
+    }
+    drop(tx);
+    task.await.map_err(std::io::Error::other)?.map_err(std::io::Error::other)
 }
 
 fn zip_dir(dir: &Path) -> zip::result::ZipResult<Vec<u8>> {
@@ -288,6 +422,69 @@ fn zip_dir(dir: &Path) -> zip::result::ZipResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_upload_preserves_only_matching_edits_and_generates_missing_wams_per_directory() {
+        let existing = ["world/a/map.wam", "world/b/map.wam", "world/gone.wam", "world/old.png", "world2/map.wam"]
+            .map(str::to_owned)
+            .to_vec();
+        let files = vec![
+            ("a/map.tmj".into(), b"{}".to_vec()),
+            ("b/map.tmj".into(), b"{}".to_vec()),
+            ("b/map.wam".into(), b"provided".to_vec()),
+            ("c/map.tmj".into(), b"{}".to_vec()),
+        ];
+        let plan = plan_upload("world/", existing, files, None).unwrap();
+        assert_eq!(plan.deletes, ["world/gone.wam", "world/old.png"]);
+        assert_eq!(plan.writes.len(), 5);
+        let writes: std::collections::HashMap<_, _> = plan.writes.into_iter().collect();
+        assert!(!writes.contains_key("a/map.wam"));
+        assert_eq!(writes["b/map.wam"].as_slice(), b"provided");
+        let fresh: Value = serde_json::from_slice(&writes["c/map.wam"]).unwrap();
+        assert_eq!(fresh["mapUrl"], "./map.tmj");
+    }
+
+    #[test]
+    fn invalid_template_rejects_an_object_upload_before_any_writes() {
+        let files = vec![("map.tmj".into(), b"{}".to_vec())];
+        assert!(plan_upload("", vec![], files, Some(b"invalid")).is_err());
+        assert_eq!(object_prefix(&normalize("", "./")), "");
+    }
+
+    #[tokio::test]
+    async fn object_download_fetches_only_relative_files_inside_the_scoped_directory() {
+        let prefix = object_prefix(&normalize("tenant/", "/./world//"));
+        assert_eq!(prefix, "tenant/world/");
+        let keys = [
+            "tenant/world/",
+            "tenant/world/__cache.json",
+            "tenant/world/../bad",
+            "tenant/world2/map.tmj",
+            "tenant/world/sub/map.tmj",
+            "tenant/world/sub/map.wam",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let zip = zip_keys(&prefix, keys, |key| async move {
+            assert!(key.starts_with("tenant/world/sub/"));
+            Ok(key.as_bytes().to_vec())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            entries(&zip).unwrap(),
+            vec![
+                ("sub/map.tmj".into(), b"tenant/world/sub/map.tmj".to_vec()),
+                ("sub/map.wam".into(), b"tenant/world/sub/map.wam".to_vec()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_object_reads_never_return_a_partial_archive() {
+        let result = zip_keys("", vec!["map.wam".into()], |_| async { Err(std::io::ErrorKind::NotFound.into()) }).await;
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
 
     #[test]
     fn a_map_with_a_missing_tileset_image_or_a_json_extension_is_refused() {
