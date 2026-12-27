@@ -116,7 +116,10 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
     if path.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
-    let not_found = || (StatusCode::NOT_FOUND, format!("Cannot GET {raw}")).into_response();
+    let not_found = || {
+        (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], format!("Cannot GET {raw}"))
+            .into_response()
+    };
     let Some(full) = state.storage.path(path) else { return not_found() };
     let Ok(meta) = tokio::fs::metadata(&full).await else { return not_found() };
     if !meta.is_file() || path.ends_with(".tmp") {
@@ -349,5 +352,24 @@ mod tests {
         assert_eq!(find_file(&wam, "/private/files/a b-1.pdf"), Some(vec!["admin".to_owned()]));
         assert_eq!(find_file(&wam, "/private/files/c.pdf"), Some(vec![]));
         assert_eq!(find_file(&wam, "/private/files/x.pdf"), None);
+    }
+
+    #[tokio::test]
+    async fn missing_file_returns_404_with_no_store_cache_control() {
+        let dir = std::env::temp_dir().join(format!("wa-rust-404-nostore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let vars: std::collections::HashMap<String, String> = [
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let resp = serve(&state, "/img-123e4567-e89b-12d3-a456-426614174000.png", "/img-123e4567-e89b-12d3-a456-426614174000.png", &HeaderMap::new()).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -115,7 +115,12 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         return refused;
     }
     if !path.ends_with(".wam") || path.contains("..") {
-        return (StatusCode::NOT_FOUND, format!("Cannot PATCH {path}")).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"))],
+            format!("Cannot PATCH {path}"),
+        )
+            .into_response();
     }
     let body = match json_body(&state, request).await {
         Ok(body) => body,
