@@ -1,0 +1,142 @@
+{
+  "$ref": "#/definitions/EntityCollection",
+  "definitions": {
+    "EntityCollection": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique per collection. Maps refer to it: never change it once published."
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string",
+          "description": "Free text or URL"
+        },
+        "thumbnail": {
+          "type": "string",
+          "description": "An absolute URL, or a path relative to the collection file"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "seating",
+                  "tables",
+                  "storage",
+                  "decoration",
+                  "small-items",
+                  "plants",
+                  "electronics",
+                  "boards",
+                  "food",
+                  "bathroom",
+                  "games",
+                  "lighting",
+                  "structures",
+                  "street",
+                  "other"
+                ]
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Search keywords"
+              },
+              "ownerId": {
+                "type": "string",
+                "description": "UUID of the user who uploaded the item. Set by map-storage"
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Unique in the collection. Maps refer to it: never change it once published."
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": [
+                        "Left",
+                        "Up",
+                        "Down",
+                        "Right"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "description": "A CSS color"
+                    },
+                    "imagePath": {
+                      "type": "string",
+                      "description": "An absolute URL, or a path relative to the collection file"
+                    },
+                    "collisionGrid": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
+                      "description": "One number per 32x32 tile: 1 where the entity blocks movement"
+                    },
+                    "depthOffset": {
+                      "type": "number",
+                      "description": "Added to the bottom of the image to sort the entity by depth"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "direction",
+                    "color",
+                    "imagePath"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "description": "The images of the item. Each pair of color and direction appears once"
+              }
+            },
+            "required": [
+              "name",
+              "tags",
+              "variants"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "name",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

@@ -1,142 +1,57 @@
-import type {
-    EntityCollection,
-    EntityCollectionRaw,
-    EntityPrefab,
-    EntityPrefabType,
-    EntityRawPrefab,
-} from "@workadventure/map-editor";
-import type { Readable, Writable } from "svelte/store";
-import { derived, writable } from "svelte/store";
+import type { EntityCollection, EntityPrefab, EntityPrefabType, EntityRawPrefab } from "@workadventure/map-editor";
+import type { Readable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { entitiesFileMigration } from "@workadventure/map-editor/src/Migrations/EntitiesFileMigration";
-import { asError } from "catch-unknown";
 import { EntityVariant } from "./Entities/EntityVariant";
 
 export class EntitiesCollectionsManager {
-    private entitiesPrefabsMapPromise!: Promise<Map<string, EntityPrefab>>;
-    private tags: string[] = [];
+    private loadPromise: Promise<void> = Promise.resolve();
+    private readonly entityVariantsStore = writable<EntityVariant[]>([]);
+    /** The prefabs by collection, then by id. */
+    private readonly prefabs = new Map<string, Map<string, EntityPrefab>>();
 
-    private currentCollection: EntityCollection = { collectionName: "All Object Collection", collection: [], tags: [] };
-    private readonly entitiesPrefabsStore: Writable<EntityPrefab[]>;
-    private readonly entitiesPrefabsVariantStore: Readable<EntityVariant[]>;
-
-    constructor() {
-        this.entitiesPrefabsStore = writable([]);
-        this.entitiesPrefabsVariantStore = derived(this.entitiesPrefabsStore, ($entitiesPrefabsStore) => {
-            // entityVariants ordered by collectionName+name
-            const entityVariants = new Map<string, EntityVariant>();
-            for (const entityPrefab of $entitiesPrefabsStore) {
-                const idOrGeneratedName =
-                    entityPrefab.type === "Custom"
-                        ? entityPrefab.id
-                        : entityPrefab.collectionName + "__" + entityPrefab.name;
-                let variant = entityVariants.get(idOrGeneratedName);
-                if (variant === undefined) {
-                    variant = new EntityVariant(entityPrefab);
-                    entityVariants.set(idOrGeneratedName, variant);
-                } else {
-                    variant.addPrefab(entityPrefab);
-                }
-            }
-            return [...entityVariants.values()];
-        });
-    }
-
+    /** The items of all the collections. */
     public getEntitiesPrefabsVariantStore(): Readable<EntityVariant[]> {
-        return this.entitiesPrefabsVariantStore;
+        return this.entityVariantsStore;
     }
 
-    public async getEntityPrefab(collectionName: string, entityPrefabId: string): Promise<EntityPrefab | undefined> {
-        const prefabsMap = await this.entitiesPrefabsMapPromise;
-        return prefabsMap.get(entityPrefabId);
+    public async getEntityPrefab(collectionId: string, entityPrefabId: string): Promise<EntityPrefab | undefined> {
+        await this.loadPromise;
+        const prefab = this.prefabs.get(collectionId)?.get(entityPrefabId);
+        if (prefab) {
+            return prefab;
+        }
+        // The id of a collection may not be the one the map was saved with: an entity is found by its own id then, and
+        // the last collection wins.
+        return [...this.prefabs.values()]
+            .reverse()
+            .find((prefabs) => prefabs.has(entityPrefabId))
+            ?.get(entityPrefabId);
     }
 
     public loadCollections(collectionDescriptors: { url: string; type: EntityPrefabType }[]): void {
-        this.entitiesPrefabsMapPromise = new Promise<Map<string, EntityPrefab>>((resolve, reject) => {
-            const entityCollections: { collection: EntityCollection; url: string }[] = [];
-            const fetchUrlPromises: Promise<EntityCollectionRaw>[] = [];
-            for (const descriptor of collectionDescriptors) {
-                const promise = this.fetchRawCollection(descriptor.url);
-                fetchUrlPromises.push(promise);
-            }
-
-            //TODO check tagSet and this.currentCollection
-            Promise.allSettled(fetchUrlPromises)
-                .then((promises) => {
-                    for (let i = 0; i < promises.length; i++) {
-                        const promise = promises[i];
-                        const descriptor = collectionDescriptors[i];
-                        if (promise.status === "fulfilled") {
-                            let entityCollectionRaw = promise.value;
-                            try {
-                                entityCollectionRaw = entitiesFileMigration.migrate(entityCollectionRaw);
-                                entityCollections.push({
-                                    collection: this.parseRawCollection(entityCollectionRaw, descriptor.type),
-                                    url: descriptor.url,
-                                });
-                            } catch (error) {
-                                console.error("Error while parsing entity collection", descriptor.url, error);
-                            }
-                        } else {
-                            console.error("Error while loading entity collection", descriptor.url, promise.reason);
-                        }
+        const collections = Promise.all(
+            collectionDescriptors.map(async ({ url, type }) => {
+                try {
+                    const response = await fetch(url);
+                    if (!response.ok) {
+                        throw new Error(`Failed to fetch ${url}: ${response.statusText}`);
                     }
-
-                    for (const { collection, url } of entityCollections) {
-                        const tagSet = new Set<string>();
-                        collection.collection.forEach((entity: EntityPrefab) => {
-                            this.currentCollection.collection.push({
-                                name: entity.name,
-                                id: entity.id,
-                                collectionName: entity.collectionName,
-                                depthOffset: entity.depthOffset ?? 0,
-                                tags: [...entity.tags, ...collection.tags],
-                                imagePath: new URL(entity.imagePath, url).toString(),
-                                direction: entity.direction,
-                                color: entity.color,
-                                collisionGrid: entity.collisionGrid,
-                                type: entity.type,
-                                ownerId: entity.ownerId,
-                            });
-                            entity.tags.forEach((tag: string) => tagSet.add(tag));
-                        });
-
-                        const tags = [...new Set([...tagSet, ...this.tags])];
-                        tags.sort();
-                        this.tags = tags;
-                    }
-                    this.entitiesPrefabsStore.set(this.currentCollection.collection);
-
-                    const prefabsMap = new Map<string, EntityPrefab>();
-                    for (const prefab of this.currentCollection.collection) {
-                        prefabsMap.set(prefab.id, prefab);
-                    }
-                    resolve(prefabsMap);
-                })
-                .catch((error) => {
-                    console.error(error);
-                    reject(error instanceof Error ? error : new Error(JSON.stringify(error)));
-                });
+                    return this.toEntityVariants(entitiesFileMigration.migrate(await response.json()), url, type);
+                } catch (error) {
+                    console.error("Error while loading entity collection", url, error);
+                    return [];
+                }
+            }),
+        );
+        this.whenLoaded(async () => {
+            this.setEntityVariants((await collections).flat());
         });
     }
 
-    public addUploadedEntity(uploadedEntity: EntityRawPrefab, customEntityCollectionUrl: string) {
-        const uploadedEntityPrefab: EntityPrefab = {
-            ...this.parseRawEntityPrefab("custom entities", uploadedEntity, "Custom"),
-            imagePath: new URL(uploadedEntity.imagePath, customEntityCollectionUrl).toString(),
-        };
-        this.currentCollection.collection.push(uploadedEntityPrefab);
-
-        this.entitiesPrefabsStore.update((currentEntitiesPrefabs) => [...currentEntitiesPrefabs, uploadedEntityPrefab]);
-        this.entitiesPrefabsMapPromise = new Promise<Map<string, EntityPrefab>>((resolve, reject) => {
-            this.entitiesPrefabsMapPromise
-                .then((existingEntitiesPrefabsMap) => {
-                    existingEntitiesPrefabsMap.set(uploadedEntityPrefab.id, uploadedEntityPrefab);
-                    resolve(existingEntitiesPrefabsMap);
-                })
-                .catch((error) => {
-                    console.error(error);
-                    reject(asError(error));
-                });
+    public addUploadedEntity(uploadedEntity: EntityRawPrefab, customEntityCollectionUrl: string): void {
+        this.whenLoaded(() => {
+            this.replaceCustomEntity(uploadedEntity.id, this.toCustomEntity(uploadedEntity, customEntityCollectionUrl));
         });
     }
 
@@ -147,88 +62,86 @@ export class EntitiesCollectionsManager {
         depthOffset?: number,
         collisionGrid?: number[][],
     ): void {
-        this.entitiesPrefabsStore.update((currentEntitiesPrefabs) => {
-            const indexOfCustomEntity = currentEntitiesPrefabs.findIndex((entityPrefab) => entityPrefab.id === id);
-            if (indexOfCustomEntity !== -1) {
-                currentEntitiesPrefabs[indexOfCustomEntity] = {
-                    ...currentEntitiesPrefabs[indexOfCustomEntity],
-                    name,
-                    tags,
-                    depthOffset,
-                    collisionGrid,
-                };
+        this.whenLoaded(() => {
+            const prefab = get(this.entityVariantsStore)
+                .flatMap((entityVariant) => entityVariant.prefabs)
+                .find((prefab) => prefab.type === "Custom" && prefab.id === id);
+            if (prefab) {
+                const entity = { ...prefab, name, tags, depthOffset, collisionGrid };
+                this.replaceCustomEntity(id, this.toCustomEntity(entity, prefab.imagePath));
             }
-            return currentEntitiesPrefabs;
-        });
-        this.entitiesPrefabsMapPromise = new Promise<Map<string, EntityPrefab>>((resolve, reject) => {
-            this.entitiesPrefabsMapPromise
-                .then((existingEntitiesPrefabsMap) => {
-                    const entity = existingEntitiesPrefabsMap.get(id);
-                    if (entity) {
-                        existingEntitiesPrefabsMap.set(id, {
-                            ...entity,
-                            name,
-                            tags,
-                            depthOffset,
-                            collisionGrid,
-                        });
-                    }
-                    resolve(existingEntitiesPrefabsMap);
-                })
-                .catch((error) => {
-                    console.error(error);
-                    reject(asError(error));
-                });
         });
     }
 
     public deleteCustomEntity(id: string): void {
-        this.entitiesPrefabsStore.update((currentEntitiesPrefabs) => {
-            return currentEntitiesPrefabs.filter((entityPrefab) => entityPrefab.id !== id);
-        });
-        this.entitiesPrefabsMapPromise = new Promise<Map<string, EntityPrefab>>((resolve, reject) => {
-            this.entitiesPrefabsMapPromise
-                .then((existingEntitiesPrefabsMap) => {
-                    existingEntitiesPrefabsMap.delete(id);
-                    resolve(existingEntitiesPrefabsMap);
-                })
-                .catch((error) => {
-                    console.error(error);
-                    reject(asError(error));
-                });
+        this.whenLoaded(() => {
+            this.replaceCustomEntity(id, []);
         });
     }
 
-    private async fetchRawCollection(url: string): Promise<EntityCollectionRaw> {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`Failed to fetch ${url}: ${response.statusText}`);
+    /** Runs the updates one after the other. getEntityPrefab waits for them. */
+    private whenLoaded(update: () => void | Promise<void>): void {
+        this.loadPromise = this.loadPromise
+            .then(update)
+            .catch((error) => console.error("Error while updating the entities of the map editor", error));
+    }
+
+    /** Puts the replacement where the entity was, or at the end if it is new. */
+    private replaceCustomEntity(id: string, replacement: EntityVariant[]): void {
+        const entityVariants = get(this.entityVariantsStore);
+        const index = entityVariants.findIndex(
+            ({ defaultPrefab, prefabIds }) => defaultPrefab.type === "Custom" && prefabIds.includes(id),
+        );
+        if (index === -1) {
+            this.setEntityVariants([...entityVariants, ...replacement]);
+            return;
         }
-        return response.json();
+        const otherPrefabs = entityVariants[index].prefabs.filter((prefab) => prefab.id !== id);
+        const others = otherPrefabs.length > 0 ? [new EntityVariant(otherPrefabs)] : [];
+        this.setEntityVariants([
+            ...entityVariants.slice(0, index),
+            ...others,
+            ...replacement,
+            ...entityVariants.slice(index + 1),
+        ]);
     }
 
-    private parseRawCollection(
-        rawCollection: EntityCollectionRaw,
-        rawCollectionType: EntityPrefabType,
-    ): EntityCollection {
-        return {
-            collectionName: rawCollection.collectionName,
-            tags: [...rawCollection.tags],
-            collection: rawCollection.collection.map((rawPrefab: EntityRawPrefab) =>
-                this.parseRawEntityPrefab(rawCollection.collectionName, rawPrefab, rawCollectionType),
-            ),
-        };
+    private setEntityVariants(entityVariants: EntityVariant[]): void {
+        this.prefabs.clear();
+        for (const prefab of entityVariants.flatMap((entityVariant) => entityVariant.prefabs)) {
+            const prefabs = this.prefabs.get(prefab.collectionName) ?? new Map<string, EntityPrefab>();
+            this.prefabs.set(prefab.collectionName, prefabs.set(prefab.id, prefab));
+        }
+        this.entityVariantsStore.set(entityVariants);
     }
 
-    private parseRawEntityPrefab(
-        collectionName: string,
-        rawPrefab: EntityRawPrefab,
-        entityPrefabType: EntityPrefabType,
-    ): EntityPrefab {
-        return {
-            ...rawPrefab,
-            collectionName,
-            type: entityPrefabType,
+    private toCustomEntity(entity: EntityRawPrefab, collectionUrl: string): EntityVariant[] {
+        const collection = {
+            version: "1.0",
+            collectionName: "custom entities",
+            tags: [],
+            // The category comes from the tags, which the user can edit.
+            collection: [{ ...entity, category: undefined }],
         };
+        return this.toEntityVariants(entitiesFileMigration.migrate(collection), collectionUrl, "Custom");
+    }
+
+    private toEntityVariants(collection: EntityCollection, url: string, type: EntityPrefabType): EntityVariant[] {
+        return collection.items.map(
+            ({ name, category, tags, ownerId, variants }) =>
+                new EntityVariant(
+                    variants.map((variant) => ({
+                        ...variant,
+                        depthOffset: variant.depthOffset ?? 0,
+                        imagePath: new URL(variant.imagePath, url).toString(),
+                        name,
+                        category,
+                        tags,
+                        ownerId,
+                        collectionName: collection.id,
+                        type,
+                    })),
+                ),
+        );
     }
 }

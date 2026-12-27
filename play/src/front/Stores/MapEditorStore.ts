@@ -1,4 +1,4 @@
-import type { AreaData, EntityDataProperties, EntityPrefab } from "@workadventure/map-editor";
+import type { AreaData, EntityCategory, EntityDataProperties, EntityPrefab } from "@workadventure/map-editor";
 import { writable } from "svelte/store";
 import type {
     DeleteCustomEntityMessage,
@@ -85,14 +85,6 @@ export const mapExplorationEntitiesStore = writable<Map<string, Entity>>(new Map
 export const mapExplorationAreasStore = writable<Map<string, AreaPreview> | undefined>(new Map());
 export const mapEditorAskToClaimPersonalAreaStore = writable<AreaData | undefined>(undefined);
 
-export type CategoryTag =
-    | {
-          kind: "tag";
-          tag: string;
-      }
-    | {
-          kind: "special";
-          tag: "most_used" | "custom";
-      };
-export type SelectableTag = CategoryTag | undefined;
-export const selectCategoryStore = writable<SelectableTag>(undefined);
+/** A section of the entity picker. */
+export type EntityPickerSection = "most_used" | "custom" | EntityCategory;
+export const selectCategoryStore = writable<EntityPickerSection | undefined>(undefined);

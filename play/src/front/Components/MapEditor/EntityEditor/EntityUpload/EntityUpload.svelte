@@ -16,9 +16,7 @@
     let dropZoneRef: HTMLDivElement | undefined = $state();
     let customEntityToUpload: EntityPrefab | undefined = $state(undefined);
     let errorOnFile: string | undefined = $state();
-    let tagUploadInProcess: string | undefined;
-
-    const BASIC_TYPE = "Custom";
+    let hasUploaded = false;
 
     $effect(() => {
         if (files) {
@@ -32,7 +30,8 @@
                     direction: Direction.Down,
                     tags: [],
                     color: "",
-                    type: BASIC_TYPE,
+                    type: "Custom",
+                    category: "other",
                 };
             } else {
                 console.error("File format not supported");
@@ -55,8 +54,8 @@
             initFileUpload();
         }
 
-        // At the end, open the categorie of image uploaded
-        selectCategoryStore.set(tagUploadInProcess ? { kind: "tag", tag: tagUploadInProcess } : undefined);
+        // At the end, open the section where the uploaded image is
+        selectCategoryStore.set(hasUploaded ? "custom" : undefined);
     }
 
     async function processFileToUpload(customEditedEntity: EntityPrefab) {
@@ -65,8 +64,7 @@
             const fileBuffer = await fileToUpload.arrayBuffer();
             const fileAsUint8Array = new Uint8Array(fileBuffer);
             const generatedId = uuidv4();
-            tagUploadInProcess =
-                customEditedEntity.tags && customEditedEntity.tags.length > 0 ? customEditedEntity.tags[0] : BASIC_TYPE;
+            hasUploaded = true;
 
             // Dropped on this zone, an image is uploaded without a click on it.
             anchorUsed.next("mapEditor.upload");

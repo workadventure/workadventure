@@ -1,251 +1,371 @@
 {
-    "collectionName":"basic office decoration",
-    "tags":["furniture","office", "basic"],
-    "collection":[
+    "version": "2.0",
+    "id": "basic office decoration",
+    "name": "Basic office decoration",
+    "items": [
         {
-            "name":"Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/Plant.png",
-            "direction":"Down",
-            "color":"green"
+            "name": "Plant",
+            "category": "plants",
+            "tags": ["natural", "basic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Plant:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Office/Plant/Plant.png"
+                },
+                {
+                    "id": "basic office decoration:Plant:blue:Down",
+                    "direction": "Down",
+                    "color": "blue",
+                    "imagePath": "Office/Plant/PlantBlue.png"
+                },
+                {
+                    "id": "basic office decoration:Plant:cyan:Down",
+                    "direction": "Down",
+                    "color": "cyan",
+                    "imagePath": "Office/Plant/PlantCyan.png"
+                },
+                {
+                    "id": "basic office decoration:Plant:red:Down",
+                    "direction": "Down",
+                    "color": "red",
+                    "imagePath": "Office/Plant/PlantRed.png"
+                }
+            ]
         },
         {
-            "name":"Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantBlue.png",
-            "direction":"Down",
-            "color":"blue"
+            "name": "Small Plant",
+            "category": "plants",
+            "tags": ["natural", "basic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Small Plant:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Office/Plant/PlantSmall.png"
+                },
+                {
+                    "id": "basic office decoration:Small Plant:blue:Down",
+                    "direction": "Down",
+                    "color": "blue",
+                    "imagePath": "Office/Plant/PlantSmallBlue.png"
+                },
+                {
+                    "id": "basic office decoration:Small Plant:cyan:Down",
+                    "direction": "Down",
+                    "color": "cyan",
+                    "imagePath": "Office/Plant/PlantSmallCyan.png"
+                },
+                {
+                    "id": "basic office decoration:Small Plant:red:Down",
+                    "direction": "Down",
+                    "color": "red",
+                    "imagePath": "Office/Plant/PlantSmallRed.png"
+                }
+            ]
         },
         {
-            "name":"Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantCyan.png",
-            "direction":"Down",
-            "color":"cyan"
+            "name": "Suspended Plant",
+            "category": "plants",
+            "tags": ["natural", "mural", "basic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Suspended Plant:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Office/Plant/MuralPlant.png"
+                }
+            ]
         },
         {
-            "name":"Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantRed.png",
-            "direction":"Down",
-            "color":"red"
+            "name": "Large Plant",
+            "category": "plants",
+            "tags": ["natural", "mural", "basic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Large Plant:green:Down",
+                    "direction": "Down",
+                    "color": "green",
+                    "imagePath": "Office/Plant/PlantLarge.png"
+                }
+            ]
         },
         {
-            "name":"Small Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantSmall.png",
-            "direction":"Down",
-            "color":"green"
+            "name": "Computer Screen",
+            "category": "electronics",
+            "tags": ["furniture", "electronic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Computer Screen:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Computer/ScreenBlackDown.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen:black:Up",
+                    "direction": "Up",
+                    "color": "black",
+                    "imagePath": "Office/Computer/ScreenBlackUp.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Computer/ScreenWhiteDown.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen:white:Up",
+                    "direction": "Up",
+                    "color": "white",
+                    "imagePath": "Office/Computer/ScreenWhiteUp.png"
+                }
+            ]
         },
         {
-            "name":"Small Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantSmallBlue.png",
-            "direction":"Down",
-            "color":"blue"
+            "name": "Computer Screen (Big)",
+            "category": "electronics",
+            "tags": ["furniture", "electronic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Computer Screen (Big):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Computer/BigScreenBlackDown.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen (Big):black:Up",
+                    "direction": "Up",
+                    "color": "black",
+                    "imagePath": "Office/Computer/BigScreenBlackUp.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen (Big):white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Computer/BigScreenWhiteDown.png"
+                },
+                {
+                    "id": "basic office decoration:Computer Screen (Big):white:Up",
+                    "direction": "Up",
+                    "color": "white",
+                    "imagePath": "Office/Computer/BigScreenWhiteUp.png"
+                }
+            ]
         },
         {
-            "name":"Small Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantSmallCyan.png",
-            "direction":"Down",
-            "color":"cyan"
+            "name": "Laptop",
+            "category": "electronics",
+            "tags": ["furniture", "electronic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Laptop:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Computer/LaptopBlackDown.png"
+                },
+                {
+                    "id": "basic office decoration:Laptop:black:Right",
+                    "direction": "Right",
+                    "color": "black",
+                    "imagePath": "Office/Computer/LaptopBlackRight.png"
+                }
+            ]
         },
         {
-            "name":"Small Plant",
-            "tags":["natural", "basic"],
-            "imagePath":"Office/Plant/PlantSmallRed.png",
-            "direction":"Down",
-            "color":"red"
+            "name": "Printer",
+            "category": "electronics",
+            "tags": ["furniture", "electronic"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Printer:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Computer/Printer.png"
+                }
+            ]
         },
         {
-            "name":"Suspended Plant",
-            "tags":["natural", "mural", "basic"],
-            "imagePath":"Office/Plant/MuralPlant.png",
-            "direction":"Down",
-            "color":"green"
+            "name": "Bin",
+            "category": "small-items",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Bin:grey:Down",
+                    "direction": "Down",
+                    "color": "grey",
+                    "imagePath": "Office/Props/Bin.png"
+                }
+            ]
         },
         {
-            "name":"Large Plant",
-            "tags":["natural", "mural", "basic"],
-            "imagePath":"Office/Plant/PlantLarge.png",
-            "direction":"Down",
-            "color":"green"
+            "name": "Basket",
+            "category": "small-items",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Basket:saddlebrown:Down",
+                    "direction": "Down",
+                    "color": "saddlebrown",
+                    "imagePath": "Office/Props/Basket.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/ScreenBlackDown.png",
-            "direction":"Down",
-            "color":"black"
+            "name": "Books (Variant 1)",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Books (Variant 1):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Book1.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/ScreenBlackUp.png",
-            "direction":"Up",
-            "color":"black"
+            "name": "Books (Variant 2)",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Books (Variant 2):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Book2.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/ScreenWhiteDown.png",
-            "direction":"Down",
-            "color":"white"
+            "name": "Books (Variant 3)",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Books (Variant 3):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Book3.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/ScreenWhiteUp.png",
-            "direction":"Up",
-            "color":"white"
+            "name": "Books (Variant 4)",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Books (Variant 4):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Book4.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen (Big)",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/BigScreenBlackDown.png",
-            "direction":"Down",
-            "color":"black"
+            "name": "Books (Variant 5)",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Books (Variant 5):black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Book5.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen (Big)",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/BigScreenBlackUp.png",
-            "direction":"Up",
-            "color":"black"
+            "name": "Round Mural Clock",
+            "category": "decoration",
+            "tags": ["furniture", "mural"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Round Mural Clock:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Props/Clock.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen (Big)",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/BigScreenWhiteDown.png",
-            "direction":"Down",
-            "color":"white"
+            "name": "Coffee Dispenser",
+            "category": "food",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Coffee Dispenser:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/CoffeeDispenser.png"
+                }
+            ]
         },
         {
-            "name":"Computer Screen (Big)",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/BigScreenWhiteUp.png",
-            "direction":"Up",
-            "color":"white"
+            "name": "Folders",
+            "category": "small-items",
+            "tags": ["furniture", "book"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Folders:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Folders.png"
+                }
+            ]
         },
         {
-            "name":"Laptop",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/LaptopBlackDown.png",
-            "direction":"Down",
-            "color":"black"
+            "name": "Mural Mirror",
+            "category": "decoration",
+            "tags": ["furniture", "mural"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Mural Mirror:black:Down",
+                    "direction": "Down",
+                    "color": "black",
+                    "imagePath": "Office/Props/Mirror.png"
+                }
+            ]
         },
         {
-            "name":"Laptop",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/LaptopBlackRight.png",
-            "direction":"Right",
-            "color":"black"
+            "name": "Mugs",
+            "category": "food",
+            "tags": ["furniture"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Mugs:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Props/Mugs.png"
+                }
+            ]
         },
         {
-            "name":"Printer",
-            "tags":["furniture", "electronic"],
-            "imagePath":"Office/Computer/Printer.png",
-            "direction":"Down",
-            "color":"white"
+            "name": "Toilet Brush",
+            "category": "bathroom",
+            "tags": ["furniture", "bathroom"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Toilet Brush:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Props/ToiletBrush.png"
+                }
+            ]
         },
         {
-            "name":"Bin",
-            "tags":["furniture"],
-            "imagePath":"Office/Props/Bin.png",
-            "direction":"Down",
-            "color":"grey"
-        },
-        {
-            "name":"Basket",
-            "tags":["furniture", "furniture"],
-            "imagePath":"Office/Props/Basket.png",
-            "direction":"Down",
-            "color":"saddlebrown"
-        },
-        {
-            "name":"Books (Variant 1)",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Book1.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Books (Variant 2)",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Book2.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Books (Variant 3)",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Book3.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Books (Variant 4)",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Book4.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Books (Variant 5)",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Book5.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Round Mural Clock",
-            "tags":["furniture", "mural", "furniture"],
-            "imagePath":"Office/Props/Clock.png",
-            "direction":"Down",
-            "color":"white"
-        },
-        {
-            "name":"Coffee Dispenser",
-            "tags":["furniture"],
-            "imagePath":"Office/Props/CoffeeDispenser.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Folders",
-            "tags":["furniture", "book"],
-            "imagePath":"Office/Props/Folders.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Mural Mirror",
-            "tags":["furniture", "mural"],
-            "imagePath":"Office/Props/Mirror.png",
-            "direction":"Down",
-            "color":"black"
-        },
-        {
-            "name":"Mugs",
-            "tags":["furniture"],
-            "imagePath":"Office/Props/Mugs.png",
-            "direction":"Down",
-            "color":"white"
-        },
-        {
-            "name":"Toilet Brush",
-            "tags":["furniture", "bathroom"],
-            "imagePath":"Office/Props/ToiletBrush.png",
-            "direction":"Down",
-            "color":"white"
-        },
-        {
-            "name":"Toilet Paper",
-            "tags":["furniture", "bathroom", "mural"],
-            "imagePath":"Office/Props/ToiletPaper.png",
-            "direction":"Down",
-            "color":"white"
+            "name": "Toilet Paper",
+            "category": "bathroom",
+            "tags": ["furniture", "bathroom", "mural"],
+            "variants": [
+                {
+                    "id": "basic office decoration:Toilet Paper:white:Down",
+                    "direction": "Down",
+                    "color": "white",
+                    "imagePath": "Office/Props/ToiletPaper.png"
+                }
+            ]
         }
     ]
 }

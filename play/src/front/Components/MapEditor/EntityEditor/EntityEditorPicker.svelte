@@ -1,12 +1,13 @@
 <script lang="ts">
     import type { EntityPrefab } from "@workadventure/map-editor";
+    import { ENTITY_CATEGORIES } from "@workadventure/map-editor";
     import { onDestroy } from "svelte";
     import { get } from "svelte/store";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import type { EntityVariant } from "../../../Phaser/Game/MapEditor/Entities/EntityVariant";
-    import type { CategoryTag, SelectableTag } from "../../../Stores/MapEditorStore";
+    import type { EntityPickerSection } from "../../../Stores/MapEditorStore";
     import {
         mapEditorDeleteCustomEntityEventStore,
         mapEditorEntityModeStore,
@@ -31,6 +32,7 @@
     const entitiesCollectionsManager = gameManager.getCurrentGameScene().getEntitiesCollectionsManager();
     const entitiesPrefabsVariants = entitiesCollectionsManager.getEntitiesPrefabsVariantStore();
     const MOST_USED_CATEGORY_LIMIT = 12;
+    const SECTIONS: EntityPickerSection[] = ["most_used", "custom", ...ENTITY_CATEGORIES];
 
     // Users who only got the map editor through a zone tag or a personal area may upload their own
     // custom entities, but must not be able to rename or delete somebody else's: the custom entity
@@ -98,10 +100,6 @@
         mapEditorSelectedEntityPrefabStore.set(pickedEntity ? $state.snapshot(pickedEntity) : undefined);
     }
 
-    function onSelectedTag(tag: CategoryTag) {
-        selectCategoryStore.set(tag);
-    }
-
     function displayTagListAndClearCurrentSelection() {
         get(mapEditorSelectedEntityStore)?.delete();
         mapEditorEntityModeStore.set("ADD");
@@ -123,51 +121,29 @@
         isEditingCustomEntity = isEditing;
     }
 
-    function getForEntitiesPrefabsVariantsWithCategories(
+    function getSections(
         entitiesPrefabsVariants: EntityVariant[],
-    ): { category: CategoryTag; entitiesPrefabsVariants: EntityVariant[] }[] {
-        const entitiesPrefabsVariantsGroupedByTag = entitiesPrefabsVariants.reduce(
-            (groupByTag: { [tag: string]: EntityVariant[] }, entityPrefabVariant) => {
-                const { tags } = entityPrefabVariant.defaultPrefab;
-                tags.forEach((tag) => {
-                    groupByTag[tag] = groupByTag[tag] ?? [];
-                    groupByTag[tag].push(entityPrefabVariant);
-                });
-                return groupByTag;
-            },
-            {},
-        );
-        const customEntitiesPrefabsVariants = {
-            Custom: entitiesPrefabsVariants.filter(
-                (entityPrefabVariant) => entityPrefabVariant.defaultPrefab.type === "Custom",
-            ),
-        };
-        const mostUsedEntitiesPrefabsVariants = getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants);
+    ): { section: EntityPickerSection; entitiesPrefabsVariants: EntityVariant[] }[] {
+        return SECTIONS.map((section) => ({
+            section,
+            entitiesPrefabsVariants: getEntitiesPrefabsVariantsOfSection(entitiesPrefabsVariants, section),
+        }));
+    }
 
-        const groupedCategories: { category: CategoryTag; entitiesPrefabsVariants: EntityVariant[] }[] = [];
-
-        if (mostUsedEntitiesPrefabsVariants.length > 0) {
-            groupedCategories.push({
-                category: { kind: "special", tag: "most_used" },
-                entitiesPrefabsVariants: mostUsedEntitiesPrefabsVariants,
-            });
+    function getEntitiesPrefabsVariantsOfSection(
+        entitiesPrefabsVariants: EntityVariant[],
+        section: EntityPickerSection | undefined,
+    ): EntityVariant[] {
+        switch (section) {
+            case undefined:
+                return entitiesPrefabsVariants;
+            case "most_used":
+                return getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants);
+            case "custom":
+                return entitiesPrefabsVariants.filter(({ defaultPrefab }) => defaultPrefab.type === "Custom");
+            default:
+                return entitiesPrefabsVariants.filter(({ defaultPrefab }) => defaultPrefab.category === section);
         }
-
-        groupedCategories.push({
-            category: { kind: "special", tag: "custom" },
-            entitiesPrefabsVariants: customEntitiesPrefabsVariants.Custom,
-        });
-
-        groupedCategories.push(
-            ...Object.entries(entitiesPrefabsVariantsGroupedByTag)
-                .sort()
-                .map(([tag, groupedPrefabsVariants]) => ({
-                    category: { kind: "tag", tag } as const,
-                    entitiesPrefabsVariants: groupedPrefabsVariants,
-                })),
-        );
-
-        return groupedCategories;
     }
 
     function getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants: EntityVariant[]): EntityVariant[] {
@@ -206,57 +182,28 @@
             .map(({ entityPrefabVariant }) => entityPrefabVariant);
     }
 
-    function getCategoryLabel(category: CategoryTag): string {
-        if (category.kind === "special") {
-            switch (category.tag) {
-                case "custom":
-                    return get(LL).mapEditor.entityEditor.specialTags.customLabel();
-                case "most_used":
-                    return get(LL).mapEditor.entityEditor.specialTags.mostUsedLabel();
-            }
+    function getSectionLabel(section: EntityPickerSection): string {
+        switch (section) {
+            case "most_used":
+                return $LL.mapEditor.entityEditor.specialTags.mostUsedLabel();
+            case "custom":
+                return $LL.mapEditor.entityEditor.specialTags.customLabel();
+            default:
+                return $LL.mapEditor.entityEditor.categories[section]();
         }
-        return category.tag;
     }
 
-    function getEntitiesPrefabsVariantsFilteredByTag(
-        entitiesPrefabsVariants: EntityVariant[],
-        tag: SelectableTag,
-        searchTerm: string,
-    ) {
-        if (tag === undefined) {
-            return entitiesPrefabsVariants.filter(
-                (entityPrefabVariant) =>
-                    entityPrefabVariant.defaultPrefab.tags
-                        .join(",")
-                        .toLocaleLowerCase()
-                        .indexOf(searchTerm.toLocaleLowerCase()) != -1 ||
-                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
-            );
-        }
-        if (tag.kind === "special" && tag.tag === "custom") {
-            return entitiesPrefabsVariants.filter(
-                (entityPrefabVariant) =>
-                    entityPrefabVariant.defaultPrefab.type === "Custom" &&
-                    entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
-            );
-        }
-        if (tag.kind === "special" && tag.tag === "most_used") {
-            return getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants).filter((entityPrefabVariant) =>
-                entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
-            );
-        }
-        return entitiesPrefabsVariants.filter(
-            (entityPrefabVariant) =>
-                entityPrefabVariant.defaultPrefab.tags.includes(tag.tag) &&
-                entityPrefabVariant.defaultPrefab.name.toLowerCase().includes(searchTerm.toLowerCase()),
+    function matchesSearch({ defaultPrefab }: EntityVariant, searchTerm: string): boolean {
+        return [defaultPrefab.name, ...defaultPrefab.tags, getSectionLabel(defaultPrefab.category)].some((text) =>
+            text.toLowerCase().includes(searchTerm.toLowerCase()),
         );
     }
 
-    let entitiesPrefabsVariantsWithCategories = $derived(
-        getForEntitiesPrefabsVariantsWithCategories($entitiesPrefabsVariants),
-    );
+    let sections = $derived(getSections($entitiesPrefabsVariants));
     let filteredEntityPrefabVariants = $derived(
-        getEntitiesPrefabsVariantsFilteredByTag($entitiesPrefabsVariants, $selectCategoryStore, searchTerm),
+        getEntitiesPrefabsVariantsOfSection($entitiesPrefabsVariants, $selectCategoryStore).filter((entityVariant) =>
+            matchesSearch(entityVariant, searchTerm),
+        ),
     );
 
     onDestroy(() => {
@@ -300,13 +247,10 @@
     <div class="flex-1 overflow-auto" {@attach onboarding("mapEditor.entityList")}>
         {#if $selectCategoryStore === undefined && searchTerm === ""}
             <ul class="list-none !p-0 min-w-full">
-                {#each entitiesPrefabsVariantsWithCategories as { category, entitiesPrefabsVariants } (`${category.kind}-${category.tag}`)}
+                {#each sections as { section, entitiesPrefabsVariants } (section)}
                     <TagListItem
-                        selectedTag={(category) => {
-                            onSelectedTag(category);
-                        }}
-                        tag={category}
-                        label={getCategoryLabel(category)}
+                        onselect={() => selectCategoryStore.set(section)}
+                        label={getSectionLabel(section)}
                         {entitiesPrefabsVariants}
                     />
                 {/each}
@@ -380,7 +324,7 @@
                 <div class="flex flex-col gap-2" class:mt-52={pickedEntityVariant && pickedEntity}>
                     {#if $selectCategoryStore}
                         <span class="font-bold text-lg">
-                            {getCategoryLabel($selectCategoryStore)}
+                            {getSectionLabel($selectCategoryStore)}
                         </span>
                     {/if}
                     <EntitiesGrid

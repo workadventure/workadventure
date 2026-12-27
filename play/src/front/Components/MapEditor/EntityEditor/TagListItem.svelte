@@ -1,24 +1,18 @@
 <script lang="ts">
     import type { EntityVariant } from "../../../Phaser/Game/MapEditor/Entities/EntityVariant";
-    import type { CategoryTag } from "../../../Stores/MapEditorStore";
     import LL from "../../../../i18n/i18n-svelte";
     import EntityImage from "./EntityItem/EntityImage.svelte";
     import { IconChevronRight, IconChevronLeft } from "@wa-icons";
 
     interface Props {
-        tag: CategoryTag;
-        label?: string;
+        label: string;
         entitiesPrefabsVariants: EntityVariant[];
-        selectedTag?: (tag: CategoryTag) => void;
+        onselect: () => void;
     }
 
-    let { tag, label, entitiesPrefabsVariants, selectedTag = () => {} }: Props = $props();
+    let { label, entitiesPrefabsVariants, onselect }: Props = $props();
 
     const isRtl = document.dir === "rtl";
-
-    function format(text: string): string {
-        return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-    }
 </script>
 
 {#if entitiesPrefabsVariants.length !== 0}
@@ -26,7 +20,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <li
         class="min-w-full group transition-all bg-white/10 rounded mt-2 hover:bg-white hover:text-dark hover:!cursor-pointer"
-        onclick={() => selectedTag(tag)}
+        onclick={onselect}
     >
         <div class="entities-tag-list-item-grid p-2">
             <div class="asset">
@@ -37,7 +31,7 @@
                 />
             </div>
             <div class="tag">
-                <p class="m-0">{label ? format(label) : format(tag.tag)}</p>
+                <p class="m-0">{label}</p>
             </div>
             <div class="entitiesCount">
                 {entitiesPrefabsVariants.length}

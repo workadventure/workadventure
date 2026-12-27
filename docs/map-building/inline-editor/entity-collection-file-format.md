@@ -15,70 +15,113 @@ Typical extensions for entity collections are `.json` (though we might come up w
 
 There is currently no inline editor for entity collections (though this will come in the future). For now, you have to write the JSON file by hand.
 
+The JSON Schema of the format is in [`docs/schema/entity-collection/2.0/entity-collection.json`](../../schema/entity-collection/2.0/entity-collection.json).
+
 ## Example
 
 ```json
 {
-    "collectionName":"basic furniture",
-    "tags":["furniture","office"],
-    "collection":[
+    "version": "2.0",
+    "id": "my-furniture",
+    "name": "My furniture",
+    "author": "Jane Doe",
+    "license": "CC BY 4.0",
+    "items": [
         {
-            "name":"Basic Chair",
-            "tags":["seat","basic"],
-            "imagePath":"Furniture/Chair/ChairGreyDown.png",
-            "direction":"Down",
-            "color":"grey"
+            "name": "Basic Chair",
+            "category": "seating",
+            "tags": ["wood", "basic"],
+            "variants": [
+                { "id": "chair-grey-down", "direction": "Down", "color": "grey", "imagePath": "chair/grey-down.png" },
+                { "id": "chair-grey-up", "direction": "Up", "color": "grey", "imagePath": "chair/grey-up.png" },
+                { "id": "chair-blue-down", "direction": "Down", "color": "blue", "imagePath": "chair/blue-down.png" }
+            ]
         },
         {
-            "name":"Basic Chair",
-            "tags":["seat","basic"],
-            "imagePath":"Furniture/Chair/ChairBlueDown.png",
-            "direction":"Down",
-            "color":"blue"
-        },
-        {
-            "name":"Basic Wood Table",
-            "tags":["basic", "table"],
-            "collisionGrid": [
-                [ 0, 0 ],
-                [ 1, 1 ],
-                [ 1, 1 ]
-            ],
-            "depthOffset": -64,
-            "imagePath":"Furniture/Table/TableBrown.png",
-            "direction":"Down",
-            "color":"orange"
+            "name": "Basic Wood Table",
+            "category": "tables",
+            "tags": ["wood", "basic"],
+            "variants": [
+                {
+                    "id": "table-orange-down",
+                    "direction": "Down",
+                    "color": "orange",
+                    "imagePath": "table/orange.png",
+                    "collisionGrid": [
+                        [0, 0],
+                        [1, 1],
+                        [1, 1]
+                    ],
+                    "depthOffset": -64
+                }
+            ]
         }
     ]
 }
 ```
 
-As you can see in this example, an entity collection has a name, a list of tags, and a list of entities.
+A collection is a list of items. An item is an object users pick in the Map Editor, and its variants are the images of
+this object, by color and direction.
 
-## Entity properties
+:::caution
 
-Each entity has the following properties:
+Maps refer to an entity by the `id` of the collection and the `id` of the variant. Never change them once your
+collection is used on a map: the entities already placed would disappear. You can change anything else.
 
-- `name`: the name of the entity. This is the name that will be displayed in the Map Editor UI.
-- `tags`: a list of tags that can be used to filter entities in the Map Editor UI.
-- `imagePath`: the path to the image file that will be used to display the entity in the Map Editor UI (absolute URL, or relative to the entity collection file).
-- `direction`: the direction of the entity. Valid directions are `Up`, `Down`, `Left` and `Right`.
-- `color`: the color of the entity. This is the color that will be used to display the entity in the Map Editor UI.
-- `collisionGrid`: a 2D array of numbers that describes the collision grid of the entity. This is used to determine if a player can walk through the entity or not. See the section below for more details.
-- `depthOffset`: the depth offset of the entity. This is used to determine the order in which entities are displayed. See the section below for more details.
+:::
+
+## Collection properties
+
+- `version`: the version of the format: `"2.0"`.
+- `id`: the identifier of the collection. It must be different from the one of the other collections of the map.
+- `name`: the name of the collection.
+- `items`: the list of items.
+- `description`, `author`, `license` (a text or a URL) and `thumbnail` (the path to an image) are optional.
+
+## Item properties
+
+- `name`: the name displayed in the Map Editor.
+- `category`: the section of the Map Editor where the item is. See the list below. Without it, the item is in "Other".
+- `tags`: a list of words that also find the item in the search of the Map Editor. It can be empty.
+- `variants`: the list of variants. The first one is displayed in the list of items.
+
+### Categories
+
+| `category`    | Section           | Examples                                              |
+|---------------|-------------------|-------------------------------------------------------|
+| `seating`     | Seating           | Chairs, sofas, benches, stools                        |
+| `tables`      | Tables & desks    | Desks, meeting tables, coffee tables                  |
+| `storage`     | Storage           | Shelves, cabinets, wardrobes, boxes                   |
+| `decoration`  | Decoration        | Paintings, carpets, vases, statues                    |
+| `small-items` | Small items       | Books, documents, bins, clothes                       |
+| `plants`      | Plants & garden   | Potted plants, trees, hedges, garden tools            |
+| `electronics` | Electronics       | Computers, printers, phones, speakers                 |
+| `boards`      | Boards & screens  | Whiteboards, TVs, projector screens, signs            |
+| `food`        | Food & drinks     | Food, kitchen appliances, coffee and vending machines |
+| `bathroom`    | Bathroom          | Toilets, sinks, bathtubs                              |
+| `games`       | Games & leisure   | Game tables, music instruments, toys, sports          |
+| `lighting`    | Lighting          | Lamps, spotlights, street lights                      |
+| `structures`  | Structures        | Windows, partitions, fences, stages                   |
+| `street`      | Street & vehicles | Cars, trains, traffic signs                           |
+| `other`       | Other             | Anything else                                         |
+
+## Variant properties
+
+- `id`: the identifier of the variant. It must be unique in the collection.
+- `direction`: the direction the object faces: `Up`, `Down`, `Left` or `Right`.
+- `color`: the color of the object, displayed in the color picker of the Map Editor. It must be a valid
+  [CSS color name](https://www.w3.org/wiki/CSS/Properties/color/keywords) (like `red`, `blue`, `green`, `yellow`,
+  `orange`, `purple`, `pink`, `grey`, `black`, `white`), or a valid CSS color code (like `#ff0000`).
+- `imagePath`: the path to the image file (absolute URL, or relative to the entity collection file).
+- `collisionGrid`: optional. A 2D array of numbers that describes where the entity blocks the way. See the section below for more details.
+- `depthOffset`: optional. Alters the order in which entities are displayed. See the section below for more details.
+
+In an item, each pair of `color` and `direction` can be used only once.
 
 ## Entity size
 
 The size of the image loaded for an entity is not constrained. You do not have to stick to 32x32.
 However, if your entity is "collidable" (i.e. if it has a collision grid), then the width and height should be multiples of 32.
-
-## Entity variants
-
-Entities with the same name will be grouped together in the Map Editor UI. Each variant of the entity can have a different color
-and a different direction. Valid directions are `Up`, `Down`, `Left` and `Right`.
-
-The entity "color" field must be a valid [CSS color name](https://www.w3.org/wiki/CSS/Properties/color/keywords) (like 
-`red`, `blue`, `green`, `yellow`, `orange`, `purple`, `pink`, `grey`, `black`, `white`), or a valid CSS color code (like `#ff0000`).
 
 ## Collision grid
 
@@ -139,3 +182,13 @@ The "entityCollections" property is an array of objects. Each object has two pro
 
 - `url`: the URL of the entity collection file. This can be an absolute URL, or a relative URL to the map file.
 - `type`: the type of the entity collection. The only supported type so far is `file`.
+
+## Collections in an older format
+
+WorkAdventure still reads the collections written before version 2.0 of the format, which have a `collectionName` and a
+`collection` list instead of `id` and `items`. Entities with the same name become the variants of one item, and the
+category comes from the tags: for instance, an entity with the tag `chair` is in "Seating".
+
+These files may have no `id`. The `id` of an entity is then `collectionName:name:color:direction`, for instance
+`basic furniture:Basic Chair:grey:Down`. If you convert such a file to version 2.0, use these values as the `id` of the
+variants, and the `collectionName` as the `id` of the collection, so that existing maps keep their entities.

@@ -398,6 +398,23 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             customLabel: "مخصص",
             mostUsedLabel: "الأكثر استخدامًا",
         },
+        categories: {
+            seating: "المقاعد",
+            tables: "الطاولات والمكاتب",
+            storage: "التخزين",
+            decoration: "الزينة",
+            "small-items": "الأغراض الصغيرة",
+            plants: "النباتات والحديقة",
+            electronics: "الإلكترونيات",
+            boards: "اللوحات والشاشات",
+            food: "الطعام والمشروبات",
+            bathroom: "الحمام",
+            games: "الألعاب والترفيه",
+            lighting: "الإضاءة",
+            structures: "الهياكل",
+            street: "الشارع والمركبات",
+            other: "أخرى",
+        },
         customEntityEditorForm: {
             imageName: "اسم الصورة", // Image name
             tags: "وسوم", // Tags

@@ -1,20 +1,20 @@
 import fs from "fs";
+import path from "path";
 import { fileURLToPath } from "url";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { WAMFileFormat } from "./types";
+import { EntityCollection, WAMFileFormat } from "./types";
 import { wamFileMigration } from "./Migrations/WamFileMigration";
+import { entitiesFileMigration } from "./Migrations/EntitiesFileMigration";
 
-const jsonSchema = zodToJsonSchema(WAMFileFormat, {
-    name: "WAMFileFormat",
-});
-
-const latestVersion = wamFileMigration.getLatestVersion();
-
-const schemaDir = new URL(`../../../docs/schema/${latestVersion}/`, import.meta.url);
-
-const schemaDirPath = fileURLToPath(schemaDir);
-if (!fs.existsSync(schemaDirPath)) {
-    fs.mkdirSync(schemaDirPath, { recursive: true });
+function exportJsonSchema(schema: Parameters<typeof zodToJsonSchema>[0], name: string, file: string) {
+    const filePath = fileURLToPath(new URL(`../../../docs/schema/${file}`, import.meta.url));
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(zodToJsonSchema(schema, { name }), null, 2));
 }
 
-fs.writeFileSync(fileURLToPath(new URL("wam.json", schemaDir)), JSON.stringify(jsonSchema, null, 2));
+exportJsonSchema(WAMFileFormat, "WAMFileFormat", `${wamFileMigration.getLatestVersion()}/wam.json`);
+exportJsonSchema(
+    EntityCollection,
+    "EntityCollection",
+    `entity-collection/${entitiesFileMigration.getLatestVersion()}/entity-collection.json`,
+);
