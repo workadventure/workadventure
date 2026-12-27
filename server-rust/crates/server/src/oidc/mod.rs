@@ -844,7 +844,10 @@ mod tests {
         let tok = jwt::create("test-secret", Claims { identifier: "u@example.com".into(), ..Default::default() });
         let q = format!("playUri=https%3A%2F%2Fplay.example.com%2Froom&token={tok}");
         let resp_off = logout(State(disabled), HeaderMap::new(), RawQuery(Some(q.clone()))).await;
-        assert_eq!(resp_off.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "https://play.example.com/room");
+        assert_eq!(
+            resp_off.headers().get(header::LOCATION).unwrap().to_str().unwrap(),
+            "https://play.example.com/room"
+        );
 
         let enabled = oidc_state(&[("OPENID_RP_INITIATED_LOGOUT", "true")]);
         *enabled.oidc_provider.lock() = Some(Provider {
