@@ -27,7 +27,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Spec(s) | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | J1 + J2 : AvailabilityStatus, camera_order, error_pages, meeting, oidc, reconnect, say_bubbles, scripting_moveto, userlist, webrtc_reconnection, raise-hand, raise-hand-megaphone, map_editor_megaphone_speaker_zone, chat/proximityChatPoll, scripting_spaces | connexion, déplacements, bulles, P2P, spaces, état de space, megaphone | `validé` | non-régression J3a : 68 réussis, 2 sautés, 0 échec (`userlist` « Send Message » passe, échoue en TS) | — | rejouer à chaque tranche |
-| Schémas des propriétés WAM (AreaDataProperty, EntityDataProperty) | une propriété acceptée doit passer `WAMFileFormat` au prochain chargement TS | `implémenté non vérifié` | test `properties_follow_the_map_editor_schemas` | — | rejouer J3a |
+| Schémas des propriétés WAM (AreaDataProperty, EntityDataProperty) | une propriété acceptée doit passer `WAMFileFormat` au prochain chargement TS | `partiel` | Rust tests `properties_follow_the_map_editor_schemas`, `wam_collections_settings_and_metadata_match_the_editor_contract` | — | rejouer J3a |
 | J3a : areas, map_editor_* (12 fichiers hors livekit/megaphone), map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | éditeur de carte, map-storage | `validé` sauf une ligne | 70/72 (1 sauté Klaxoon), réf. TS 67/72 | `map_editor_open_website:29` échoue (échoue aussi en TS) : cause à établir | rejouer avec la réf. TS, classer (défaut de test / environnement / défaut TS / régression) |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` sauf une ligne | 39 tests : 38 réussis (`metadata` rejouée après correction : 2/2) ; réf. TS 35 réussis, 7 échecs connus | `report_issue:7` : bouton conditionné à `SENTRY_DSN_FRONT`, absent de l'environnement de la stack (environnement, échoue aussi en TS) | — |
 | variables.spec | variables de room persistantes, carte modifiée | `partiel` | `:188` échoue : la carte que le test écrit dans `maps/` n'est pas servie par le socle (404 sur `variables_tmp.json`), comme en TS ; `:61` est joué par le socle (redémarrages) | Redis non prouvé de bout en bout | demander au socle de jouer `:61` sur la stack rust ; signaler le 404 de `:188` |
@@ -65,7 +65,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `GET /ping-backs`, `/dump`, `/debug/*` (back) | exploitation TS | `hors périmètre explicite` | — | un seul processus : pas de back à sonder ; outils de débogage propres au Node | — |
 | `GET /openapi/pusher`, `/openapi/admin`, `/swagger-ui/` (`ENABLE_OPENAPI_ENDPOINT`) | documentation | `validé` | `swagger_doc` 1/1 | documents générés des sources TS (`tools/gen-openapi.sh`) et embarqués ; l'interface Swagger vient d'un CDN épinglé (swagger-ui-dist 5.32.6) au lieu de `node_modules` | regénérer quand les sources changent |
 | map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | `USE_DOMAIN_NAME_IN_PATH` (dossier par domaine), `AUTHENTICATION_VALIDATOR_URL` (A26), webhook sortant (A27), gabarit WAM (A28) codés, non vérifiés avec l'admin ; auth Digest absente | parcours SaaS et fournisseur S3 réel |
-| `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Readiness and liveness distinguish a stuck S3 pool from a bucket outage. UI requires mounted `dist-ui`. Nested Tiled validation and diagnostic wording differ from Zod. | Compare invalid maps against TS. |
+| `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Readiness and liveness distinguish a stuck S3 pool from a bucket outage. UI requires mounted `dist-ui`. The validation endpoint, ZIP and PUT share nested Tiled checks. Diagnostic wording and issue order can differ from Zod. | Compare errors on the same invalid maps against TS. |
 | `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | Verify Redis, provider redirects and mixed TS/Rust handoffs. |
 | uploader retiré (port 3003 et ses routes `/upload-audio-message`, `/download-audio-message/:id`, `/upload-file`, `/upload-file/:id`, `/ping`) : messages audio globaux et fichiers du chat supprimés côté TS (master `b6ada89c9f`, #7002) | `uploader.rs` supprimé ; `iso_now`/`iso_at` déplacés dans `clock.rs` | retiré | `front.rs` : `window_env_has_real_types_and_no_undefined_keys` (pas de `UPLOADER_URL` côté front) | `SERVER_UPLOADER_PORT`, `UPLOADER_URL`, `UPLOAD_MAX_FILESIZE` ne sont plus lus ; `REDIS_DB_NUMBER` n'est plus lu | — |
 
@@ -127,11 +127,21 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Donnée | Contrat TS | État | Écart | Prochaine action |
 |---|---|---|---|---|
 | Fichiers de carte et WAM | disque (`STORAGE_DIRECTORY`) ou S3 | `partiel` | disque `validé` ; S3 testé avec un serveur HTTP local (`tests/bots/s3_maps.rs`) ; écriture versionnée (une sauvegarde en retard n'écrase ni une plus récente ni un changement HTTP : test `a_save_that_finishes_late_never_overwrites…`) | Tester le fournisseur S3 de production dans un bucket isolé. |
-| Variables de room `persist` | Redis `HSET <roomUrl>` (`HGETALL` au chargement) | `implémenté non vérifié` | écritures hors de l'acteur, dernière valeur par variable, reprises jusqu'au retour de Redis, visibles d'une room rechargée entre-temps | `variables.spec:61` (socle) |
-| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` écrit et relu (`api_players`) ; `pw_` sur le groupe de la carte (admin), non vérifié | parcours SaaS |
+| Variables de room `persist` | Redis `HSET <roomUrl>` (`HGETALL` au chargement) | `partiel` | Redis 7.0.15 confirmed that another connection reads the latest value. Outage recovery still needs a live test. | `variables.spec:61` (socle) |
+| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. Admin group resolution still needs a SaaS test. | parcours SaaS |
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `implémenté non vérifié` | A7, refus à l'entrée par A3 | parcours SaaS |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec` | — |
+
+### Redis persistence
+
+From `server-rust`, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-server --lib real_redis_reloads_room_and_player_hashes_and_clears_stale_expiry -- --ignored` against an isolated Redis on loopback. This test uses separate writer and reader connections, verifies deletion and checks that permanent player data loses the previous hash TTL even when both saves are queued together.
+
+### Map validation
+
+The Rust validator follows the nested layers, objects, properties and tilesets of `@workadventure/tiled-map-type-guard` 2.1.2. The validation endpoint returns warnings and errors. Writes reject errors, including maps saved with a `.json` extension. ZIP uploads resolve images against the archive. Standalone PUT resolves relative images within the map's tenant.
+
+The `map_storage::tiled` tests cover the schema and diagnostic paths. The `map_edits::tiled_validation_precedes_storage_and_scopes_images_to_the_tenant` test exercises HTTP rejection and tenant isolation.
 
 ### S3 map storage
 
