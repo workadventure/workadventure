@@ -39,4 +39,20 @@ describe("PusherRoom.isEmpty", () => {
         expect(userData.listenedZones.size).toBe(0);
         expect(room.isEmpty()).toBe(true);
     });
+
+    it("ignores setViewport for a departed socket when the room is closing", () => {
+        const room = new PusherRoom("/_/global/map.example.com/map.tmj", {} as ZoneEventListener);
+        const userData = { listenedZones: new Set<string>(), pusherRoom: undefined };
+        const socket = {
+            getUserData: () => userData,
+        } as unknown as PusherWebSocket;
+
+        room.join(socket);
+        room.leave(socket);
+        (room as unknown as { backConnection: { cancel: () => void } }).backConnection = { cancel: vi.fn() };
+        room.close();
+
+        expect(() => room.setViewport(socket, { top: 0, bottom: 100, left: 0, right: 100 })).not.toThrow();
+        expect(userData.listenedZones.size).toBe(0);
+    });
 });

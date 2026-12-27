@@ -2,6 +2,14 @@ import { EventEmitter } from "events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mock } from "vitest-mock-extended";
 
+const { captureExceptionMock } = vi.hoisted(() => ({
+    captureExceptionMock: vi.fn(),
+}));
+
+vi.mock("@sentry/node", () => ({
+    captureException: captureExceptionMock,
+}));
+
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 
 import { SocketManager } from "../../src/pusher/services/SocketManager";
@@ -11,7 +19,10 @@ import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket"
 import type { PusherRoom } from "../../src/pusher/models/PusherRoom";
 
 describe("SocketManager late roomJoinedMessage after disconnect", () => {
-    afterEach(() => vi.restoreAllMocks());
+    afterEach(() => {
+        vi.restoreAllMocks();
+        captureExceptionMock.mockReset();
+    });
 
     it.each([
         { label: "disconnecting", isDisconnecting: true, isPermanentlyDisconnected: false },
@@ -31,6 +42,7 @@ describe("SocketManager late roomJoinedMessage after disconnect", () => {
 
             const manager = new SocketManager();
             vi.spyOn(manager, "getOrCreateRoom").mockResolvedValue(mock<PusherRoom>());
+            const handleViewportSpy = vi.spyOn(manager, "handleViewport");
 
             const socketData = {
                 roomId: "https://play.test/@/org/world/room",
@@ -40,12 +52,16 @@ describe("SocketManager late roomJoinedMessage after disconnect", () => {
                 spaces: new Set<string>(),
                 currentChatRoomArea: [],
                 viewport: { top: 0, bottom: 100, left: 0, right: 100 },
+                userId: undefined as number | undefined,
+                spaceUserId: undefined as string | undefined,
             };
 
+            const sendSpy = vi.fn();
             const socket = mock<PusherWebSocket>({
                 getUserData: vi.fn().mockReturnValue(socketData),
                 isDisconnecting: vi.fn().mockReturnValue(false),
                 isPermanentlyDisconnected: vi.fn().mockReturnValue(false),
+                send: sendSpy,
             });
 
             await manager.handleConnectToRoom(socket);
@@ -61,6 +77,11 @@ describe("SocketManager late roomJoinedMessage after disconnect", () => {
             });
 
             expect(openSpy).not.toHaveBeenCalled();
+            expect(handleViewportSpy).not.toHaveBeenCalled();
+            expect(captureExceptionMock).not.toHaveBeenCalled();
+            expect(sendSpy).not.toHaveBeenCalled();
+            expect(socketData.userId).toBeUndefined();
+            expect(socketData.spaceUserId).toBeUndefined();
         },
     );
 });

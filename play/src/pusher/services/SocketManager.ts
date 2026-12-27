@@ -283,6 +283,9 @@ export class SocketManager implements ZoneEventListener {
                     }
                     switch (message.message.$case) {
                         case "roomJoinedMessage": {
+                            if (client.isDisconnecting() || client.isPermanentlyDisconnected()) {
+                                return;
+                            }
                             socketData.userId = message.message.roomJoinedMessage.currentUserId;
                             socketData.spaceUserId =
                                 socketData.roomId + "_" + message.message.roomJoinedMessage.currentUserId;
@@ -293,14 +296,12 @@ export class SocketManager implements ZoneEventListener {
                             // emits user.connected now and user.disconnected when it
                             // closes. open() is idempotent on the handle, which is what
                             // the separate "already tracked" flag used to provide.
-                            if (!client.isDisconnecting() && !client.isPermanentlyDisconnected()) {
-                                analyticsTimedEventTracker.open(
-                                    CONNECTION_SESSION_HANDLE,
-                                    "user.disconnected",
-                                    { connectionId: socketData.tabId },
-                                    socketData,
-                                );
-                            }
+                            analyticsTimedEventTracker.open(
+                                CONNECTION_SESSION_HANDLE,
+                                "user.disconnected",
+                                { connectionId: socketData.tabId },
+                                socketData,
+                            );
                             break;
                         }
                         case "refreshRoomMessage": {
