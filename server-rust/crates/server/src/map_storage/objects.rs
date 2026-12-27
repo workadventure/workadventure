@@ -307,6 +307,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn liveness_distinguishes_a_stuck_pool_from_a_bucket_outage() {
+        let mut shared = storage().await;
+        shared.request_timeout = Duration::from_millis(50);
+        let held = shared.requests.acquire().await.unwrap();
+        assert!(!shared.health().await);
+        assert!(!shared.live().await);
+        drop(held);
+        assert!(shared.live().await);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let unavailable = axum::Router::new().fallback(|| async { StatusCode::FORBIDDEN });
+        tokio::spawn(async move { axum::serve(listener, unavailable).await });
+        let offline = Objects::from_config(&config(&endpoint)).unwrap();
+        assert!(!offline.health().await);
+        assert!(offline.live().await);
+    }
+
+    #[tokio::test]
     async fn lists_full_keys_across_pages_and_writes_with_path_style_requests() {
         let storage = storage().await;
         assert!(storage.health().await);
