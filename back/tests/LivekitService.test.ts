@@ -235,6 +235,7 @@ describe("LiveKitService", () => {
 
 describe("LiveKitService track egress", () => {
     function createTrackEgressService(tracks: { sid: string; source: TrackSource }[]) {
+        const getParticipant = vi.fn().mockResolvedValue({ tracks });
         const startTrackEgress = vi.fn((_roomName: string, _output: DirectFileOutput, _trackId: string) =>
             Promise.resolve({ egressId: "EG_track" })
         );
@@ -244,11 +245,11 @@ describe("LiveKitService track egress", () => {
             "api-secret",
             "ws://livekit.local",
             "https://play.local",
-            () => ({ getParticipant: vi.fn().mockResolvedValue({ tracks }) } as never),
+            () => ({ getParticipant } as never),
             () => ({ startTrackEgress } as never),
             () => ({ receive: vi.fn() })
         );
-        return { service, startTrackEgress };
+        return { service, startTrackEgress, getParticipant };
     }
 
     it("records the participant's microphone to its own file in the bucket", async () => {
@@ -276,6 +277,41 @@ describe("LiveKitService track egress", () => {
             service.startTrackEgress("space", "user-1", "TR_camera", "folder/speaker.ogg", new S3Upload({}))
         ).rejects.toThrow("is not the microphone");
         expect(startTrackEgress).not.toHaveBeenCalled();
+    });
+
+    it("waits for a microphone that LiveKit does not list yet", async () => {
+        vi.useFakeTimers();
+        try {
+            const { service, startTrackEgress, getParticipant } = createTrackEgressService([
+                { sid: "TR_mic", source: TrackSource.MICROPHONE },
+            ]);
+            getParticipant.mockResolvedValueOnce({ tracks: [] });
+
+            const egressId = service.startTrackEgress("space", "user-1", "TR_mic", "speaker.ogg", new S3Upload({}));
+            await vi.runAllTimersAsync();
+
+            await expect(egressId).resolves.toBe("EG_track");
+            expect(startTrackEgress).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("gives up on a track that LiveKit never lists", async () => {
+        vi.useFakeTimers();
+        try {
+            const { service, startTrackEgress } = createTrackEgressService([]);
+
+            const refused = expect(
+                service.startTrackEgress("space", "user-1", "TR_unknown", "speaker.ogg", new S3Upload({}))
+            ).rejects.toThrow("is not the microphone");
+            await vi.runAllTimersAsync();
+
+            await refused;
+            expect(startTrackEgress).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 
