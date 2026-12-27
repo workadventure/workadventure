@@ -40,6 +40,8 @@ const de: NativeStrings = {
         "Dieser Link ist unvollständig oder enthält einen Benutzernamen oder ein Passwort. Kopieren Sie den Link zum Raum aus Ihrer Einladung.",
     "landing.urlNotAllowed":
         "Diese Adresse liegt auf keinem WorkAdventure-Server, den die App kennt. Prüfen Sie den Link oder fragen Sie Ihren Administrator.",
+    "landing.unreachable":
+        "{host} ist nicht erreichbar ({code}). Prüfen Sie Ihre Internetverbindung, Ihr VPN oder Ihre Firewall und versuchen Sie es erneut.",
     "landing.trustTitle": "Diesen Server hinzufügen?",
     "landing.trustBody":
         "{origin} ist kein WorkAdventure-Server, den die App kennt. Fügen Sie nur einen Server hinzu, dem Sie vertrauen, zum Beispiel den Ihres Unternehmens.",

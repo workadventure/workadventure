@@ -34,6 +34,7 @@ const zhCN: NativeStrings = {
     "landing.urlProtocol": "链接必须以 https:// 或 http:// 开头。",
     "landing.urlHost": "此链接不完整，或包含用户名或密码。请从邀请中复制房间链接。",
     "landing.urlNotAllowed": "此地址不在应用可识别的 WorkAdventure 服务器上。请检查链接，或联系你的管理员。",
+    "landing.unreachable": "无法连接到 {host}（{code}）。请检查你的网络连接、VPN 或防火墙，然后重试。",
     "landing.trustTitle": "添加此服务器？",
     "landing.trustBody": "{origin} 不是应用已知的 WorkAdventure 服务器。请只添加你信任的服务器，例如你公司的服务器。",
     "landing.trustConfirm": "添加并打开",

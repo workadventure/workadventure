@@ -1,5 +1,7 @@
 import { net } from "electron";
 import ElectronLog from "electron-log";
+import { t } from "./i18n";
+import { networkErrorCode } from "./network-error-policy";
 import settings from "./settings";
 import { createDesktopConfig, isAllowedNavigationUrl, type DesktopConfig } from "./desktop-url-policy";
 import {
@@ -75,24 +77,37 @@ export function trustServer(url: string): boolean {
 }
 
 /**
- * Whether `url` is on a WorkAdventure server the user may add: over https (http in development), with a
- * /server.json like WorkAdventure's. Loaded pages get the native API (screen capture sources, notifications,
- * camera and microphone without a prompt), so passing this only earns the Landing's "add this server?"
- * question: the user decides. Only asked for addresses the user chose to open (Landing, world switcher,
- * deep link), never for every outgoing link.
+ * What the Landing shows for a `url` on a server the app does not know. On a WorkAdventure server the user may
+ * add (over https, http in development, with a /server.json like WorkAdventure's): the "add this server?"
+ * question. Otherwise an error, its own one when the server cannot be reached, since the link may be right.
+ * Loaded pages get the native API (screen capture sources, notifications, camera and microphone without a
+ * prompt), so passing this only earns the question: the user decides. Only asked for addresses the user chose
+ * to open (Landing, world switcher, deep link), never for every outgoing link.
  */
-export async function isWorkAdventureServer(url: string): Promise<boolean> {
+export async function checkUnknownServer(url: string): Promise<{ trust: string } | { error: string }> {
+    const notAllowed = { error: t("landing.urlNotAllowed") };
     const origin = originUserMayTrust(url);
     if (!origin) {
-        return false;
+        return notAllowed;
     }
+    const unreachable = (code: string) => ({ error: t("landing.unreachable", { host: new URL(origin).host, code }) });
     try {
         const response = await net.fetch(origin + "/server.json", {
             signal: AbortSignal.timeout(SERVER_INFO_TIMEOUT_MS),
         });
-        return response.ok && isWorkAdventureServerInfo(await response.json());
+        // A proxy answers in place of a server that is down.
+        if (response.status >= 500) {
+            ElectronLog.warn(`${origin} answered HTTP ${response.status}.`);
+            return unreachable(`HTTP ${response.status}`);
+        }
+        return response.ok && isWorkAdventureServerInfo(await response.json()) ? { trust: url } : notAllowed;
     } catch (error) {
+        const code = networkErrorCode(error);
+        if (code) {
+            ElectronLog.warn(`${origin} could not be reached.`, error);
+            return unreachable(code);
+        }
         ElectronLog.info(`${origin} did not answer like a WorkAdventure server.`, error);
-        return false;
+        return notAllowed;
     }
 }

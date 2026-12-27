@@ -38,6 +38,8 @@ const ja: NativeStrings = {
         "このリンクは不完全か、ユーザー名またはパスワードが含まれています。招待状からルームのリンクをコピーしてください。",
     "landing.urlNotAllowed":
         "このアドレスは、アプリが認識している WorkAdventure のサーバー上にありません。リンクを確認するか、管理者にお問い合わせください。",
+    "landing.unreachable":
+        "{host} に接続できませんでした（{code}）。インターネット接続、VPN、ファイアウォールを確認して、もう一度お試しください。",
     "landing.trustTitle": "このサーバーを追加しますか？",
     "landing.trustBody":
         "{origin} はアプリが認識している WorkAdventure のサーバーではありません。会社のサーバーなど、信頼できるサーバーだけを追加してください。",

@@ -1,11 +1,12 @@
 import { setAnnotationSource, setAnnotationState } from "./annotation-controller";
 import { ipcMain, app, desktopCapturer, net, screen, shell } from "electron";
 import ElectronLog from "electron-log";
-import { getDesktopConfig, isWorkAdventureServer, trustServer } from "./origin-verification";
+import { checkUnknownServer, getDesktopConfig, trustServer } from "./origin-verification";
 import { isLandingPageUrl } from "./landing-page";
 import settings from "./settings";
 import type { DesktopCapturerSource, DesktopNotificationPayload } from "@workadventure/desktop-api";
 import { setKeepAwake, setUnreadCount, showNotification } from "./system-integration";
+import { networkErrorCode } from "./network-error-policy";
 import { createNotificationDeduper } from "./notify-policy";
 import { notePresenceReport, setRendererPresence } from "./presence";
 import {
@@ -398,12 +399,12 @@ export default () => {
         if (!validation.ok) {
             // A WorkAdventure server the user has not added: the Landing, loaded in this tab as the world would
             // have been, asks whether to add it. Only the user can, from there (trustServerAndJoin).
-            if (
-                validation.code === "urlNotAllowed" &&
-                typeof rawUrl === "string" &&
-                (await isWorkAdventureServer(rawUrl.trim()))
-            ) {
-                await loadLandingPage({ trust: rawUrl.trim() });
+            if (validation.code === "urlNotAllowed" && typeof rawUrl === "string") {
+                const landing = await checkUnknownServer(rawUrl.trim());
+                if ("error" in landing) {
+                    return { ok: false, error: landing.error };
+                }
+                await loadLandingPage(landing);
                 return { ok: true };
             }
             return { ok: false, error: t(`landing.${validation.code}`) };
@@ -457,8 +458,9 @@ export default () => {
         if (!isPlausibleEmail(email)) {
             return { ok: false, error: t("landing.emailInvalid") };
         }
+        const lookupUrl = new URL("/api/desktop/worlds", getDesktopConfig().portalUrl);
         try {
-            const response = await net.fetch(new URL("/api/desktop/worlds", getDesktopConfig().portalUrl).toString(), {
+            const response = await net.fetch(lookupUrl.toString(), {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
                 body: JSON.stringify({ email }),
@@ -486,7 +488,11 @@ export default () => {
             };
         } catch (error) {
             ElectronLog.warn("The world lookup by email failed", error);
-            return { ok: false, error: t("landing.lookupFailed") };
+            const code = networkErrorCode(error);
+            return {
+                ok: false,
+                error: code ? t("landing.unreachable", { host: lookupUrl.host, code }) : t("landing.lookupFailed"),
+            };
         }
     });
 

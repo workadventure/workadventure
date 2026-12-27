@@ -39,6 +39,8 @@ const en = {
         "This link is incomplete or contains a username or password. Copy the room link from your invitation.",
     "landing.urlNotAllowed":
         "This address isn't on a WorkAdventure server the app knows. Check the link, or ask your administrator.",
+    "landing.unreachable":
+        "Couldn't reach {host} ({code}). Check your internet connection, VPN or firewall, then try again.",
     "landing.trustTitle": "Add this server?",
     "landing.trustBody":
         "{origin} isn't a WorkAdventure server the app knows. Only add a server you trust, such as your company's.",
