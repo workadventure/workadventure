@@ -185,7 +185,15 @@ pub fn check(p: &Value, entity: bool, what: &str) -> Result<(), String> {
         format!("{what}: \"{kind}\" is not a property of an {}", if entity { "entity" } else { "area" })
     })?;
     let base: Fields = &[("buttonLabel", Str, false), ("hideButtonLabel", Bool, false), ("resourceUrl", Str, false)];
-    for (name, kind, required) in base.iter().chain(fields) {
+    check_fields(p, what, base)?;
+    check_fields(p, what, fields)
+}
+
+fn check_fields(p: &Value, what: &str, fields: Fields) -> Result<(), String> {
+    if !p.is_object() {
+        return Err(format!("{what} must be an object"));
+    }
+    for (name, kind, required) in fields {
         match p.get(*name) {
             // `.optional()` takes undefined, not null: a field there must have its type.
             None => {
@@ -201,6 +209,100 @@ pub fn check(p: &Value, entity: bool, what: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Fields shared by WAMEntityData and the full Tiled EntityData.
+pub(crate) fn check_entity(entity: &Value, path: &str) -> Result<(), String> {
+    check_fields(entity, path, &[("x", Num, true), ("y", Num, true), ("name", Str, false)])?;
+    check_fields(
+        &entity["prefabRef"],
+        &format!("{path}.prefabRef"),
+        &[("id", Str, true), ("collectionName", Str, true)],
+    )?;
+    if let Some(properties) = entity.get("properties") {
+        for (i, p) in
+            properties.as_array().ok_or_else(|| format!("{path}.properties must be an array"))?.iter().enumerate()
+        {
+            check(p, true, &format!("{path}.properties[{i}]"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Tiled stores the entire prefab alongside the reference.
+pub fn check_tiled_entity(entity: &Value) -> Result<(), String> {
+    check_entity(entity, "entity")?;
+    check_fields(entity, "entity", &[("id", Str, true)])?;
+    let prefab = &entity["prefab"];
+    check_fields(
+        prefab,
+        "prefab",
+        &[
+            ("id", Str, true),
+            ("name", Str, true),
+            ("tags", Strs, true),
+            ("imagePath", Str, true),
+            ("color", Str, true),
+            ("depthOffset", Num, false),
+            ("ownerId", Str, false),
+        ],
+    )?;
+    if !matches!(prefab["direction"].as_str(), Some("Left" | "Up" | "Down" | "Right")) {
+        return Err("prefab.direction is invalid".into());
+    }
+    if let Some(grid) = prefab.get("collisionGrid")
+        && !grid.as_array().is_some_and(|rows| {
+            rows.iter().all(|row| row.as_array().is_some_and(|cells| cells.iter().all(Value::is_number)))
+        })
+    {
+        return Err("prefab.collisionGrid is invalid".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_settings(settings: &Value) -> Result<(), String> {
+    check_fields(settings, "settings", &[])?;
+    if let Some(m) = settings.get("megaphone") {
+        check_fields(
+            m,
+            "settings.megaphone",
+            &[
+                ("enabled", Bool, true),
+                ("title", Str, false),
+                ("scope", Str, false),
+                ("rights", Strs, false),
+                ("audienceVideoFeedbackActivated", Bool, false),
+                ("notificationSoundUrl", Str, false),
+                ("enableSoundNotifications", Bool, false),
+            ],
+        )?;
+        if let Some(recording) = m.get("recording") {
+            check_fields(
+                recording,
+                "settings.megaphone.recording",
+                &[("enabled", Bool, true), ("rights", Strs, false)],
+            )?;
+        }
+    }
+    if let Some(recording) = settings.get("recording") {
+        check_fields(recording, "settings.recording", &[("enableSounds", Bool, false), ("rights", Strs, false)])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_metadata(metadata: &Value) -> Result<(), String> {
+    check_fields(
+        metadata,
+        "metadata",
+        &[
+            ("name", StrOrNull, false),
+            ("description", StrOrNull, false),
+            ("copyright", StrOrNull, false),
+            ("thumbnail", StrOrNull, false),
+            ("areasSearchable", RangeOrNull(-INF, INF), false),
+            ("entitiesSearchable", RangeOrNull(-INF, INF), false),
+        ],
+    )
 }
 
 #[cfg(test)]

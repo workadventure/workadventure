@@ -21,7 +21,7 @@ fn doc(w: &Wam) -> Value {
 #[test]
 fn an_old_file_is_migrated_like_map_storage_does() {
     let w = wam(json!({
-        "version": "1.0.0", "mapUrl": "./a.tmj", "entities": {},
+        "version": "1.0.0", "mapUrl": "./a.tmj", "entityCollections": [], "entities": {},
         "areas": [
             {"id": "a", "properties": [{"id": "p", "type": "livekitRoomProperty"}]},
             {"id": "b", "properties": [{"id": "j", "type": "jitsiRoomProperty", "jitsiRoomConfig": {"jitsiRoomAdminTag": "mod"}}]},
@@ -39,7 +39,9 @@ fn an_old_file_is_migrated_like_map_storage_does() {
 
 #[test]
 fn areas_are_created_once_and_modified_in_place() {
-    let mut w = wam(json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entities": {}, "custom": 1}));
+    let mut w = wam(
+        json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entityCollections": [], "entities": {}, "custom": 1}),
+    );
     let area = obj(json!({"id": "a", "x": 32, "y": 64, "width": 10, "height": 20, "name": "", "properties": []}));
     w.apply("c1", Edit::CreateArea(area.clone()), ADMIN).unwrap();
     assert!(w.apply("c2", Edit::CreateArea(area.clone()), ADMIN).is_err());
@@ -77,7 +79,8 @@ fn areas_are_created_once_and_modified_in_place() {
 
 #[test]
 fn editing_needs_the_right_and_a_refusal_changes_nothing() {
-    let mut w = wam(json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entities": {}}));
+    let mut w =
+        wam(json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entityCollections": [], "entities": {}}));
     let before = w.to_json();
     let area = obj(json!({"id": "a", "x": 0, "y": 0, "width": 1, "height": 1, "name": "", "properties": []}));
     assert!(w.apply("c1", Edit::CreateArea(area), GUEST).is_err());
@@ -86,7 +89,8 @@ fn editing_needs_the_right_and_a_refusal_changes_nothing() {
 
 #[test]
 fn megaphone_settings_are_set_and_cleared() {
-    let mut w = wam(json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entities": {}}));
+    let mut w =
+        wam(json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entityCollections": [], "entities": {}}));
     let on =
         Edit::Settings { key: "megaphone", value: Some(json!({"enabled": true, "title": "Live", "scope": "WORLD"})) };
     w.apply("c1", on, ADMIN).unwrap();
@@ -198,4 +202,63 @@ fn only_jitsi_uses_wam_overrides_and_entities_win_over_areas() {
     assert_eq!(tag("public", true).as_deref(), Some("hosts"));
     assert_eq!(tag("board", true), None);
     assert_eq!(tag("public", false), None);
+}
+
+#[test]
+fn wam_collections_settings_and_metadata_match_the_editor_contract() {
+    let mut valid = doc(&Wam::fresh("./a.tmj", b"{}"));
+    valid["entityCollections"] = json!([{"url":"items.json","type":"file"},{"url":"shop","type":"marketplace"}]);
+    valid["metadata"] = json!({"name":null,"entitiesSearchable":3,"custom":true});
+    valid["settings"] = json!({"megaphone":{"enabled":true,"recording":{"enabled":false,"rights":["admin"]}},
+        "recording":{"enableSounds":false}});
+    wam(valid.clone()).check().unwrap();
+    for (path, value) in [
+        ("/entityCollections/0/type", json!("local")),
+        ("/metadata/entitiesSearchable", json!("many")),
+        ("/settings/megaphone/recording/rights", json!([1])),
+        ("/settings/recording/enableSounds", Value::Null),
+        ("/settings", Value::Null),
+    ] {
+        let mut invalid = valid.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        assert!(wam(invalid).check().is_err(), "{path}");
+    }
+    let mut w = wam(valid.clone());
+    let bad = Edit::Settings { key: "recording", value: Some(json!({"rights":true})) };
+    assert!(w.apply("rejected", bad, ADMIN).is_err());
+    assert_eq!(doc(&w), valid);
+    valid.as_object_mut().unwrap().remove("entityCollections");
+    assert!(wam(valid).check().is_err());
+}
+
+#[test]
+fn tiled_entities_require_full_prefabs_and_valid_references() {
+    use wa_core::wam_properties::check_tiled_entity;
+    let valid = json!({"id":"chair","x":0,"y":1,"prefabRef":{"id":"1","collectionName":"office"},
+        "prefab":{"id":"1","imagePath":"chair.png","name":"Chair","color":"red","tags":[],
+            "direction":"Up","collisionGrid":[[1,0]]}});
+    check_tiled_entity(&valid).unwrap();
+    for path in ["/prefabRef/id", "/prefab/direction", "/prefab/collisionGrid/0/1", "/prefab/tags"] {
+        let mut invalid = valid.clone();
+        *invalid.pointer_mut(path).unwrap() = Value::Null;
+        assert!(check_tiled_entity(&invalid).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn migration_preserves_unknown_versions_and_refuses_malformed_documents() {
+    let mut input = doc(&Wam::fresh("./a.tmj", b"{}"));
+    input["version"] = json!("3.0.0");
+    assert_eq!(doc(&wam(input.clone()))["version"], "3.0.0");
+    input["version"] = json!(12);
+    assert!(wam(input.clone()).check().is_err());
+    input["version"] = Value::Null;
+    input["areas"] = json!("invalid");
+    assert!(wam(input).check().is_err());
+    assert!(wam(json!({})).check().is_err());
+    let migrated = doc(&wam(json!({"version":"2.0.0","areas":[{"properties":[
+        {"type":"speakerMegaphone","id":"speaker"},{"type":"jitsiRoomProperty","id":"jitsi"},
+        {"type":"livekitRoomProperty","id":"live"}
+    ]}]})));
+    assert_eq!(migrated["areas"][0]["properties"][3]["id"], "live-lock");
 }

@@ -526,15 +526,15 @@ impl Wam {
         let text = |v: &Value, what: &str| if v.is_string() { Ok(()) } else { Err(format!("{what} must be a string")) };
         let number =
             |v: &Value, what: &str| if v.is_number() { Ok(()) } else { Err(format!("{what} must be a number")) };
-        let property_list = |v: &Value, what: &str, entity: bool| -> Result<(), String> {
+        let property_list = |v: &Value, what: &str| -> Result<(), String> {
             for (i, p) in v.as_array().ok_or(format!("{what}.properties must be an array"))?.iter().enumerate() {
-                crate::wam_properties::check(p, entity, &format!("{what}.properties[{i}]"))?;
+                crate::wam_properties::check(p, false, &format!("{what}.properties[{i}]"))?;
             }
             Ok(())
         };
-        text(&d["version"], "version")?;
-        text(&d["mapUrl"], "mapUrl")?;
-        for (i, a) in d["areas"].as_array().ok_or("areas must be an array")?.iter().enumerate() {
+        text(d.get("version").unwrap_or(&Value::Null), "version")?;
+        text(d.get("mapUrl").unwrap_or(&Value::Null), "mapUrl")?;
+        for (i, a) in d.get("areas").and_then(Value::as_array).ok_or("areas must be an array")?.iter().enumerate() {
             let what = format!("areas[{i}]");
             text(&a["id"], &format!("{what}.id"))?;
             text(&a["name"], &format!("{what}.name"))?;
@@ -544,25 +544,27 @@ impl Wam {
             if !a["visible"].is_boolean() {
                 return Err(format!("{what}.visible must be a boolean"));
             }
-            property_list(&a["properties"], &what, false)?;
+            property_list(&a["properties"], &what)?;
         }
-        for (id, e) in d["entities"].as_object().ok_or("entities must be an object")? {
-            let what = format!("entities.{id}");
-            text(&e["prefabRef"]["id"], &format!("{what}.prefabRef.id"))?;
-            text(&e["prefabRef"]["collectionName"], &format!("{what}.prefabRef.collectionName"))?;
-            number(&e["x"], &format!("{what}.x"))?;
-            number(&e["y"], &format!("{what}.y"))?;
-            if e.get("properties").is_some() {
-                property_list(&e["properties"], &what, true)?;
+        for (id, e) in d.get("entities").and_then(Value::as_object).ok_or("entities must be an object")? {
+            crate::wam_properties::check_entity(e, &format!("entities.{id}"))?;
+        }
+        let collections =
+            d.get("entityCollections").and_then(Value::as_array).ok_or("entityCollections must be an array")?;
+        for (i, c) in collections.iter().enumerate() {
+            text(&c["url"], &format!("entityCollections[{i}].url"))?;
+            if !matches!(c["type"].as_str(), Some("file" | "marketplace")) {
+                return Err(format!("entityCollections[{i}].type is invalid"));
             }
         }
-        if let Some(c) = d.get("entityCollections") {
-            for (i, c) in c.as_array().ok_or("entityCollections must be an array")?.iter().enumerate() {
-                text(&c["url"], &format!("entityCollections[{i}].url"))?;
-            }
+        if let Some(id) = d.get("lastCommandId") {
+            text(id, "lastCommandId")?;
         }
-        if d.get("settings").is_some_and(|s| !s.is_object() && !s.is_null()) {
-            return Err("settings must be an object".into());
+        if let Some(settings) = d.get("settings") {
+            crate::wam_properties::check_settings(settings)?;
+        }
+        if let Some(metadata) = d.get("metadata") {
+            crate::wam_properties::check_metadata(metadata)?;
         }
         Ok(())
     }
@@ -585,31 +587,34 @@ impl Wam {
 
     /// WamFileMigration: 1.0.0 -> 2.0.0 -> 2.1.0.
     fn migrate(&mut self) {
-        let version = self.doc.get("version").and_then(Value::as_str).unwrap_or("1.0.0").to_owned();
-        if version == "1.0.0" {
-            // The Jitsi admin tag moves out of jitsiRoomConfig.
-            for area in self.areas_mut() {
-                for p in area["properties"].as_array_mut().into_iter().flatten() {
-                    if p["type"] == "jitsiRoomProperty"
-                        && let Some(tag) =
-                            p["jitsiRoomConfig"].as_object_mut().and_then(|c| c.remove("jitsiRoomAdminTag"))
-                    {
-                        p["jitsiRoomAdminTag"] = tag;
+        let legacy = match self.doc.get("version") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(version)) if version == "1.0.0" => true,
+            Some(Value::String(version)) if version == "2.0.0" => false,
+            _ => return,
+        };
+        for area in self.doc.get_mut("areas").and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(props) = area.get_mut("properties").and_then(Value::as_array_mut) else { continue };
+            if legacy {
+                for p in props.iter_mut().filter(|p| p["type"] == "jitsiRoomProperty") {
+                    let tag = p
+                        .get_mut("jitsiRoomConfig")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|c| c.remove("jitsiRoomAdminTag"));
+                    if let Some(fields) = p.as_object_mut() {
+                        fields.remove("jitsiRoomAdminTag");
+                        if let Some(tag) = tag.filter(|v| !v.is_null()) {
+                            fields.insert("jitsiRoomAdminTag".into(), tag);
+                        }
                     }
                 }
             }
-        }
-        if version == "1.0.0" || version == "2.0.0" {
-            // Rooms and speaker zones get a lock.
-            for area in self.areas_mut() {
-                let Some(props) = area["properties"].as_array_mut() else { continue };
-                let parent = props.iter().find_map(|p| {
-                    matches!(p["type"].as_str(), Some("livekitRoomProperty" | "jitsiRoomProperty" | "speakerMegaphone"))
-                        .then(|| p["id"].as_str().unwrap_or_default().to_owned())
-                });
-                if let Some(id) = parent {
-                    props.push(json!({"id": format!("{id}-lock"), "type": "lockableAreaPropertyData"}));
-                }
+            // The migration chooses by property type, independently of document order.
+            let parent = ["livekitRoomProperty", "jitsiRoomProperty", "speakerMegaphone"]
+                .into_iter()
+                .find_map(|kind| props.iter().find(|p| p["type"] == kind));
+            if let Some(id) = parent.and_then(|p| p["id"].as_str()) {
+                props.push(json!({"id": format!("{id}-lock"), "type": "lockableAreaPropertyData"}));
             }
         }
         self.doc.insert("version".into(), LATEST_VERSION.into());

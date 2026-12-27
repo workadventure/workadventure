@@ -275,13 +275,7 @@ pub(super) fn rules(map: &Value, diagnostics: bool, has_image: impl Fn(&str) -> 
     }
     if let Some(property) = map["properties"].as_array().into_iter().flatten().find(|p| p["name"] == "entities")
         && !property["value"].as_array().is_some_and(|entities| {
-            entities.iter().all(|entity| {
-                entity["id"].is_string()
-                    && entity["x"].is_number()
-                    && entity["y"].is_number()
-                    && entity["prefab"].is_object()
-                    && entity["prefabRef"].is_object()
-            })
+            entities.iter().all(|entity| wa_core::wam_properties::check_tiled_entity(entity).is_ok())
         })
     {
         errors["entities"] =

@@ -17,7 +17,7 @@ const ADMIN: Editor<'static> = Editor { uuid: "admin", tags: &[], can_edit: true
 /// A restricted area (writeTags: "builder") at (0,0)-(200,200), a free personal desk at (500,0)-(600,100), and
 /// a desk owned by "bob" at (700,0)-(800,100).
 fn office() -> Wam {
-    let v = json!({"version": "2.1.0", "mapUrl": "./a.tmj", "entities": {}, "areas": [
+    let v = json!({"version": "2.1.0", "mapUrl": "./a.tmj", "entityCollections": [], "entities": {}, "areas": [
         {"id": "workshop", "x": 0, "y": 0, "width": 200, "height": 200, "name": "", "visible": true,
          "properties": [{"id": "r", "type": "restrictedRightsPropertyData", "writeTags": ["builder"], "readTags": []}]},
         {"id": "desk", "x": 500, "y": 0, "width": 100, "height": 100, "name": "", "visible": true,
