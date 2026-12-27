@@ -1,5 +1,6 @@
 mod harness;
 
+mod admin_queries;
 mod admin_refresh;
 mod auth_pages;
 mod avatars;

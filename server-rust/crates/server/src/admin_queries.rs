@@ -1,5 +1,6 @@
 //! The queries the pusher answers from the admin (SocketManager.handle*Query), when ADMIN_API_URL is set.
 
+use serde_json::Value;
 use wa_proto::messages as pb;
 
 use crate::admin_api::AdminApi;
@@ -11,6 +12,27 @@ use pb::query_message::Query as Q;
 
 fn member(m: MemberData) -> pb::Member {
     pb::Member { id: m.id, name: m.name, email: m.email, visit_card_url: m.visit_card_url, chat_id: m.chat_id }
+}
+
+const CHAT_MEMBERS: &str = "/api/chat/members";
+
+/// WorldChatMembersData.ts permits a null email. The generated Option fields also accept
+/// null for wokaName and chatId, which the pusher only allows to be absent.
+fn chat_members(value: Value) -> Result<WorldChatMembersData, String> {
+    if let Some(members) = value["members"].as_array() {
+        for member in members {
+            for field in ["wokaName", "chatId"] {
+                if member.get(field).is_some_and(Value::is_null) {
+                    return Err(format!("Invalid answer from the admin to {CHAT_MEMBERS}: {field} must be a string"));
+                }
+            }
+        }
+    }
+    let data: WorldChatMembersData = crate::admin_types::parse(CHAT_MEMBERS, value)?;
+    if data.total < 0.0 {
+        return Err(format!("Invalid answer from the admin to {CHAT_MEMBERS}: total must be non-negative"));
+    }
+    Ok(data)
 }
 
 /// Whether the admin answers this query (otherwise LocalAdmin's answer stands).
@@ -53,7 +75,7 @@ pub async fn answer(admin: &AdminApi, info: &SessionInfo, q: Q) -> Result<A, Str
             A::SearchTagsAnswer(pb::SearchTagsAnswer { tags })
         }
         Q::ChatMembersQuery(c) => {
-            let data: WorldChatMembersData = admin.search("/api/chat/members", room, &c.search_text).await?;
+            let data = chat_members(admin.search(CHAT_MEMBERS, room, &c.search_text).await?)?;
             let members = data.members.into_iter().map(|m| pb::ChatMember {
                 uuid: m.uuid,
                 woka_name: m.woka_name,
