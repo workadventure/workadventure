@@ -9,6 +9,7 @@
 
 mod config;
 mod crypto;
+mod desktop;
 mod profile;
 
 use std::time::Duration;
@@ -133,9 +134,34 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
         return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter playUri: Required"])))
             .into_response();
     };
+    let login_hint = get("login_hint");
+    if login_hint.as_ref().is_some_and(|hint| hint.encode_utf16().count() > 320) {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!(["Parameter login_hint: String must contain at most 320 character(s)"])),
+        )
+            .into_response();
+    }
+    for key in ["desktop", "manuallyTriggered"] {
+        if get(key).is_some_and(|v| v != "true") {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(serde_json::json!([format!("Parameter {key}: Expected true")])),
+            )
+                .into_response();
+        }
+    }
     if !same_domain(&state, &play_uri).await {
         return (StatusCode::FORBIDDEN, "Unauthorized domain in playUri").into_response();
     }
+    let desktop_callback = if get("desktop").is_some() {
+        let Some(callback) = get("desktopCallbackUrl").as_deref().and_then(normalize_desktop_callback_url) else {
+            return (StatusCode::BAD_REQUEST, "Invalid desktopCallbackUrl").into_response();
+        };
+        Some(callback)
+    } else {
+        None
+    };
     let (Some(oidc), Ok(p)) = (state.oidc.as_ref(), provider(&state).await) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "OpenID provider unavailable").into_response();
     };
@@ -166,6 +192,9 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
     if let Some(access_type) = &oidc.access_type {
         params.append_pair("access_type", access_type);
     }
+    if let Some(hint) = login_hint {
+        params.append_pair("login_hint", &hint);
+    }
     for k in ["manuallyTriggered", "chatRoomId", "providerId"] {
         if let Some(v) = get(k) {
             params.append_pair(k, &v);
@@ -180,6 +209,14 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
         params.append_pair("providerScopes", &scopes.join(","));
     }
     params.append_pair("code_challenge", &challenge).append_pair("code_challenge_method", "S256");
+    let desktop_cookie = match desktop_callback {
+        Some(callback) => {
+            // Bind the loopback destination to the browser's OIDC state and world.
+            let transaction = serde_json::json!([oidc_state, play_uri, callback]);
+            set_cookie_at("desktopAuth", &seal(&state.config.secret_key, &transaction.to_string()), "/", 600, true)
+        }
+        None => clear_cookie("desktopAuth"),
+    };
     let sep = if p.authorization_endpoint.contains('?') { '&' } else { '?' };
     redirect(
         &format!("{}{sep}{}", p.authorization_endpoint, params.finish()),
@@ -188,6 +225,7 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
                 "code_verifier",
                 &seal(&state.config.secret_key, &serde_json::json!([verifier, nonce]).to_string()),
             ),
+            desktop_cookie,
             set_cookie("oidc_state", &oidc_state),
             set_cookie("playUri", &play_uri),
         ],
@@ -274,6 +312,22 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     };
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    let desktop_cb = if let Some(transaction) = cookie(&headers, "desktopAuth") {
+        let flow: Option<(String, String, String)> =
+            unseal(&state.config.secret_key, &transaction).and_then(|s| serde_json::from_str(&s).ok());
+        let Some((expected, world, callback)) = flow else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if world != play_uri
+            || get("state").as_ref() != Some(&expected)
+            || cookie(&headers, "oidc_state").as_ref() != Some(&expected)
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        Some(callback)
+    } else {
+        None
+    };
     // When the user chooses "Anonymous" or refuses consent, return them to the world (or the desktop callback)
     // without a token instead of returning 500.
     if let Some(error) = get("error")
@@ -285,13 +339,6 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             clear_cookie("playUri"),
             clear_cookie("desktopAuth"),
         ];
-        let desktop_cb = cookie(&headers, "desktopAuth").and_then(|c| {
-            serde_json::from_str::<Value>(&c)
-                .ok()
-                .and_then(|v| v["callbackUrl"].as_str().map(str::to_owned))
-                .or(Some(c))
-                .and_then(|u| normalize_desktop_callback_url(&u))
-        });
         let target = match desktop_cb {
             Some(cb) => append_query_param(&cb, "error", &error),
             None => play_uri,
@@ -370,6 +417,25 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     }
     let matrix =
         text("matrix_url").or_else(|| state.config.raw.get("MATRIX_PUBLIC_URI").filter(|v| !v.is_empty()).cloned());
+    consumed.push(clear_cookie("desktopAuth"));
+    if let Some(callback) = desktop_cb {
+        let payload = desktop::Payload { token: token.clone(), target_url: play_uri.clone() };
+        let Ok(code) = oidc.desktop_codes.issue(payload).await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let Ok(pusher) = reqwest::Url::parse(&state.config.pusher_url) else {
+            return fail();
+        };
+        let target = append_query_param(&callback, "origin", &pusher.origin().ascii_serialization());
+        let target = append_query_param(&target, "code", &code);
+        if matrix.is_none() {
+            consumed.push(clear_cookie("playUri"));
+            return redirect(&target, &consumed);
+        }
+        consumed.push(set_cookie_at("desktopMatrix", &seal(&state.config.secret_key, &target), "/", 300, true));
+    } else {
+        consumed.push(clear_cookie("desktopMatrix"));
+    }
     if let Some(matrix) = matrix {
         // The token can be larger than a cookie: it goes through localStorage.
         let mut callback = format!("{}/matrix-callback", state.config.pusher_url.trim_end_matches('/'));
@@ -395,7 +461,7 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     redirect(&format!("{play_uri}?token={token}"), &consumed)
 }
 
-async fn matrix_callback(headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
+async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let Some(play_uri) = cookie(&headers, "playUri") else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Missing playUri in cookies").into_response();
     };
@@ -405,6 +471,18 @@ async fn matrix_callback(headers: HeaderMap, RawQuery(q): RawQuery) -> Response 
         return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter loginToken: Required"])))
             .into_response();
     };
+    if let Some(sealed) = cookie(&headers, "desktopMatrix") {
+        let Some(callback) =
+            unseal(&state.config.secret_key, &sealed).and_then(|url| normalize_desktop_callback_url(&url))
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let mut target = append_query_param(&callback, "matrixLoginToken", &login_token);
+        if let Some(localpart) = get("localpart").filter(|s| !s.is_empty()) {
+            target = append_query_param(&target, "matrixLocalPart", &localpart);
+        }
+        return redirect(&target, &[clear_cookie("playUri"), clear_cookie("desktopMatrix")]);
+    }
     let mut extra = form_urlencoded::Serializer::new(String::new());
     extra.append_pair("matrixLoginToken", &login_token);
     if let Some(localpart) = get("localpart").filter(|s| !s.is_empty()) {
@@ -593,6 +671,7 @@ pub fn routes() -> Router<AppState> {
         .route("/profile", get(profile))
         .route("/profile-callback", get(profile_callback))
         .route("/login-screen", get(login_screen))
+        .route("/desktop-auth/exchange", axum::routing::post(desktop::exchange))
         .route("/openid-callback", get(openid_callback))
         .route("/matrix-callback", get(matrix_callback))
         .route("/logout", get(logout))
@@ -732,7 +811,7 @@ mod tests {
         }
     }
 
-    fn oidc_state(extra: &[(&str, &str)]) -> AppState {
+    pub(super) fn oidc_state(extra: &[(&str, &str)]) -> AppState {
         let mut vars: std::collections::HashMap<String, String> = [
             ("SECRET_KEY", "test-secret"),
             ("PUSHER_URL", "https://play.example.com"),
@@ -808,19 +887,47 @@ mod tests {
         assert!(cookies.iter().any(|c| c.starts_with("playUri=;")));
         assert!(cookies.iter().any(|c| c.starts_with("desktopAuth=;")));
 
-        let mut desktop_headers = HeaderMap::new();
+        *state.oidc_provider.lock() = Some(Provider {
+            issuer: "https://idp.example.com".into(),
+            jwks_uri: None,
+            authorization_endpoint: "https://idp.example.com/auth".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
+            revocation_endpoint: None,
+            end_session_endpoint: None,
+        });
+        let room = "playUri=https%3A%2F%2Fplay.example.com%2Froom";
+        let login = |extra: String| login_screen(State(state.clone()), RawQuery(Some(format!("{room}&{extra}"))));
+        assert_eq!(login("desktop=true".into()).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(login(format!("login_hint={}", "a".repeat(321))).await.status(), StatusCode::BAD_REQUEST);
         let cb = "http://127.0.0.1:43210/auth/callback/0123456789abcdef";
-        desktop_headers.insert(
-            header::COOKIE,
-            format!(
-                "playUri=https%3A%2F%2Fplay.example.com%2Froom; desktopAuth={}",
-                form_urlencoded::byte_serialize(cb.as_bytes()).collect::<String>()
-            )
-            .parse()
-            .unwrap(),
-        );
-        let desktop_resp =
-            openid_callback(State(state), desktop_headers, RawQuery(Some("error=access_denied".into()))).await;
+        let auth = login(format!("desktop=true&desktopCallbackUrl={cb}&login_hint=a%2Bb%40example.com")).await;
+        let url = reqwest::Url::parse(auth.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        assert!(url.query_pairs().any(|(k, v)| k == "login_hint" && v == "a+b@example.com"));
+        assert!(!url.query_pairs().any(|(k, _)| k.starts_with("desktop")));
+        let oidc_state = url.query_pairs().find(|(k, _)| k == "state").unwrap().1;
+        let mut desktop_headers = HeaderMap::new();
+        let cookies = auth
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap().split(';').next().unwrap())
+            .collect::<Vec<_>>()
+            .join("; ");
+        desktop_headers.insert(header::COOKIE, cookies.parse().unwrap());
+        let mismatch = openid_callback(
+            State(state.clone()),
+            desktop_headers.clone(),
+            RawQuery(Some("error=access_denied&state=wrong".into())),
+        )
+        .await;
+        assert_eq!(mismatch.status(), StatusCode::BAD_REQUEST);
+        let desktop_resp = openid_callback(
+            State(state),
+            desktop_headers,
+            RawQuery(Some(format!("error=access_denied&state={oidc_state}"))),
+        )
+        .await;
         assert_eq!(desktop_resp.status(), StatusCode::FOUND);
         assert_eq!(
             desktop_resp.headers().get(header::LOCATION).unwrap().to_str().unwrap(),
@@ -888,10 +995,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_matrix_callback_keeps_the_loopback_state_and_code() {
+        let state = oidc_state(&[]);
+        let target = "http://127.0.0.1:1234/auth/callback?state=xyz&code=single";
+        let sealed = seal(&state.config.secret_key, target);
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, format!("playUri=https://play.example.com; desktopMatrix={sealed}").parse().unwrap());
+        let response =
+            matrix_callback(State(state), h, RawQuery(Some("loginToken=tok123&localpart=alice".into()))).await;
+        assert_eq!(
+            response.headers()[header::LOCATION].to_str().unwrap(),
+            format!("{target}&matrixLoginToken=tok123&matrixLocalPart=alice")
+        );
+    }
+
+    #[tokio::test]
     async fn matrix_callback_forwards_localpart_as_matrix_local_part() {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "playUri=https%3A%2F%2Fplay.example.com%2Froom".parse().unwrap());
-        let resp = matrix_callback(h, RawQuery(Some("loginToken=tok123&localpart=alice".into()))).await;
+        let resp =
+            matrix_callback(State(oidc_state(&[])), h, RawQuery(Some("loginToken=tok123&localpart=alice".into())))
+                .await;
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let text = String::from_utf8(body.to_vec()).unwrap();
         assert!(text.contains("matrixLoginToken=tok123"), "{text}");

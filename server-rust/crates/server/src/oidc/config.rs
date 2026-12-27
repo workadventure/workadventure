@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::AppState;
 
 pub struct OidcConfig {
+    pub(super) desktop_codes: super::desktop::Codes,
     pub client_id: String,
     pub client_secret: String,
     pub issuer: String,
@@ -87,6 +88,7 @@ impl OidcConfig {
             config.raw.get("OPENID_RP_INITIATED_LOGOUT").is_some_and(|v| matches!(v.as_str(), "true" | "1"));
         let base = config.pusher_url.trim_end_matches('/');
         Some(Self {
+            desktop_codes: super::desktop::Codes::new(config),
             client_id,
             client_secret: get("OPENID_CLIENT_SECRET", "OPID_CLIENT_SECRET").unwrap_or_default(),
             issuer,
