@@ -4,7 +4,7 @@
   "devDependencies": {
     "husky": "^9.1.7",
     "patch-package": "^8.0.1",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   },
   "scripts": {
     "postinstall": "patch-package || echo 'patch-package not found. Maybe you are installing only a subproject without it (e.g. a scoped `npm ci --workspace`); patches are only needed for the play build.'",

@@ -1,0 +1,14 @@
+diff --git a/node_modules/typesafe-i18n/cli/typesafe-i18n.mjs b/node_modules/typesafe-i18n/cli/typesafe-i18n.mjs
+index 7667fc7..39c9648 100755
+--- a/node_modules/typesafe-i18n/cli/typesafe-i18n.mjs
++++ b/node_modules/typesafe-i18n/cli/typesafe-i18n.mjs
+@@ -22862,7 +22862,8 @@ var transpileTypescriptFiles = async (outputPath, outputFormat2, languageFilePat
+     resolveJsonModule: true,
+     skipLibCheck: true,
+     sourceMap: false,
+-    noLib: true
++    noLib: true,
++    module: ts.ModuleKind.CommonJS
+   });
+   program3.emit();
+   const baseTranslationPath = await detectLocationOfCompiledBaseTranslation(

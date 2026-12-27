@@ -111,7 +111,7 @@ test.describe("Scripting API Events @nomobile", () => {
                 movement: false,
             });
             for (const player of WA.players.list()) {
-                player.sendEvent("key3", "value");
+                await player.sendEvent("key3", "value");
             }
         });
         await expect.poll(() => gotExpectedTargetedNotification).toBe(true);
