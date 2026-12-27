@@ -97,6 +97,37 @@ describe("AuthenticateController desktop /openid-callback", () => {
         expect(redirect.searchParams.get("state")).toBe("desktop-state");
     });
 
+    it("sends the app back to the world, without a code, when the user stays anonymous", async () => {
+        const res = fakeResponse();
+        await setup()(
+            { query: { state: "S", error: "login_required" }, cookies: { oidc_state: "S" } } as unknown as Request,
+            res as unknown as Response,
+        );
+
+        const redirect = new URL(res.redirectedTo ?? "");
+        expect(redirect.origin).toBe("http://127.0.0.1:4242");
+        expect(redirect.searchParams.get("error")).toBe("login_required");
+        expect(redirect.searchParams.get("state")).toBe("desktop-state");
+        expect(redirect.searchParams.has("code")).toBe(false);
+        expect(mocks.getUserInfo).not.toHaveBeenCalled();
+        expect(mocks.createDesktopAuthCode).not.toHaveBeenCalled();
+    });
+
+    it("sends a browser back to the world when the user declines to sign in", async () => {
+        mocks.exchangeDesktopOidcTransaction.mockResolvedValue(undefined);
+        const res = fakeResponse();
+        await setup()(
+            {
+                query: { state: "S", error: "access_denied" },
+                cookies: { oidc_state: "S", playUri: "https://play.example.com/_/global/map.json" },
+            } as unknown as Request,
+            res as unknown as Response,
+        );
+
+        expect(res.redirectedTo).toBe("https://play.example.com/_/global/map.json");
+        expect(mocks.getUserInfo).not.toHaveBeenCalled();
+    });
+
     it("never sends a desktop code to a workadventure:// deep link", async () => {
         mocks.exchangeDesktopOidcTransaction.mockResolvedValue(undefined);
         const res = fakeResponse();

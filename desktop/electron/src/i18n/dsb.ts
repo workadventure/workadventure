@@ -120,6 +120,10 @@ const dsb: NativeStrings = {
     "settings.closeToTray": "WorkAdventure dalej běžaś daś, gaž wokno zacynjam",
     "settings.closeToTrayHint":
         "Wóstanjośo w swójom swěśe. Aby skóńcyli, wužywajśo symbol WorkAdventure w systemowej lajsće.",
+    "settings.miniWindowOnTop": "Mini-wokno nad drugimi woknami źaržaś",
+    "settings.miniWindowOnTopHint": "Jolic jo to wótšaltowane, mógu druge wokna jo pśikšyś.",
+    "settings.miniWindowOnTopWayland":
+        "Natiwny Wayland njamóžo wokno nad drugimi nałoženjami źaržaś. Aby to wužywał, wubjeŕ Kompatibilita (X11) pód Woknowy modus.",
     "settings.windowMode": "Woknowy modus",
     "settings.windowModeX11": "Kompatibilita (X11), dopórucona",
     "settings.windowModeX11Description":
@@ -163,6 +167,7 @@ const dsb: NativeStrings = {
     "auth.back": "Slědk",
     "auth.signedIn": "Pśizjawjony. Móžośo se k WorkAdventure wrośiś.",
     "auth.signedOut": "Wótzjawjony. Móžośo se k WorkAdventure wrośiś.",
+    "auth.backToApp": "Móžośo se k WorkAdventure wrośiś.",
     "auth.closeWindow": "Móžośo toś to wokno zacyniś.",
 
     "screenIdentify.clickToShare": "Klikniśo, aby toś tu wobrazowku źělili · {size}",

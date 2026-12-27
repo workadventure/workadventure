@@ -44,6 +44,7 @@
     import MaxUsersInAreaPropertyEditor from "../PropertyEditor/MaxUsersInAreaPropertyEditor.svelte";
     import LockableAreaPropertyEditor from "../PropertyEditor/LockableAreaPropertyEditor.svelte";
     import { getAreaMapEditors, hasMeetingProperty } from "../../../Rules/MeetingRules";
+    import { isUnchanged, keepUnsavedEdits } from "./keepUnsavedEdits";
 
     let properties: AreaDataProperties = $state([]);
     let areaName = $state("");
@@ -71,9 +72,13 @@
 
     const ROOM_AREA_PUSHER_URL = new URL("roomArea", PUSHER_URL).toString();
 
+    // The area's properties as the panel last read them (see keepUnsavedEdits).
+    let lastReadProperties: AreaDataProperties = [];
+
     let selectedAreaPreviewUnsubscriber = mapEditorSelectedAreaPreviewStore.subscribe((currentAreaPreview) => {
         if (currentAreaPreview) {
-            properties = structuredClone(currentAreaPreview.getProperties());
+            properties = keepUnsavedEdits(currentAreaPreview.getProperties(), lastReadProperties, properties);
+            lastReadProperties = structuredClone(currentAreaPreview.getProperties());
             areaName = currentAreaPreview.getAreaData().name;
             const descriptionProperty = $mapEditorSelectedAreaPreviewStore
                 ?.getProperties()
@@ -304,7 +309,7 @@
                     id,
                     type,
                     name: areasName.size > 0 ? `MySpeakerZone${areasName.size + 1}` : "MySpeakerZone1",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     seeAttendees: false,
                 };
             }
@@ -320,7 +325,7 @@
                     id,
                     type,
                     speakerZoneName: areasName.size == 1 ? [...areasName.keys()][0] : "",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     allowTalking: false,
                     raiseHandEnabled: true,
                 };
@@ -507,9 +512,20 @@
     }
 
     function onUpdateProperty(property: AreaDataProperty, removeAreaEntities?: boolean) {
-        if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(property), removeAreaEntities);
+        const area = $mapEditorSelectedAreaPreviewStore;
+        if (!area) {
+            return;
         }
+        const edited = $state.snapshot(property);
+        const saved = area.getProperties().find((candidate) => candidate.id === edited.id);
+        // Editors also save from their own checks: the website editor checks its link each time it opens. Saving an
+        // unchanged property still sends the whole area to everyone, and loops if that save opens the editor again. A
+        // check that ends after the panel moved to another area finds no such property there. Removing entities always
+        // saves.
+        if (!removeAreaEntities && (saved === undefined || isUnchanged(saved, edited))) {
+            return;
+        }
+        area.updateProperty(edited, removeAreaEntities);
     }
 
     function hasProperty(propertyType: AreaDataPropertiesKeys): boolean {

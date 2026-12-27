@@ -26,6 +26,8 @@ export type SettingsData = {
     shortcuts_edited?: boolean;
     /** Last size of the resizable mini window and where it sat on its screen, restored on reopen. */
     mini_window_placement?: MiniWindowPlacement;
+    /** The mini window stays on top of other apps' windows. Unset: on. */
+    mini_window_on_top?: boolean;
     /** Linux under Wayland: see window-mode-policy. Unset: "x11". */
     window_mode?: DesktopWindowMode;
     /** Set before restarting in X11 mode, cleared once that start gets going: still set, it failed. */

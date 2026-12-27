@@ -365,8 +365,8 @@ export class MatrixSecurity {
                 // are not cached yet, and startVerification() then rejects with "other device is unknown"
                 // (matrix-org/matrix-rust-sdk#2896). Combined with the sasStartRequested guard that would leave
                 // the request stuck at Ready. getUserDeviceInfo(..., downloadUncached = true) makes the other
-                // device known so the start succeeds. If the peer starts at the same time (glare), the SDK
-                // resolves the tie-break and a redundant start fails harmlessly while the Started branch runs.
+                // device known so the start succeeds. Only this device starts: a WA device that accepts the request
+                // waits for our start (AskStartVerificationModal). Two crossing starts make the SDK cancel both.
                 if (
                     verificationRequest.phase === VerificationPhase.Ready &&
                     !sasStartRequested &&
@@ -377,6 +377,12 @@ export class MatrixSecurity {
                         const ownUserId = this.matrixClientStore?.getUserId();
                         if (ownUserId) {
                             await crypto.getUserDeviceInfo([ownUserId], true);
+                        }
+                        // The other device may have sent its start during that download (Element does when its
+                        // user picks emoji). Starting a second SAS now would make the SDK cancel both: it allows
+                        // one verification per user at a time. The Started branch takes theirs.
+                        if (verificationRequest.phase !== VerificationPhase.Ready) {
+                            return;
                         }
                         if (!verificationRequest.otherPartySupportsMethod(VerificationMethod.Sas)) {
                             throw new Error("the other device does not support SAS verification");

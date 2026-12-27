@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { get } from "svelte/store";
 import type { JitsiRoomConfigData } from "@workadventure/map-editor";
-import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
+import { inJitsiStore, requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
+import { jitsiMeetingEnded } from "../JitsiMeetingAnalytics";
 import LL from "../../../i18n/i18n-svelte";
 import jitsiIcon from "../../Components/images/jitsi.png";
+import type { CoWebsite } from "./CoWebsite";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
 
 export const JitsiConfig = z
@@ -177,5 +179,12 @@ export class JitsiCoWebsite extends SimpleCoWebsite {
 
     public shouldCloseOnOpenInNewTab(): boolean {
         return true;
+    }
+
+    public onRemoved(remaining: ReadonlyArray<CoWebsite>): void {
+        if (!remaining.some((coWebsite) => coWebsite instanceof JitsiCoWebsite)) {
+            inJitsiStore.set(false);
+            jitsiMeetingEnded();
+        }
     }
 }

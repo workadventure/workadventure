@@ -5,7 +5,13 @@ import { isSettingsPageUrl, settingsPageUrl } from "./landing-page";
 import { nativeStrings } from "./i18n";
 import settings from "./settings";
 import { isStartAtLoginEnabled, setStartAtLogin } from "./auto-launch";
-import { getWindowModeState, restartToApplyWindowMode, setWindowMode, windowModeAvailable } from "./window-mode";
+import {
+    getWindowModeState,
+    restartToApplyWindowMode,
+    runsNativeWayland,
+    setWindowMode,
+    windowModeAvailable,
+} from "./window-mode";
 import { getUnavailableShortcuts, saveShortcut } from "./shortcuts";
 import { isSettableAccelerator, SHORTCUT_NAMES, type ShortcutName } from "./shortcut-policy";
 import { setTabBarEnabled } from "./native-menu";
@@ -13,7 +19,7 @@ import { closesToTray, setCloseToTray } from "./close-to-tray";
 import { manualRequestUpdateCheck } from "./auto-updater";
 import { openLog } from "./log";
 import { getActiveWorldContents } from "./tab-manager";
-import { getHudWindow } from "./hud-windows";
+import { getHudWindow, miniWindowOnTop, setMiniWindowOnTop } from "./hud-windows";
 import { getWindow } from "./window";
 import type { SettingsShortcuts, SettingsState } from "./settings/api";
 
@@ -90,6 +96,8 @@ function settingsState(): SettingsState {
         startAtLogin: isStartAtLoginEnabled(),
         tabBar: settings.get("tab_bar_enabled") !== false,
         closeToTray: closesToTray(),
+        miniWindowOnTop: miniWindowOnTop(),
+        miniWindowOnTopUnavailable: runsNativeWayland,
         windowMode: windowModeAvailable ? getWindowModeState() : undefined,
         shortcuts: shortcutsState(),
     };
@@ -111,6 +119,9 @@ export function registerSettingsWindowIpc(): void {
     );
     ipcMain.handle("app:settings:close-to-tray", (event, enabled: unknown) =>
         isFromSettingsWindow(event) ? setCloseToTray(enabled === true) : false
+    );
+    ipcMain.handle("app:settings:mini-window-on-top", (event, enabled: unknown) =>
+        isFromSettingsWindow(event) ? setMiniWindowOnTop(enabled === true) : false
     );
     ipcMain.handle("app:settings:window-mode", (event, mode: unknown) => {
         if (!isFromSettingsWindow(event) || !windowModeAvailable || (mode !== "x11" && mode !== "wayland")) {

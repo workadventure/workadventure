@@ -75,4 +75,22 @@ describe("ConversationBubble", () => {
         // Within one slow frame: easing per frame instead took 7 times longer at 9 fps.
         expect(Math.abs(at9Fps - at60Fps)).toBeLessThan(1000 / 9);
     });
+
+    it("reports its center through moved$ when it moves, and only then", () => {
+        // GameScene indexes the bubbles in a SpatialMap: a missed move would leave a bubble in the wrong cell.
+        const bubble = new ConversationBubble(scene, 0, 0, false, [1, 2]);
+        const moves: { x: number; y: number }[] = [];
+        const subscription = bubble.moved$.subscribe((position) => moves.push(position));
+        const members: Avatar[] = [
+            { x: 10, y: 0, inside: true },
+            { x: 30, y: 20, inside: true },
+        ];
+
+        bubble.step([...members, { x: 500, y: 500, inside: false }], 16); // only members place the center
+        bubble.step(members, 16); // same center: no event
+
+        expect(moves).toEqual([{ x: 20, y: 10 }]);
+        expect(bubble.getPosition()).toEqual({ x: 20, y: 10 });
+        subscription.unsubscribe();
+    });
 });

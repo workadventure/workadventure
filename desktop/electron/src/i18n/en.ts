@@ -118,6 +118,10 @@ const en = {
     "settings.showTabBarHint": "The tab bar shows once several tabs are open.",
     "settings.closeToTray": "Keep WorkAdventure running when I close its window",
     "settings.closeToTrayHint": "You stay in your world. To quit, use the WorkAdventure icon in the tray.",
+    "settings.miniWindowOnTop": "Keep the mini window on top of other windows",
+    "settings.miniWindowOnTopHint": "When off, other windows can cover it.",
+    "settings.miniWindowOnTopWayland":
+        "Native Wayland can’t keep a window on top of other apps. To use it, choose Compatibility (X11) in Window mode.",
     "settings.windowMode": "Window mode",
     "settings.windowModeX11": "Compatibility (X11), recommended",
     "settings.windowModeX11Description":
@@ -159,6 +163,7 @@ const en = {
     "auth.back": "Back",
     "auth.signedIn": "Signed in. You can go back to WorkAdventure.",
     "auth.signedOut": "Signed out. You can go back to WorkAdventure.",
+    "auth.backToApp": "You can go back to WorkAdventure.",
     "auth.closeWindow": "You can close this window.",
 
     "screenIdentify.clickToShare": "Click to share this screen · {size}",

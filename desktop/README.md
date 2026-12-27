@@ -76,9 +76,6 @@ auto-updater looks for updates.
    draft release of `desktop-releases`, published (with the CHANGELOG section as notes) once all three
    are there.
 
-The app is in beta: with `"prerelease": true` in `release-please-config.json`, every release PR bumps
-the beta number (`2.0.0-beta.1` → `2.0.0-beta.2`). Set it to `false` and the next release PR is `2.0.0`.
-
 Windows releases are signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview)
 (`win.azureSignOptions` in `electron/electron-builder.yml`): account `WorkAdventure` (resource group
 `WorkAdventure`, North Europe), Public Trust certificate profile `workadventure-desktop`, issued to the legal

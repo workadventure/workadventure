@@ -15,14 +15,6 @@ const error: DeepPartial<Translation["error"]> = {
     connectionRetry: {
         unableConnect: "การเชื่อมต่อกับเซิร์ฟเวอร์ขาดหาย คุณจะไม่สามารถพูดคุยกับผู้อื่นได้",
     },
-    errorDialog: {
-        title: "ข้อผิดพลาด 😱",
-        hasReportIssuesUrl: "หากต้องการข้อมูลเพิ่มเติม คุณสามารถติดต่อผู้ดูแลระบบ หรือรายงานปัญหาได้ที่:",
-        noReportIssuesUrl: "หากต้องการข้อมูลเพิ่มเติม คุณสามารถติดต่อผู้ดูแลของโลกนี้",
-        messageFAQ: "คุณยังสามารถดูได้ที่:",
-        reload: "โหลดใหม่",
-        close: "ปิด",
-    },
 };
 
 export default error;

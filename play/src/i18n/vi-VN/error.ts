@@ -17,14 +17,6 @@ const error: DeepPartial<Translation["error"]> = {
     connectionRetry: {
         unableConnect: "Mất kết nối tới máy chủ. Bạn sẽ không thể nói chuyện với những người khác.",
     },
-    errorDialog: {
-        title: "Lỗi 😱",
-        hasReportIssuesUrl: "Nếu cần thêm thông tin, bạn có thể liên hệ quản trị viên hoặc báo lỗi tại:",
-        noReportIssuesUrl: "Nếu cần thêm thông tin, bạn có thể liên hệ quản trị viên của thế giới này.",
-        messageFAQ: "Bạn cũng có thể xem:",
-        reload: "Tải lại",
-        close: "Đóng",
-    },
 };
 
 export default error;

@@ -50,6 +50,7 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
     },
     help: {
         inConversation: "ระหว่างการสนทนา",
+        inScreenShare: "ระหว่างการแชร์หน้าจอ",
         inMapEditor: "ในตัวแก้ไขแผนที่",
         inUserList: "ในรายชื่อผู้ใช้",
         inChat: "ในแชท",
@@ -115,6 +116,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             title: "พาคนอื่นเดินชม",
             text: "คลิกปุ่มนี้ หรือกด {keys} ผู้ที่ตอบรับจะเดินไปกับคุณ",
             textWithoutKey: "คลิกปุ่มนี้ ผู้ที่ตอบรับจะเดินไปกับคุณ",
+        },
+        resize: {
+            title: "ขยายวิดีโอให้ใหญ่ขึ้น",
+            text: "ลากที่จับนี้ลงเพื่อให้วิดีโอมีพื้นที่มากขึ้น",
         },
     },
     mapEditor: {

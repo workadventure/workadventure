@@ -9,7 +9,7 @@ import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
 import { mapStorageServer } from "./MapStorageServer";
 
-import { proxyFiles } from "./FileFetcher/FileFetcher";
+import { notFound, proxyFiles } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
 import { passportStrategies } from "./Services/Authentication";
@@ -24,6 +24,7 @@ import {
     GRPC_MAX_MESSAGE_SIZE,
     BODY_PARSER_JSON_SIZE_LIMIT,
     AWS_BUCKET,
+    GRPC_BIND_HOST,
 } from "./Enum/EnvironmentVariable";
 import { createProbeS3Client, getS3Client, hasS3Bucket } from "./Services/S3Client";
 import { S3HealthCheck } from "./Services/S3HealthCheck";
@@ -73,7 +74,7 @@ const server = new grpc.Server({
 //@ts-ignore
 server.addService(MapStorageService, mapStorageServer);
 
-server.bindAsync(`0.0.0.0:50053`, grpc.ServerCredentials.createInsecure(), (err, port) => {
+server.bindAsync(`${GRPC_BIND_HOST}:50053`, grpc.ServerCredentials.createInsecure(), (err, port) => {
     if (err) {
         throw err;
     }
@@ -187,7 +188,7 @@ app.get(
     (req, res, next) => {
         Promise.resolve(verifyJWT(req, res, next)).catch(next);
     },
-    proxyFiles(fileSystem),
+    proxyFiles(fileSystem, { allowPrivate: true }),
 );
 
 app.use(proxyFiles(fileSystem));
@@ -199,6 +200,9 @@ if (fs.existsSync("dist-ui")) {
         res.sendFile("index.html", { root: "dist-ui" });
     });
 }
+
+// No route served the request.
+app.use(notFound);
 
 // Error-handling middlewares. They must be registered last, after all routes.
 

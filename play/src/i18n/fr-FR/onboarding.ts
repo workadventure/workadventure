@@ -52,6 +52,7 @@ export default {
     },
     help: {
         inConversation: "Pendant une conversation",
+        inScreenShare: "Pendant un partage d'écran",
         inMapEditor: "Dans l'éditeur de carte",
         inUserList: "Dans la liste des utilisateurs",
         inChat: "Dans le chat",
@@ -117,6 +118,10 @@ export default {
             title: "Faites visiter les lieux",
             text: "Cliquez sur ce bouton, ou appuyez sur {keys}. Ceux qui acceptent se déplacent avec vous.",
             textWithoutKey: "Cliquez sur ce bouton. Ceux qui acceptent se déplacent avec vous.",
+        },
+        resize: {
+            title: "Agrandissez les vidéos",
+            text: "Faites glisser cette poignée vers le bas pour donner plus de place aux vidéos.",
         },
     },
     mapEditor: {

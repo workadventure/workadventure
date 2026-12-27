@@ -2,7 +2,14 @@ import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 import ElectronLog from "electron-log";
 import settings from "./settings";
 import { normalizeMiniWindowBounds } from "./mini-window-placement-policy";
-import { HUD_SIZES, type HudKind, meetingBarBounds, resolveDisplay, setUpHudWindow } from "./hud-windows";
+import {
+    HUD_SIZES,
+    type HudKind,
+    meetingBarBounds,
+    miniWindowOnTop,
+    resolveDisplay,
+    setUpHudWindow,
+} from "./hud-windows";
 import { getControllingWorldContents } from "./tab-manager";
 import { pageSaidHello } from "./page-contract";
 
@@ -101,6 +108,10 @@ export function childWindowOptions(url: string, frameName: string): BrowserWindo
     return kind === "mini-window"
         ? {
               ...common,
+              // Not kept on top (settings), it is in the taskbar: other windows can cover it. Linux reads
+              // skipTaskbar only here, so a change there applies from the next open.
+              alwaysOnTop: miniWindowOnTop(),
+              skipTaskbar: miniWindowOnTop(),
               resizable: true,
               backgroundColor: "#1b1b29",
               // A panel on macOS: an ordinary window on every desktop made macOS activate another app when

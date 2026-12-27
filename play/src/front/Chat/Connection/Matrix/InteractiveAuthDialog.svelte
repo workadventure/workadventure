@@ -17,6 +17,10 @@
 
     let { isOpen, matrixClient, onFinished, makeRequest }: Props = $props();
 
+    // With Matrix authentication delegated to MAS, Synapse asks for this stage instead of SSO before replacing the
+    // cross-signing keys: the user approves the reset on the MAS page whose URL it gives, then the request is retried.
+    const CROSS_SIGNING_RESET_STAGE = "org.matrix.cross_signing_reset";
+
     let isInteractiveAuthFinished = false;
 
     let uiAuthStage: AuthType | string | undefined = $state();
@@ -30,7 +34,7 @@
             },
             stateUpdated: onPhaseChange,
             requestEmailToken: mandatoryButNotUsedRequestEmailTokenFunction,
-            supportedStages: [AuthType.Sso, AuthType.SsoUnstable],
+            supportedStages: [AuthType.Sso, AuthType.SsoUnstable, CROSS_SIGNING_RESET_STAGE],
         }),
     );
 
@@ -73,9 +77,16 @@
     });
 
     let authSessionId = $derived(interactiveAuth.getSessionId());
+    let crossSigningResetUrl = $derived.by(() => {
+        const url: unknown =
+            uiAuthStage === CROSS_SIGNING_RESET_STAGE
+                ? interactiveAuth.getStageParams(CROSS_SIGNING_RESET_STAGE)?.url
+                : undefined;
+        return typeof url === "string" ? url : undefined;
+    });
 </script>
 
-{#if uiAuthStage === "m.login.sso"}
+{#if uiAuthStage === AuthType.Sso || uiAuthStage === CROSS_SIGNING_RESET_STAGE}
     <Popup {isOpen}>
         {#snippet title()}
             <h1>{$LL.chat.e2ee.interactiveAuth.title()}</h1>
@@ -89,9 +100,10 @@
             </div>
         {/snippet}
         {#snippet action()}
-            {#if authSessionId}
+            {#if crossSigningResetUrl || authSessionId}
                 <InteractiveAuthSSO
                     {authSessionId}
+                    authUrl={crossSigningResetUrl}
                     {matrixClient}
                     onPhaseChange={onUpdatePhaseChange}
                     onCancel={onCancelInteractiveAuth}

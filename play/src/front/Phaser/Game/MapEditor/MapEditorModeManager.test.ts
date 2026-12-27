@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from "vitest";
+import { Subject } from "rxjs";
+import type { EditMapCommandMessage } from "@workadventure/messages";
+import type { RoomConnection } from "../../../Connection/RoomConnection";
+import { MapEditorModeManager } from "./MapEditorModeManager";
+import type { FrontCommand } from "./Commands/FrontCommand";
+
+vi.mock("../../../Stores/MapEditorStore", () => ({}));
+vi.mock("../../../Stores/MenuStore", () => ({}));
+vi.mock("../../../Connection/LocalUserStore", () => ({}));
+vi.mock("../../../../i18n/i18n-svelte", async () => ({
+    default: (await import("svelte/store")).readable({ mapEditor: { map: { editionFailed: () => "Rejected" } } }),
+}));
+vi.mock("../GameManager", () => ({}));
+vi.mock("../../../Stores/PersonalDeskStore", () => ({}));
+vi.mock("../../../Administration/AnalyticsClient", () => ({ analyticsClient: { trackAdminEvent: vi.fn() } }));
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: warn } }));
+vi.mock("./Tools/AreaEditorTool", () => ({}));
+vi.mock("./Tools/FloorEditorTool", () => ({}));
+vi.mock("./Tools/EntityEditorTool", () => ({}));
+vi.mock("./Tools/WAMSettingsEditorTool", () => ({}));
+vi.mock("./Tools/TrashEditorTool", () => ({}));
+vi.mock("./Tools/ExplorerTool", () => ({}));
+vi.mock("./Tools/CloseTool", () => ({}));
+vi.mock("./Commands/Area/UpdateAreaFrontCommand", () => ({ UpdateAreaFrontCommand: class {} }));
+vi.mock("./Commands/Entity/UpdateEntityFrontCommand", () => ({}));
+
+function setup() {
+    const manager: MapEditorModeManager = Object.create(MapEditorModeManager.prototype);
+    const messages = new Subject<EditMapCommandMessage>();
+    const handleIncomingCommandMessage = vi.fn();
+    Object.assign(manager, {
+        editorTools: { AreaEditor: { handleIncomingCommandMessage } },
+        scene: { connection: {}, getGameMap: () => ({ getWamFile: () => undefined }) },
+        localCommandsHistory: [],
+        pendingCommands: [],
+        currentCommandIndex: -1,
+        currentRunningCommand: Promise.resolve(),
+        isReverting: Promise.resolve(),
+    });
+
+    manager.subscribeToRoomConnection({ editMapCommandMessageStream: messages.asObservable() } as RoomConnection);
+    async function receiveRemoteEdit() {
+        messages.next({ id: "remote", editMapMessage: undefined });
+        await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledOnce());
+    }
+
+    const sent: string[] = [];
+    async function acknowledge() {
+        for (const id of sent.splice(0)) messages.next({ id, editMapMessage: undefined });
+        await vi.waitFor(() => expect(manager["pendingCommands"]).toHaveLength(0));
+    }
+    async function reject() {
+        warn.mockClear();
+        messages.next({
+            id: sent[0],
+            editMapMessage: { message: { $case: "errorCommandMessage", errorCommandMessage: { reason: "Rejected" } } },
+        });
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+    }
+
+    let value = 0;
+    function setValue(before: number, after: number): FrontCommand {
+        const commandId = crypto.randomUUID();
+        return {
+            commandId,
+            execute: () => {
+                value = after;
+                return Promise.resolve();
+            },
+            emitEvent: () => sent.push(commandId),
+            getUndoCommand: () => setValue(after, before),
+        };
+    }
+    const command = setValue(0, 1);
+    return { manager, command, receiveRemoteEdit, acknowledge, reject, setValue, value: () => value };
+}
+
+describe("pending map editor commands", () => {
+    it("removes a rejected execute and restores its redo tail", async () => {
+        const { manager, command, acknowledge, reject, setValue, value } = setup();
+        await manager.executeCommand(command);
+        await manager.undoCommand();
+        await acknowledge();
+        await manager.executeCommand(setValue(0, 2));
+        await reject();
+        expect(value()).toBe(0);
+        expect(manager["currentCommandIndex"]).toBe(-1);
+        expect(manager["localCommandsHistory"]).toEqual([command]);
+        await manager.redoCommand();
+        expect(value()).toBe(1);
+    });
+
+    it("restores the cursor after a rejected undo", async () => {
+        const { manager, command, acknowledge, reject, value } = setup();
+        await manager.executeCommand(command);
+        await acknowledge();
+        await manager.undoCommand();
+        await reject();
+        expect(value()).toBe(1);
+        expect(manager["localCommandsHistory"]).toEqual([command]);
+        expect(manager["currentCommandIndex"]).toBe(0);
+        await manager.undoCommand();
+        expect(value()).toBe(0);
+    });
+
+    it("keeps a rejected redo available to retry", async () => {
+        const { manager, command, acknowledge, reject, value } = setup();
+        await manager.executeCommand(command);
+        await manager.undoCommand();
+        await acknowledge();
+        await manager.redoCommand();
+        await reject();
+        expect(value()).toBe(0);
+        expect(manager["currentCommandIndex"]).toBe(-1);
+        expect(manager["localCommandsHistory"]).toEqual([command]);
+        await manager.redoCommand();
+        expect(value()).toBe(1);
+    });
+
+    it("rolls back pending execute and undo in reverse order", async () => {
+        const { manager, command, receiveRemoteEdit, value } = setup();
+        await manager.executeCommand(command);
+        await manager.undoCommand();
+        await receiveRemoteEdit();
+        expect(value()).toBe(0);
+        expect(manager["localCommandsHistory"]).toEqual([]);
+        expect(manager["currentCommandIndex"]).toBe(-1);
+    });
+});

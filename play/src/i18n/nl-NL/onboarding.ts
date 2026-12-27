@@ -50,6 +50,7 @@ export default {
     },
     help: {
         inConversation: "Tijdens een gesprek",
+        inScreenShare: "Tijdens het delen van een scherm",
         inMapEditor: "In de kaarteditor",
         inUserList: "In de gebruikerslijst",
         inChat: "In de chat",
@@ -115,6 +116,10 @@ export default {
             title: "Leid mensen rond",
             text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
             textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
+        },
+        resize: {
+            title: "Maak de video's groter",
+            text: "Sleep deze greep omlaag om de video's meer ruimte te geven.",
         },
     },
     mapEditor: {

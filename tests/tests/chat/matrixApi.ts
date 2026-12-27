@@ -2,6 +2,7 @@ import fs from "fs";
 import { asError } from "catch-unknown";
 import axios from "axios";
 import { matrix_domain, matrix_server_url } from "../utils/urls";
+import { dockerCompose } from "../utils/containers";
 
 const LOGIN_ENDPOINT = `${matrix_server_url}/_matrix/client/v3/login`;
 
@@ -10,6 +11,16 @@ const USERS_ENDPOINT = `${matrix_server_url}/_synapse/admin/v2/users`;
 const DEACTIVATE_USER_ENDPOINT = `${matrix_server_url}/_synapse/admin/v1/deactivate`;
 
 const MATRIX_ADMIN_USER = `@admin:${matrix_domain}`;
+
+/**
+ * Set by the job that runs the chat tests with Matrix authentication delegated to MAS (docker-compose.mas.yaml).
+ * There, MAS owns the accounts: Synapse has no password login and no admin API to log in as someone.
+ */
+const masAdminAccessToken = process.env.MATRIX_ADMIN_ACCESS_TOKEN || undefined;
+
+function masCli(args: string): string {
+    return dockerCompose(`exec -T mas mas-cli manage ${args} --config /mas/config.yaml 2>&1`).toString();
+}
 
 interface MatrixLoginBody {
     type: "m.login.password" | string;
@@ -60,8 +71,10 @@ class MatrixApi {
 
     private async ensureAdminAccessToken(): Promise<void> {
         if (!this.adminLoginToken) {
-            const adminLoginResponse = await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin);
-            this.adminLoginToken = adminLoginResponse.data.access_token;
+            // With MAS (docker-compose.mas.yaml), the admin has no password: the job passes the token mas-init issued.
+            this.adminLoginToken =
+                masAdminAccessToken ??
+                (await axios.post<MatrixLoginResponse>(LOGIN_ENDPOINT, matrixLogin)).data.access_token;
         }
     }
 
@@ -97,7 +110,11 @@ class MatrixApi {
 
     private async getUsers() {
         try {
-            const usersResponse = await axios.get<MatrixUsersResponse>(USERS_ENDPOINT, this.getAuthenticatedHeader());
+            // Synapse refuses to list guests when it delegates to MAS (which has none).
+            const usersResponse = await axios.get<MatrixUsersResponse>(
+                masAdminAccessToken ? `${USERS_ENDPOINT}?guests=false` : USERS_ENDPOINT,
+                this.getAuthenticatedHeader(),
+            );
             return usersResponse.data.users.filter((user) => user.name !== MATRIX_ADMIN_USER);
         } catch (error) {
             throw asError(error);
@@ -108,13 +125,33 @@ class MatrixApi {
      * It's not allowed to remove users in matrix using synapse server.
      * The correct way to do so, is to deactivate the user (it will remove all
      * properties related to e2ee) and activate it after.
+     *
+     * Synapse makes a deactivated user leave its rooms in a background task, which reactivating the user does not stop.
+     * Wait for it before reactivating: otherwise the next test can still see the rooms of the previous one, or lose its
+     * own rooms when the task gets to its user.
      * @param users
      * @private
      */
     private async deactivateAndActivateUsers(users: { name: string }[]) {
         for (const user of users) {
             await axios.post(`${DEACTIVATE_USER_ENDPOINT}/${user.name}`, null, this.getAuthenticatedHeader());
+        }
 
+        const deadline = Date.now() + 60_000;
+        for (const user of users) {
+            let joinedRooms = await this.countJoinedRooms(user.name);
+            while (joinedRooms > 0) {
+                if (Date.now() > deadline) {
+                    throw new Error(`${user.name} is still in ${joinedRooms} rooms 60 s after its deactivation`);
+                }
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 200);
+                });
+                joinedRooms = await this.countJoinedRooms(user.name);
+            }
+        }
+
+        for (const user of users) {
             await axios.put(
                 `${USERS_ENDPOINT}/${user.name}`,
                 {
@@ -125,11 +162,31 @@ class MatrixApi {
         }
     }
 
+    private async countJoinedRooms(userId: string): Promise<number> {
+        const response = await axios.get<{ total: number }>(
+            `${matrix_server_url}/_synapse/admin/v1/users/${encodeURIComponent(userId)}/joined_rooms`,
+            this.getAuthenticatedHeader(),
+        );
+        return response.data.total;
+    }
+
     /**
      * The Matrix user that a user of the OIDC mock signed in as. UserMatrix and User1 share an e-mail, which gives the
      * localpart: the first of them to sign in to Matrix gets @john.doe, the other one @john.doe1.
      */
     public async getUserIdOfOidcSubject(subject: string): Promise<string> {
+        if (masAdminAccessToken) {
+            // With MAS, the link between the OIDC subject and the account is MAS's, not Synapse's.
+            const localpart = dockerCompose(
+                `exec -T mas-postgres psql -U mas -d mas -tAc "SELECT u.username FROM upstream_oauth_links l JOIN users u ON u.user_id = l.user_id WHERE l.subject = '${subject.replace(/'/g, "''")}'"`,
+            )
+                .toString()
+                .trim();
+            if (!localpart) {
+                throw new Error(`MAS has no account linked to the OIDC subject ${subject}`);
+            }
+            return `@${localpart}:${matrix_domain}`;
+        }
         await this.ensureAdminAccessToken();
         const response = await axios.get<{ user_id: string }>(
             `${matrix_server_url}/_synapse/admin/v1/auth_providers/oidc-oidc-server-mock/users/${subject}`,
@@ -199,6 +256,17 @@ class MatrixApi {
      * See https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#login-as-a-user
      */
     public async loginAsUser(userId: string): Promise<string> {
+        if (masAdminAccessToken) {
+            const localpart = userId.slice(1, userId.indexOf(":"));
+            const token = /mct_\w+/.exec(masCli(`issue-compatibility-token ${localpart}`))?.[0];
+            if (!token) {
+                throw new Error(`MAS issued no token for ${userId}`);
+            }
+            // An ordinary token of the user, whose messages and state events Synapse rate-limits: tests that send
+            // several in a row got a 429 with MAS.
+            await this.overrideRateLimitForUser(userId);
+            return token;
+        }
         try {
             await this.ensureAdminAccessToken();
             const response = await axios.post<MatrixLoginResponse>(
@@ -284,6 +352,10 @@ class MatrixApi {
         try {
             await this.ensureAdminAccessToken();
             const userId = `@${localpart}:${matrix_domain}`;
+            if (masAdminAccessToken) {
+                masCli(`register-user --yes --display-name ${JSON.stringify(displayname)} ${localpart}`);
+                return { userId, token: await this.loginAsUser(userId) };
+            }
             await axios.put(
                 `${USERS_ENDPOINT}/${encodeURIComponent(userId)}`,
                 { displayname },

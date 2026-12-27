@@ -350,7 +350,6 @@
         closeEmojiPicker?.();
         closeEmojiPicker = undefined;
         selectedChatChatMessageToReplyUnsubscriber();
-        if (chatInteraction.compact) chatInputFocusStore.set(false);
     });
 
     let closeEmojiPicker: (() => void) | undefined = undefined;
@@ -430,12 +429,12 @@
     function focusin(event: FocusEvent) {
         event.stopImmediatePropagation();
         event.preventDefault();
-        chatInputFocusStore.set(true);
+        if (!chatInteraction.compact) chatInputFocusStore.set(true);
     }
     function focusout(event: FocusEvent) {
         event.stopImmediatePropagation();
         event.preventDefault();
-        chatInputFocusStore.set(false);
+        if (!chatInteraction.compact) chatInputFocusStore.set(false);
         stopTyping();
     }
 

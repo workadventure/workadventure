@@ -17,15 +17,6 @@ const error: DeepPartial<Translation["error"]> = {
     connectionRetry: {
         unableConnect: "Zwězanje k serweru jo se zgubiło. Njemóžoš z drugimi rěcaś.",
     },
-    errorDialog: {
-        title: "Zmólka 😱",
-        hasReportIssuesUrl:
-            "Dla dalšnych informacijow móžoš se z administratorami kontaktěrowaś abo zmólku powdawaś pod:",
-        noReportIssuesUrl: "Dla dalšnych informacijow wobroś se na administratory swěta.",
-        messageFAQ: "Móžoš teke do našu FAQ poglědaś:",
-        reload: "Aktualizowaś",
-        close: "Zacyniś",
-    },
 };
 
 export default error;

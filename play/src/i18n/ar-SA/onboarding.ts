@@ -51,6 +51,7 @@ export default {
     },
     help: {
         inConversation: "أثناء محادثة",
+        inScreenShare: "أثناء مشاركة الشاشة",
         inMapEditor: "في محرر الخريطة",
         inUserList: "في قائمة المستخدمين",
         inChat: "في الدردشة",
@@ -116,6 +117,10 @@ export default {
             title: "اصطحب الآخرين في جولة",
             text: "انقر على هذا الزر، أو اضغط على {keys}. من يقبل يسير معك.",
             textWithoutKey: "انقر على هذا الزر. من يقبل يسير معك.",
+        },
+        resize: {
+            title: "كبّر مقاطع الفيديو",
+            text: "اسحب هذا المقبض إلى الأسفل لمنح مقاطع الفيديو مساحة أكبر.",
         },
     },
     mapEditor: {

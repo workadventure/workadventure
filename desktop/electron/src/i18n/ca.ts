@@ -120,6 +120,10 @@ const ca: NativeStrings = {
     "settings.closeToTray": "Mantén WorkAdventure obert en tancar la finestra",
     "settings.closeToTrayHint":
         "Continues al teu món. Per sortir, fes servir la icona de WorkAdventure a la safata del sistema.",
+    "settings.miniWindowOnTop": "Mantén la minifinestra per sobre de les altres finestres",
+    "settings.miniWindowOnTopHint": "Si està desactivat, altres finestres la poden tapar.",
+    "settings.miniWindowOnTopWayland":
+        "Wayland natiu no pot mantenir una finestra per sobre d’altres aplicacions. Per fer-ho servir, tria Compatibilitat (X11) a Mode de finestres.",
     "settings.windowMode": "Mode de finestres",
     "settings.windowModeX11": "Compatibilitat (X11), recomanat",
     "settings.windowModeX11Description":
@@ -162,6 +166,7 @@ const ca: NativeStrings = {
     "auth.back": "Enrere",
     "auth.signedIn": "Sessió iniciada. Ja pots tornar a WorkAdventure.",
     "auth.signedOut": "Sessió tancada. Ja pots tornar a WorkAdventure.",
+    "auth.backToApp": "Ja pots tornar a WorkAdventure.",
     "auth.closeWindow": "Ja pots tancar aquesta finestra.",
 
     "screenIdentify.clickToShare": "Fes clic per compartir aquesta pantalla · {size}",

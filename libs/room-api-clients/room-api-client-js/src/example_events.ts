@@ -20,7 +20,7 @@ const roomUrl =
 const eventName = "my-event";
 
 async function init() {
-  // Send an event in 5 seconds
+  // Send an event in 1 second
   setTimeout(() => {
     console.info('Sending event: { foo: "Default Value" }');
 

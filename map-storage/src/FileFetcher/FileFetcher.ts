@@ -1,14 +1,51 @@
+import path from "path";
 import type { Request, Response, NextFunction } from "express";
-import { mapPath } from "../Services/PathMapper";
+import { decodeStoragePath, mapPath } from "../Services/PathMapper";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
 const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "html", "htm", "jpeg"];
 
-export function proxyFiles(fileSystem: FileSystemInterface) {
+/**
+ * True when the decoded path points into "private/" (uploaded files), however it is spelled:
+ * "%70", "//", "/./", "/x/../" or another case would otherwise slip past the route that guards it.
+ */
+export function isPrivatePath(unescapedPath: string): boolean {
+    const firstSegment = path.posix
+        .normalize("/" + unescapedPath)
+        .split("/")
+        .find((segment) => segment !== "");
+    return firstSegment?.toLowerCase() === "private";
+}
+
+/**
+ * Answers 404 without letting it be cached. proxyFiles sets its Cache-Control (up to a year, immutable) before knowing
+ * whether the file exists: left on the 404, browsers and CDNs would keep answering it once the file is uploaded.
+ */
+export function notFound(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store");
+    res.sendStatus(404);
+}
+
+/**
+ * Serves the stored files. "private/" is only served when the route already checked the caller (allowPrivate).
+ */
+export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = false } = {}) {
     return (req: Request, res: Response, next: NextFunction) => {
-        const unescapedPath = decodeURIComponent(req.path.replace(/\+/g, " "));
-        const virtualPath = mapPath(unescapedPath, req);
+        let unescapedPath: string;
+        let virtualPath: string;
+        try {
+            // Rejects ".." and encoded separators, which would climb into another world's folder.
+            unescapedPath = decodeStoragePath(req.path.replace(/\+/g, " "));
+            virtualPath = mapPath(unescapedPath, req);
+        } catch {
+            res.sendStatus(400);
+            return;
+        }
+        if (!allowPrivate && isPrivatePath(unescapedPath)) {
+            notFound(req, res);
+            return;
+        }
 
         const fileName = req.path.split("/").pop();
 

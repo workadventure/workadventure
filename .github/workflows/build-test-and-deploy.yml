@@ -106,6 +106,11 @@ jobs:
       - build-maps
     timeout-minutes: 60
     runs-on: ubuntu-24.04
+    env:
+      # Matrix authentication is delegated to MAS (docker-compose.mas.yaml), as in production after the migration.
+      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      # Read by tests/utils/containers.ts (restarting a container, mas-cli, MAS's database).
+      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
     steps:
       - uses: actions/checkout@v2
       - uses: actions/setup-node@v3
@@ -157,7 +162,6 @@ jobs:
           sed -i "s/KLAXOON_ENABLED=false/KLAXOON_ENABLED=true/g" .env
           sed -i "s/KLAXOON_CLIENT_ID=/KLAXOON_CLIENT_ID=${{ env.KLAXOON_CLIENT_ID }}/g" .env
           sed -i "s/MAP_STORAGE_API_TOKEN=/MAP_STORAGE_API_TOKEN=MYAWESOMEKEY/g" .env  
-          sed -i "s/OPENID_PROMPT=/OPENID_PROMPT=login/g" .env
           sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
           sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=http:\/\/livekit.workadventure.localhost/g" .env
           sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env
@@ -194,12 +198,19 @@ jobs:
           docker image load --input /tmp/maps.tar.gz
           docker image ls -a
       - name: Start WorkAdventure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml up -d --scale egress=2
+        run: docker compose $COMPOSE_FILES up -d --scale egress=2
 
         
       - name: Upload test-map
         run: sleep 5 && npm run upload-test-map
         working-directory: map-storage
+      - name: Read the Matrix admin token
+        # MAS refuses the admin's password login: the tests use the token mas-init issued to the pusher.
+        run: |
+          token=$(docker compose $COMPOSE_FILES exec -T play cat /mas-token/token)
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "MATRIX_ADMIN_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
       - name: Check PR labels
         id: check-no-flaky
         if: github.event_name == 'pull_request'
@@ -220,16 +231,14 @@ jobs:
       # Tests recreate the play container (rebootBack, rebootPlay), which drops its logs from `compose logs`: follow
       # each successive container into a file, side-loaded in the report on failure.
       - name: Keep the server logs across container recreations
-        run: nohup sh -c 'while :; do docker logs -f $(docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml ps -q play) >> /tmp/play-all.log 2>&1; sleep 1; done' > /dev/null 2>&1 &
+        run: nohup sh -c 'while :; do docker logs -f $(docker compose $COMPOSE_FILES ps -q play) >> /tmp/play-all.log 2>&1; sleep 1; done' > /dev/null 2>&1 &
       - name: Run Playwright tests
+        # npm run test, not test-prod-like: OVERRIDE_DOCKER_COMPOSE comes from the job (with server.yml and MAS).
         run: npm run test -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
         working-directory: tests
         env:
-          # `npm run test-prod-like` forces a single override file, hence `npm run test`. The tests restart containers
-          # with these same files (tests/tests/utils/containers.ts).
-          OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml
           # The "back" no longer exists on its own: restarting it means restarting the server (the play service).
-          DEV_REBOOT_BACK: cd .. && docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml up --force-recreate -d --wait play
+          DEV_REBOOT_BACK: cd .. && docker compose $COMPOSE_FILES up --force-recreate -d --wait play
           RENDERER_MODE: ${{ matrix.renderer || 'auto' }}
           # Playwright's --shard balances by TEST COUNT, which left shards 3.5x apart in wall time
           # (1249s vs 362s on chromium 4-way). PWTEST_SHARD_WEIGHTS sets each shard's test count
@@ -252,14 +261,14 @@ jobs:
           NO_FLAKY: ${{ steps.check-no-flaky.outputs.has_no_flaky_label }}
           FULL_TRACE: ${{ steps.check-no-flaky.outputs.has_full_trace_label }}
       - name: Display docker compose logs on failure
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml logs
+        run: docker compose $COMPOSE_FILES logs
         if: failure()
       - name: Display containers state
-        run: docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml ps
+        run: docker compose $COMPOSE_FILES ps
         if: failure()
       - name: Side-load docker compose logs in the playwright report
         run: |
-          docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml logs > tests/playwright-report/docker-compose.log
+          docker compose $COMPOSE_FILES logs > tests/playwright-report/docker-compose.log
           cp /tmp/play-all.log tests/playwright-report/server.log || true
         if: failure()
       - uses: actions/upload-artifact@v4
@@ -474,7 +483,6 @@ jobs:
           sed -i "s/KLAXOON_ENABLED=false/KLAXOON_ENABLED=true/g" .env
           sed -i "s/KLAXOON_CLIENT_ID=/KLAXOON_CLIENT_ID=${{ env.KLAXOON_CLIENT_ID }}/g" .env
           sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
-          sed -i "s/OPENID_PROMPT=/OPENID_PROMPT=login/g" .env
           sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
           sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=https:\/\/livekit.workadventure.localhost/g" .env
           sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env

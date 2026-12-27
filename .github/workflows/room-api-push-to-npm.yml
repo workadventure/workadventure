@@ -26,7 +26,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Replace version number
-        run: 'sed -i "s#0.0.0-version-placeholder#${{ github.ref_name }}#g" package.json'
+        run: 'sed -i "s#0.0.0-version-placeholder#${GITHUB_REF_NAME#v}#g" package.json'
         working-directory: "libs/room-api-clients/room-api-client-js"
 
       - name: Debug package.json

@@ -140,6 +140,29 @@
                     <span class="text-[13px] text-muted">{t("settings.closeToTrayHint")}</span>
                 </span>
             </label>
+            <label class={["flex gap-3", settings.miniWindowOnTopUnavailable ? "opacity-60" : "cursor-pointer"]}>
+                <input
+                    type="checkbox"
+                    class={checkboxClass}
+                    checked={settings.miniWindowOnTop}
+                    disabled={settings.miniWindowOnTopUnavailable}
+                    onchange={async (event) => {
+                        const on = await toggle(event, api.setMiniWindowOnTop);
+                        if (settings && on !== undefined) settings.miniWindowOnTop = on;
+                    }}
+                    data-testid="settings-mini-window-on-top"
+                />
+                <span class="flex flex-col gap-0.5">
+                    <span>{t("settings.miniWindowOnTop")}</span>
+                    <span class="text-[13px] text-muted"
+                        >{t(
+                            settings.miniWindowOnTopUnavailable
+                                ? "settings.miniWindowOnTopWayland"
+                                : "settings.miniWindowOnTopHint"
+                        )}</span
+                    >
+                </span>
+            </label>
         </Section>
 
         {#if settings.windowMode}

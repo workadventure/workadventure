@@ -1,0 +1,7 @@
+  {#- WorkAdventure: when the compat SSO login goes back to our pusher, submit the "Continue" form at once (MAS's own
+      form-post script submits the first form of the page). Any other redirect keeps the confirmation, so keep this
+      an exact prefix: a broader match would let a crafted link send the login token elsewhere. -#}
+  {%- set redirect = login.redirect_uri | string -%}
+  {%- if redirect is startingwith("__MATRIX_CALLBACK__") %}
+  {{ include_asset('src/entrypoints/form-post.ts') | indent(2) | safe }}
+  {%- endif %}

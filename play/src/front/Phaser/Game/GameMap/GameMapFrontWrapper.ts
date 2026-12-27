@@ -31,19 +31,14 @@ import type { GameScene } from "../GameScene";
 import { EntitiesManager } from "./EntitiesManager";
 import { AreasManager } from "./AreasManager";
 import { getTileLayerStats, isWorthRenderingOnGpu } from "./TilemapGpuLayerEligibility";
+import type { RenderableTilemapLayer } from "./TileAnimations";
+import { TileAnimations } from "./TileAnimations";
 
 import TilemapLayer = Phaser.Tilemaps.TilemapLayer;
 import TilemapGPULayer = Phaser.Tilemaps.TilemapGPULayer;
 import Tilemap = Phaser.Tilemaps.Tilemap;
 import Tileset = Phaser.Tilemaps.Tileset;
 import WebGLRenderer = Phaser.Renderer.WebGL.WebGLRenderer;
-
-type RenderableTilemapLayer = TilemapLayer | TilemapGPULayer;
-type TileAnimationData = {
-    animation?: Array<{ duration?: number }>;
-};
-
-const TILE_ANIMATION_REFRESH_FALLBACK_MS = 100;
 
 export type DynamicArea = {
     name: string;
@@ -100,6 +95,7 @@ export class GameMapFrontWrapper {
 
     public readonly phaserMap: Tilemap;
     public readonly phaserLayers: RenderableTilemapLayer[] = [];
+    public readonly tileAnimations: TileAnimations;
     /**
      * Areas that we can do CRUD operations on via scripting API
      */
@@ -187,6 +183,8 @@ export class GameMapFrontWrapper {
                 depth = DEPTH_OVERLAY_INDEX;
             }
         }
+        // Only the map's own layers: the collision layers created below are never drawn.
+        this.tileAnimations = new TileAnimations([...this.phaserLayers], phaserMap);
 
         let nbUnnamedTileArea = 0;
 
@@ -282,55 +280,6 @@ export class GameMapFrontWrapper {
         }
 
         return layerTileset;
-    }
-
-    public getTileAnimationRefreshDelay(): number | undefined {
-        let refreshDelay: number | undefined;
-        for (const phaserLayer of this.phaserLayers) {
-            for (const tileset of this.getTilesetsForLayer(phaserLayer)) {
-                const tilesetDelay = this.getTilesetAnimationRefreshDelay(tileset);
-                if (tilesetDelay === undefined) {
-                    continue;
-                }
-                refreshDelay = refreshDelay === undefined ? tilesetDelay : Math.min(refreshDelay, tilesetDelay);
-            }
-        }
-
-        return refreshDelay;
-    }
-
-    public setTileAnimationsPaused(paused: boolean): void {
-        for (const phaserLayer of this.phaserLayers) {
-            phaserLayer.setTimerPaused(paused);
-        }
-    }
-
-    private getTilesetsForLayer(layer: RenderableTilemapLayer): Tileset[] {
-        return this.isGpuTilemapLayer(layer) ? [layer.tileset] : layer.tileset;
-    }
-
-    private getTilesetAnimationRefreshDelay(tileset: Tileset): number | undefined {
-        const tileData = tileset.tileData as Record<string, TileAnimationData | undefined>;
-        let refreshDelay: number | undefined;
-
-        for (const tileDatum of Object.values(tileData)) {
-            if (!tileDatum?.animation) {
-                continue;
-            }
-            const animationDelay =
-                tileDatum.animation.reduce<number | undefined>((minimumDelay, frame) => {
-                    if (!frame.duration || frame.duration <= 0) {
-                        return minimumDelay;
-                    }
-                    return minimumDelay === undefined ? frame.duration : Math.min(minimumDelay, frame.duration);
-                }, undefined) ?? TILE_ANIMATION_REFRESH_FALLBACK_MS;
-            const clampedAnimationDelay = Math.max(16, animationDelay);
-
-            refreshDelay =
-                refreshDelay === undefined ? clampedAnimationDelay : Math.min(refreshDelay, clampedAnimationDelay);
-        }
-
-        return refreshDelay;
     }
 
     private isGpuTilemapLayer(layer: RenderableTilemapLayer): layer is TilemapGPULayer {
@@ -901,6 +850,7 @@ export class GameMapFrontWrapper {
                 }
                 this.gameMap.putTileInFlatLayer(tileIndex, x, y, layer);
                 const phaserTile = phaserLayer.putTileAt(tileIndex, x, y);
+                this.tileAnimations.onTilePut(phaserLayer, x, y, tileIndex);
                 if (phaserTile !== null) {
                     for (const property of this.gameMap.getTileProperty(tileIndex)) {
                         if (property.name === GameMapProperties.COLLIDES && property.value) {
@@ -914,7 +864,7 @@ export class GameMapFrontWrapper {
             }
             this.invalidateCollisionGrid({ modifiedLayer: phaserLayer });
         } else {
-            console.error("The layer '" + layer + "' does not exist (or is not a tilelaye).");
+            console.error("The layer '" + layer + "' does not exist (or is not a tilelayer).");
         }
     }
 
@@ -994,13 +944,11 @@ export class GameMapFrontWrapper {
                     continue;
                 }
                 if (
-                    !this.scene
-                        .getGameMapFrontWrapper()
-                        .isSpaceAvailable(
-                            topLeftPos.x + x * tileDim.width,
-                            topLeftPos.y + y * tileDim.height,
-                            ignoreCollisionGrid,
-                        )
+                    !this.isSpaceAvailable(
+                        topLeftPos.x + x * tileDim.width,
+                        topLeftPos.y + y * tileDim.height,
+                        ignoreCollisionGrid,
+                    )
                 ) {
                     return false;
                 }
@@ -1020,26 +968,6 @@ export class GameMapFrontWrapper {
         ) {
             return false;
         }
-        const playersPositions = [
-            ...Array.from(this.scene.getRemotePlayersRepository().getPlayers().values()).map(
-                (player) => player.position,
-            ),
-            this.scene.CurrentPlayer.getPosition(),
-        ];
-
-        // check if position is not occupied by a WOKA
-        for (const position of playersPositions) {
-            if (
-                MathUtils.isOverlappingWithRectangle(position, {
-                    x: topLeftX,
-                    y: topLeftY,
-                    width: this.getTileDimensions().width,
-                    height: this.getTileDimensions().height,
-                })
-            ) {
-                return false;
-            }
-        }
 
         if (ignoreCollisionGrid) {
             return true;
@@ -1053,10 +981,7 @@ export class GameMapFrontWrapper {
         if (yIndex >= height || yIndex < 0 || xIndex >= width || xIndex < 0) {
             return false;
         }
-        if (this.collisionGrid[yIndex][xIndex] !== 0) {
-            return false;
-        }
-        return true;
+        return this.collisionGrid[yIndex][xIndex] !== PathTileType.Collider;
     }
 
     public isOutOfMapBounds(topLeftX: number, topLeftY: number, width = 0, height = 0): boolean {
@@ -1326,10 +1251,6 @@ export class GameMapFrontWrapper {
         return this.entitiesManager.getActivatableEntities();
     }
 
-    public handleEntityActionTrigger(): void {
-        this.triggerAllProperties();
-    }
-
     /**
      * Parse map-editor AreaData to ITiledMapObject format in order to handle properties changes
      */
@@ -1538,8 +1459,7 @@ export class GameMapFrontWrapper {
 
     /**
      * Return properties attached to the given tile key (properties from the Tiled tile layer + properties attached
-     * to the tileset tile + properties attached to the activated entities (if any) + properties attached to the dynamic
-     * areas.
+     * to the tileset tile + properties attached to the dynamic areas.
      */
     private getProperties(key: number): Map<string, string | boolean | number> {
         const properties = new Map<string, string | boolean | number>();
@@ -1561,13 +1481,6 @@ export class GameMapFrontWrapper {
                 for (const [key, value] of dynamicAreasProperties) {
                     properties.set(key, value);
                 }
-            }
-        }
-
-        // CHECK FOR ENTITIES PROPERTIES
-        if (this.entitiesManager) {
-            for (const [key, value] of this.entitiesManager.getProperties()) {
-                properties.set(key, value);
             }
         }
 
@@ -1782,7 +1695,6 @@ export class GameMapFrontWrapper {
     }
 
     public close() {
-        this.entitiesManager.close();
         this.areasManager?.destroy();
     }
 }

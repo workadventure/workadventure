@@ -9,6 +9,8 @@ export type DesktopAuthCallback = {
     origin: string;
     code: string;
     matrixLoginToken?: string;
+    // The localpart of the Matrix account the login asked for: the front refuses a login token of another account.
+    matrixLocalPart?: string;
 };
 
 export type DesktopNavigationErrorCode = "urlRequired" | "urlInvalid" | "urlProtocol" | "urlHost" | "urlNotAllowed";
@@ -372,7 +374,8 @@ export function extractDesktopAuthCallback(value: string): DesktopAuthCallback |
     }
 
     const matrixLoginToken = url.searchParams.get("matrixLoginToken") || undefined;
-    return { origin, code, matrixLoginToken };
+    const matrixLocalPart = url.searchParams.get("matrixLocalPart") || undefined;
+    return { origin, code, matrixLoginToken, matrixLocalPart };
 }
 
 export function stripSensitiveQueryParams(value: string | undefined): string | undefined {
@@ -405,7 +408,12 @@ export function redactSensitiveString(value: string | undefined): string | undef
     return result;
 }
 
-export function createRoomUrlWithAuthToken(targetUrl: string, token: string, matrixLoginToken?: string): string {
+export function createRoomUrlWithAuthToken(
+    targetUrl: string,
+    token: string,
+    matrixLoginToken?: string,
+    matrixLocalPart?: string
+): string {
     const url = parseHttpUrl(targetUrl);
     if (!url) {
         return targetUrl;
@@ -414,6 +422,9 @@ export function createRoomUrlWithAuthToken(targetUrl: string, token: string, mat
     url.searchParams.set("token", token);
     if (matrixLoginToken) {
         url.searchParams.set("matrixLoginToken", matrixLoginToken);
+    }
+    if (matrixLocalPart) {
+        url.searchParams.set("matrixLocalPart", matrixLocalPart);
     }
     return url.toString();
 }

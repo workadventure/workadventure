@@ -1,6 +1,5 @@
 <script lang="ts">
     import type { Game } from "../Phaser/Game/Game";
-    import { errorStore } from "../Stores/ErrorStore";
     import { errorScreenStore } from "../Stores/ErrorScreenStore";
     import { loginSceneVisibleStore } from "../Stores/LoginSceneStore";
     import { enableCameraSceneVisibilityStore } from "../Stores/MediaStore";
@@ -20,7 +19,6 @@
     import LoginScene from "./Login/LoginScene.svelte";
     import MainLayout from "./MainLayout.svelte";
     import SelectCompanionScene from "./SelectCompanion/SelectCompanionScene.svelte";
-    import ErrorDialog from "./UI/ErrorDialog.svelte";
     import ErrorScreen from "./UI/ErrorScreen.svelte";
     import DuplicateUserConnectedModal from "./UI/DuplicateUserConnectedModal.svelte";
     import MapEditor from "./MapEditor/MapEditor.svelte";
@@ -60,10 +58,6 @@
 {#if $errorScreenStore !== undefined}
     <div class="bg-contrast">
         <ErrorScreen />
-    </div>
-{:else if $errorStore.length > 0}
-    <div class="bg-contrast">
-        <ErrorDialog />
     </div>
 {:else if $loginSceneVisibleStore}
     <div class="absolute h-dvh w-dvw overflow-y-auto">

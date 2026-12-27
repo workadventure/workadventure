@@ -120,6 +120,10 @@ const pt: NativeStrings = {
     "settings.closeToTray": "Manter o WorkAdventure aberto ao fechar a janela",
     "settings.closeToTrayHint":
         "Você continua no seu mundo. Para sair, use o ícone do WorkAdventure na bandeja do sistema.",
+    "settings.miniWindowOnTop": "Manter a minijanela acima das outras janelas",
+    "settings.miniWindowOnTopHint": "Quando desativado, outras janelas podem cobri-la.",
+    "settings.miniWindowOnTopWayland":
+        "O Wayland nativo não consegue manter uma janela acima de outros aplicativos. Para usar isso, escolha Compatibilidade (X11) em Modo de janelas.",
     "settings.windowMode": "Modo de janelas",
     "settings.windowModeX11": "Compatibilidade (X11), recomendado",
     "settings.windowModeX11Description":
@@ -162,6 +166,7 @@ const pt: NativeStrings = {
     "auth.back": "Voltar",
     "auth.signedIn": "Login concluído. Você já pode voltar ao WorkAdventure.",
     "auth.signedOut": "Você saiu. Já pode voltar ao WorkAdventure.",
+    "auth.backToApp": "Você já pode voltar ao WorkAdventure.",
     "auth.closeWindow": "Você já pode fechar esta janela.",
 
     "screenIdentify.clickToShare": "Clique para compartilhar esta tela · {size}",

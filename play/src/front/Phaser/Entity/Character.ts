@@ -83,10 +83,6 @@ export abstract class Character extends Container implements OutlineableInterfac
     protected pathWalkingSpeed?: number;
     private currentPathSegmentDistanceFromStart = 0;
     private pathFollowingResolve?: (result: PathFollowResult) => void;
-    private readonly syncDisplayPositionWithPhysics = (): void => {
-        this.setDepthIfNeeded(this.y + 16);
-        this.updateUsernameDisplayPosition();
-    };
 
     /**
      * A deferred promise that resolves when the texture of the character is actually displayed.
@@ -225,7 +221,6 @@ export abstract class Character extends Container implements OutlineableInterfac
         this.setSize(CHARACTER_BODY_WIDTH, CHARACTER_BODY_HEIGHT);
         body.setSize(CHARACTER_BODY_WIDTH, CHARACTER_BODY_HEIGHT); //edit the hitbox to better match the character model
         body.setOffset(CHARACTER_BODY_OFFSET_X, CHARACTER_BODY_OFFSET_Y);
-        this.scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
         this.setDepthIfNeeded(this.y + 16);
     }
 
@@ -259,7 +254,7 @@ export abstract class Character extends Container implements OutlineableInterfac
         });
     }
 
-    private setDepthIfNeeded(depth: number): void {
+    protected setDepthIfNeeded(depth: number): void {
         if (this.depth !== depth) {
             this.setDepth(depth);
             this.usernameDisplay?.setPlayerDepth(depth);
@@ -366,6 +361,9 @@ export abstract class Character extends Container implements OutlineableInterfac
             }
             const sprite = new Sprite(this.scene, 0, 0, texture, frame);
             this.add(sprite);
+            // Phaser calls preUpdate on every active sprite of the update list each frame: only let it run while an
+            // animation plays (the idle one completes after ~0.2 s). playAnimation() activates the sprite again.
+            sprite.on(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.setActive(false));
             getPlayerAnimations(texture).forEach((d) => {
                 if (!this.scene.anims.exists(d.key)) {
                     this.scene.anims.create({
@@ -397,6 +395,7 @@ export abstract class Character extends Container implements OutlineableInterfac
             } else if (!moving) {
                 sprite.anims.play(texture + "-" + directionStr + "-" + PlayerAnimationTypes.Idle, true);
             }
+            sprite.setActive(true);
         }
     }
 
@@ -595,7 +594,6 @@ export abstract class Character extends Container implements OutlineableInterfac
     destroy(): void {
         this.usernameDisplay?.destroy();
         if (this.scene) {
-            this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.syncDisplayPositionWithPhysics);
             for (const sprite of this.sprites.values()) {
                 this.scene.sys.updateList.remove(sprite);
             }

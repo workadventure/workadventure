@@ -94,6 +94,8 @@ type DesktopCallbackFlow = {
     kind: "auth" | "logout";
     // The sign-in or sign-out page's: its pusher, the only server the code is exchanged with.
     origin: string;
+    // Where a sign-in the user gave up on ("Anonymous") goes back to: the pending screen's Back.
+    returnUrl: string | undefined;
 };
 
 let mainWindow: BrowserWindow | undefined;
@@ -160,6 +162,7 @@ function registerDesktopCallbackFlow(kind: "auth" | "logout", pageUrl: string): 
         expiresAt: Date.now() + DESKTOP_CALLBACK_FLOW_TTL_MS,
         kind,
         origin: new URL(pageUrl).origin,
+        returnUrl: desktopBrowserFlowReturnUrl(pageUrl, getDesktopConfig()),
     };
     desktopCallbackFlows.set(flow.secret, flow);
     return flow;
@@ -379,8 +382,8 @@ function isBrowserFlowPendingScreen(contents: Electron.WebContents) {
     return contents.getURL().startsWith("data:");
 }
 
-/** Its Back link when there is no world to go back to: a data: page cannot open the Landing (file:). */
-const BACK_TO_LANDING = "#landing";
+/** Back with no world to return to. Never loaded: a data: page cannot link to the Landing (file:), so will-navigate opens it. */
+const BACK_TO_LANDING = "https://landing.invalid/";
 
 async function showDesktopBrowserFlowPendingScreen(title: string, message: string, actionUrl: string) {
     const contents = getActiveWorldContents();
@@ -605,6 +608,17 @@ function ensureDesktopCallbackServer(): Promise<string> {
 
         const callbackOrigin = requestUrl.searchParams.get("origin");
         const code = requestUrl.searchParams.get("code");
+        // No sign-in ("Anonymous" on the login page): back to the world without a token.
+        if (!code && requestUrl.searchParams.get("error")) {
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            response.end(createDesktopCallbackPage(t("auth.backToApp"), t("auth.closeWindow"), nativeLocale()));
+
+            bringAppToFront();
+            (flow.returnUrl ? loadDesktopTarget(flow.returnUrl) : loadLandingPage())
+                .catch((error) => ElectronLog.error("Could not leave the sign-in page.", error))
+                .finally(maybeStopDesktopCallbackServer);
+            return;
+        }
         // The pusher of the sign-in page, which the trusted world sent the user to: never another server.
         if (callbackOrigin !== flow.origin || !code) {
             ElectronLog.warn(`Rejected desktop sign-in callback from "${callbackOrigin}", expected "${flow.origin}".`);
@@ -616,12 +630,13 @@ function ensureDesktopCallbackServer(): Promise<string> {
         // Present only when Matrix is configured: the one-shot Synapse login token the front exchanges
         // for a Matrix access token (carried through the Synapse SSO round-trip by the pusher).
         const matrixLoginToken = requestUrl.searchParams.get("matrixLoginToken") || undefined;
+        const matrixLocalPart = requestUrl.searchParams.get("matrixLocalPart") || undefined;
 
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         response.end(createDesktopCallbackPage(t("auth.signedIn"), t("auth.closeWindow"), nativeLocale()));
 
         bringAppToFront();
-        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken }).finally(
+        void openDesktopAuthCallback({ origin: callbackOrigin, code, matrixLoginToken, matrixLocalPart }).finally(
             maybeStopDesktopCallbackServer
         );
     });
@@ -740,6 +755,11 @@ function configureNavigationSecurity(webContents: Electron.WebContents) {
     // A world tab may move within its own server, to another world, or to its sign-out page, which comes back to
     // it. Anything else goes where a link would.
     window.webContents.on("will-navigate", (event, url) => {
+        if (url === BACK_TO_LANDING && isBrowserFlowPendingScreen(webContents)) {
+            event.preventDefault();
+            void loadLandingPage();
+            return;
+        }
         const config = getDesktopConfig();
         const staysInApp = opensInApp(url, config, webContents.getURL()) || isWorldSignOutUrl(url, config);
         if (isDesktopBrowserFlowUrl(url, config) || !staysInApp) {
@@ -790,10 +810,6 @@ function configureNavigationSecurity(webContents: Electron.WebContents) {
     // handler, only the initial cold-launch URL ever lands in Recent rooms.
     window.webContents.on("did-navigate-in-page", (event, url, isMainFrame) => {
         if (!isMainFrame) {
-            return;
-        }
-        if (url.endsWith(BACK_TO_LANDING) && isBrowserFlowPendingScreen(webContents)) {
-            void loadLandingPage();
             return;
         }
         rememberWorldUrl(url);
@@ -854,7 +870,7 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
         height: windowState.height,
         autoHideMenuBar: true,
         show: false,
-        title: createDesktopWindowTitle(undefined, app.getVersion()),
+        title: createDesktopWindowTitle(),
         backgroundColor: "#0a1422",
         // Window / taskbar icon (Windows + Linux; macOS uses the dock icon). Matters mainly in dev —
         // packaged builds get the icon from the executable via electron-builder.
@@ -888,7 +904,7 @@ export async function createWindow(initialUrl?: string, inBackground = false) {
         // alone until the map has loaded. The window and the Dock show its world's icon, if it has one.
         onTabsChange(() => {
             const activeTab = getTabs().find((tab) => tab.id === getActiveTabId());
-            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle, app.getVersion()));
+            mainWindow?.setTitle(createDesktopWindowTitle(activeTab?.appTitle));
             showWorldIcon(mainWindow, getActiveWorldIcon());
         });
     }
@@ -1144,7 +1160,12 @@ async function openDesktopAuthCallback(callback: DesktopAuthCallback) {
     try {
         const payload = await requestDesktopAuthExchange(callback.origin, callback.code);
         await loadDesktopTarget(
-            createRoomUrlWithAuthToken(payload.targetUrl, payload.token, callback.matrixLoginToken)
+            createRoomUrlWithAuthToken(
+                payload.targetUrl,
+                payload.token,
+                callback.matrixLoginToken,
+                callback.matrixLocalPart
+            )
         );
     } catch (error) {
         ElectronLog.warn("Failed to exchange desktop auth callback.", error);

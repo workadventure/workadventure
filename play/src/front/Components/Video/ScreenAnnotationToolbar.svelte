@@ -98,7 +98,7 @@
     data-testid="annotation-toolbar"
 >
     <button
-        {@attach onboarding("conversation.annotate")}
+        {@attach active ? undefined : onboarding("conversation.annotate")}
         type="button"
         class="{baseButton} aria-pressed:bg-danger aria-pressed:hover:bg-danger-600"
         data-testid="annotation-toggle"

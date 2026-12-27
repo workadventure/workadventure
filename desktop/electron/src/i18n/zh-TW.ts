@@ -110,6 +110,10 @@ const zhTW: NativeStrings = {
     "settings.showTabBarHint": "開啟多個分頁時會顯示分頁列。",
     "settings.closeToTray": "關閉視窗時讓 WorkAdventure 繼續執行",
     "settings.closeToTrayHint": "你會留在你的世界中。若要結束，請使用系統匣中的 WorkAdventure 圖示。",
+    "settings.miniWindowOnTop": "讓迷你視窗保持在其他視窗之上",
+    "settings.miniWindowOnTopHint": "關閉後，其他視窗可能會遮住它。",
+    "settings.miniWindowOnTopWayland":
+        "原生 Wayland 無法讓視窗保持在其他應用程式之上。若要使用，請在視窗模式中選擇相容模式 (X11)。",
     "settings.windowMode": "視窗模式",
     "settings.windowModeX11": "相容模式 (X11)，建議使用",
     "settings.windowModeX11Description":
@@ -150,6 +154,7 @@ const zhTW: NativeStrings = {
     "auth.back": "返回",
     "auth.signedIn": "已登入。你可以返回 WorkAdventure 了。",
     "auth.signedOut": "已登出。你可以返回 WorkAdventure 了。",
+    "auth.backToApp": "你可以返回 WorkAdventure 了。",
     "auth.closeWindow": "你可以關閉此視窗了。",
 
     "screenIdentify.clickToShare": "點選以分享此螢幕 · {size}",

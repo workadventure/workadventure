@@ -6,7 +6,7 @@ services:
           - 'cdn-mapstorage.workadventure.localhost'
 
   rustfs-mapstorage:
-    image: rustfs/rustfs:1.0.0-alpha.83
+    image: ghcr.io/rustfs/rustfs:1.1.0
     command: ["/data"]
     labels:
       - "traefik.enable=true"
@@ -22,6 +22,10 @@ services:
       RUSTFS_ACCESS_KEY: "rustfs-access-key"
       RUSTFS_SECRET_KEY: "rustfs-secret-access-key"
       RUSTFS_CONSOLE_ENABLE: "true"
+      # Region of the bucket created below: RustFS refuses to create it in another one
+      RUSTFS_REGION: "eu-west-1"
+      # RustFS allows no browser origin by default
+      RUSTFS_CORS_ALLOWED_ORIGINS: "*"
     volumes:
       - rustfs-mapstorage:/data
 

@@ -8,8 +8,7 @@
             "include-component-in-tag": true,
             "skip-github-release": true,
             "changelog-path": "CHANGELOG.md",
-            "versioning": "prerelease",
-            "prerelease": true
+            "versioning": "prerelease"
         }
     }
 }

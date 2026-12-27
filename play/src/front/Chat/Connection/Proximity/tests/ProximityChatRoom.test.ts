@@ -452,6 +452,21 @@ describe("ProximityChatRoom mentions", () => {
         expect(get(room.hasUnreadMentions)).toBe(false);
     });
 
+    it("clears every unread counter when its timeline is read", () => {
+        const room = createRoom();
+        receive(room, `hello ${createMentionPill({ id: "recipient", name: "Recipient" }).outerHTML}`);
+        expect(get(room.unreadNotificationCount)).toBe(1);
+        expect(get(room.hasUnreadMentions)).toBe(true);
+
+        room.setTimelineAsRead();
+
+        expect(get(room.unreadNotificationCount)).toBe(0);
+        expect(get(room.unreadMessagesCount)).toBe(0);
+        expect(get(room.hasUnreadMessages)).toBe(false);
+        expect(get(room.hasUnreadMentions)).toBe(false);
+        expect(get(chatNotificationStore).filter((notification) => notification.room === room)).toEqual([]);
+    });
+
     it("only honors @room from an admin of the map", () => {
         const room = createRoom();
         const toEveryone = `${createMentionPill(ROOM_MENTION).outerHTML} réunion`;

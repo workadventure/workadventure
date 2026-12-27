@@ -17,6 +17,11 @@ export function windowModeApplies(platform: string, env: Env): boolean {
     return platform === "linux" && env.XDG_SESSION_TYPE === "wayland";
 }
 
+/** The mode this run uses: native Wayland unless started in X11 mode. */
+export function runningWindowMode(argv: string[]): DesktopWindowMode {
+    return argv.includes(X11_ARG) ? "x11" : "wayland";
+}
+
 function hasOzoneArg(argv: string[]): boolean {
     return argv.some((arg) => arg.startsWith("--ozone-platform"));
 }
@@ -29,7 +34,7 @@ export function windowModeState(s: {
 }): DesktopWindowModeState {
     const setByCommandLine = hasOzoneArg(s.argv) && !s.argv.includes(X11_RESTART_ARG);
     const x11Unavailable = !s.env.DISPLAY;
-    const running: DesktopWindowMode = s.argv.includes(X11_ARG) ? "x11" : "wayland";
+    const running = runningWindowMode(s.argv);
     const next: DesktopWindowMode = s.saved === "x11" && x11Unavailable ? "wayland" : s.saved;
     return {
         saved: s.saved,

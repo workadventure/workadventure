@@ -51,6 +51,7 @@ export default {
     },
     help: {
         inConversation: "会話中に使えます",
+        inScreenShare: "画面共有中に使えます",
         inMapEditor: "マップエディターで使えます",
         inUserList: "ユーザーリストで使えます",
         inChat: "チャットで使えます",
@@ -117,6 +118,10 @@ export default {
             title: "みんなを案内する",
             text: "このボタンをクリックするか、{keys} を押してください。承諾した人があなたと一緒に歩きます。",
             textWithoutKey: "このボタンをクリックしてください。承諾した人があなたと一緒に歩きます。",
+        },
+        resize: {
+            title: "ビデオを大きく表示",
+            text: "このハンドルを下にドラッグすると、ビデオの表示領域が広がります。",
         },
     },
     mapEditor: {

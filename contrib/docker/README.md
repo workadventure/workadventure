@@ -49,7 +49,7 @@ graph LR
 
 > **Note**
 > You can host your maps on the WorkAdventure server itself (using the dedicated map-storage container), or outside
-> of the WorkAdventure server, on any [properly configured HTTP server](../../docs/maps/hosting.md) (Nginx, Apache...). 
+> of the WorkAdventure server, on any [properly configured HTTP server](../../docs/map-building/tiled-editor/publish/hosting.md) (Nginx, Apache...). 
 > The default docker-compose file does **not** contain a container dedicated to hosting maps. The documentation and
 
 ## Getting started

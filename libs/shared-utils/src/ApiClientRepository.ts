@@ -18,6 +18,20 @@ export class ApiClientRepository {
     public async getClient(roomId: string, GRPC_MAX_MESSAGE_SIZE: number): Promise<RoomManagerClient> {
         const index = this.getIndex(roomId);
 
+        const client = this.getOrCreateRoomManagerClient(index, GRPC_MAX_MESSAGE_SIZE);
+        debug("Mapping room %s to API server %s", roomId, this.apiUrls[index]);
+
+        return Promise.resolve(client);
+    }
+
+    public getAllClients(GRPC_MAX_MESSAGE_SIZE: number): Promise<RoomManagerClient[]> {
+        for (let i = 0; i < this.apiUrls.length; i++) {
+            this.getOrCreateRoomManagerClient(i, GRPC_MAX_MESSAGE_SIZE);
+        }
+        return Promise.resolve(this.roomManagerClients);
+    }
+
+    private getOrCreateRoomManagerClient(index: number, GRPC_MAX_MESSAGE_SIZE: number): RoomManagerClient {
         let client = this.roomManagerClients[index];
         if (client === undefined) {
             this.roomManagerClients[index] = client = new RoomManagerClient(
@@ -29,21 +43,7 @@ export class ApiClientRepository {
                 },
             );
         }
-        debug("Mapping room %s to API server %s", roomId, this.apiUrls[index]);
-
-        return Promise.resolve(client);
-    }
-
-    public getAllClients(GRPC_MAX_MESSAGE_SIZE: number): Promise<RoomManagerClient[]> {
-        for (let i = 0; i < this.apiUrls.length; i++) {
-            if (this.roomManagerClients[i] === undefined) {
-                this.roomManagerClients[i] = new RoomManagerClient(this.apiUrls[i], grpcCredentials.createInsecure(), {
-                    "grpc.max_receive_message_length": GRPC_MAX_MESSAGE_SIZE,
-                    "grpc.max_send_message_length": GRPC_MAX_MESSAGE_SIZE,
-                });
-            }
-        }
-        return Promise.resolve(this.roomManagerClients);
+        return client;
     }
 
     async getSpaceClient(spaceName: string, GRPC_MAX_MESSAGE_SIZE: number): Promise<SpaceManagerClient> {

@@ -101,7 +101,7 @@ export class PlayerVariables {
             if (ttl === undefined) {
                 return PLAYER_VARIABLES_MAX_TTL;
             } else {
-                return Math.max(ttl, PLAYER_VARIABLES_MAX_TTL);
+                return Math.min(ttl, PLAYER_VARIABLES_MAX_TTL);
             }
         }
 

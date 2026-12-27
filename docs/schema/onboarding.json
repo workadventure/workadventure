@@ -377,7 +377,12 @@
         {
           "type": "string",
           "const": "conversation.annotate",
-          "description": "Annotation button of an enlarged screen share"
+          "description": "Pencil of a screen share, on its tile or enlarged, before drawing starts"
+        },
+        {
+          "type": "string",
+          "const": "conversation.resizeHandle",
+          "description": "Handle under the videos that resizes them (in a conversation, while standing still)"
         },
         {
           "type": "string",
@@ -1060,6 +1065,11 @@
           "type": "string",
           "const": "wa.conversation.follow",
           "description": "Tip: asking people to follow"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.resize",
+          "description": "Tip: resizing the videos"
         },
         {
           "type": "string",

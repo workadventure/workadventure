@@ -159,17 +159,17 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
         expect(iframeSrcA).toContain("lorem-ipsum");
 
         // Check if the PDF files from entity iframe are accessible
-        const uploadFileE1 = request.post(iframeSrcE);
+        const uploadFileE1 = request.get(iframeSrcE);
         expect((await uploadFileE1).ok()).toBeTruthy();
 
         // Check if the PDF files from area iframe are accessible
-        const uploadFileA1 = request.post(iframeSrcA);
+        const uploadFileA1 = request.get(iframeSrcA);
         expect((await uploadFileA1).ok()).toBeTruthy();
 
         await AreaEditor.deleteFile(page);
 
         // Check if the PDF files from area iframe are still accessible
-        const uploadedFileA2 = request.post(iframeSrcA);
+        const uploadedFileA2 = request.get(iframeSrcA);
         expect((await uploadedFileA2).ok()).toBeFalsy();
 
         await Menu.closeMapEditor(page);
@@ -180,7 +180,7 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
         await page.keyboard.press("Delete");
 
         // Check if the PDF files from entity iframe are accessible
-        const uploadFileE2 = request.post(iframeSrcE);
+        const uploadFileE2 = request.get(iframeSrcE);
         expect((await uploadFileE2).ok()).toBeFalsy();
     });
 });

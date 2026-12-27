@@ -21,8 +21,8 @@
  *                      the user is alone in it), like the browser's picture-in-picture. Always:
  *                      leaving the world.
  *   Nobody else left   Opened by hand: it stays, and shows People / Chat once the meeting ends.
- *   Closing by hand    Close button, window close, tray, shortcut, PiP button: closed until the user
- *                      comes back to WA.
+ *   Closing by hand    Close button, "Back to WorkAdventure", window close, tray, shortcut, PiP button:
+ *                      closed until the user comes back to WA.
  *   Alone              Never by itself, in a meeting room or outside a meeting.
  *
  * Pure functions (no Electron dependency) so the rules can be unit-tested.

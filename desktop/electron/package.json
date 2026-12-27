@@ -2,7 +2,7 @@
     "name": "workadventure",
     "productName": "WorkAdventure",
     "desktopName": "workadventure.desktop",
-    "version": "2.0.0-beta.11",
+    "version": "2.0.0",
     "description": "Desktop application for WorkAdventure",
     "author": "WorkAdventure <hello@workadventu.re>",
     "homepage": "https://workadventu.re",
@@ -45,7 +45,7 @@
         "svelte-check": "^4.7.8",
         "tailwindcss": "^4.3.4",
         "typescript": "^5.9.3",
-        "vite": "^8.3.5",
+        "vite": "^8.4.4",
         "vitest": "^4.1.7"
     }
 }

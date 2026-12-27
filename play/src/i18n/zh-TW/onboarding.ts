@@ -45,6 +45,7 @@ export default {
     },
     help: {
         inConversation: "在對話中可用",
+        inScreenShare: "在螢幕分享時可用",
         inMapEditor: "在地圖編輯器中可用",
         inUserList: "在使用者清單中可用",
         inChat: "在聊天中可用",
@@ -110,6 +111,10 @@ export default {
             title: "帶大家逛一逛",
             text: "點選此按鈕，或按 {keys}。接受的人會跟您一起走。",
             textWithoutKey: "點選此按鈕。接受的人會跟您一起走。",
+        },
+        resize: {
+            title: "放大視訊",
+            text: "向下拖曳此控點，讓視訊有更多空間。",
         },
     },
     mapEditor: {

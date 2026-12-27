@@ -108,6 +108,10 @@ const zhCN: NativeStrings = {
     "settings.showTabBarHint": "打开多个标签页时会显示标签栏。",
     "settings.closeToTray": "关闭窗口时保持 WorkAdventure 运行",
     "settings.closeToTrayHint": "你会留在你的世界中。要退出，请使用系统托盘中的 WorkAdventure 图标。",
+    "settings.miniWindowOnTop": "将迷你窗口保持在其他窗口之上",
+    "settings.miniWindowOnTopHint": "关闭后，其他窗口可能会遮住它。",
+    "settings.miniWindowOnTopWayland":
+        "原生 Wayland 无法将窗口保持在其他应用之上。如需使用，请在窗口模式中选择兼容模式 (X11)。",
     "settings.windowMode": "窗口模式",
     "settings.windowModeX11": "兼容模式 (X11)，推荐",
     "settings.windowModeX11Description":
@@ -147,6 +151,7 @@ const zhCN: NativeStrings = {
     "auth.back": "返回",
     "auth.signedIn": "已登录。你可以返回 WorkAdventure 了。",
     "auth.signedOut": "已退出登录。你可以返回 WorkAdventure 了。",
+    "auth.backToApp": "你可以返回 WorkAdventure 了。",
     "auth.closeWindow": "你可以关闭此窗口了。",
 
     "screenIdentify.clickToShare": "点击共享此屏幕 · {size}",

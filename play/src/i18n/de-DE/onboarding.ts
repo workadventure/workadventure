@@ -52,6 +52,7 @@ export default {
     },
     help: {
         inConversation: "Während eines Gesprächs",
+        inScreenShare: "Während einer Bildschirmfreigabe",
         inMapEditor: "Im Karteneditor",
         inUserList: "In der Benutzerliste",
         inChat: "Im Chat",
@@ -118,6 +119,10 @@ export default {
             title: "Andere herumführen",
             text: "Klicken Sie auf diese Schaltfläche oder drücken Sie {keys}. Wer zustimmt, läuft mit Ihnen mit.",
             textWithoutKey: "Klicken Sie auf diese Schaltfläche. Wer zustimmt, läuft mit Ihnen mit.",
+        },
+        resize: {
+            title: "Videos vergrößern",
+            text: "Ziehen Sie diesen Griff nach unten, um den Videos mehr Platz zu geben.",
         },
     },
     mapEditor: {

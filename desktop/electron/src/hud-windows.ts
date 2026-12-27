@@ -70,9 +70,40 @@ export function meetingBarBounds(display: Electron.Display): Electron.Rectangle 
     };
 }
 
+/** The mini window stays on top of other apps' windows unless the user turned it off in the settings. */
+export function miniWindowOnTop(): boolean {
+    return settings.get("mini_window_on_top") !== false;
+}
+
+/** Saves the setting and applies it to the mini window if it is open. */
+export function setMiniWindowOnTop(onTop: boolean): boolean {
+    settings.set("mini_window_on_top", onTop);
+    const miniWindow = getHudWindow("mini-window");
+    if (miniWindow) {
+        keepOnTop("mini-window", miniWindow);
+    }
+    return miniWindowOnTop();
+}
+
+function keepOnTop(kind: HudKind, window: BrowserWindow): void {
+    const onTop = kind !== "mini-window" || miniWindowOnTop();
+    if (kind === "mini-window") {
+        // Not on top, it is an ordinary window, in the taskbar (Linux: from the next open, see child-windows).
+        window.setSkipTaskbar(onTop);
+    }
+    try {
+        // relativeLevel +1 lifts the HUD one layer above other "screen-saver" windows, so they cannot
+        // land on top of it and absorb the presenter's clicks. macOS reads the relativeLevel; on
+        // other platforms the second-layer bump is a no-op but the moveTop in setUpHudWindow still runs.
+        window.setAlwaysOnTop(onTop, "screen-saver", kind === "annotation" ? 0 : 1);
+    } catch (error) {
+        ElectronLog.debug(`HUD ${kind} setAlwaysOnTop failed`, error);
+    }
+}
+
 /**
- * Everything a floating window gets once created: always on top on every workspace, bounds saved for
- * the mini window, capture protection for the meeting bar.
+ * Everything a floating window gets once created: on every workspace, always on top (the mini window
+ * unless turned off), bounds saved for the mini window, capture protection for the meeting bar.
  */
 export function setUpHudWindow(kind: HudKind, newWindow: BrowserWindow): void {
     newWindow.setMenu(null);
@@ -121,14 +152,7 @@ export function setUpHudWindow(kind: HudKind, newWindow: BrowserWindow): void {
     } catch (error) {
         ElectronLog.debug(`HUD ${kind} setVisibleOnAllWorkspaces failed`, error);
     }
-    try {
-        // relativeLevel +1 lifts the HUD one layer above other "screen-saver" windows, so they cannot
-        // land on top of it and absorb the presenter's clicks. macOS reads the relativeLevel; on
-        // other platforms the second-layer bump is a no-op but the moveTop below still runs.
-        newWindow.setAlwaysOnTop(true, "screen-saver", kind === "annotation" ? 0 : 1);
-    } catch (error) {
-        ElectronLog.debug(`HUD ${kind} setAlwaysOnTop failed`, error);
-    }
+    keepOnTop(kind, newWindow);
 
     hudWindows.set(kind, newWindow);
     newWindow.on("closed", () => {

@@ -49,6 +49,7 @@ export default {
     },
     help: {
         inConversation: "대화 중에 사용할 수 있습니다",
+        inScreenShare: "화면 공유 중에 사용할 수 있습니다",
         inMapEditor: "맵 편집기에서 사용할 수 있습니다",
         inUserList: "사용자 목록에서 사용할 수 있습니다",
         inChat: "채팅에서 사용할 수 있습니다",
@@ -114,6 +115,10 @@ export default {
             title: "사람들을 안내하기",
             text: "이 버튼을 클릭하거나 {keys} 키를 누르세요. 수락한 사람은 나와 함께 걷습니다.",
             textWithoutKey: "이 버튼을 클릭하세요. 수락한 사람은 나와 함께 걷습니다.",
+        },
+        resize: {
+            title: "비디오 크게 보기",
+            text: "이 핸들을 아래로 드래그하면 비디오 공간이 넓어집니다.",
         },
     },
     mapEditor: {
