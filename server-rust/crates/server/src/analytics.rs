@@ -472,7 +472,7 @@ impl Analytics {
 
 /// Shared with automatic recordings so each manifest names the corresponding meeting.ended event.
 pub(crate) fn meeting_event_id(parts: &str) -> String {
-    format!("{:x}", Sha256::digest(parts.as_bytes()))
+    Sha256::digest(parts.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn plausible(v: Option<f64>, max: f64) -> Value {

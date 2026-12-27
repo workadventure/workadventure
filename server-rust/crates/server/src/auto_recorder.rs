@@ -69,7 +69,7 @@ fn segment(value: &str) -> String {
             replacing = true;
         }
     }
-    if out.is_empty() { "_".into() } else { out }
+    if matches!(out.as_str(), "" | "." | "..") { "_".into() } else { out }
 }
 
 fn folder(world: &str, session: &OpenedSession) -> String {
@@ -179,17 +179,28 @@ impl Meeting {
             // Give LiveKit time to report file timings before looking up the tracks.
             tokio::time::sleep(Duration::from_secs(30)).await;
             let lookup = |task: JoinHandle<Option<Recording>>| async {
-                let recording = match task.await {
+                // A timeout detaches the task so a late start can still be stopped.
+                let Ok(result) = tokio::time::timeout(Duration::from_secs(10), task).await else {
+                    tracing::warn!("Microphone recording did not finish before the manifest deadline");
+                    return None;
+                };
+                let recording = match result {
                     Ok(recording) => recording?,
                     Err(error) => {
                         tracing::warn!(%error, "Microphone recording task failed");
                         return None;
                     }
                 };
-                let timing = livekit.get_egress_file(&recording.egress_id).await.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "Could not read microphone file timing");
-                    None
-                });
+                let timing =
+                    match tokio::time::timeout(Duration::from_secs(10), livekit.get_egress_file(&recording.egress_id))
+                        .await
+                    {
+                        Ok(Ok(timing)) => timing,
+                        _ => {
+                            tracing::warn!("Could not read microphone file timing");
+                            None
+                        }
+                    };
                 Some(recording.track(self.session.opened_at_ms, timing))
             };
             let tracks: Vec<_> =
@@ -254,6 +265,7 @@ mod tests {
         s.room_id = "invalid".into();
         assert_eq!(folder("", &s), "auto-recordings/_/_/1970-01-01/event");
         assert_eq!(segment(&"a".repeat(150)).len(), 100);
+        assert_eq!(segment(".."), "_");
     }
 
     #[tokio::test]
