@@ -697,3 +697,59 @@ pub fn short_hash(s: &str) -> String {
     }
     digits.iter().rev().collect()
 }
+
+/// ModeratorTagFinder registers layers, tiles, then WAM items. Search backwards because the last match wins.
+pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, jitsi: bool) -> Option<String> {
+    fn items(value: &Value) -> &[Value] {
+        value.as_array().map_or(&[], Vec::as_slice)
+    }
+
+    fn layers(list: &[Value], lookup: &impl Fn(&Value) -> Option<String>) -> Option<String> {
+        list.iter().rev().find_map(|layer| match layer["type"].as_str()? {
+            "group" => layers(items(&layer["layers"]), lookup),
+            "tilelayer" => lookup(layer),
+            "objectgroup" => items(&layer["objects"])
+                .iter()
+                .rev()
+                .filter(|object| object["class"] == "area" || object["type"] == "area")
+                .find_map(lookup),
+            _ => None,
+        })
+    }
+
+    let matches_jitsi = |name: &str, no_prefix: bool| {
+        if no_prefix { slugify(name) == meeting } else { slugify_jitsi_room_name(name, room) == meeting }
+    };
+    if jitsi && let Some(wam) = wam {
+        let entities = wam.doc.get("entities").and_then(Value::as_object).into_iter().flat_map(|e| e.values());
+        let tag = wam.areas().iter().chain(entities).rev().find_map(|item| {
+            let p = items(&item["properties"]).iter().find(|p| p["type"] == "jitsiRoomProperty")?;
+            let tag = p["jitsiRoomAdminTag"].as_str()?;
+            matches_jitsi(p["roomName"].as_str()?, p["noPrefix"] == true).then(|| tag.to_owned())
+        });
+        if tag.is_some() {
+            return tag;
+        }
+    }
+
+    let lookup = |item: &Value| {
+        let props = items(&item["properties"]);
+        let string =
+            |name: &str| props.iter().rev().find_map(|p| if p["name"] == name { p["value"].as_str() } else { None });
+        if jitsi {
+            // In Tiled, even false counts as present. WAM uses the boolean value.
+            let no_prefix = props.iter().any(|p| p["name"] == "jitsiNoPrefix" && p.get("value").is_some());
+            if matches_jitsi(string("jitsiRoom")?, no_prefix) {
+                return string("jitsiRoomAdminTag").map(str::to_owned);
+            }
+        } else if string("bbbMeeting")? == meeting {
+            return string("bbbMeetingAdminTag").map(str::to_owned);
+        }
+        None
+    };
+    items(&map["tilesets"])
+        .iter()
+        .rev()
+        .find_map(|tileset| items(&tileset["tiles"]).iter().rev().find_map(&lookup))
+        .or_else(|| layers(items(&map["layers"]), &lookup))
+}

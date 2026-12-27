@@ -159,3 +159,43 @@ fn the_meeting_room_slugs_are_the_ts_ones() {
         assert_eq!(slugify_jitsi_room_name("Réunion Équipe 😀", url), want);
     }
 }
+
+#[test]
+fn tiled_meeting_tags_use_nested_areas_and_tiles_in_registration_order() {
+    use wa_core::wam::{meeting_tag, slugify_jitsi_room_name};
+    let map = json!({
+        "layers":[{"type":"group","layers":[
+            {"type":"tilelayer","properties":[{"name":"jitsiRoom","value":"Café"},{"name":"jitsiRoomAdminTag","value":"hosts"}]},
+            {"type":"objectgroup","objects":[
+                {"class":"area","properties":[{"name":"bbbMeeting","value":"Team A"},{"name":"bbbMeetingAdminTag","value":"staff"}]},
+                {"type":"other","properties":[{"name":"bbbMeeting","value":"Team A"},{"name":"bbbMeetingAdminTag","value":"ignored"}]}
+            ]}
+        ]}],
+        "tilesets":[{"tiles":[{"properties":[
+            {"name":"jitsiRoom","value":"Café"},{"name":"jitsiRoomAdminTag","value":"tile"},{"name":"jitsiNoPrefix","value":false}
+        ]}]}]
+    });
+    let tag = |name: &str, jitsi| meeting_tag(&map, None, "room", name, jitsi);
+    assert_eq!(tag(&slugify_jitsi_room_name("Café", "room"), true).as_deref(), Some("hosts"));
+    assert_eq!(tag("cafe", true).as_deref(), Some("tile"));
+    assert_eq!(tag("Team A", false).as_deref(), Some("staff"));
+    assert_eq!(tag("team-a", false), None);
+}
+
+#[test]
+fn only_jitsi_uses_wam_overrides_and_entities_win_over_areas() {
+    use wa_core::wam::{meeting_tag, slugify_jitsi_room_name};
+    let map = json!({"layers":[{"type":"tilelayer","properties":[
+        {"name":"jitsiRoom","value":"Board"},{"name":"jitsiRoomAdminTag","value":"map"}
+    ]}]});
+    let w = wam(json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],
+        "areas":[{"id":"a","properties":[{"type":"jitsiRoomProperty","roomName":"Board","jitsiRoomAdminTag":"area"}]},
+            {"id":"b","properties":[{"type":"jitsiRoomProperty","roomName":"Public","noPrefix":true,"jitsiRoomAdminTag":"hosts"}]}],
+        "entities":{"e":{"properties":[{"type":"jitsiRoomProperty","roomName":"Board","noPrefix":false,"jitsiRoomAdminTag":"entity"}]}}
+    }));
+    let tag = |name: &str, jitsi| meeting_tag(&map, Some(&w), "room", name, jitsi);
+    assert_eq!(tag(&slugify_jitsi_room_name("Board", "room"), true).as_deref(), Some("entity"));
+    assert_eq!(tag("public", true).as_deref(), Some("hosts"));
+    assert_eq!(tag("board", true), None);
+    assert_eq!(tag("public", false), None);
+}
