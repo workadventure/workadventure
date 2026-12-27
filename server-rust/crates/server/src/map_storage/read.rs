@@ -1,11 +1,14 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::time::Duration;
 
+use aws_sdk_s3::operation::get_object::GetObjectOutput;
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
+use futures_util::stream;
 use serde_json::{Value, json};
+use tokio::sync::OwnedSemaphorePermit;
 
 use super::files::{WAM_VERSION_HASH, decode};
 use crate::custom_entities::link_path;
@@ -29,7 +32,7 @@ fn immutable(name: &str) -> bool {
     hashed || uuid
 }
 
-fn content_type(path: &str) -> &'static str {
+pub(super) fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("wam" | "tmj" | "tsj" | "json") => "application/json; charset=utf-8",
         Some("js" | "mjs") => "application/javascript; charset=utf-8",
@@ -127,6 +130,53 @@ pub(super) async fn ui(asset: &str) -> Option<Response> {
     Some(([(header::CONTENT_TYPE, mime)], bytes).into_response())
 }
 
+/// S3 compares strong tags. Compression proxies often add a weak prefix to each tag.
+fn request_tags(headers: &HeaderMap) -> Option<String> {
+    let tags = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|list| list.split(','))
+        .map(str::trim)
+        .map(|tag| tag.strip_prefix("W/").unwrap_or(tag))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!tags.is_empty()).then_some(tags)
+}
+
+fn object_response(path: &str, tags: Option<&str>, object: GetObjectOutput, permit: OwnedSemaphorePermit) -> Response {
+    let mut response = Response::new(Body::empty());
+    for (name, value) in [(header::ETAG, object.e_tag()), (header::EXPIRES, object.expires_string())] {
+        if let Some(value) = value.and_then(|v| HeaderValue::from_str(v).ok()) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    // Some providers ignore a list of ETags. Dropping the unread body also releases its permit.
+    if tags.is_some_and(|list| list.split(',').map(str::trim).any(|tag| tag == "*" || Some(tag) == object.e_tag())) {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        return response;
+    }
+    let mime = content_type(path);
+    let mime = if mime == "application/octet-stream" { object.content_type().unwrap_or(mime) } else { mime };
+    if let Ok(value) = HeaderValue::from_str(mime) {
+        response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    if let Some(len) = object.content_length().filter(|n| *n >= 0) {
+        response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(len as u64));
+    }
+    response.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Some(range) = object.content_range().and_then(|v| HeaderValue::from_str(v).ok()) {
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+        response.headers_mut().insert(header::CONTENT_RANGE, range);
+    }
+    let chunks = stream::unfold((object.body, permit), |(mut body, permit)| async move {
+        let chunk = body.next().await?;
+        Some((chunk, (body, permit)))
+    });
+    *response.body_mut() = Body::from_stream(chunks);
+    response
+}
+
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &HeaderMap) -> Response {
     if path.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
@@ -139,19 +189,6 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
         )
             .into_response()
     };
-    let Some(full) = state.storage.path(path) else { return not_found() };
-    let Ok(meta) = tokio::fs::metadata(&full).await else { return not_found() };
-    if !meta.is_file() || path.ends_with(".tmp") {
-        return not_found();
-    }
-    let len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
-    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map_or(Ranged::Whole, |r| byte_range(r, len));
-    let read = tokio::task::spawn_blocking(move || {
-        let mut file = std::fs::File::open(full)?;
-        read_selected(&mut file, range, len)
-    })
-    .await;
-    let Ok(Ok((status, body, content_range))) = read else { return not_found() };
     let name = path.rsplit('/').next().unwrap_or(path);
     let cache = if path.ends_with(".wam") {
         "max-age=5".to_owned()
@@ -167,6 +204,36 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
             .cloned()
             .unwrap_or_else(|| "public, s-max-age=10".into())
     };
+    if let Some(objects) = &state.storage.objects {
+        let range = headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .filter(|r| r.starts_with("bytes=") && !r.contains(','));
+        let tags = request_tags(headers);
+        let mut response = match objects.fetch(path, range, tags.as_deref()).await {
+            Ok((object, permit)) => object_response(path, tags.as_deref(), object, permit),
+            Err(StatusCode::NOT_FOUND) => return not_found(),
+            Err(StatusCode::NOT_MODIFIED) => StatusCode::NOT_MODIFIED.into_response(),
+            Err(status) => return (status, [(header::CACHE_CONTROL, "no-store")]).into_response(),
+        };
+        if let Ok(value) = HeaderValue::from_str(&cache) {
+            response.headers_mut().insert(header::CACHE_CONTROL, value);
+        }
+        return response;
+    }
+    let Some(full) = state.storage.path(path) else { return not_found() };
+    let Ok(meta) = tokio::fs::metadata(&full).await else { return not_found() };
+    if !meta.is_file() || path.ends_with(".tmp") {
+        return not_found();
+    }
+    let len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map_or(Ranged::Whole, |r| byte_range(r, len));
+    let read = tokio::task::spawn_blocking(move || {
+        let mut file = std::fs::File::open(full)?;
+        read_selected(&mut file, range, len)
+    })
+    .await;
+    let Ok(Ok((status, body, content_range))) = read else { return not_found() };
     let modified =
         meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
     let mut response = Response::new(Body::from(body));
@@ -205,10 +272,10 @@ pub(in crate::map_storage) async fn maps(State(state): State<AppState>, headers:
         None => return crate::map_storage::invalid_domain(),
     };
     // The tenant's maps only, named as it sees them.
-    let list: serde_json::Map<String, Value> = state
-        .storage
-        .wam_list()
-        .await
+    let Ok(entries) = state.storage.wam_list(&dir).await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let list: serde_json::Map<String, Value> = entries
         .into_iter()
         .filter_map(|(rel, entry)| Some((rel.strip_prefix(dir.as_str())?.to_owned(), entry)))
         .collect();
@@ -251,7 +318,7 @@ fn find_file(wam: &Value, path: &str) -> Option<Vec<String>> {
 }
 
 /// `GET /private/files/*?token=`: a file the editor uploaded, for a holder of a mapStorageJwt whose map links
-/// to it, and who may read the area it is in. The map is read from disk: a link just added may need a moment.
+/// to it, and who may read the area it is in. The persisted map is checked: a link just added may need a moment.
 pub(in crate::map_storage) async fn private_file(
     State(state): State<AppState>,
     Query(q): Query<TokenQuery>,
@@ -298,6 +365,77 @@ pub(in crate::map_storage) async fn private_file_method(State(state): State<AppS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn s3_stream_holds_the_permit_until_consumed_or_dropped() {
+        let capacity = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let file = || {
+            GetObjectOutput::builder()
+                .body(vec![1u8, 2, 3].into())
+                .content_type("audio/example")
+                .content_length(3)
+                .content_range("bytes 2-4/10")
+                .build()
+        };
+        let permit = capacity.clone().try_acquire_owned().unwrap();
+        let response = object_response("/audio.custom", None, file(), permit);
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/example");
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "3");
+        assert_eq!(capacity.available_permits(), 0);
+        let bytes = axum::body::to_bytes(response.into_body(), 3).await.unwrap();
+        assert_eq!(&bytes[..], &[1, 2, 3]);
+        let permit = capacity.clone().try_acquire_owned().unwrap();
+        let response = object_response("/scene.tmj", None, file(), permit);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json; charset=utf-8");
+        drop(response);
+        assert_eq!(capacity.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn s3_weak_etag_lists_are_forwarded_and_checked_when_the_provider_ignores_them() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static(r#"W/"old", W/"current""#));
+        let tags = request_tags(&headers);
+        assert_eq!(tags.as_deref(), Some(r#""old", "current""#));
+        let capacity = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let object = GetObjectOutput::builder().e_tag(r#""current""#).content_length(12).build();
+        let permit = capacity.clone().try_acquire_owned().unwrap();
+        let response = object_response("/scene.tmj", tags.as_deref(), object, permit);
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(response.headers()[header::ETAG], r#""current""#);
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(capacity.available_permits(), 1);
+        assert!(axum::body::to_bytes(response.into_body(), 0).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn s3_missing_assets_are_not_cached_and_failed_listings_do_not_report_empty_maps() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let mock =
+            axum::Router::new().fallback(|| async { (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>") });
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_ACCESS_KEY_ID", "example"),
+            ("AWS_SECRET_ACCESS_KEY", "example"),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_URL", &endpoint),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let path = "/image-12345678.png";
+        let response = serve(&state, path, path, &HeaderMap::new()).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let response = maps(State(state), HeaderMap::new()).await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        server.abort();
+    }
 
     #[test]
     fn a_multibyte_name_is_not_mistaken_for_a_hash_and_does_not_panic() {
