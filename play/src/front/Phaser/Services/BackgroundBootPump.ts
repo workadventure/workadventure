@@ -14,9 +14,15 @@ const GIVE_UP_AFTER = 60_000;
  * path as always, only the clock changes. While the interval drives, Phaser's own clock is put to
  * sleep and woken as soon as a frame arrives, so the loop only ever has one driver.
  *
+ * `isDone` ends the pump early: by default once the world is reached. The desktop mini window also uses it
+ * to walk the player to their desk while the world window is hidden.
+ *
  * Returns a function that stops the pump; it is safe to call more than once.
  */
-export function startBackgroundBootPump(game: Game): () => void {
+export function startBackgroundBootPump(
+    game: Game,
+    isDone: () => boolean = () => get(gameSceneIsLoadedStore),
+): () => void {
     const loop = game.loop;
     const startedAt = performance.now();
     let lastFrameAt = startedAt;
@@ -54,7 +60,7 @@ export function startBackgroundBootPump(game: Game): () => void {
     pump = setInterval(() => {
         const now = performance.now();
         // Give up on a user parked on a name or woka screen that no tick can get past.
-        if (get(gameSceneIsLoadedStore) || now - startedAt > GIVE_UP_AFTER) {
+        if (isDone() || now - startedAt > GIVE_UP_AFTER) {
             stop();
             return;
         }

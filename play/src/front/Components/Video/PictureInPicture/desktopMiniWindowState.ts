@@ -15,6 +15,8 @@ import { currentPlayerWokaStore } from "../../../Stores/CurrentPlayerWokaStore";
 import { chatVisibilityStore, isMatrixChatEnabledStore } from "../../../Stores/ChatStore";
 import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
+import { startBackgroundBootPump } from "../../../Phaser/Services/BackgroundBootPump";
+import { isInsidePersonalAreaStore, personalAreaDataStore } from "../../../Stores/PersonalDeskStore";
 import { CharacterLayerManager } from "../../../Phaser/Entity/CharacterLayerManager";
 import type { PlayerInterface } from "../../../Phaser/Game/PlayerInterface";
 import {
@@ -230,6 +232,27 @@ export function locateUser(userId: string): void {
     if (!player) return;
     const scene = gameManager.getCurrentGameScene();
     scene.connection?.emitAskPosition(player.userUuid, scene.roomUrl, AskPositionMessage_AskType.MOVE, player.userId);
+}
+
+/** Where the user's personal desk is: none claimed, the user is at it, or elsewhere. */
+export const miniWindowDeskStore: Readable<"none" | "here" | "away"> = derived(
+    [personalAreaDataStore, isInsidePersonalAreaStore],
+    ([desk, inside]) => (desk === null ? "none" : inside ? "here" : "away"),
+);
+
+/** Walk to the personal desk, like the map menu's "Go to my desk": resolves when the player gets there. */
+export async function walkToMyDesk(): Promise<void> {
+    const scene = gameManager.getCurrentGameScene();
+    // The world window is usually hidden behind the mini window, and a hidden window gets no frames: without a
+    // clock of its own, the player would only set off once the user comes back to it.
+    let arrived = false;
+    const stopPump = startBackgroundBootPump(scene.game, () => arrived);
+    try {
+        await scene.walkToPersonalDesk();
+    } finally {
+        arrived = true;
+        stopPump();
+    }
 }
 
 /** Invite someone to a meeting, like the app's user list (antispam rules in InviteManager). */
