@@ -626,3 +626,101 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     assert!(seen.contains("\"user_id\":\"@gone:d\""), "{seen}");
     assert!(seen.contains("kick {\"reason\":\"kick\",\"user_id\":\"@admin:d\"}"), "{seen}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn space_relays_transient_screen_events_but_persists_only_authorized_annotations() {
+    use pb::answer_message::Answer;
+    use pb::client_to_server_message::Message as M;
+    use pb::screen_annotation_event::Operation;
+    use pb::space_event::Event;
+    use pb::space_state_query::Query as Q;
+
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/annotations.json";
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room, "Bob", 3000, 3000).await;
+    for (bot, inbox) in [(&mut alice, &mut ia), (&mut bob, &mut ib)] {
+        let q = bot.join_space("hall", &MEDIA).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(q)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+        let init = inbox.expect(WAIT, state_patch).await.unwrap();
+        assert_eq!(init[0]["value"]["annotations"], serde_json::json!({}));
+        inbox.clear();
+    }
+    let target = alice.space_user_id();
+    alice
+        .send(M::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+            space_name: "hall".into(),
+            user: Some(pb::SpaceUser { screen_sharing_state: true, ..Default::default() }),
+            update_mask: Some(prost_types::FieldMask { paths: vec!["screenSharingState".into()] }),
+        }))
+        .await
+        .unwrap();
+
+    let stroke = pb::ScreenAnnotationElement {
+        id: "stroke".into(),
+        author_user_id: "forged".into(),
+        tool: "pen".into(),
+        color: "#ff0000".into(),
+        width: 0.01,
+        points: vec![pb::ScreenAnnotationPoint { x: 0.25, y: 0.5 }],
+    };
+    let draft = Event::ScreenAnnotation(pb::ScreenAnnotationEvent {
+        target_user_id: target.clone(),
+        operation: Some(Operation::Draft(pb::ScreenAnnotationElement { tool: "pointer".into(), ..stroke.clone() })),
+    });
+    let effect = Event::PresenterEffect(pb::PresenterEffectEvent {
+        target_user_id: target.clone(),
+        tool: "laser".into(),
+        x: 0.5,
+        y: 0.5,
+        active: true,
+        ..Default::default()
+    });
+    for event in [draft, effect] {
+        alice
+            .send(M::PublicEvent(pb::PublicEventFrontToPusher {
+                space_name: "hall".into(),
+                space_event: Some(pb::SpaceEvent { event: Some(event.clone()) }),
+            }))
+            .await
+            .unwrap();
+        ib.expect(WAIT, |message| match message {
+            Incoming::Sub(Sub::PublicEvent(e))
+                if e.sender_user_id == target && e.space_event.as_ref()?.event.as_ref() == Some(&event) =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    }
+    let missing =
+        Q::UpsertScreenAnnotation(pb::UpsertScreenAnnotationQuery { target_user_id: target.clone(), element: None });
+    let q = bob.query(state_query("hall", missing)).await.unwrap();
+    assert!(
+        matches!(ib.expect(WAIT, answer_to(q)).await.unwrap(), Answer::Error(e) if e.message.contains("Missing annotation element"))
+    );
+    let upsert = Q::UpsertScreenAnnotation(pb::UpsertScreenAnnotationQuery {
+        target_user_id: target.clone(),
+        element: Some(stroke),
+    });
+    let q = bob.query(state_query("hall", upsert.clone())).await.unwrap();
+    assert!(matches!(ib.expect(WAIT, answer_to(q)).await.unwrap(), Answer::Error(_)));
+    assert!(ib.seen().iter().all(|m| state_patch(m).is_none()));
+
+    let allow = Q::SetScreenAnnotationOthersAllowed(pb::SetScreenAnnotationOthersAllowedQuery { allowed: true });
+    let q = alice.query(state_query("hall", allow)).await.unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let q = bob.query(state_query("hall", upsert)).await.unwrap();
+    assert!(matches!(ib.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let patch = ia.expect(WAIT, |m| state_patch(m).filter(|p| p[0]["value"]["id"] == "stroke")).await.unwrap();
+    assert_eq!(patch[0]["value"]["authorUserId"], bob.space_user_id());
+    assert_eq!(patch[0]["value"]["points"][0]["x"], 0.25);
+
+    let clear = Q::ClearScreenAnnotations(pb::ClearScreenAnnotationsQuery {});
+    let q = alice.query(state_query("hall", clear)).await.unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let deletion = ib.expect(WAIT, |m| state_patch(m).filter(|patch| patch[0]["op"] == "remove")).await.unwrap();
+    assert_eq!(deletion[0]["path"], patch[0]["path"]);
+}

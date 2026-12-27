@@ -9,7 +9,7 @@ use prost::encoding::{WireType, encode_key, encode_varint, encoded_len_varint};
 use wa_core::geometry::{Direction, Position, Viewport};
 use wa_core::room::{Group, User};
 use wa_core::space::{ClientField, ClientPatch, SpaceUser, SpaceUserField};
-use wa_core::space_state::StateQuery;
+use wa_core::space_state::{ScreenAnnotationElement, ScreenAnnotationPoint, StateQuery};
 use wa_core::user::{Availability, DetailsChange, PlayerVariable, Say, Texture};
 use wa_proto::messages as pb;
 
@@ -482,11 +482,24 @@ pub(crate) fn state_query(query: Option<pb::space_state_query::Query>) -> Result
         Q::AnswerQuestion(q) => StateQuery::AnswerQuestion(q.question_id),
         Q::DeleteQuestion(q) => StateQuery::DeleteQuestion(q.question_id),
         Q::SetKind(q) => StateQuery::SetKind(q.kind),
-        // Screen annotations (master efb70df99d): not ported yet, refused explicitly rather than half-applied.
-        Q::SetScreenAnnotationOthersAllowed(_)
-        | Q::UpsertScreenAnnotation(_)
-        | Q::RemoveScreenAnnotation(_)
-        | Q::ClearScreenAnnotations(_) => return Err("Screen annotations are not supported by this server yet"),
+        Q::SetScreenAnnotationOthersAllowed(q) => StateQuery::SetScreenAnnotationOthersAllowed(q.allowed),
+        Q::UpsertScreenAnnotation(q) => {
+            let element = q.element.ok_or("Missing annotation element")?;
+            StateQuery::UpsertScreenAnnotation {
+                target_user_id: q.target_user_id,
+                element: ScreenAnnotationElement {
+                    id: element.id,
+                    tool: element.tool,
+                    color: element.color,
+                    width: element.width,
+                    points: element.points.into_iter().map(|p| ScreenAnnotationPoint { x: p.x, y: p.y }).collect(),
+                },
+            }
+        }
+        Q::RemoveScreenAnnotation(q) => {
+            StateQuery::RemoveScreenAnnotation { target_user_id: q.target_user_id, element_id: q.element_id }
+        }
+        Q::ClearScreenAnnotations(_) => StateQuery::ClearScreenAnnotations,
     })
 }
 

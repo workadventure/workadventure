@@ -733,10 +733,9 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                             continue;
                         }
                     }
-                    Some(E::SpaceMessageReaction(_)) => {}
-                    // Screen annotations and presenter effects (master efb70df99d): not ported yet. Not relayed,
-                    // since relaying would skip the "others may annotate" rule the TypeScript back applies.
-                    Some(E::ScreenAnnotation(_) | E::PresenterEffect(_)) => continue,
+                    // As in SpaceToFrontDispatcher, viewers filter transient drafts and effects by sender.
+                    // Finished annotations go through state_query with server-side permissions.
+                    Some(E::SpaceMessageReaction(_) | E::ScreenAnnotation(_) | E::PresenterEffect(_)) => {}
                     None => continue,
                 }
                 let frame = wire::sub(pb::sub_message::Message::PublicEvent(pb::PublicEvent {
@@ -852,6 +851,7 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({
+                "annotations": {},
                 "raisedHands": [],
                 "floorHolders": [],
                 "recording": {"recording": false, "recorder": null, "status": "idle"},
