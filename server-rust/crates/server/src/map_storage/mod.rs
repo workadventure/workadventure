@@ -525,7 +525,10 @@ async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response>
     let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty());
     let on = |k: &str| env(k).is_some_and(|v| v == "true" || v == "1");
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let basic = on("ENABLE_BASIC_AUTHENTICATION")
+    // The deprecated selector enables one strategy alongside the individual flags.
+    let legacy = env("AUTHENTICATION_STRATEGY").map(String::as_str);
+    let bearer_enabled = on("ENABLE_BEARER_AUTHENTICATION") || legacy == Some("Bearer");
+    let basic = (on("ENABLE_BASIC_AUTHENTICATION") || legacy == Some("Basic"))
         && auth
             .strip_prefix("Basic ")
             .and_then(|e| base64::engine::general_purpose::STANDARD.decode(e.trim()).ok())
@@ -536,10 +539,9 @@ async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response>
                 decoded == format!("{user}:{password}").into_bytes()
             });
     let token = auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty());
-    let mut bearer = on("ENABLE_BEARER_AUTHENTICATION")
-        && token.is_some_and(|t| env("AUTHENTICATION_TOKEN").is_some_and(|e| e == t));
+    let mut bearer = bearer_enabled && token.is_some_and(|t| env("AUTHENTICATION_TOKEN").is_some_and(|e| e == t));
     // A26: another bearer may be one the admin knows, for this domain.
-    if on("ENABLE_BEARER_AUTHENTICATION")
+    if bearer_enabled
         && !bearer
         && let (Some(t), Some(validator)) = (token, env("AUTHENTICATION_VALIDATOR_URL"))
     {

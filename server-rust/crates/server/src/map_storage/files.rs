@@ -110,6 +110,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_authentication_selector_only_enables_the_configured_scheme() {
+        for (strategy, allowed, denied) in
+            [("Basic", "Basic dTpw", "Bearer expected-token"), ("Bearer", "Bearer expected-token", "Basic dTpw")]
+        {
+            let state = test_state(&[
+                ("ENABLE_BEARER_AUTHENTICATION", "false"),
+                ("AUTHENTICATION_STRATEGY", strategy),
+                ("AUTHENTICATION_USER", "u"),
+                ("AUTHENTICATION_PASSWORD", "p"),
+            ]);
+            for (auth, status) in [(allowed, StatusCode::FOUND), (denied, StatusCode::UNAUTHORIZED)] {
+                let request =
+                    Request::builder().uri("/").header(header::AUTHORIZATION, auth).body(Body::empty()).unwrap();
+                assert_eq!(any(State(state.clone()), request).await.status(), status);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn root_requires_authentication_and_redirects_to_the_prefixed_ui() {
         let state = test_state(&[("PATH_PREFIX", "/map-storage/")]);
         let denied = any(State(state.clone()), Request::new(Body::empty())).await;
