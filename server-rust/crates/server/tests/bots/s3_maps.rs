@@ -77,6 +77,10 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
 }
 
 async fn setup() -> (String, wa_server::AppState, Bucket) {
+    setup_scoped(false).await
+}
+
+async fn setup_scoped(scoped: bool) -> (String, wa_server::AppState, Bucket) {
     let bucket = Bucket::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -86,6 +90,7 @@ async fn setup() -> (String, wa_server::AppState, Bucket) {
         ("SECRET_KEY", "test"),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
         ("AUTHENTICATION_TOKEN", "token"),
+        ("USE_DOMAIN_NAME_IN_PATH", if scoped { "true" } else { "false" }),
         ("AWS_BUCKET", "maps"),
         ("AWS_ACCESS_KEY_ID", "fixture"),
         ("AWS_SECRET_ACCESS_KEY", "fixture"),
@@ -209,4 +214,46 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
         (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().unwrap().to_string()).collect();
     names.sort_unstable();
     assert_eq!(names, ["a.tmj", "a.wam", "nested/b.tmj", "nested/b.wam"]);
+}
+
+#[tokio::test]
+async fn tenant_writes_invalidate_only_their_own_room_and_never_list_another_domain() {
+    let (maps, state, bucket) = setup_scoped(true).await;
+    let client = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let path = "office.wam";
+    let a = "a.test/office.wam";
+    let b = "b.test/office.wam";
+    let generation = state.storage.generation(a);
+    let other = state.storage.generation(b);
+    bucket.lock().insert(b.into(), WAM.replace("Office", "Other").into_bytes());
+    client
+        .put(format!("{maps}/{path}"))
+        .bearer_auth("token")
+        .header("x-map-storage-host", "A.test:1234")
+        .body(WAM)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(state.storage.generation(a) > generation);
+    assert_eq!(state.storage.generation(b), other);
+    let index = |domain| client.get(format!("{maps}/maps")).header("x-forwarded-host", domain);
+    for (domain, expected) in [("a.test", "Office"), ("b.test", "Other")] {
+        let list = index(domain).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+        assert_eq!(list["maps"].as_object().unwrap().len(), 1);
+        assert_eq!(list["maps"][path]["metadata"]["name"], expected);
+    }
+    assert_eq!(index(".").send().await.unwrap().status(), StatusCode::BAD_REQUEST);
+    client
+        .delete(format!("{maps}/"))
+        .header("x-map-storage-host", "a.test")
+        .bearer_auth("token")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(!bucket.lock().contains_key(a));
+    assert!(bucket.lock().contains_key(b));
 }
