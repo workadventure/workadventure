@@ -803,6 +803,11 @@
           "type": "string",
           "const": "tutorial.simulatedUser",
           "description": "Video of the tutorial's fake user"
+        },
+        {
+          "type": "string",
+          "const": "meetingBar.annotate",
+          "description": "Pencil of the desktop app's meeting bar"
         }
       ]
     },
@@ -892,6 +897,11 @@
           "type": "string",
           "const": "goLive",
           "description": "Go live window"
+        },
+        {
+          "type": "string",
+          "const": "meetingBar",
+          "description": "Desktop app's meeting bar (while sharing the screen)"
         }
       ]
     },
@@ -1045,6 +1055,11 @@
           "type": "string",
           "const": "wa.conversation.annotate",
           "description": "Tip: drawing on a shared screen"
+        },
+        {
+          "type": "string",
+          "const": "wa.conversation.desktopAnnotate",
+          "description": "Tip: drawing on one's shared screen (desktop app)"
         },
         {
           "type": "string",

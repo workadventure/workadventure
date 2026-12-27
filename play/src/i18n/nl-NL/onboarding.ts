@@ -55,6 +55,7 @@ export default {
         inUserList: "In de gebruikerslijst",
         inChat: "In de chat",
         inWokaMenu: "Als je op iemand op de kaart klikt",
+        inMeetingBar: "In de balk van de desktop-app, terwijl je je scherm deelt",
         notHere: "Hier nu niet beschikbaar",
         remindMe: "Herinner me",
         showTips: "Tips automatisch tonen",
@@ -97,6 +98,10 @@ export default {
         annotate: {
             title: "Teken op het gedeelde scherm",
             text: "Klik op het potlood om iets aan te wijzen of te tekenen. Iedereen in het gesprek ziet het live.",
+        },
+        desktopAnnotate: {
+            title: "Teken op wat je deelt",
+            text: "Klik op het potlood om iets aan te wijzen of op je scherm te tekenen: wie kijkt, ziet het live. Dit werkt op een heel scherm: deel je een venster, kies dan een scherm via **…** > **{switchShare}**.",
         },
         raiseHand: {
             title: "Vraag het woord",

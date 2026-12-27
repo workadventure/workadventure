@@ -69,6 +69,8 @@ export function anchorPlace(anchor: OnboardingAnchor): string {
             return ll.inChat();
         case "wokaMenu":
             return ll.inWokaMenu();
+        case "meetingBar":
+            return ll.inMeetingBar();
         default:
             return ll.notHere();
     }
@@ -130,6 +132,10 @@ export function revealAnchor(anchor: OnboardingAnchor): boolean {
 export function onboarding(anchor: OnboardingAnchor): Attachment<HTMLElement> {
     return (node) => {
         const onClick = () => {
+            // A greyed-out button does nothing: it neither completes the step nor counts as a use.
+            if (node.getAttribute("aria-disabled") === "true") {
+                return;
+            }
             // A subscriber may end its step: `next()` only reaches the subscribers of the moment, so the next step,
             // subscribed meanwhile, does not get this same click.
             anchorClicked.next(anchor);
@@ -148,19 +154,29 @@ export function onboarding(anchor: OnboardingAnchor): Attachment<HTMLElement> {
 
         // Mounted is not visible: the action bar keeps the buttons that do not fit mounted in a clipped row.
         // With the viewport as root, the observer accounts for clipping by overflow-hidden ancestors and display: none.
+        // From the node's own window, for a node in a desktop child window (the meeting bar): an observer of this page
+        // does not see it. After a microtask: Svelte builds the node in this page's document, then inserts it.
         let observer: IntersectionObserver | undefined;
-        if (typeof IntersectionObserver === "undefined") {
-            setVisible(anchor, node, true);
-        } else {
-            observer = new IntersectionObserver((entries) => {
+        let stopped = false;
+        queueMicrotask(() => {
+            if (stopped) {
+                return;
+            }
+            const view = node.ownerDocument.defaultView ?? window;
+            if (typeof view.IntersectionObserver === "undefined") {
+                setVisible(anchor, node, true);
+                return;
+            }
+            observer = new view.IntersectionObserver((entries) => {
                 for (const entry of entries) {
                     setVisible(anchor, node, entry.isIntersecting);
                 }
             });
             observer.observe(node);
-        }
+        });
 
         return () => {
+            stopped = true;
             node.removeEventListener("click", onClick, { capture: true });
             mountedNodes.get(anchor)?.delete(node);
             observer?.disconnect();
