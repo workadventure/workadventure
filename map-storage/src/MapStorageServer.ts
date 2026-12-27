@@ -391,9 +391,8 @@ const mapStorageServer: MapStorageServer = {
                     }
                     case "deleteCustomEntityMessage": {
                         const deleteCustomEntityMessage = editMapMessage.deleteCustomEntityMessage;
-                        // This check must happen before the command runs: DeleteCustomEntityCommand.execute()
-                        // mutates the in-memory WAM before touching the collection file, so throwing from
-                        // deeper down would leave map-storage with a corrupted WAM.
+                        // This check must happen before the command runs: the command does not check any right
+                        // before it changes the collection file and the in-memory WAM.
                         await assertUserCanEditCustomEntity(
                             mapUrl,
                             deleteCustomEntityMessage.id,
