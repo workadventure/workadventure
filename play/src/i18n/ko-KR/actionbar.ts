@@ -113,7 +113,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         audioManager: {
             title: "주변 소리 볼륨",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+            desc: "맵의 주변 소리(음악, 효과음) 볼륨을 조절합니다.",
             pause: "오디오 일시정지를 위해 여기를 클릭하세요",
             play: "오디오 재생을 위해 여기를 클릭하세요",
             stop: "오디오 중지를 위해 여기를 클릭하세요",

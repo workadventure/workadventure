@@ -112,7 +112,7 @@ const actionbar: BaseTranslation = {
         },
         audioManager: {
             title: "Ambient sounds volume",
-            desc: "Configure the audio volume to click here.",
+            desc: "Adjust the volume of the map's ambient sounds (music, sound effects).",
             pause: "Click here to pause audio",
             play: "Click here to play audio",
             stop: "Click here to stop audio",

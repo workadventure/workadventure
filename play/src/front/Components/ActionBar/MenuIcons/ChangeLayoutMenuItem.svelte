@@ -26,7 +26,7 @@
     dataTestId="changeLayout"
 >
     <!--            tooltipTitle={$LL.actionbar.help.changeLayout.title()}
-                tooltipDesc={$LL.actionbar.help.changeLayout.desc()} -->
+                desc={$LL.actionbar.help.changeLayout.desc()} -->
 
     {#if $embedScreenLayoutStore === LayoutMode.Presentation}
         <svg

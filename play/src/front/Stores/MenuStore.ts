@@ -272,7 +272,6 @@ export interface CustomButtonActionBarDescriptor {
     id: string;
     label?: string | undefined;
     tooltipTitle?: string | undefined;
-    tooltipDesc?: string | undefined;
     imageSrc?: string | undefined;
     state: "normal" | "active" | "forbidden" | "disabled";
     bgColor?: string | undefined;

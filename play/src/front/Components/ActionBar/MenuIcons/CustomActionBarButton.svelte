@@ -25,7 +25,6 @@
     {@attach onboarding(`actionBar.custom.${button.id}`)}
     label={button.label}
     tooltipTitle={button.tooltipTitle}
-    tooltipDesc={button.tooltipDesc}
     bgColor={button.bgColor}
     textColor={button.textColor}
     hasImage={!!button.imageSrc}
