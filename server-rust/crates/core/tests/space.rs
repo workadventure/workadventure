@@ -753,3 +753,110 @@ fn a_worlds_own_threshold_replaces_the_servers() {
     // No threshold of its own: MAX_USERS_FOR_WEBRTC.
     assert_eq!(pair(server.with_world_threshold(None)), Comm::WebRtc);
 }
+
+mod annotations {
+    use super::*;
+    use wa_core::space_state::{ScreenAnnotationElement, ScreenAnnotationPoint};
+
+    fn setup() -> (Space, Rec) {
+        let mut s = space(FilterType::AllUsers);
+        let mut r = Rec::default();
+        let mut host = user("host");
+        host.screen_sharing_state = true;
+        for u in [host, user("guest"), user("other")] {
+            s.join(FilterType::AllUsers, u, &mut r).unwrap();
+        }
+        (s, r)
+    }
+
+    fn stroke(id: &str) -> ScreenAnnotationElement {
+        ScreenAnnotationElement {
+            id: id.into(),
+            tool: "pen".into(),
+            color: "#fff".into(),
+            width: 0.01,
+            points: vec![ScreenAnnotationPoint { x: 0.5, y: 0.25 }],
+        }
+    }
+
+    fn draw(element: ScreenAnnotationElement) -> StateQuery {
+        StateQuery::UpsertScreenAnnotation { target_user_id: "host".into(), element }
+    }
+
+    #[test]
+    fn guest_drawing_requires_permission_and_only_the_author_can_edit() {
+        let (mut s, mut r) = setup();
+        assert!(query(&mut s, &mut r, "guest", draw(stroke("a"))).is_err());
+        assert!(s.state().annotations.is_empty());
+        query(&mut s, &mut r, "host", StateQuery::SetScreenAnnotationOthersAllowed(true)).unwrap();
+        query(&mut s, &mut r, "guest", draw(stroke("a"))).unwrap();
+        let mut revised = stroke("a");
+        revised.tool = "line".into();
+        assert!(query(&mut s, &mut r, "host", draw(revised.clone())).is_err());
+        s.state_query("guest", draw(revised), 2000, &mut String::new, &mut r).unwrap();
+        let patch = serde_json::to_value(r.state.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            patch["annotations"]["host"],
+            serde_json::json!({
+                "othersAllowed":true, "elements":{"a":{
+                    "id":"a","authorUserId":"guest","at":1000,"tool":"line","color":"#fff",
+                    "width":0.01_f32,"points":[{"x":0.5,"y":0.25}]
+                }}
+            })
+        );
+        let erase = StateQuery::RemoveScreenAnnotation { target_user_id: "host".into(), element_id: "a".into() };
+        assert!(query(&mut s, &mut r, "other", erase.clone()).is_err());
+        query(&mut s, &mut r, "host", erase).unwrap();
+        assert!(s.state().annotations["host"].elements.is_empty());
+    }
+
+    #[test]
+    fn clearing_preserves_permission_but_stopping_or_leaving_forgets_the_share() {
+        let (mut s, mut r) = setup();
+        query(&mut s, &mut r, "host", StateQuery::SetScreenAnnotationOthersAllowed(true)).unwrap();
+        query(&mut s, &mut r, "guest", draw(stroke("a"))).unwrap();
+        query(&mut s, &mut r, "host", StateQuery::ClearScreenAnnotations).unwrap();
+        assert!(s.state().annotations["host"].elements.is_empty());
+        assert!(s.state().annotations["host"].others_allowed);
+        s.update_from_client("host", &client_patch(&[(ClientField::ScreenSharingState, false)]), &mut r);
+        assert!(s.state().annotations.is_empty());
+        assert!(query(&mut s, &mut r, "host", draw(stroke("b"))).is_err());
+        s.update_from_client("host", &client_patch(&[(ClientField::ScreenSharingState, true)]), &mut r);
+        query(&mut s, &mut r, "host", draw(stroke("c"))).unwrap();
+        s.leave("host", &mut r);
+        assert!(r.state.unwrap().annotations.is_empty());
+    }
+
+    #[test]
+    fn drafts_and_out_of_schema_strokes_never_enter_the_state() {
+        let (mut s, mut r) = setup();
+        for invalid in [
+            ScreenAnnotationElement { tool: "pointer".into(), ..stroke("x") },
+            ScreenAnnotationElement { tool: "highlight".into(), ..stroke("x") },
+            ScreenAnnotationElement { tool: "text".into(), ..stroke("x") },
+            ScreenAnnotationElement { width: f32::NAN, ..stroke("x") },
+            ScreenAnnotationElement { width: 0.051, ..stroke("x") },
+            ScreenAnnotationElement { color: "".into(), ..stroke("x") },
+            ScreenAnnotationElement { points: vec![], ..stroke("x") },
+            ScreenAnnotationElement { points: vec![ScreenAnnotationPoint { x: 0., y: f32::INFINITY }], ..stroke("x") },
+            ScreenAnnotationElement { points: vec![ScreenAnnotationPoint { x: 0., y: 1. }; 5001], ..stroke("x") },
+            stroke(&"😀".repeat(101)),
+        ] {
+            assert!(query(&mut s, &mut r, "host", draw(invalid)).is_err());
+        }
+        assert!(s.state().annotations.is_empty());
+    }
+
+    #[test]
+    fn the_oldest_stroke_is_evicted_even_on_timestamp_ties() {
+        let (mut s, mut r) = setup();
+        query(&mut s, &mut r, "host", draw(stroke("z"))).unwrap();
+        for i in 0..500 {
+            query(&mut s, &mut r, "host", draw(stroke(&format!("a{i}")))).unwrap();
+        }
+        let elements = &s.state().annotations["host"].elements;
+        assert_eq!(elements.len(), 500);
+        assert!(!elements.contains_key("z"));
+        assert!(elements.contains_key("a0"));
+    }
+}

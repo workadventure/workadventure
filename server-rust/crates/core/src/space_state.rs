@@ -6,11 +6,35 @@
 //! generator does not bound arrays and integers, so those checks are written here. Lengths are counted in
 //! characters, zod counts UTF-16 units: a text made of emoji may be up to twice as long as on the TypeScript server.
 
+mod annotations;
 mod generated;
 
 use std::num::NonZeroU64;
 
+pub use annotations::{ScreenAnnotation, ScreenAnnotationElement, ScreenAnnotationPoint, StoredAnnotation};
 pub use generated::*;
+
+/// Keep the generated base and the screen-share state in the same JSON object.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub struct SpaceState {
+    #[serde(flatten)]
+    base: generated::SpaceState,
+    #[serde(default)]
+    pub annotations: std::collections::BTreeMap<String, ScreenAnnotation>,
+}
+
+impl std::ops::Deref for SpaceState {
+    type Target = generated::SpaceState;
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
+}
+
+impl std::ops::DerefMut for SpaceState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.base
+    }
+}
 
 use crate::space::{FilterType, SpaceUser};
 
@@ -22,12 +46,15 @@ const SENDER_NAME_MAX: usize = 256;
 /// `emptySpaceState()`.
 pub fn empty() -> SpaceState {
     SpaceState {
-        kind: None,
-        raised_hands: Vec::new(),
-        floor_holders: Vec::new(),
-        recording: RecordingState { recording: false, recorder: None, status: RecordingStatus::Idle },
-        polls: Default::default(),
-        questions: Default::default(),
+        annotations: Default::default(),
+        base: generated::SpaceState {
+            kind: None,
+            raised_hands: Vec::new(),
+            floor_holders: Vec::new(),
+            recording: RecordingState { recording: false, recorder: None, status: RecordingStatus::Idle },
+            polls: Default::default(),
+            questions: Default::default(),
+        },
     }
 }
 
@@ -47,6 +74,10 @@ pub enum StateQuery {
     AnswerQuestion(String),
     DeleteQuestion(String),
     SetKind(String),
+    SetScreenAnnotationOthersAllowed(bool),
+    UpsertScreenAnnotation { target_user_id: String, element: ScreenAnnotationElement },
+    RemoveScreenAnnotation { target_user_id: String, element_id: String },
+    ClearScreenAnnotations,
 }
 
 /// What a query sees of its space.
@@ -238,6 +269,22 @@ pub(crate) fn apply(state: &mut SpaceState, ctx: &mut Ctx<'_>, query: StateQuery
             state.questions.remove(&question_id);
         }
 
+        StateQuery::SetScreenAnnotationOthersAllowed(allowed) => {
+            state.annotations.entry(sender.space_user_id.clone()).or_default().others_allowed = allowed;
+        }
+        StateQuery::UpsertScreenAnnotation { target_user_id, element } => {
+            annotations::upsert(state, ctx, target_user_id, element)?;
+        }
+        StateQuery::RemoveScreenAnnotation { target_user_id, element_id } => {
+            if let Some(screen) = state.annotations.get_mut(&target_user_id) {
+                screen.remove(&sender.space_user_id, &target_user_id, &element_id)?;
+            }
+        }
+        StateQuery::ClearScreenAnnotations => {
+            if let Some(screen) = state.annotations.get_mut(&sender.space_user_id) {
+                screen.elements.clear();
+            }
+        }
         StateQuery::SetKind(kind) => {
             state.kind = Some(kind.parse().map_err(|_| "Invalid space kind")?);
         }
@@ -269,6 +316,7 @@ fn question<'a>(state: &'a mut SpaceState, id: &str) -> Result<&'a mut Proximity
 
 /// A member left: no ghost entry in the queue, nor in the host's "take back" panel.
 pub(crate) fn forget(state: &mut SpaceState, id: &str) {
+    state.annotations.remove(id);
     state.raised_hands.retain(|e| *e.space_user_id != id);
     state.floor_holders.retain(|e| *e.space_user_id != id);
 }

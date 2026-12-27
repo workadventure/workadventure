@@ -3,7 +3,9 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
 import * as s from "../../libs/shared-utils/src/SpaceState/SpaceState";
 
-const schema = zodToJsonSchema(s.spaceStateSchema, {
+// The generated base is flattened alongside the typed screen annotations, which also
+// track insertion order for eviction (crates/core/src/space_state/annotations.rs).
+const schema = zodToJsonSchema(s.spaceStateSchema.omit({ annotations: true }), {
     name: "SpaceState",
     // Named definitions become named Rust types instead of SpaceStatePollsValueAnswersItem...
     definitions: {

@@ -214,6 +214,14 @@ impl Space {
         if applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
             self.evaluate(sink);
         }
+        if before.screen_sharing_state
+            && self.member(id).is_some_and(|after| !after.screen_sharing_state)
+            && self.state.annotations.contains_key(id)
+        {
+            self.update_state(sink, |s| {
+                s.annotations.remove(id);
+            });
+        }
         if stopped_streaming {
             self.update_state(sink, |s| space_state::stopped_streaming(s, id));
         }
