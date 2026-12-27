@@ -62,7 +62,7 @@ pub async fn tmj(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> R
     tmj_from_details(app, details.as_ref().unwrap_or(&empty_details), wam).await
 }
 
-async fn tmj_from_details(
+pub(crate) async fn tmj_from_details(
     app: &AppState,
     details: &serde_json::Value,
     wam: Option<(&str, &Wam)>,

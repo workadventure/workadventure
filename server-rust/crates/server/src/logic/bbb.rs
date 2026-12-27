@@ -118,7 +118,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, api).await });
         let vars = [("SECRET_KEY".to_owned(), "test".to_owned())].into_iter().collect();
         let app = AppState::new(Config::load(Env::new(vars)).unwrap());
-        let settings = Settings { url: &url, secret: "example" };
+        let settings = Settings { url: &url, secret: "example", issuer: None };
         let mut query =
             JoinBbbMeetingQuery { meeting_id: "abc".into(), meeting_name: "Café & tea".into(), ..Default::default() };
         for (moderator, checksum) in

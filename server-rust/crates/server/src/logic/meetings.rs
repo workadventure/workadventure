@@ -1,0 +1,126 @@
+//! Room-specific conference credentials stay on the server.
+use super::{AppState, bbb, pb};
+use crate::{room_map, session::SessionInfo};
+use pb::{answer_message::Answer, query_message::Query};
+use serde_json::{Value, json};
+use wa_core::wam::{Wam, meeting_tag};
+
+pub(super) struct Settings<'a> {
+    pub(super) url: &'a str,
+    pub(super) secret: &'a str,
+    pub(super) issuer: Option<&'a str>,
+}
+
+fn settings<'a>(
+    details: &'a Value,
+    env: &'a std::collections::HashMap<String, String>,
+    jitsi: bool,
+) -> Option<Settings<'a>> {
+    let provider = if jitsi { "jitsi" } else { "bbb" };
+    let data = &details["thirdParty"][provider];
+    let get = |field: &str, key: &str| {
+        (if data.is_null() { env.get(key).map(String::as_str) } else { data[field].as_str() }).filter(|v| !v.is_empty())
+    };
+    Some(Settings {
+        url: get("url", if jitsi { "JITSI_URL" } else { "BBB_URL" })?,
+        secret: get("secret", if jitsi { "SECRET_JITSI_KEY" } else { "BBB_SECRET" })?,
+        issuer: get("iss", "JITSI_ISS"),
+    })
+}
+
+async fn moderator(app: &AppState, info: &SessionInfo, details: &Value, meeting: &str, jitsi: bool) -> bool {
+    if info.tags.iter().any(|t| t == "admin") {
+        return true;
+    }
+    let room = &info.room_id;
+    let path = room_map::map_ref(app, room, details).map(|m| m.path);
+    let wam = match &path {
+        Some(path) => app.storage.read(path).await.and_then(|data| Wam::parse(&data)),
+        None => None,
+    };
+    let Ok(map) = room_map::tmj_from_details(app, details, path.as_deref().zip(wam.as_ref())).await else {
+        return false;
+    };
+    match meeting_tag(&map, wam.as_ref(), room, meeting, jitsi) {
+        Some(tag) => !tag.is_empty() && info.tags.contains(&tag),
+        None => !jitsi,
+    }
+}
+
+fn jitsi_token(
+    settings: &Settings<'_>,
+    room: &str,
+    user: i32,
+    name: &str,
+    moderator: bool,
+) -> Result<pb::JitsiJwtAnswer, &'static str> {
+    let mut claims = json!({
+        "context":{"user":{"id":user,"name":name,"moderator":moderator},
+                   "features":{"livestreaming":moderator,"recording":moderator}},
+        "sub":settings.url,"room":room,"moderator":moderator,"aud":"jitsi","exp":crate::jwt::now_secs()+86400
+    });
+    if let Some(issuer) = settings.issuer {
+        claims["iss"] = issuer.into();
+    }
+    let jwt = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(settings.secret.as_bytes()),
+    )
+    .map_err(|_| "Could not sign Jitsi token")?;
+    Ok(pb::JitsiJwtAnswer { jwt, url: settings.url.to_owned() })
+}
+
+pub(super) async fn answer(
+    app: &AppState,
+    info: &SessionInfo,
+    user: i32,
+    name: &str,
+    query: Query,
+) -> Result<Answer, &'static str> {
+    let details = room_map::details(app, &info.room_id).await;
+    if app.admin.is_some() && details.get("group").is_none() {
+        return Err("Could not load meeting settings");
+    }
+    match query {
+        Query::JitsiJwtQuery(q) => {
+            let settings = settings(&details, &app.config.raw, true)
+                .ok_or("You must set the SECRET_JITSI_KEY key to the secret to generate JWT tokens for Jitsi.")?;
+            let admin = moderator(app, info, &details, &q.jitsi_room, true).await;
+            jitsi_token(&settings, &q.jitsi_room, user, name, admin).map(Answer::JitsiJwtAnswer)
+        }
+        Query::JoinBbbMeetingQuery(q) => {
+            let settings = settings(&details,&app.config.raw,false).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
+            let admin = moderator(app, info, &details, &q.local_meeting_id, false).await;
+            bbb::join(app, &settings, &q, user, name, &info.room_id, admin).await.map(Answer::JoinBbbMeetingAnswer)
+        }
+        _ => Err("Unknown meeting query"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tenant_settings_never_inherit_a_global_secret() {
+        let env = [("JITSI_URL".into(), "global".into()), ("SECRET_JITSI_KEY".into(), "key".into())].into();
+        assert!(settings(&Value::Null, &env, true).is_some());
+        assert!(settings(&json!({"thirdParty":{"jitsi":{"url":"tenant"}}}), &env, true).is_none());
+    }
+
+    #[test]
+    fn both_jitsi_plugins_receive_the_same_role() {
+        let settings = Settings { url: "meet.test", secret: "test", issuer: Some("wa") };
+        for role in [false, true] {
+            let reply = jitsi_token(&settings, "meeting", 7, "Alice", role).unwrap();
+            let claims = crate::jwt::open("test", &reply.jwt).unwrap();
+            assert_eq!(claims["moderator"], role);
+            assert_eq!(claims["context"]["user"]["moderator"], role);
+            assert_eq!(claims["context"]["features"]["recording"], role);
+            assert_eq!(claims["iss"], "wa");
+            assert_eq!(claims["room"], "meeting");
+            assert_eq!(claims["aud"], "jitsi");
+        }
+    }
+}

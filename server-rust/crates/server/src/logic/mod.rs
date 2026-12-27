@@ -21,7 +21,9 @@ use crate::space_actor::{self, SpaceCmd, SpaceHandle};
 use crate::wire;
 
 mod analytics;
+mod bbb;
 mod chat;
+mod meetings;
 mod moderation;
 mod queries;
 mod spaces;
