@@ -16,12 +16,12 @@ graph LR
     A --> C
 ```
 
-> [!NOTE]  
-> Matrix is migrating to OpenID native clients. To do this, Synapse supports a new service named
-> [Matrix Authentication Service (MAS)](https://github.com/matrix-org/matrix-authentication-service). This service
-> (and Synapse configured with the "experimental_features.msc3861" option) is not yet supported by WorkAdventure.
-> Instead, you should configure Synapse with the classic "sso" option (see below).
-
+> [!NOTE]
+> Synapse can also delegate its authentication to the
+> [Matrix Authentication Service (MAS)](https://element-hq.github.io/matrix-authentication-service/), which clients
+> that log in with native OpenID Connect, such as Element X, need for SSO. WorkAdventure works with both setups: see
+> [Using the Matrix Authentication Service](#using-the-matrix-authentication-service-mas). The sections below describe
+> the classic setup, where Synapse talks to the OpenID Connect provider itself.
 
 ## Synapse configuration
 
@@ -67,6 +67,7 @@ oidc_providers:
 ```        
 
 Use the `sso.client_whitelist` option to skip the Matrix "Continue to your account" page.
+(With MAS, this option has no effect: see [Skipping the "Continue" page](#skipping-the-continue-page).)
 You should whitelist the URL of your WorkAdventure instance. Don't forget to end the URL with a `/`.
 
 ```
@@ -143,7 +144,7 @@ If you set `MATRIX_ADMIN_ACCESS_TOKEN`, WorkAdventure uses this token as is and 
 
 You need the token if your Synapse delegates its authentication to the
 [Matrix Authentication Service](https://element-hq.github.io/matrix-authentication-service/) (MAS):
-password login is no longer available to WorkAdventure in that case.
+password login is no longer available to WorkAdventure when passwords are turned off in MAS.
 
 To issue a token:
 
@@ -159,7 +160,105 @@ To issue a token:
 - **With MAS**, use `mas-cli manage issue-compatibility-token <admin user> <device id> --yes-i-want-to-grant-synapse-admin-privileges`.
 
 If the token is revoked (for instance by logging out its device), WorkAdventure logs an error mentioning
-`MATRIX_ADMIN_ACCESS_TOKEN` and every Matrix call fails until you set a new token and restart.
+`MATRIX_ADMIN_ACCESS_TOKEN` and every Matrix call it makes as the administrator fails until you set a new token and restart.
+
+## Using the Matrix Authentication Service (MAS)
+
+When Synapse delegates its authentication to MAS, MAS talks to the OpenID Connect provider and Synapse no longer does.
+The WorkAdventure chat still logs in the way it does with the classic setup: it starts the Matrix SSO login
+(`/_matrix/client/v3/login/sso/redirect`), which MAS serves as a "compatibility" login, and gets back to
+`<PUSHER_URL>/matrix-callback` with a login token.
+
+```mermaid
+graph LR
+    A[WorkAdventure] --> B[OpenID Connect Provider]
+    D[MAS] --> B
+    C[Synapse] --> D
+    A --> C
+```
+
+Follow the [MAS documentation](https://element-hq.github.io/matrix-authentication-service/setup/) to install MAS and
+make Synapse delegate to it. The points below are the ones that matter for WorkAdventure.
+
+### OpenID Connect provider
+
+Declare the provider of WorkAdventure as an upstream provider of MAS, with its own client (not the client of
+WorkAdventure).
+Its redirect URI is `https://<MAS public URL>/upstream/callback/<provider id>`.
+
+```yaml
+upstream_oauth2:
+  providers:
+    - id: 01M95VVA48KVVDPD9MBKGMQPDX # any ULID, it is part of the redirect URI
+      issuer: "https://<provider-url>"
+      client_id: "<client-id>"
+      client_secret: "<client-secret>"
+      token_endpoint_auth_method: client_secret_basic
+      scope: "openid email profile"
+      claims_imports:
+        # No "create your account" screen between WorkAdventure and the chat.
+        skip_confirmation: true
+        localpart:
+          action: require
+          template: "{{ user.email.split('@')[0] }}"
+        displayname:
+          action: force
+          template: "{{ user.name }}"
+        email:
+          action: force
+          template: "{{ user.email }}"
+```
+
+As with Synapse, the `localpart` template decides the Matrix user ID: it must give the same value as before for
+existing users. If you only have one upstream provider and turn off passwords (`passwords.enabled: false`), MAS sends
+users straight to it.
+
+> [!WARNING]
+> MAS (checked with version 1.31) reads the ID token of the provider more strictly than Synapse. The `iat` and `exp` claims must be whole numbers
+> of seconds: a provider that writes them with decimals (for instance `1796990358.759901`) makes every login fail with
+> `invalid claim "exp"` on `/upstream/callback`, while Synapse accepted them.
+
+### Skipping the "Continue" page
+
+MAS shows a "Continue to …?" page before it sends the login token back to WorkAdventure, and it has no equivalent of
+Synapse's `sso.client_whitelist`. Without a change, users click through this page each time the chat logs in.
+
+To skip it for WorkAdventure only, override the `pages/sso.html` template of MAS: copy the templates of your MAS
+version into the folder of the `templates.path` setting, and add this block just before `{% endblock content %}` in
+`pages/sso.html`, with your own pusher URL:
+
+```html
+{%- set redirect = login.redirect_uri | string -%}
+{%- if redirect is startingwith("https://play.example.com/matrix-callback") %}
+{{ include_asset('src/entrypoints/form-post.ts') | indent(2) | safe }}
+{%- endif %}
+```
+
+It submits the "Continue" form at once when the login goes back to `<PUSHER_URL>/matrix-callback`. Keep the exact
+prefix, with the path: a broader match would let a crafted link send a login token to another site. Check the block
+again after each MAS upgrade, since the template can change.
+
+### Administrator token
+
+WorkAdventure logs its administrator in with a password. Under MAS, this login is refused when passwords are turned
+off (`passwords.enabled: false`). Set
+`MATRIX_ADMIN_ACCESS_TOKEN` instead, issued with `mas-cli` (see
+[Using an access token instead of a password](#using-an-access-token-instead-of-a-password)).
+
+### Guest access
+
+MAS does not support guest accounts: set `allow_guest_access: false` in Synapse. WorkAdventure does not register
+guests.
+
+### Migrating an existing Synapse
+
+`mas-cli syn2mas` copies the users, their links to the OpenID Connect provider and their sessions from Synapse to MAS,
+so that users keep their Matrix ID and the chat stays logged in. Set `synapse_idp_id` on the upstream provider to
+`oidc-<idp_id>`, where `<idp_id>` is the `idp_id` of the provider in Synapse's `oidc_providers`: this is how syn2mas
+finds the existing links. Run `syn2mas check` and `syn2mas migrate --dry-run` while Synapse runs, then `syn2mas
+migrate` with Synapse stopped and MAS not started yet, on an empty MAS database, before Synapse starts with the
+delegated configuration. See the
+[syn2mas documentation](https://element-hq.github.io/matrix-authentication-service/setup/migration.html).
 
 ## Custom Matrix homeservers (not the reference Synapse setup)
 
