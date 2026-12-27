@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use livekit_api::access_token::{AccessToken, TokenVerifier, VideoGrants};
-use livekit_api::services::egress::EgressClient;
+use livekit_api::services::egress::{EgressClient, EgressListFilter, EgressListOptions, TrackEgressOutput};
 use livekit_api::services::room::{CreateRoomOptions, RoomClient};
 use livekit_api::webhooks::WebhookReceiver;
 use livekit_protocol as proto;
@@ -27,6 +27,45 @@ pub struct Livekit {
     pub host: String,
     pub key: String,
     pub secret: String,
+}
+
+/// Egress times bracket the audio samples. File timestamps can start several seconds later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EgressFile {
+    pub started_at_ms: i64,
+    pub ended_at_ms: i64,
+    pub duration_ms: i64,
+}
+
+impl EgressFile {
+    fn from_info(info: &proto::EgressInfo) -> Option<Self> {
+        if info.started_at == 0 || info.ended_at == 0 {
+            return None;
+        }
+        let started_at_ms = info.started_at / 1_000_000;
+        let ended_at_ms = info.ended_at / 1_000_000;
+        Some(Self { started_at_ms, ended_at_ms, duration_ms: ended_at_ms - started_at_ms })
+    }
+}
+
+fn microphone_output(
+    participant: &proto::ParticipantInfo,
+    track_sid: &str,
+    filepath: &str,
+    s3: proto::S3Upload,
+) -> Result<proto::DirectFileOutput, String> {
+    if !participant
+        .tracks
+        .iter()
+        .any(|track| track.sid == track_sid && track.source() == proto::TrackSource::Microphone)
+    {
+        return Err("Track is not the participant's microphone".into());
+    }
+    Ok(proto::DirectFileOutput {
+        filepath: filepath.to_owned(),
+        disable_manifest: true,
+        output: Some(proto::direct_file_output::Output::S3(s3)),
+    })
 }
 
 impl Livekit {
@@ -85,6 +124,37 @@ impl Livekit {
 
     pub async fn delete_room(&self, room: &str) -> Result<(), String> {
         self.rooms().delete_room(room).await.map_err(|e| e.to_string())
+    }
+
+    /// Verify the client-supplied SID against LiveKit before copying the microphone's Opus packets.
+    pub async fn start_track_egress(
+        &self,
+        room: &str,
+        identity: &str,
+        track_sid: &str,
+        filepath: &str,
+        s3: proto::S3Upload,
+    ) -> Result<String, String> {
+        let participant = self.rooms().get_participant(room, identity).await.map_err(|e| e.to_string())?;
+        let output = microphone_output(&participant, track_sid, filepath, s3)?;
+        let info = EgressClient::with_api_key(&self.host, &self.key, &self.secret)
+            .start_track_egress(room, TrackEgressOutput::File(Box::new(output)), track_sid)
+            .await
+            .map_err(|e| e.to_string())?;
+        if info.egress_id.is_empty() {
+            return Err("no egress id".into());
+        }
+        Ok(info.egress_id)
+    }
+
+    pub async fn get_egress_file(&self, egress_id: &str) -> Result<Option<EgressFile>, String> {
+        let options =
+            EgressListOptions { filter: EgressListFilter::Egress(egress_id.to_owned()), ..Default::default() };
+        let items = EgressClient::with_api_key(&self.host, &self.key, &self.secret)
+            .list_egress(options)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(items.iter().find(|item| item.egress_id == egress_id).and_then(EgressFile::from_info))
     }
 
     pub async fn stop_egress(&self, egress_id: &str) -> Result<(), String> {
@@ -205,6 +275,43 @@ pub fn room_name(space: &str) -> String {
 mod tests {
     use super::*;
     use crate::jwt;
+
+    #[test]
+    fn only_a_participants_own_microphone_can_be_written_to_the_meeting_folder() {
+        let participant = proto::ParticipantInfo {
+            tracks: vec![
+                proto::TrackInfo {
+                    sid: "mic".into(),
+                    source: proto::TrackSource::Microphone as i32,
+                    ..Default::default()
+                },
+                proto::TrackInfo {
+                    sid: "screen".into(),
+                    source: proto::TrackSource::ScreenShareAudio as i32,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let s3 = proto::S3Upload { bucket: "recordings".into(), ..Default::default() };
+        let path = "auto-recordings/session/user.ogg";
+        assert!(microphone_output(&participant, "screen", path, s3.clone()).is_err());
+        assert!(microphone_output(&participant, "other-user-mic", path, s3.clone()).is_err());
+        let output = microphone_output(&participant, "mic", path, s3.clone()).unwrap();
+        assert_eq!(output.filepath, path);
+        assert!(output.disable_manifest);
+        assert_eq!(output.output, Some(proto::direct_file_output::Output::S3(s3)));
+    }
+
+    #[test]
+    fn timing_requires_both_egress_timestamps_and_truncates_each_to_milliseconds() {
+        let mut info = proto::EgressInfo { started_at: 1_999_900, ..Default::default() };
+        assert_eq!(EgressFile::from_info(&info), None);
+        info.ended_at = 4_000_100;
+        assert_eq!(EgressFile::from_info(&info), Some(EgressFile { started_at_ms: 1, ended_at_ms: 4, duration_ms: 3 }));
+        info.started_at = 0;
+        assert_eq!(EgressFile::from_info(&info), None);
+    }
 
     #[test]
     fn a_participant_token_lets_one_user_into_one_room() {
