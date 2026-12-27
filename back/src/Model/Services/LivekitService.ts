@@ -31,6 +31,9 @@ const defaultRoomServiceClient = (livekitHost: string, livekitApiKey: string, li
 const defaultEgressClient = (livekitHost: string, livekitApiKey: string, livekitApiSecret: string) =>
     new EgressClient(livekitHost, livekitApiKey, livekitApiSecret);
 
+/** A client learns the id of its track a moment before LiveKit lists that track: how long to wait for it. */
+const TRACK_LISTED_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000];
+
 const TERMINAL_EGRESS_STATUSES = new Set<EgressStatus>([
     EgressStatus.EGRESS_COMPLETE,
     EgressStatus.EGRESS_FAILED,
@@ -168,6 +171,26 @@ export class LiveKitService {
         return participantName;
     }
 
+    private async isMicrophoneOf(
+        livekitRoomName: string,
+        spaceUserId: string,
+        trackSid: string,
+        attempt = 0,
+    ): Promise<boolean> {
+        const participant = await this.roomServiceClient.getParticipant(
+            livekitRoomName,
+            this.getParticipantIdentity(spaceUserId),
+        );
+        const track = participant.tracks.find(({ sid }) => sid === trackSid);
+        if (track || attempt >= TRACK_LISTED_RETRY_DELAYS_MS.length) {
+            return track?.source === TrackSource.MICROPHONE;
+        }
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, TRACK_LISTED_RETRY_DELAYS_MS[attempt]);
+        });
+        return this.isMicrophoneOf(livekitRoomName, spaceUserId, trackSid, attempt + 1);
+    }
+
     /**
      * Records one participant's microphone to its own file, as the browser encoded it: the Opus packets are copied
      * into an Ogg file, with no headless browser and no transcoding. The egress ends by itself when the track is
@@ -182,11 +205,7 @@ export class LiveKitService {
     ): Promise<string> {
         const livekitRoomName = getLivekitRoomName(roomName);
         // The track id comes from the participant's own client: record it only if it is that participant's microphone.
-        const participant = await this.roomServiceClient.getParticipant(
-            livekitRoomName,
-            this.getParticipantIdentity(spaceUserId),
-        );
-        if (!participant.tracks.some((track) => track.sid === trackSid && track.source === TrackSource.MICROPHONE)) {
+        if (!(await this.isMicrophoneOf(livekitRoomName, spaceUserId, trackSid))) {
             throw new Error(`Track ${trackSid} is not the microphone of ${spaceUserId} in room ${livekitRoomName}`);
         }
         const info = await this.egressClient.startTrackEgress(
