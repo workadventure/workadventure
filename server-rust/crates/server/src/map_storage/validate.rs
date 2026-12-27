@@ -115,6 +115,37 @@ async fn layer_properties(layer: &Value, url: &Url, issues: &mut Vec<Value>) {
     }
 }
 
+fn tile_properties(tileset: &Value, name: &str, issues: &mut Vec<Value>) {
+    let mut disabled = Vec::new();
+    let mut wrong_type = Vec::new();
+    let mut unknown = Vec::new();
+    for tile in tileset["tiles"].as_array().into_iter().flatten() {
+        for property in tile["properties"].as_array().into_iter().flatten() {
+            if property["name"] != "collides" {
+                unknown.push(tile["id"].to_string());
+            } else if property["type"] != "bool" {
+                wrong_type.push(tile["id"].to_string());
+            } else if property["value"] == false {
+                disabled.push(tile["id"].to_string());
+            }
+        }
+    }
+    for (ids, reason) in [
+        (disabled, r#"property "collides" set to false. This property will have no effect in the room."#),
+        (
+            wrong_type,
+            r#"property "collides" of a different type than "bool". The property "collides" should be of type bool."#,
+        ),
+        (unknown, "unknown property name."),
+    ] {
+        if !ids.is_empty() {
+            let message = format!("The tileset named {name} has tiles that have {reason}");
+            let details = format!("The tiles concerned are : {}.", ids.join(", "));
+            issues.push(json!({"type":"info","message":message,"details":details}));
+        }
+    }
+}
+
 async fn inspect(map: &Value, url: &Url) -> Value {
     if map["infinite"] == true {
         return validation_error("map", "Infinite map size is not supported. Please use a fixed map size.", "");
@@ -189,6 +220,7 @@ async fn inspect(map: &Value, url: &Url) -> Value {
                 let message = format!(r#"Image of the tileset "{name}": "{image}" is not loadable."#);
                 tilesets.push(json!({"type":"error","message":message,"details":"","link":""}));
             }
+            tile_properties(tile, name, &mut tilesets);
         } else {
             let message =
                 format!(r#"The tileset "{name}" is a collection of images. Collection of images are not supported."#);
@@ -208,6 +240,23 @@ async fn inspect(map: &Value, url: &Url) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_property_information_is_grouped_by_reason() {
+        let tileset = json!({"tiles":[
+            {"id":2,"properties":[{"name":"collides","type":"bool","value":false}]},
+            {"id":5,"properties":[{"name":"collides","type":"string"}]},
+            {"id":7,"properties":[{"name":"custom"}]},
+            {"id":8,"properties":[{"name":"collides","type":"bool","value":true}]}
+        ]});
+        let mut issues = Vec::new();
+        tile_properties(&tileset, "ground", &mut issues);
+        assert_eq!(issues.len(), 3);
+        assert_eq!(issues[0]["type"], "info");
+        assert_eq!(issues[0]["details"], "The tiles concerned are : 2.");
+        assert_eq!(issues[1]["details"], "The tiles concerned are : 5.");
+        assert_eq!(issues[2]["details"], "The tiles concerned are : 7.");
+    }
 
     #[tokio::test]
     async fn local_map_urls_are_rejected_before_fetching() {
