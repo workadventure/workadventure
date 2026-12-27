@@ -19,6 +19,7 @@ use crate::config::Config;
 #[derive(Clone, PartialEq)]
 enum Write {
     Set(String),
+    SetPermanent(String),
     Delete,
 }
 
@@ -86,7 +87,7 @@ impl RedisStore {
         for ((k, field), write) in self.pending.lock().fields.iter() {
             if k == key {
                 match write {
-                    Write::Set(v) => saved.insert(field.clone(), v.clone()),
+                    Write::Set(v) | Write::SetPermanent(v) => saved.insert(field.clone(), v.clone()),
                     Write::Delete => saved.remove(field),
                 };
             }
@@ -98,12 +99,22 @@ impl RedisStore {
         if self.conn.is_none() {
             return;
         }
-        self.pending.lock().fields.insert((key.to_owned(), field.to_owned()), write);
+        let mut pending = self.pending.lock();
+        if matches!(write, Write::SetPermanent(_)) {
+            pending.expires.remove(key);
+        }
+        pending.fields.insert((key.to_owned(), field.to_owned()), write);
+        drop(pending);
         self.wake.notify_one();
     }
 
     pub fn set(&self, key: &str, field: &str, value: &str) {
         self.queue(key, field, Write::Set(value.to_owned()));
+    }
+
+    /// HSET alone keeps the old hash TTL, even when the player variable becomes permanent.
+    pub(crate) fn set_permanent(&self, key: &str, field: &str, value: &str) {
+        self.queue(key, field, Write::SetPermanent(value.to_owned()));
     }
 
     pub fn delete(&self, key: &str, field: &str) {
@@ -173,6 +184,20 @@ async fn flush_fields(
     for ((key, field), write) in fields {
         let sent: redis::RedisResult<()> = match &write {
             Write::Set(v) => conn.hset(&key, &field, v).await,
+            Write::SetPermanent(v) => {
+                redis::pipe()
+                    .atomic()
+                    .cmd("HSET")
+                    .arg(&key)
+                    .arg(&field)
+                    .arg(v)
+                    .ignore()
+                    .cmd("PERSIST")
+                    .arg(&key)
+                    .ignore()
+                    .query_async(conn)
+                    .await
+            }
             Write::Delete => conn.hdel(&key, &field).await,
         };
         if let Err(e) = sent {
@@ -231,6 +256,68 @@ async fn writer(store: Arc<RedisStore>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn drain(store: &RedisStore) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                {
+                    let pending = store.pending.lock();
+                    if pending.fields.is_empty() && pending.expires.is_empty() {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("Redis did not acknowledge queued writes");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn real_redis_reloads_room_and_player_hashes_and_clears_stale_expiry() {
+        use crate::config::Env;
+        use crate::player_variables::{Mine, key, world_key};
+
+        let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
+        let config = Config::load(Env::new(HashMap::from([
+            ("SECRET_KEY".into(), "test".into()),
+            ("REDIS_HOST".into(), "127.0.0.1".into()),
+            ("REDIS_PORT".into(), port.to_string()),
+        ])))
+        .unwrap();
+        let writer = RedisStore::new(&config);
+        let reader = RedisStore::new(&config);
+        let mut connection = connect(&config, None).unwrap();
+        let id = format!("wa-test-{}-{}", std::process::id(), now_ms());
+        let room = format!("https://maps.invalid/{id}");
+        let mut player = Mine::load(&writer, key(&id, &room)).await;
+        let mut world = Mine::load(&writer, world_key(&id, "world")).await;
+        writer.save_room_variable(&room, "value", "1");
+        writer.save_room_variable(&room, "value", "2");
+        player.save(&writer, "value", "3", true, Some(60));
+        world.save(&writer, "value", "4", false, None);
+        drain(&writer).await;
+        assert_eq!(reader.room_variables(&room).await, vec![("value".to_owned(), "2".to_owned())]);
+        assert_eq!(Mine::load(&reader, player.key.clone()).await.saved, player.saved);
+        assert_eq!(Mine::load(&reader, world.key.clone()).await.saved, world.saved);
+        assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 0);
+
+        player.save(&writer, "value", "5", false, None);
+        world.save(&writer, "value", "", false, None);
+        drain(&writer).await;
+        assert_eq!(reader.hash(&player.key).await["value"], ":0:5");
+        assert!(reader.hash(&world.key).await.is_empty());
+        let ttl: i64 = connection.ttl(&player.key).await.unwrap();
+        // Both operations can be queued before the writer takes its snapshot.
+        player.save(&writer, "value", "6", false, Some(60));
+        player.save(&writer, "value", "7", true, None);
+        drain(&writer).await;
+        assert_eq!(connection.ttl::<_, i64>(&player.key).await.unwrap(), -1);
+        assert_eq!(reader.hash(&player.key).await["value"], ":1:7");
+        let _: usize = connection.del(&[room, player.key, world.key]).await.unwrap();
+        assert_eq!(ttl, -1, "permanent player data must outlive a previous TTL");
+    }
 
     #[tokio::test]
     async fn void_store_without_redis_host_is_noop() {

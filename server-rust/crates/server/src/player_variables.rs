@@ -77,7 +77,11 @@ impl Mine {
         } else {
             let saved =
                 Saved { value: value.to_owned(), public, expires: ttl.map(|t| now_ms() + t.max(0) as u64 * 1000) };
-            redis.set(&self.key, name, &encode(&saved));
+            if saved.expires.is_none() {
+                redis.set_permanent(&self.key, name, &encode(&saved));
+            } else {
+                redis.set(&self.key, name, &encode(&saved));
+            }
             self.saved.push((name.to_owned(), saved));
         }
         let expiries: Option<Vec<u64>> = self.saved.iter().map(|(_, s)| s.expires).collect();
