@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import type { VerifyFunctionWithRequest } from "passport-http-bearer";
 import { Strategy as BearerStrategy } from "passport-http-bearer";
 import { BasicStrategy, DigestStrategy } from "passport-http";
@@ -49,11 +50,15 @@ if (ENV_VARS.ENABLE_BEARER_AUTHENTICATION) {
         //eslint-disable-next-line @typescript-eslint/no-explicit-any
         done: (error: any, user?: any, options?: any) => void,
     ) => {
-        console.info(`[${new Date().toISOString()}] Bearer authentication received:`, token);
+        const domain = getRequestDomain(request);
+        // Never log the token itself: only a short, non-reversible hint to tell keys apart.
+        const tokenHint = createHash("sha256").update(token).digest("hex").slice(0, 8);
+        console.info(
+            `[${new Date().toISOString()}] Bearer authentication received for ${domain} (sha256 ${tokenHint}…)`,
+        );
         if (authToken && token === authToken) {
             return done(null, {}, { scope: "all" });
         }
-        const domain = getRequestDomain(request);
         if (ENV_VARS.AUTHENTICATION_VALIDATOR_URL) {
             client
                 .get<unknown>(ENV_VARS.AUTHENTICATION_VALIDATOR_URL, {

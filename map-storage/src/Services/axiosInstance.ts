@@ -22,3 +22,16 @@ _axios.interceptors.request.use(
         return Promise.reject(asError(error));
     },
 );
+
+// Callers log their errors whole (console.error(e)), and an AxiosError carries its config and its request, both holding
+// the Authorization header above: reject with a plain error instead. No `cause`, it would be printed too.
+_axios.interceptors.response.use(undefined, (error) => {
+    if (!axios.isAxiosError(error)) {
+        return Promise.reject(asError(error));
+    }
+    return Promise.reject(
+        new Error(
+            `${error.config?.method?.toUpperCase() ?? "Request"} ${error.config?.url ?? ""} failed: ${error.message}`,
+        ),
+    );
+});
