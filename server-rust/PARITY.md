@@ -64,8 +64,8 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `POST /livekit/egress/webhook` | webhook egress signé (JWT, `sha256` du corps) | `validé` | `recording` ; test `a_participant_token…` (signature, corps modifié, autre secret) | session d'un space disparu ignorée (TS la retrouve pour notifier l'admin) | avec l'admin (A23) |
 | `GET /ping-backs`, `/dump`, `/debug/*` (back) | exploitation TS | `hors périmètre explicite` | — | un seul processus : pas de back à sonder ; outils de débogage propres au Node | — |
 | `GET /openapi/pusher`, `/openapi/admin`, `/swagger-ui/` (`ENABLE_OPENAPI_ENDPOINT`) | documentation | `validé` | `swagger_doc` 1/1 | documents générés des sources TS (`tools/gen-openapi.sh`) et embarqués ; l'interface Swagger vient d'un CDN épinglé (swagger-ui-dist 5.32.6) au lieu de `node_modules` | regénérer quand les sources changent |
-| map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | `USE_DOMAIN_NAME_IN_PATH` (dossier par domaine), `AUTHENTICATION_VALIDATOR_URL` (A26), webhook sortant (A27), gabarit WAM (A28) codés, non vérifiés avec l'admin ; S3 absent ; auth Digest absente | parcours SaaS, puis S3 |
-| `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Disk liveness only. UI requires mounted `dist-ui`. Nested Tiled validation and diagnostic wording differ from Zod. | Compare invalid maps against TS. |
+| map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | `USE_DOMAIN_NAME_IN_PATH` (dossier par domaine), `AUTHENTICATION_VALIDATOR_URL` (A26), webhook sortant (A27), gabarit WAM (A28) codés, non vérifiés avec l'admin ; auth Digest absente | parcours SaaS et fournisseur S3 réel |
+| `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Readiness and liveness distinguish a stuck S3 pool from a bucket outage. UI requires mounted `dist-ui`. Nested Tiled validation and diagnostic wording differ from Zod. | Compare invalid maps against TS. |
 | `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | Verify Redis, provider redirects and mixed TS/Rust handoffs. |
 | uploader retiré (port 3003 et ses routes `/upload-audio-message`, `/download-audio-message/:id`, `/upload-file`, `/upload-file/:id`, `/ping`) : messages audio globaux et fichiers du chat supprimés côté TS (master `b6ada89c9f`, #7002) | `uploader.rs` supprimé ; `iso_now`/`iso_at` déplacés dans `clock.rs` | retiré | `front.rs` : `window_env_has_real_types_and_no_undefined_keys` (pas de `UPLOADER_URL` côté front) | `SERVER_UPLOADER_PORT`, `UPLOADER_URL`, `UPLOAD_MAX_FILESIZE` ne sont plus lus ; `REDIS_DB_NUMBER` n'est plus lu | — |
 
@@ -126,12 +126,21 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 
 | Donnée | Contrat TS | État | Écart | Prochaine action |
 |---|---|---|---|---|
-| Fichiers de carte et WAM | disque (`STORAGE_DIRECTORY`) ou S3 | `partiel` | disque `validé` ; S3 absent ; écriture versionnée (une sauvegarde en retard n'écrase ni une plus récente ni un changement HTTP : test `a_save_that_finishes_late_never_overwrites…`) | S3 si la production l'utilise |
+| Fichiers de carte et WAM | disque (`STORAGE_DIRECTORY`) ou S3 | `partiel` | disque `validé` ; S3 testé avec un serveur HTTP local (`tests/bots/s3_maps.rs`) ; écriture versionnée (une sauvegarde en retard n'écrase ni une plus récente ni un changement HTTP : test `a_save_that_finishes_late_never_overwrites…`) | Tester le fournisseur S3 de production dans un bucket isolé. |
 | Variables de room `persist` | Redis `HSET <roomUrl>` (`HGETALL` au chargement) | `implémenté non vérifié` | écritures hors de l'acteur, dernière valeur par variable, reprises jusqu'au retour de Redis, visibles d'une room rechargée entre-temps | `variables.spec:61` (socle) |
 | Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` écrit et relu (`api_players`) ; `pw_` sur le groupe de la carte (admin), non vérifié | parcours SaaS |
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `implémenté non vérifié` | A7, refus à l'entrée par A3 | parcours SaaS |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec` | — |
+
+### S3 map storage
+
+The server selects S3 when `AWS_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set. It otherwise uses `STORAGE_DIRECTORY`. Set `AWS_DEFAULT_REGION` for the bucket and `AWS_URL` for a custom path-style endpoint. These settings are independent of the recording bucket.
+
+- `GET /ping` returns 503 when the shared S3 client cannot list one object. `GET /health/live` returns 503 only when a fresh client succeeds after that failure.
+- The SDK streams downloads. The server holds a request permit until the stream ends or the client disconnects. ZIP downloads buffer the final archive.
+- Multi-object writes are not atomic. A failed move can leave a partial destination. The server copies every object before deleting sources and invalidates affected room generations when a write is interrupted.
+- The isolated HTTP tests cover tenant boundaries, map lists, conditional reads, edits, archive replacement, copy, move and deletion. They do not exercise a real provider's IAM rules or network behavior.
 
 ## 8. Exploitation et déploiement
 
