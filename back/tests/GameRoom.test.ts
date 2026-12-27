@@ -8,6 +8,7 @@ import {
     RoomJoinedMessage,
     SetPlayerDetailsMessage,
 } from "@workadventure/messages";
+import type { MapDetailsData } from "@workadventure/messages";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import type { ConnectCallback, DisconnectCallback } from "../src/Model/GameRoom";
@@ -489,5 +490,21 @@ describe("GameRoom", () => {
 
             expect(world.isEmpty()).toBe(true);
         });
+    });
+
+    it("should read the BBB settings saved after the room was loaded", async () => {
+        const world = await createWorld();
+
+        // The world's BBB server is configured in the admin while the room is loaded (e.g. by the admin dashboard).
+        const bbb = { url: "https://bbb.example.com/bigbluebutton/", secret: "bbb-secret" };
+        const getMapDetails = vi
+            .spyOn(
+                GameRoom as unknown as { getMapDetails: (roomUrl: string) => Promise<MapDetailsData> },
+                "getMapDetails",
+            )
+            .mockResolvedValue({ mapUrl: "https://example.com/map.json", thirdParty: { bbb } } as MapDetailsData);
+
+        expect(await world.getBbbSettings()).toEqual(bbb);
+        getMapDetails.mockRestore();
     });
 });
