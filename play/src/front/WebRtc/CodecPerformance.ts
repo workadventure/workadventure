@@ -1,8 +1,8 @@
 import { writable, type Writable } from "svelte/store";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { analyticsClient } from "../Administration/AnalyticsClient";
+import { clientBrowser, clientOs } from "../Utils/ClientPlatform";
 import type { VideoCodec } from "./VideoPresets";
-import { isIOS } from "./DeviceUtils";
 import type { EncoderCategory } from "./LocalEncoderStats";
 
 /**
@@ -146,21 +146,6 @@ export const demotedCodecStore: Record<EncoderCategory, Writable<VideoCodec | un
     screenSharing: writable(undefined),
 };
 
-// First match wins: Edge and Firefox before Chrome, whose token they may carry; Android and ChromeOS before Linux
-const BROWSERS = [
-    ["edge", /EdgA?\//],
-    ["firefox", /Firefox\//],
-    ["chrome", /Chrome\//],
-    ["safari", /Safari\//],
-] as const;
-const OPERATING_SYSTEMS = [
-    ["android", /Android/],
-    ["chromeos", /CrOS/],
-    ["windows", /Windows/],
-    ["mac", /Mac/],
-    ["linux", /Linux/],
-] as const;
-
 function codecSupport(
     direction: CodecDirection,
     codec: ProbedCodec,
@@ -179,11 +164,9 @@ function codecSupport(
  * The media.codec.probed event: what each codec runs on at 720p, with the browser and OS to break it down by.
  */
 export function codecSupportReport() {
-    const userAgent = navigator.userAgent;
     return {
-        browser: BROWSERS.find(([, pattern]) => pattern.test(userAgent))?.[0] ?? "other",
-        // Before the list: an iPhone says "like Mac OS X", an iPad passes for a Mac
-        os: isIOS() ? "ios" : (OPERATING_SYSTEMS.find(([, pattern]) => pattern.test(userAgent))?.[0] ?? "other"),
+        browser: clientBrowser(),
+        os: clientOs(),
         av1Encode: codecSupport("encode", "av1"),
         av1Decode: codecSupport("decode", "av1"),
         vp9Encode: codecSupport("encode", "vp9"),

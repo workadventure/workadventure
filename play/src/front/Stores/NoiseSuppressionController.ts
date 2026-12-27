@@ -2,11 +2,23 @@ import { get } from "svelte/store";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import type { NoiseSuppressionEngine } from "../Connection/LocalUserStore";
 import { analyticsClient } from "../Administration/AnalyticsClient";
+import { appClient } from "../Utils/AppClient";
+import { clientBrowser, clientOs } from "../Utils/ClientPlatform";
 import {
     type NoiseSuppressionStatusMessage,
     NoiseSuppressionTransformer,
 } from "../WebRtc/NoiseSuppression/NoiseSuppressionTransformer";
 import { noiseSuppressionStateStore } from "./NoiseSuppressionStore";
+
+/** The machine an event comes from: failures and load are only comparable per OS, browser and app. */
+function platform() {
+    return { browser: clientBrowser(), os: clientOs(), client: appClient() };
+}
+
+/** Whether the user was looking at the page: a throttled background window and a slow machine overload alike. */
+function pageAttention() {
+    return { hidden: document.visibilityState === "hidden", focused: document.hasFocus() };
+}
 
 export class NoiseSuppressionController {
     private transformer: NoiseSuppressionTransformer | undefined;
@@ -68,6 +80,8 @@ export class NoiseSuppressionController {
                             engine,
                             ...report,
                             hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
+                            ...platform(),
+                            ...pageAttention(),
                         });
                     },
                 });
@@ -118,6 +132,7 @@ export class NoiseSuppressionController {
                     engine: this.engine,
                     initMs: Math.round(performance.now() - this.initStartedAt),
                     hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
+                    ...platform(),
                 });
                 this.initStartedAt = undefined;
             }
@@ -148,6 +163,8 @@ export class NoiseSuppressionController {
             engine: this.engine,
             status,
             reason: reason.slice(0, 200),
+            ...platform(),
+            ...pageAttention(),
         });
     }
 

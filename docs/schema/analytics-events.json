@@ -3667,6 +3667,47 @@
           "type": "string",
           "maxLength": 200,
           "description": "The failure message, truncated."
+        },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "chrome",
+            "edge",
+            "firefox",
+            "safari",
+            "other"
+          ],
+          "description": "Browser family, from the user agent. chrome covers every Chromium browser but Edge; every iOS browser is safari, since all of them run WebKit."
+        },
+        "os": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "mac",
+            "linux",
+            "chromeos",
+            "android",
+            "ios",
+            "other"
+          ],
+          "description": "Operating system family, from the user agent."
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "pwa",
+            "desktop"
+          ],
+          "description": "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "document.visibilityState was hidden when the event was sent: minimized, in a background tab, or a desktop app world tab not shown. For media.noise_suppression.load, the state at the end of its minute, not during it."
+        },
+        "focused": {
+          "type": "boolean",
+          "description": "document.hasFocus() when the event was sent: the page had the keyboard focus. In a browser, its window was in the foreground. Not in the desktop app, which can bring its window back with the focus left on its shell: there, read hidden."
         }
       },
       "additionalProperties": true,
@@ -3718,6 +3759,47 @@
           "type": "integer",
           "minimum": 0,
           "description": "navigator.hardwareConcurrency, 0 when the browser hides it."
+        },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "chrome",
+            "edge",
+            "firefox",
+            "safari",
+            "other"
+          ],
+          "description": "Browser family, from the user agent. chrome covers every Chromium browser but Edge; every iOS browser is safari, since all of them run WebKit."
+        },
+        "os": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "mac",
+            "linux",
+            "chromeos",
+            "android",
+            "ios",
+            "other"
+          ],
+          "description": "Operating system family, from the user agent."
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "pwa",
+            "desktop"
+          ],
+          "description": "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "document.visibilityState was hidden when the event was sent: minimized, in a background tab, or a desktop app world tab not shown. For media.noise_suppression.load, the state at the end of its minute, not during it."
+        },
+        "focused": {
+          "type": "boolean",
+          "description": "document.hasFocus() when the event was sent: the page had the keyboard focus. In a browser, its window was in the foreground. Not in the desktop app, which can bring its window back with the focus left on its shell: there, read hidden."
         }
       },
       "additionalProperties": true,
@@ -3744,6 +3826,39 @@
           "type": "integer",
           "minimum": 0,
           "description": "navigator.hardwareConcurrency, 0 when the browser hides it."
+        },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "chrome",
+            "edge",
+            "firefox",
+            "safari",
+            "other"
+          ],
+          "description": "Browser family, from the user agent. chrome covers every Chromium browser but Edge; every iOS browser is safari, since all of them run WebKit."
+        },
+        "os": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "mac",
+            "linux",
+            "chromeos",
+            "android",
+            "ios",
+            "other"
+          ],
+          "description": "Operating system family, from the user agent."
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "pwa",
+            "desktop"
+          ],
+          "description": "Where WorkAdventure runs: a browser tab, the installed web app, or the desktop app."
         }
       },
       "additionalProperties": true,
