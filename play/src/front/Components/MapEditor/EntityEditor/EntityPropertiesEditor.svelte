@@ -34,8 +34,6 @@
 
     let selectedEntityUnsubscriber = mapEditorSelectedEntityStore.subscribe((currentEntity) => {
         if (currentEntity) {
-            // What the tip about clicking a placed object is about.
-            anchorUsed.next("mapEditor.objectOptions");
             currentEntity.setEditColor(0x00ffff);
             properties = currentEntity.getProperties() ?? [];
             entityName = currentEntity.getEntityData().name ?? "";
