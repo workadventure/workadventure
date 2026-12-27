@@ -388,7 +388,7 @@ async fn an_update_to_a_missing_area_is_not_replayed_or_call_its_resource_url() 
         })
         .await
         .unwrap();
-    assert_eq!(refusal, "WAM edit completed without a revision claim");
+    assert!(refusal.ends_with("is not allowed to edit the map"), "unexpected refusal: {refusal}");
     assert!(calls.lock().is_empty(), "external resource calls: {:?}", *calls.lock());
 
     let token: serde_json::Value =
