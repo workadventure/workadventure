@@ -248,7 +248,17 @@ impl Logic {
                 let base = self.app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();
                 let base = base.trim_end_matches('/');
                 let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
-                let rooms = self.app.storage.wam_list().await.into_iter().map(|(path, entry)| {
+                let prefix = crate::map_storage::world_folder(&self.app.config, base);
+                if self.app.config.use_domain_name_in_path && prefix.is_empty() {
+                    session.push(wire::answer_error(id, "Invalid map storage domain"));
+                    return;
+                }
+                let Ok(maps) = self.app.storage.wam_list(&prefix).await else {
+                    session.push(wire::answer_error(id, "Could not list maps"));
+                    return;
+                };
+                let rooms = maps.into_iter().map(|(key, entry)| {
+                    let path = key.strip_prefix(&prefix).unwrap_or(&key).to_owned();
                     let m = &entry["metadata"];
                     pb::RoomShortDescription {
                         name: text(&m["name"]).unwrap_or_else(|| path.clone()),

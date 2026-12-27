@@ -133,7 +133,7 @@ impl AppState {
                 outboxes: Arc::new(budget::Budget::new(config.outbox_budget)),
                 resume: Arc::new(budget::Budget::new(config.resume_budget)),
             },
-            storage: Arc::new(map_storage::Storage::new(&config.storage_directory)),
+            storage: Arc::new(map_storage::Storage::from_config(&config)),
             recording_webhooks: Arc::new(DashMap::new()),
             redis: redis_store::RedisStore::new(&config),
             admin: None,

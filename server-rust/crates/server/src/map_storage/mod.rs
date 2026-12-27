@@ -1,15 +1,17 @@
 //! map-storage: the map files over HTTP (serving, upload of a zip, PUT/PATCH/DELETE of single files, move, copy,
-//! download, the map list, the private files of the editor), and the WAM files the rooms save. Storage is flat
-//! under STORAGE_DIRECTORY, like map-storage without USE_DOMAIN_NAME_IN_PATH. It has its own listener
+//! download, the map list, the private files of the editor), and the WAM files the rooms save. Storage uses the configured
+//! S3 bucket or the local STORAGE_DIRECTORY. It has its own listener
 //! (SERVER_MAP_STORAGE_PORT), the way the socle routes the map-storage host.
 
 mod files;
 mod mutate;
+mod objects;
 mod read;
 mod upload;
 mod validate;
 mod versions;
 
+use objects::Objects;
 pub(crate) use versions::RevisionClaim;
 use versions::Versions;
 
@@ -66,6 +68,7 @@ pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
     root: PathBuf,
+    objects: Option<Objects>,
     /// Changes to the stored files and room saves never overlap.
     write: tokio::sync::Mutex<()>,
     /// Per-file HTTP generations and accepted/persisted WAM revisions.
@@ -77,10 +80,15 @@ impl Storage {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            objects: None,
             write: tokio::sync::Mutex::new(()),
             versions: parking_lot::Mutex::new(Versions::default()),
             maps: DashMap::new(),
         }
+    }
+
+    pub fn from_config(config: &crate::config::Config) -> Self {
+        Self { objects: Objects::from_config(config), ..Self::new(&config.storage_directory) }
     }
 
     pub fn generation(&self, rel: &str) -> u64 {
@@ -104,9 +112,27 @@ impl Storage {
         resolve(&self.root, rel)
     }
 
-    /// None when the file is absent, or cannot be read (logged: a disk error is not an absent file).
+    async fn load(&self, rel: &str) -> std::io::Result<Vec<u8>> {
+        let path = self.path(rel).ok_or(std::io::ErrorKind::InvalidInput)?;
+        match &self.objects {
+            Some(objects) => objects.get(rel).await,
+            None => tokio::fs::read(path).await,
+        }
+    }
+
+    async fn store(&self, rel: &str, bytes: Vec<u8>) -> std::io::Result<()> {
+        let path = self.path(rel).ok_or(std::io::ErrorKind::InvalidInput)?;
+        match &self.objects {
+            Some(objects) => objects.put(rel, bytes).await,
+            None => {
+                tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await.map_err(std::io::Error::other)?
+            }
+        }
+    }
+
+    /// None when absent or unreadable. Log failures other than missing files.
     pub async fn read(&self, rel: &str) -> Option<Vec<u8>> {
-        match tokio::fs::read(self.path(rel)?).await {
+        match self.load(rel).await {
             Ok(b) => Some(b),
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
@@ -117,7 +143,7 @@ impl Storage {
         }
     }
 
-    /// The newest revision successfully written to disk.
+    /// The newest revision successfully persisted.
     pub fn revision(&self, rel: &str) -> u64 {
         self.versions.lock().revisions.get(rel.trim_start_matches('/')).map_or(0, |state| state.written)
     }
@@ -163,7 +189,6 @@ impl Storage {
 
     /// Writes a claimed revision only if the file generation is unchanged and no newer claim superseded it.
     pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: Vec<u8>) {
-        let Some(path) = self.path(rel) else { return };
         let _guard = self.write.lock().await;
         let key = rel.trim_start_matches('/').to_owned();
         let accepted = {
@@ -175,8 +200,7 @@ impl Storage {
         if !accepted {
             return;
         }
-        let written = tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await;
-        let result = written.map_err(std::io::Error::other).and_then(|result| result);
+        let result = self.store(rel, bytes).await;
         {
             let mut versions = self.versions.lock();
             let state = versions.revisions.entry(key).or_default();
@@ -200,9 +224,8 @@ impl Storage {
 
     /// A file the map editor stores (custom entity images, private files), outside the WAM.
     pub async fn put_asset(&self, rel: String, bytes: Vec<u8>) -> std::io::Result<()> {
-        let path = self.path(&rel).ok_or(std::io::ErrorKind::InvalidInput)?;
         let _guard = self.write.lock().await;
-        tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await.map_err(std::io::Error::other)?
+        self.store(&rel, bytes).await
     }
 
     /// Read, change and write back a JSON file under the write lock (`default` when it does not exist yet). A file
@@ -213,32 +236,31 @@ impl Storage {
         default: serde_json::Value,
         f: impl FnOnce(&mut serde_json::Value) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let path = self.path(rel).ok_or("Invalid path")?;
         let _guard = self.write.lock().await;
-        tokio::task::spawn_blocking(move || {
-            let mut doc = match std::fs::read(&path) {
-                Ok(b) => serde_json::from_slice(&b).map_err(|e| {
-                    tracing::error!(path = %path.display(), error = %e, "stored JSON is corrupt: left as it is");
-                    "The stored file is corrupt".to_owned()
-                })?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => default,
-                Err(e) => {
-                    tracing::error!(path = %path.display(), error = %e, "could not read a stored JSON file");
-                    return Err("The stored file cannot be read".into());
-                }
-            };
-            let result = f(&mut doc)?;
-            write_atomic(&path, doc.to_string().as_bytes()).map_err(|e| e.to_string())?;
-            Ok(result)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        let mut doc = match self.load(rel).await {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| {
+                tracing::error!(%rel, error = %e, "stored JSON is corrupt: left as it is");
+                "The stored file is corrupt".to_owned()
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => default,
+            Err(e) => {
+                tracing::error!(%rel, error = %e, "could not read a stored JSON file");
+                return Err("The stored file cannot be read".into());
+            }
+        };
+        let result = f(&mut doc)?;
+        self.store(rel, doc.to_string().into_bytes()).await.map_err(|e| e.to_string())?;
+        Ok(result)
     }
 
     pub async fn remove_asset(&self, rel: &str) {
         if let Some(path) = self.path(rel) {
             let _guard = self.write.lock().await;
-            if let Err(e) = tokio::fs::remove_file(path).await
+            let removed = match &self.objects {
+                Some(objects) => objects.delete(rel).await,
+                None => tokio::fs::remove_file(path).await,
+            };
+            if let Err(e) = removed
                 && e.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(%rel, error = %e, "could not remove an asset");
@@ -246,18 +268,52 @@ impl Storage {
         }
     }
 
-    /// Every WAM file: `(path, {mapUrl, metadata, vendor?})`, the metadata with the counts of searchable areas and
-    /// entities (MapListService.updateWAMFileInCache).
-    pub async fn wam_list(&self) -> Vec<(String, serde_json::Value)> {
+    fn map_entry(bytes: &[u8]) -> Option<serde_json::Value> {
+        let wam: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        wam["mapUrl"].as_str()?;
+        let searchable = |items: &mut dyn Iterator<Item = &serde_json::Value>| {
+            items
+                .filter(|i| i["properties"].as_array().is_some_and(|p| p.iter().any(|p| p["searchable"] == true)))
+                .count()
+        };
+        let mut metadata = wam["metadata"].as_object().cloned().unwrap_or_default();
+        metadata
+            .insert("areasSearchable".into(), searchable(&mut wam["areas"].as_array().into_iter().flatten()).into());
+        metadata.insert(
+            "entitiesSearchable".into(),
+            searchable(&mut wam["entities"].as_object().into_iter().flatten().map(|(_, e)| e)).into(),
+        );
+        let mut entry = serde_json::json!({"mapUrl": wam["mapUrl"], "metadata": metadata});
+        if let Some(vendor) = wam.get("vendor") {
+            entry["vendor"] = vendor.clone();
+        }
+        Some(entry)
+    }
+
+    /// List WAM metadata without fetching other tenants' files.
+    pub async fn wam_list(&self, prefix: &str) -> std::io::Result<Vec<(String, serde_json::Value)>> {
+        if let Some(objects) = &self.objects {
+            use futures_util::{StreamExt, TryStreamExt, stream};
+            let keys = objects.list(prefix).await?;
+            let maps = stream::iter(keys.into_iter().filter(|k| k.ends_with(".wam")))
+                .map(|key| async move {
+                    let bytes = match objects.get(&key).await {
+                        Ok(bytes) => bytes,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                        Err(e) => return Err(e),
+                    };
+                    Ok(Self::map_entry(&bytes).map(|entry| (key, entry)))
+                })
+                .buffer_unordered(8)
+                .try_collect::<Vec<_>>()
+                .await?;
+            return Ok(maps.into_iter().flatten().collect());
+        }
         let root = self.root.clone();
+        let start = self.path(prefix).ok_or(std::io::ErrorKind::InvalidInput)?;
         tokio::task::spawn_blocking(move || {
-            let searchable = |items: &mut dyn Iterator<Item = &serde_json::Value>| {
-                items
-                    .filter(|i| i["properties"].as_array().is_some_and(|p| p.iter().any(|p| p["searchable"] == true)))
-                    .count()
-            };
             let mut maps = Vec::new();
-            let mut stack = vec![root.clone()];
+            let mut stack = vec![start];
             while let Some(d) = stack.pop() {
                 let read = match std::fs::read_dir(&d) {
                     Ok(r) => r,
@@ -276,35 +332,16 @@ impl Storage {
                     if !rel.ends_with(".wam") {
                         continue;
                     }
-                    let Ok(wam) =
-                        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap_or_default())
-                    else {
-                        tracing::warn!(path = %path.display(), "skipping an unreadable or invalid WAM file");
-                        continue;
-                    };
-                    if !wam["mapUrl"].is_string() {
-                        continue;
+                    match std::fs::read(&path).ok().and_then(|data| Self::map_entry(&data)) {
+                        Some(entry) => maps.push((rel, entry)),
+                        None => tracing::warn!(path = %path.display(), "skipping an unreadable or invalid WAM file"),
                     }
-                    let mut metadata = wam["metadata"].as_object().cloned().unwrap_or_default();
-                    metadata.insert(
-                        "areasSearchable".into(),
-                        searchable(&mut wam["areas"].as_array().into_iter().flatten()).into(),
-                    );
-                    metadata.insert(
-                        "entitiesSearchable".into(),
-                        searchable(&mut wam["entities"].as_object().into_iter().flatten().map(|(_, e)| e)).into(),
-                    );
-                    let mut entry = serde_json::json!({"mapUrl": wam["mapUrl"], "metadata": metadata});
-                    if let Some(vendor) = wam.get("vendor") {
-                        entry["vendor"] = vendor.clone();
-                    }
-                    maps.push((rel, entry));
                 }
             }
             maps
         })
         .await
-        .unwrap_or_default()
+        .map_err(std::io::Error::other)
     }
 
     /// Runs a change of the files under `prefixes` off the runtime: no room save from before it lands after it.
@@ -322,21 +359,36 @@ impl Storage {
         let root = self.root.clone();
         let result = tokio::task::spawn_blocking(move || f(&root)).await.expect("storage task panicked");
         if should_invalidate(&result) {
-            let mut versions = self.versions.lock();
-            let changed: Vec<String> = versions
-                .generations
-                .keys()
-                .filter(|rel| prefixes.iter().any(|prefix| concerns(prefix, rel)))
-                .cloned()
-                .collect();
-            for rel in changed {
-                *versions.generations.get_mut(&rel).expect("generation key exists") += 1;
-                if let Some(state) = versions.revisions.get_mut(&rel) {
-                    state.claimed = state.written;
-                }
-            }
+            self.invalidate(prefixes);
         }
         result
+    }
+
+    async fn change_objects<T>(
+        &self,
+        prefixes: &[&str],
+        change: impl Future<Output = Result<T, Refusal>>,
+    ) -> Result<T, Refusal> {
+        let _guard = self.write.lock().await;
+        let result = change.await?;
+        self.invalidate(prefixes);
+        Ok(result)
+    }
+
+    fn invalidate(&self, prefixes: &[&str]) {
+        let mut versions = self.versions.lock();
+        let changed: Vec<String> = versions
+            .generations
+            .keys()
+            .filter(|rel| prefixes.iter().any(|prefix| concerns(prefix, rel)))
+            .cloned()
+            .collect();
+        for rel in changed {
+            *versions.generations.get_mut(&rel).expect("generation key exists") += 1;
+            if let Some(state) = versions.revisions.get_mut(&rel) {
+                state.claimed = state.written;
+            }
+        }
     }
 }
 
@@ -375,7 +427,7 @@ pub fn domain_folder(host: &str) -> Option<String> {
         .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
         .map_or(host, |(h, _)| h)
         .to_ascii_lowercase();
-    (!domain.is_empty() && !domain.contains("..") && !domain.contains('/') && !domain.contains('\\'))
+    (!domain.is_empty() && domain != "." && !domain.contains("..") && !domain.contains('/') && !domain.contains('\\'))
         .then(|| format!("{domain}/"))
 }
 
@@ -475,10 +527,28 @@ fn web_hook(state: &AppState, change: &MapChange) {
     });
 }
 
+async fn ping(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
+    if let Some(objects) = &state.storage.objects
+        && !objects.health().await
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "S3 unreachable").into_response();
+    }
+    "pong".into_response()
+}
+
+async fn live(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
+    if let Some(objects) = &state.storage.objects
+        && !objects.live().await
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "S3 connection pool wedged").into_response();
+    }
+    "ok".into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     let router: Router<AppState> = Router::new()
-        .route("/ping", get(|| async { "pong" }))
-        .route("/health/live", get(|| async { "ok" }))
+        .route("/ping", get(ping))
+        .route("/health/live", get(live))
         .route("/upload", post(upload::upload))
         .route("/download", get(upload::download))
         .route("/upload-endpoint", get(files::upload_endpoint))

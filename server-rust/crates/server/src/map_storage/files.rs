@@ -11,7 +11,7 @@ use super::{mutate, read, unauthorized};
 use crate::AppState;
 
 /// WAMVersionHash (sha256 of libs/map-editor/src/types.ts): only map-storage compares it, to rebuild its cache.
-pub(super) const WAM_VERSION_HASH: &str = "b4b9b380a22f5062437bc6888d634fc649ca495fe48148720ed527d9ade0aa12";
+pub(super) const WAM_VERSION_HASH: &str = "47df966dbd0340e41f4c0de7a41e81c4ed42aea4335850a85fa5038051a92cb1";
 
 /// A URL path, decoded. `+` is a space when serving (proxyFiles), not in the paths PathMapper decodes.
 pub(super) fn decode(raw: &str, plus_is_space: bool) -> String {
@@ -67,14 +67,16 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         Some(dir) => dir,
         None => return super::invalid_domain(),
     };
+    // Canonical keys also identify the generation and the rooms to reload after a write.
+    let scoped = |path: &str| format!("{dir}{}", path.trim_start_matches('/'));
     match method {
-        Method::PUT => mutate::put(state, format!("{dir}{decoded}"), request).await,
-        Method::PATCH => mutate::patch(state, format!("{dir}{decoded}"), request).await,
-        Method::DELETE => mutate::delete(state, format!("{dir}{decoded}"), request.headers()).await,
+        Method::PUT => mutate::put(state, scoped(&decoded), request).await,
+        Method::PATCH => mutate::patch(state, scoped(&decoded), request).await,
+        Method::DELETE => mutate::delete(state, scoped(&decoded), request.headers()).await,
         // `GET *.wam` has its own route, which keeps `+` (proxyFiles turns it into a space).
         _ => {
             let serve_path = normalize_path(&decode(&raw, !raw.ends_with(".wam")));
-            let response = read::serve(&state, &format!("{dir}{serve_path}"), &raw, request.headers()).await;
+            let response = read::serve(&state, &scoped(&serve_path), &raw, request.headers()).await;
             if response.status() == StatusCode::NOT_FOUND
                 && matches!(method, Method::GET | Method::HEAD)
                 && let Some(asset) = serve_path.strip_prefix("/ui/")
@@ -93,6 +95,14 @@ mod tests {
     use crate::config::{Config, Env};
     use axum::body::Body;
     use axum::http::header;
+
+    #[test]
+    fn map_index_version_matches_the_shared_wam_descriptor() {
+        use sha2::{Digest, Sha256};
+        let descriptor = include_bytes!("../../../../../libs/map-editor/src/types.ts");
+        let expected: String = Sha256::digest(descriptor).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(WAM_VERSION_HASH, expected);
+    }
 
     fn test_state(extra: &[(&str, &str)]) -> AppState {
         let mut vars: std::collections::HashMap<String, String> = [
