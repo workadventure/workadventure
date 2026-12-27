@@ -1,0 +1,297 @@
+//! The space actor owns one recorder when the world and recording bucket opt in.
+//! A meeting follows analytics, independently of user-initiated composite recordings.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use wa_core::meetings::{OpenedSession, iso_at};
+use wa_core::space::SpaceUser;
+use wa_proto::messages::MicrophoneTrackPublishedMessage;
+
+use crate::AppState;
+use crate::livekit::{self, EgressFile, Livekit};
+use crate::redis_store::now_ms;
+use crate::s3::Bucket;
+
+pub(crate) struct AutoRecorder {
+    world: String,
+    room: String,
+    livekit: Livekit,
+    bucket: Bucket,
+    upload: livekit_protocol::S3Upload,
+    microphones: Vec<Microphone>,
+    meeting: Option<Meeting>,
+}
+
+#[derive(Clone)]
+struct Microphone {
+    identity: String,
+    speaker: String,
+    publication: MicrophoneTrackPublishedMessage,
+}
+
+struct Meeting {
+    session: OpenedSession,
+    folder: String,
+    active: HashMap<String, Active>,
+    recordings: Vec<JoinHandle<Option<Recording>>>,
+}
+
+struct Active {
+    track_sid: String,
+    // Dropping the sender stops the egress, even if LiveKit hasn't returned its ID yet.
+    stop: oneshot::Sender<()>,
+}
+
+struct Recording {
+    file: String,
+    mic: Microphone,
+    requested_at_ms: u64,
+    egress_id: String,
+}
+
+fn segment(value: &str) -> String {
+    let mut out = String::new();
+    let mut replacing = false;
+    for c in value.chars() {
+        if out.len() == 100 {
+            break;
+        }
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+            out.push(c);
+            replacing = false;
+        } else if !replacing {
+            out.push('_');
+            replacing = true;
+        }
+    }
+    if out.is_empty() { "_".into() } else { out }
+}
+
+fn folder(world: &str, session: &OpenedSession) -> String {
+    let room = reqwest::Url::parse(&session.room_id)
+        .ok()
+        .and_then(|url| url.path().rsplit('/').find(|s| !s.is_empty()).map(segment))
+        .unwrap_or_else(|| "_".into());
+    let date = iso_at(session.opened_at_ms);
+    format!("auto-recordings/{}/{room}/{}/{}", segment(world), &date[..10], session.event_id)
+}
+
+impl AutoRecorder {
+    pub(crate) fn new(app: &AppState, world: String, room: String, livekit: Livekit, bucket: Bucket) -> Self {
+        Self {
+            world,
+            room,
+            livekit,
+            bucket,
+            upload: livekit::s3_upload(&app.config),
+            microphones: Vec::new(),
+            meeting: None,
+        }
+    }
+
+    pub(crate) fn session_changed(&mut self, session: Option<&OpenedSession>) {
+        let session = session.filter(|s| matches!(s.kind.as_str(), "bubble" | "area"));
+        if self.meeting.as_ref().map(|m| &m.session.event_id) == session.map(|s| &s.event_id) {
+            return;
+        }
+        if let Some(meeting) = self.meeting.take() {
+            meeting.close(self.world.clone(), self.livekit.clone(), self.bucket.clone());
+        }
+        let Some(session) = session else { return };
+        let mut meeting = Meeting {
+            session: session.clone(),
+            folder: folder(&self.world, session),
+            active: HashMap::new(),
+            recordings: Vec::new(),
+        };
+        for mic in &self.microphones {
+            meeting.record(mic, &self.room, &self.livekit, &self.upload);
+        }
+        self.meeting = Some(meeting);
+    }
+
+    pub(crate) fn microphone_published(&mut self, user: &SpaceUser, publication: MicrophoneTrackPublishedMessage) {
+        let mic = Microphone { identity: user.space_user_id.clone(), speaker: user.uuid.clone(), publication };
+        if let Some(meeting) = &mut self.meeting {
+            meeting.record(&mic, &self.room, &self.livekit, &self.upload);
+        }
+        if let Some(previous) = self.microphones.iter_mut().find(|m| m.identity == mic.identity) {
+            *previous = mic;
+        } else {
+            self.microphones.push(mic);
+        }
+    }
+
+    pub(crate) fn user_left(&mut self, id: &str) {
+        self.microphones.retain(|m| m.identity != id);
+        if let Some(meeting) = &mut self.meeting {
+            meeting.active.remove(id);
+        }
+    }
+}
+
+impl Meeting {
+    fn subscribe(&mut self, mic: &Microphone) -> Option<oneshot::Receiver<()>> {
+        let track_sid = &mic.publication.track_sid;
+        if self.active.get(&mic.identity).is_some_and(|a| a.track_sid == *track_sid && !a.stop.is_closed()) {
+            return None;
+        }
+        let (stop, receiver) = oneshot::channel();
+        self.active.insert(mic.identity.clone(), Active { track_sid: track_sid.clone(), stop });
+        Some(receiver)
+    }
+
+    fn record(&mut self, mic: &Microphone, room: &str, livekit: &Livekit, upload: &livekit_protocol::S3Upload) {
+        let Some(stop) = self.subscribe(mic) else { return };
+        let requested_at_ms = now_ms();
+        let file = format!("{}/{}-{requested_at_ms}.ogg", self.folder, segment(&mic.speaker));
+        let (mic, room, livekit, upload) = (mic.clone(), room.to_owned(), livekit.clone(), upload.clone());
+        self.recordings.push(tokio::spawn(async move {
+            let egress_id =
+                match livekit.start_track_egress(&room, &mic.identity, &mic.publication.track_sid, &file, upload).await
+                {
+                    Ok(id) => id,
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not start microphone recording");
+                        return None;
+                    }
+                };
+            let _ = stop.await;
+            if let Err(error) = livekit.stop_egress(&egress_id).await {
+                tracing::debug!(%error, "Microphone egress may have ended with the track");
+            }
+            Some(Recording { file, mic, requested_at_ms, egress_id })
+        }));
+    }
+
+    fn close(self, world: String, livekit: Livekit, bucket: Bucket) {
+        drop(self.active);
+        if self.recordings.is_empty() {
+            return;
+        }
+        let ended_at_ms = now_ms();
+        tokio::spawn(async move {
+            // Give LiveKit time to report file timings before looking up the tracks.
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let lookup = |task: JoinHandle<Option<Recording>>| async {
+                let recording = match task.await {
+                    Ok(recording) => recording?,
+                    Err(error) => {
+                        tracing::warn!(%error, "Microphone recording task failed");
+                        return None;
+                    }
+                };
+                let timing = livekit.get_egress_file(&recording.egress_id).await.unwrap_or_else(|error| {
+                    tracing::warn!(%error, "Could not read microphone file timing");
+                    None
+                });
+                Some(recording.track(self.session.opened_at_ms, timing))
+            };
+            let tracks: Vec<_> =
+                join_all(self.recordings.into_iter().map(lookup)).await.into_iter().flatten().collect();
+            if tracks.is_empty() {
+                return;
+            }
+            let manifest = json!({
+                "meetingId": self.session.event_id, "world": world, "room": self.session.room_id,
+                "kind": self.session.kind, "startedAt": iso_at(self.session.opened_at_ms),
+                "endedAt": iso_at(ended_at_ms), "tracks": tracks,
+            });
+            if let Err(error) = bucket.write_manifest(&format!("{}/manifest.json", self.folder), &manifest).await {
+                tracing::warn!(%error, "Could not write microphone recording manifest");
+            }
+        });
+    }
+}
+
+impl Recording {
+    fn track(&self, opened_at_ms: u64, timing: Option<EgressFile>) -> Value {
+        let started = timing.as_ref().map_or(self.requested_at_ms, |f| f.started_at_ms.max(0) as u64);
+        let publication = &self.mic.publication;
+        json!({
+            "file":self.file, "speaker":self.mic.speaker, "egressId":self.egress_id, "trackSid":publication.track_sid,
+            "codec":"opus", "language":publication.language, "noiseSuppression":publication.noise_suppression,
+            "startedAt":iso_at(started), "offsetSeconds":(started as f64 - opened_at_ms as f64) / 1000.0,
+            "durationSeconds":timing.as_ref().map(|f| f.duration_ms as f64 / 1000.0), "timesFromEgress":timing.is_some(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> OpenedSession {
+        OpenedSession {
+            event_id: "event".into(),
+            room_id: "https://play.example/@/org/world/office/?view=desk".into(),
+            kind: "area".into(),
+            opened_at_ms: 1_000,
+        }
+    }
+
+    fn microphone(sid: &str) -> Microphone {
+        Microphone {
+            identity: "user".into(),
+            speaker: "uuid-a".into(),
+            publication: MicrophoneTrackPublishedMessage {
+                track_sid: sid.into(),
+                language: "fr-FR".into(),
+                noise_suppression: "none".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn meeting_folder_uses_the_world_room_date_and_analytics_id() {
+        let mut s = session();
+        assert_eq!(folder("org//world", &s), "auto-recordings/org_world/office/1970-01-01/event");
+        s.room_id = "invalid".into();
+        assert_eq!(folder("", &s), "auto-recordings/_/_/1970-01-01/event");
+        assert_eq!(segment(&"a".repeat(150)).len(), 100);
+    }
+
+    #[tokio::test]
+    async fn reconnect_stops_the_previous_publication_even_before_start_returns() {
+        let mut meeting =
+            Meeting { session: session(), folder: String::new(), active: HashMap::new(), recordings: Vec::new() };
+        let first = meeting.subscribe(&microphone("TR_a")).unwrap();
+        assert!(meeting.subscribe(&microphone("TR_a")).is_none());
+        let second = meeting.subscribe(&microphone("TR_b")).unwrap();
+        assert!(first.await.is_err());
+        // A failed start drops the receiver, so the same publication can be retried.
+        drop(second);
+        let retry = meeting.subscribe(&microphone("TR_b")).unwrap();
+        drop(meeting);
+        assert!(retry.await.is_err());
+    }
+
+    #[test]
+    fn track_timing_uses_actual_packets_or_falls_back_to_the_request_time() {
+        let recording = Recording {
+            file: "a.ogg".into(),
+            mic: microphone("TR_a"),
+            requested_at_ms: 1200,
+            egress_id: "EG_a".into(),
+        };
+        let timing = EgressFile { started_at_ms: 2500, ended_at_ms: 61000, duration_ms: 58500 };
+        assert_eq!(
+            recording.track(1000, Some(timing)),
+            json!({
+                "file": "a.ogg", "speaker": "uuid-a", "egressId": "EG_a", "trackSid": "TR_a",
+                "codec": "opus", "language": "fr-FR", "noiseSuppression": "none",
+                "startedAt": "1970-01-01T00:00:02.500Z", "offsetSeconds": 1.5,
+                "durationSeconds": 58.5, "timesFromEgress": true
+            })
+        );
+        let fallback = recording.track(1000, None);
+        assert_eq!(fallback["offsetSeconds"], 0.2);
+        assert_eq!(fallback["timesFromEgress"], false);
+        assert!(fallback["durationSeconds"].is_null());
+    }
+}
