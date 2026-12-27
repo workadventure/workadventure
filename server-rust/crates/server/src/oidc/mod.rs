@@ -439,8 +439,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
     let is_desktop = get("desktop").as_deref() == Some("true");
     let desktop_callback_url = get("desktopCallbackUrl");
     let fetched_provider = provider(&state).await.ok();
-    if let (Some(access_token), Some(p), Some(oidc)) =
-        (access_token, fetched_provider.as_ref(), state.oidc.as_ref())
+    if let (Some(access_token), Some(p), Some(oidc)) = (access_token, fetched_provider.as_ref(), state.oidc.as_ref())
         && let Some(revocation) = &p.revocation_endpoint
     {
         // Revoking the access token does not revoke the refresh token on a provider that follows the spec.
@@ -491,11 +490,8 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
     }
     match get("redirect") {
         None => {
-            let target = if is_desktop {
-                desktop_logout_redirect(desktop_callback_url.as_deref(), &play_uri)
-            } else {
-                play_uri
-            };
+            let target =
+                if is_desktop { desktop_logout_redirect(desktop_callback_url.as_deref(), &play_uri) } else { play_uri };
             redirect(&target, &[])
         }
         Some(to) => {
@@ -762,10 +758,8 @@ mod tests {
         assert_eq!(ms.oidc.as_ref().unwrap().login_button_prompt, "select_account");
         let other = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://keycloak.example.com/realms/wa")]);
         assert_eq!(other.oidc.as_ref().unwrap().login_button_prompt, "login");
-        let merged = oidc_state(&[
-            ("OPENID_PROMPT", "consent login"),
-            ("OPENID_LOGIN_BUTTON_PROMPT", "login select_account"),
-        ]);
+        let merged =
+            oidc_state(&[("OPENID_PROMPT", "consent login"), ("OPENID_LOGIN_BUTTON_PROMPT", "login select_account")]);
         assert_eq!(merged.oidc.as_ref().unwrap().login_button_prompt, "consent login select_account");
     }
 
@@ -781,11 +775,9 @@ mod tests {
             revocation_endpoint: None,
             end_session_endpoint: None,
         });
-        let auto = login_screen(
-            State(state.clone()),
-            RawQuery(Some("playUri=https%3A%2F%2Fplay.example.com%2Froom".into())),
-        )
-        .await;
+        let auto =
+            login_screen(State(state.clone()), RawQuery(Some("playUri=https%3A%2F%2Fplay.example.com%2Froom".into())))
+                .await;
         let auto_loc = auto.headers().get(header::LOCATION).unwrap().to_str().unwrap();
         assert!(auto_loc.contains("prompt=none"), "{auto_loc}");
         assert!(!auto_loc.contains("desktop="), "{auto_loc}");

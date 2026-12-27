@@ -77,15 +77,14 @@ impl OidcConfig {
         let deprecated = config.raw.keys().any(|k| k.starts_with("OPID_"));
         let issuer = get("OPENID_CLIENT_ISSUER", "OPID_CLIENT_ISSUER").unwrap_or_default();
         let prompt = get("OPENID_PROMPT", "OPID_PROMPT").or_else(|| deprecated.then(|| "login".into()));
-        let button_override = config.raw.get("OPENID_LOGIN_BUTTON_PROMPT").filter(|v| !v.is_empty()).map(String::as_str);
+        let button_override =
+            config.raw.get("OPENID_LOGIN_BUTTON_PROMPT").filter(|v| !v.is_empty()).map(String::as_str);
         let login_button_prompt = merge_prompt_tokens(
             prompt.as_deref(),
             button_override.unwrap_or_else(|| default_login_button_prompt(&issuer)),
         );
-        let rp_initiated_logout = config
-            .raw
-            .get("OPENID_RP_INITIATED_LOGOUT")
-            .is_some_and(|v| matches!(v.as_str(), "true" | "1"));
+        let rp_initiated_logout =
+            config.raw.get("OPENID_RP_INITIATED_LOGOUT").is_some_and(|v| matches!(v.as_str(), "true" | "1"));
         let base = config.pusher_url.trim_end_matches('/');
         Some(Self {
             client_id,
