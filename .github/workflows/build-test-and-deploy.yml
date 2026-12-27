@@ -45,6 +45,34 @@ jobs:
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./
 
+  build-audio-gateway:
+    uses: ./.github/workflows/build-multi-arch-image.yml
+    secrets: inherit
+    with:
+      ghcr-dev-build-image-name: 'ghcr.io/workadventure/audio-gateway-dev-build'
+      ghcr-image-name: 'ghcr.io/workadventure/audio-gateway'
+      dockerio-image-name: 'thecodingmachine/workadventure-audio-gateway'
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      dockerfile: audio-gateway/Dockerfile
+      short_name: audio-gateway
+      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
+      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
+      context: ./
+
+  build-audio-recorder:
+    uses: ./.github/workflows/build-multi-arch-image.yml
+    secrets: inherit
+    with:
+      ghcr-dev-build-image-name: 'ghcr.io/workadventure/audio-recorder-dev-build'
+      ghcr-image-name: 'ghcr.io/workadventure/audio-recorder'
+      dockerio-image-name: 'thecodingmachine/workadventure-audio-recorder'
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      dockerfile: audio-recorder/Dockerfile
+      short_name: audio-recorder
+      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
+      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
+      context: ./
+
   build-maps:
     uses: ./.github/workflows/build-multi-arch-image.yml
     secrets: inherit
@@ -950,6 +978,30 @@ jobs:
           organization: workadventure
           dry-run: false # Dry-run first, then change to `false`
           container: back-dev-build
+          keep-younger-than: 7 # days
+          keep-last: 5
+          prune-untagged: true
+          prune-tags-regexes: ".*"
+
+      - name: Prune audio-gateway
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: workadventure
+          container: audio-gateway-dev-build
+          dry-run: false # Dry-run first, then change to `false`
+          keep-younger-than: 7 # days
+          keep-last: 5
+          prune-untagged: true
+          prune-tags-regexes: ".*"
+
+      - name: Prune audio-recorder
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: workadventure
+          container: audio-recorder-dev-build
+          dry-run: false # Dry-run first, then change to `false`
           keep-younger-than: 7 # days
           keep-last: 5
           prune-untagged: true

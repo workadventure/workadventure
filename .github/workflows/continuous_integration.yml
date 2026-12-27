@@ -144,6 +144,61 @@ jobs:
         run: npm run pretty-check
         working-directory: "back"
 
+  continuous-integration-audio-capture:
+    name: "Continuous Integration audio capture"
+
+    runs-on: "ubuntu-latest"
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v5"
+
+      - name: "Setup NodeJS"
+        uses: actions/setup-node@v3
+        with:
+          node-version: 24
+          cache: "npm"
+
+      - name: Install Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          version: '3.x'
+
+      - name: "Install dependencies"
+        run: npm ci --workspace=audio-gateway --workspace=audio-recorder --workspace=audio-capture-bench
+
+      - name: "Install messages dependencies"
+        run: npm ci
+        working-directory: "messages"
+
+      - name: "Build proto messages"
+        run: npm run ts-proto
+        working-directory: "messages"
+
+      - name: "Typecheck, lint, prettier and unit tests"
+        run: |
+          for dir in libs/audio-capture-shared audio-gateway audio-recorder audio-capture/bench; do
+            (cd "$dir" && npm run typecheck && npm run lint && npm run pretty-check && npm test --if-present) || exit 1
+          done
+
+      # Builds audio-gateway and audio-recorder, runs 2 of each against Redis and S3, sends 6 simulated
+      # microphones (mute, lost audio, reconnections) and checks every byte of the .ogg and .json files.
+      - name: "Correctness scenario"
+        run: npm run bench -- correctness
+        working-directory: "audio-capture/bench"
+
+      # The same stack, with every microphone cut for longer than the idle timeout: each track must resume in a second
+      # file, with no batch lost.
+      - name: "Outage scenario"
+        run: npm run bench -- outage
+        working-directory: "audio-capture/bench"
+
+      - name: "Logs"
+        if: failure()
+        run: docker compose -f compose.yml logs --tail=200
+        working-directory: "audio-capture/bench"
+
   continuous-integration-lib-map-editor:
     name: "Continuous Integration Map Editor Library"
 
