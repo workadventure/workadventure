@@ -6,5 +6,6 @@ mod avatars;
 mod map_edits;
 mod meetings;
 mod movement;
+mod s3_maps;
 mod spaces;
 mod variables;

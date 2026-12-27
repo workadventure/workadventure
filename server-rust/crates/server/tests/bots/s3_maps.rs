@@ -1,0 +1,212 @@
+//! Map HTTP routes and editor storage against an isolated path-style S3 endpoint.
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+use crate::harness::{WAIT, start_state, zip_of};
+
+type Bucket = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+// AWS SDK uploads can carry a checksum trailer in aws-chunked framing.
+fn payload(headers: &HeaderMap, mut body: &[u8]) -> Vec<u8> {
+    if !headers.get(header::CONTENT_ENCODING).is_some_and(|v| v == "aws-chunked") {
+        return body.to_vec();
+    }
+    let mut data = Vec::new();
+    loop {
+        let end = body.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = std::str::from_utf8(&body[..end]).unwrap().split(';').next().unwrap();
+        let size = usize::from_str_radix(size, 16).unwrap();
+        if size == 0 {
+            return data;
+        }
+        body = &body[end + 2..];
+        data.extend_from_slice(&body[..size]);
+        body = &body[size + 2..];
+    }
+}
+
+async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let mut objects = bucket.lock();
+    if method == Method::GET && uri.path().trim_end_matches('/') == "/maps" {
+        let prefix = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == "prefix")
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        let mut xml = String::from("<ListBucketResult><IsTruncated>false</IsTruncated>");
+        for key in objects.keys().filter(|key| key.starts_with(&prefix)) {
+            xml.push_str(&format!("<Contents><Key>{key}</Key></Contents>"));
+        }
+        xml.push_str("</ListBucketResult>");
+        return xml.into_response();
+    }
+    let key = uri.path().strip_prefix("/maps/").unwrap();
+    match method {
+        Method::PUT => {
+            if let Some(source) = headers.get("x-amz-copy-source") {
+                let from = source.to_str().unwrap().strip_prefix("maps/").unwrap();
+                let data = objects[from].clone();
+                objects.insert(key.into(), data);
+                return "<CopyObjectResult><ETag>copied</ETag></CopyObjectResult>".into_response();
+            }
+            objects.insert(key.into(), payload(&headers, &body));
+            StatusCode::OK.into_response()
+        }
+        Method::GET => {
+            let Some(bytes) = objects.get(key) else {
+                return (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response();
+            };
+            if headers.get(header::IF_NONE_MATCH).is_some_and(|v| v == "\"fixture\"") {
+                return StatusCode::NOT_MODIFIED.into_response();
+            }
+            ([(header::ETAG, "\"fixture\""), (header::CONTENT_TYPE, "application/json")], bytes.clone()).into_response()
+        }
+        Method::DELETE => {
+            objects.remove(key);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    }
+}
+
+async fn setup() -> (String, wa_server::AppState, Bucket) {
+    let bucket = Bucket::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+        ("S3_MAX_PARALLEL_REQUESTS", "1"),
+        ("S3_REQUEST_TIMEOUT", "2000"),
+    ])
+    .await;
+    (maps, state, bucket)
+}
+
+const WAM: &str = r#"{"version":"2.1.0","mapUrl":"./a.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"Office"}}"#;
+
+#[tokio::test]
+async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
+    let (maps, state, bucket) = setup().await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let path = format!("{maps}/world/a.wam");
+    let generation = state.storage.generation("world/a.wam");
+    http.put(&path)
+        .bearer_auth("token")
+        .header("content-type", "application/octet-stream")
+        .body(WAM)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(state.storage.generation("world/a.wam") > generation);
+    assert!(bucket.lock().contains_key("world/a.wam"));
+    let response = http.get(&path).send().await.unwrap().error_for_status().unwrap();
+    let etag = response.headers()[header::ETAG].clone();
+    assert_eq!(response.json::<Value>().await.unwrap()["metadata"]["name"], "Office");
+    assert_eq!(http.get(&path).header(header::IF_NONE_MATCH, etag).send().await.unwrap().status(), 304);
+    http.patch(&path)
+        .bearer_auth("token")
+        .json(&json!([{"op":"replace","path":"/metadata/name","value":"Edited"}]))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let list: Value = http.get(format!("{maps}/maps")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["maps"]["world/a.wam"]["metadata"]["name"], "Edited");
+    for (operation, source, destination) in [("copy", "world/a.wam", "copy/a.wam"), ("move", "copy", "moved")] {
+        http.post(format!("{maps}/{operation}"))
+            .bearer_auth("token")
+            .json(&json!({"source":source,"destination":destination}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    assert!(!bucket.lock().contains_key("copy/a.wam"));
+    let original = state.storage.read("world/a.wam").await.unwrap();
+    assert_eq!(bucket.lock()["moved/a.wam"], original);
+    http.delete(format!("{maps}/moved")).bearer_auth("token").send().await.unwrap().error_for_status().unwrap();
+    assert!(!bucket.lock().contains_key("moved/a.wam"));
+    assert!(bucket.lock().contains_key("world/a.wam"));
+}
+
+#[tokio::test]
+async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
+    let (_, state, bucket) = setup().await;
+    let storage = &state.storage;
+    storage.put_asset("assets/image.png".into(), vec![1, 2, 3]).await.unwrap();
+    assert_eq!(bucket.lock()["assets/image.png"], [1, 2, 3]);
+    for _ in 0..2 {
+        storage
+            .update_json("assets/index.json", json!({"count":0}), |index| {
+                index["count"] = json!(index["count"].as_u64().unwrap() + 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    let index: Value = serde_json::from_slice(&bucket.lock()["assets/index.json"]).unwrap();
+    assert_eq!(index["count"], 2);
+    assert!(storage.update_json("assets/image.png", json!({}), |_| Ok(())).await.is_err());
+    assert_eq!(bucket.lock()["assets/image.png"], [1, 2, 3]);
+    storage.remove_asset("assets/image.png").await;
+    assert!(!bucket.lock().contains_key("assets/image.png"));
+}
+
+#[tokio::test]
+async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("world/a.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("world/old.png".into(), vec![1]);
+    bucket.lock().insert("world2/other.png".into(), vec![2]);
+    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    body.extend(zip_of(&[("a.tmj", "{}"), ("nested/b.tmj", "{}")]));
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    http.post(format!("{maps}/upload"))
+        .bearer_auth("token")
+        .header("content-type", "multipart/form-data; boundary=XyZ")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(bucket.lock()["world/a.wam"], WAM.as_bytes());
+    assert!(!bucket.lock().contains_key("world/old.png"));
+    assert!(bucket.lock().contains_key("world2/other.png"));
+    let body = http
+        .get(format!("{maps}/download?directory=world"))
+        .bearer_auth("token")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(body)).unwrap();
+    let mut names: Vec<String> =
+        (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().unwrap().to_string()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.tmj", "a.wam", "nested/b.tmj", "nested/b.wam"]);
+}
