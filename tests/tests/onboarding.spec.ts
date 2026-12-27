@@ -415,8 +415,9 @@ test.describe("Onboarding @oidc @nomobile @nowebkit", () => {
         });
         const popover = page.getByTestId("onboarding-popover");
 
-        // The Help menu tells where its button shows up: on a screen share, not in any conversation.
-        await reloadWithState(page, { firstVisit: localDateDaysAgo(24), items: overBut(), used: [] });
+        // The Help menu tells where its button shows up: on a screen share, not in any conversation. Read on the first
+        // day: later, another tip could start over the menu's close button.
+        await reloadWithFirstVisit(page, 0);
         await Menu.openMenu(page);
         await page.getByRole("button", { name: "All settings" }).click();
         await page.getByRole("button", { name: "Help & tutorials" }).click();
