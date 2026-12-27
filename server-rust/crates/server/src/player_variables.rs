@@ -44,8 +44,7 @@ pub fn decode(raw: &str, now: u64) -> Option<Saved> {
     Some(Saved { value: value.to_owned(), public, expires })
 }
 
-/// PLAYER_VARIABLES_MAX_TTL (seconds, -1 for none) caps a variable's TTL. The back takes the larger of the two,
-/// so a script could keep a value longer than the limit; here the limit is a limit.
+/// PlayerVariables caps the requested TTL in seconds (-1 disables the cap).
 pub fn ttl(asked: Option<i32>, max: i64) -> Option<i64> {
     match (asked.map(i64::from), max) {
         (asked, max) if max < 0 => asked,
@@ -104,6 +103,7 @@ mod tests {
         assert_eq!(ttl(None, -1), None);
         assert_eq!(ttl(Some(10), -1), Some(10));
         assert_eq!(ttl(None, 60), Some(60));
+        assert_eq!(ttl(Some(10), 60), Some(10));
         assert_eq!(ttl(Some(3600), 60), Some(60));
         assert_eq!(key("u", "http://r"), "pr_u_|@|_http://r");
         assert_eq!(world_key("u", "acme"), "pw_u_|@|_acme");
