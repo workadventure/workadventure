@@ -419,20 +419,16 @@ pub(crate) fn domain_dir(state: &AppState, headers: &HeaderMap, rest: bool) -> O
     if !state.config.use_domain_name_in_path {
         return Some(String::new());
     }
-    let get = |k: &str| {
-        headers
-            .get(k)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.split(',').next().unwrap_or(v).trim())
-            .filter(|v| !v.is_empty())
-    };
-    let host = rest
-        .then(|| get("x-map-storage-host"))
-        .flatten()
-        .or_else(|| get("x-forwarded-host"))
-        .or_else(|| get("host"))
-        .unwrap_or_default();
-    domain_folder(host)
+    domain_folder(request_domain(headers, rest))
+}
+
+fn request_domain(headers: &HeaderMap, direct_upload: bool) -> &str {
+    let get = |name: &str| headers.get(name)?.to_str().ok()?.split(',').next().map(str::trim).filter(|v| !v.is_empty());
+    if direct_upload && let Some(host) = get("x-map-storage-host").or_else(|| get("x-forwarded-host")) {
+        return host;
+    }
+    let host = get("x-forwarded-host").or_else(|| get("host")).unwrap_or_default();
+    host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|c| c.is_ascii_digit())).map_or(host, |(host, _)| host)
 }
 
 pub(crate) fn invalid_domain() -> Response {
@@ -508,32 +504,26 @@ impl MapChange {
 }
 
 async fn notify(state: &AppState, change: MapChange) {
-    web_hook(state, &change);
     for room in state.rooms.live() {
         let _ = room.send(RoomCmd::MapFiles(change.clone())).await;
     }
 }
 
-/// A27 (WebHookService): `{domain, mapPath?, action}` to WEB_HOOK_URL, fire and forget (ENABLE_WEB_HOOK, on by
-/// default). The domain is the tenant's folder, or the public map-storage host.
-fn web_hook(state: &AppState, change: &MapChange) {
+/// MapListService sends one update per cache regeneration, or a map path for a WAM PUT/PATCH.
+fn web_hook(state: &AppState, domain: &str, map: Option<&str>) {
     let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty()).cloned();
     let Some(url) = env("WEB_HOOK_URL") else { return };
     if matches!(env("ENABLE_WEB_HOOK").as_deref(), Some("false" | "0")) {
         return;
     }
-    let (MapChange::Replaced(path) | MapChange::Deleted(path)) = change;
-    let (domain, path) = if state.config.use_domain_name_in_path {
-        let (d, p) = path.split_once('/').unwrap_or((path.as_str(), ""));
-        (d.to_owned(), p.to_owned())
-    } else {
-        let public =
-            env("PUBLIC_MAP_STORAGE_URL").and_then(|u| reqwest::Url::parse(&u).ok()?.host_str().map(str::to_owned));
-        (public.unwrap_or_default(), path.clone())
-    };
-    let mut body = serde_json::json!({"domain": domain, "action": if matches!(change, MapChange::Deleted(_)) { "delete" } else { "update" }});
-    if path.ends_with(".wam") {
-        body["mapPath"] = path.into();
+    let mut body = serde_json::json!({"domain": domain, "action": "update"});
+    if let Some(path) = map {
+        let relative = if state.config.use_domain_name_in_path {
+            path.split_once('/').map_or(path, |(_, file)| file)
+        } else {
+            path
+        };
+        body["mapPath"] = relative.into();
     }
     let mut request = state.http.post(url).json(&body).timeout(std::time::Duration::from_secs(10));
     if let Some(token) = env("WEB_HOOK_API_TOKEN") {
@@ -649,16 +639,7 @@ async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response>
         && !bearer
         && let (Some(t), Some(validator)) = (token, env("AUTHENTICATION_VALIDATOR_URL"))
     {
-        let get = |k: &str| {
-            headers
-                .get(k)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.split(',').next().unwrap_or(v).trim())
-                .filter(|v| !v.is_empty())
-        };
-        let domain =
-            get("x-map-storage-host").or_else(|| get("x-forwarded-host")).or_else(|| get("host")).unwrap_or_default();
-        let domain = domain.rsplit_once(':').map_or(domain, |(h, _)| h);
+        let domain = request_domain(headers, true);
         let asked = state
             .http
             .get(validator)

@@ -105,6 +105,8 @@ fn a_fresh_file_takes_its_metadata_from_the_map() {
     let tmj = json!({"properties": [
         {"name": "mapName", "type": "string", "value": "Office"},
         {"name": "mapImage", "type": "int", "value": 3},
+        {"name": "mapImage", "type": "string", "value": "duplicate.png"},
+        {"name": "mapDescription", "type": "string"},
     ]});
     let d = doc(&Wam::fresh("./office.tmj", tmj.to_string().as_bytes()));
     assert_eq!(d["mapUrl"], "./office.tmj");

@@ -97,6 +97,7 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
     if let Err(refused) = authorized_rel_path(&state, request.headers(), &path).await {
         return *refused;
     }
+    let domain = super::request_domain(request.headers(), false).to_owned();
     let bytes = match extract_upload_bytes(&state, request).await {
         Ok(bytes) => bytes,
         Err(refused) => return *refused,
@@ -129,6 +130,7 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
         return refusal.into_response();
     }
     if wam {
+        super::web_hook(&state, &domain, Some(&path));
         notify(&state, MapChange::Replaced(path)).await;
     }
     "File successfully uploaded.".into_response()
@@ -164,6 +166,7 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         )
             .into_response();
     }
+    let domain = super::request_domain(request.headers(), false).to_owned();
     let body = match json_body(&state, request).await {
         Ok(body) => body,
         Err(refused) => return *refused,
@@ -196,6 +199,7 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         }
         return (status, message).into_response();
     }
+    super::web_hook(&state, &domain, Some(&path));
     notify(&state, MapChange::Replaced(path)).await;
     axum::Json(json!({"success": true})).into_response()
 }
@@ -280,6 +284,7 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
                 .collect()
         })
         .unwrap_or_default();
+    super::web_hook(&state, super::request_domain(headers, false), None);
     if wam {
         notify(&state, MapChange::Deleted(path)).await;
     }
@@ -378,6 +383,9 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
             )
             .await
     };
+    if done.is_ok() {
+        super::web_hook(&state, super::request_domain(&headers, false), None);
+    }
     match done {
         Ok(has_wam) if copy => {
             if has_wam {

@@ -216,21 +216,32 @@ impl Wam {
         let mut wam = Wam::parse(template)?;
         wam.check().ok()?;
         let fresh = Wam::fresh(map_url, tmj);
-        for key in ["mapUrl", "metadata"] {
-            wam.doc.insert(key.into(), fresh.doc[key].clone());
+        wam.doc.insert("mapUrl".into(), map_url.into());
+        let metadata = wam.ensure_object_mut("metadata");
+        for key in ["name", "description", "thumbnail", "copyright"] {
+            if let Some(value) = fresh.doc["metadata"].get(key) {
+                metadata.insert(key.into(), value.clone());
+            } else {
+                metadata.remove(key);
+            }
         }
         Some(wam)
     }
 
     /// The file map-storage creates for an uploaded map that has none (getFreshWAMFileContent).
     pub fn fresh(map_url: &str, tmj: &[u8]) -> Wam {
+        Self::fresh_with_collections(map_url, tmj, &[])
+    }
+
+    pub fn fresh_with_collections(map_url: &str, tmj: &[u8], urls: &[String]) -> Wam {
         let tmj: Value = serde_json::from_slice(tmj).unwrap_or(Value::Null);
         let property = |name: &str| {
             tmj["properties"]
                 .as_array()?
                 .iter()
-                .find(|p| p["name"] == name && p["type"] == "string")
-                .map(|p| p["value"].clone())
+                .find(|p| p["name"] == name)
+                .filter(|p| p["type"] == "string")
+                .and_then(|p| p.get("value").cloned())
         };
         let mut metadata = Map::new();
         for (key, name) in [
@@ -248,7 +259,7 @@ impl Wam {
             "mapUrl": map_url,
             "areas": [],
             "entities": {},
-            "entityCollections": [],
+            "entityCollections": urls.iter().map(|url| json!({"url":url,"type":"file"})).collect::<Vec<_>>(),
             "metadata": metadata,
         }) else {
             unreachable!("object literal")

@@ -1,0 +1,159 @@
+//! Admin-facing map-storage calls, observed through HTTP on both sides.
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use axum::{
+    Json, Router,
+    extract::Query,
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::harness::{TILED_MAP, WAIT, start_with, zip_of};
+
+const WAM: &str = r#"{"version":"2.1.0","mapUrl":"./old.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"Old","description":"Old description","areasSearchable":3},"vendor":{"tags":["team"]}}"#;
+
+struct Fixture {
+    maps: String,
+    dir: std::path::PathBuf,
+    events: mpsc::UnboundedReceiver<Value>,
+    templates: Arc<AtomicUsize>,
+}
+
+impl Fixture {
+    async fn start() -> Self {
+        let (send, events) = mpsc::unbounded_channel();
+        let templates = Arc::new(AtomicUsize::new(0));
+        let calls = templates.clone();
+        let admin = Router::new()
+            .route(
+                "/authorize",
+                get(|headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+                    if q.get("domain").is_some_and(|d| d == "tenant.test:8443")
+                        && headers.get("x-api-key").is_some_and(|k| k == "delegated")
+                    {
+                        StatusCode::NO_CONTENT
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                }),
+            )
+            .route(
+                "/hook",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                    if !headers.get("authorization").is_some_and(|h| h == "hook-token") {
+                        return StatusCode::UNAUTHORIZED;
+                    }
+                    send.send(body).unwrap();
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .route(
+                "/template",
+                get(move || async move {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        (StatusCode::OK, WAM)
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, "")
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, admin).await });
+        let dir = std::env::temp_dir().join(format!("wa-map-admin-{}", uuid::Uuid::new_v4()));
+        let (_, maps) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+            ("ENABLE_BEARER_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_TOKEN", "local"),
+            ("AUTHENTICATION_VALIDATOR_URL", &format!("{base}/authorize")),
+            ("WEB_HOOK_URL", &format!("{base}/hook")),
+            ("WEB_HOOK_API_TOKEN", "hook-token"),
+            ("WAM_TEMPLATE_URL", &format!("{base}/template")),
+        ])
+        .await;
+        Self { maps, dir, events, templates }
+    }
+
+    async fn event(&mut self) -> Value {
+        tokio::time::timeout(WAIT, self.events.recv()).await.unwrap().unwrap()
+    }
+
+    async fn upload(&self, files: &[(&str, &str)]) -> StatusCode {
+        let mut data = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+        data.extend(zip_of(files));
+        data.extend_from_slice(b"\r\n--XyZ--\r\n");
+        reqwest::Client::new()
+            .post(format!("{}/upload", self.maps))
+            .header("x-forwarded-host", "proxy.test")
+            .header("x-map-storage-host", "tenant.test:8443")
+            .header("content-type", "multipart/form-data; boundary=XyZ")
+            .bearer_auth("delegated")
+            .body(data)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test]
+async fn validator_checks_the_target_domain_and_webhooks_distinguish_single_writes_from_cache_rebuilds() {
+    let mut fixture = Fixture::start().await;
+    let http = reqwest::Client::new();
+    let url = format!("{}/maps/team.wam", fixture.maps);
+    let put = |host: &str| {
+        http.put(url.as_str())
+            .header("x-forwarded-host", host)
+            .bearer_auth("delegated")
+            .header("content-type", "application/octet-stream")
+            .body(WAM)
+    };
+    assert_eq!(put("other.test").send().await.unwrap().status(), 401);
+    assert!(!fixture.dir.join("maps/team.wam").exists());
+    assert_eq!(put("tenant.test:8443").send().await.unwrap().status(), 200);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test","mapPath":"maps/team.wam"}));
+    let deleted =
+        http.delete(url.as_str()).header("host", "tenant.test:8080").bearer_auth("local").send().await.unwrap();
+    assert_eq!(deleted.status(), 204);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test"}));
+}
+
+#[tokio::test]
+async fn direct_upload_targets_the_authorized_world_for_a_single_cache_update() {
+    let mut fixture = Fixture::start().await;
+    assert_eq!(fixture.upload(&[("map.tmj", TILED_MAP), ("map.wam", WAM)]).await, 200);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test:8443"}));
+    assert_eq!(fixture.templates.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn only_a_new_map_requires_the_admin_template_and_a_failed_fetch_preserves_existing_maps() {
+    let mut fixture = Fixture::start().await;
+    let upload = [("dir/scene.tmj", TILED_MAP)];
+    assert_eq!(fixture.upload(&upload).await, 200);
+    fixture.event().await;
+    let file = fixture.dir.join("dir/scene.wam");
+    let content = std::fs::read(&file).unwrap();
+    let wam: Value = serde_json::from_slice(&content).unwrap();
+    assert_eq!(wam["mapUrl"], "./scene.tmj");
+    assert_eq!(wam["metadata"], json!({"name":"T","areasSearchable":3}));
+    assert_eq!(wam["vendor"], json!({"tags":["team"]}));
+    assert_eq!(fixture.upload(&upload).await, 200);
+    fixture.event().await;
+    assert_eq!(fixture.templates.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.upload(&[("other.tmj", TILED_MAP)]).await, 500);
+    assert_eq!(fixture.templates.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read(file).unwrap(), content);
+}

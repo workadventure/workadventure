@@ -40,27 +40,6 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
         Some(dir) => normalize(&dir, &directory),
         None => return super::invalid_domain(),
     };
-    // A28: the WAM a map uploaded without one starts from, if the admin gives one.
-    let template = match state.config.raw.get("WAM_TEMPLATE_URL").filter(|v| !v.is_empty()) {
-        Some(url) => match state
-            .http
-            .get(url)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-        {
-            Ok(r) => match r.bytes().await {
-                Ok(b) => Some(b.to_vec()),
-                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-            },
-            Err(e) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, format!("Could not get the WAM template: {e}"))
-                    .into_response();
-            }
-        },
-        None => None,
-    };
     let prepared = tokio::task::spawn_blocking(move || prepare(&zip, limit)).await;
     let PreparedUpload { files, errors } = match prepared {
         Ok(Ok(prepared)) => prepared,
@@ -70,6 +49,10 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
     if !errors.is_empty() {
         return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
+    let template = match upload_template(&state, &directory, &files).await {
+        Ok(template) => template,
+        Err(refusal) => return refusal.into_response(),
+    };
     let result = if let Some(objects) = &state.storage.objects {
         state.storage.change_objects(&[&directory], unpack_objects(objects, &directory, files, template)).await
     } else {
@@ -79,18 +62,72 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
             .change(&[directory.as_str()], move |root| {
                 let target =
                     super::resolve(root, &dir).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".to_owned()))?;
-                unpack(&target, &files, template.as_deref())
+                unpack(&target, &files, &template)
             })
             .await
     };
     match result {
         Ok(()) => {
             // Like the backs on handleMapStorageUploadMapDetected: rooms drop their copy and their users refresh.
+            super::web_hook(&state, super::request_domain(&headers, true), None);
             notify(&state, MapChange::Replaced(directory)).await;
             "File successfully uploaded.".into_response()
         }
         Err((status, message)) => (status, message).into_response(),
     }
+}
+
+enum Template {
+    Default(Vec<String>),
+    Admin(Vec<u8>),
+    ExistingOnly,
+}
+
+/// Only newly generated WAMs depend on the template service. Validate the response before
+/// replacing any files, including on disk where an invalid template would otherwise lose edits.
+async fn upload_template(state: &AppState, directory: &str, files: &[(String, Vec<u8>)]) -> Result<Template, Refusal> {
+    let Some(url) = state.config.raw.get("WAM_TEMPLATE_URL").filter(|url| !url.is_empty()) else {
+        let urls = state
+            .config
+            .raw
+            .get("ENTITY_COLLECTION_URLS")
+            .into_iter()
+            .flat_map(|v| v.split(','))
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return Ok(Template::Default(urls));
+    };
+    let names: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    for (name, _) in files {
+        let Some(base) = name.strip_suffix(".tmj") else { continue };
+        let wam = format!("{base}.wam");
+        if names.contains(wam.as_str()) {
+            continue;
+        }
+        match state.storage.load(&normalize(directory, &wam)).await {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Could not check existing WAM".into())),
+        }
+        let failed = |_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not get the WAM template".to_owned());
+        let bytes = state
+            .http
+            .get(url)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(failed)?
+            .bytes()
+            .await
+            .map_err(failed)?;
+        if !Wam::parse(&bytes).is_some_and(|wam| wam.check().is_ok()) {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".into()));
+        }
+        return Ok(Template::Admin(bytes.to_vec()));
+    }
+    Ok(Template::ExistingOnly)
 }
 
 /// The zip's files, skipping directories and anything under a name starting with a dot.
@@ -180,9 +217,17 @@ fn normalize(dir: &str, rel: &str) -> String {
 }
 
 /// Clears the directory and unpacks files that were already decompressed and validated.
-fn unpack(dir: &Path, files: &[(String, Vec<u8>)], template: Option<&[u8]>) -> Result<(), Refusal> {
+fn unpack(dir: &Path, files: &[(String, Vec<u8>)], template: &Template) -> Result<(), Refusal> {
     let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let has = |name: &str| files.iter().any(|(n, _)| n == name);
+    let mut generated = Vec::new();
+    for (name, tmj) in files {
+        let Some(base) = name.strip_suffix(".tmj") else { continue };
+        let wam = format!("{base}.wam");
+        if !has(&wam) && !dir.join(&wam).try_exists().map_err(io)? {
+            generated.push((wam, fresh_wam(name, tmj, template)?.to_json()));
+        }
+    }
     // Everything goes, except a WAM whose map comes again without one (its edits survive the reset).
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -200,25 +245,20 @@ fn unpack(dir: &Path, files: &[(String, Vec<u8>)], template: Option<&[u8]>) -> R
             }
         }
     }
-    for (name, bytes) in files {
+    for (name, bytes) in files.iter().chain(&generated) {
         super::write_atomic(&dir.join(name), bytes).map_err(io)?;
-    }
-    for (name, tmj) in files.iter().filter(|(n, _)| n.ends_with(".tmj")) {
-        let wam = dir.join(name.replace(".tmj", ".wam"));
-        if !wam.exists() {
-            let fresh = fresh_wam(name, tmj, template)?;
-            std::fs::write(&wam, fresh.to_json()).map_err(io)?;
-        }
     }
     Ok(())
 }
 
-fn fresh_wam(name: &str, tmj: &[u8], template: Option<&[u8]>) -> Result<Wam, Refusal> {
+fn fresh_wam(name: &str, tmj: &[u8], template: &Template) -> Result<Wam, Refusal> {
     let map_url = format!("./{}", name.rsplit('/').next().unwrap_or(name));
     match template {
-        Some(t) => Wam::fresh_from_template(t, &map_url, tmj)
+        Template::Admin(t) => Wam::fresh_from_template(t, &map_url, tmj)
             .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned())),
-        None => Ok(Wam::fresh(&map_url, tmj)),
+        Template::Default(urls) => Ok(Wam::fresh_with_collections(&map_url, tmj, urls)),
+        // A concurrent delete between the admin preflight and the write lock must not bypass the template.
+        Template::ExistingOnly => Err((StatusCode::CONFLICT, "The stored WAM changed during upload".into())),
     }
 }
 
@@ -237,7 +277,7 @@ fn plan_upload(
     prefix: &str,
     existing: Vec<String>,
     mut files: Vec<(String, Vec<u8>)>,
-    template: Option<&[u8]>,
+    template: &Template,
 ) -> Result<ObjectUpload, Refusal> {
     let incoming: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let mut kept = HashSet::new();
@@ -271,14 +311,14 @@ async fn unpack_objects(
     objects: &super::Objects,
     directory: &str,
     files: Vec<(String, Vec<u8>)>,
-    template: Option<Vec<u8>>,
+    template: Template,
 ) -> Result<(), Refusal> {
     let io = |error: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     let prefix = object_prefix(directory);
     let existing = objects.list(&prefix).await.map_err(io)?;
     let plan = {
         let prefix = prefix.clone();
-        tokio::task::spawn_blocking(move || plan_upload(&prefix, existing, files, template.as_deref()))
+        tokio::task::spawn_blocking(move || plan_upload(&prefix, existing, files, &template))
             .await
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??
     };
@@ -415,7 +455,7 @@ mod tests {
             ("b/map.wam".into(), b"provided".to_vec()),
             ("c/map.tmj".into(), b"{}".to_vec()),
         ];
-        let plan = plan_upload("world/", existing, files, None).unwrap();
+        let plan = plan_upload("world/", existing, files, &Template::Default(vec!["tiles.json".into()])).unwrap();
         assert_eq!(plan.deletes, ["world/gone.wam", "world/old.png"]);
         assert_eq!(plan.writes.len(), 5);
         let writes: std::collections::HashMap<_, _> = plan.writes.into_iter().collect();
@@ -423,12 +463,20 @@ mod tests {
         assert_eq!(writes["b/map.wam"].as_slice(), b"provided");
         let fresh: Value = serde_json::from_slice(&writes["c/map.wam"]).unwrap();
         assert_eq!(fresh["mapUrl"], "./map.tmj");
+        assert_eq!(fresh["entityCollections"], serde_json::json!([{"url":"tiles.json","type":"file"}]));
+    }
+
+    #[test]
+    fn a_missing_wam_after_template_preflight_cannot_be_replaced_with_defaults() {
+        let files = vec![("map.tmj".into(), b"{}".to_vec())];
+        let result = plan_upload("", vec![], files, &Template::ExistingOnly);
+        assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
     }
 
     #[test]
     fn invalid_template_rejects_an_object_upload_before_any_writes() {
         let files = vec![("map.tmj".into(), b"{}".to_vec())];
-        assert!(plan_upload("", vec![], files, Some(b"invalid")).is_err());
+        assert!(plan_upload("", vec![], files, &Template::Admin(b"invalid".to_vec())).is_err());
         assert_eq!(object_prefix(&normalize("", "./")), "");
     }
 
