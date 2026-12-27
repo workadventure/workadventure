@@ -200,6 +200,12 @@
 {/if}
 
 <style>
+    /* Above the UI websites a script opens (#ui-website-container is at 180): a page opened over the whole
+       screen must not hide the people the user is talking with. Still below the bars and menus (300 and up). */
+    .presentation-layout {
+        z-index: 181;
+    }
+
     .max-height-quarter {
         max-height: 25%;
     }
