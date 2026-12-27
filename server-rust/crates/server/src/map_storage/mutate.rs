@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use wa_core::wam::Wam;
 
 use super::files::authorized_rel_path;
-use crate::map_storage::{MAX_UPLOAD, MapChange, notify, unauthorized, validation_error, write_atomic};
+use super::{Objects, Refusal};
+use crate::map_storage::{MAX_UPLOAD, MapChange, notify, unauthorized, validation_error};
 use crate::{AppState, json_patch};
 
 /// BODY_PARSER_JSON_SIZE_LIMIT, as body-parser reads it ("100mb", "1gb", "500kb", or bytes); 100 MiB by default.
@@ -79,6 +80,14 @@ fn invalid_wam(details: &str) -> Response {
     (StatusCode::BAD_REQUEST, axum::Json(validation_error("map", "Invalid WAM file format.", details))).into_response()
 }
 
+fn object_key(path: &str) -> String {
+    path.split('/').filter(|part| !part.is_empty() && *part != ".").collect::<Vec<_>>().join("/")
+}
+
+fn io_failure(error: std::io::Error) -> Refusal {
+    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+}
+
 /// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
 pub(super) async fn put(state: AppState, path: String, request: Request) -> Response {
     if let Err(refused) = authorized_rel_path(&state, request.headers(), &path).await {
@@ -92,21 +101,35 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
     if wam && let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
         return invalid_wam(&details);
     }
-    let rel = path.clone();
+    let key = object_key(&path);
     let written = state
         .storage
-        .change(&[path.as_str()], move |root| match crate::map_storage::resolve(root, &rel) {
-            Some(full) => write_atomic(&full, &bytes),
-            None => Err(std::io::ErrorKind::InvalidInput.into()),
-        })
+        .change_objects(&[&key], async { state.storage.store(&key, bytes).await.map_err(io_failure) })
         .await;
-    if let Err(e) = written {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    if let Err(refusal) = written {
+        return refusal.into_response();
     }
     if wam {
         notify(&state, MapChange::Replaced(path)).await;
     }
     "File successfully uploaded.".into_response()
+}
+
+fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
+    let invalid = |details: &str| {
+        (StatusCode::BAD_REQUEST, validation_error("map", "Invalid WAM file format.", details).to_string())
+    };
+    let wam = Wam::parse(current).ok_or_else(|| invalid("The stored file is not a JSON object"))?;
+    let mut doc: Value = serde_json::from_slice(&wam.to_json()).unwrap_or_default();
+    for key in ["vendor", "metadata"] {
+        if doc.get(key).is_none() {
+            doc[key] = json!({});
+        }
+    }
+    json_patch::apply(&mut doc, ops).map_err(|error| (StatusCode::BAD_REQUEST, json!({"patch": error}).to_string()))?;
+    let bytes = doc.to_string().into_bytes();
+    Wam::parse(&bytes).ok_or_else(|| invalid("Not a JSON object"))?.check().map_err(|e| invalid(&e))?;
+    Ok(bytes)
 }
 
 /// `PATCH <path>.wam`: a JSON Patch applied to the (migrated) WAM, which must stay valid.
@@ -130,54 +153,59 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         let refusal = json!({"patch": "Invalid patch: expected an array of operations"});
         return (StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response();
     };
-    let rel = path.clone();
+    let read_failed = |error: std::io::Error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, "could not read a storage file");
+        }
+        (StatusCode::INTERNAL_SERVER_ERROR, "File not found".to_owned())
+    };
+    let write_failed = |_: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the file".to_owned());
+    let key = object_key(&path);
     let patched = state
         .storage
-        .change_if(
-            &[path.as_str()],
-            move |root| -> Result<(), Box<Response>> {
-                let Some(full) = crate::map_storage::resolve(root, &rel) else {
-                    return Err(Box::new((StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response()));
-                };
-                let current = match std::fs::read(&full) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        if error.kind() != std::io::ErrorKind::NotFound {
-                            tracing::warn!(%rel, error = %error, "could not read a storage file");
-                        }
-                        return Err(Box::new((StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response()));
-                    }
-                };
-                let Some(wam) = Wam::parse(&current) else {
-                    return Err(Box::new(invalid_wam("The stored file is not a JSON object")));
-                };
-                let mut doc: Value = serde_json::from_slice(&wam.to_json()).unwrap_or_default();
-                for key in ["vendor", "metadata"] {
-                    if doc.get(key).is_none() {
-                        doc[key] = json!({});
-                    }
-                }
-                if let Err(error) = json_patch::apply(&mut doc, &ops) {
-                    return Err(Box::new(
-                        (StatusCode::BAD_REQUEST, axum::Json(json!({ "patch": error }))).into_response(),
-                    ));
-                }
-                let bytes = doc.to_string().into_bytes();
-                if let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
-                    return Err(Box::new(invalid_wam(&details)));
-                }
-                write_atomic(&full, &bytes).map_err(|_| {
-                    Box::new((StatusCode::INTERNAL_SERVER_ERROR, "Could not write the file").into_response())
-                })
-            },
-            Result::is_ok,
-        )
+        .change_objects(&[&key], async {
+            let current = state.storage.load(&key).await.map_err(read_failed)?;
+            let bytes = tokio::task::spawn_blocking(move || patch_document(&current, &ops))
+                .await
+                .map_err(|e| io_failure(std::io::Error::other(e)))??;
+            state.storage.store(&key, bytes).await.map_err(write_failed)
+        })
         .await;
-    if let Err(refused) = patched {
-        return *refused;
+    if let Err((status, message)) = patched {
+        if status == StatusCode::BAD_REQUEST {
+            return (status, [(header::CONTENT_TYPE, "application/json")], message).into_response();
+        }
+        return (status, message).into_response();
     }
     notify(&state, MapChange::Replaced(path)).await;
     axum::Json(json!({"success": true})).into_response()
+}
+
+/// A key and a folder can coexist in S3. A file takes priority on DELETE.
+fn matching_keys(mut keys: Vec<String>, path: &str, directory_only: bool) -> Vec<String> {
+    if path.is_empty() {
+        return keys;
+    }
+    if !directory_only && keys.iter().any(|key| key == path) {
+        return vec![path.to_owned()];
+    }
+    let prefix = format!("{path}/");
+    keys.retain(|key| key.starts_with(&prefix));
+    keys
+}
+
+async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> Result<Option<Vec<u8>>, Refusal> {
+    if path.ends_with(".wam") && !directory_only {
+        let stored =
+            objects.get(path).await.map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "File not found".to_owned()))?;
+        objects.delete(path).await.map_err(io_failure)?;
+        return Ok(Some(stored));
+    }
+    let keys = objects.list(path).await.map_err(io_failure)?;
+    for key in matching_keys(keys, path, directory_only) {
+        objects.delete(&key).await.map_err(io_failure)?;
+    }
+    Ok(None)
 }
 
 /// `DELETE /<path>`: a file or a directory; the root is emptied, not removed. A deleted WAM's users are told.
@@ -186,10 +214,42 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
         return *refused;
     }
     let wam = path.ends_with(".wam");
-    let stored = if wam { state.storage.read(&path).await } else { None };
-    if wam && stored.is_none() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response();
-    }
+    let stored = if let Some(objects) = &state.storage.objects {
+        let key = object_key(&path);
+        match state.storage.change_objects(&[&key], remove_objects(objects, &key, path.ends_with('/'))).await {
+            Ok(stored) => stored,
+            Err(refusal) => return refusal.into_response(),
+        }
+    } else {
+        let stored = if wam { state.storage.read(&path).await } else { None };
+        if wam && stored.is_none() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response();
+        }
+        let rel = path.clone();
+        let removed = state
+            .storage
+            .change(&[path.as_str()], move |root| -> std::io::Result<()> {
+                let trimmed = rel.trim_matches('/').trim_start_matches("./");
+                if trimmed.is_empty() || trimmed == "." {
+                    for e in std::fs::read_dir(root)?.flatten() {
+                        let p = e.path();
+                        if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
+                    }
+                    return Ok(());
+                }
+                let full = crate::map_storage::resolve(root, trimmed).ok_or(std::io::ErrorKind::InvalidInput)?;
+                match std::fs::metadata(&full) {
+                    Ok(m) if m.is_dir() => std::fs::remove_dir_all(full),
+                    Ok(_) => std::fs::remove_file(full),
+                    Err(_) => Ok(()),
+                }
+            })
+            .await;
+        if let Err(e) = removed {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+        stored
+    };
     // The resourceUrls of its area properties are told the properties are gone (UploadController).
     let told: Vec<Value> = stored
         .and_then(|b| Wam::parse(&b))
@@ -201,29 +261,6 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
                 .collect()
         })
         .unwrap_or_default();
-    let rel = path.clone();
-    let removed = state
-        .storage
-        .change(&[path.as_str()], move |root| -> std::io::Result<()> {
-            let trimmed = rel.trim_matches('/').trim_start_matches("./");
-            if trimmed.is_empty() || trimmed == "." {
-                for e in std::fs::read_dir(root)?.flatten() {
-                    let p = e.path();
-                    if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
-                }
-                return Ok(());
-            }
-            let full = crate::map_storage::resolve(root, trimmed).ok_or(std::io::ErrorKind::InvalidInput)?;
-            match std::fs::metadata(&full) {
-                Ok(m) if m.is_dir() => std::fs::remove_dir_all(full),
-                Ok(_) => std::fs::remove_file(full),
-                Err(_) => Ok(()),
-            }
-        })
-        .await;
-    if let Err(e) = removed {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
-    }
     if wam {
         notify(&state, MapChange::Deleted(path)).await;
     }
@@ -244,6 +281,30 @@ pub(in crate::map_storage) struct SourceDestination {
     destination: String,
 }
 
+async fn relocate_objects(objects: &Objects, source: &str, destination: &str, copy: bool) -> Result<bool, Refusal> {
+    if source.is_empty() || destination.is_empty() || destination.starts_with(&format!("{source}/")) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid directory".into()));
+    }
+    let existing = objects.list(destination).await.map_err(io_failure)?;
+    if !matching_keys(existing, destination, false).is_empty() {
+        return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
+    }
+    let keys = matching_keys(objects.list(source).await.map_err(io_failure)?, source, false);
+    let mut has_wam = false;
+    // Finish every server-side copy before deleting any of the source keys.
+    for key in &keys {
+        let target = format!("{destination}{}", &key[source.len()..]);
+        has_wam |= key.ends_with(".wam") || target.ends_with(".wam");
+        objects.copy(key, &target).await.map_err(io_failure)?;
+    }
+    if !copy {
+        for key in &keys {
+            objects.delete(key).await.map_err(io_failure)?;
+        }
+    }
+    Ok(has_wam)
+}
+
 async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, copy: bool) -> Response {
     if let Some(refused) = unauthorized(&state, &headers).await {
         return refused;
@@ -260,35 +321,44 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
     };
     let (source, destination) =
         (format!("{dir}{}", source.trim_start_matches('/')), format!("{dir}{}", destination.trim_start_matches('/')));
+    let (source, destination) = if state.storage.objects.is_some() {
+        (object_key(&source), object_key(&destination))
+    } else {
+        (source, destination)
+    };
     let prefixes = if copy { vec![destination.clone()] } else { vec![source.clone(), destination.clone()] };
     let prefix_refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
-    let (from_path, to_path) = (source.clone(), destination.clone());
-    let done = state
-        .storage
-        .change_if(
-            &prefix_refs,
-            move |root| -> Result<bool, (StatusCode, String)> {
-                let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-                let bad = || (StatusCode::BAD_REQUEST, "Invalid directory".to_owned());
-                let from = crate::map_storage::resolve(root, &from_path).ok_or_else(bad)?;
-                let to = crate::map_storage::resolve(root, &to_path).ok_or_else(bad)?;
-                if to.exists() {
-                    return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
-                }
-                let has_wam = contains_wam(&from).map_err(io)? || to.extension().is_some_and(|ext| ext == "wam");
-                if let Some(parent) = to.parent() {
-                    std::fs::create_dir_all(parent).map_err(io)?;
-                }
-                if copy {
-                    copy_all(&from, &to).map_err(io)?;
-                } else {
-                    std::fs::rename(&from, &to).map_err(io)?;
-                }
-                Ok(has_wam)
-            },
-            Result::is_ok,
-        )
-        .await;
+    let done = if let Some(objects) = &state.storage.objects {
+        state.storage.change_objects(&prefix_refs, relocate_objects(objects, &source, &destination, copy)).await
+    } else {
+        let (from_path, to_path) = (source.clone(), destination.clone());
+        state
+            .storage
+            .change_if(
+                &prefix_refs,
+                move |root| -> Result<bool, (StatusCode, String)> {
+                    let bad = || (StatusCode::BAD_REQUEST, "Invalid directory".to_owned());
+                    let from = crate::map_storage::resolve(root, &from_path).ok_or_else(bad)?;
+                    let to = crate::map_storage::resolve(root, &to_path).ok_or_else(bad)?;
+                    if to.exists() {
+                        return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
+                    }
+                    let has_wam =
+                        contains_wam(&from).map_err(io_failure)? || to.extension().is_some_and(|ext| ext == "wam");
+                    if let Some(parent) = to.parent() {
+                        std::fs::create_dir_all(parent).map_err(io_failure)?;
+                    }
+                    if copy {
+                        copy_all(&from, &to).map_err(io_failure)?;
+                    } else {
+                        std::fs::rename(&from, &to).map_err(io_failure)?;
+                    }
+                    Ok(has_wam)
+                },
+                Result::is_ok,
+            )
+            .await
+    };
     match done {
         Ok(has_wam) if copy => {
             if has_wam {
@@ -346,4 +416,85 @@ pub(in crate::map_storage) async fn copy_file(
     body: axum::body::Bytes,
 ) -> Response {
     relocate(state, headers, body, true).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, Env};
+    use axum::http::Method;
+    use std::sync::Arc;
+
+    #[test]
+    fn object_mutations_respect_component_and_tenant_boundaries() {
+        let path = object_key("host//./maps/");
+        let keys = ["host/maps", "host/maps/a.wam", "host/maps2/b.wam", "host/maps/c/a.tmj"].map(str::to_owned);
+        assert_eq!(matching_keys(keys.to_vec(), &path, false), ["host/maps"]);
+        assert_eq!(matching_keys(keys.to_vec(), &path, true), ["host/maps/a.wam", "host/maps/c/a.tmj"]);
+        assert_eq!(matching_keys(vec!["host2/a.wam".into(), "host/a.wam".into()], "host", true), ["host/a.wam"]);
+        assert_eq!(matching_keys(keys.to_vec(), "", true), keys);
+    }
+
+    #[test]
+    fn patch_prepares_vendor_and_validates_the_result_before_a_write() {
+        let wam = Wam::fresh("./map.tmj", b"{}").to_json();
+        let output = patch_document(&wam, &[json!({"op":"add","path":"/vendor/test","value":true})]).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap()["vendor"]["test"], true);
+        let (status, body) = patch_document(&wam, &[json!({"op":"replace","path":"/mapUrl","value":42})]).unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(serde_json::from_str::<Value>(&body).unwrap()["map"].is_array());
+        let (_, body) = patch_document(&wam, &[json!({"op":"remove","path":"/missing"})]).unwrap_err();
+        assert!(serde_json::from_str::<Value>(&body).unwrap()["patch"].is_string());
+    }
+
+    #[tokio::test]
+    async fn object_move_copies_the_whole_tree_before_removing_sources() {
+        let requests = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log = requests.clone();
+        let mock = axum::Router::new().fallback(move |req: Request| {
+            let log = log.clone();
+            async move {
+                let path = req.uri().path();
+                if req.method() == Method::GET {
+                    let contents = if req.uri().query().unwrap_or_default().contains("prefix=old") {
+                        "<Contents><Key>old/map.wam</Key></Contents><Contents><Key>old/img/a.png</Key></Contents><Contents><Key>older/keep.png</Key></Contents>"
+                    } else {
+                        ""
+                    };
+                    return format!("<ListBucketResult><IsTruncated>false</IsTruncated>{contents}</ListBucketResult>").into_response();
+                }
+                log.lock().push(format!("{} {path}", req.method()));
+                if req.method() == Method::PUT {
+                    return "<CopyObjectResult><ETag>test</ETag></CopyObjectResult>".into_response();
+                }
+                StatusCode::NO_CONTENT.into_response()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_URL", endpoint.as_str()),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_ACCESS_KEY_ID", "test"),
+            ("AWS_SECRET_ACCESS_KEY", "test"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let objects = Objects::from_config(&Config::load(Env::new(vars)).unwrap()).unwrap();
+        let conflict = relocate_objects(&objects, "new", "old", true).await.unwrap_err();
+        assert_eq!(conflict.0, StatusCode::CONFLICT);
+        assert!(relocate_objects(&objects, "old", "new", false).await.unwrap());
+        assert_eq!(
+            *requests.lock(),
+            [
+                "PUT /maps/new/map.wam",
+                "PUT /maps/new/img/a.png",
+                "DELETE /maps/old/map.wam",
+                "DELETE /maps/old/img/a.png"
+            ]
+        );
+    }
 }
