@@ -19,6 +19,10 @@ pub struct Follows {
 }
 
 impl Follows {
+    pub(crate) fn follows(&self, follower: UserId, leader: UserId) -> bool {
+        self.followers.get(&leader).is_some_and(|members| members.contains(&follower))
+    }
+
     pub fn has_followers(&self, leader: UserId) -> bool {
         self.followers.get(&leader).is_some_and(|f| !f.is_empty())
     }

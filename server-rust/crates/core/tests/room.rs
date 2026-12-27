@@ -43,6 +43,7 @@ impl Sink for Log {
             Event::DetailsUpdated(id, _) => format!("details {id}"),
             Event::JoinGroupSpace(g) => format!("joinSpace {}", g.space_name),
             Event::LeaveGroupSpace(name) => format!("leaveSpace {name}"),
+            Event::FollowAbort { leader, follower } => format!("abort {leader} {follower}"),
             Event::Emote(id, emote) => format!("emote {id} {emote}"),
         };
         let mut r = recipients.to_vec();
@@ -693,4 +694,62 @@ fn a_locked_bubble_lets_nobody_in_until_it_is_unlocked() {
     log.take();
     room.lock_group(d, true, &mut log);
     assert!(log.take().is_empty());
+}
+
+#[test]
+fn a_distant_follower_keeps_audio_and_the_bubble_reappears_at_the_leader() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let follower = join(&mut room, &mut log, "follower", at(130, 100));
+    room.confirm_follow(follower, leader);
+    log.take();
+
+    room.move_user(follower, at(300, 100), &mut log);
+    assert_eq!(room.group_members(leader), [follower, leader]);
+    assert_eq!(room.group(1).unwrap().x, 100.0);
+    assert!(log.for_user(leader).contains(&"groupDeleted 1"));
+    assert!(!log.0.iter().any(|(_, event)| event.starts_with("leaveSpace")));
+    log.take();
+
+    room.move_user(leader, at(270, 100), &mut log);
+    assert_eq!(room.group(1).unwrap().x, 270.0);
+    assert!(log.for_user(follower).iter().any(|event| event.starts_with("groupUpdated 1")));
+    assert_eq!(room.groups_created(), 1);
+
+    room.abort_follow(follower, leader);
+    room.move_user(follower, at(100, 100), &mut log);
+    assert_eq!(room.group_count(), 0);
+}
+
+#[test]
+fn a_leader_walking_away_from_a_third_player_keeps_the_original_space() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let follower = join(&mut room, &mut log, "follower", at(130, 100));
+    let other = join(&mut room, &mut log, "other", at(120, 100));
+    room.confirm_follow(follower, leader);
+    room.move_user(leader, at(300, 100), &mut log);
+    assert_eq!(room.group(1).unwrap().users, [follower, leader]);
+    assert!(room.group_members(other).is_empty());
+
+    log.take();
+    room.leave(leader, &mut log);
+    assert!(log.0.contains(&(vec![follower], format!("abort {leader} {follower}"))));
+    assert_eq!(room.group_count(), 0);
+}
+
+#[test]
+fn a_leader_splits_a_full_bubble_into_two_parties() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let follower = join(&mut room, &mut log, "follower", at(130, 100));
+    let a = join(&mut room, &mut log, "a", at(120, 100));
+    let b = join(&mut room, &mut log, "b", at(110, 100));
+    room.confirm_follow(follower, leader);
+    room.move_user(leader, at(300, 100), &mut log);
+    assert_eq!(room.group(1).unwrap().users, [a, b]);
+    assert_eq!(room.group(2).unwrap().users, [leader, follower]);
 }

@@ -115,6 +115,9 @@ impl Sink for Fanout<'_> {
                 space_name: g.space_name.clone(),
                 properties_to_sync: ["cameraState", "microphoneState", "screenSharingState"].map(String::from).to_vec(),
             })),
+            Event::FollowAbort { leader, follower } => {
+                wire::direct(Top::FollowAbortMessage(pb::FollowAbortMessage { leader, follower }))
+            }
             Event::Emote(actor, emote) => wire::sub(Sub::EmoteEventMessage(pb::EmoteEventMessage {
                 actor_user_id: actor,
                 emote: emote.to_owned(),

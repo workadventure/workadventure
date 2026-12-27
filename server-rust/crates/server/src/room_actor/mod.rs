@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 use wa_core::areas::{self, AreaVariables, VarKey};
 use wa_core::geometry::{Position, Viewport};
 use wa_core::room::{Clock, Event, JoinRequest, Room, Sink, UserId};
-use wa_core::social::{FollowMsg, Follows, Invitations};
+use wa_core::social::{FollowMsg, Invitations};
 use wa_core::user::{AvatarTextures, DetailsChange};
 use wa_core::variables::{RoomVariables, VariableError, Writer};
 use wa_core::wam::{Edit, Editor, History, Wam};
@@ -389,7 +389,6 @@ struct RoomActor {
     var_listeners: Listeners<String>,
     event_listeners: Listeners<EventData>,
     variables: AreaVariables,
-    follows: Follows,
     admins: Vec<AdminListener>,
     version: i32,
     invitations: Invitations,
@@ -432,7 +431,6 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     let var_listeners: Listeners<String> = Listeners::default();
     let event_listeners: Listeners<EventData> = Listeners::default();
     let mut variables = AreaVariables::default();
-    let follows = Follows::default();
     // The admin sockets watching this room.
     let admins: Vec<AdminListener> = Vec::new();
     // incrementVersion: each admin refresh of the room.
@@ -461,7 +459,6 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         var_listeners,
         event_listeners,
         variables,
-        follows,
         admins,
         version,
         invitations,
@@ -554,7 +551,6 @@ impl RoomActor {
 
     fn leave_session(&mut self, user: UserId) -> Option<Arc<Session>> {
         let changes = self.variables.moved(self.room.position_of(user), None);
-        send_follow(self.follows.left(user), &self.sessions);
         self.room.leave(user, &mut Fanout::new(&mut self.sessions));
         Fanout::new(&mut self.sessions).variables(changes);
         let session = self.remove_session(user)?;
@@ -982,7 +978,6 @@ mod refresh_load_tests {
             var_listeners: Listeners::default(),
             event_listeners: Listeners::default(),
             variables: AreaVariables::default(),
-            follows: Follows::default(),
             admins: Vec::new(),
             version: 0,
             invitations: Invitations::default(),

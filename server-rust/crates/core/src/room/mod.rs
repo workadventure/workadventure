@@ -13,6 +13,7 @@ pub use groups::Group;
 use visibility::Zone;
 
 use crate::geometry::{Position, Viewport, ZoneKey, ZoneRect, viewport_zones, zone_of};
+use crate::social::{FollowMsg, Follows};
 use crate::spatial::Grid;
 use crate::user::{AVATAR_VARIABLE, Appearance, Availability, AvatarTextures, DetailsChange, PlayerVariable, Profile};
 use crate::viewer_budget::{PeerSnapshot, Seat, ViewerBudgets, ViewerLimits};
@@ -72,6 +73,10 @@ pub enum Event<'a> {
     UserJoined(&'a User),
     UserMoved(&'a User),
     UserLeft(UserId),
+    FollowAbort {
+        leader: UserId,
+        follower: UserId,
+    },
     GroupUpdated(&'a Group),
     GroupDeleted(GroupId),
     GroupUsersUpdated(&'a Group),
@@ -114,6 +119,7 @@ pub struct Room {
     users: HashMap<UserId, User>,
     users_by_uuid: HashMap<String, HashSet<UserId>>,
     users_by_tab: HashMap<(String, String), UserId>,
+    follows: Follows,
     groups: HashMap<GroupId, Group>,
     zones: HashMap<ZoneKey, Zone>,
     viewer_budgets: Option<ViewerBudgets>,
@@ -141,6 +147,7 @@ impl Room {
             users: HashMap::new(),
             users_by_uuid: HashMap::new(),
             users_by_tab: HashMap::new(),
+            follows: Follows::default(),
             groups: HashMap::new(),
             zones: HashMap::new(),
             viewer_budgets,
@@ -253,9 +260,22 @@ impl Room {
         Joined { user_id: id, replaced, duplicate }
     }
 
+    pub fn confirm_follow(&mut self, follower: UserId, leader: UserId) -> Vec<FollowMsg> {
+        self.follows.confirm(follower, leader, &self.group_members(follower))
+    }
+
+    pub fn abort_follow(&mut self, sender: UserId, leader: UserId) -> Vec<FollowMsg> {
+        self.follows.abort(sender, leader)
+    }
+
     pub fn leave(&mut self, id: UserId, sink: &mut impl Sink) {
         if !self.users.contains_key(&id) {
             return;
+        }
+        for message in self.follows.left(id) {
+            if let FollowMsg::Abort { to, leader, follower } = message {
+                emit(sink, &[to], Event::FollowAbort { leader, follower });
+            }
         }
         if self.users[&id].group.is_some() {
             self.leave_group(id, sink);

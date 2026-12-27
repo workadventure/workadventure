@@ -21,11 +21,11 @@ impl RoomActor {
             }
             Social::FollowConfirmation(m) => {
                 if self.room.user(m.leader).is_some() {
-                    send_follow(self.follows.confirm(me, m.leader, &self.room.group_members(me)), &self.sessions);
+                    send_follow(self.room.confirm_follow(me, m.leader), &self.sessions);
                 }
             }
             Social::FollowAbort(m) => {
-                send_follow(self.follows.abort(me, m.leader), &self.sessions);
+                send_follow(self.room.abort_follow(me, m.leader), &self.sessions);
                 // Those who got the request and did not accept yet.
                 if me == m.leader {
                     for to in others_in_group(&self.room) {

@@ -10,7 +10,7 @@ pub struct Group {
     pub locked: bool,
     /// The space the members join for audio/video.
     pub space_name: String,
-    zone: ZoneKey,
+    zone: Option<ZoneKey>,
     announced: GroupDescriptor,
 }
 
@@ -46,7 +46,8 @@ impl Room {
         let zone = {
             let Some(group) = self.groups.get_mut(&g) else { return };
             group.locked = lock;
-            group.zone
+            let Some(zone) = group.zone else { return };
+            zone
         };
         if !self.refresh_group_descriptor(g) {
             return;
@@ -68,7 +69,7 @@ impl Room {
         self.users[&id].appearance.availability.is_silent()
     }
 
-    /// GameRoom.updateUserGroup, without the follow mode.
+    /// GameRoom.updateUserGroup.
     pub(super) fn update_user_group(&mut self, id: UserId, sink: &mut impl Sink) {
         if self.silent(id) {
             return;
@@ -87,10 +88,10 @@ impl Room {
             Some(g) => {
                 let center = self.group_center(g);
                 let radius = self.config.group_radius;
-                let kicked_out_someone =
-                    self.groups[&g].users.iter().any(|u| distance(self.users[u].xy(), center) > radius);
-                if kicked_out_someone && distance(self.users[&id].xy(), center) > radius {
-                    self.leave_group(id, sink);
+                if distance(self.users[&id].xy(), center) > radius
+                    && self.group_heads(g).any(|u| distance(self.users[&u].xy(), center) > radius)
+                {
+                    self.split_group(g, id, sink);
                 }
             }
         }
@@ -129,14 +130,61 @@ impl Room {
         found
     }
 
+    fn group_leader(&self, g: GroupId) -> Option<UserId> {
+        self.groups[&g].users.iter().copied().find(|u| self.follows.has_followers(*u))
+    }
+
+    /// A follower stuck behind an obstacle must not pull the bubble away from its leader.
+    fn group_heads(&self, g: GroupId) -> impl Iterator<Item = UserId> + '_ {
+        let leader = self.group_leader(g);
+        self.groups[&g]
+            .users
+            .iter()
+            .copied()
+            .filter(move |u| leader.is_none_or(|l| l == *u || !self.follows.follows(*u, l)))
+    }
+
+    fn split_group(&mut self, g: GroupId, id: UserId, sink: &mut impl Sink) {
+        if !self.follows.has_followers(id) {
+            self.leave_group(id, sink);
+            return;
+        }
+        let members = &self.groups[&g].users;
+        let mut party = vec![id];
+        party.extend(members.iter().copied().filter(|u| *u != id && self.follows.follows(*u, id)));
+        if members.len() == 3
+            && party.len() == 2
+            && let Some(other) = members.iter().copied().find(|u| !party.contains(u))
+        {
+            self.leave_group(other, sink);
+            return;
+        }
+        for &member in &party {
+            self.leave_group(member, sink);
+        }
+        if party.len() > 1 {
+            self.create_group(party, sink);
+        }
+    }
+
     pub(super) fn group_center(&self, g: GroupId) -> (f64, f64) {
-        let users = &self.groups[&g].users;
-        let n = users.len() as f64;
-        let (sx, sy) = users.iter().fold((0.0, 0.0), |(sx, sy), u| {
-            let (x, y) = self.users[u].xy();
-            (sx + x, sy + y)
+        let (sx, sy, n) = self.group_heads(g).fold((0.0, 0.0, 0.0), |(sx, sy, n), u| {
+            let (x, y) = self.users[&u].xy();
+            (sx + x, sy + y, n + 1.0)
         });
         (sx / n, sy / n)
+    }
+
+    /// When only a leader and distant followers remain, keep their audio space but hide the bubble.
+    fn group_zone(&self, g: GroupId, center: (f64, f64)) -> Option<ZoneKey> {
+        let members = &self.groups[&g].users;
+        if members.len() > 1
+            && self.group_heads(g).nth(1).is_none()
+            && members.iter().any(|u| distance(self.users[u].xy(), center) > self.config.group_radius)
+        {
+            return None;
+        }
+        Some(zone_of(center.0, center.1))
     }
 
     pub(super) fn create_group(&mut self, members: Vec<UserId>, sink: &mut impl Sink) {
@@ -153,7 +201,7 @@ impl Room {
                 y: 0.0,
                 locked: false,
                 space_name,
-                zone: ZoneKey { i: 0, j: 0 },
+                zone: None,
                 announced: GroupDescriptor { group_size: 0, locked: false, user_ids: Vec::new() },
             },
         );
@@ -164,15 +212,7 @@ impl Room {
             self.users.get_mut(&u).expect("member exists").group = Some(id);
             emit(sink, &[u], Event::JoinGroupSpace(&self.groups[&id]));
         }
-        let (x, y) = self.group_center(id);
-        let zone = zone_of(x, y);
-        let group = self.groups.get_mut(&id).expect("just inserted");
-        (group.x, group.y, group.zone) = (x, y, zone);
-        self.group_grid.set(id, x, y);
-        self.zones.entry(zone).or_default().groups.insert(id);
-        self.refresh_group_descriptor(id);
-        let to: Vec<UserId> = self.watchers(zone).collect();
-        emit(sink, &to, Event::GroupUpdated(&self.groups[&id]));
+        self.group_update_position(id, sink);
     }
 
     pub(super) fn group_join(&mut self, g: GroupId, id: UserId, sink: &mut impl Sink) {
@@ -182,7 +222,8 @@ impl Room {
         self.users.get_mut(&id).expect("user exists").group = Some(g);
         let group = &self.groups[&g];
         emit(sink, &[id], Event::JoinGroupSpace(group));
-        let to: Vec<UserId> = self.watchers(group.zone).collect();
+        let Some(zone) = group.zone else { return };
+        let to: Vec<UserId> = self.watchers(zone).collect();
         emit(sink, &to, Event::GroupUsersUpdated(group));
     }
 
@@ -190,14 +231,14 @@ impl Room {
     pub(super) fn group_leave(&mut self, g: GroupId, id: UserId, destroying: bool, sink: &mut impl Sink) {
         self.groups.get_mut(&g).expect("group exists").users.retain(|u| *u != id);
         self.users.get_mut(&id).expect("user exists").group = None;
-        if !self.groups[&g].users.is_empty() {
+        if self.groups[&g].users.len() > 1 || (!self.groups[&g].users.is_empty() && self.groups[&g].zone.is_some()) {
             self.group_update_position(g, sink);
         }
         emit(sink, &[id], Event::LeaveGroupSpace(&self.groups[&g].space_name));
         if !destroying {
             let group = self.groups.get_mut(&g).expect("group exists");
             group.announced.user_ids = group.users.clone();
-            let zone = group.zone;
+            let Some(zone) = group.zone else { return };
             let to: Vec<UserId> = self.watchers(zone).collect();
             emit(sink, &to, Event::GroupUsersUpdated(&self.groups[&g]));
         }
@@ -208,42 +249,48 @@ impl Room {
         let Some(g) = self.users[&id].group else { return };
         self.group_leave(g, id, false, sink);
         if self.groups[&g].users.len() <= 1 {
-            let zone = self.groups[&g].zone;
-            if let Some(z) = self.zones.get_mut(&zone) {
-                z.groups.remove(&g);
+            if let Some(zone) = self.groups[&g].zone {
+                self.remove_from_zone(g, zone, None, sink);
             }
-            let to: Vec<UserId> = self.watchers(zone).collect();
-            emit(sink, &to, Event::GroupDeleted(g));
             for u in self.groups[&g].users.clone() {
                 self.group_leave(g, u, true, sink);
             }
             self.groups.remove(&g);
             self.group_grid.remove(g);
-            self.release_zone(zone);
         } else {
             self.group_update_position(g, sink);
         }
     }
 
+    fn remove_from_zone(&mut self, g: GroupId, zone: ZoneKey, next: Option<ZoneKey>, sink: &mut impl Sink) {
+        if let Some(z) = self.zones.get_mut(&zone) {
+            z.groups.remove(&g);
+        }
+        let gone: Vec<UserId> = self.watchers(zone).filter(|w| next.is_none_or(|z| !self.is_watching(*w, z))).collect();
+        emit(sink, &gone, Event::GroupDeleted(g));
+        self.release_zone(zone);
+    }
+
     pub(super) fn group_update_position(&mut self, g: GroupId, sink: &mut impl Sink) {
         let (x, y) = self.group_center(g);
-        let new_zone = zone_of(x, y);
+        let new_zone = self.group_zone(g, (x, y));
         let group = self.groups.get_mut(&g).expect("group exists");
         let old_zone = group.zone;
         (group.x, group.y, group.zone) = (x, y, new_zone);
         self.group_grid.set(g, x, y);
         let descriptor_changed = self.refresh_group_descriptor(g);
         if new_zone != old_zone {
-            if let Some(z) = self.zones.get_mut(&old_zone) {
-                z.groups.remove(&g);
+            if let Some(zone) = old_zone {
+                self.remove_from_zone(g, zone, new_zone, sink);
             }
-            self.zones.entry(new_zone).or_default().groups.insert(g);
-            let gone: Vec<UserId> = self.watchers(old_zone).filter(|w| !self.is_watching(*w, new_zone)).collect();
-            emit(sink, &gone, Event::GroupDeleted(g));
-            self.release_zone(old_zone);
+            if let Some(zone) = new_zone {
+                self.zones.entry(zone).or_default().groups.insert(g);
+            }
         }
-        if new_zone != old_zone || descriptor_changed {
-            let to: Vec<UserId> = self.watchers(new_zone).collect();
+        if let Some(zone) = new_zone
+            && (new_zone != old_zone || descriptor_changed)
+        {
+            let to: Vec<UserId> = self.watchers(zone).collect();
             emit(sink, &to, Event::GroupUpdated(&self.groups[&g]));
         }
     }
@@ -252,7 +299,7 @@ impl Room {
     /// around the top-left corner of the map (a unit mix-up); this searches the players actually around the
     /// bubble.
     pub(super) fn search_for_nearby_users(&mut self, g: GroupId, sink: &mut impl Sink) {
-        if self.groups[&g].locked {
+        if self.groups[&g].locked || self.groups[&g].zone.is_none() {
             return;
         }
         let (x, y) = (self.groups[&g].x, self.groups[&g].y);
