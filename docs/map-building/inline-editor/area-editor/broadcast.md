@@ -29,7 +29,7 @@ Please note that [access to the map editor](../index.md) is required to perform 
 
 5. Name your podium zone. (a unique name, and this name will be used in the audience) If you use the same name for multiple 
    podiums, they will be linked together and speakers in any of these podiums will be heard/seen in all the associated podiums and audience zones.
-6. (Optional) You can also create a chat channel for this zone. This forum will be used to chat with the people on the podium.
+6. (Optional) Turn off **Associate a dedicated chat channel** if you do not want a chat for this zone. It is on by default for a new podium, and is used to chat with the people on the podium. Podiums created before WorkAdventure 1.36 keep the setting they had.
 7. (Optional) Enable **"See attendees"** to allow speakers on the podium to see the video feeds of the audience members they are presenting to.
 
 ![](../../images/editor/broadcast_see_attendees.png)
@@ -48,10 +48,10 @@ The "See attendees" option is useful when speakers want to interact with their a
 ![](../../images/editor/megaphone_listener_2.png)
 
 10. Select the podium that you already created in the **Podium Name** selector.
-11. (Optional) You can also create a chat channel for this zone. This channel will be used to chat with the people in the audience. It is also needed for [polls and questions](/user/chat/polls-and-questions) in this zone.
+11. (Optional) Turn off **Associate a dedicated chat channel** if you do not want a chat for this zone. It is on by default for a new audience zone, and is used to chat with the people in the audience. It is also needed for [polls and questions](/user/chat/polls-and-questions) in this zone.
 
 :::note
-If you enable "associate a dedicated chat channel" in both areas, both chats will be merged and can be used by users in the podium and in the audience.
+If **Associate a dedicated chat channel** is on in both areas, both chats will be merged and can be used by users in the podium and in the audience.
 :::
 
 12. (Optional) Turn on **Allow talking and forming bubbles** to let the people in the audience talk to each other in discussion bubbles. It is off by default: people in the audience can only listen to the speaker and cannot chit-chat with their neighbors.
