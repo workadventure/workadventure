@@ -32,8 +32,13 @@ fn a_bubble_opens_with_two_and_writes_each_participation_then_the_meeting() {
     // No kind yet: nothing opens, even with two.
     space.join(FilterType::AllUsers, user("b"), &mut Nothing).unwrap();
     m.observe(&space, 2_000);
+    assert!(m.opened_session(str::to_owned).is_none());
     kind(&mut space, "a", "bubble");
     m.observe(&space, 3_000);
+    let opened = m.opened_session(|parts| format!("event-{parts}")).unwrap();
+    assert_eq!(opened.kind, "bubble");
+    assert_eq!(opened.opened_at_ms, 3_000);
+    assert_eq!(opened.room_id, "room-a");
     space.join(FilterType::AllUsers, user("c"), &mut Nothing).unwrap();
     m.observe(&space, 4_000);
     space.leave("c", &mut Nothing);
@@ -42,6 +47,7 @@ fn a_bubble_opens_with_two_and_writes_each_participation_then_the_meeting() {
     // Down to one: the session ends.
     space.leave("b", &mut Nothing);
     m.observe(&space, 13_000);
+    assert!(m.opened_session(str::to_owned).is_none());
     let rows = m.take_rows();
     let names: Vec<_> = rows.iter().map(|r| r.event_name).collect();
     assert_eq!(names, ["meeting.participation.ended"; 3].into_iter().chain(["meeting.ended"]).collect::<Vec<_>>());
@@ -54,6 +60,7 @@ fn a_bubble_opens_with_two_and_writes_each_participation_then_the_meeting() {
     assert_eq!(c.properties["role"], "speaker");
     assert_eq!(c.properties["endReason"], "closed");
     let ended = &rows[3];
+    assert_eq!(opened.event_id, format!("event-{}", ended.id_parts));
     assert_eq!(
         (ended.member.is_none(), ended.room_id.as_str(), ended.id_parts.as_str()),
         (true, "room-a", "w.bubble-1:3000")

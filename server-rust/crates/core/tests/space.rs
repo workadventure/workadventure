@@ -390,7 +390,7 @@ fn bubble(ids: &[&str]) -> (Space, Rec, TestClock) {
     let f = FilterType::AllUsers;
     let mut s = Space::new("s".into(), f, vec!["cameraState".into(), "microphoneState".into()], "i".into());
     let clock = TestClock::default();
-    s.configure_media(MediaConfig { max_webrtc: 4, livekit: true, switch_on_cpu: true }, Box::new(clock.clone()));
+    s.configure_media(MediaConfig { livekit: true, ..MediaConfig::default() }, Box::new(clock.clone()));
     let mut r = Rec::default();
     for id in ids {
         enter(&mut s, &mut r, id);
@@ -637,7 +637,7 @@ fn a_livekit_room_opens_with_its_first_publisher_and_closes_with_its_last() {
     let f = FilterType::LiveStreamingUsers;
     let mut s = Space::new("s".into(), f, vec!["cameraState".into()], "i".into());
     s.configure_media(
-        MediaConfig { max_webrtc: 1, livekit: true, switch_on_cpu: true },
+        MediaConfig { max_webrtc: 1, livekit: true, ..MediaConfig::default() },
         Box::new(TestClock::default()),
     );
     let mut r = Rec::default();
@@ -707,10 +707,7 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
 fn a_recording_cannot_start_where_nobody_publishes() {
     let f = FilterType::LiveStreamingUsers;
     let mut s = Space::new("s".into(), f, vec!["cameraState".into()], "i".into());
-    s.configure_media(
-        MediaConfig { max_webrtc: 4, livekit: true, switch_on_cpu: true },
-        Box::new(TestClock::default()),
-    );
+    s.configure_media(MediaConfig { livekit: true, ..MediaConfig::default() }, Box::new(TestClock::default()));
     let mut r = Rec::default();
     s.join(f, user("l"), &mut r).unwrap();
     assert_eq!(s.start_recording("l", "x".into(), &mut r).unwrap_err(), "Failed to start recording");
@@ -739,7 +736,7 @@ fn a_watch_that_arrives_after_its_user_left_registers_nobody() {
 #[test]
 fn a_worlds_own_threshold_replaces_the_servers() {
     let f = FilterType::AllUsers;
-    let server = MediaConfig { max_webrtc: 4, livekit: true, switch_on_cpu: true };
+    let server = MediaConfig { livekit: true, ..MediaConfig::default() };
     let pair = |media: MediaConfig| {
         let mut s = Space::new("s".into(), f, vec!["cameraState".into(), "microphoneState".into()], "i".into());
         s.configure_media(media, Box::new(TestClock::default()));
@@ -752,6 +749,37 @@ fn a_worlds_own_threshold_replaces_the_servers() {
     assert_eq!(pair(server.with_world_threshold(std::num::NonZeroU64::new(1))), Comm::Livekit);
     // No threshold of its own: MAX_USERS_FOR_WEBRTC.
     assert_eq!(pair(server.with_world_threshold(None)), Comm::WebRtc);
+}
+
+#[test]
+fn automatic_recording_keeps_livekit_from_first_arrival_without_starting_a_manual_recording() {
+    let (mut s, mut r, clock) = bubble(&[]);
+    let media = MediaConfig { livekit: true, ..MediaConfig::default() }.with_auto_recording(true);
+    s.configure_media(media.with_world_threshold(std::num::NonZeroU64::new(10)), Box::new(clock.clone()));
+    assert!(!s.evaluate(&mut r));
+    assert_eq!(s.comm(), Comm::WebRtc);
+    enter(&mut s, &mut r, "a");
+    assert_eq!(s.comm(), Comm::Livekit);
+    assert!(!s.state().recording.recording);
+    assert!(s.recording_session().is_none());
+    s.leave("a", &mut r);
+    clock.0.store(60_000, Ordering::SeqCst);
+    s.tick(&mut r);
+    assert_eq!(s.comm(), Comm::Livekit);
+    assert_eq!(s.next_deadline(), None);
+}
+
+#[test]
+fn automatic_recording_does_not_enable_unavailable_livekit_or_add_media_to_void_spaces() {
+    let (mut s, mut r, clock) = bubble(&[]);
+    s.configure_media(MediaConfig::default().with_auto_recording(true), Box::new(clock.clone()));
+    enter(&mut s, &mut r, "a");
+    assert_eq!(s.comm(), Comm::WebRtc);
+    let mut silent = space(FilterType::AllUsers);
+    let media = MediaConfig { livekit: true, ..MediaConfig::default() }.with_auto_recording(true);
+    silent.configure_media(media, Box::new(clock));
+    enter(&mut silent, &mut r, "b");
+    assert_eq!(silent.comm(), Comm::None);
 }
 
 mod annotations {

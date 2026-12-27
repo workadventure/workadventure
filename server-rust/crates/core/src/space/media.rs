@@ -29,9 +29,16 @@ pub struct MediaConfig {
     pub livekit: bool,
     /// LIVEKIT_SWITCH_ON_CPU_LIMITATION: a CPU-limited user in a bubble of 3 or more moves it to LiveKit.
     pub switch_on_cpu: bool,
+    /// Both the world and the recording backend opted into microphone recording.
+    pub auto_recording: bool,
 }
 
 impl MediaConfig {
+    #[must_use]
+    pub fn with_auto_recording(self, enabled: bool) -> Self {
+        Self { auto_recording: enabled, ..self }
+    }
+
     /// The world's own threshold (the admin's `maxUsersForWebrtc`) replaces MAX_USERS_FOR_WEBRTC when it has one:
     /// 1 puts every conversation of the world on LiveKit.
     #[must_use]
@@ -45,7 +52,7 @@ impl MediaConfig {
 
 impl Default for MediaConfig {
     fn default() -> Self {
-        Self { max_webrtc: 4, livekit: false, switch_on_cpu: true }
+        Self { max_webrtc: 4, livekit: false, switch_on_cpu: true, auto_recording: false }
     }
 }
 
@@ -65,9 +72,12 @@ impl Space {
     pub(super) fn wanted(&self) -> Option<Comm> {
         let n = self.members.len();
         let cpu = self.media.switch_on_cpu && self.members.iter().any(|m| m.cpu_limited);
+        let needs_livekit = (self.media.auto_recording && n > 0) || n > self.media.max_webrtc || (cpu && n > 2);
         match self.comm {
-            Comm::WebRtc if self.media.livekit && (n > self.media.max_webrtc || (cpu && n > 2)) => Some(Comm::Livekit),
-            Comm::Livekit if n <= self.media.max_webrtc && !self.recording && !cpu => Some(Comm::WebRtc),
+            Comm::WebRtc if self.media.livekit && needs_livekit => Some(Comm::Livekit),
+            Comm::Livekit if n <= self.media.max_webrtc && !self.recording && !cpu && !self.media.auto_recording => {
+                Some(Comm::WebRtc)
+            }
             _ => None,
         }
     }

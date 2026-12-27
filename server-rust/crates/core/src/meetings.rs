@@ -68,7 +68,17 @@ impl Participation {
     }
 }
 
+/// The meeting currently open in SessionAnalytics, shared with the automatic recorder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedSession {
+    pub event_id: String,
+    pub kind: String,
+    pub room_id: String,
+    pub opened_at_ms: u64,
+}
+
 struct Session {
+    id_parts: String,
     kind: String,
     opened_ms: u64,
     transports: Vec<(Comm, u64)>,
@@ -107,6 +117,17 @@ impl Meetings {
             comm: Comm::None,
             rows: Vec::new(),
         }
+    }
+
+    /// The adapter supplies the same event ID function it uses for analytics rows.
+    pub fn opened_session(&self, event_id: impl FnOnce(&str) -> String) -> Option<OpenedSession> {
+        let session = self.session.as_ref()?;
+        Some(OpenedSession {
+            event_id: event_id(&session.id_parts),
+            kind: session.kind.clone(),
+            room_id: self.room_id.clone(),
+            opened_at_ms: session.opened_ms,
+        })
     }
 
     /// The rows written since the last call.
@@ -203,6 +224,7 @@ impl Meetings {
         match (wanted, self.session.is_some()) {
             (Some(kind), false) => {
                 self.session = Some(Session {
+                    id_parts: format!("{}:{now}", self.id),
                     kind,
                     opened_ms: now,
                     transports: vec![(self.comm, now)],
@@ -285,7 +307,7 @@ impl Meetings {
             self.rows.push(Row {
                 event_name: "meeting.participation.ended",
                 at_ms: at,
-                id_parts: format!("{}:{}:{}", self.id, s.opened_ms, p.member.space_user_id),
+                id_parts: format!("{}:{}", s.id_parts, p.member.space_user_id),
                 room_id: p.member.room_id.clone(),
                 member: Some(p.member.clone()),
                 properties: merge(merge(head, interval(p.started_ms, at)), transport(&s, p.started_ms, at)),
@@ -298,7 +320,7 @@ impl Meetings {
         self.rows.push(Row {
             event_name: "meeting.ended",
             at_ms: now,
-            id_parts: format!("{}:{}", self.id, s.opened_ms),
+            id_parts: s.id_parts.clone(),
             member: None,
             room_id: self.room_id.clone(),
             properties: merge(merge(head, interval(s.opened_ms, now)), transport(&s, s.opened_ms, now)),
