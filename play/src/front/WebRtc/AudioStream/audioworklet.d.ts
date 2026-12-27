@@ -25,3 +25,6 @@ interface AudioWorkletProcessorConstructor {
 }
 
 declare function registerProcessor(name: string, processorCtor: AudioWorkletProcessorConstructor): void;
+
+/** The AudioWorkletGlobalScope sample counter of the context. */
+declare const currentFrame: number;

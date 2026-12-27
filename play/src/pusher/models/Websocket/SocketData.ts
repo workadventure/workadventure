@@ -33,6 +33,9 @@ export type ConnectingSocketData = {
     userUuid: string; // Admin UUID
     isLogged: boolean;
     ipAddress: string;
+    // Browser family and major version from the User-Agent (e.g. "Chrome 131"), written in the automatic recording's
+    // manifest: the client never states it itself.
+    browser: string;
     characterTextures: CharacterTextureMessage[];
     companionTexture?: CompanionTextureMessage;
     lastCommandId?: string;

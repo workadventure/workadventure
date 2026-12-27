@@ -16,6 +16,14 @@ export function isModerationEvent(event: CorePrivateEvent | undefined): event is
 }
 
 /**
+ * The audio capture orders only the back gives (AutoRecorder): from a client, they would make another member's browser
+ * stream its microphone to a gateway of the sender's choice.
+ */
+export function isAudioCaptureOrder(event: PrivateSpaceEvent["event"]): boolean {
+    return event?.$case === "audioCaptureStartMessage" || event?.$case === "audioCaptureStopMessage";
+}
+
+/**
  * Applies the sender's moderation rights to a moderation event: a moderator mutes for real, anybody else only
  * asks to mute; only a moderator can remove a user from the conversation (undefined = drop the event).
  * `force` is always overwritten, so a client cannot force a mute by sending `force: true` itself.

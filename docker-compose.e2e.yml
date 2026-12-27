@@ -72,6 +72,67 @@ services:
       STARTUP_COMMAND_0: ""
       STARTUP_COMMAND_1: ""
       STARTUP_COMMAND_2: ""
+      # The automatic recording, captured in the browsers (tests/tests/auto_recording.spec.ts). The mock admin
+      # records the rooms under /_/auto-recording*/ only, and gives every space the stack's LiveKit.
+      ADMIN_API_URL: "http://mock-admin"
+      AUTO_RECORDING_CAPTURE: "browser"
+      AUDIO_CAPTURE_GATEWAY_URL: "ws://audio.workadventure.localhost/audio"
+      # audio-capture/dev-keys/DEV-ONLY-es256-private.pem: a development key, never used anywhere else.
+      AUDIO_CAPTURE_PRIVATE_KEY: |
+        -----BEGIN PRIVATE KEY-----
+        MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrsn0/oICaZTR1HdT
+        VVbOYIcwGkDj1KOzw/XtFN6vpo+hRANCAASzzvhc8CjuI4sLoCLdEK9aRp87L2ak
+        f+BfebugBlTJKlBHqD2QoiWytcohFhWBEqQhAaPnMKAY1gBgSWzlJeM2
+        -----END PRIVATE KEY-----
+    depends_on:
+      mock-admin:
+        condition: service_started
+
+  mock-admin:
+    image: node:22-alpine
+    command: node --experimental-strip-types /usr/src/mock-admin/server.ts
+    volumes:
+      - ./tests/mock-admin:/usr/src/mock-admin:ro
+    environment:
+      PUBLIC_MAP_STORAGE_URL: "http://map-storage.workadventure.localhost"
+
+  audio-redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+
+  audio-gateway:
+    build:
+      context: ./
+      dockerfile: audio-gateway/Dockerfile
+    environment:
+      REDIS_URL: redis://audio-redis:6379
+      AUDIO_JWT_PUBLIC_KEY_FILE: /keys/DEV-ONLY-es256-public.pem
+    volumes:
+      - ./audio-capture/dev-keys:/keys:ro
+    depends_on:
+      - audio-redis
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.audio-gateway.rule=Host(`audio.workadventure.localhost`)"
+      - "traefik.http.routers.audio-gateway.entryPoints=web"
+      - "traefik.http.routers.audio-gateway.service=audio-gateway"
+      - "traefik.http.services.audio-gateway.loadbalancer.server.port=8080"
+
+  audio-recorder:
+    build:
+      context: ./
+      dockerfile: audio-recorder/Dockerfile
+    environment:
+      REDIS_URL: redis://audio-redis:6379
+      S3_ENDPOINT: "http://rustfs-livekit:9000"
+      S3_REGION: "eu-west-1"
+      S3_ACCESS_KEY_ID: "rustfs-access-key"
+      S3_SECRET_ACCESS_KEY: "rustfs-secret-access-key"
+      S3_BUCKET: "livekit-recording"
+      # A reloaded tab never sends End for its track: finalize it soon.
+      TRACK_IDLE_TIMEOUT_SECONDS: "15"
+    depends_on:
+      - audio-redis
 
   map-storage:
     image: ghcr.io/workadventure/map-storage-dev-build:amd64-${GITHUB_SHA}

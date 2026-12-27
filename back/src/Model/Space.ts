@@ -607,6 +607,20 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 );
                 break;
             }
+            case "audioCaptureStartedMessage": {
+                this.communicationManager.handleAudioCaptureStarted(
+                    backEvent.senderUserId,
+                    event.audioCaptureStartedMessage,
+                );
+                break;
+            }
+            case "audioCaptureTokenRequestMessage": {
+                this.communicationManager.handleAudioCaptureTokenRequest(
+                    backEvent.senderUserId,
+                    event.audioCaptureTokenRequestMessage,
+                );
+                break;
+            }
             default: {
                 const _exhaustiveCheck: never = event;
             }

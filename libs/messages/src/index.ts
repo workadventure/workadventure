@@ -23,3 +23,5 @@ export * from "./JsonMessages/OpidWokaNamePolicy";
 export * from "./JsonMessages/MeResponse";
 export * from "./JsonMessages/MeRequest";
 export * from "./JsonMessages/MemberData";
+// Browser → audio gateway protocol (audio-capture/CONTRACT.md). Namespaced: its Hello/Ping/Pong would clash.
+export * as AudioIngest from "./ts-proto-generated/audio_ingest";

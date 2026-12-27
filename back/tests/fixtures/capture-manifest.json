@@ -1,0 +1,47 @@
+{
+    "meetingId": "meeting-event-id",
+    "world": "org/world",
+    "room": "https://play.example/@/org/world/office",
+    "kind": "bubble",
+    "startedAt": "2026-10-09T10:00:00.000Z",
+    "endedAt": "2026-10-09T10:01:00.000Z",
+    "tracks": [
+        {
+            "file": "auto-recordings/org_world/office/2026-10-09/meeting-event-id/uuid-a-1791540002000.ogg",
+            "speaker": "uuid-a",
+            "captureId": "<track a>",
+            "trackSid": null,
+            "codec": "opus",
+            "language": "fr-FR",
+            "noiseSuppression": "workadventure",
+            "startedAt": "2026-10-09T10:00:01.000Z",
+            "offsetSeconds": 1,
+            "durationSeconds": 10,
+            "timesFromCapture": true,
+            "encoder": "webcodecs",
+            "browser": "Chrome 131",
+            "stats": {
+                "encodeMsPerSecondP50": 2.1,
+                "encodeMsPerSecondP95": 6.4,
+                "resentBatches": 3,
+                "droppedSamples": 0
+            }
+        },
+        {
+            "file": null,
+            "speaker": "uuid-b",
+            "captureId": "<track b>",
+            "trackSid": null,
+            "codec": "opus",
+            "language": "en-US",
+            "noiseSuppression": "none",
+            "startedAt": "2026-10-09T10:00:00.000Z",
+            "offsetSeconds": 0,
+            "durationSeconds": null,
+            "timesFromCapture": false,
+            "encoder": "none",
+            "browser": "Safari 17",
+            "stats": null
+        }
+    ]
+}

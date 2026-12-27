@@ -6,6 +6,8 @@ import {
     type MeetingConnectionRestartMessage,
     type SpaceUser,
     type SpaceKind,
+    type AudioCaptureStartedMessage,
+    type AudioCaptureTokenRequestMessage,
     type MicrophoneTrackPublishedMessage,
     FilterType,
 } from "@workadventure/messages";
@@ -222,6 +224,7 @@ export class CommunicationManager implements ICommunicationManager {
         this.syncPresence(user, wasPresent);
         this.cancelPendingTransitionIfNeeded();
         this.askWorldSettings(user);
+        this.autoRecorder.userJoined(user);
 
         // Decide the strategy before telling the joiner which one to use. If this join tips the
         // bubble into LiveKit, the old state's switchState() already told the joiner (the registry
@@ -691,6 +694,16 @@ export class CommunicationManager implements ICommunicationManager {
         if (user) {
             this.autoRecorder.microphonePublished(user, message);
         }
+    }
+
+    /** A member's browser started capturing its microphone for the automatic recording. */
+    public handleAudioCaptureStarted(spaceUserId: string, message: AudioCaptureStartedMessage): void {
+        this.autoRecorder.audioCaptureStarted(spaceUserId, message);
+    }
+
+    /** A member's browser needs a fresh token to reconnect to the audio gateway. */
+    public handleAudioCaptureTokenRequest(spaceUserId: string, message: AudioCaptureTokenRequestMessage): void {
+        this.autoRecorder.audioCaptureTokenRequested(spaceUserId, message);
     }
 
     /** The space learnt what it is: a session waiting on that may open now. */

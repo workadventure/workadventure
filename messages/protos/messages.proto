@@ -1605,7 +1605,24 @@ message PrivateSpaceEvent {
     ProximityFileTransferOfferMessage proximityFileTransferOffer = 24;
     ProximityFileTransferSignalMessage proximityFileTransferSignal = 25;
     ProximityFileTransferDeclineMessage proximityFileTransferDecline = 26;
+    AudioCaptureStartMessage audioCaptureStartMessage = 27;
+    AudioCaptureStopMessage audioCaptureStopMessage = 28;
   }
+}
+
+// The back asks a member to capture its own microphone and stream it to the audio gateway (automatic recording).
+// Sent again with the same trackId and a fresh token when the member asks for one to reconnect.
+message AudioCaptureStartMessage {
+  // wss URL of the gateway, path included.
+  string gatewayUrl = 1;
+  string trackId = 2;
+  // Short-lived ES256 JWT for the gateway's Hello (audio-capture/CONTRACT.md).
+  string token = 3;
+}
+
+// The capture of this track is over: the member sends End and closes.
+message AudioCaptureStopMessage {
+  string trackId = 1;
 }
 
 message CommunicationStrategyMessage {
@@ -1693,7 +1710,30 @@ message BackEvent {
   oneof event {
     MeetingConnectionRestartMessage meetingConnectionRestartMessage = 2;
     MicrophoneTrackPublishedMessage microphoneTrackPublishedMessage = 3;
+    AudioCaptureStartedMessage audioCaptureStartedMessage = 4;
+    AudioCaptureTokenRequestMessage audioCaptureTokenRequestMessage = 5;
   }
+}
+
+// The member started capturing the track the back asked for (AudioCaptureStartMessage).
+message AudioCaptureStartedMessage {
+  string trackId = 1;
+  // The browser's language (navigator.language).
+  string language = 2;
+  // The noise suppression applied before capture: "workadventure", "voiceIsolation" or "none".
+  string noiseSuppression = 3;
+  // How the browser encodes: "webcodecs", or "none" when it cannot capture at all (no Opus encoder).
+  string encoder = 4;
+  // Browser family and major version (e.g. "Chrome 131"). Filled by the pusher from the User-Agent, never by the client.
+  string browser = 5;
+  // Empty while the browser captures. Otherwise why it cannot, or stopped: "permission_denied", "no_encoder",
+  // "gateway_unreachable", "token" or "other". Sent again, with the same trackId, when a running capture fails.
+  string failure = 6;
+}
+
+// The member needs a fresh token to reconnect to the gateway: the back answers with an AudioCaptureStartMessage.
+message AudioCaptureTokenRequestMessage {
+  string trackId = 1;
 }
 
 // Names the sender's microphone among its LiveKit publications (the scripting audio is published as a microphone

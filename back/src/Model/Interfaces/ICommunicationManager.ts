@@ -2,6 +2,8 @@ import type {
     HandleLivekitWebhookRequest,
     MeetingConnectionRestartMessage,
     MicrophoneTrackPublishedMessage,
+    AudioCaptureStartedMessage,
+    AudioCaptureTokenRequestMessage,
     SpaceUser,
 } from "@workadventure/messages";
 import type { ManagedRecordingState } from "../RecordingManager";
@@ -22,6 +24,8 @@ export interface ICommunicationManager {
     handleMemberActiveChanged(spaceUserId: string, active: boolean): void;
     handleSpaceKindChanged(): void;
     handleMicrophoneTrackPublished(spaceUserId: string, message: MicrophoneTrackPublishedMessage): void;
+    handleAudioCaptureStarted(spaceUserId: string, message: AudioCaptureStartedMessage): void;
+    handleAudioCaptureTokenRequest(spaceUserId: string, message: AudioCaptureTokenRequestMessage): void;
     closeSession(endReason: SessionEndReason): boolean;
     handleMeetingConnectionRestartMessage(
         meetingConnectionRestartMessage: MeetingConnectionRestartMessage,

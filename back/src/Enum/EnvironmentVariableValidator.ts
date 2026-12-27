@@ -177,6 +177,43 @@ Note that anonymous players don't have any TTL limit because their data is store
     LIVEKIT_RECORDING_S3_SECRET_KEY: z.string().optional().describe("The S3 secret key for Livekit recording."),
     LIVEKIT_RECORDING_S3_REGION: z.string().optional().describe("The S3 region for Livekit recording."),
     LIVEKIT_RECORDING_S3_BUCKET: z.string().optional().describe("The S3 bucket for Livekit recording."),
+    AUTO_RECORDING_CAPTURE: z
+        .enum(["egress", "browser", "both"])
+        .optional()
+        .transform((val) => val ?? "egress")
+        .describe(
+            'Who records the microphones of an automatically recorded world: "egress" (a LiveKit track egress per microphone; the space stays on LiveKit), "browser" (each browser streams its microphone to the audio gateway, P2P included; needs AUDIO_CAPTURE_GATEWAY_URL and AUDIO_CAPTURE_PRIVATE_KEY) or "both" (the two side by side, the browsers\' copy under auto-recordings-browser/, to compare them). Defaults to "egress".',
+        ),
+    AUDIO_CAPTURE_GATEWAY_URL: z
+        .string()
+        .url()
+        .or(z.literal(""))
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe(
+            "WebSocket URL the browsers open to the audio gateway, path included (e.g. wss://audio.example.com/audio). Used when AUTO_RECORDING_CAPTURE is browser or both.",
+        ),
+    AUDIO_CAPTURE_PRIVATE_KEY: z
+        .string()
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe(
+            "PEM (PKCS#8) ES256 private key signing the audio gateway tokens (\\n for line breaks is accepted). The gateway holds the public key. Used when AUTO_RECORDING_CAPTURE is browser or both.",
+        ),
+});
+
+export const ValidatedEnvironmentVariables = EnvironmentVariables.superRefine((env, context) => {
+    if (env.AUTO_RECORDING_CAPTURE !== "egress") {
+        for (const name of ["AUDIO_CAPTURE_GATEWAY_URL", "AUDIO_CAPTURE_PRIVATE_KEY"] as const) {
+            if (!env[name]) {
+                context.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [name],
+                    message: `Required when AUTO_RECORDING_CAPTURE is ${env.AUTO_RECORDING_CAPTURE}`,
+                });
+            }
+        }
+    }
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;
