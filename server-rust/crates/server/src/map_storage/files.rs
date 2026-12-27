@@ -51,6 +51,13 @@ fn normalize_path(path: &str) -> String {
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {
     let raw = request.uri().path().to_owned();
     let method = request.method().clone();
+    if raw == "/" && matches!(method, Method::GET | Method::HEAD) {
+        if let Some(refused) = unauthorized(&state, request.headers()).await {
+            return refused;
+        }
+        let location = format!("{}/ui/", state.config.map_storage_prefix);
+        return (StatusCode::FOUND, [(axum::http::header::LOCATION, location)]).into_response();
+    }
     let decoded = normalize_path(&decode(&raw, false));
     if decoded == "/private/files" || decoded.starts_with("/private/files/") {
         return private_file_method(State(state), request).await;
@@ -67,7 +74,15 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         // `GET *.wam` has its own route, which keeps `+` (proxyFiles turns it into a space).
         _ => {
             let serve_path = normalize_path(&decode(&raw, !raw.ends_with(".wam")));
-            read::serve(&state, &format!("{dir}{serve_path}"), &raw, request.headers()).await
+            let response = read::serve(&state, &format!("{dir}{serve_path}"), &raw, request.headers()).await;
+            if response.status() == StatusCode::NOT_FOUND
+                && matches!(method, Method::GET | Method::HEAD)
+                && let Some(asset) = serve_path.strip_prefix("/ui/")
+                && let Some(ui) = read::ui(asset).await
+            {
+                return ui;
+            }
+            response
         }
     }
 }
@@ -92,6 +107,21 @@ mod tests {
             vars.insert((*k).to_owned(), (*v).to_owned());
         }
         AppState::new(Config::load(Env::new(vars)).unwrap())
+    }
+
+    #[tokio::test]
+    async fn root_requires_authentication_and_redirects_to_the_prefixed_ui() {
+        let state = test_state(&[("PATH_PREFIX", "/map-storage/")]);
+        let denied = any(State(state.clone()), Request::new(Body::empty())).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let request = Request::builder()
+            .uri("/")
+            .header(header::AUTHORIZATION, "Bearer expected-token")
+            .body(Body::empty())
+            .unwrap();
+        let allowed = any(State(state), request).await;
+        assert_eq!(allowed.status(), StatusCode::FOUND);
+        assert_eq!(allowed.headers()[header::LOCATION], "/map-storage/ui/");
     }
 
     #[tokio::test]

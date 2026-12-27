@@ -116,6 +116,17 @@ fn read_selected(
     }
 }
 
+/// Like express.static, serve the optional built UI only after stored files, with SPA fallback.
+pub(super) async fn ui(asset: &str) -> Option<Response> {
+    let root = std::path::Path::new("dist-ui");
+    let path = super::resolve(root, asset)?;
+    let (bytes, mime) = match tokio::fs::read(path).await {
+        Ok(bytes) => (bytes, content_type(asset)),
+        Err(_) => (tokio::fs::read(root.join("index.html")).await.ok()?, content_type("index.html")),
+    };
+    Some(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+}
+
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &HeaderMap) -> Response {
     if path.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
