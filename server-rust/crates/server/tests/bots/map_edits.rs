@@ -1216,3 +1216,46 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
     bob.close().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entries() {
+    let dir = std::env::temp_dir().join(format!("wa-map-limit-{}", uuid::Uuid::new_v4()));
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("MAX_UNCOMPRESSED_SIZE", "1024"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let file = format!("{maps}/image.png");
+    let multipart = |bytes: Vec<u8>| {
+        let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"file\"\r\n\r\n".to_vec();
+        body.extend(bytes);
+        body.extend_from_slice(b"\r\n--XyZ--\r\n");
+        body
+    };
+    let mime = "multipart/form-data; boundary=XyZ";
+    http.put(&file)
+        .bearer_auth("test")
+        .header("content-type", mime)
+        .body(multipart(vec![7; 1024]))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let archive = zip_of(&[("a.txt", &"a".repeat(600)), ("b.txt", &"b".repeat(600))]);
+    assert!(archive.len() < 1024);
+    for request in [
+        http.put(&file).body(vec![8; 1025]),
+        http.put(&file).header("content-type", mime).body(multipart(vec![9; 1025])),
+        http.post(format!("{maps}/upload")).header("content-type", mime).body(multipart(archive)),
+    ] {
+        assert_eq!(request.bearer_auth("test").send().await.unwrap().status(), 413);
+    }
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), vec![7; 1024]);
+    assert!(!dir.join("a.txt").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

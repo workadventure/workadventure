@@ -32,8 +32,6 @@ use wa_proto::messages as pb;
 use crate::AppState;
 use crate::room_actor::RoomCmd;
 
-/// MAX_UNCOMPRESSED_SIZE of map-storage.
-const MAX_UPLOAD: usize = 1024 * 1024 * 1024;
 const MAX_CACHED_MAP_SLOTS: usize = 1024;
 
 pub(crate) type Refusal = (StatusCode, String);
@@ -547,6 +545,20 @@ fn web_hook(state: &AppState, change: &MapChange) {
     });
 }
 
+async fn multipart_file(mut field: axum::extract::multipart::Field<'_>, limit: usize) -> Result<Vec<u8>, Refusal> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(|e| (e.status(), e.body_text()))? {
+        if chunk.len() > limit - bytes.len() {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("File too large. Files should be less than {limit} bytes."),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 async fn ping(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
     if let Some(objects) = &state.storage.objects
         && !objects.health().await
@@ -578,7 +590,8 @@ pub fn router(state: AppState) -> Router {
         .route("/copy", post(files::copy_file))
         .route("/private/files/{*path}", get(files::private_file).fallback(files::private_file_method))
         .fallback(files::any)
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD))
+        // Allow form headers and the directory field in addition to the file itself.
+        .layer(DefaultBodyLimit::max(state.config.max_uncompressed_size.saturating_add(1024 * 1024)))
         .layer(middleware::from_fn(cors));
     // PATH_PREFIX: like the TS map-storage, the proxy normally strips it (Traefik, single-domain ingress); a proxy that
     // forwards it as is still reaches the same routes.

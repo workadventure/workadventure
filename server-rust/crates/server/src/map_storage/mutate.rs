@@ -8,7 +8,7 @@ use wa_core::wam::Wam;
 
 use super::files::authorized_rel_path;
 use super::{Objects, Refusal};
-use crate::map_storage::{MAX_UPLOAD, MapChange, notify, unauthorized, validation_error};
+use crate::map_storage::{MapChange, notify, unauthorized, validation_error};
 use crate::{AppState, json_patch};
 
 /// BODY_PARSER_JSON_SIZE_LIMIT, as body-parser reads it ("100mb", "1gb", "500kb", or bytes); 100 MiB by default.
@@ -58,21 +58,25 @@ async fn extract_upload_bytes(state: &AppState, request: Request) -> Result<Vec<
             return Err(Box::new((StatusCode::BAD_REQUEST, "Invalid multipart body").into_response()));
         };
         let mut file = None;
-        while let Ok(Some(field)) = form.next_field().await {
+        while let Some(field) = form.next_field().await.map_err(|e| Box::new(e.into_response()))? {
             if field.name() == Some("file") {
-                file = field.bytes().await.ok();
+                file = Some(
+                    super::multipart_file(field, state.config.max_uncompressed_size)
+                        .await
+                        .map_err(|e| Box::new(e.into_response()))?,
+                );
             }
         }
         let Some(file) = file else {
             let refusal = validation_error("request", "No file was uploaded", "");
             return Err(Box::new((StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response()));
         };
-        Ok(file.to_vec())
+        Ok(file)
     } else {
-        axum::body::to_bytes(request.into_body(), MAX_UPLOAD)
+        axum::body::to_bytes(request.into_body(), state.config.max_uncompressed_size)
             .await
             .map(|b| b.to_vec())
-            .map_err(|e| Box::new((StatusCode::BAD_REQUEST, e.to_string()).into_response()))
+            .map_err(|_| Box::new((StatusCode::PAYLOAD_TOO_LARGE, "request entity too large").into_response()))
     }
 }
 

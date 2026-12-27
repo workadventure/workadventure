@@ -59,6 +59,7 @@ pub struct Config {
     pub ws_port: u16,
     /// STORAGE_DIRECTORY: where the maps live.
     pub storage_directory: String,
+    pub max_uncompressed_size: usize,
 
     // --- Variables (back) ---
     pub redis_host: Option<String>,
@@ -268,6 +269,10 @@ impl Config {
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
             use_domain_name_in_path: env.bool("USE_DOMAIN_NAME_IN_PATH", false),
             ws_port: env.number("PUSHER_WS_PORT", 3001),
+            max_uncompressed_size: env
+                .saturating_digits("MAX_UNCOMPRESSED_SIZE", 1024 * 1024 * 1024)
+                .try_into()
+                .unwrap_or(usize::MAX),
             storage_directory: env.str("STORAGE_DIRECTORY").unwrap_or_else(|| "./public".into()),
             redis_host: env.str("REDIS_HOST"),
             redis_port: env.number("REDIS_PORT", 6379),

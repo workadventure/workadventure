@@ -10,13 +10,14 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 use wa_core::wam::Wam;
 
-use super::{MAX_UPLOAD, MapChange, Refusal, notify, unauthorized, validation_error};
+use super::{MapChange, Refusal, notify, unauthorized, validation_error};
 use crate::AppState;
 
 pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mut form: Multipart) -> Response {
     if let Some(refused) = unauthorized(&state, &headers).await {
         return refused;
     }
+    let limit = state.config.max_uncompressed_size;
     let (mut zip, mut directory) = (None, String::new());
     loop {
         match form.next_field().await {
@@ -26,7 +27,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
                 _ => {}
             },
             Ok(None) => break,
-            Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+            Err(e) => return e.into_response(),
         }
     }
     let Some(zip) = zip else {
@@ -60,7 +61,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
         },
         None => None,
     };
-    let prepared = tokio::task::spawn_blocking(move || prepare(&zip)).await;
+    let prepared = tokio::task::spawn_blocking(move || prepare(&zip, limit)).await;
     let PreparedUpload { files, errors } = match prepared {
         Ok(Ok(prepared)) => prepared,
         Ok(Err((status, message))) => return (status, message).into_response(),
@@ -93,7 +94,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
 }
 
 /// The zip's files, skipping directories and anything under a name starting with a dot.
-pub(super) fn entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
+fn entries(zip: &[u8], limit: usize) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
     let bad = |e: zip::result::ZipError| (StatusCode::BAD_REQUEST, format!("Invalid zip file: {e}"));
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(bad)?;
     let mut files = Vec::new();
@@ -107,12 +108,15 @@ pub(super) fn entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
         let mut bytes = Vec::new();
         entry
             .by_ref()
-            .take((MAX_UPLOAD - total + 1) as u64)
+            .take((limit - total).saturating_add(1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         total += bytes.len();
-        if total > MAX_UPLOAD {
-            return Err((StatusCode::PAYLOAD_TOO_LARGE, "The uncompressed upload is too big".into()));
+        if total > limit {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("File too large. Unzipped files should be less than {limit} bytes."),
+            ));
         }
         files.push((name, bytes));
     }
@@ -124,8 +128,8 @@ struct PreparedUpload {
     errors: Map<String, Value>,
 }
 
-fn prepare(zip: &[u8]) -> Result<PreparedUpload, Refusal> {
-    let files = entries(zip)?;
+fn prepare(zip: &[u8], limit: usize) -> Result<PreparedUpload, Refusal> {
+    let files = entries(zip, limit)?;
     let errors = validate(&files);
     Ok(PreparedUpload { files, errors })
 }
@@ -472,7 +476,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            entries(&zip).unwrap(),
+            entries(&zip, usize::MAX).unwrap(),
             vec![
                 ("sub/map.tmj".into(), b"tenant/world/sub/map.tmj".to_vec()),
                 ("sub/map.wam".into(), b"tenant/world/sub/map.wam".to_vec()),
