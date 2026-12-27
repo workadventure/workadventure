@@ -5,6 +5,7 @@ import type {
     MetaTagManifestIcon,
     OpidWokaNamePolicy,
     RecordingData,
+    TranscriptionData,
 } from "@workadventure/messages";
 import { isMapDetailsData, isRoomRedirect, ErrorApiData } from "@workadventure/messages";
 import {
@@ -91,6 +92,7 @@ export class Room {
     private _defaultCameraPrivacySettings: boolean = Room.DEFAULT_CAMERA_PRIVACY_SETTINGS;
     private _defaultMicrophonePrivacySettings: boolean = Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
     private _recording: RecordingData | undefined;
+    private _transcription: TranscriptionData | undefined;
     private _cameraBackgrounds: CameraBackgroundData[] | undefined;
     private _manifestIcons: MetaTagManifestIcon[] = [];
 
@@ -249,6 +251,7 @@ export class Room {
                 this._defaultMicrophonePrivacySettings =
                     data.defaultMicrophonePrivacySettings ?? Room.DEFAULT_MICROPHONE_PRIVACY_SETTINGS;
                 this._recording = data.recording ?? undefined;
+                this._transcription = data.transcription ?? undefined;
                 this._cameraBackgrounds = data.cameraBackgrounds;
                 this._manifestIcons = data.metatags?.manifestIcons ?? [];
 
@@ -535,6 +538,10 @@ export class Room {
 
     get recording(): RecordingData | undefined {
         return this._recording;
+    }
+
+    get transcription(): TranscriptionData | undefined {
+        return this._transcription;
     }
 
     /** The camera background images sent by the admin; undefined means the built-in images. */

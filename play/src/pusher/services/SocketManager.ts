@@ -1576,7 +1576,7 @@ export class SocketManager implements ZoneEventListener {
 
     /**
      * Relays a space state query to the back, which is the authority on the state and on most permissions. The only
-     * check done here is the one the back cannot do: `canRecord` only exists in the socket data.
+     * checks done here are the ones the back cannot do: `canRecord` and `canTranscribe` only exist in the socket data.
      */
     async handleSpaceStateQuery(
         client: PusherWebSocket,
@@ -1597,6 +1597,9 @@ export class SocketManager implements ZoneEventListener {
         const isRecordingQuery = queryCase === "startRecording" || queryCase === "stopRecording";
         if (isRecordingQuery && !socketData.canRecord) {
             throw new Error("You are not allowed to record");
+        }
+        if (queryCase === "startTranscription" && !socketData.canTranscribe) {
+            throw new Error("You are not allowed to transcribe");
         }
 
         const answer = await space.query.send(

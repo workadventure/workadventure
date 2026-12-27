@@ -23,6 +23,7 @@
     import MegaphoneMenuItem from "./MegaphoneMenuItem.svelte";
     import RaiseHandMenuItem from "./RaiseHandMenuItem.svelte";
     import RecordingMenuItem from "./RecordingMenuItem.svelte";
+    import TranscriptionMenuItem from "./TranscriptionMenuItem.svelte";
     import { createRecordingMenuStateStore } from "./RecordingMenuUtils";
 
     const inProfileMenu = getContext("profileMenu");
@@ -34,6 +35,8 @@
         isUserLoggedIn: localUserStore.isLogged(),
         roomButtonState: recording?.buttonState,
     });
+    const transcription = gameManager.currentStartedRoom.transcription;
+    const spacesEligibleForTranscription = gameScene.spaceRegistry.spacesEligibleForTranscription;
 
     // These menu items are displayed to the left of the camera/microphone icons.
     // They switch automatically to the profile menu when the screen is small.
@@ -64,6 +67,10 @@
 
 {#if $recordingMenuState.shouldDisplayButton}
     <RecordingMenuItem {recordingMenuState} />
+{/if}
+
+{#if transcription && transcription.buttonState !== "hidden" && $spacesEligibleForTranscription.length > 0}
+    <TranscriptionMenuItem />
 {/if}
 
 {#if $requestedMegaphoneStore}

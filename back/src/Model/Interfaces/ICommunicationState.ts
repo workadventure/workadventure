@@ -5,7 +5,7 @@ import type {
 } from "@workadventure/messages";
 import type { S3Upload } from "livekit-server-sdk";
 import type { RecordingStartInfo } from "../Services/LivekitService";
-import type { ICommunicationStrategy, IRecordableStrategy } from "./ICommunicationStrategy";
+import type { ICommunicationStrategy, IRecordableStrategy, ITranscribableStrategy } from "./ICommunicationStrategy";
 
 export interface StateTransitionResult<T extends ICommunicationStrategy> {
     nextStatePromise?: Promise<ICommunicationState<T>>;
@@ -49,4 +49,9 @@ export interface IAutoRecordableState {
     stopEgress(egressId: string): Promise<void>;
     /** Undefined while the egress has not written its file yet. */
     getEgressFile(egressId: string): Promise<EgressFile | undefined>;
+}
+
+export interface ITranscribableState<T extends ITranscribableStrategy> extends ICommunicationState<T> {
+    handleStartTranscription(): Promise<void>;
+    handleStopTranscription(): Promise<void>;
 }

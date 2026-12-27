@@ -21,6 +21,7 @@ import type {
 import type { IStateLifecycleManager } from "../src/Model/Interfaces/IStateLifecycleManager";
 import { UserRegistry } from "../src/Model/Services/UserRegistry";
 import type { ICommunicationStrategy } from "../src/Model/Interfaces/ICommunicationStrategy";
+import type { ITranscriptionManager } from "../src/Model/TranscriptionManager";
 import type { IRecordingManager } from "../src/Model/RecordingManager";
 import { AutoRecorder } from "../src/Model/AutoRecorder";
 import { analyticsEventsQueue } from "../src/Services/AnalyticsEventsQueue";
@@ -161,6 +162,26 @@ describe("CommunicationManager", () => {
             setTransitionLock: mocks.setTransitionLock,
             clearTransitionLock: mocks.clearTransitionLock,
             dispose: mocks.dispose,
+            mocks,
+        };
+    };
+
+    const createTranscriptionManager = (): ITranscriptionManager & {
+        mocks: Record<string, ReturnType<typeof vi.fn>>;
+    } => {
+        const mocks = {
+            startTranscription: vi.fn().mockResolvedValue(undefined),
+            stopTranscription: vi.fn().mockResolvedValue(undefined),
+            stopTranscriptionIfTranscriberMatches: vi.fn().mockResolvedValue(null),
+            destroy: vi.fn(),
+        };
+
+        return {
+            startTranscription: mocks.startTranscription,
+            stopTranscription: mocks.stopTranscription,
+            stopTranscriptionIfTranscriberMatches: mocks.stopTranscriptionIfTranscriberMatches,
+            isTranscribing: false,
+            destroy: mocks.destroy,
             mocks,
         };
     };
@@ -1382,6 +1403,90 @@ describe("CommunicationManager", () => {
             capturedCallback?.(newState);
 
             expect(lifecycleManager.mocks.transitionTo).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("transcription handling", () => {
+        it("stops the transcription and goes back toward WebRTC when the transcriber leaves the space", async () => {
+            const space = createSpace();
+            const transcriptionManager = createTranscriptionManager();
+            const orchestrator = createOrchestrator();
+            const lifecycleManager = createLifecycleManager(createState(CommunicationType.LIVEKIT));
+            const transcriber = createSpaceUser("user_1");
+            transcriptionManager.mocks.stopTranscriptionIfTranscriberMatches.mockResolvedValue(transcriber);
+
+            const manager = new CommunicationManager(space, {
+                lifecycleManager,
+                policy: createPolicy(false),
+                transcriptionManager,
+                orchestrator,
+            });
+
+            await expect(manager.handleTranscriberLeftSpace("user_1")).resolves.toBe(true);
+            expect(transcriptionManager.mocks.stopTranscriptionIfTranscriberMatches).toHaveBeenCalledWith("user_1");
+            expect(orchestrator.mocks.scheduleDelayedTransition).toHaveBeenCalled();
+        });
+
+        it("leaves the transport alone when someone else than the transcriber leaves", async () => {
+            const space = createSpace();
+            const transcriptionManager = createTranscriptionManager();
+            const orchestrator = createOrchestrator();
+
+            const manager = new CommunicationManager(space, {
+                lifecycleManager: createLifecycleManager(createState(CommunicationType.LIVEKIT)),
+                policy: createPolicy(false),
+                transcriptionManager,
+                orchestrator,
+            });
+
+            await expect(manager.handleTranscriberLeftSpace("user_2")).resolves.toBe(false);
+            expect(orchestrator.mocks.scheduleDelayedTransition).not.toHaveBeenCalled();
+        });
+
+        it("should delegate transcription start to transcription manager", async () => {
+            const space = createSpace();
+            const transcriptionManager = createTranscriptionManager();
+            const state = createState(CommunicationType.WEBRTC);
+            const lifecycleManager = createLifecycleManager(state);
+            const policy = createPolicy(false);
+
+            const manager = new CommunicationManager(space, {
+                lifecycleManager: lifecycleManager,
+                policy: policy,
+                transcriptionManager: transcriptionManager,
+            });
+
+            const user = createSpaceUser("user_1");
+            await manager.handleStartTranscription(user);
+
+            expect(transcriptionManager.mocks.startTranscription).toHaveBeenCalledWith(user);
+        });
+
+        it("should delegate transcription stop and schedule delayed WebRTC transition", async () => {
+            const space = createSpace();
+            const transcriptionManager = createTranscriptionManager();
+            const orchestrator = createOrchestrator();
+            const state = createState(CommunicationType.LIVEKIT);
+            const lifecycleManager = createLifecycleManager(state);
+            const policy = createPolicy(false);
+
+            const manager = new CommunicationManager(space, {
+                lifecycleManager: lifecycleManager,
+                policy: policy,
+                transcriptionManager: transcriptionManager,
+                orchestrator: orchestrator,
+            });
+
+            const user = createSpaceUser("user_1");
+            await manager.handleStopTranscription(user);
+
+            expect(transcriptionManager.mocks.stopTranscription).toHaveBeenCalledWith(user);
+            expect(orchestrator.mocks.scheduleDelayedTransition).toHaveBeenCalledWith(
+                CommunicationType.WEBRTC,
+                expect.any(Object),
+                expect.any(Function),
+                expect.any(Function),
+            );
         });
     });
     describe("session analytics", () => {

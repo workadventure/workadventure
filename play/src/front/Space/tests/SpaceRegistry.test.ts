@@ -457,5 +457,23 @@ describe("SpaceProviderInterface implementation", () => {
                 expect(roomConnectionMock.emitJoinSpace).toHaveBeenCalledOnce();
             });
         });
+
+        describe("Transcription button visibility", () => {
+            it("should expose the spaces eligible for transcription when a media space exists", async () => {
+                const roomConnectionMock = new MockRoomConnectionForSpaces();
+                const spaceRegistry: SpaceRegistryInterface = new SpaceRegistry(roomConnectionMock, new Subject());
+
+                await spaceRegistry.joinSpace(
+                    "space-test",
+                    FilterType.ALL_USERS,
+                    ["microphoneState"],
+                    new AbortController().signal,
+                );
+
+                expect(get(spaceRegistry.spacesEligibleForTranscription).map((space) => space.getName())).toEqual([
+                    "space-test",
+                ]);
+            });
+        });
     });
 });

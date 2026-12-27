@@ -13,6 +13,7 @@ export function shareUnchanged(previous: SpaceState, next: SpaceState): SpaceSta
         raisedHands: keep(previous.raisedHands, next.raisedHands),
         floorHolders: keep(previous.floorHolders, next.floorHolders),
         recording: keep(previous.recording, next.recording),
+        transcription: keep(previous.transcription, next.transcription),
         polls: keepEntries(previous.polls, next.polls),
         questions: keepEntries(previous.questions, next.questions),
         annotations: keepEntries(previous.annotations, next.annotations),

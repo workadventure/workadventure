@@ -54,6 +54,11 @@ export const recordingStateSchema = z.object({
     status: recordingStatusSchema,
 });
 
+// The live transcription of the space: who started it, null when none runs.
+export const transcriptionStateSchema = z.object({
+    transcriber: z.string().nullable(),
+});
+
 export const proximityPollAnswerSchema = z.object({
     id: z.string().min(1).max(PROXIMITY_POLL_ID_MAX_LENGTH),
     text: z.string().min(1).max(PROXIMITY_POLL_ANSWER_TEXT_MAX_LENGTH),
@@ -130,6 +135,8 @@ export const spaceStateSchema = z.object({
     raisedHands: z.array(raisedHandEntrySchema),
     floorHolders: z.array(floorHolderEntrySchema),
     recording: recordingStateSchema,
+    // Absent from a state sent before transcription existed: defaults to none.
+    transcription: transcriptionStateSchema.default({ transcriber: null }),
     polls: z.record(z.string(), proximityPollSchema),
     questions: z.record(z.string(), proximityQuestionSchema),
     // Absent from a state sent before annotations existed: defaults to none.
@@ -140,6 +147,7 @@ export type RaisedHandEntry = z.infer<typeof raisedHandEntrySchema>;
 export type FloorHolderEntry = z.infer<typeof floorHolderEntrySchema>;
 export type RecordingStatus = z.infer<typeof recordingStatusSchema>;
 export type RecordingState = z.infer<typeof recordingStateSchema>;
+export type TranscriptionState = z.infer<typeof transcriptionStateSchema>;
 export type ProximityPollAnswer = z.infer<typeof proximityPollAnswerSchema>;
 export type ProximityPollVote = z.infer<typeof proximityPollVoteSchema>;
 export type ProximityPoll = z.infer<typeof proximityPollSchema>;
@@ -153,6 +161,7 @@ export function emptySpaceState(): SpaceState {
         raisedHands: [],
         floorHolders: [],
         recording: { recording: false, recorder: null, status: "idle" },
+        transcription: { transcriber: null },
         polls: {},
         questions: {},
         annotations: {},

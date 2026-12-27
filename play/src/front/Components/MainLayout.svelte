@@ -81,6 +81,7 @@
     import CalendarReminders from "./Calendar/CalendarReminders.svelte";
     import TodoList from "./TodoList/TodoList.svelte";
     import ProximityNotificationContainer from "./ProximityNotification/ProximityNotificationContainer.svelte";
+    import LiveSubtitlesOverlay from "./Subtitles/LiveSubtitlesOverlay.svelte";
     import MeetingInvitationPopup from "./MeetingInvitation/MeetingInvitationPopup.svelte";
     import ChevronLeftIcon from "./Icons/ChevronLeftIcon.svelte";
     import { IconArrowsMinimize, IconMessageCircle2, IconUserPlus } from "@wa-icons";
@@ -397,6 +398,8 @@
                     {/snippet}
                 </PictureInPicture>
             {/if}
+
+            <LiveSubtitlesOverlay />
 
             <!-- Because of a bug in PIP, new content cannot play sound (it does not inherit UserActivation) -->
             <!-- So we need to split the audio playing (played in the main frame) from the video streams (that can be embedded in PiP) -->

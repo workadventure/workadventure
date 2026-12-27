@@ -17,6 +17,9 @@ export interface ICommunicationManager {
     handleRecorderLeftSpace(spaceUserId: string): Promise<boolean>;
     handleServerStopRecording(): Promise<boolean>;
     handleLivekitWebhook(request: HandleLivekitWebhookRequest): Promise<void>;
+    handleStartTranscription(user: SpaceUser): Promise<void>;
+    handleStopTranscription(user: SpaceUser): Promise<void>;
+    handleTranscriberLeftSpace(spaceUserId: string): Promise<boolean>;
     handleUserToNotifyAdded(user: SpaceUser): Promise<void>;
     handleUserToNotifyDeleted(user: SpaceUser): Promise<void>;
     handleMemberActiveChanged(spaceUserId: string, active: boolean): void;

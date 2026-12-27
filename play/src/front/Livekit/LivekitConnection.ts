@@ -2,13 +2,19 @@ import Debug from "debug";
 import { ConnectionError, ConnectionErrorReason } from "livekit-client";
 import type { Subscription } from "rxjs";
 import * as Sentry from "@sentry/svelte";
-import type { Readable } from "svelte/store";
+import { ForwardableStore } from "@workadventure/store-utils";
+import { readable, type Readable } from "svelte/store";
 import type { SpaceInterface } from "../Space/SpaceInterface";
 import type { StreamableSubjects } from "../Space/SpacePeerManager/SpacePeerManager";
 import { CommunicationMessageType } from "../Space/SpacePeerManager/CommunicationMessageType";
 import { streamingMegaphoneStore, type LocalStreamStoreValue } from "../Stores/MediaStore";
 import type { LiveKitRoomInterface } from "./LiveKitRoomInterface";
 import { LiveKitRoom } from "./LiveKitRoom";
+import type {
+    LiveKitTranscriptionSegmentState,
+    LiveKitTranscriptionState,
+    LiveKitTranscriptionStateSnapshot,
+} from "./LiveKitTranscriptionTypes";
 
 const debug = Debug("LivekitConnection");
 
@@ -25,6 +31,12 @@ export class LivekitConnection {
     // Last scripting stream dispatched to this space. Every room (the first one and every replacement after a
     // terminal disconnection) publishes it right after joining.
     private lastDispatchedStream: MediaStream | undefined;
+    private readonly emptyTranscriptionStateStore: LiveKitTranscriptionState = readable(
+        new Map<string, LiveKitTranscriptionSegmentState>(),
+    );
+    private readonly transcriptionStateStore = new ForwardableStore<LiveKitTranscriptionStateSnapshot>(
+        new Map<string, LiveKitTranscriptionSegmentState>(),
+    );
     constructor(
         private space: SpaceInterface,
         private _streamableSubjects: StreamableSubjects,
@@ -49,6 +61,9 @@ export class LivekitConnection {
             shutdownAbortSignal,
             this._screenSharingLocalStreamStore,
         );
+
+        this.transcriptionStateStore.forward(this.livekitRoom.getTranscriptionStateStore());
+
         this._streamingMegaphoneStore.set(true);
         return this.livekitRoom;
     }
@@ -108,6 +123,7 @@ export class LivekitConnection {
                 }
                 this.shutdownAbortController?.abort();
                 this.shutdownAbortController = undefined;
+                this.transcriptionStateStore.forward(this.emptyTranscriptionStateStore);
                 this.livekitRoom?.destroy();
                 this.livekitRoom = undefined;
             }),
@@ -129,6 +145,10 @@ export class LivekitConnection {
         }
     }
 
+    getTranscriptionStateStore(): LiveKitTranscriptionState {
+        return this.transcriptionStateStore;
+    }
+
     destroy() {
         if (!this.livekitRoom) {
             return;
@@ -137,6 +157,7 @@ export class LivekitConnection {
         try {
             this.shutdownAbortController?.abort();
             this.shutdownAbortController = undefined;
+            this.transcriptionStateStore.forward(this.emptyTranscriptionStateStore);
             this.livekitRoom?.destroy();
         } catch (err) {
             console.error("Error destroying Livekit room:", err);

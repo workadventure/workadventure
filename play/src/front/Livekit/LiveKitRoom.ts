@@ -56,6 +56,13 @@ import { effectiveNoiseSuppressionProviderStore, noiseSuppressionEnabledStore } 
 import { SCRIPTING_AUDIO_TRACK_NAME } from "./LivekitConstants";
 import { LiveKitParticipant } from "./LivekitParticipant";
 import type { LiveKitRoomInterface } from "./LiveKitRoomInterface";
+import { transcriptionPayloadSchema } from "./LiveKitTranscriptionParser";
+import {
+    LIVEKIT_TRANSCRIPTION_TOPIC,
+    type MutableLiveKitTranscriptionState,
+    type LiveKitTranscriptionSegmentState,
+    type LiveKitTranscriptionState,
+} from "./LiveKitTranscriptionTypes";
 
 const ParticipantMetadataSchema = z.object({
     userId: z.string(),
@@ -109,6 +116,10 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
     private cameraStreamStore: Readable<LocalStreamStoreValue | undefined> | undefined;
     private microphoneStreamStore: Readable<LocalStreamStoreValue | undefined> | undefined;
     private screenShareStreamStore: Readable<LocalStreamStoreValue | undefined> | undefined;
+    private transcriptionStateStore: MutableLiveKitTranscriptionState = new MapStore<
+        string,
+        LiveKitTranscriptionSegmentState
+    >();
 
     // Bound event handlers to avoid memory leaks
     private readonly boundHandleParticipantConnected = this.handleParticipantConnected.bind(this);
@@ -184,6 +195,10 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
         await this.room.prepareConnection(this.serverUrl, this.token);
 
         return this.room;
+    }
+
+    public getTranscriptionStateStore(): LiveKitTranscriptionState {
+        return this.transcriptionStateStore;
     }
 
     private joinRoomCalled = false;
@@ -925,6 +940,84 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
         this.room.on(RoomEvent.Reconnecting, this.boundHandleReconnecting);
         this.room.on(RoomEvent.AudioPlaybackStatusChanged, this.boundHandleAudioPlaybackStatusChanged);
         this.room.on(RoomEvent.LocalTrackPublished, this.boundHandleLocalTrackPublished);
+        this.registerTranscriptionStreamHandler();
+    }
+
+    private registerTranscriptionStreamHandler(): void {
+        if (!this.room) {
+            return;
+        }
+
+        this.room.registerTextStreamHandler(LIVEKIT_TRANSCRIPTION_TOPIC, (reader, participantInfo) => {
+            const consumeTranscriptionStream = async (): Promise<void> => {
+                if (this.abortSignal.aborted) {
+                    return;
+                }
+
+                const transcript = await reader.readAll({ signal: this.abortSignal });
+                if (this.abortSignal.aborted) {
+                    return;
+                }
+
+                const parseResult = transcriptionPayloadSchema.safeParse({
+                    participantIdentity: participantInfo.identity,
+                    transcript,
+                    timestamp: reader.info.timestamp,
+                    attributes: reader.info.attributes,
+                });
+                if (!parseResult.success) {
+                    console.warn("Ignoring invalid LiveKit transcription payload", {
+                        participantIdentity: participantInfo.identity,
+                        issues: parseResult.error.issues,
+                    });
+                    return;
+                }
+
+                const event = parseResult.data;
+                const existingSegment = this.transcriptionStateStore.get(event.segmentId);
+                if (existingSegment?.isFinal && !event.isFinal) {
+                    console.warn(
+                        `Received non-final update for already finalized segment ${event.segmentId}. Ignoring update.`,
+                        {
+                            existingSegment,
+                            event,
+                        },
+                    );
+                    return;
+                }
+
+                const speakerName =
+                    this.space.getSpaceUserBySpaceUserId(event.speakerIdentity)?.name ??
+                    existingSegment?.speakerName ??
+                    event.speakerIdentity;
+
+                this.transcriptionStateStore.set(event.segmentId, {
+                    speakerIdentity: event.speakerIdentity,
+                    speakerName,
+                    segmentId: event.segmentId,
+                    transcribedTrackId: event.transcribedTrackId,
+                    text: event.text,
+                    isFinal: event.isFinal,
+                    updatedAt: event.timestamp,
+                });
+            };
+
+            consumeTranscriptionStream().catch((error) => {
+                if (this.abortSignal.aborted) {
+                    return;
+                }
+
+                if (error instanceof Error && error.name === "AbortError") {
+                    return;
+                }
+
+                console.error("Unhandled error while processing LiveKit transcription stream", {
+                    participantIdentity: participantInfo.identity,
+                    error: error,
+                });
+                Sentry.captureException(error);
+            });
+        });
     }
 
     /**
@@ -1249,6 +1342,8 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
             this.room?.off(RoomEvent.ParticipantDisconnected, this.boundHandleParticipantDisconnected);
             this.room?.off(RoomEvent.ActiveSpeakersChanged, this.boundHandleActiveSpeakersChanged);
             this.room?.off(RoomEvent.Disconnected, this.boundHandleDisconnected);
+            this.room?.unregisterTextStreamHandler(LIVEKIT_TRANSCRIPTION_TOPIC);
+            this.transcriptionStateStore.clear();
             this.room?.off(RoomEvent.Reconnected, this.boundHandleReconnected);
             this.room?.off(RoomEvent.SignalReconnecting, this.boundHandleSignalReconnecting);
             this.room?.off(RoomEvent.Reconnecting, this.boundHandleReconnecting);

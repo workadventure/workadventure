@@ -6,11 +6,11 @@ import type {
 import * as Sentry from "@sentry/node";
 import type { S3Upload } from "livekit-server-sdk";
 import type { ICommunicationSpace } from "../Interfaces/ICommunicationSpace";
-import type { IRecordableStrategy } from "../Interfaces/ICommunicationStrategy";
+import type { IRecordableStrategy, ITranscribableStrategy } from "../Interfaces/ICommunicationStrategy";
 import type { EgressFile } from "../Interfaces/ICommunicationState";
 import type { LiveKitService, RecordingStartInfo } from "../Services/LivekitService";
 
-export class LivekitCommunicationStrategy implements IRecordableStrategy {
+export class LivekitCommunicationStrategy implements IRecordableStrategy, ITranscribableStrategy {
     private usersReady: Set<string> = new Set();
     private createRoomPromise: Promise<void> | null = null;
 
@@ -313,5 +313,18 @@ export class LivekitCommunicationStrategy implements IRecordableStrategy {
         recordingSessionId: string,
     ): Promise<HandleRecordingWebhookRequest | "ignored"> {
         return this.livekitService.handleLivekitWebhook(rawBody, authorizationHeader, spaceName, recordingSessionId);
+    }
+
+    async startTranscription(): Promise<void> {
+        if (!this.createRoomPromise) {
+            throw new Error("Livekit room not created yet");
+        }
+
+        await this.createRoomPromise;
+        await this.livekitService.startTranscription(this.space.getSpaceName());
+    }
+
+    async stopTranscription(): Promise<void> {
+        await this.livekitService.stopTranscription(this.space.getSpaceName());
     }
 }

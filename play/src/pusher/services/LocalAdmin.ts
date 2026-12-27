@@ -91,6 +91,7 @@ class LocalAdmin implements AdminInterface {
     ): Promise<FetchMemberDataByUuidResponse> {
         let canEdit = false;
         let canRecord = false;
+        const canTranscribe = false;
         const roomUrl = new URL(playUri);
         const match = /\/~\/(.+)/.exec(roomUrl.pathname);
         if (
@@ -252,6 +253,7 @@ class LocalAdmin implements AdminInterface {
             world: roomUrl.origin,
             applications,
             canRecord,
+            canTranscribe,
             // LocalAdmin is the no-admin-backoffice path, so there is nothing to
             // report analytics to. Deny explicitly rather than omitting it: the
             // field is optional and the queue gates on `=== false`, so leaving it
@@ -342,6 +344,10 @@ class LocalAdmin implements AdminInterface {
             provideDefaultWokaTexture: PROVIDE_DEFAULT_WOKA_TEXTURE,
             recording: {
                 buttonState: isRecordingConfigured ? "enabled" : "hidden",
+                disabledReason: null,
+            },
+            transcription: {
+                buttonState: "hidden",
                 disabledReason: null,
             },
             metadata: {

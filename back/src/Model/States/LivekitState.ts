@@ -7,13 +7,18 @@ import type { ICommunicationSpace } from "../Interfaces/ICommunicationSpace";
 import type { LivekitCredentialsResponse } from "../../Services/Repository/LivekitCredentialsResponse";
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_HOST, PLAY_URL } from "../../Enum/EnvironmentVariable";
 import { LiveKitService, type RecordingStartInfo } from "../Services/LivekitService";
-import type { EgressFile, IAutoRecordableState, IRecordableState } from "../Interfaces/ICommunicationState";
-import type { IRecordableStrategy } from "../Interfaces/ICommunicationStrategy";
+import type {
+    EgressFile,
+    IAutoRecordableState,
+    IRecordableState,
+    ITranscribableState,
+} from "../Interfaces/ICommunicationState";
+import type { IRecordableStrategy, ITranscribableStrategy } from "../Interfaces/ICommunicationStrategy";
 import { CommunicationState } from "./AbstractCommunicationState";
 
 export class LivekitState
     extends CommunicationState<LivekitCommunicationStrategy>
-    implements IRecordableState<IRecordableStrategy>, IAutoRecordableState
+    implements IRecordableState<IRecordableStrategy>, IAutoRecordableState, ITranscribableState<ITranscribableStrategy>
 {
     protected _communicationType: CommunicationType = CommunicationType.LIVEKIT;
     protected _nextCommunicationType: CommunicationType = CommunicationType.WEBRTC;
@@ -91,5 +96,13 @@ export class LivekitState
         recordingSessionId: string,
     ): Promise<HandleRecordingWebhookRequest | "ignored"> {
         return this._currentStrategy.handleLivekitWebhook(rawBody, authorizationHeader, spaceName, recordingSessionId);
+    }
+
+    async handleStartTranscription(): Promise<void> {
+        await this._currentStrategy.startTranscription();
+    }
+
+    async handleStopTranscription(): Promise<void> {
+        await this._currentStrategy.stopTranscription();
     }
 }
