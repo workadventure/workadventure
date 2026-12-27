@@ -158,10 +158,14 @@ impl AvatarSlot {
     pub async fn settled(&mut self) -> Option<AvatarResult> {
         let completion = {
             let pending = self.pending.as_mut()?;
-            tokio::select! {
-                biased;
-                _ = sleep_until(pending.deadline) => Completion::Deadline,
-                result = &mut pending.task => Completion::Task(result),
+            if Instant::now() >= pending.deadline {
+                Completion::Deadline
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = sleep_until(pending.deadline) => Completion::Deadline,
+                    result = &mut pending.task => Completion::Task(result),
+                }
             }
         };
         let pending = self.pending.take()?;
