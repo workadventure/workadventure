@@ -66,6 +66,17 @@ export class InvalidLoginTokenError extends Error {
 }
 
 /**
+ * The login token opened the Matrix session of another account than the one the WorkAdventure login asked for (the
+ * homeserver reused a browser session of that other account). The session is logged out and never stored.
+ */
+export class UnexpectedMatrixAccountError extends InvalidLoginTokenError {
+    constructor(message: string) {
+        super(message);
+        this.name = "UnexpectedMatrixAccountError";
+    }
+}
+
+/**
  * The user is logged in to WorkAdventure but this browser holds no Matrix session at all (storage evicted,
  * session revoked on an earlier visit, login token refused or not exchanged, ...). Nothing in the
  * current page can recover from that; only a fresh OpenID login mints a new Matrix login token, so the UI
@@ -96,6 +107,9 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
         if (!userId) {
             throw new Error("UserUUID is undefined, this is not supposed to happen.");
         }
+
+        // On a shared browser, never restore the session another WorkAdventure user opened.
+        await this.dropSessionOfAnotherUser();
 
         // The login token, if the page landed with one, was already exchanged (see exchangeLoginToken()): the
         // session to restore is the stored one.
@@ -165,42 +179,59 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
     /**
      * Swaps the login token Synapse's SSO flow hands the page for a Matrix session, and stores that session.
      *
-     * The token is single use and lives two minutes, so it is spent as soon as the page lands with it, and it is
-     * never stored: a stored token outlived its two minutes, was shared by every tab and replayed by each of them.
+     * The token is single use and short-lived (two minutes with Synapse, 30 seconds with MAS), so it is spent as soon
+     * as the page lands with it, and it is never stored: a stored token outlived its lifetime, was shared by every
+     * tab and replayed by each of them.
      *
      * When the homeserver refuses the token, this throws an InvalidLoginTokenError straight away. When it does not
      * answer, the token was most likely never spent, so the exchange is retried a few times first.
+     *
+     * expectedLocalPart is the localpart of the Matrix account the WorkAdventure login asked for (the pusher reads it
+     * from the id_token). When the token opens another account, this throws an UnexpectedMatrixAccountError.
      */
-    public async exchangeLoginToken(loginToken: string, retryDelaysMs = [1_000, 3_000, 10_000]): Promise<void> {
+    public async exchangeLoginToken(
+        loginToken: string,
+        retryDelaysMs = [1_000, 3_000, 10_000],
+        expectedLocalPart?: string,
+    ): Promise<void> {
         try {
-            await this.loginWithToken(loginToken);
+            await this.loginWithToken(loginToken, expectedLocalPart);
         } catch (e) {
             const [retryDelayMs, ...nextRetryDelaysMs] = retryDelaysMs;
             if (e instanceof InvalidLoginTokenError || retryDelayMs === undefined) {
-                this.dropSessionOfAnotherUser();
+                await this.dropSessionOfAnotherUser();
                 throw e;
             }
             console.warn("Unable to exchange the Matrix login token, retrying", e);
             await new Promise<void>((resolve) => {
                 setTimeout(resolve, retryDelayMs);
             });
-            await this.exchangeLoginToken(loginToken, nextRetryDelaysMs);
+            await this.exchangeLoginToken(loginToken, nextRetryDelaysMs, expectedLocalPart);
         }
     }
 
     /**
-     * Once the exchange gives up, the chat falls back on the session this browser already holds. On a shared browser,
-     * that can be the session of the previous WorkAdventure user (their token expired, and the next user logged in
-     * without a logout clearing it): keep it only if the current user opened it.
+     * On a shared browser, the stored session can be the previous WorkAdventure user's (their token expired, and the
+     * next user logged in without a logout clearing it): keep it only if the current user opened it. The other
+     * user's session is logged out first, so that its device and token do not outlive it.
      */
-    private dropSessionOfAnotherUser(): void {
+    private async dropSessionOfAnotherUser(): Promise<void> {
         const owner = this.localUserStore.getMatrixSessionOwner();
-        if (!owner || owner !== this.localUserStore.getLocalUser()?.uuid) {
-            this.localUserStore.clearMatrixSession();
+        if (owner && owner === this.localUserStore.getLocalUser()?.uuid) {
+            return;
         }
+        const accessToken = this.localUserStore.getMatrixAccessToken();
+        if (accessToken) {
+            try {
+                await this._createClient({ baseUrl: this.baseUrl, accessToken, localTimeoutMs: 10_000 }).logout();
+            } catch (e) {
+                console.warn("Unable to log out the Matrix session of another user", e);
+            }
+        }
+        this.localUserStore.clearMatrixSession();
     }
 
-    private async loginWithToken(loginToken: string): Promise<void> {
+    private async loginWithToken(loginToken: string, expectedLocalPart?: string): Promise<void> {
         // A hung request would hold the chat back, since it waits for the exchange: give up and retry instead.
         const client = this._createClient({ baseUrl: this.baseUrl, localTimeoutMs: 10_000 });
 
@@ -224,6 +255,21 @@ export class MatrixClientWrapper implements MatrixClientWrapperInterface {
             throw e;
         }
         const { user_id, access_token, refresh_token, expires_in_ms, device_id } = response;
+
+        // The homeserver can complete the SSO login with a browser session of another account (under MAS, the one
+        // of the previous user of this browser): never open that account's messages.
+        if (expectedLocalPart && user_id.slice(1, user_id.indexOf(":")) !== expectedLocalPart) {
+            try {
+                await this._createClient({
+                    baseUrl: this.baseUrl,
+                    accessToken: access_token,
+                    localTimeoutMs: 10_000,
+                }).logout();
+            } catch (e) {
+                console.warn("Unable to log out the Matrix session of an unexpected account", e);
+            }
+            throw new UnexpectedMatrixAccountError(`The login token opened ${user_id}, not @${expectedLocalPart}`);
+        }
 
         // The stores belong to the previous Matrix user: initMatrixClient() must clear them before it connects.
         // This has to be decided now, before the new user id overwrites the old one, and must survive a reload.
