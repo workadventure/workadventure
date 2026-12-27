@@ -1,0 +1,338 @@
+//! Map storage uses its own S3 bucket and concurrency limits, independent of recordings.
+use std::{io, sync::Arc, time::Duration};
+
+use aws_sdk_s3::Client;
+use aws_sdk_s3::config::{BehaviorVersion, Builder, Credentials, Region, timeout::TimeoutConfig};
+use aws_sdk_s3::operation::get_object::GetObjectOutput;
+use axum::http::StatusCode;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
+
+use crate::config::Config;
+
+pub(crate) struct Objects {
+    client: Client,
+    builder: Builder,
+    bucket: String,
+    requests: Arc<Semaphore>,
+    uploads: Semaphore,
+    request_timeout: Duration,
+}
+
+fn key(path: &str) -> io::Result<String> {
+    let mut key = String::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid map path")),
+            _ => {}
+        }
+        if !key.is_empty() {
+            key.push('/');
+        }
+        key.push_str(part);
+    }
+    if !key.is_empty() && path.ends_with('/') {
+        key.push('/');
+    }
+    Ok(key)
+}
+
+fn timeouts(connect: Duration, request: Duration) -> TimeoutConfig {
+    TimeoutConfig::builder().connect_timeout(connect).operation_timeout(request).read_timeout(request).build()
+}
+
+impl Objects {
+    pub(super) fn from_config(config: &Config) -> Option<Self> {
+        let get = |name: &str| config.raw.get(name).map(String::as_str).filter(|v| !v.is_empty());
+        let number =
+            |name, default| get(name).and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0).unwrap_or(default);
+        let limit = |name, default| Semaphore::new(number(name, default).min(Semaphore::MAX_PERMITS as u64) as usize);
+        let bucket = get("AWS_BUCKET")?.to_owned();
+        let credentials = Credentials::new(
+            get("AWS_ACCESS_KEY_ID")?,
+            get("AWS_SECRET_ACCESS_KEY")?,
+            get("AWS_SESSION_TOKEN").map(str::to_owned),
+            None,
+            "map-storage",
+        );
+        let region = get("AWS_DEFAULT_REGION").or_else(|| get("AWS_REGION")).unwrap_or("us-east-1");
+        let mut builder = aws_sdk_s3::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .credentials_provider(credentials)
+            .region(Region::new(region.to_owned()));
+        if let Some(endpoint) = get("AWS_URL") {
+            builder = builder.endpoint_url(endpoint.trim_end_matches('/')).force_path_style(true);
+        }
+        let connect = Duration::from_millis(number("S3_CONNECTION_TIMEOUT", 5_000));
+        let request_timeout = Duration::from_millis(number("S3_REQUEST_TIMEOUT", 60_000));
+        let client = Client::from_conf(builder.clone().timeout_config(timeouts(connect, request_timeout)).build());
+        Some(Self {
+            client,
+            builder,
+            bucket,
+            request_timeout,
+            requests: Arc::new(limit("S3_MAX_PARALLEL_REQUESTS", 50)),
+            uploads: limit("S3_UPLOAD_CONCURRENCY_LIMIT", 100),
+        })
+    }
+
+    /// The HTTP response stream must hold the permit until the body is consumed or dropped.
+    pub(super) async fn fetch(
+        &self,
+        path: &str,
+        range: Option<&str>,
+        if_none_match: Option<&str>,
+    ) -> Result<(GetObjectOutput, OwnedSemaphorePermit), StatusCode> {
+        let key = key(path).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if key.is_empty() || key.ends_with('/') {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let response = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .set_range(range.map(str::to_owned))
+            .set_if_none_match(if_none_match.map(str::to_owned))
+            .send()
+            .await
+            .map_err(|e| match e.raw_response().map(|r| r.status().as_u16()) {
+                Some(code @ (304 | 404 | 416 | 500..=599)) => {
+                    StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY)
+                }
+                _ => StatusCode::BAD_GATEWAY,
+            })?;
+        Ok((response, permit))
+    }
+
+    pub(super) async fn get(&self, path: &str) -> io::Result<Vec<u8>> {
+        let (object, _permit) = self.fetch(path, None, None).await.map_err(|status| {
+            if status == StatusCode::NOT_FOUND {
+                io::Error::from(io::ErrorKind::NotFound)
+            } else {
+                io::Error::other(format!("S3 GetObject: {status}"))
+            }
+        })?;
+        let data = timeout(self.request_timeout, object.body.collect())
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)?
+            .map_err(io::Error::other)?;
+        Ok(data.into_bytes().to_vec())
+    }
+
+    pub(super) async fn put(&self, path: &str, bytes: Vec<u8>) -> io::Result<()> {
+        let key = key(path)?;
+        let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
+        let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.client
+            .put_object()
+            .bucket(&self.bucket)
+            .content_type(super::read::content_type(&key))
+            .key(key)
+            .body(bytes.into())
+            .send()
+            .await
+            .map(drop)
+            .map_err(io::Error::other)
+    }
+
+    pub(super) async fn delete(&self, path: &str) -> io::Result<()> {
+        let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.client
+            .delete_object()
+            .bucket(&self.bucket)
+            .key(key(path)?)
+            .send()
+            .await
+            .map(drop)
+            .map_err(io::Error::other)
+    }
+
+    pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {
+        const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+        let source = format!("{}/{}", self.bucket, utf8_percent_encode(&key(from)?, ESCAPE));
+        let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.client
+            .copy_object()
+            .bucket(&self.bucket)
+            .copy_source(source)
+            .key(key(to)?)
+            .send()
+            .await
+            .map(drop)
+            .map_err(io::Error::other)
+    }
+
+    pub(super) async fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        let prefix = key(prefix)?;
+        let mut token = None;
+        let mut keys = Vec::new();
+        loop {
+            let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+            let page = self
+                .client
+                .list_objects_v2()
+                .bucket(&self.bucket)
+                .prefix(&prefix)
+                .max_keys(1000)
+                .set_continuation_token(token.clone())
+                .send()
+                .await
+                .map_err(io::Error::other)?;
+            keys.extend(page.contents().iter().filter_map(|o| o.key()).map(str::to_owned));
+            if !page.is_truncated().unwrap_or(false) {
+                return Ok(keys);
+            }
+            let Some(next) = page.next_continuation_token().filter(|t| !t.is_empty() && Some(*t) != token.as_deref())
+            else {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid S3 continuation token"));
+            };
+            token = Some(next.to_owned());
+        }
+    }
+
+    async fn probe(&self, client: &Client) -> bool {
+        client.list_objects_v2().bucket(&self.bucket).max_keys(1).send().await.is_ok()
+    }
+
+    pub(super) async fn health(&self) -> bool {
+        timeout(self.request_timeout, async {
+            let Ok(_permit) = self.requests.acquire().await else { return false };
+            self.probe(&self.client).await
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// Restart only when a fresh connection pool can reach S3 and the shared one cannot.
+    pub(super) async fn live(&self) -> bool {
+        if self.health().await {
+            return true;
+        }
+        let probe = self.builder.clone().timeout_config(timeouts(Duration::from_secs(3), Duration::from_secs(5)));
+        !self.probe(&Client::from_conf(probe.build())).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::Request;
+    use axum::http::{Method, header};
+    use axum::response::{IntoResponse, Response};
+
+    fn config(endpoint: &str) -> Config {
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_ACCESS_KEY_ID", "example"),
+            ("AWS_SECRET_ACCESS_KEY", "example"),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_URL", endpoint),
+            ("S3_MAX_PARALLEL_REQUESTS", "1"),
+            ("S3_UPLOAD_CONCURRENCY_LIMIT", "2"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        Config::load(crate::config::Env::new(vars)).unwrap()
+    }
+
+    #[test]
+    fn directory_keys_preserve_the_prefix_boundary() {
+        assert_eq!(key("//domain/.//maps/").unwrap(), "domain/maps/");
+        assert_eq!(key("/").unwrap(), "");
+        assert_eq!(key("").unwrap(), "");
+        assert!(key("/domain/../other").is_err());
+    }
+
+    #[test]
+    fn missing_or_empty_bucket_credentials_keep_disk_storage() {
+        let mut config = config("http://storage.invalid");
+        config.raw.insert("AWS_SECRET_ACCESS_KEY".into(), String::new());
+        assert!(Objects::from_config(&config).is_none());
+    }
+
+    async fn mock_s3(request: Request) -> Response {
+        let path = request.uri().path().trim_end_matches('/');
+        let query = request.uri().query().unwrap_or_default();
+        let headers = request.headers();
+        match (request.method(), path) {
+            (&Method::GET, "/maps") if query.contains("list-type=2") => {
+                let body = if query.contains("continuation-token=second") {
+                    "<IsTruncated>false</IsTruncated><Contents><Key>a/b.tmj</Key></Contents>"
+                } else if query.contains("max-keys=1000") {
+                    "<IsTruncated>true</IsTruncated><NextContinuationToken>second</NextContinuationToken><Contents><Key>a/a.tmj</Key></Contents>"
+                } else {
+                    "<IsTruncated>false</IsTruncated>"
+                };
+                format!("<ListBucketResult>{body}</ListBucketResult>").into_response()
+            }
+            (&Method::GET, "/maps/a/a.tmj") => {
+                if headers.contains_key(header::IF_NONE_MATCH) {
+                    return StatusCode::NOT_MODIFIED.into_response();
+                }
+                match headers.get(header::RANGE).and_then(|h| h.to_str().ok()) {
+                    None => "abc".into_response(),
+                    Some("bytes=1-2") => {
+                        (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, "bytes 1-2/3")], "bc").into_response()
+                    }
+                    _ => StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+                }
+            }
+            (&Method::PUT, "/maps/a/b.tmj")
+                if headers
+                    .get(header::CONTENT_TYPE)
+                    .is_some_and(|v| v.to_str().unwrap_or_default().starts_with("application/json")) =>
+            {
+                StatusCode::OK.into_response()
+            }
+            (&Method::PUT, "/maps/a/c.tmj")
+                if headers.get("x-amz-copy-source").is_some_and(|v| v == "maps/a/with%20space.tmj") =>
+            {
+                "<CopyObjectResult><ETag>test</ETag></CopyObjectResult>".into_response()
+            }
+            (&Method::DELETE, "/maps/a/c.tmj") => StatusCode::NO_CONTENT.into_response(),
+            _ => (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response(),
+        }
+    }
+
+    async fn storage() -> Objects {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(mock_s3)).await });
+        Objects::from_config(&config(&endpoint)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn lists_full_keys_across_pages_and_writes_with_path_style_requests() {
+        let storage = storage().await;
+        assert!(storage.health().await);
+        assert!(storage.live().await);
+        assert_eq!(storage.list("/a/").await.unwrap(), ["a/a.tmj", "a/b.tmj"]);
+        assert_eq!(storage.uploads.available_permits(), 2);
+        storage.put("/a/b.tmj", b"{}".to_vec()).await.unwrap();
+        storage.copy("/a/with space.tmj", "/a/c.tmj").await.unwrap();
+        storage.delete("/a/c.tmj").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn streaming_fetch_retains_capacity_and_forwards_range_and_cache_headers() {
+        let storage = storage().await;
+        assert_eq!(storage.get("missing").await.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(storage.get("//a/./a.tmj").await.unwrap(), b"abc");
+        let (file, permit) = storage.fetch("/a/a.tmj", Some("bytes=1-2"), None).await.unwrap();
+        assert_eq!(storage.requests.available_permits(), 0);
+        assert_eq!(file.content_range(), Some("bytes 1-2/3"));
+        assert_eq!(file.body.collect().await.unwrap().into_bytes().as_ref(), b"bc");
+        drop(permit);
+        assert_eq!(storage.requests.available_permits(), 1);
+        assert!(matches!(storage.fetch("/a/a.tmj", None, Some("*")).await, Err(StatusCode::NOT_MODIFIED)));
+        assert!(matches!(
+            storage.fetch("/a/a.tmj", Some("bytes=4-"), None).await,
+            Err(StatusCode::RANGE_NOT_SATISFIABLE)
+        ));
+    }
+}
