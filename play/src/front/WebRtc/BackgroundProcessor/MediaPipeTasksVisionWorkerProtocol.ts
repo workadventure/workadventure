@@ -6,6 +6,8 @@ export type TasksVisionWorkerRequest =
     | { type: "update-config"; requestId: number; config: Partial<BackgroundConfig> }
     /** Image-bitmap transport: one frame at a time, the main thread waits for the "frame" answer. */
     | { type: "process-frame"; frameId: number; frame: ImageBitmap; timestampMs: number }
+    /** Image-bitmap transport in a hidden tab: answered with "tick" after the delay, see scheduleNextFrame(). */
+    | { type: "schedule-tick"; tickId: number; delayMs: number }
     /** Insertable-streams transport: both streams are transferred, the worker pipes frames until "stop-stream". */
     | {
           type: "start-stream";
@@ -64,6 +66,7 @@ export type TasksVisionWorkerResponse =
     | { type: "config-update-error"; requestId: number; error: SerializedWorkerError }
     /** The answer to "process-frame". The bitmap is the input frame itself when nothing could be rendered. */
     | { type: "frame"; frameId: number; bitmap: ImageBitmap }
+    | { type: "tick"; tickId: number }
     | TasksVisionWorkerStats
     /** An insertable-streams pipe broke. Only that pipe is gone: the worker itself is still usable. */
     | { type: "stream-failed"; streamId: number; error: SerializedWorkerError }

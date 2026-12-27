@@ -333,6 +333,20 @@ describe("MediaPipeTasksVisionWorkerRuntime", () => {
         expect(stats && stats.type === "stats" ? stats.fps : NaN).toBeCloseTo(4000 / 16_006, 2);
     });
 
+    it("answers a scheduled tick after its delay, without waiting for the message queue", async () => {
+        vi.useFakeTimers();
+        try {
+            send({ type: "schedule-tick", tickId: 7, delayMs: 33 });
+
+            await vi.advanceTimersByTimeAsync(32);
+            expect(posted).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(posted).toEqual([{ type: "tick", tickId: 7 }]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("pipes insertable-stream frames through the segmenter and stops on request", async () => {
         send({ type: "initialize", assets, config: { mode: "blur" } });
         await waitForPosted(1);
