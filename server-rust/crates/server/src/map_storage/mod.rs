@@ -477,6 +477,7 @@ fn web_hook(state: &AppState, change: &MapChange) {
 pub fn router(state: AppState) -> Router {
     let router: Router<AppState> = Router::new()
         .route("/ping", get(|| async { "pong" }))
+        .route("/health/live", get(|| async { "ok" }))
         .route("/upload", post(upload::upload))
         .route("/download", get(upload::download))
         .route("/upload-endpoint", get(files::upload_endpoint))
