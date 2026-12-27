@@ -13,14 +13,14 @@ use crate::map_storage::unauthorized;
 use crate::{AppState, jwt};
 
 fn immutable(name: &str) -> bool {
-    let hashed = name.rsplit_once('.').is_some_and(|(stem, ext)| {
-        (2..=4).contains(&ext.len())
-            && ext.chars().all(|c| c.is_ascii_alphabetic())
-            && stem.len() > 8
-            && stem.as_bytes()[stem.len() - 8..].iter().all(u8::is_ascii_hexdigit)
-            && matches!(stem.as_bytes()[stem.len() - 9], b'.' | b'-')
-    });
-    let uuid = name.as_bytes().windows(36).any(|w| {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    if !matches!(ext, "png" | "css" | "js" | "jpg" | "jpeg" | "ico" | "svg" | "html" | "htm") {
+        return false;
+    }
+    let hashed = stem.len() > 8
+        && stem.as_bytes()[stem.len() - 8..].iter().all(u8::is_ascii_hexdigit)
+        && matches!(stem.as_bytes()[stem.len() - 9], b'.' | b'-');
+    let uuid = stem.as_bytes().windows(36).any(|w| {
         w.iter().enumerate().all(|(i, c)| match i {
             8 | 13 | 18 | 23 => *c == b'-',
             _ => c.is_ascii_hexdigit(),
@@ -352,10 +352,13 @@ mod tests {
     }
 
     #[test]
-    fn hashed_and_uuid_names_are_immutable() {
+    fn only_static_assets_with_hashes_or_uuids_are_immutable() {
         assert!(immutable("immutable.a45b7e8f.js"));
         assert!(immutable("x-0123abcd.png"));
         assert!(immutable("img-123e4567-e89b-12d3-a456-426614174000.png"));
+        assert!(!immutable("scene-0123abcd.tmj"));
+        assert!(!immutable("doc-123e4567-e89b-12d3-a456-426614174000.pdf"));
+        assert!(!immutable("music-123e4567-e89b-12d3-a456-426614174000.mp3"));
         assert!(!immutable("normal-file.js"));
         assert!(!immutable("a45b7e8f.js"));
     }
