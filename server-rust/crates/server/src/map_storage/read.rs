@@ -34,7 +34,9 @@ fn content_type(path: &str) -> &'static str {
         Some("wam" | "tmj" | "tsj" | "json") => "application/json; charset=utf-8",
         Some("js" | "mjs") => "application/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
-        Some("html") => "text/html; charset=utf-8",
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("ico") => "image/vnd.microsoft.icon",
+        Some("bmp") => "image/bmp",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
@@ -42,6 +44,8 @@ fn content_type(path: &str) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("mp3") => "audio/mpeg",
         Some("ogg") => "audio/ogg",
+        Some("m4a") => "audio/mp4",
+        Some("flac") => "audio/x-flac",
         Some("wav") => "audio/wav",
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",
@@ -289,6 +293,15 @@ mod tests {
         assert!(!immutable("aé0123456.png"));
         assert!(!immutable("ééééé.png"));
         assert!(immutable("tiles-0123abcd.png"));
+    }
+
+    #[test]
+    fn uploaded_documents_sounds_and_static_assets_have_their_mime_types() {
+        assert_eq!(content_type("private/files/document.BMP"), "image/bmp");
+        assert_eq!(content_type("assets/sounds/music.m4a"), "audio/mp4");
+        assert_eq!(content_type("assets/sounds/music.flac"), "audio/x-flac");
+        assert_eq!(content_type("favicon.ico"), "image/vnd.microsoft.icon");
+        assert_eq!(content_type("index.htm"), "text/html; charset=utf-8");
     }
 
     #[test]
