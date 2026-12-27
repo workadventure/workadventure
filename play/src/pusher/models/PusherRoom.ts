@@ -38,6 +38,9 @@ export class PusherRoom {
         if (this.isClosing) {
             throw new Error(`Cannot set viewport in room ${this.roomUrl}, connection is closing`);
         }
+        if (!this.listeners.has(socket)) {
+            return;
+        }
         this.positionNotifier.setViewport(socket, viewport);
     }
 
