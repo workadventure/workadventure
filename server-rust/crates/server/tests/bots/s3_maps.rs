@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use crate::harness::{WAIT, start_state, zip_of};
+use crate::harness::{TILED_MAP, WAIT, start_state, zip_of};
 
 type Bucket = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
@@ -183,7 +183,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     bucket.lock().insert("world/old.png".into(), vec![1]);
     bucket.lock().insert("world2/other.png".into(), vec![2]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
-    body.extend(zip_of(&[("a.tmj", "{}"), ("nested/b.tmj", "{}")]));
+    body.extend(zip_of(&[("a.tmj", TILED_MAP), ("nested/b.tmj", TILED_MAP)]));
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     http.post(format!("{maps}/upload"))

@@ -134,53 +134,30 @@ fn prepare(zip: &[u8], limit: usize) -> Result<PreparedUpload, Refusal> {
     Ok(PreparedUpload { files, errors })
 }
 
-/// Whether a JSON text is a Tiled map (ITiledMap), which must not be uploaded as `.json`.
-// ponytail: the fields every Tiled map has, not the whole ITiledMap schema.
-fn looks_like_map(v: &Value) -> bool {
-    v["layers"].is_array() && v["tilesets"].is_array() && v["tilewidth"].is_number() && v["tileheight"].is_number()
-}
-
-/// MapValidator at the "error" level, on what this server checks: Tiled maps in `.json`, unreadable maps,
-/// tilesets that are image collections or whose image is not in the upload, and invalid WAM files.
+/// Only files in the same upload may satisfy a tileset reference.
 fn validate(files: &[(String, Vec<u8>)]) -> Map<String, Value> {
-    let has = |name: &str| files.iter().any(|(n, _)| n == name);
+    let available: HashSet<_> = files.iter().map(|(name, _)| name.as_str()).collect();
     let mut errors = Map::new();
     for (name, bytes) in files {
-        let json = || serde_json::from_slice::<Value>(bytes).ok();
-        if name.ends_with(".json") && json().is_some_and(|v| looks_like_map(&v)) {
-            let message = r#"Invalid file extension. Maps should end with the ".tmj" extension."#;
-            errors.insert(name.clone(), validation_error("map", message, ""));
+        if name.ends_with(".json") {
+            if let Some(error) = super::validate::json_extension_error(bytes) {
+                errors.insert(name.clone(), error);
+            }
         } else if name.ends_with(".wam") {
             if let Err(details) = Wam::parse(bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
                 errors.insert(name.clone(), validation_error("map", "Invalid WAM file format.", &details));
             }
         } else if name.ends_with(".tmj") {
-            let Some(map) = json() else {
-                errors.insert(name.clone(), validation_error("map", "Invalid JSON in the map file.", ""));
-                continue;
+            let dir = name.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let result = match super::validate::parse_map(bytes) {
+                Err(error) => error,
+                Ok(map) => super::validate::rules(&map, false, |image| {
+                    let path = normalize(dir, image);
+                    available.contains(path.as_str())
+                }),
             };
-            let dir = name.rsplit_once('/').map_or("", |(d, _)| d);
-            let mut tilesets = Vec::new();
-            for t in map["tilesets"].as_array().into_iter().flatten() {
-                let tname = t["name"].as_str().unwrap_or_default();
-                if t.get("source").is_some() {
-                    continue;
-                }
-                let Some(image) = t["image"].as_str() else {
-                    let message = format!(
-                        r#"The tileset "{tname}" is a collection of images. Collection of images are not supported."#
-                    );
-                    tilesets.push(serde_json::json!({"type": "error", "message": message, "details": ""}));
-                    continue;
-                };
-                let remote = image.starts_with("http://") || image.starts_with("https://");
-                if !remote && !has(&normalize(dir, image)) {
-                    let message = format!(r#"Image of the tileset "{tname}": "{image}" is not loadable."#);
-                    tilesets.push(serde_json::json!({"type": "error", "message": message, "details": "", "link": ""}));
-                }
-            }
-            if !tilesets.is_empty() {
-                errors.insert(name.clone(), serde_json::json!({ "tilesets": tilesets }));
+            if result != serde_json::json!({}) {
+                errors.insert(name.clone(), result);
             }
         }
     }
@@ -493,7 +470,8 @@ mod tests {
     #[test]
     fn a_map_with_a_missing_tileset_image_or_a_json_extension_is_refused() {
         let map = |image: &str| {
-            serde_json::json!({"layers": [], "tilewidth": 32, "tileheight": 32,
+            serde_json::json!({"type":"map","tiledversion":"1.10","orientation":"orthogonal",
+                "layers": [{"name":"floorLayer","type":"objectgroup","objects":[],"opacity":1,"visible":true}], "tilewidth": 32, "tileheight": 32,
                 "tilesets": [{"name": "t", "image": image}]})
             .to_string()
             .into_bytes()

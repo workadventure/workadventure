@@ -7,6 +7,7 @@ mod files;
 mod mutate;
 mod objects;
 mod read;
+mod tiled;
 mod upload;
 mod validate;
 mod versions;

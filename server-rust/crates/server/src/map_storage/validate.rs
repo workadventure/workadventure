@@ -146,23 +146,106 @@ fn tile_properties(tileset: &Value, name: &str, issues: &mut Vec<Value>) {
     }
 }
 
-async fn inspect(map: &Value, url: &Url) -> Value {
+pub(super) fn structure(map: &Value) -> Option<Value> {
     if map["infinite"] == true {
-        return validation_error("map", "Infinite map size is not supported. Please use a fixed map size.", "");
+        return Some(validation_error("map", "Infinite map size is not supported. Please use a fixed map size.", ""));
     }
-    if map["type"] != "map"
-        || !map["tiledversion"].is_string()
-        || !map["layers"].is_array()
-        || !map["tilesets"].is_array()
-    {
-        return validation_error("map", "Your map file contains an invalid JSON structure.", "");
+    super::tiled::errors(map)
+        .map(|details| validation_error("map", "Your map file contains an invalid JSON structure.", &details))
+}
+
+pub(super) fn json_extension_error(bytes: &[u8]) -> Option<Value> {
+    let map = serde_json::from_slice::<Value>(bytes).ok()?;
+    super::tiled::errors(&map)
+        .is_none()
+        .then(|| validation_error("map", r#"Invalid file extension. Maps should end with the ".tmj" extension."#, ""))
+}
+
+pub(super) fn parse_map(bytes: &[u8]) -> Result<Value, Value> {
+    let map = serde_json::from_slice(bytes)
+        .map_err(|_| validation_error("map", "The provided map is not in a valid JSON format.", ""))?;
+    if let Some(error) = structure(&map) {
+        return Err(error);
     }
+    Ok(map)
+}
+
+/// Resolve relative tileset URLs inside the upload's tenant. Absolute URLs go through
+/// the same public-only client as the validation endpoint.
+async fn stored_image(state: &AppState, map_path: &str, image: &str) -> bool {
+    if let Ok(url) = Url::parse(image) {
+        return exists(&url, "").await;
+    }
+    let (tenant, path) = if state.config.use_domain_name_in_path {
+        let Some((domain, relative)) = map_path.split_once('/') else {
+            return false;
+        };
+        (format!("{domain}/"), relative)
+    } else {
+        (String::new(), map_path)
+    };
+    let mut base = Url::parse("https://storage.invalid/").expect("valid static base URL");
+    base.set_path(path);
+    let Ok(url) = base.join(image) else { return false };
+    if url.origin() != base.origin() {
+        return false;
+    }
+    let Ok(relative) = percent_encoding::percent_decode_str(url.path()).decode_utf8() else {
+        return false;
+    };
+    let key = format!("{tenant}{}", relative.trim_start_matches('/'));
+    let Some(full) = state.storage.path(&key) else {
+        return false;
+    };
+    match &state.storage.objects {
+        Some(objects) => objects.exists(&key).await,
+        None => tokio::fs::metadata(full).await.is_ok_and(|m| m.is_file()),
+    }
+}
+
+pub(super) async fn stored_map(state: &AppState, path: &str, map: &Value) -> Value {
+    let mut available = std::collections::HashSet::new();
+    for image in map["tilesets"].as_array().into_iter().flatten().filter_map(|tile| tile["image"].as_str()) {
+        if stored_image(state, path, image).await {
+            available.insert(image);
+        }
+    }
+    rules(map, false, |image| available.contains(image))
+}
+
+async fn inspect(map: &Value, url: &Url) -> Value {
+    if let Some(error) = structure(map) {
+        return error;
+    }
+    let mut available = std::collections::HashSet::new();
+    for image in map["tilesets"].as_array().into_iter().flatten().filter_map(|tile| tile["image"].as_str()) {
+        if exists(url, image).await {
+            available.insert(image);
+        }
+    }
+    let mut errors = rules(map, true, |image| available.contains(image));
+    let mut issues = Vec::new();
+    for layer in map["layers"].as_array().into_iter().flatten() {
+        layer_properties(layer, url, &mut issues).await;
+    }
+    if !issues.is_empty() {
+        if let Some(list) = errors["layers"].as_array_mut() {
+            list.extend(issues);
+        } else {
+            errors["layers"] = Value::Array(issues);
+        }
+    }
+    errors
+}
+
+/// MapValidator reports warnings for the validation endpoint and only errors for writes.
+pub(super) fn rules(map: &Value, diagnostics: bool, has_image: impl Fn(&str) -> bool) -> Value {
     let mut errors = json!({});
     let mut root = Vec::new();
     if map["orientation"] != "orthogonal" {
         root.push(json!({"type":"error","message":"The orientation of your map must be orthogonal.","details":""}));
     }
-    if map["tileheight"] != 32 || map["tilewidth"] != 32 {
+    if diagnostics && (map["tileheight"] != 32 || map["tilewidth"] != 32) {
         let size = |key: &str| map.get(key).map_or_else(|| "undefined".to_owned(), Value::to_string);
         let details = format!(
             "Your tiles are {}x{} pixels wide, but characters in WorkAdventure are 32x32 pixels. The characters will appear larger or smaller than your tiles. We recommend using tiles of 32x32 pixels.",
@@ -182,13 +265,10 @@ async fn inspect(map: &Value, url: &Url) -> Value {
             "details":"","link":MAP_RULES}),
         );
     }
-    if !layers.iter().any(|l| l["name"] == "start") {
+    if diagnostics && !layers.iter().any(|l| l["name"] == "start") {
         issues.push(json!({"type":"warning","message":r#"Could not find a layer whose name is "start"."#,
             "details":r#"WorkAdventure uses this "start" layer as a starting position for incoming players. Without a "start" layer, players will appear in the middle of the map."#,
             "link":"https://workadventu.re/map-building/entry-exit#defining-a-default-entry-point"}));
-    }
-    for layer in layers {
-        layer_properties(layer, url, &mut issues).await;
     }
     if !issues.is_empty() {
         errors["layers"] = Value::Array(issues);
@@ -216,11 +296,13 @@ async fn inspect(map: &Value, url: &Url) -> Value {
         }
         let name = tile["name"].as_str().unwrap_or_default();
         if let Some(image) = tile["image"].as_str() {
-            if !exists(url, image).await {
+            if !has_image(image) {
                 let message = format!(r#"Image of the tileset "{name}": "{image}" is not loadable."#);
                 tilesets.push(json!({"type":"error","message":message,"details":"","link":""}));
             }
-            tile_properties(tile, name, &mut tilesets);
+            if diagnostics {
+                tile_properties(tile, name, &mut tilesets);
+            }
         } else {
             let message =
                 format!(r#"The tileset "{name}" is a collection of images. Collection of images are not supported."#);
@@ -272,17 +354,17 @@ mod tests {
     async fn validates_map_layers_and_tilesets_by_section() {
         let url = Url::parse("https://maps.invalid/scene.tmj").unwrap();
         let mut map = json!({"type":"map","tiledversion":"1.10","orientation":"orthogonal",
-            "tilewidth":32,"tileheight":32,"layers":[{"name":"start","type":"tilelayer"},
-            {"name":"floorLayer","type":"objectgroup"}],"tilesets":[]});
+            "tilewidth":32,"tileheight":32,"layers":[{"name":"start","type":"tilelayer","width":1,"height":1,"data":[1],"id":1,"opacity":1,"visible":true},
+            {"name":"floorLayer","type":"objectgroup","objects":[],"opacity":1,"visible":true}],"tilesets":[]});
         assert_eq!(inspect(&map, &url).await, json!({}));
         map["layers"][0]["properties"] = json!([{"name":"exitUrl","type":"string","value":""}]);
-        map["properties"] = json!([{"name":"entities","value":[{}]}]);
+        map["properties"] = json!([{"name":"entities","type":"string","value":"invalid"}]);
         let errors = inspect(&map, &url).await;
         assert_eq!(errors["layers"][0]["type"], "warning");
         assert_eq!(errors["entities"][0]["type"], "error");
         map["orientation"] = json!("isometric");
         map["layers"] = json!([]);
-        map["tilesets"] = json!([{"source":"tiles.tsj"}]);
+        map["tilesets"] = json!([{"source":"tiles.tsj","firstgid":1}]);
         let errors = inspect(&map, &url).await;
         assert_eq!(errors["map"][0]["type"], "error");
         assert_eq!(errors["layers"][0]["type"], "error");

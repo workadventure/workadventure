@@ -75,10 +75,7 @@ async fn map_edits_reach_the_room_and_the_file_and_an_upload_resets_them() {
     assert_eq!(missing.status(), 404);
 
     // Upload: refused without credentials; with them, the directory is replaced and the room told to reload.
-    let zip = zip_of(&[
-        ("maps/t.tmj", r#"{"properties":[{"name":"mapName","type":"string","value":"T"}]}"#),
-        ("maps/u.wam", wam),
-    ]);
+    let zip = zip_of(&[("maps/t.tmj", TILED_MAP), ("maps/u.wam", wam)]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
     body.extend_from_slice(&zip);
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
@@ -1257,5 +1254,43 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
     }
     assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), vec![7; 1024]);
     assert!(!dir.join("a.txt").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
+    let dir = std::env::temp_dir().join(format!("wa-map-validation-{}", uuid::Uuid::new_v4()));
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("USE_DOMAIN_NAME_IN_PATH", "true"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let put =
+        |file: &str| http.put(format!("{maps}/maps/{file}")).bearer_auth("test").header("x-map-storage-host", "a.test");
+    let key = "a.test/maps/a.tmj";
+    put("a.tmj").body(TILED_MAP).send().await.unwrap().error_for_status().unwrap();
+    let original = state.storage.generation(key);
+    let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
+    map["tilesets"] = serde_json::json!([{"name":"background","image":"../tile.png"}]);
+    state.storage.put_asset("b.test/tile.png".into(), vec![1]).await.unwrap();
+    let refused = put("a.tmj").json(&map).send().await.unwrap();
+    assert_eq!(refused.status(), 400);
+    assert_eq!(refused.json::<serde_json::Value>().await.unwrap()["tilesets"][0]["type"], "error");
+    let mut malformed = map.clone();
+    malformed["layers"][0]["objects"] = serde_json::json!([{"x":"bad"}]);
+    let refused = put("a.tmj").json(&malformed).send().await.unwrap();
+    assert_eq!(refused.status(), 400);
+    let issue = refused.json::<serde_json::Value>().await.unwrap();
+    assert!(issue["map"][0]["details"].as_str().unwrap().contains("layers.0"));
+    assert_eq!(put("a.json").body(TILED_MAP).send().await.unwrap().status(), 400);
+    assert_eq!(state.storage.generation(key), original);
+    assert_eq!(state.storage.read(key).await.unwrap(), TILED_MAP.as_bytes());
+    state.storage.put_asset("a.test/tile.png".into(), vec![2]).await.unwrap();
+    put("a.tmj").json(&map).send().await.unwrap().error_for_status().unwrap();
+    assert!(state.storage.generation(key) > original);
     std::fs::remove_dir_all(dir).unwrap();
 }

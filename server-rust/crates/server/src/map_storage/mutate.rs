@@ -101,6 +101,21 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
         Ok(bytes) => bytes,
         Err(refused) => return *refused,
     };
+    if path.ends_with(".json")
+        && let Some(error) = super::validate::json_extension_error(&bytes)
+    {
+        return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
+    }
+    if path.ends_with(".tmj") {
+        let map = match super::validate::parse_map(&bytes) {
+            Ok(map) => map,
+            Err(error) => return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response(),
+        };
+        let result = super::validate::stored_map(&state, &path, &map).await;
+        if result != json!({}) {
+            return (StatusCode::BAD_REQUEST, axum::Json(result)).into_response();
+        }
+    }
     let wam = path.ends_with(".wam");
     if wam && let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
         return invalid_wam(&details);

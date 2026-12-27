@@ -8,6 +8,8 @@ use wa_proto::messages as pb;
 use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
+pub(crate) const TILED_MAP: &str = r#"{"type":"map","tiledversion":"1.10","tilewidth":32,"tileheight":32,"orientation":"orthogonal","layers":[{"name":"floorLayer","type":"objectgroup","objects":[],"opacity":1,"visible":true}],"tilesets":[],"properties":[{"name":"mapName","type":"string","value":"T"}]}"#;
+
 pub(crate) const SCREEN: (i32, i32, i32, i32) = (0, 0, 1000, 1000);
 pub(crate) const MEDIA: [&str; 3] = ["cameraState", "microphoneState", "screenSharingState"];
 pub(crate) const WAIT: Duration = Duration::from_secs(5);

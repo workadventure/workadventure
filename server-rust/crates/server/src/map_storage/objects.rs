@@ -111,6 +111,12 @@ impl Objects {
         Ok((response, permit))
     }
 
+    pub(super) async fn exists(&self, path: &str) -> bool {
+        let Ok(key) = key(path) else { return false };
+        let Ok(_permit) = self.requests.acquire().await else { return false };
+        self.client.head_object().bucket(&self.bucket).key(key).send().await.is_ok()
+    }
+
     pub(super) async fn get(&self, path: &str) -> io::Result<Vec<u8>> {
         let (object, _permit) = self.fetch(path, None, None).await.map_err(|status| {
             if status == StatusCode::NOT_FOUND {
