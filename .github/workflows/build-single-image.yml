@@ -77,6 +77,9 @@ jobs:
         run: echo "PREV_SHA=$(git rev-parse HEAD^1)" >> $GITHUB_ENV
 
       - name: Build and push
+        id: build
+        # A failed push is retried by the next step.
+        continue-on-error: ${{ inputs.push-to-registry }}
         uses: docker/build-push-action@v6
         with:
           context: ${{ inputs.context }}
@@ -103,6 +106,27 @@ jobs:
           outputs: ${{ inputs.push-to-registry != true && format('type=docker,dest=/tmp/{0}.tar', inputs.short_name) || '' }}
           provenance: false # Disable provenance attestation generation to not generate a manifest list (so we can merge later)
           sbom: false # Disable SBOM generation to not generate a manifest list (so we can merge later)
+
+      # GHCR sometimes answers "unknown blob" at the end of a push. The image is already built and tagged in Docker: only
+      # the push is done again. If the build itself failed, there is no image to push and the job fails here.
+      - name: Retry the push
+        if: ${{ inputs.push-to-registry && steps.build.outcome == 'failure' }}
+        env:
+          IMAGE: ${{ inputs.image-name }}
+          TAG: ${{ inputs.platform }}-${{ github.sha }}
+        run: |
+          if ! docker image inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+            echo "::error::The build failed: see the \"Build and push\" step."
+            exit 1
+          fi
+          for delay in 10 30 60; do
+            sleep "$delay"
+            if docker push --all-tags "$IMAGE"; then
+              echo "::warning::The image was pushed after a retry."
+              exit 0
+            fi
+          done
+          exit 1
 
       - name: Zip image
         if: ${{ inputs.push-to-registry != true }}
