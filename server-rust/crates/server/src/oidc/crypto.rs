@@ -26,8 +26,18 @@ pub(super) fn set_cookie(name: &str, value: &str) -> String {
     format!("{name}={encoded}; Path=/; HttpOnly")
 }
 
+pub(super) fn set_cookie_at(name: &str, value: &str, path: &str, max_age_secs: u64, same_site_lax: bool) -> String {
+    let encoded: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    let same_site = if same_site_lax { "; SameSite=Lax" } else { "" };
+    format!("{name}={encoded}; Path={path}; Max-Age={max_age_secs}; HttpOnly{same_site}")
+}
+
 pub(super) fn clear_cookie(name: &str) -> String {
-    format!("{name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    clear_cookie_at(name, "/")
+}
+
+pub(super) fn clear_cookie_at(name: &str, path: &str) -> String {
+    format!("{name}=; Path={path}; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 }
 
 fn cookie_key(secret: &str) -> aws_lc_rs::aead::LessSafeKey {

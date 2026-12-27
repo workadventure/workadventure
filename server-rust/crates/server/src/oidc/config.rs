@@ -13,6 +13,13 @@ pub struct OidcConfig {
     pub issuer: String,
     pub scope: String,
     pub prompt: Option<String>,
+    /// OPENID_LOGIN_BUTTON_PROMPT merged with OPENID_PROMPT (deduplicated space-separated tokens).
+    /// Defaults to `"select_account"` for Google/Microsoft issuers, `"login"` for others.
+    pub login_button_prompt: String,
+    /// OPENID_RP_INITIATED_LOGOUT: opt-in RP-Initiated Logout via the provider's `end_session_endpoint`.
+    pub rp_initiated_logout: bool,
+    /// Path for the `oidc_id_token` cookie (`<pusher_url_path>/logout`).
+    pub id_token_cookie_path: String,
     /// OPENID_ACCESS_TYPE: Google's `access_type` (`offline` for a refresh token); the spec's way is the
     /// `offline_access` scope.
     pub access_type: Option<String>,
@@ -20,6 +27,39 @@ pub struct OidcConfig {
     pub locale_claim: String,
     pub tags_claim: String,
     pub redirect_url: String,
+    pub redirect_logout_url: String,
+}
+
+fn default_login_button_prompt(issuer: &str) -> &'static str {
+    let with_slash = format!("{issuer}/");
+    if with_slash.starts_with("https://accounts.google.com/")
+        || with_slash.starts_with("https://login.microsoftonline.com/")
+    {
+        "select_account"
+    } else {
+        "login"
+    }
+}
+
+pub(super) fn merge_prompt_tokens(prompt: Option<&str>, login_button: &str) -> String {
+    let mut seen = Vec::new();
+    for part in prompt.unwrap_or("").split(' ').chain(login_button.split(' ')) {
+        if !part.is_empty() && !seen.contains(&part) {
+            seen.push(part);
+        }
+    }
+    seen.join(" ")
+}
+
+fn id_token_cookie_path(pusher_url: &str) -> String {
+    let base = pusher_url.trim_end_matches('/');
+    let logout_url = format!("{base}/logout");
+    if let Ok(parsed) = reqwest::Url::parse(&logout_url) {
+        parsed.path().to_owned()
+    } else {
+        let base_path = base.split('?').next().unwrap_or("").trim_end_matches('/');
+        format!("{}/logout", if base_path.starts_with('/') { base_path } else { "" })
+    }
 }
 
 impl OidcConfig {
@@ -35,17 +75,34 @@ impl OidcConfig {
         };
         let client_id = get("OPENID_CLIENT_ID", "OPID_CLIENT_ID")?;
         let deprecated = config.raw.keys().any(|k| k.starts_with("OPID_"));
+        let issuer = get("OPENID_CLIENT_ISSUER", "OPID_CLIENT_ISSUER").unwrap_or_default();
+        let prompt = get("OPENID_PROMPT", "OPID_PROMPT").or_else(|| deprecated.then(|| "login".into()));
+        let button_override = config.raw.get("OPENID_LOGIN_BUTTON_PROMPT").filter(|v| !v.is_empty()).map(String::as_str);
+        let login_button_prompt = merge_prompt_tokens(
+            prompt.as_deref(),
+            button_override.unwrap_or_else(|| default_login_button_prompt(&issuer)),
+        );
+        let rp_initiated_logout = config
+            .raw
+            .get("OPENID_RP_INITIATED_LOGOUT")
+            .is_some_and(|v| matches!(v.as_str(), "true" | "1"));
+        let base = config.pusher_url.trim_end_matches('/');
         Some(Self {
             client_id,
             client_secret: get("OPENID_CLIENT_SECRET", "OPID_CLIENT_SECRET").unwrap_or_default(),
-            issuer: get("OPENID_CLIENT_ISSUER", "OPID_CLIENT_ISSUER").unwrap_or_default(),
+            issuer,
             scope: get("OPENID_SCOPE", "OPID_SCOPE").unwrap_or_else(|| "openid email profile ".into()),
-            prompt: get("OPENID_PROMPT", "OPID_PROMPT").or_else(|| deprecated.then(|| "login".into())),
+            prompt,
+            login_button_prompt,
+            rp_initiated_logout,
+            id_token_cookie_path: id_token_cookie_path(&config.pusher_url),
             access_type: config.raw.get("OPENID_ACCESS_TYPE").filter(|v| !v.is_empty()).cloned(),
             username_claim: get("OPENID_USERNAME_CLAIM", "OPID_USERNAME_CLAIM").unwrap_or_else(|| "username".into()),
             locale_claim: get("OPENID_LOCALE_CLAIM", "OPID_LOCALE_CLAIM").unwrap_or_else(|| "locale".into()),
             tags_claim: get("OPENID_TAGS_CLAIM", "OPID_TAGS_CLAIM").unwrap_or_else(|| "tags".into()),
-            redirect_url: format!("{}/openid-callback", config.pusher_url.trim_end_matches('/')),
+            redirect_url: format!("{base}/openid-callback"),
+            redirect_logout_url: get("OPENID_CLIENT_REDIRECT_LOGOUT_URL", "OPID_CLIENT_REDIRECT_LOGOUT_URL")
+                .unwrap_or_else(|| format!("{base}/logout-callback")),
         })
     }
 }
@@ -58,6 +115,7 @@ pub struct Provider {
     pub(super) token_endpoint: String,
     pub(super) userinfo_endpoint: String,
     pub(super) revocation_endpoint: Option<String>,
+    pub(super) end_session_endpoint: Option<String>,
 }
 
 pub(super) async fn provider(state: &AppState) -> Result<Provider, String> {
@@ -84,6 +142,7 @@ pub(super) async fn provider(state: &AppState) -> Result<Provider, String> {
         token_endpoint: field("token_endpoint").ok_or("no token_endpoint")?,
         userinfo_endpoint: field("userinfo_endpoint").ok_or("no userinfo_endpoint")?,
         revocation_endpoint: field("revocation_endpoint"),
+        end_session_endpoint: field("end_session_endpoint"),
     };
     *state.oidc_provider.lock() = Some(p.clone());
     Ok(p)

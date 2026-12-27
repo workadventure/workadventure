@@ -31,8 +31,58 @@ use crate::jwt::{self, Claims};
 pub use config::{OidcConfig, Provider};
 use config::{basic_auth, identity, provider, same_domain, token_request};
 pub use crypto::seal;
-use crypto::{clear_cookie, cookie, random_token, set_cookie, unseal};
+use crypto::{clear_cookie, clear_cookie_at, cookie, random_token, set_cookie, set_cookie_at, unseal};
 use profile::{profile, profile_callback};
+
+const ID_TOKEN_COOKIE: &str = "oidc_id_token";
+const ID_TOKEN_COOKIE_MAX_LENGTH: usize = 3000;
+const ID_TOKEN_COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 3600;
+
+/// Validates the desktop app's loopback callback URL (`http://127.0.0.1|localhost/...`), matching
+/// `DesktopCallbackUrl.ts`. Returns `None` for any other URL so callers fall back safely.
+pub(super) fn normalize_desktop_callback_url(value: &str) -> Option<String> {
+    let url = reqwest::Url::parse(value).ok()?;
+    if url.scheme() != "http" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
+        return None;
+    }
+    let segments: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
+    let valid_kind = matches!(segments.first().copied(), Some("auth" | "logout"));
+    let valid_action = segments.get(1).copied() == Some("callback");
+    let valid_tail = match segments.len() {
+        2 => true,
+        3 => {
+            let secret = segments[2];
+            (16..=128).contains(&secret.len())
+                && secret.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }
+        _ => false,
+    };
+    if valid_kind && valid_action && valid_tail { Some(url.into()) } else { None }
+}
+
+fn desktop_logout_redirect(desktop_callback_url: Option<&str>, play_uri: &str) -> String {
+    let base = desktop_callback_url
+        .and_then(normalize_desktop_callback_url)
+        .unwrap_or_else(|| "workadventure://join".to_owned());
+    if let Ok(mut url) = reqwest::Url::parse(&base) {
+        url.query_pairs_mut().append_pair("url", play_uri);
+        url.into()
+    } else {
+        format!("workadventure://join?url={}", form_urlencoded::byte_serialize(play_uri.as_bytes()).collect::<String>())
+    }
+}
+
+fn append_query_param(raw_url: &str, key: &str, value: &str) -> String {
+    if let Ok(mut url) = reqwest::Url::parse(raw_url) {
+        url.query_pairs_mut().append_pair(key, value);
+        url.into()
+    } else {
+        let sep = if raw_url.contains('?') { '&' } else { '?' };
+        let enc_key: String = form_urlencoded::byte_serialize(key.as_bytes()).collect();
+        let enc_val: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        format!("{raw_url}{sep}{enc_key}={enc_val}")
+    }
+}
 
 fn redirect(to: &str, cookies: &[String]) -> Response {
     let mut r = (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]).into_response();
@@ -45,7 +95,7 @@ fn redirect(to: &str, cookies: &[String]) -> Response {
 }
 
 /// The id_token: signed by the provider, for this client, not expired, carrying the nonce of this login.
-async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: &str) -> Result<(), String> {
+async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: &str) -> Result<Value, String> {
     use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
     let header = jsonwebtoken::decode_header(id_token).map_err(|e| e.to_string())?;
@@ -73,7 +123,7 @@ async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: 
     if claims["nonce"].as_str() != Some(nonce) {
         return Err("the id_token's nonce is not this login's".into());
     }
-    Ok(())
+    Ok(claims)
 }
 
 async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
@@ -105,7 +155,12 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
         .append_pair("state", &oidc_state)
         .append_pair("nonce", &nonce)
         .append_pair("playUri", &play_uri);
-    if let Some(prompt) = &oidc.prompt {
+    let prompt = if get("manuallyTriggered").as_deref() == Some("true") {
+        Some(oidc.login_button_prompt.as_str())
+    } else {
+        oidc.prompt.as_deref()
+    };
+    if let Some(prompt) = prompt {
         params.append_pair("prompt", prompt);
     }
     if let Some(access_type) = &oidc.access_type {
@@ -217,14 +272,38 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     let Some(play_uri) = cookie(&headers, "playUri") else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Missing playUri in cookies").into_response();
     };
+    let pairs = query_pairs(q.as_deref());
+    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    // When the user chooses "Anonymous" or refuses consent, return them to the world (or the desktop callback)
+    // without a token instead of returning 500.
+    if let Some(error) = get("error")
+        && matches!(error.as_str(), "login_required" | "access_denied")
+    {
+        let cleared = [
+            clear_cookie("code_verifier"),
+            clear_cookie("oidc_state"),
+            clear_cookie("playUri"),
+            clear_cookie("desktopAuth"),
+        ];
+        let desktop_cb = cookie(&headers, "desktopAuth").and_then(|c| {
+            serde_json::from_str::<Value>(&c)
+                .ok()
+                .and_then(|v| v["callbackUrl"].as_str().map(str::to_owned))
+                .or(Some(c))
+                .and_then(|u| normalize_desktop_callback_url(&u))
+        });
+        let target = match desktop_cb {
+            Some(cb) => append_query_param(&cb, "error", &error),
+            None => play_uri,
+        };
+        return redirect(&target, &cleared);
+    }
     let sealed = cookie(&headers, "code_verifier").and_then(|c| unseal(&state.config.secret_key, &c));
     let flow: Option<(String, String)> = sealed.and_then(|s| serde_json::from_str(&s).ok());
     let (Some(oidc), Some((verifier, nonce))) = (state.oidc.as_ref(), flow) else {
         tracing::error!("OpenID callback: no OpenID configuration or no readable code_verifier cookie");
         return fail();
     };
-    let pairs = query_pairs(q.as_deref());
-    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
     // The state must come back, and be this browser's.
     match (cookie(&headers, "oidc_state"), get("state")) {
         (Some(expected), Some(got)) if expected == got => {}
@@ -241,9 +320,9 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         tracing::error!("OpenID callback: provider metadata unavailable");
         return fail();
     };
-    let (access_token, refresh_token) = match exchange_code(&state, &p, &code, &verifier).await {
+    let (access_token, id_token, id_claims, refresh_token) = match exchange_code(&state, &p, &code, &verifier).await {
         Ok((access, id_token, refresh)) => match verify_id_token(&state, &p, &id_token, &nonce).await {
-            Ok(()) => (access, refresh),
+            Ok(claims) => (access, id_token, claims, refresh),
             Err(e) => {
                 tracing::error!(error = %e, "OpenID id_token refused");
                 return fail();
@@ -254,6 +333,7 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             return fail();
         }
     };
+    let matrix_local_part = id_claims["matrix_local_part"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     let info = match userinfo(&state, &p, &access_token, Some(&play_uri)).await {
         Ok(i) => i,
         Err(e) => {
@@ -278,12 +358,24 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             encrypted_refresh_token: refresh_token.map(|r| seal(&state.config.secret_key, &r)),
         },
     );
-    let consumed = [clear_cookie("code_verifier"), clear_cookie("oidc_state")];
+    let mut consumed = vec![clear_cookie("code_verifier"), clear_cookie("oidc_state")];
+    if oidc.rp_initiated_logout && id_token.len() <= ID_TOKEN_COOKIE_MAX_LENGTH {
+        consumed.push(set_cookie_at(
+            ID_TOKEN_COOKIE,
+            &id_token,
+            &oidc.id_token_cookie_path,
+            ID_TOKEN_COOKIE_MAX_AGE_SECS,
+            true,
+        ));
+    }
     let matrix =
         text("matrix_url").or_else(|| state.config.raw.get("MATRIX_PUBLIC_URI").filter(|v| !v.is_empty()).cloned());
     if let Some(matrix) = matrix {
         // The token can be larger than a cookie: it goes through localStorage.
-        let callback = format!("{}/matrix-callback", state.config.pusher_url.trim_end_matches('/'));
+        let mut callback = format!("{}/matrix-callback", state.config.pusher_url.trim_end_matches('/'));
+        if let Some(localpart) = matrix_local_part.as_deref() {
+            callback = append_query_param(&callback, "localpart", localpart);
+        }
         let mut path = "/_matrix/client/v3/login/sso/redirect".to_owned();
         if let Some(idp) = text("matrix_identity_provider") {
             path = format!("{path}/{idp}");
@@ -298,10 +390,9 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             &consumed,
         );
     }
-    let mut cookies = consumed.to_vec();
-    cookies.push(clear_cookie("playUri"));
+    consumed.push(clear_cookie("playUri"));
     // A JWT only has URL-safe characters.
-    redirect(&format!("{play_uri}?token={token}"), &cookies)
+    redirect(&format!("{play_uri}?token={token}"), &consumed)
 }
 
 async fn matrix_callback(headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
@@ -316,6 +407,9 @@ async fn matrix_callback(headers: HeaderMap, RawQuery(q): RawQuery) -> Response 
     };
     let mut extra = form_urlencoded::Serializer::new(String::new());
     extra.append_pair("matrixLoginToken", &login_token);
+    if let Some(localpart) = get("localpart").filter(|s| !s.is_empty()) {
+        extra.append_pair("matrixLocalPart", &localpart);
+    }
     if let Some(room) = get("chatRoomId") {
         extra.append_pair("chatRoomId", &room);
     }
@@ -329,7 +423,7 @@ async fn matrix_callback(headers: HeaderMap, RawQuery(q): RawQuery) -> Response 
     )
 }
 
-async fn logout(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
+async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
     let (Some(play_uri), Some(token)) = (get("playUri"), get("token")) else {
@@ -339,11 +433,14 @@ async fn logout(State(state): State<AppState>, RawQuery(q): RawQuery) -> Respons
     if !same_domain(&state, &play_uri).await {
         return (StatusCode::FORBIDDEN, "Unauthorized domain in playUri").into_response();
     }
-    let claims = jwt::verify(&state.config.secret_key, &token).ok();
-    let Some(access_token) = claims.as_ref().and_then(|c| c.access_token.clone()) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Cannot log out, no access token found.").into_response();
-    };
-    if let (Ok(p), Some(oidc)) = (provider(&state).await, state.oidc.as_ref())
+    // An expired token still signs the user out.
+    let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, &token).ok();
+    let access_token = claims.as_ref().and_then(|c| c.access_token.clone());
+    let is_desktop = get("desktop").as_deref() == Some("true");
+    let desktop_callback_url = get("desktopCallbackUrl");
+    let fetched_provider = provider(&state).await.ok();
+    if let (Some(access_token), Some(p), Some(oidc)) =
+        (access_token, fetched_provider.as_ref(), state.oidc.as_ref())
         && let Some(revocation) = &p.revocation_endpoint
     {
         // Revoking the access token does not revoke the refresh token on a provider that follows the spec.
@@ -351,8 +448,8 @@ async fn logout(State(state): State<AppState>, RawQuery(q): RawQuery) -> Respons
             .and_then(|c| c.encrypted_refresh_token)
             .and_then(|t| unseal(&state.config.secret_key, &t))
             .map(|t| (t, Some("refresh_token")));
-        for (token, hint) in std::iter::once((access_token, None)).chain(refresh) {
-            let mut form = vec![("token", token.as_str())];
+        for (tok, hint) in std::iter::once((access_token, None)).chain(refresh) {
+            let mut form = vec![("token", tok.as_str())];
             form.extend(hint.map(|h| ("token_type_hint", h)));
             let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
             let revoked = state
@@ -369,17 +466,77 @@ async fn logout(State(state): State<AppState>, RawQuery(q): RawQuery) -> Respons
             }
         }
     }
+    if let (Some(oidc), Some(p)) = (state.oidc.as_ref(), fetched_provider.as_ref())
+        && oidc.rp_initiated_logout
+        && let Some(end_session) = &p.end_session_endpoint
+    {
+        let logout_state = random_token();
+        let mut target = append_query_param(end_session, "client_id", &oidc.client_id);
+        target = append_query_param(&target, "post_logout_redirect_uri", &oidc.redirect_logout_url);
+        target = append_query_param(&target, "state", &logout_state);
+        if let Some(id_token) = cookie(&headers, ID_TOKEN_COOKIE).filter(|s| !s.is_empty()) {
+            target = append_query_param(&target, "id_token_hint", &id_token);
+        }
+        let mut cookies = vec![
+            set_cookie("playUri", &play_uri),
+            set_cookie("logoutState", &logout_state),
+            clear_cookie_at(ID_TOKEN_COOKIE, &oidc.id_token_cookie_path),
+        ];
+        if is_desktop {
+            cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
+        } else {
+            cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
+        }
+        return redirect(&target, &cookies);
+    }
     match get("redirect") {
-        None => redirect(&play_uri, &[]),
-        Some(to) => redirect(&to, &[set_cookie("playUri", &play_uri)]),
+        None => {
+            let target = if is_desktop {
+                desktop_logout_redirect(desktop_callback_url.as_deref(), &play_uri)
+            } else {
+                play_uri
+            };
+            redirect(&target, &[])
+        }
+        Some(to) => {
+            let mut cookies = vec![set_cookie("playUri", &play_uri)];
+            if is_desktop {
+                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
+            } else {
+                cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
+            }
+            let target = match state.oidc.as_ref() {
+                Some(oidc) => append_query_param(&to, "post_logout_redirect_uri", &oidc.redirect_logout_url),
+                None => to,
+            };
+            redirect(&target, &cookies)
+        }
     }
 }
 
-async fn logout_callback(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    match cookie(&headers, "playUri") {
-        None => redirect(&state.config.front_url, &[]),
-        Some(play_uri) => redirect(&play_uri, &[clear_cookie("playUri")]),
+async fn logout_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
+    let play_uri = cookie(&headers, "playUri");
+    let desktop_cb = cookie(&headers, "desktopLogoutCallbackUrl");
+    let logout_state = cookie(&headers, "logoutState");
+    let cleared = [clear_cookie("playUri"), clear_cookie("desktopLogoutCallbackUrl"), clear_cookie("logoutState")];
+    let pairs = query_pairs(q.as_deref());
+    let query_state = pairs.iter().find(|(k, _)| k == "state").map(|(_, v)| v.as_str());
+    if let Some(expected) = logout_state.as_deref()
+        && Some(expected) != query_state
+    {
+        return redirect(&state.config.front_url, &cleared);
     }
+    let Some(play_uri) = play_uri else {
+        return redirect(&state.config.front_url, &cleared);
+    };
+    if !same_domain(&state, &play_uri).await {
+        return redirect(&state.config.front_url, &cleared);
+    }
+    let target = match desktop_cb {
+        Some(cb) => desktop_logout_redirect(Some(&cb), &play_uri),
+        None => play_uri,
+    };
+    redirect(&target, &cleared)
 }
 
 /// The provider still accepts this access token: its claims.
@@ -535,6 +692,7 @@ mod tests {
             token_endpoint: format!("{base}/token"),
             userinfo_endpoint: format!("{base}/userinfo"),
             revocation_endpoint: None,
+            end_session_endpoint: None,
         };
         *state.oidc_provider.lock() = Some(p.clone());
 
@@ -576,5 +734,172 @@ mod tests {
         ] {
             assert!(!same_domain(&state, bypass).await, "expected false for {bypass}");
         }
+    }
+
+    fn oidc_state(extra: &[(&str, &str)]) -> AppState {
+        let mut vars: std::collections::HashMap<String, String> = [
+            ("SECRET_KEY", "test-secret"),
+            ("PUSHER_URL", "https://play.example.com"),
+            ("FRONT_URL", "https://play.example.com"),
+            ("OPENID_CLIENT_ID", "wa-client"),
+            ("OPENID_CLIENT_SECRET", "wa-secret"),
+            ("OPENID_CLIENT_ISSUER", "https://idp.example.com"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        for (k, v) in extra {
+            vars.insert((*k).to_owned(), (*v).to_owned());
+        }
+        AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap())
+    }
+
+    #[test]
+    fn login_button_prompt_defaults_by_issuer_and_merges_without_duplicates() {
+        let google = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://accounts.google.com")]);
+        assert_eq!(google.oidc.as_ref().unwrap().login_button_prompt, "select_account");
+        let ms = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://login.microsoftonline.com/common/v2.0")]);
+        assert_eq!(ms.oidc.as_ref().unwrap().login_button_prompt, "select_account");
+        let other = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://keycloak.example.com/realms/wa")]);
+        assert_eq!(other.oidc.as_ref().unwrap().login_button_prompt, "login");
+        let merged = oidc_state(&[
+            ("OPENID_PROMPT", "consent login"),
+            ("OPENID_LOGIN_BUTTON_PROMPT", "login select_account"),
+        ]);
+        assert_eq!(merged.oidc.as_ref().unwrap().login_button_prompt, "consent login select_account");
+    }
+
+    #[tokio::test]
+    async fn login_screen_sends_login_button_prompt_only_when_manually_triggered() {
+        let state = oidc_state(&[("OPENID_PROMPT", "none")]);
+        *state.oidc_provider.lock() = Some(Provider {
+            issuer: "https://idp.example.com".into(),
+            jwks_uri: None,
+            authorization_endpoint: "https://idp.example.com/auth".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
+            revocation_endpoint: None,
+            end_session_endpoint: None,
+        });
+        let auto = login_screen(
+            State(state.clone()),
+            RawQuery(Some("playUri=https%3A%2F%2Fplay.example.com%2Froom".into())),
+        )
+        .await;
+        let auto_loc = auto.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+        assert!(auto_loc.contains("prompt=none"), "{auto_loc}");
+        assert!(!auto_loc.contains("desktop="), "{auto_loc}");
+
+        let manual = login_screen(
+            State(state),
+            RawQuery(Some("playUri=https%3A%2F%2Fplay.example.com%2Froom&manuallyTriggered=true".into())),
+        )
+        .await;
+        let manual_loc = manual.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+        assert!(manual_loc.contains("prompt=none+login"), "{manual_loc}");
+    }
+
+    #[tokio::test]
+    async fn openid_callback_returns_to_world_or_desktop_on_login_required_and_access_denied() {
+        let state = oidc_state(&[]);
+        let mut web_headers = HeaderMap::new();
+        web_headers.insert(header::COOKIE, "playUri=https%3A%2F%2Fplay.example.com%2Froom".parse().unwrap());
+        let web_resp =
+            openid_callback(State(state.clone()), web_headers, RawQuery(Some("error=login_required".into()))).await;
+        assert_eq!(web_resp.status(), StatusCode::FOUND);
+        assert_eq!(
+            web_resp.headers().get(header::LOCATION).unwrap().to_str().unwrap(),
+            "https://play.example.com/room"
+        );
+        let cookies: Vec<&str> =
+            web_resp.headers().get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap()).collect();
+        assert!(cookies.iter().any(|c| c.starts_with("playUri=;")));
+        assert!(cookies.iter().any(|c| c.starts_with("desktopAuth=;")));
+
+        let mut desktop_headers = HeaderMap::new();
+        let cb = "http://127.0.0.1:43210/auth/callback/0123456789abcdef";
+        desktop_headers.insert(
+            header::COOKIE,
+            format!(
+                "playUri=https%3A%2F%2Fplay.example.com%2Froom; desktopAuth={}",
+                form_urlencoded::byte_serialize(cb.as_bytes()).collect::<String>()
+            )
+            .parse()
+            .unwrap(),
+        );
+        let desktop_resp =
+            openid_callback(State(state), desktop_headers, RawQuery(Some("error=access_denied".into()))).await;
+        assert_eq!(desktop_resp.status(), StatusCode::FOUND);
+        assert_eq!(
+            desktop_resp.headers().get(header::LOCATION).unwrap().to_str().unwrap(),
+            "http://127.0.0.1:43210/auth/callback/0123456789abcdef?error=access_denied"
+        );
+    }
+
+    #[tokio::test]
+    async fn rp_initiated_logout_redirects_and_checks_state_when_enabled() {
+        let disabled = oidc_state(&[]);
+        assert!(!disabled.oidc.as_ref().unwrap().rp_initiated_logout);
+        *disabled.oidc_provider.lock() = Some(Provider {
+            issuer: "https://idp.example.com".into(),
+            jwks_uri: None,
+            authorization_endpoint: "https://idp.example.com/auth".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
+            revocation_endpoint: None,
+            end_session_endpoint: Some("https://idp.example.com/logout".into()),
+        });
+        let tok = jwt::create("test-secret", Claims { identifier: "u@example.com".into(), ..Default::default() });
+        let q = format!("playUri=https%3A%2F%2Fplay.example.com%2Froom&token={tok}");
+        let resp_off = logout(State(disabled), HeaderMap::new(), RawQuery(Some(q.clone()))).await;
+        assert_eq!(resp_off.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "https://play.example.com/room");
+
+        let enabled = oidc_state(&[("OPENID_RP_INITIATED_LOGOUT", "true")]);
+        *enabled.oidc_provider.lock() = Some(Provider {
+            issuer: "https://idp.example.com".into(),
+            jwks_uri: None,
+            authorization_endpoint: "https://idp.example.com/auth".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
+            revocation_endpoint: None,
+            end_session_endpoint: Some("https://idp.example.com/logout".into()),
+        });
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, "oidc_id_token=hint-tok".parse().unwrap());
+        let resp_on = logout(State(enabled.clone()), h, RawQuery(Some(q))).await;
+        assert_eq!(resp_on.status(), StatusCode::FOUND);
+        let loc = resp_on.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+        assert!(loc.starts_with("https://idp.example.com/logout?"), "{loc}");
+        assert!(loc.contains("id_token_hint=hint-tok"), "{loc}");
+        assert!(loc.contains("client_id=wa-client"), "{loc}");
+        assert!(loc.contains("post_logout_redirect_uri="), "{loc}");
+        assert!(loc.contains("state="), "{loc}");
+
+        let mut bad_cb = HeaderMap::new();
+        bad_cb.insert(
+            header::COOKIE,
+            "playUri=https%3A%2F%2Fplay.example.com%2Froom; logoutState=expected".parse().unwrap(),
+        );
+        let bad = logout_callback(State(enabled.clone()), bad_cb, RawQuery(Some("state=wrong".into()))).await;
+        assert_eq!(bad.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "https://play.example.com");
+
+        let mut good_cb = HeaderMap::new();
+        good_cb.insert(
+            header::COOKIE,
+            "playUri=https%3A%2F%2Fplay.example.com%2Froom; logoutState=expected".parse().unwrap(),
+        );
+        let good = logout_callback(State(enabled), good_cb, RawQuery(Some("state=expected".into()))).await;
+        assert_eq!(good.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "https://play.example.com/room");
+    }
+
+    #[tokio::test]
+    async fn matrix_callback_forwards_localpart_as_matrix_local_part() {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, "playUri=https%3A%2F%2Fplay.example.com%2Froom".parse().unwrap());
+        let resp = matrix_callback(h, RawQuery(Some("loginToken=tok123&localpart=alice".into()))).await;
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.contains("matrixLoginToken=tok123"), "{text}");
+        assert!(text.contains("matrixLocalPart=alice"), "{text}");
     }
 }
