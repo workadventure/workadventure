@@ -146,7 +146,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "マイクを有効/無効にする",
-            desc: "ディスカッション中に他の人があなたを聞けるように、マイクを有効または無効にします。",
         },
         micDisabledByStatus: {
             title: "マイクが無効になっています",
@@ -154,7 +153,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "カメラを有効/無効にする",
-            desc: "他の参加者にビデオを表示するために、カメラを有効または無効にします。",
         },
         camDisabledByStatus: {
             title: "カメラが無効になっています",
@@ -178,7 +176,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "ルームリスト",
-            desc: "ルームのリストを閲覧して、誰がいるか確認し、ワンクリックで会話に参加できます。",
         },
         pictureInPicture: {
             title: "ピクチャーインピクチャー",

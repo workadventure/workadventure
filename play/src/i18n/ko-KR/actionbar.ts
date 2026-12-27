@@ -147,7 +147,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "마이크 켜기/끄기",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
         },
         micDisabledByStatus: {
             title: "마이크 비활성화됨",
@@ -155,7 +154,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "카메라 켜기/끄기",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
         },
         camDisabledByStatus: {
             title: "카메라 비활성화됨",
@@ -179,7 +177,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "방 목록",
-            desc: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
         },
         pictureInPicture: {
             title: "화면 속 화면",

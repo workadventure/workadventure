@@ -147,7 +147,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "Abilita/disabilita il tuo microfono",
-            desc: "Attiva o disattiva il tuo microfono in modo che gli altri possano sentirti durante la discussione.",
         },
         micDisabledByStatus: {
             title: "Microfono disabilitato",
@@ -155,7 +154,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "Abilita/disabilita la tua fotocamera",
-            desc: "Attiva o disattiva la tua fotocamera per mostrare il tuo video agli altri partecipanti.",
         },
         camDisabledByStatus: {
             title: "Fotocamera disabilitata",
@@ -179,7 +177,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "Lista delle stanze",
-            desc: "Esplora la lista delle stanze per vedere chi è presente e unirti a una conversazione con un clic.",
         },
         pictureInPicture: {
             title: "Picture in picture",

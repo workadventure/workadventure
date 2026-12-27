@@ -147,7 +147,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "Microfoon in-/uitschakelen",
-            desc: "Schakel je microfoon in of uit zodat anderen je kunnen horen tijdens de discussie.",
         },
         micDisabledByStatus: {
             title: "Microfoon uitgeschakeld",
@@ -155,7 +154,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "Camera in-/uitschakelen",
-            desc: "Schakel je camera in of uit om je video aan andere deelnemers te tonen.",
         },
         camDisabledByStatus: {
             title: "Camera uitgeschakeld",
@@ -179,7 +177,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "Kamerlijst",
-            desc: "Bekijk de lijst met kamers om te zien wie er is en doe met één klik mee aan een gesprek.",
         },
         pictureInPicture: {
             title: "Picture in picture",

@@ -147,7 +147,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         mic: {
             title: "Waš mikrofon aktiwěrować/deaktiwěrować",
-            desc: "Aktiwěrujće abo wupinajće waš mikrofon, zo by druzy was podczas diskusije słyšeli.",
         },
         micDisabledByStatus: {
             title: "Mikrofon deaktiwowany",
@@ -155,7 +154,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         cam: {
             title: "Wašu kameru aktiwěrować/deaktiwěrować",
-            desc: "Aktiwěrujće abo wupinajće wašu kameru, zo by druzym wobdźělnikam waš widejo pokazali.",
         },
         camDisabledByStatus: {
             title: "Kamera deaktiwowana",
@@ -179,7 +177,6 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         },
         roomList: {
             title: "Lisćina rumow",
-            desc: "Přepytajće lisćinu rumow, zo byšće widźeli, štó je přitomny, a přidajće so z jednym klikom rozmołwje.",
         },
         pictureInPicture: {
             title: "Wobraz we wobrazu",
