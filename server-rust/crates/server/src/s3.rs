@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+use aws_sdk_s3::operation::put_object::builders::PutObjectFluentBuilder;
 use aws_sdk_s3::presigning::PresigningConfig;
 
 use crate::config::Config;
@@ -38,9 +39,18 @@ fn client(endpoint: &str, region: &str, credentials: &Credentials) -> Client {
 impl Bucket {
     /// None unless the five variables are set (the pusher answers empty lists then).
     pub fn from_config(config: &Config) -> Option<Self> {
+        Self::configured(config, None)
+    }
+
+    /// AutoRecorder defaults the manifest region independently of the recordings browser.
+    pub fn for_manifest(config: &Config) -> Option<Self> {
+        Self::configured(config, Some("us-east-1"))
+    }
+
+    fn configured(config: &Config, default_region: Option<&str>) -> Option<Self> {
         let get = |k: &str| config.raw.get(&format!("LIVEKIT_RECORDING_S3_{k}")).filter(|v| !v.is_empty()).cloned();
         let endpoint = get("ENDPOINT")?;
-        let region = get("REGION")?;
+        let region = get("REGION").or_else(|| default_region.map(str::to_owned))?;
         let credentials = Credentials::new(get("ACCESS_KEY")?, get("SECRET_KEY")?, None, None, "LIVEKIT_RECORDING_S3");
         let public = get("CDN_ENDPOINT").unwrap_or_else(|| endpoint.clone());
         Some(Self {
@@ -48,6 +58,19 @@ impl Bucket {
             public: client(&public, &region, &credentials),
             bucket: get("BUCKET")?,
         })
+    }
+
+    fn manifest_request(&self, key: &str, manifest: &serde_json::Value) -> Result<PutObjectFluentBuilder, String> {
+        let body = serde_json::to_vec_pretty(manifest).map_err(|e| e.to_string())?;
+        Ok(self.client.put_object().bucket(&self.bucket).key(key).content_type("application/json").body(body.into()))
+    }
+
+    pub async fn write_manifest(&self, key: &str, manifest: &serde_json::Value) -> Result<(), String> {
+        self.manifest_request(key, manifest)?
+            .send()
+            .await
+            .map(drop)
+            .map_err(|e| format!("S3 manifest: {}", aws_sdk_s3::error::DisplayErrorContext(&e)))
     }
 
     /// Every object under `prefix`, page by page (Marker).
@@ -115,6 +138,29 @@ impl Bucket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_manifest_is_pretty_json_in_the_recordings_bucket_even_without_an_explicit_region() {
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", "https://storage.invalid"),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "rec"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "example"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "example"),
+        ];
+        let config = Config::load(crate::config::Env::new(
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+        ))
+        .unwrap();
+        assert!(Bucket::from_config(&config).is_none());
+        let bucket = Bucket::for_manifest(&config).unwrap();
+        let key = "auto-recordings/session/manifest.json";
+        let request = bucket.manifest_request(key, &serde_json::json!({"tracks":[]})).unwrap();
+        assert_eq!(request.get_bucket().as_deref(), Some("rec"));
+        assert_eq!(request.get_key().as_deref(), Some(key));
+        assert_eq!(request.get_content_type().as_deref(), Some("application/json"));
+        assert_eq!(request.get_body().as_ref().unwrap().bytes().unwrap(), b"{\n  \"tracks\": []\n}");
+    }
 
     #[tokio::test]
     async fn urls_are_signed_on_the_public_endpoint_and_downloads_are_attachments() {
