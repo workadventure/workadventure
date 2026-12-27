@@ -1,4 +1,4 @@
-import { Gauge } from "prom-client";
+import { Counter, Gauge } from "prom-client";
 import type { Space } from "../Model/Space";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 
@@ -10,6 +10,8 @@ class GaugeManager {
     private nbSpacesGauge: Gauge<string>;
     private nbPublishersPerWorldGauge: Gauge<string>;
     private nbWatchersPerWorldGauge: Gauge<string>;
+    private editMapCommandsCounter: Counter<string>;
+    private editMapCommandBytesCounter: Counter<string>;
 
     private worldStats: Map<string, { publishers: number; watchers: number }> = new Map();
     private clientsPerRoom: Map<string, number> = new Map();
@@ -45,6 +47,18 @@ class GaugeManager {
             name: "workadventure_nb_watchers_per_world",
             help: "Number of watchers per space",
             labelNames: ["world"] as const,
+        });
+
+        this.editMapCommandsCounter = new Counter({
+            name: "workadventure_edit_map_commands_total",
+            help: "Number of map editor commands broadcast to the room, by command type",
+            labelNames: ["type"] as const,
+        });
+
+        this.editMapCommandBytesCounter = new Counter({
+            name: "workadventure_edit_map_command_bytes_total",
+            help: "Encoded size of the map editor commands broadcast to the room, by command type. Each one is sent to every pusher of the room, then to every user.",
+            labelNames: ["type"] as const,
         });
 
         // It's ok to never unsubscribe from these subjects, as they live as long as the server
@@ -117,6 +131,10 @@ class GaugeManager {
     }
     decNbRoomGauge(): void {
         this.nbRoomsGauge.dec();
+    }
+    countEditMapCommand(type: string, bytes: number): void {
+        this.editMapCommandsCounter.inc({ type });
+        this.editMapCommandBytesCounter.inc({ type }, bytes);
     }
 }
 
