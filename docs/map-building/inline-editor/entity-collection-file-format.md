@@ -84,6 +84,7 @@ collection is used on a map: the entities already placed would disappear. You ca
 - `category`: the section of the Map Editor where the item is. See the list below. Without it, the item is in "Other".
 - `tags`: a list of words that also find the item in the search of the Map Editor. It can be empty.
 - `variants`: the list of variants. The first one is displayed in the list of items.
+- `properties`: optional. What the item does when a user interacts with it. See [Interactive items](#interactive-items).
 
 ### Categories
 
@@ -117,6 +118,50 @@ collection is used on a map: the entities already placed would disappear. You ca
 - `depthOffset`: optional. Alters the order in which entities are displayed. See the section below for more details.
 
 In an item, each pair of `color` and `direction` can be used only once.
+
+## Interactive items
+
+An item can come with properties, like a sound or a link. They are copied into the entity when it is placed on a map,
+so nobody has to set them up again. For instance, this gong rings for the users around it:
+
+```json
+{
+    "name": "Gong",
+    "category": "decoration",
+    "tags": ["sound"],
+    "properties": [
+        {
+            "type": "playAudio",
+            "audioLink": "sounds/gong.mp3",
+            "volume": 0.8,
+            "playForAllUsers": true,
+            "audibleRadius": 640
+        }
+    ],
+    "variants": [{ "id": "gong", "direction": "Down", "color": "gold", "imagePath": "gong.png" }]
+}
+```
+
+The `type` of a property is one of:
+
+| `type`                        | What it does            | Main fields                                                |
+|-------------------------------|-------------------------|------------------------------------------------------------|
+| `playAudio`                   | Plays a sound           | `audioLink`, `volume`, `playForAllUsers`, `audibleRadius`  |
+| `openWebsite`                 | Opens a web page        | `link`, `newTab`                                           |
+| `livekitRoomProperty`         | Joins a meeting room    | `roomName`                                                 |
+| `jitsiRoomProperty`           | Joins a Jitsi room      | `roomName`, `jitsiRoomConfig` (required, it can be `{}`)   |
+| `entityDescriptionProperties` | Describes the object    | `description`, `searchable`                                |
+
+The JSON Schema has all the fields. They work as in the Map Editor, with a few rules:
+
+- `audioLink`, `link` and `poster` can be relative to the entity collection file.
+- To open a file you ship with the collection, like a PDF, use `openWebsite` with a relative `link`.
+- With an empty `roomName`, each entity has its own meeting room. With a name, all the entities share the room.
+- When an item has several properties, users choose from a menu. Set the `buttonLabel` of each property: this is the
+  text of its button.
+
+Once an entity is placed, its properties belong to the map. Users can change them in the Map Editor, and changing the
+collection does not change the entities already placed.
 
 ## Entity size
 

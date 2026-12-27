@@ -293,6 +293,25 @@ export const EntityDataProperty = z.discriminatedUnion("type", [
 
 export const EntityDataProperties = z.array(EntityDataProperty);
 
+// The id is given when the item is placed. The others are for the map-storage: a collection must not choose the URLs
+// it calls.
+const NOT_IN_TEMPLATE = { id: true, resourceUrl: true, serverData: true } as const;
+
+/**
+ * A property that comes with an item of an entity collection.
+ *
+ * There is no openFile: the token of the player for the map-storage is added to its link, which would send it to the
+ * server of the collection. A link to a file is an openWebsite.
+ */
+export const EntityPropertyTemplate = z.discriminatedUnion("type", [
+    JitsiRoomPropertyData.omit(NOT_IN_TEMPLATE),
+    // audioName is the name of a file uploaded to the map-storage.
+    PlayAudioPropertyData.omit({ ...NOT_IN_TEMPLATE, audioName: true }),
+    OpenWebsitePropertyData.omit(NOT_IN_TEMPLATE),
+    EntityDescriptionPropertyData.omit(NOT_IN_TEMPLATE),
+    LivekitRoomPropertyData.omit(NOT_IN_TEMPLATE),
+]);
+
 export const CollisionGrid = z.array(z.array(z.number()));
 
 export const EntityRawPrefab = z.object({
@@ -338,6 +357,7 @@ export const EntityPrefab = EntityRawPrefab.extend({
     collectionName: z.string(),
     type: EntityPrefabType,
     category: EntityCategory,
+    properties: z.array(EntityPropertyTemplate).optional(),
 });
 
 export const EntityPrefabRef = z.object({
@@ -360,6 +380,12 @@ export const EntityCollectionItem = z.object({
     category: EntityCategory.catch("other"),
     tags: z.array(z.string()).describe("Search keywords"),
     ownerId: z.string().optional().describe("UUID of the user who uploaded the item. Set by map-storage"),
+    // Same as the category: with a property it does not know, the item is still there, without its properties.
+    properties: z
+        .array(EntityPropertyTemplate)
+        .optional()
+        .catch(undefined)
+        .describe("Copied into the entity when it is placed. Links can be relative to the collection file"),
     variants: z
         .array(EntityCollectionVariant)
         .min(1)
@@ -507,6 +533,7 @@ export const MapsCacheFileFormat = z.object({
 export type EntityRawPrefab = z.infer<typeof EntityRawPrefab>;
 export type EntityPrefab = z.infer<typeof EntityPrefab>;
 export type EntityPrefabType = z.infer<typeof EntityPrefabType>;
+export type EntityPropertyTemplate = z.infer<typeof EntityPropertyTemplate>;
 export type EntityCategory = z.infer<typeof EntityCategory>;
 export type EntityCollection = z.infer<typeof EntityCollection>;
 export type EntityCollectionItem = z.infer<typeof EntityCollectionItem>;

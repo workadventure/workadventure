@@ -1,6 +1,7 @@
 import type { EntityCollection, EntityPrefab, EntityPrefabType, EntityRawPrefab } from "@workadventure/map-editor";
 import type { Readable } from "svelte/store";
 import { get, writable } from "svelte/store";
+import { resolveTemplateLinks } from "@workadventure/map-editor/src/Utils";
 import { entitiesFileMigration } from "@workadventure/map-editor/src/Migrations/EntitiesFileMigration";
 import { EntityVariant } from "./Entities/EntityVariant";
 
@@ -128,7 +129,7 @@ export class EntitiesCollectionsManager {
 
     private toEntityVariants(collection: EntityCollection, url: string, type: EntityPrefabType): EntityVariant[] {
         return collection.items.map(
-            ({ name, category, tags, ownerId, variants }) =>
+            ({ name, category, tags, ownerId, properties, variants }) =>
                 new EntityVariant(
                     variants.map((variant) => ({
                         ...variant,
@@ -138,6 +139,7 @@ export class EntitiesCollectionsManager {
                         category,
                         tags,
                         ownerId,
+                        properties: properties?.map((property) => resolveTemplateLinks(property, url)),
                         collectionName: collection.id,
                         type,
                     })),

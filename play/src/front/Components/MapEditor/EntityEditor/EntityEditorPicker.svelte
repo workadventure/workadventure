@@ -23,6 +23,7 @@
     import CustomEntityEditionForm from "./CustomEntityEditionForm/CustomEntityEditionForm.svelte";
     import EntitiesGrid from "./EntitiesGrid.svelte";
     import EntityImage from "./EntityItem/EntityImage.svelte";
+    import EntityPropertyIcons from "./EntityItem/EntityPropertyIcons.svelte";
     import EntityVariantColorPicker from "./EntityItem/EntityVariantColorPicker.svelte";
     import EntityVariantPositionPicker from "./EntityItem/EntityVariantPositionPicker.svelte";
     import EntityUpload from "./EntityUpload/EntityUpload.svelte";
@@ -32,7 +33,7 @@
     const entitiesCollectionsManager = gameManager.getCurrentGameScene().getEntitiesCollectionsManager();
     const entitiesPrefabsVariants = entitiesCollectionsManager.getEntitiesPrefabsVariantStore();
     const MOST_USED_CATEGORY_LIMIT = 12;
-    const SECTIONS: EntityPickerSection[] = ["most_used", "custom", ...ENTITY_CATEGORIES];
+    const SECTIONS: EntityPickerSection[] = ["most_used", "interactive", "custom", ...ENTITY_CATEGORIES];
 
     // Users who only got the map editor through a zone tag or a personal area may upload their own
     // custom entities, but must not be able to rename or delete somebody else's: the custom entity
@@ -139,6 +140,8 @@
                 return entitiesPrefabsVariants;
             case "most_used":
                 return getMostUsedEntitiesPrefabsVariants(entitiesPrefabsVariants);
+            case "interactive":
+                return entitiesPrefabsVariants.filter(({ defaultPrefab }) => defaultPrefab.properties?.length);
             case "custom":
                 return entitiesPrefabsVariants.filter(({ defaultPrefab }) => defaultPrefab.type === "Custom");
             default:
@@ -186,6 +189,8 @@
         switch (section) {
             case "most_used":
                 return $LL.mapEditor.entityEditor.specialTags.mostUsedLabel();
+            case "interactive":
+                return $LL.mapEditor.entityEditor.specialTags.interactiveLabel();
             case "custom":
                 return $LL.mapEditor.entityEditor.specialTags.customLabel();
             default:
@@ -280,6 +285,7 @@
                         />
                         <div>
                             <p class="m-0"><b>{pickedEntityVariant.defaultPrefab.name}</b></p>
+                            <EntityPropertyIcons properties={pickedEntity.properties} showLabels />
                             <EntityVariantColorPicker
                                 colors={pickedEntityVariant.colors}
                                 {selectedColor}

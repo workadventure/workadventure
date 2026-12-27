@@ -67,6 +67,292 @@
                 "type": "string",
                 "description": "UUID of the user who uploaded the item. Set by map-storage"
               },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "buttonLabel": {
+                          "type": "string"
+                        },
+                        "hideButtonLabel": {
+                          "type": "boolean"
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "jitsiRoomProperty"
+                        },
+                        "roomName": {
+                          "type": "string"
+                        },
+                        "jitsiUrl": {
+                          "type": "string"
+                        },
+                        "closable": {
+                          "type": "boolean"
+                        },
+                        "trigger": {
+                          "type": "string",
+                          "enum": [
+                            "onenter",
+                            "onaction",
+                            "onicon"
+                          ]
+                        },
+                        "triggerMessage": {
+                          "type": "string"
+                        },
+                        "noPrefix": {
+                          "type": "boolean"
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 100,
+                          "default": 50
+                        },
+                        "jitsiRoomAdminTag": {
+                          "type": "string"
+                        },
+                        "jitsiRoomConfig": {
+                          "type": "object",
+                          "properties": {
+                            "startWithAudioMuted": {
+                              "type": "boolean"
+                            },
+                            "startWithVideoMuted": {
+                              "type": "boolean"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "roomName",
+                        "jitsiRoomConfig"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "buttonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/buttonLabel"
+                        },
+                        "hideButtonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/hideButtonLabel"
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "playAudio"
+                        },
+                        "audioLink": {
+                          "type": "string"
+                        },
+                        "volume": {
+                          "type": "number",
+                          "default": 1
+                        },
+                        "triggerMessage": {
+                          "type": "string"
+                        },
+                        "playForAllUsers": {
+                          "type": "boolean"
+                        },
+                        "audibleRadius": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "audioLink"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "buttonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/buttonLabel"
+                        },
+                        "hideButtonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/hideButtonLabel"
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "openWebsite"
+                        },
+                        "link": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": "https://workadventu.re"
+                        },
+                        "newTab": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "closable": {
+                          "type": "boolean"
+                        },
+                        "allowAPI": {
+                          "type": "boolean"
+                        },
+                        "trigger": {
+                          "type": "string",
+                          "enum": [
+                            "onenter",
+                            "onaction",
+                            "onicon"
+                          ]
+                        },
+                        "triggerMessage": {
+                          "type": "string"
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 100,
+                          "default": 50
+                        },
+                        "policy": {
+                          "type": "string",
+                          "default": "fullscreen; accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        },
+                        "position": {
+                          "type": "number"
+                        },
+                        "application": {
+                          "type": "string",
+                          "default": "website"
+                        },
+                        "poster": {
+                          "type": "string"
+                        },
+                        "placeholder": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "regexUrl": {
+                          "type": "string"
+                        },
+                        "targetEmbedableUrl": {
+                          "type": "string"
+                        },
+                        "forceNewTab": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "hideUrl": {
+                          "type": "boolean",
+                          "default": false
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "buttonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/buttonLabel"
+                        },
+                        "hideButtonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/hideButtonLabel"
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "entityDescriptionProperties"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "searchable": {
+                          "type": "boolean",
+                          "default": false
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "buttonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/buttonLabel"
+                        },
+                        "hideButtonLabel": {
+                          "$ref": "#/definitions/EntityCollection/properties/items/items/properties/properties/items/anyOf/0/properties/hideButtonLabel"
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "livekitRoomProperty"
+                        },
+                        "roomName": {
+                          "type": "string"
+                        },
+                        "triggerMessage": {
+                          "type": "string"
+                        },
+                        "livekitRoomConfig": {
+                          "type": "object",
+                          "properties": {
+                            "startWithAudioMuted": {
+                              "type": "boolean"
+                            },
+                            "startWithVideoMuted": {
+                              "type": "boolean"
+                            },
+                            "disableChat": {
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "raiseHandEnabled": {
+                              "type": "boolean",
+                              "default": true
+                            }
+                          },
+                          "required": [
+                            "startWithAudioMuted",
+                            "startWithVideoMuted"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "livekitRoomAdminTag": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "roomName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "description": "Copied into the entity when it is placed. Links can be relative to the collection file"
+              },
               "variants": {
                 "type": "array",
                 "items": {

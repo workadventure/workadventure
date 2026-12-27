@@ -342,6 +342,33 @@
             ]
         },
         {
+            "name": "Gong",
+            "category": "decoration",
+            "tags": ["sound", "bell", "music"],
+            "properties": [
+                {
+                    "type": "playAudio",
+                    "buttonLabel": "Gong",
+                    "audioLink": "Office/Props/Gong.mp3",
+                    "volume": 0.8,
+                    "playForAllUsers": true,
+                    "audibleRadius": 640
+                }
+            ],
+            "variants": [
+                {
+                    "id": "basic office decoration:Gong:gold:Down",
+                    "direction": "Down",
+                    "color": "gold",
+                    "imagePath": "Office/Props/Gong.png",
+                    "collisionGrid": [
+                        [ 0, 0 ],
+                        [ 1, 1 ]
+                    ]
+                }
+            ]
+        },
+        {
             "name": "Toilet Brush",
             "category": "bathroom",
             "tags": ["furniture", "bathroom"],

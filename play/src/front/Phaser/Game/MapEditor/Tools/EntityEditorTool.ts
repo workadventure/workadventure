@@ -377,18 +377,18 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
 
         const entityId = uuidv4();
 
-        const properties = get(mapEditorCopiedEntityDataPropertiesStore);
-        if (properties) {
+        const copiedProperties = get(mapEditorCopiedEntityDataPropertiesStore);
+        if (copiedProperties) {
             // This entity takes the properties (and the file uploaded for them), the next one placed gets new ids.
-            mapEditorCopiedEntityDataPropertiesStore.set(withNewPropertyIds(properties));
+            mapEditorCopiedEntityDataPropertiesStore.set(withNewPropertyIds(copiedProperties));
         }
 
         const entityData: WAMEntityData = {
             x: Math.floor(x - this.entityPrefabPreview.displayWidth * 0.5),
             y: Math.floor(y - this.entityPrefabPreview.displayHeight * 0.5),
             prefabRef: this.entityPrefab,
-            properties: properties ?? [],
-            name: properties?.find((p) => p.type === "openFile")?.name ?? undefined,
+            properties: [...withNewPropertyIds(this.entityPrefab.properties ?? []), ...(copiedProperties ?? [])],
+            name: copiedProperties?.find((p) => p.type === "openFile")?.name ?? undefined,
         };
 
         this.mapEditorModeManager

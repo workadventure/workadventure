@@ -86,7 +86,8 @@ export class JitsiRoomPropertyHandler
     }
 
     private getRoomName(property: JitsiRoomPropertyData): string {
-        return Jitsi.slugifyJitsiRoomName(property.roomName, this.scene.roomUrl, property.noPrefix);
+        const roomName = property.roomName.trim() || property.id;
+        return Jitsi.slugifyJitsiRoomName(roomName, this.scene.roomUrl, property.noPrefix);
     }
 
     private async openRoom(property: JitsiRoomPropertyData): Promise<void> {
