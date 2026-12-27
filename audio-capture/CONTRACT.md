@@ -47,6 +47,9 @@ Both services stop gracefully on `SIGTERM` (finish in-flight writes, at most 10 
 | `audio_recorder_tracks_finalized_total{cause}` | counter   | recorder: final files, `cause` = `ended` (`End` received) or `idle` (inactivity timeout, e.g. a closed tab)                                                 |
 | `audio_recorder_finalize_lag_seconds{cause}`   | histogram | recorder: last batch received → final file written                                                                                                          |
 | `audio_recorder_errors_total{op}`              | counter   | recorder: failed `flush`, `finalize` or `tick` (S3 or Redis). Retried on the next tick.                                                                     |
+| `audio_recorder_recorded_seconds_total`        | counter   | recorder: audio written to final files, in seconds.                                                                                                         |
+| `audio_recorder_lost_seconds_total`            | counter   | recorder: of which filled with silence (`lostSamples`).                                                                                                     |
+| `audio_recorder_clock_slope`                   | histogram | recorder: per finalized track, the clock fit's `a`. 1 is healthy; above, the browser captured less audio than time passed.                                  |
 
 The back, which asks the browsers to capture, counts what the gateway cannot see (a refused microphone, a browser without an encoder, a WebSocket that never connects). Not required of a candidate:
 
@@ -160,7 +163,12 @@ answers with its last durable `seq`, and the batches that follow go to **another
 }
 ```
 
-- `lostSamples`: half-open ranges (track-relative sample indices) filled with silence because no batch covered them.
+- `lostSamples`: half-open ranges (track-relative sample indices) filled with silence because no batch covered them,
+  or because the wall clock ran ahead of the audio by more than 60 ms since the first `SyncPoint` or the last insertion
+  (a browser missing audio deadlines on a busy machine): that time is inserted at the point that takes it past 60 ms, so
+  the file keeps the meeting's length. A `SyncPoint` off alone among its neighbours is ignored.
+  `SyncPoint`s are the browser's word: one whose server time is more than 60 s outside the track's life (first to last
+  durable batch), or not a number, is ignored. The insertions add at most that life plus 60 s, within the 24 h of §3.9.
   Muted batches are not lost.
 - `clock`: fit of `serverTimeMs = a × (sampleIndex / 48) + b` over the track's `SyncPoint`s
   (`serverTimeMs = clientPerfNowMs + serverOffsetMs`), weighting low-RTT points more. `null` with fewer than 2 points.
