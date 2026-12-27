@@ -1,4 +1,5 @@
 //! Map storage uses its own S3 bucket and concurrency limits, independent of recordings.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{io, sync::Arc, time::Duration};
 
 use aws_sdk_s3::Client;
@@ -15,6 +16,7 @@ pub(crate) struct Objects {
     client: Client,
     builder: Builder,
     bucket: String,
+    writes: AtomicU64,
     requests: Arc<Semaphore>,
     uploads: Semaphore,
     request_timeout: Duration,
@@ -73,6 +75,7 @@ impl Objects {
             builder,
             bucket,
             request_timeout,
+            writes: AtomicU64::new(0),
             requests: Arc::new(limit("S3_MAX_PARALLEL_REQUESTS", 50)),
             uploads: limit("S3_UPLOAD_CONCURRENCY_LIMIT", 100),
         })
@@ -123,10 +126,16 @@ impl Objects {
         Ok(data.into_bytes().to_vec())
     }
 
+    /// Incremented before dispatch, since the bucket can commit a write even when its reply is lost.
+    pub(super) fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
     pub(super) async fn put(&self, path: &str, bytes: Vec<u8>) -> io::Result<()> {
         let key = key(path)?;
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
         self.client
             .put_object()
             .bucket(&self.bucket)
@@ -141,6 +150,7 @@ impl Objects {
 
     pub(super) async fn delete(&self, path: &str) -> io::Result<()> {
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
         self.client
             .delete_object()
             .bucket(&self.bucket)
@@ -155,6 +165,7 @@ impl Objects {
         const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
         let source = format!("{}/{}", self.bucket, utf8_percent_encode(&key(from)?, ESCAPE));
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
         self.client
             .copy_object()
             .bucket(&self.bucket)
@@ -304,6 +315,30 @@ mod tests {
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(mock_s3)).await });
         Objects::from_config(&config(&endpoint)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn interrupted_bucket_changes_invalidate_pending_room_saves_only_after_dispatch() {
+        let store = super::super::Storage { objects: Some(storage().await), ..super::super::Storage::new(".") };
+        let before = store.generation("a/b.wam");
+        let other = store.generation("ab/b.wam");
+        let refused =
+            store.change_objects(&["a"], async { Err::<(), _>((StatusCode::CONFLICT, "exists".into())) }).await;
+        assert!(refused.is_err());
+        assert_eq!(store.generation("a/b.wam"), before);
+
+        let (sent, dispatched) = tokio::sync::oneshot::channel();
+        let request = store.change_objects(&["a"], async {
+            store.store("a/b.tmj", b"{}".to_vec()).await.unwrap();
+            sent.send(()).unwrap();
+            std::future::pending::<Result<(), super::super::Refusal>>().await
+        });
+        tokio::select! {
+            _ = request => panic!("expected an in-flight request"),
+            signal = dispatched => signal.unwrap(),
+        }
+        assert_eq!(store.generation("a/b.wam"), before + 1);
+        assert_eq!(store.generation("ab/b.wam"), other);
     }
 
     #[tokio::test]

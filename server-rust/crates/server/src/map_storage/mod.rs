@@ -76,6 +76,22 @@ pub struct Storage {
     maps: DashMap<MapLock, MapSlot>,
 }
 
+/// An interrupted multi-key request may have already changed the bucket. Invalidate before
+/// releasing the write lock so a delayed room save cannot overwrite the new objects.
+struct BucketChange<'a> {
+    storage: &'a Storage,
+    prefixes: &'a [&'a str],
+    before: Option<u64>,
+}
+
+impl Drop for BucketChange<'_> {
+    fn drop(&mut self) {
+        if self.before != self.storage.objects.as_ref().map(Objects::writes) {
+            self.storage.invalidate(self.prefixes);
+        }
+    }
+}
+
 impl Storage {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
@@ -370,8 +386,12 @@ impl Storage {
         change: impl Future<Output = Result<T, Refusal>>,
     ) -> Result<T, Refusal> {
         let _guard = self.write.lock().await;
+        let _bucket_change =
+            BucketChange { storage: self, prefixes, before: self.objects.as_ref().map(Objects::writes) };
         let result = change.await?;
-        self.invalidate(prefixes);
+        if self.objects.is_none() {
+            self.invalidate(prefixes);
+        }
         Ok(result)
     }
 
