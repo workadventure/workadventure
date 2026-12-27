@@ -2234,7 +2234,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "permission_denied: microphone refused. no_encoder: no Opus encoder in the browser. gateway_unreachable: no gateway answered. token: the gateway refused the token. other: anything else.",
+      "description": "permission_denied: microphone refused. no_encoder: no Opus encoder in the browser, or it failed. gateway_unreachable: no gateway answered. token: the gateway refused the token. other: anything else.",
       "gridPos": {
         "h": 8,
         "w": 6,

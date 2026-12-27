@@ -39,7 +39,7 @@ vi.mock("../../../src/front/AudioCapture/AudioCaptureSession", () => ({
     },
 }));
 
-import { AudioCaptureController } from "../../../src/front/AudioCapture/AudioCaptureController";
+import { AudioCaptureController, failureOf } from "../../../src/front/AudioCapture/AudioCaptureController";
 
 const settle = () =>
     new Promise<void>((resolve) => {
@@ -65,6 +65,11 @@ function setup() {
 }
 
 const running = () => sessions.filter((session) => session.running).map((session) => session.trackId);
+
+it("tells the back that the encoder failed, a libopus worker that cannot start included", () => {
+    expect(failureOf("encoder-error")).toBe("no_encoder");
+    expect(failureOf("ENDED")).toBe("");
+});
 
 describe("AudioCaptureController", () => {
     beforeEach(() => {
