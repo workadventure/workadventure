@@ -7,6 +7,7 @@ mod files;
 mod mutate;
 mod read;
 mod upload;
+mod validate;
 mod versions;
 
 pub(crate) use versions::RevisionClaim;
@@ -482,6 +483,7 @@ pub fn router(state: AppState) -> Router {
         .route("/download", get(upload::download))
         .route("/upload-endpoint", get(files::upload_endpoint))
         .route("/maps", get(files::maps))
+        .route("/validate", get(validate::handle))
         .route("/move", post(files::move_file))
         .route("/copy", post(files::copy_file))
         .route("/private/files/{*path}", get(files::private_file).fallback(files::private_file_method))

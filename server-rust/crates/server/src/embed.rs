@@ -73,7 +73,7 @@ fn private_literal(url: &reqwest::Url) -> bool {
     }
 }
 
-static PUBLIC_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(crate) static PUBLIC_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .dns_resolver(std::sync::Arc::new(PublicOnly))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
