@@ -10,6 +10,7 @@ use wa_core::space::{
 use wa_proto::messages as pb;
 
 use crate::AppState;
+use crate::auto_recorder::AutoRecorder;
 use crate::json_patch;
 use crate::livekit::{self, Livekit};
 use crate::metrics::METRICS;
@@ -68,6 +69,10 @@ pub enum SpaceCmd {
         receiver: String,
         event: pb::PrivateSpaceEvent,
         moderator: bool,
+    },
+    MicrophonePublished {
+        id: String,
+        message: pb::MicrophoneTrackPublishedMessage,
     },
     Restart {
         id: String,
@@ -146,9 +151,11 @@ impl AwaitingCredentials {
         result: Result<Result<crate::admin_types::LivekitCredentials, String>, tokio::task::JoinError>,
         media_config: &mut MediaConfig,
         media: &mut Media,
-    ) -> VecDeque<SpaceCmd> {
+    ) -> (VecDeque<SpaceCmd>, bool) {
+        let mut world_records = false;
         match result {
             Ok(Ok(credentials)) => {
+                world_records = credentials.auto_recording == Some(true);
                 *media_config = media_config.with_world_threshold(credentials.max_users_for_webrtc);
                 media.livekit = Some(Livekit {
                     host: credentials.livekit_host.trim_end_matches('/').to_owned(),
@@ -160,7 +167,7 @@ impl AwaitingCredentials {
             Err(error) => tracing::error!(%error, "the LiveKit credential task failed"),
         }
         media_config.livekit = media.livekit.is_some();
-        self.queued
+        (self.queued, world_records)
     }
 }
 
@@ -386,6 +393,7 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
     // asked when the space starts, before its first join is handled.
     let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media_config = MediaConfig {
+        auto_recording: false,
         max_webrtc: raw("MAX_USERS_FOR_WEBRTC").and_then(|v| v.parse().ok()).unwrap_or(4),
         livekit: media.livekit.is_some(),
         switch_on_cpu: !matches!(raw("LIVEKIT_SWITCH_ON_CPU_LIMITATION").as_deref(), Some("false" | "0")),
@@ -393,20 +401,27 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
     let mut space: Option<Space> = None;
     let mut awaiting_credentials: Option<AwaitingCredentials> = None;
     let mut credentials_loaded = false;
+    let mut world_records = false;
+    let mut recorder: Option<AutoRecorder> = None;
     let mut backlog: VecDeque<SpaceCmd> = VecDeque::new();
     let mut sessions: HashMap<String, Arc<Session>> = HashMap::new();
     let instance = format!("{:x}", rand_u64());
     // The back's SessionAnalytics: the space is looked at after every change.
     let world = key.strip_suffix(&format!(".{local_name}")).unwrap_or_default().to_owned();
-    let mut meetings =
-        app.analytics.clone().map(|a| (a, wa_core::meetings::Meetings::new(key.clone(), local_name.clone())));
+    let mut meetings: Option<wa_core::meetings::Meetings> = None;
     let mut shutdown = app.shutdown.subscribe();
 
     loop {
         use pb::answer_message::Answer;
-        if let (Some(s), Some((a, m))) = (&space, &mut meetings) {
+        if let (Some(s), Some(m)) = (&space, &mut meetings) {
             m.observe(s, crate::redis_store::now_ms());
-            a.meeting_rows(&world, m.take_rows());
+            if let Some(recorder) = &mut recorder {
+                recorder.session_changed(m.opened_session(crate::analytics::meeting_event_id).as_ref());
+            }
+            let rows = m.take_rows();
+            if let Some(a) = &app.analytics {
+                a.meeting_rows(&world, rows);
+            }
         }
         let deadline = space.as_ref().and_then(Space::next_deadline);
         let queued = backlog.pop_front();
@@ -422,7 +437,7 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                 }, if credentials_pending => {
                     credentials_loaded = true;
                     let awaiting = awaiting_credentials.take().expect("credential fetch completed");
-                    backlog = awaiting.finish(result, &mut media_config, &mut media);
+                    (backlog, world_records) = awaiting.finish(result, &mut media_config, &mut media);
                     continue;
                 }
                 cmd = mailbox.recv(), if can_receive => match cmd {
@@ -430,9 +445,14 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                     None => break,
                 },
                 Ok(()) = shutdown.changed(), if meetings.is_some() => {
-                    if let Some((a, mut m)) = meetings.take() {
+                    if let Some(mut active) = recorder.take() {
+                        active.session_changed(None);
+                    }
+                    if let Some(mut m) = meetings.take() {
                         m.close("back_shutdown", crate::redis_store::now_ms());
-                        a.meeting_rows(&world, m.take_rows());
+                        if let Some(a) = &app.analytics {
+                            a.meeting_rows(&world, m.take_rows());
+                        }
                     }
                     continue;
                 }
@@ -530,7 +550,19 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
             (None, SpaceCmd::Join { filter, properties_to_sync, .. }) => {
                 let mut initialized =
                     Space::new(local_name.clone(), *filter, properties_to_sync.clone(), instance.clone());
-                initialized.configure_media(media_config, Box::new(SystemClock));
+                if world_records
+                    && initialized.comm() == wa_core::space::Comm::WebRtc
+                    && !*shutdown.borrow()
+                    && let Some(livekit) = media.livekit.clone()
+                    && let Some(bucket) = crate::s3::Bucket::for_manifest(&app.config)
+                {
+                    recorder = Some(AutoRecorder::new(&app, world.clone(), media.room.clone(), livekit, bucket));
+                }
+                if app.analytics.is_some() || recorder.is_some() {
+                    meetings = Some(wa_core::meetings::Meetings::new(key.clone(), local_name.clone()));
+                }
+                initialized
+                    .configure_media(media_config.with_auto_recording(recorder.is_some()), Box::new(SystemClock));
                 space.insert(initialized)
             }
             (None, SpaceCmd::Leave { session, query_id, .. }) => {
@@ -572,6 +604,9 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                 }
             }
             SpaceCmd::Leave { session, id, query_id } => {
+                if let Some(recorder) = &mut recorder {
+                    recorder.user_left(&id);
+                }
                 space.leave(&id, &mut Out { name: &local_name, sessions: &sessions, media: &media });
                 sessions.remove(&id);
                 if let Some(q) = query_id {
@@ -766,6 +801,11 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                 let Some(event) = event.event else { continue };
                 Out { name: &local_name, sessions: &sessions, media: &media }.private(&receiver, sender, event);
             }
+            SpaceCmd::MicrophonePublished { id, message } => {
+                if let (Some(recorder), Some(user)) = (&mut recorder, space.member(&id)) {
+                    recorder.microphone_published(user, message);
+                }
+            }
             SpaceCmd::Restart { id, peer, connection_id } => space.restart_connection(
                 &id,
                 peer.as_deref(),
@@ -778,7 +818,10 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
         awaiting.task.abort();
         let _ = awaiting.task.await;
     }
-    if let (Some(s), Some((a, mut m))) = (&space, meetings) {
+    if let Some(mut active) = recorder {
+        active.session_changed(None);
+    }
+    if let (Some(s), Some(mut m), Some(a)) = (&space, meetings, &app.analytics) {
         m.observe(s, crate::redis_store::now_ms());
         m.close("closed", crate::redis_store::now_ms());
         a.meeting_rows(&world, m.take_rows());
@@ -864,6 +907,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn world_recording_requires_an_explicit_admin_opt_in() {
+        for (setting, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let credentials = crate::admin_types::LivekitCredentials {
+                auto_recording: setting,
+                livekit_host: "https://media.example.test".into(),
+                livekit_api_key: "key".into(),
+                livekit_api_secret: "secret".into(),
+                max_users_for_webrtc: std::num::NonZeroU64::new(9),
+            };
+            let mut media = Media { livekit: None, room: "hall".into(), http: reqwest::Client::new() };
+            let mut config = MediaConfig::default();
+            let mut pending =
+                AwaitingCredentials { task: tokio::spawn(async move { Ok(credentials) }), queued: VecDeque::new() };
+            let result = (&mut pending.task).await;
+            let (_, world_records) = pending.finish(result, &mut config, &mut media);
+            assert_eq!(world_records, expected);
+            assert_eq!(config.max_webrtc, 9);
+            assert!(config.livekit);
+            // An existing LiveKit fallback must never opt the world into recording when the admin fails.
+            let mut failed =
+                AwaitingCredentials { task: tokio::spawn(async { Err("offline".into()) }), queued: VecDeque::new() };
+            let result = (&mut failed.task).await;
+            let (_, world_records) = failed.finish(result, &mut config, &mut media);
+            assert!(!world_records);
+        }
+    }
+
+    #[tokio::test]
     async fn failed_egress_stop_leaves_recording_stopping() {
         use wa_core::space::{FilterType, MediaConfig, Space, SpaceEvent, SpaceSink, SpaceUser};
         use wa_core::space_state::RecordingStatus;
@@ -880,7 +951,7 @@ mod tests {
         }
 
         let mut space = Space::new("space".into(), FilterType::AllUsers, vec!["cameraState".into()], "instance".into());
-        space.configure_media(MediaConfig { max_webrtc: 4, livekit: true, switch_on_cpu: true }, Box::new(FixedClock));
+        space.configure_media(MediaConfig { livekit: true, ..Default::default() }, Box::new(FixedClock));
         let mut sink = SilentSink;
         space
             .join(

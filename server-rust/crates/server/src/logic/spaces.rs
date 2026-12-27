@@ -65,17 +65,19 @@ impl Logic {
                 self.to_space(&e.space_name, SpaceCmd::Private { id, receiver, event, moderator }).await;
             }
             M::BackEvent(e) => {
+                use pb::back_event::Event;
                 let Some(id) = space_user_id else { return };
-                if let Some(pb::BackEvent { event: Some(pb::back_event::Event::MeetingConnectionRestartMessage(r)) }) =
-                    e.back_event
-                {
+                let cmd = match e.back_event.and_then(|back| back.event) {
                     // LiveKit's restart carries no peer: the requester just gets a fresh invitation.
-                    self.to_space(
-                        &e.space_name,
-                        SpaceCmd::Restart { id, peer: r.user_id, connection_id: r.connection_id },
-                    )
-                    .await;
-                }
+                    Some(Event::MeetingConnectionRestartMessage(r)) => {
+                        SpaceCmd::Restart { id, peer: r.user_id, connection_id: r.connection_id }
+                    }
+                    Some(Event::MicrophoneTrackPublishedMessage(message)) => {
+                        SpaceCmd::MicrophonePublished { id, message }
+                    }
+                    None => return,
+                };
+                self.to_space(&e.space_name, cmd).await;
             }
             _ => {}
         }

@@ -339,7 +339,7 @@ mod tests {
 
     fn recording_space() -> Space {
         let mut space = Space::new("space".into(), FilterType::AllUsers, vec!["cameraState".into()], "instance".into());
-        space.configure_media(MediaConfig { max_webrtc: 4, livekit: true, switch_on_cpu: true }, Box::new(FixedClock));
+        space.configure_media(MediaConfig { livekit: true, ..Default::default() }, Box::new(FixedClock));
         let mut sink = SilentSink;
         let recorder = SpaceUser {
             space_user_id: "space-user".into(),

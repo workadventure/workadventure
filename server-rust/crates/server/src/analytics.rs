@@ -458,7 +458,7 @@ impl Analytics {
     pub fn meeting_rows(&self, world: &str, rows: Vec<wa_core::meetings::Row>) {
         for r in rows {
             let at = iso_at(r.at_ms);
-            let id: String = Sha256::digest(r.id_parts.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            let id = meeting_event_id(&r.id_parts);
             let m = r.member.as_ref();
             self.enqueue(json!({
                 "eventName": r.event_name, "source": "pusher", "clientEventTime": at, "pusherReceivedAt": at, "eventId": id,
@@ -468,6 +468,11 @@ impl Analytics {
             }));
         }
     }
+}
+
+/// Shared with automatic recordings so each manifest names the corresponding meeting.ended event.
+pub(crate) fn meeting_event_id(parts: &str) -> String {
+    format!("{:x}", Sha256::digest(parts.as_bytes()))
 }
 
 fn plausible(v: Option<f64>, max: f64) -> Value {
