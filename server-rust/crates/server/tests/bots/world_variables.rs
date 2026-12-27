@@ -1,0 +1,149 @@
+//! PlayerVariables through authenticated WebSockets, a local admin, and a dedicated Redis.
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use axum::extract::Query;
+use axum::routing::get;
+use axum::{Json, Router};
+use redis::AsyncCommands;
+use serde_json::json;
+use wa_bot::{Bot, Incoming, Top};
+use wa_proto::messages::{self as pb, set_player_variable_message::Scope};
+use wa_server::config::{Config, Env};
+use wa_server::jwt::{Claims, create};
+use wa_server::room_actor::RoomCmd;
+use wa_server::{AppState, redis_store, router};
+
+use super::harness::{WAIT, bot_with_ids};
+
+async fn serve(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+fn config() -> Config {
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
+    Config::load(Env::new(HashMap::from([
+        ("SECRET_KEY".into(), "test".into()),
+        ("REDIS_HOST".into(), "127.0.0.1".into()),
+        ("REDIS_PORT".into(), port.to_string()),
+    ])))
+    .unwrap()
+}
+
+async fn save(bot: &mut Bot, scope: Scope, name: &str, value: &str) {
+    bot.send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+        set_variable: Some(pb::SetPlayerVariableMessage {
+            scope: scope as i32,
+            name: name.into(),
+            value: value.into(),
+            persist: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+}
+
+async fn persisted(redis: &mut redis::aio::ConnectionManager, key: &str, name: &str, value: &str) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let raw: Option<String> = redis.hget(key, name).await.unwrap();
+            if let Some(raw) = raw {
+                assert_eq!(raw, format!(":0:{value}"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("missing Redis field {key} {name}"));
+}
+
+fn value<'a>(bot: &'a Bot, name: &str) -> Option<&'a str> {
+    bot.joined.player_variable.iter().find(|v| v.name == name).map(|v| v.value.as_str())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_the_room_closes() {
+    let id = uuid::Uuid::new_v4().to_string();
+    let changed = Arc::new(AtomicBool::new(false));
+    let next = changed.clone();
+    let access = json!({
+        "status":"ok", "email":null, "userUuid":id,"tags":[],"visitCardUrl":null,
+        "isCharacterTexturesValid":true, "characterTextures":[{"id":"body","url":"/body.png"}],
+        "isCompanionTextureValid":true,"world":"transport-world","userRoomToken":"t","canEdit":false
+    });
+    let admin = Router::new().route("/api/room/access", get(move || async move { Json(access) })).route(
+        "/api/map",
+        get(move |Query(query): Query<HashMap<String, String>>| async move {
+            let group =
+                if query["playUri"].ends_with("/other") || next.load(Ordering::SeqCst) { "other" } else { "office" };
+            Json(json!({"group":group, "mapUrl":"http://127.0.0.1/office.tmj"}))
+        }),
+    );
+    let mut state = AppState::new(config());
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
+    let mut redis = redis_store::connect(&state.config, None).unwrap();
+    let server = serve(router(state.clone())).await;
+    let token = create(
+        "test",
+        Claims { identifier: "account".into(), access_token: Some("fixture".into()), ..Default::default() },
+    );
+    let room = "http://play.test/@/org/world/lobby";
+    let (mut author, mut inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
+    save(&mut author, Scope::World, "shared", "1").await;
+    save(&mut author, Scope::World, "theme", "2").await;
+    save(&mut author, Scope::Room, "theme", "3").await;
+    let world_key = format!("pw_{id}_|@|_office");
+    let room_key = format!("pr_{id}_|@|_{room}");
+    persisted(&mut redis, &world_key, "shared", "1").await;
+    persisted(&mut redis, &world_key, "theme", "2").await;
+    persisted(&mut redis, &room_key, "theme", "3").await;
+
+    let (peer, _) =
+        bot_with_ids(&server, "http://play.test/@/org/world/desk", "Alice", 50, 50, token.clone(), "two", "second")
+            .await;
+    assert_eq!(value(&peer, "shared"), Some("1"));
+    assert_eq!(value(&peer, "theme"), Some("2"));
+    let (other, _) =
+        bot_with_ids(&server, "http://play.test/@/org/world/other", "Alice", 50, 50, token.clone(), "three", "third")
+            .await;
+    assert_eq!(value(&other, "shared"), None);
+
+    changed.store(true, Ordering::SeqCst);
+    assert!(state.rooms.get(room).unwrap().send(RoomCmd::Refresh).await.is_ok());
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    let (rejoined, _) = bot_with_ids(&server, room, "Alice", 50, 50, token, "four", "fourth").await;
+    assert_eq!(value(&rejoined, "shared"), Some("1"));
+    assert_eq!(value(&rejoined, "theme"), Some("3"));
+    assert_eq!(rejoined.joined.player_variable.len(), 2);
+    let _: usize = redis.del(&[world_key, room_key]).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn local_wam_world_variables_fall_back_to_the_room() {
+    let id = uuid::Uuid::new_v4().to_string();
+    let state = AppState::new(config());
+    let mut redis = redis_store::connect(&state.config, None).unwrap();
+    let server = serve(router(state)).await;
+    let token =
+        create("test", Claims { identifier: id.clone(), access_token: Some("fixture".into()), ..Default::default() });
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut author, _) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
+    save(&mut author, Scope::World, "shared", "1").await;
+    let room_key = format!("pr_{id}_|@|_{room}");
+    persisted(&mut redis, &room_key, "shared", "1").await;
+    let (other, _) =
+        bot_with_ids(&server, "http://play.test/~/maps/next.wam", "Alice", 50, 50, token, "two", "second").await;
+    assert_eq!(value(&other, "shared"), None);
+    let _: usize = redis.del(&room_key).await.unwrap();
+}

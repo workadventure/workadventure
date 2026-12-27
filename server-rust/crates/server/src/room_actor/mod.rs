@@ -129,7 +129,9 @@ pub enum RoomCmd {
     /// sendAdminMessageToRoom: a text to everyone in the room. The admin's /message has no sender and no place;
     /// a player's announcement has both.
     AdminMessage(pb::SendUserMessage),
-    /// The room's group (map details): the world of the world-scoped player variables.
+    /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
+    PlayerVariableGroup(tokio::sync::oneshot::Sender<Option<String>>),
+    /// The latest group from the admin's map details, including any refresh.
     Group(tokio::sync::oneshot::Sender<Option<String>>),
     /// Who is in the room (getWorldUsers), with the room's URL.
     Users(tokio::sync::oneshot::Sender<(String, Vec<WorldUser>)>),
@@ -398,6 +400,7 @@ struct RoomActor {
     group_gauge: i64,
     registry: Arc<ActorRegistry<RoomCmd>>,
     details: serde_json::Value,
+    player_variable_group: Option<String>,
     refresh_task: Option<tokio::task::JoinHandle<admin::RefreshStep>>,
     pending_refresh_load: Option<(MapEpoch, serde_json::Value)>,
     refresh_again: bool,
@@ -410,6 +413,10 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     METRICS.nb_rooms.inc();
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
+    // GameRoom.getMapDetails returns null without an admin, even when the pusher
+    // presents local WAMs as group "default". A refresh changes the map, not the player scope.
+    let player_variable_group =
+        details["group"].as_str().filter(|g| app.admin.is_some() && !g.is_empty()).map(str::to_owned);
     let dir = details["wamUrl"].as_str().map(|u| crate::map_storage::world_folder(&app.config, u)).unwrap_or_default();
     let map = match room_map::map_ref(&app, &url, &details) {
         Some(map) => Some(MapFile::open(storage.clone(), map, dir, resource_url::ResourceUrl::new(app.clone())).await),
@@ -468,6 +475,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         group_gauge,
         registry,
         details,
+        player_variable_group,
         refresh_task: None,
         pending_refresh_load: None,
         refresh_again: false,
@@ -657,6 +665,7 @@ impl RoomActor {
             | RoomCmd::AdminBan { .. }
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
+            | RoomCmd::PlayerVariableGroup(_)
             | RoomCmd::Group(_)
             | RoomCmd::Users(_)
             | RoomCmd::WorldFull
@@ -986,6 +995,7 @@ mod refresh_load_tests {
             groups_seen: 0,
             group_gauge: 0,
             details: serde_json::json!({}),
+            player_variable_group: None,
             refresh_task: None,
             pending_refresh_load: None,
             refresh_again: false,

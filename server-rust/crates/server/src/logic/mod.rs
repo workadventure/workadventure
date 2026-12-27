@@ -258,7 +258,7 @@ impl Logic {
                     let uuid = &session.info.user_uuid;
                     self.saved = Mine::load(&self.app.redis, key(uuid, &session.info.room_id)).await;
                     let (tx, rx) = tokio::sync::oneshot::channel();
-                    self.to_room(RoomCmd::Group(tx)).await;
+                    self.to_room(RoomCmd::PlayerVariableGroup(tx)).await;
                     if let Ok(Some(group)) = rx.await {
                         self.saved_world = Some(Mine::load(&self.app.redis, world_key(uuid, &group)).await);
                     }

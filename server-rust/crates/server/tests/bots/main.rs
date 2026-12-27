@@ -10,3 +10,4 @@ mod movement;
 mod s3_maps;
 mod spaces;
 mod variables;
+mod world_variables;

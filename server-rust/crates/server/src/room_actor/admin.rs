@@ -61,6 +61,9 @@ impl RoomActor {
                 let frame = wire::direct(Top::SendUserMessage(message));
                 Fanout::new(&mut self.sessions).each_all(&frame);
             }
+            RoomCmd::PlayerVariableGroup(reply) => {
+                let _ = reply.send(self.player_variable_group.clone());
+            }
             RoomCmd::Group(reply) => {
                 let _ = reply.send(self.details["group"].as_str().filter(|g| !g.is_empty()).map(str::to_owned));
             }
