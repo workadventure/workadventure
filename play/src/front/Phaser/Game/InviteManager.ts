@@ -76,7 +76,7 @@ export class InviteManager {
             }),
         );
 
-        // Clear the invitation if the user accepts or declines the invitation
+        // A sibling response or sender disconnect closes the matching invitation.
         this.subscriptions.push(
             this.connection.meetingInvitationRequestClosedStream.subscribe(({ invitationId }) => {
                 if (get(meetingInvitationRequestStore)?.invitationId === invitationId) {
@@ -85,10 +85,11 @@ export class InviteManager {
             }),
         );
 
-        // Clear the invitation if the user left the room
+        // Leaving the viewport also emits userLeft. Only legacy invitations need this fallback.
         this.subscriptions.push(
             this.connection.userLeftMessageStream.subscribe((payload) => {
-                if (payload.userId === get(meetingInvitationRequestStore)?.senderUserId) {
+                const current = get(meetingInvitationRequestStore);
+                if (current && current.invitationId === undefined && payload.userId === current.senderUserId) {
                     meetingInvitationRequestStore.set(null);
                 }
             }),

@@ -327,6 +327,11 @@ once, so a delayed click or close cannot dismiss a newer invitation from the sam
 Clients that omit the optional field can still answer the current invitation by sender.
 Those legacy responses cannot distinguish repeated requests from the same sender.
 
+Both servers close the current invitation on each recipient tab when the
+sending tab disconnects. Leaving the viewport or closing another tab of the
+same account keeps the invitation open. Only clients receiving an invitation
+without an ID still rely on the sender's visibility to dismiss it.
+
 Both servers send the inviting tab's current position directly to the first tab
 that accepts a tagged invitation. A stale acceptance, a decline or a disconnected
 sender produces no automatic movement. An untagged invitation still uses the

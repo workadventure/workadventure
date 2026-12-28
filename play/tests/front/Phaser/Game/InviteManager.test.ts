@@ -62,6 +62,20 @@ describe("meeting invitation identity", () => {
         manager.close();
     });
 
+    it("keeps a tagged invitation when its sender leaves the viewport until the server closes it", () => {
+        const { received, closed, connection, manager } = setup();
+        const current = { ...request, invitationId: "current" };
+        received.next(current);
+        connection.userLeftMessageStream.next({ userId: request.senderUserId });
+        expect(get(meetingInvitationRequestStore)).toBe(current);
+        closed.next({ invitationId: "current" });
+        expect(get(meetingInvitationRequestStore)).toBeNull();
+        received.next(request);
+        connection.userLeftMessageStream.next({ userId: request.senderUserId });
+        expect(get(meetingInvitationRequestStore)).toBeNull();
+        manager.close();
+    });
+
     it("requests movement separately only when a legacy server sends no ID", () => {
         const { received, connection, manager } = setup();
         received.next(request);
