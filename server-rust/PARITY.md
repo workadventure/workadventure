@@ -481,6 +481,12 @@ storage paths share a revision history. Replacing only the TMJ preserves pending
 Multipart framing does not count toward the file size. Oversized archives return HTTP 413
 before replacing any stored files. The test also extracts a file exactly at the limit.
 
+Each storage instance admits up to four ZIP requests before buffering their bodies.
+Once the multipart destination is known, uploads to the same normalized directory wait
+in order through extraction, template lookup, writes and room notifications. The test
+`uploads_wait_for_earlier_templates_only_in_the_same_directory` holds a template response
+open while a separate directory completes its upload. This ordering is local to one process.
+
 ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full archive
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
@@ -624,10 +630,17 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Mêmes noms de variables que TS | `partiel` | `config.rs` | variables des fonctions absentes non lues |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
-| Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Review admission under sustained saturation. |
+| Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. Sustained multi-room load remains unmeasured. |
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
 
 ### Runtime configuration and compatibility
+
+The first pending room snapshot counts toward shared memory usage. Its bytes alone do
+not classify a new player as a slow consumer. Viewport updates still use the normal
+queue limits. Lagging queues reserve additional bytes atomically, including when a larger
+move replaces a smaller one. A smaller replacement immediately releases the difference.
+The bot test `a_large_room_snapshot_precedes_the_visible_peer_without_disconnect`
+checks snapshots larger than 2 MiB, visible peers and a subsequent variable update.
 
 Integer settings for analytics, room proximity, ports and queue limits require ASCII digits.
 Empty settings keep their defaults. A zero analytics flush interval disables the periodic timer.
