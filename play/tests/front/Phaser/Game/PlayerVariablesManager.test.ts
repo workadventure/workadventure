@@ -4,9 +4,12 @@ import { localUserStore } from "../../../../src/front/Connection/LocalUserStore"
 import { iframeListener } from "../../../../src/front/Api/IframeListener";
 import { PlayerVariablesManager } from "../../../../src/front/Phaser/Game/PlayerVariablesManager";
 
+const register = vi.hoisted(() => vi.fn());
+vi.mock("@workadventure/messages", () => ({ SetPlayerVariableMessage_Scope: { ROOM: 0, WORLD: 1 } }));
 vi.mock("../../../../src/front/Api/IframeListener", () => ({
     iframeListener: {
-        registerAnswerer: vi.fn(),
+        registerAnswerer: register,
+        correctPlayerVariable: vi.fn(),
         unregisterAnswerer: vi.fn(),
         dispatchPlayerVariableToOtherIframes: vi.fn(),
     },
@@ -105,6 +108,40 @@ describe("player variable scopes", () => {
         expect(localUserStore.getAllUserProperties("room").get("a")?.value).toBe(1);
         localUserStore.setUserProperty("b", 2, "room", true, Date.now());
         expect(localUserStore.getAllUserProperties("room").has("b")).toBe(false);
+    });
+
+    it("corrects only the initiating script when a room override hides its optimistic write", () => {
+        localUserStore.setUserProperty("badge", 3, "room", false, undefined);
+        join("world");
+        const save = register.mock.calls[0][1];
+        save({ key: "badge", value: 7, public: true, persist: true, scope: "world" }, window);
+        expect(iframeListener.correctPlayerVariable).toHaveBeenCalledWith(window, "badge", 3);
+        expect(iframeListener.dispatchPlayerVariableToOtherIframes).not.toHaveBeenCalled();
+        save({ key: "badge", value: undefined, public: false, persist: true, scope: "room" }, window);
+        expect(iframeListener.correctPlayerVariable).toHaveBeenLastCalledWith(window, "badge", 7);
+        expect(iframeListener.dispatchPlayerVariableToOtherIframes).toHaveBeenCalledWith("badge", 7, window);
+    });
+
+    it("retains a transient guest override across another tab's persisted world write", () => {
+        const player = join("world");
+        player.setVariableFromApp("badge", 3, { scope: "room", persist: false });
+        emitPlayerSetVariable.mockClear();
+        player.updateVariable({ name: "badge", value: "7", scope: 1, public: true, persist: true, ttl: undefined });
+        expect(player.variables.get("badge")).toBe(3);
+        player.updateVariable({ name: "badge", value: "", scope: 0, public: false, persist: true, ttl: undefined });
+        expect(player.variables.get("badge")).toBe(7);
+        expect(emitPlayerSetVariable).not.toHaveBeenCalled();
+    });
+
+    it("accepts the authenticated owner's correction without writing it back", () => {
+        vi.spyOn(localUserStore, "isLogged").mockReturnValue(true);
+        const player = join("world");
+        player.setVariableFromApp("badge", 3, { scope: "room" });
+        player.setVariableFromApp("badge", undefined, { scope: "room" });
+        player.updateVariable({ name: "badge", value: "7", scope: 1, public: false, persist: false, ttl: undefined });
+        expect(player.variables.get("badge")).toBe(7);
+        expect(iframeListener.dispatchPlayerVariableToOtherIframes).toHaveBeenLastCalledWith("badge", 7, null);
+        expect(emitPlayerSetVariable).toHaveBeenCalledTimes(2);
     });
 
     it("sends equal-value metadata changes for logged-in players without using local storage", () => {

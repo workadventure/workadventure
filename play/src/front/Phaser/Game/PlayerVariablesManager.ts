@@ -1,3 +1,4 @@
+import { SetPlayerVariableMessage_Scope } from "@workadventure/messages";
 import type { SetPlayerVariableMessage } from "@workadventure/messages";
 import { RoomConnection } from "../../Connection/RoomConnection";
 import { iframeListener } from "../../Api/IframeListener";
@@ -50,11 +51,16 @@ export class PlayerVariablesManager {
                 const expire = event.ttl === undefined ? undefined : Date.now() + event.ttl * 1000;
                 localUserStore.setUserProperty(key, value, world || this.roomId, event.public, expire);
             }
-            if (world && this.guest.room.has(key)) return;
+            const override = world ? this.guest.room.get(key) : undefined;
+            if (override) {
+                if (source) iframeListener.correctPlayerVariable(source, key, override.value);
+                return;
+            }
             if (event.scope === "room" && value === undefined && this.worldId) {
                 // Replace a stale public world value before removing the room override.
                 const fallback = this.guest.world.get(key);
                 effective = fallback?.value;
+                if (source && fallback) iframeListener.correctPlayerVariable(source, key, effective);
                 this.roomConnection.emitPlayerSetVariable({
                     key,
                     value: fallback?.isPublic ? effective : undefined,
@@ -77,7 +83,19 @@ export class PlayerVariablesManager {
     }
 
     public updateVariable(setVariable: SetPlayerVariableMessage): void {
-        this.applyValue(setVariable.name, RoomConnection.unserializeVariable(setVariable.value), null);
+        const key = setVariable.name;
+        const value = RoomConnection.unserializeVariable(setVariable.value);
+        if (this.guest && setVariable.persist) {
+            // Guest tabs receive raw writes. Authenticated tabs receive the server's resolved value.
+            const world = this.worldId && setVariable.scope === SetPlayerVariableMessage_Scope.WORLD;
+            const scope = world ? this.guest.world : this.guest.room;
+            if (value === undefined) scope.delete(key);
+            else scope.set(key, { value, isPublic: setVariable.public });
+            const effective = this.guest.room.get(key) ?? this.guest.world.get(key);
+            this.applyValue(key, effective?.value, null);
+            return;
+        }
+        this.applyValue(key, value, null);
     }
 
     public close(): void {
