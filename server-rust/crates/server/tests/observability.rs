@@ -591,6 +591,15 @@ async fn intentional_readiness_503s_are_not_captured_but_other_503s_are() {
     let server_url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
+    for (shutting_down, status, body) in [(false, 200, "pong"), (true, 503, "ko")] {
+        state.shutdown.send_replace(shutting_down);
+        for path in ["/ping-backs", "/ping-back"] {
+            let response = reqwest::get(format!("{server_url}{path}")).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.text().await.unwrap(), body);
+        }
+    }
+    state.shutdown.send_replace(false);
     for path in ["/ready", "/api-version"] {
         assert_eq!(
             reqwest::get(format!("{server_url}{path}")).await.unwrap().status(),

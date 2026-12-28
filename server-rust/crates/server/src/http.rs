@@ -18,6 +18,8 @@ pub(crate) fn first_hop<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a st
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/ping", get(|| async { "pong" }))
+        .route("/ping-backs", get(ping_backs))
+        .route("/ping-back", get(ping_backs))
         .route("/ready", get(ready))
         .route("/api-version", get(api_version))
         .route("/metrics", get(main_port_metrics))
@@ -26,6 +28,12 @@ pub fn routes() -> Router<AppState> {
 /// The router of PROMETHEUS_PORT, when it is set.
 pub fn prometheus_routes() -> Router<AppState> {
     Router::new().route("/metrics", get(prometheus_port_metrics))
+}
+
+// The room backend shares this process. Its probe is independent of the front template.
+// Keep both the pusher's live path and the singular spelling in its OpenAPI document.
+async fn ping_backs(State(state): State<AppState>) -> Response {
+    if *state.shutdown.borrow() { intentional_not_ready("ko") } else { "pong".into_response() }
 }
 
 async fn ready(State(state): State<AppState>) -> Response {
