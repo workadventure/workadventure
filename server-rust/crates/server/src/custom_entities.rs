@@ -64,8 +64,17 @@ pub async fn copy_shared_file(storage: &Storage, dir: &str, property: &Value) ->
     Some(copied)
 }
 
+fn collision_grid(raw: Option<&prost_types::Value>) -> Result<Option<Value>, String> {
+    let grid = raw.map(wire::json_from);
+    if let Some(value) = &grid {
+        wa_core::wam_properties::check_collision_grid(value)?;
+    }
+    Ok(grid)
+}
+
 /// `uploadEntityMessage`: anyone may add one; its owner is the sender (set by the caller).
 pub async fn upload(storage: &Storage, dir: &str, m: &pb::UploadEntityMessage) -> Result<(), String> {
+    let grid = collision_grid(m.collision_grid.as_ref())?;
     let image = basename(&m.image_path).to_owned();
     if !extension_in(&image, &["jpg", "jpeg", "png", "webp"]) {
         return Err(format!("Invalid image extension for {image}"));
@@ -76,8 +85,8 @@ pub async fn upload(storage: &Storage, dir: &str, m: &pb::UploadEntityMessage) -
         "id": m.id, "name": m.name, "tags": m.tags, "imagePath": m.image_path,
         "direction": direction, "color": m.color, "ownerId": m.owner_id,
     });
-    if let Some(grid) = &m.collision_grid {
-        entry["collisionGrid"] = wire::json_from(grid);
+    if let Some(grid) = grid {
+        entry["collisionGrid"] = grid;
     }
     if let Some(depth) = m.depth_offset {
         entry["depthOffset"] = depth.into();
@@ -108,7 +117,7 @@ pub async fn modify(
     editor: Editor<'_>,
 ) -> Result<(), String> {
     let (id, name, tags) = (m.id.clone(), m.name.clone(), m.tags.clone());
-    let grid = m.collision_grid.as_ref().map(wire::json_from);
+    let grid = collision_grid(m.collision_grid.as_ref())?;
     let depth = m.depth_offset;
     let (can_edit, uuid) = (editor.can_edit, editor.uuid.to_owned());
     storage
@@ -140,7 +149,11 @@ pub async fn delete(storage: &Storage, dir: &str, id: &str, editor: Editor<'_>) 
     let image = storage
         .update_json(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
             let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
-            let i = list.iter().position(|e| e["id"] == id.as_str()).ok_or(format!("Custom entity {id} not found"))?;
+            let Some(i) = list.iter().position(|e| e["id"] == id.as_str()) else {
+                // Another map may already have removed the shared prefab. Only editors can
+                // remove its remaining instances without a collection entry proving ownership.
+                return if can_edit { Ok(None) } else { Err(format!("Custom entity {id} not found")) };
+            };
             allowed(&list[i], Editor { uuid: &uuid, tags: &[], can_edit })?;
             let entry = list.remove(i);
             Ok(entry["imagePath"].as_str().map(|p| basename(p).to_owned()))

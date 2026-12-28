@@ -248,11 +248,17 @@ pub fn check_tiled_entity(entity: &Value) -> Result<(), String> {
     if !matches!(prefab["direction"].as_str(), Some("Left" | "Up" | "Down" | "Right")) {
         return Err("prefab.direction is invalid".into());
     }
-    if let Some(grid) = prefab.get("collisionGrid")
-        && !grid.as_array().is_some_and(|rows| {
-            rows.iter().all(|row| row.as_array().is_some_and(|cells| cells.iter().all(Value::is_number)))
-        })
-    {
+    if let Some(grid) = prefab.get("collisionGrid") {
+        check_collision_grid(grid)?;
+    }
+    Ok(())
+}
+
+/// CollisionGrid in the map editor is an array of rows of numbers.
+pub fn check_collision_grid(grid: &Value) -> Result<(), String> {
+    if !grid.as_array().is_some_and(|rows| {
+        rows.iter().all(|row| row.as_array().is_some_and(|cells| cells.iter().all(Value::is_number)))
+    }) {
         return Err("prefab.collisionGrid is invalid".into());
     }
     Ok(())

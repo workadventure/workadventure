@@ -728,6 +728,70 @@ async fn distinct_local_url_hosts_and_queries_get_distinct_wam_locks() {
 }
 
 #[tokio::test]
+async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefab() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::{Value, json};
+    let dir = std::env::temp_dir().join(format!("wa-orphan-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("assets/entities")).unwrap();
+    let instance =
+        |id: &str| json!({"prefabRef":{"id":id,"collectionName":"custom entities"},"x":32,"y":32,"properties":[]});
+    let doc = json!({"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{"lamp":instance("lamp"),"desk":instance("desk")},"entityCollections":[]});
+    for file in ["a.wam", "b.wam"] {
+        std::fs::write(dir.join(file), doc.to_string()).unwrap();
+    }
+    std::fs::write(
+        dir.join("assets/entities/entities.json"),
+        r#"{"collection":[{"id":"lamp","imagePath":"lamp.png"}]}"#,
+    )
+    .unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+        ("MAP_EDITOR_ALLOWED_USERS", "editor"),
+    ])
+    .await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "editor".into(), ..Default::default() });
+    for (file, editor) in [("a.wam", true), ("b.wam", false), ("b.wam", true)] {
+        let room = format!("http://play.test/~/{file}");
+        let (mut player, mut inbox) = if editor {
+            bot_with_ids(&server, &room, "Editor", 100, 100, token.clone(), file, file).await
+        } else {
+            bot(&server, &room, "Guest", 100, 100).await
+        };
+        let command = if editor { "delete" } else { "refused" };
+        player
+            .send(edit(command, E::DeleteCustomEntityMessage(pb::DeleteCustomEntityMessage { id: "lamp".into() })))
+            .await
+            .unwrap();
+        let result = inbox
+            .expect(WAIT, |m| edit_echo(m).filter(|c| c.id == command)?.edit_map_message.as_ref()?.message.clone())
+            .await
+            .unwrap();
+        if !editor {
+            assert!(matches!(result, E::ErrorCommandMessage(_)));
+            continue;
+        }
+        assert!(matches!(result, E::DeleteCustomEntityMessage(_)), "{result:?}");
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let stored: Value = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap();
+                if stored["lastCommandId"] == command {
+                    assert_eq!(stored["entities"], json!({"desk":instance("desk")}));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn the_editor_files_of_a_world_stay_in_its_folder() {
     // 8bc544ce0f, and USE_DOMAIN_NAME_IN_PATH: map-storage serves a world's files from the folder of its host, so
     // the editor writes and deletes them there, never at the root shared by every world.
@@ -766,14 +830,35 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
         ..Default::default()
     };
     assert_eq!(send("cmd-file", E::UploadFileMessage(file("p"))).await, None);
+    let invalid_grid = wa_server::wire::json_to(&serde_json::json!([[1, "bad"]]));
+    let valid_grid = wa_server::wire::json_to(&serde_json::json!([[0, 1], [1, 0]]));
     let entity = pb::UploadEntityMessage {
         file: vec![1].into(),
         id: "entity-1".into(),
         name: "Lamp".into(),
         image_path: "lamp.png".into(),
+        collision_grid: Some(invalid_grid.clone()),
         ..Default::default()
     };
+    let result = send("invalid-upload", E::UploadEntityMessage(entity.clone())).await;
+    assert!(result.is_some_and(|reason| reason.contains("collisionGrid")));
+    assert!(!world.join("assets/entities/lamp.png").exists());
+    assert!(!world.join("assets/entities/entities.json").exists());
+    let entity = pb::UploadEntityMessage { collision_grid: Some(valid_grid), ..entity };
     assert_eq!(send("cmd-entity", E::UploadEntityMessage(entity)).await, None);
+    let collection = world.join("assets/entities/entities.json");
+    let before = std::fs::read(&collection).unwrap();
+    let modify = pb::ModifyCustomEntityMessage {
+        id: "entity-1".into(),
+        name: "Desk".into(),
+        collision_grid: Some(invalid_grid),
+        ..Default::default()
+    };
+    let result = send("invalid-modify", E::ModifyCustomEntityMessage(modify)).await;
+    assert!(result.is_some_and(|reason| reason.contains("collisionGrid")));
+    assert_eq!(std::fs::read(collection).unwrap(), before);
+    let replay = replay_edits(&server, "http://play.test/~/maps/t.wam", None).await;
+    assert_eq!(replay.iter().map(|cmd| cmd.id.as_str()).collect::<Vec<_>>(), ["cmd-file", "cmd-entity"]);
     assert!(world.join("private/files/doc-p.pdf").exists());
     assert!(world.join("assets/entities/lamp.png").exists() && world.join("assets/entities/entities.json").exists());
     assert!(!dir.join("private").exists() && !dir.join("assets").exists());
