@@ -14,7 +14,7 @@ export class CreateAreaCommand extends Command {
     }
 
     public execute(): Promise<void> {
-        if (!this.wamFile.getGameMapAreas().addArea(this.areaConfig)) {
+        if (!this.wamFile.getGameMapAreas().addArea(structuredClone(this.areaConfig))) {
             throw new Error(`MapEditorError: Could not execute CreateArea Command. Area ID: ${this.areaConfig.id}`);
         }
         return Promise.resolve();
