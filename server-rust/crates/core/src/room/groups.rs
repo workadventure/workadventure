@@ -1,5 +1,11 @@
-use super::{Event, GroupId, Room, Sink, UserId, emit};
+use super::{Event, GroupId, Room, Sink, User, UserId, emit};
 use crate::geometry::{ZoneKey, distance, zone_of};
+
+impl User {
+    fn available_for_group(&self) -> bool {
+        self.group.is_none() && !self.position.moving && !self.appearance.availability.is_silent()
+    }
+}
 
 pub struct Group {
     pub id: GroupId,
@@ -107,7 +113,7 @@ impl Room {
         let mut found = None;
         for other in self.user_grid.query_circle(me.0, me.1, self.config.minimum_distance) {
             let u = &self.users[&other];
-            if other == id || u.group.is_some() || u.appearance.availability.is_silent() {
+            if other == id || !u.available_for_group() {
                 continue;
             }
             let d = distance(me, u.xy());
@@ -312,7 +318,7 @@ impl Room {
                 return;
             }
             let user = &self.users[&u];
-            if user.appearance.availability.is_silent() || user.group.is_some() || user.position.moving {
+            if !user.available_for_group() {
                 continue;
             }
             let center = (self.groups[&g].x, self.groups[&g].y);

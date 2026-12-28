@@ -615,7 +615,7 @@ export class GameRoom implements BrothersFinder {
             if (currentUser === user) {
                 continue;
             }
-            if (currentUser.silent) {
+            if (currentUser.silent || currentUser.getPosition().moving) {
                 continue;
             }
 

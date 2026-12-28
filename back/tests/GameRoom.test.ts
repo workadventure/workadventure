@@ -125,6 +125,21 @@ describe("GameRoom", () => {
         }
     });
 
+    it("waits for both players to stop before opening a proximity conversation", async () => {
+        const world = await createWorld();
+        const a = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 400, 100));
+        const b = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 700, 100));
+
+        world.updatePosition(a, new Point(120, 100, "left", true));
+        world.updatePosition(b, new Point(100, 100));
+        expect(a.group).toBeUndefined();
+        expect(b.group).toBeUndefined();
+
+        world.updatePosition(a, new Point(120, 100));
+        expect(a.group).toBeDefined();
+        expect(b.group).toBe(a.group);
+    });
+
     it("should connect user1 and user2", async () => {
         let connectCalledNumber = 0;
         const connect: ConnectCallback = (user: User, group: Group): void => {

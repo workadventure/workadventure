@@ -479,6 +479,24 @@ fn moving_players_do_not_start_a_bubble_until_they_stop() {
 }
 
 #[test]
+fn stopping_next_to_a_passing_player_waits_for_both_to_stop_before_opening_audio() {
+    let mut room = room();
+    let mut log = Log::default();
+    let a = join(&mut room, &mut log, "a", at(400, 100));
+    let b = join(&mut room, &mut log, "b", at(700, 100));
+    room.move_user(a, Position { moving: true, ..at(120, 100) }, &mut log);
+    room.move_user(b, at(100, 100), &mut log);
+    assert_eq!(room.group_count(), 0);
+    assert!(!log.0.iter().any(|(_, event)| event.starts_with("joinSpace ")));
+
+    room.move_user(a, at(120, 100), &mut log);
+    assert_eq!(room.group_count(), 1);
+    for id in [a, b] {
+        assert_eq!(log.for_user(id).iter().filter(|event| event.starts_with("joinSpace ")).count(), 1);
+    }
+}
+
+#[test]
 fn walking_away_destroys_a_bubble_of_two() {
     let mut room = room();
     let mut log = Log::default();
