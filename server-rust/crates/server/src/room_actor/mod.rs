@@ -569,7 +569,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
     let source =
-        room_map::source(&app.config, &details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
+        room_map::source(&app, &url, &details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
     let VariableReload { meeting_tags, source, defs, saved, redis_recovery, .. } =
         VariableReload::load(&app, &url, MapEpoch(0), source).await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
@@ -805,12 +805,12 @@ impl RoomActor {
         let epoch = self.map_epoch;
         let stored = self.map.as_ref().and_then(|map| {
             let wam = map.wam.as_ref()?;
-            Some(room_map::source(&app2.config, &self.details, Some((&map.rel, wam))))
+            Some(room_map::source(&app2, &url2, &self.details, Some((&map.rel, wam))))
         });
         self.map_reload.spawn(async move {
             let source = match stored {
                 Some(source) => source,
-                None => room_map::source(&app2.config, &room_map::details(&app2, &url2).await, None),
+                None => room_map::source(&app2, &url2, &room_map::details(&app2, &url2).await, None),
             };
             VariableReload::load(&app2, &url2, epoch, source).await
         });

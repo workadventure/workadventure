@@ -217,6 +217,51 @@ async fn standalone_save_survives_the_rpc_and_releases_the_idle_room() {
     .expect("an idle RPC-only room must be released");
 }
 
+#[tokio::test]
+async fn direct_tmj_rooms_use_stored_variable_declarations() {
+    let root = std::env::temp_dir().join(format!("wa-direct-tmj-{}", uuid::Uuid::new_v4()));
+    for (scoped, folder) in [("false", "maps"), ("true", "storage.test/maps")] {
+        let path = root.join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        let map = json!({"layers":[{"type":"objectgroup","objects":[{
+            "class":"variable","name":"score","properties":[{"name":"default","value":7}]
+        }]}]});
+        std::fs::write(path.join("Office A.tmj"), map.to_string()).unwrap();
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY", "test"),
+                ("ROOM_API_SECRET_KEY", "fixture"),
+                ("FRONT_URL", "http://play.test"),
+                ("PUBLIC_MAP_STORAGE_URL", "https://storage.test/assets/"),
+                ("USE_DOMAIN_NAME_IN_PATH", scoped),
+                ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        ))
+        .unwrap();
+        let room = "http://play.test/~/maps/Office%20A.tmj";
+        assert_eq!(
+            crate::local_admin::map_details(&config, room)["redirectUrl"],
+            "http://play.test/~/maps/Office%20A.wam"
+        );
+        let server = Api { state: AppState::new(config) };
+        let read = server
+            .read_variable(request(api::VariableRequest { room: room.into(), name: "score".into() }))
+            .await
+            .unwrap();
+        assert_eq!(read.into_inner(), wire::json_to(&json!(7)));
+        let save = api::SaveVariableRequest {
+            room: room.into(),
+            name: "undeclared".into(),
+            value: Some(wire::json_to(&json!(1))),
+        };
+        assert_eq!(rpc_status(server.state, "saveVariable", save).await, tonic::Code::Unknown);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 fn limited_server(limit: usize) -> AppState {
     let config = Config::load(Env::new(
         [

@@ -57,7 +57,7 @@ async fn moderator(
             None => None,
         };
         fallback = MeetingMap {
-            source: room_map::source(&app.config, &details.settings, path.as_deref().zip(wam.as_ref())),
+            source: room_map::source(app, room, &details.settings, path.as_deref().zip(wam.as_ref())),
             jitsi_tag: wam.as_ref().filter(|_| jitsi).and_then(|w| w.jitsi_room_admin_tag(room, meeting)),
         };
         &fallback

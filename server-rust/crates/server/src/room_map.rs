@@ -62,14 +62,20 @@ pub(crate) enum MapSource {
 }
 
 pub(crate) fn source(
-    config: &crate::config::Config,
+    app: &AppState,
+    room_url: &str,
     details: &serde_json::Value,
     wam: Option<(&str, &Wam)>,
 ) -> Option<MapSource> {
-    match wam {
-        Some((rel, wam)) => stored_source(config, rel, details["wamUrl"].as_str(), wam.map_url()?),
-        None => remote_source(reqwest::Url::parse(details["mapUrl"].as_str()?).ok()?),
+    if let Some((rel, wam)) = wam {
+        return stored_source(&app.config, rel, details["wamUrl"].as_str(), wam.map_url()?);
     }
+    if app.admin.is_none()
+        && let Some(key) = local_admin::tmj_path(&app.config, room_url)
+    {
+        return Some(MapSource::Storage(key));
+    }
+    remote_source(reqwest::Url::parse(details["mapUrl"].as_str()?).ok()?)
 }
 
 fn remote_source(mut url: reqwest::Url) -> Option<MapSource> {
@@ -112,15 +118,16 @@ fn stored_source(
 pub async fn tmj(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Result<serde_json::Value, &'static str> {
     let details = if wam.is_none() { Some(details(app, room_url).await) } else { None };
     let empty_details = serde_json::Value::Null;
-    tmj_from_details(app, details.as_ref().unwrap_or(&empty_details), wam).await
+    tmj_from_details(app, room_url, details.as_ref().unwrap_or(&empty_details), wam).await
 }
 
-pub(crate) async fn tmj_from_details(
+async fn tmj_from_details(
     app: &AppState,
+    room_url: &str,
     details: &serde_json::Value,
     wam: Option<(&str, &Wam)>,
 ) -> Result<serde_json::Value, &'static str> {
-    load_tmj(app, source(&app.config, details, wam).as_ref()).await
+    load_tmj(app, source(app, room_url, details, wam).as_ref()).await
 }
 
 pub(crate) async fn load_tmj(app: &AppState, source: Option<&MapSource>) -> Result<serde_json::Value, &'static str> {
@@ -169,12 +176,12 @@ pub async fn tmj_of_page(
         }
     };
     if details["mapUrl"].is_string() {
-        return tmj_from_details(app, details, None).await.ok();
+        return tmj_from_details(app, room_url, details, None).await.ok();
     }
     details["wamUrl"].as_str()?;
     let path = map_ref(app, room_url, details)?.path;
     let wam = Wam::parse(&app.storage.read(&path).await?)?;
-    tmj_from_details(app, details, Some((&path, &wam))).await.ok()
+    tmj_from_details(app, room_url, details, Some((&path, &wam))).await.ok()
 }
 
 /// Use the same size limit for map validation and room loads, including chunked transfers.
@@ -266,12 +273,18 @@ mod tests {
 
     use crate::config::{Config, Env};
 
-    #[test]
-    fn stored_tiled_sources_resolve_encoded_urls_once_and_ignore_query_and_fragment() {
+    #[tokio::test]
+    async fn stored_tiled_sources_resolve_encoded_urls_once_and_ignore_query_and_fragment() {
         let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let app = AppState::new(config);
         let resolve = |reference| {
             let wam = Wam::fresh(reference, b"{}");
-            source(&config, &serde_json::Value::Null, Some(("maps/100%20/sub/main.wam", &wam)))
+            source(
+                &app,
+                "https://play.test/~/maps/room.wam",
+                &serde_json::Value::Null,
+                Some(("maps/100%20/sub/main.wam", &wam)),
+            )
         };
         for (reference, key) in [
             ("../t.tmj", "maps/100%20/t.tmj"),

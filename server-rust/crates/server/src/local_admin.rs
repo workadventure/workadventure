@@ -182,6 +182,21 @@ pub fn wam_path(room_url: &str) -> Option<String> {
     crate::map_storage::local_wam_key(storage_room(path_of(room_url))?)
 }
 
+/// A direct Room API call does not follow the browser's TMJ-to-WAM redirect.
+pub(crate) fn tmj_path(config: &Config, room_url: &str) -> Option<String> {
+    let public = config.public_map_storage_url.as_ref()?;
+    let path = storage_room(path_of(room_url))?;
+    if !path.ends_with(".tmj") {
+        return None;
+    }
+    let key = crate::map_storage::local_storage_key(path)?;
+    if config.use_domain_name_in_path {
+        let tenant = crate::map_storage::domain_folder(public.host_str()?)?;
+        return Some(format!("{tenant}{key}"));
+    }
+    Some(key)
+}
+
 /// Room discovery also supports WAMs served under aliases such as lobby.json.
 pub(crate) fn is_storage_room(room_url: &str) -> bool {
     storage_room(path_of(room_url)).and_then(crate::map_storage::local_storage_key).is_some()

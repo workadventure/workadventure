@@ -25,7 +25,7 @@ impl RoomActor {
         let path = room_map::map_ref(&self.app, &self.url, &self.details)?.path;
         let wam = self.current_meeting_wam(&path)?;
         Some(MeetingMap {
-            source: room_map::source(&self.app.config, &self.details, Some((&path, wam))),
+            source: room_map::source(&self.app, &self.url, &self.details, Some((&path, wam))),
             jitsi_tag: jitsi_room.and_then(|room| wam.jitsi_room_admin_tag(&self.url, room)),
         })
     }
@@ -231,7 +231,8 @@ impl RoomActor {
         let app = self.app.clone();
         let url = self.url.clone();
         let source = room_map::source(
-            &app.config,
+            &app,
+            &url,
             &details,
             self.map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))),
         );
