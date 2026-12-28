@@ -485,9 +485,6 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
 }
 
 async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
-    let Some(play_uri) = cookie(&headers, "playUri") else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Missing playUri in cookies").into_response();
-    };
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
     let Some(login_token) = get("loginToken") else {
@@ -508,8 +505,11 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         };
         return redirect(&callback, &[clear_cookie("playUri"), clear_cookie("desktopMatrix")]);
     }
+    let Some(play_uri) = cookie(&headers, "playUri") else {
+        return (StatusCode::BAD_REQUEST, "Missing playUri in cookies").into_response();
+    };
     let room = get("chatRoomId");
-    if let Some(room) = room.as_deref() {
+    if let Some(room) = room.as_deref().filter(|room| !room.is_empty()) {
         params.push(("chatRoomId", room));
     }
     let Some(play) = http_url_with_params(&play_uri, &params) else {
@@ -1249,13 +1249,23 @@ mod tests {
         h.insert(header::COOKIE, format!("playUri=https://play.example.com; desktopMatrix={sealed}").parse().unwrap());
         let anonymous =
             matrix_callback(State(state.clone()), h.clone(), RawQuery(Some("loginToken=tok456".into()))).await;
+        h.insert(header::COOKIE, format!("desktopMatrix={sealed}").parse().unwrap());
         assert_eq!(anonymous.headers()[header::LOCATION], format!("{target}&matrixLoginToken=tok456#done"));
         let response =
             matrix_callback(State(state), h, RawQuery(Some("loginToken=tok123&localpart=alice".into()))).await;
+        assert_eq!(response.status(), StatusCode::FOUND);
         assert_eq!(
             response.headers()[header::LOCATION].to_str().unwrap(),
             format!("{target}&matrixLoginToken=tok123&matrixLocalPart=alice#done")
         );
+    }
+
+    #[tokio::test]
+    async fn browser_matrix_callback_requires_a_destination() {
+        let response =
+            matrix_callback(State(oidc_state(&[])), HeaderMap::new(), RawQuery(Some("loginToken=tok123".into()))).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key(header::LOCATION));
     }
 
     #[tokio::test]
