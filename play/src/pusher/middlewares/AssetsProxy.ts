@@ -2,9 +2,17 @@ import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
 import type { NextFunction, Request, Response } from "express";
 
-const FORWARDED_REQUEST_HEADERS = ["if-none-match", "if-modified-since"];
+const FORWARDED_REQUEST_HEADERS = ["if-none-match", "if-modified-since", "range", "if-range"];
 // Not content-length / content-encoding: fetch() hands us the decompressed body.
-const FORWARDED_RESPONSE_HEADERS = ["content-type", "cache-control", "etag", "last-modified", "expires"];
+const FORWARDED_RESPONSE_HEADERS = [
+    "content-type",
+    "cache-control",
+    "etag",
+    "last-modified",
+    "expires",
+    "accept-ranges",
+    "content-range",
+];
 
 /**
  * Serves a file of the "front" container from the pusher's own origin. Used for the files that must stay
