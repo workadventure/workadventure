@@ -9,6 +9,20 @@ import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
 
+// Swagger 2 separates the public endpoint into host, schemes and basePath.
+// A path inherits both the browser's host and protocol. A // URL inherits only its protocol.
+function adminLocation(value: string | undefined) {
+    if (!value || !URL.canParse(value, "http://localhost")) return {};
+    const url = new URL(value, "http://localhost");
+    if (url.protocol !== "http:" && url.protocol !== "https:") return {};
+    const basePath = url.pathname.replace(/\/+$/, "");
+    return {
+        ...(value.startsWith("/") && !value.startsWith("//") ? {} : { host: url.host }),
+        ...(value.startsWith("/") ? {} : { schemes: [url.protocol.slice(0, -1)] }),
+        ...(basePath ? { basePath } : {}),
+    };
+}
+
 export class SwaggerController extends BaseHttpController {
     routes(): void {
         this.app.get("/openapi/pusher", (req, res) => {
@@ -32,7 +46,7 @@ export class SwaggerController extends BaseHttpController {
             const options: swaggerJsdoc.Options = {
                 swaggerDefinition: {
                     swagger: "2.0",
-                    //openapi: "3.0.0",
+                    ...adminLocation(ADMIN_URL),
                     info: {
                         title: "WorkAdventure Admin API",
                         version: "1.0.0",
@@ -59,9 +73,6 @@ export class SwaggerController extends BaseHttpController {
                 },
                 apis: ["./src/pusher/services/*.ts"],
             };
-            if (ADMIN_URL && options.swaggerDefinition) {
-                options.swaggerDefinition.host = "pusher." + ADMIN_URL.replace("//", "");
-            }
             res.json(swaggerJsdoc(options));
         });
 

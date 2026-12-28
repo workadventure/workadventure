@@ -1,6 +1,30 @@
 use crate::harness::{WAIT, start, start_with};
 
 #[tokio::test]
+async fn admin_swagger_uses_the_public_admin_address() {
+    use serde_json::json;
+    for (url, host, schemes, base) in [
+        (
+            "https://admin.example.com:8443/tenant/?foo=bar#view",
+            json!("admin.example.com:8443"),
+            json!(["https"]),
+            json!("/tenant"),
+        ),
+        ("//admin.example.com/", json!("admin.example.com"), json!(null), json!(null)),
+        ("/admin/", json!(null), json!(null), json!("/admin")),
+        ("http://admin.workadventure.localhost", json!("admin.workadventure.localhost"), json!(["http"]), json!(null)),
+    ] {
+        let (server, _) =
+            start_with(&[("SECRET_KEY", "test"), ("ENABLE_OPENAPI_ENDPOINT", "true"), ("ADMIN_URL", url)]).await;
+        let doc: serde_json::Value =
+            reqwest::get(format!("{server}/openapi/admin")).await.unwrap().json().await.unwrap();
+        assert_eq!(doc["host"], host);
+        assert_eq!(doc["schemes"], schemes);
+        assert_eq!(doc["basePath"], base);
+    }
+}
+
+#[tokio::test]
 async fn swagger_ui_and_its_local_assets_require_the_openapi_flag() {
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let disabled = start().await;

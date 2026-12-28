@@ -63,13 +63,31 @@ fn json(body: String) -> Response {
     ([(header::CONTENT_TYPE, "application/json; charset=utf-8")], body).into_response()
 }
 
-/// With ADMIN_URL, the document names the host the admin reaches the pusher at.
+/// Swagger 2 uses the public Admin address. Relative components inherit the browser's origin.
 async fn admin(State(state): State<AppState>) -> Response {
     let Some(admin_url) = state.config.admin_url.as_deref() else {
         return json(ADMIN.to_owned());
     };
     let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(ADMIN) else { return json(ADMIN.to_owned()) };
-    doc["host"] = format!("pusher.{}", admin_url.replacen("//", "", 1)).into();
+    let base = reqwest::Url::parse("http://localhost").unwrap();
+    let Ok(url) = base.join(admin_url) else { return json(ADMIN.to_owned()) };
+    if !matches!(url.scheme(), "http" | "https") {
+        return json(ADMIN.to_owned());
+    }
+    if !admin_url.starts_with('/') || admin_url.starts_with("//") {
+        let mut host = url.host_str().unwrap_or_default().to_owned();
+        if let Some(port) = url.port() {
+            host.push_str(&format!(":{port}"));
+        }
+        doc["host"] = host.into();
+    }
+    if !admin_url.starts_with('/') {
+        doc["schemes"] = serde_json::json!([url.scheme()]);
+    }
+    let path = url.path().trim_end_matches('/');
+    if !path.is_empty() {
+        doc["basePath"] = path.into();
+    }
     json(doc.to_string())
 }
 
