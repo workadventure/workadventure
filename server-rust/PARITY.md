@@ -330,6 +330,24 @@ A backward clock adjustment cannot produce a negative duration.
 | Bans | admin | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` checks A7 responses and subsequent access against a loopback Admin. | Verify A3 and A7 with SaaS. |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
 
+### Variable updates during a room session
+
+Clients may queue room and area writes immediately after a join. Earlier writes
+are ignored. A map reload sends changed defaults and deletions to existing players
+and Room API subscribers. Players losing read access receive an empty value.
+Players gaining read access receive the current value. A permission-only change
+does not notify the Room API. The tests cover both explicit refreshes and
+reloads triggered by a refused write.
+
+WAM edits recalculate area capacity for stationary occupants. Numeric limits
+such as `1.0` and `1.5` use the same entry and exit thresholds as the TypeScript
+manager. Removing a limit drops its full flag from subsequent join snapshots.
+
+Guests resolve room overrides before replaying public world variables from
+browser storage. Changes to persistence, visibility, scope or TTL reach the server
+even when the JSON value stays equal. Only effective value changes notify other
+iframes. The focused browser tests use jsdom and a mocked connection.
+
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
 expiry and socket replacement. A successful resume cancels the old deadline. A failed replay
