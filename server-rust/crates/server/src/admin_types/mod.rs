@@ -26,6 +26,7 @@ pub fn fits<T: DeserializeOwned>(v: &Value) -> bool {
 /// A2 chooses a single answer. Keep only fields of that variant so a map cannot
 /// simultaneously act as a redirect when rendered by the browser or the HTML handler.
 pub(crate) fn map_answer(raw: &Value) -> Option<Value> {
+    raw.as_object()?;
     if let Some(details) = map_fields(raw) {
         return Some(details);
     }
@@ -60,10 +61,17 @@ fn restore_explicit_fields(raw: &Value, parsed: &mut Value, schema: &Value) -> O
         return nullable.then_some(());
     }
     let shape = variants.iter().find(|v| v["type"] != "null").unwrap_or(schema);
-    if raw.as_array().is_some_and(Vec::is_empty) && shape["type"] == "array" {
-        *parsed = Value::Array(vec![]);
+    if shape["type"] == "array" {
+        let items = raw.as_array()?;
+        if items.is_empty() {
+            *parsed = Value::Array(vec![]);
+        }
+        for (item, output) in items.iter().zip(parsed.as_array_mut()?) {
+            restore_explicit_fields(item, output, &shape["items"])?;
+        }
     }
-    if let (Some(fields), Some(properties)) = (raw.as_object(), shape["properties"].as_object()) {
+    if let Some(properties) = shape["properties"].as_object() {
+        let fields = raw.as_object()?;
         for (key, value) in fields {
             if let Some(field) = properties.get(key) {
                 if field.as_object().is_some_and(serde_json::Map::is_empty) {
@@ -129,6 +137,16 @@ pub(crate) fn error_answer(raw: &Value) -> Option<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn map_objects_and_icon_properties_follow_the_admin_schema() {
+        assert!(map_answer(&json!(["/other"])).is_none());
+        for field in ["purpose", "type"] {
+            let icon = json!({"sizes":"32x32","src":"/icon.png",(field):null});
+            let map = json!({"group":null,"metatags":{"manifestIcons":[icon]}});
+            assert!(map_answer(&map).is_none());
+        }
+    }
 
     #[test]
     fn map_answers_choose_a_single_variant_and_validate_urls() {
