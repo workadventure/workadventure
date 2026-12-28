@@ -125,6 +125,123 @@ async fn serve_with_admin(routes: Router) -> String {
 }
 
 #[tokio::test]
+async fn capabilities_retry_invalid_versions_before_enabling_custom_domains() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let capabilities = get(move || {
+        let attempt = counter.fetch_add(1, Ordering::SeqCst);
+        async move {
+            Json(match attempt {
+                0 => json!({"api/domain/verify": true}),
+                1 => json!({"api/ban": null}),
+                _ => json!({"api/domain/verify": "v1", "api/ice-servers": "v2", "unknown": "v1"}),
+            })
+        }
+    });
+    let (sent, mut received) = tokio::sync::mpsc::channel(1);
+    let verify = get(move |headers: HeaderMap, Query(params): Query<HashMap<String, String>>| {
+        let sent = sent.clone();
+        async move {
+            assert_eq!(headers[header::AUTHORIZATION], "admin-test");
+            sent.send(params["uri"].clone()).await.unwrap();
+            StatusCode::NO_CONTENT
+        }
+    });
+    let internal =
+        serve(Router::new().route("/api/capabilities", capabilities).route("/api/domain/verify", verify)).await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("ADMIN_API_URL".into(), internal),
+            ("ADMIN_API_TOKEN".into(), "admin-test".into()),
+            ("ADMIN_API_RETRY_DELAY".into(), "1".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(admin.capabilities, json!({"api/domain/verify":"v1","api/ice-servers":"v2"}));
+    state.admin = Some(admin);
+    let endpoint = serve(router(state)).await;
+    let tenant = "https://tenant.example/@/acme/world/lobby";
+    // Desktop callback validation follows domain verification and requires no OIDC provider.
+    let response = reqwest::Client::new()
+        .get(format!("{endpoint}/login-screen"))
+        .query(&[("playUri", tenant), ("desktop", "true")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(received.try_recv().unwrap(), tenant);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.text().await.unwrap(), "Invalid desktopCallbackUrl");
+}
+
+#[tokio::test]
+async fn room_access_failures_match_on_me_and_the_room_socket() {
+    use futures_util::StreamExt;
+
+    let access = get(|Query(params): Query<HashMap<String, String>>| async move {
+        match params["playUri"].as_str() {
+            LOBBY => (StatusCode::OK, "{}"),
+            STAGE => (StatusCode::OK, "not-json"),
+            _ => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        }
+    });
+    let endpoint = serve_with_admin(Router::new().route("/api/room/access", access)).await;
+    let ws = endpoint.replacen("http", "ws", 1);
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let client = reqwest::Client::new();
+    let invalid = "The server answered with an invalid response. The administrator has been notified.";
+    let subtitle = "Something wrong happened while connecting!";
+    for (room, code, title, details) in [
+        (LOBBY, "ROOM_ACCESS_VALIDATION", "Invalid server response", invalid),
+        (STAGE, "ROOM_ACCESS_VALIDATION", "Invalid server response", invalid),
+        (HALL, "ROOM_ACCESS_ERROR", "Connection error", "Request failed with status code 503"),
+    ] {
+        let response = client
+            .get(format!("{endpoint}/me"))
+            .query(&[("token", token.as_str()), ("playUri", room)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({
+                "status":"error", "type":"error", "code":code, "title":title, "subtitle":subtitle,
+                "details":details, "image":""
+            })
+        );
+
+        let url = format!(
+            "{ws}/ws/room?roomId={room}&characterTextureIds=male1&version=dev&chatID=&roomName=&cameraState=false&microphoneState=false&tabId=access"
+        );
+        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let (_sink, stream) = socket.split();
+        let screen = Inbox::spawn(stream)
+            .expect(WAIT, |m| match m {
+                Incoming::Top(Top::ErrorScreenMessage(screen)) => Some(screen.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(screen.code.as_deref(), Some(code));
+        assert_eq!(screen.title.as_deref(), Some(title));
+        assert_eq!(screen.subtitle.as_deref(), Some(subtitle));
+        assert_eq!(screen.details.as_deref(), Some(details));
+    }
+}
+
+#[tokio::test]
 async fn me_forwards_the_optional_chat_id_to_room_access() {
     let (sent, mut received) = tokio::sync::mpsc::channel(1);
     let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| {

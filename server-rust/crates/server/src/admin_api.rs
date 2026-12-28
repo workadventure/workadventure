@@ -48,6 +48,25 @@ pub struct AdminApi {
     pub capabilities: Value,
 }
 
+/// CapabilitiesData.ts strips unknown keys and accepts any string version for a known key.
+fn parse_capabilities(mut value: Value) -> Option<Value> {
+    const KEYS: &[&str] = &[
+        "api/companion/list",
+        "api/woka/list",
+        "api/domain/verify",
+        "api/save-name",
+        "api/save-textures",
+        "api/livekit/credentials",
+        "api/ice-servers",
+        "api/analytics/events-batch",
+        "api/ban",
+        "api/recordings/events",
+    ];
+    let fields = value.as_object_mut()?;
+    fields.retain(|key, _| KEYS.contains(&key.as_str()));
+    fields.values().all(Value::is_string).then_some(value)
+}
+
 /// `{status:"error", type:"error", …}` built here (the pusher's ROOM_ACCESS_ERROR, MAP_VALIDATION…).
 pub fn error_data(code: &str, title: &str, details: &str) -> Value {
     json!({
@@ -71,11 +90,22 @@ fn error_without_access_token(mut error: reqwest::Error) -> String {
     error.to_string()
 }
 
+fn room_access_error(code: &str, title: &str, details: &str) -> Value {
+    let mut error = error_data(code, title, details);
+    error["subtitle"] = json!("Something wrong happened while connecting!");
+    error
+}
+
 /// `text` without the user's access token, as sent or as the query encodes it: an admin may echo it back.
 fn redact(text: String, token: Option<&str>) -> String {
     let Some(token) = token.filter(|t| !t.is_empty()) else { return text };
     let encoded: String = form_urlencoded::byte_serialize(token.as_bytes()).collect();
     text.replace(token, "[redacted]").replace(&encoded, "[redacted]")
+}
+
+fn log_invalid_answer(path: &str, body: &Value, token: Option<&str>) {
+    let details = redact(body.to_string(), token);
+    tracing::error!(%details, "unexpected answer of the admin to {path}");
 }
 
 pub(crate) enum SaveError {
@@ -107,12 +137,12 @@ impl AdminApi {
         let mut warned = false;
         let capabilities = loop {
             let asked = http.get(format!("{base}/api/capabilities")).timeout(TIMEOUT).send().await;
-            match asked {
-                Ok(r) if r.status().is_success() => match r.json::<Value>().await {
-                    Ok(v) if v.is_object() => break v,
-                    _ => {}
-                },
-                _ => {}
+            if let Ok(response) = asked
+                && response.status().is_success()
+                && let Ok(body) = response.json().await
+                && let Some(capabilities) = parse_capabilities(body)
+            {
+                break capabilities;
             }
             if !warned {
                 tracing::warn!(%base, "the admin does not answer /api/capabilities yet, retrying");
@@ -148,13 +178,17 @@ impl AdminApi {
         self.request(method, format!("{}{path}", self.base))
     }
 
-    async fn json(builder: reqwest::RequestBuilder) -> Result<Value, String> {
+    async fn response(builder: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
         let r = builder.send().await.map_err(error_without_access_token)?;
         let status = r.status();
         if !status.is_success() {
             return Err(format!("Request failed with status code {}", status.as_u16()));
         }
-        r.json::<Value>().await.map_err(error_without_access_token)
+        Ok(r)
+    }
+
+    async fn json(builder: reqwest::RequestBuilder) -> Result<Value, String> {
+        Self::response(builder).await?.json::<Value>().await.map_err(error_without_access_token)
     }
 
     /// An answer in the contract's type (`what` names it in the logs).
@@ -178,8 +212,7 @@ impl AdminApi {
                 if let Some(answer) = map_answer(&v) {
                     return answer;
                 }
-                let details = redact(v.to_string(), user.and_then(|(_, token)| token));
-                tracing::error!(%details, "unexpected answer of the admin to /api/map");
+                log_invalid_answer("/api/map", &v, user.and_then(|(_, token)| token));
                 error_data(
                     "MAP_VALIDATION",
                     "Invalid answer from the admin",
@@ -214,21 +247,26 @@ impl AdminApi {
             .api(reqwest::Method::GET, "/api/room/access")
             .query(&query)
             .header("Accept-Language", a.locale.unwrap_or("en"));
-        match Self::json(builder).await {
-            Ok(v) => {
-                if let Some(answer) = crate::admin_types::room_access_answer(&v) {
-                    return answer;
-                }
-                let details = redact(v.to_string(), a.access_token);
-                tracing::error!(%details, "unexpected answer of the admin to /api/room/access");
-                error_data(
-                    "ROOM_ACCESS_VALIDATION",
-                    "Invalid answer from the admin",
-                    "The room access sent by the admin is not valid",
-                )
-            }
-            Err(e) => error_data("ROOM_ACCESS_ERROR", "Cannot access the room", &e),
+        let connection_error = |message: &str| room_access_error("ROOM_ACCESS_ERROR", "Connection error", message);
+        let response = match Self::response(builder).await {
+            Ok(response) => response,
+            Err(e) => return connection_error(&e),
+        };
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes,
+            Err(e) => return connection_error(&error_without_access_token(e)),
+        };
+        // Axios passes malformed JSON on successful HTTP responses to schema validation.
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if let Some(answer) = crate::admin_types::room_access_answer(&body) {
+            return answer;
         }
+        log_invalid_answer("/api/room/access", &body, a.access_token);
+        room_access_error(
+            "ROOM_ACCESS_VALIDATION",
+            "Invalid server response",
+            "The server answered with an invalid response. The administrator has been notified.",
+        )
     }
 
     /// A4: the Cloudflare challenge of a custom host name (no token).
@@ -521,6 +559,22 @@ impl AdminApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capabilities_keep_all_supported_string_versions_and_strip_extensions() {
+        let expected = json!({
+            "api/companion/list":"v1", "api/woka/list":"v1", "api/domain/verify":"v1",
+            "api/save-name":"v1", "api/save-textures":"v1", "api/livekit/credentials":"v1",
+            "api/ice-servers":"v2", "api/analytics/events-batch":"v1", "api/ban":"v1",
+            "api/recordings/events":"v1"
+        });
+        let mut input = expected.clone();
+        input["api/analytics/video-quality-batch"] = json!("v1");
+        input["extension"] = json!(false);
+        assert_eq!(parse_capabilities(input), Some(expected));
+        assert_eq!(parse_capabilities(json!({})), Some(json!({})));
+        assert_eq!(parse_capabilities(json!([])), None);
+    }
 
     #[test]
     fn metatag_defaults_preserve_absent_null_and_explicit_values() {
