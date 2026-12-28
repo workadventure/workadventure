@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { WamFile, type EntityDataProperties } from "@workadventure/map-editor";
+import { Deferred } from "@workadventure/shared-utils";
 import { Subject } from "rxjs";
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import type { GameScene } from "../GameScene";
@@ -32,13 +33,13 @@ vi.mock("./Tools/TrashEditorTool", () => ({}));
 vi.mock("./Tools/ExplorerTool", () => ({}));
 vi.mock("./Tools/CloseTool", () => ({}));
 
-function setup(connection = {}) {
+function setup(connection = {}, history: EditMapCommandMessage[] = []) {
     const manager: MapEditorModeManager = Object.create(MapEditorModeManager.prototype);
     const messages = new Subject<EditMapCommandMessage>();
-    const handleIncomingCommandMessage = vi.fn();
+    const handleIncomingCommandMessage = vi.fn<AreaEditorTool["handleIncomingCommandMessage"]>();
     const updateLastCommandIdProperty = vi.fn();
     Object.assign(manager, {
-        editorTools: { AreaEditor: { handleIncomingCommandMessage } },
+        editorTools: { AreaEditor: { handleIncomingCommandMessage, destroy: vi.fn() } },
         scene: { connection, getGameMap: () => ({ getWamFile: () => ({ updateLastCommandIdProperty }) }) },
         localCommandsHistory: [],
         pendingCommands: [],
@@ -47,7 +48,10 @@ function setup(connection = {}) {
         isReverting: Promise.resolve(),
     });
 
-    manager.subscribeToRoomConnection({ editMapCommandMessageStream: messages.asObservable() } as RoomConnection);
+    const replay = manager.subscribeToRoomConnection(
+        { editMapCommandMessageStream: messages.asObservable() } as RoomConnection,
+        history,
+    );
     async function receiveRemoteEdit() {
         messages.next({ id: "remote", editMapMessage: undefined });
         await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledOnce());
@@ -83,6 +87,7 @@ function setup(connection = {}) {
     const command = setValue(0, 1);
     return {
         manager,
+        replay,
         messages,
         command,
         sent,
@@ -97,6 +102,47 @@ function setup(connection = {}) {
 }
 
 describe("pending map editor commands", () => {
+    it("queues live edits behind the entire room history while a tool is busy", async () => {
+        const edit = (id: string): EditMapCommandMessage => ({ id, editMapMessage: undefined });
+        const { messages, replay, handleIncomingCommandMessage } = setup({}, [edit("first"), edit("second")]);
+        const busy = new Deferred<void>();
+        const live = new Deferred<void>();
+        const ready = vi.fn();
+        const joined = replay.then(ready);
+        handleIncomingCommandMessage
+            .mockReturnValueOnce(busy.promise)
+            .mockResolvedValueOnce(undefined)
+            .mockReturnValueOnce(live.promise);
+        await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledWith(edit("first")));
+        messages.next(edit("during"));
+        busy.resolve();
+        await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledTimes(3));
+        expect(ready).not.toHaveBeenCalled();
+        live.resolve();
+        await joined;
+        messages.next(edit("after"));
+        await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledTimes(4));
+        expect(handleIncomingCommandMessage.mock.calls.map(([message]) => message.id)).toEqual([
+            "first",
+            "second",
+            "during",
+            "after",
+        ]);
+    });
+
+    it("skips queued history and live edits when the scene closes during replay", async () => {
+        const edit = (id: string): EditMapCommandMessage => ({ id, editMapMessage: undefined });
+        const { manager, messages, replay, handleIncomingCommandMessage } = setup({}, [edit("first"), edit("second")]);
+        const busy = new Deferred<void>();
+        handleIncomingCommandMessage.mockReturnValueOnce(busy.promise);
+        await vi.waitFor(() => expect(handleIncomingCommandMessage).toHaveBeenCalledOnce());
+        messages.next(edit("queued"));
+        manager.destroy();
+        busy.resolve();
+        await replay;
+        expect(handleIncomingCommandMessage).toHaveBeenCalledOnce();
+    });
+
     it("matches delayed acknowledgements by transmission without changing the history entry", async () => {
         const { manager, command, sent, acknowledge, updateLastCommandIdProperty, handleIncomingCommandMessage } =
             setup();

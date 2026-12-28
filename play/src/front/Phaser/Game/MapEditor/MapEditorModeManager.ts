@@ -86,6 +86,7 @@ export class MapEditorModeManager {
 
     private mapEditorModeUnsubscriber: Unsubscriber | undefined;
 
+    private destroyed = false;
     private isReverting: Promise<void> = Promise.resolve();
 
     constructor(
@@ -214,27 +215,12 @@ export class MapEditorModeManager {
         }
     }
 
-    /**
-     * Update local map with missing commands given from the map-storage on RoomJoinedEvent. This commands
-     * are applied locally and are not being send further.
-     */
-    public async updateMapToNewest(commands: EditMapCommandMessage[]): Promise<void> {
-        if (commands.length !== 0) {
-            logger(`Map is not up to date. Updating by applying ${commands.length} missing commands.`);
-            for (const command of commands) {
-                for (const tool of Object.values(this.editorTools)) {
-                    //eslint-disable-next-line no-await-in-loop
-                    await tool.handleIncomingCommandMessage(command);
-                }
-            }
-        }
-    }
-
     public isActive(): boolean {
         return this.active;
     }
 
     public destroy(): void {
+        this.destroyed = true;
         for (const tool of Object.values(this.editorTools)) {
             tool.destroy();
         }
@@ -313,12 +299,33 @@ export class MapEditorModeManager {
         return true;
     }
 
-    public subscribeToRoomConnection(connection: RoomConnection): void {
+    private async applyRemoteCommand(command: EditMapCommandMessage): Promise<void> {
+        for (const tool of Object.values(this.editorTools)) {
+            if (this.destroyed) return;
+            //eslint-disable-next-line no-await-in-loop
+            await tool.handleIncomingCommandMessage(command);
+        }
+    }
+
+    public async subscribeToRoomConnection(
+        connection: RoomConnection,
+        history: EditMapCommandMessage[],
+    ): Promise<void> {
         const limit = pLimit(1);
+        // Subscribe synchronously. Live edits must wait for every tool to finish replaying the history.
+        const replay = limit(async () => {
+            for (const command of history) {
+                if (this.destroyed) return;
+                //eslint-disable-next-line no-await-in-loop
+                await this.applyRemoteCommand(command);
+            }
+        });
+        let lastLiveEdit: Promise<void> | undefined;
         // The editMapCommandMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
         //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
         connection.editMapCommandMessageStream.subscribe((editMapCommandMessage) => {
-            limit(async () => {
+            lastLiveEdit = limit(async () => {
+                if (this.destroyed) return;
                 if (editMapCommandMessage.editMapMessage?.message?.$case === "errorCommandMessage") {
                     const reason = editMapCommandMessage.editMapMessage.message.errorCommandMessage.reason;
                     logger("ErrorCommandMessage received", reason);
@@ -375,13 +382,15 @@ export class MapEditorModeManager {
                     await this.revertPendingCommands();
                 }
 
-                // Remote command execution
-                for (const tool of Object.values(this.editorTools)) {
-                    //eslint-disable-next-line no-await-in-loop
-                    await tool.handleIncomingCommandMessage(editMapCommandMessage);
-                }
+                await this.applyRemoteCommand(editMapCommandMessage);
             }).catch((e) => console.error(e));
         });
+        try {
+            await replay;
+        } finally {
+            // Include edits received during replay in the spawn decision. Later edits cannot delay joining.
+            await lastLiveEdit;
+        }
     }
 
     /**

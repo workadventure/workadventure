@@ -2132,14 +2132,30 @@ export class GameScene extends DirtyScene {
                 });
                 hideConnectionIssueMessage();
 
-                const commandsToApply = onConnect.roomConnectedMessage.editMapCommandsArrayMessage?.editMapCommands;
-                if (commandsToApply) {
-                    try {
-                        await this.mapEditorModeManager?.updateMapToNewest(commandsToApply);
-                    } catch (e) {
-                        Sentry.captureException(e);
-                        console.error("Error while updating map to newest", e);
-                    }
+                // The refreshRoomMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
+                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+                this.connection.refreshRoomMessageStream.subscribe((message) => {
+                    refreshPromptStore.set({
+                        timeToRefresh: message.timeToRefresh,
+                    });
+                });
+
+                // The deleteMapMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
+                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+                this.connection.deleteMapMessageStream.subscribe(() => {
+                    mapDeletedPromptStore.set(true);
+                });
+
+                const history = onConnect.roomConnectedMessage.editMapCommandsArrayMessage?.editMapCommands ?? [];
+                try {
+                    await this.mapEditorModeManager?.subscribeToRoomConnection(this.connection, history);
+                } catch (e) {
+                    Sentry.captureException(e);
+                    console.error("Error while updating map to newest", e);
+                }
+
+                if (this.cleanupDone || this.connection !== onConnect.connection) {
+                    return;
                 }
 
                 const startPosition = computeStartPosition(
@@ -2154,8 +2170,6 @@ export class GameScene extends DirtyScene {
 
                 this.activatablesManager = new ActivatablesManager(this.CurrentPlayer);
                 this.cameraManager.startFollowPlayer(this.CurrentPlayer, 0);
-
-                this.mapEditorModeManager?.subscribeToRoomConnection(this.connection);
 
                 this.enterLeaveScriptingService = new EnterLeaveScriptingService(this.gameMapFrontWrapper, this);
 
@@ -2220,20 +2234,6 @@ export class GameScene extends DirtyScene {
                         type: "removeRemotePlayer",
                         data: message.userId,
                     });
-                });
-
-                // The refreshRoomMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
-                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.refreshRoomMessageStream.subscribe((message) => {
-                    refreshPromptStore.set({
-                        timeToRefresh: message.timeToRefresh,
-                    });
-                });
-
-                // The deleteMapMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
-                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.deleteMapMessageStream.subscribe(() => {
-                    mapDeletedPromptStore.set(true);
                 });
 
                 // The playerDetailsUpdatedMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
