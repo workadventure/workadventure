@@ -1131,7 +1131,7 @@ async fn map_storage_serves_with_and_without_path_prefix_and_the_protocol_hash_i
 
 /// A fake admin: who may enter (A3), the maps (A2), and the queries it was sent.
 #[tokio::test]
-async fn a_wam_patch_is_read_like_body_parser_reads_json() {
+async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     let dir = std::env::temp_dir().join(format!("wa-rust-patch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (_server, maps) = start_with(&[
@@ -1147,6 +1147,18 @@ async fn a_wam_patch_is_read_like_body_parser_reads_json() {
     let put =
         http.put(format!("{maps}/m.wam")).bearer_auth("t").header("content-type", "application/octet-stream").body(wam);
     assert!(put.send().await.unwrap().status().is_success());
+    let replace = |ty: &'static str, body: String| {
+        http.put(format!("{maps}/m.wam")).bearer_auth("t").header("content-type", ty).body(body).send()
+    };
+    let oversized = wam.replace("\"a\"", &format!("\"{}\"", "x".repeat(2048)));
+    for ty in ["application/json; charset=utf-8", "application/json-patch+json"] {
+        assert_eq!(replace(ty, oversized.clone()).await.unwrap().status(), 413);
+    }
+    let stored: serde_json::Value = http.get(format!("{maps}/m.wam")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(stored["metadata"]["name"], "a");
+    assert_eq!(replace("application/octet-stream", oversized).await.unwrap().status(), 200);
+    assert_eq!(replace("application/json", "null".into()).await.unwrap().status(), 400);
+    assert_eq!(replace("application/json", wam.into()).await.unwrap().status(), 200);
     let patch = |ty: &'static str, body: String| {
         http.patch(format!("{maps}/m.wam")).bearer_auth("t").header("content-type", ty).body(body).send()
     };
@@ -1160,6 +1172,7 @@ async fn a_wam_patch_is_read_like_body_parser_reads_json() {
     let invalid = patch("application/json", "\"a string\"".into()).await.unwrap();
     assert_eq!(invalid.status(), 400);
     assert_eq!(invalid.text().await.unwrap(), "Invalid JSON body");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

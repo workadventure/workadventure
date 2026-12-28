@@ -27,27 +27,30 @@ fn json_limit(state: &AppState) -> usize {
     n.parse::<f64>().map_or(100 * 1024 * 1024, |n| (n * scale) as usize)
 }
 
-/// A JSON body as `bodyParser.json` takes it: only `application/json` and `application/json-patch+json` are read
-/// (anything else is an empty body), and one over the limit is a 413.
-async fn json_body(state: &AppState, request: Request) -> Result<Option<Value>, Box<Response>> {
-    let json = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| {
-        let t = v.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-        t == "application/json" || t == "application/json-patch+json"
-    });
-    if !json {
-        return Ok(None);
-    }
+fn is_json(headers: &HeaderMap) -> bool {
+    headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| {
+        let t = v.split(';').next().unwrap_or_default().trim();
+        t.eq_ignore_ascii_case("application/json") || t.eq_ignore_ascii_case("application/json-patch+json")
+    })
+}
+
+/// PUT stores the original bytes. PATCH needs the parsed operations.
+async fn json_body(state: &AppState, request: Request) -> Result<(axum::body::Bytes, Value), Box<Response>> {
     let body = axum::body::to_bytes(request.into_body(), json_limit(state))
         .await
         .map_err(|_| Box::new((StatusCode::PAYLOAD_TOO_LARGE, "request entity too large").into_response()))?;
     // Strict, as body-parser: an object or an array.
     match serde_json::from_slice::<Value>(&body) {
-        Ok(v @ (Value::Object(_) | Value::Array(_))) => Ok(Some(v)),
+        Ok(v @ (Value::Object(_) | Value::Array(_))) => Ok((body, v)),
         _ => Err(Box::new((StatusCode::BAD_REQUEST, "Invalid JSON body").into_response())),
     }
 }
 
 async fn extract_upload_bytes(state: &AppState, request: Request) -> Result<Vec<u8>, Box<Response>> {
+    if is_json(request.headers()) {
+        let (bytes, _) = json_body(state, request).await?;
+        return Ok(bytes.to_vec());
+    }
     let multipart = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -147,11 +150,15 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
 /// `PATCH <path>.wam`: a JSON Patch applied to the (migrated) WAM, which must stay valid.
 pub(super) async fn patch(state: AppState, path: String, request: Request) -> Response {
     let domain = super::request_domain(request.headers(), false).to_owned();
-    let body = match json_body(&state, request).await {
-        Ok(body) => body,
-        Err(refused) => return *refused,
+    let body = if is_json(request.headers()) {
+        match json_body(&state, request).await {
+            Ok((_, body)) => body,
+            Err(refused) => return *refused,
+        }
+    } else {
+        Value::Null
     };
-    let Some(Value::Array(ops)) = body else {
+    let Value::Array(ops) = body else {
         let refusal = json!({"patch": "Invalid patch: expected an array of operations"});
         return (StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response();
     };
