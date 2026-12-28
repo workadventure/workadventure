@@ -54,7 +54,10 @@ impl Space {
         let recorder = self.member(sender).ok_or("Unknown user")?;
         let (uuid, play_uri) = (recorder.uuid.clone(), recorder.play_uri.clone());
         if let Some(r) = &self.session {
-            if r.recorder != sender {
+            if r.recorder != sender
+                || r.status == RecordingStatus::Stopping
+                || (r.status == RecordingStatus::Starting && r.egress_id.is_some())
+            {
                 return Err(match r.status {
                     RecordingStatus::Starting => "Recording is already starting",
                     RecordingStatus::Stopping => "Recording is already stopping",
@@ -120,6 +123,16 @@ impl Space {
                 egress
             }
             _ => None,
+        }
+    }
+
+    /// An end webhook or a newer session takes precedence over a late RPC failure.
+    pub fn egress_stop_failed(&mut self, egress_id: &str, sink: &mut impl SpaceSink) {
+        let Some(r) = self.session.as_mut() else { return };
+        if r.status == RecordingStatus::Stopping && r.egress_id.as_deref() == Some(egress_id) {
+            r.status = RecordingStatus::Recording;
+            r.stop_after_start = false;
+            self.publish_recording(sink);
         }
     }
 

@@ -694,6 +694,7 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     assert_eq!(status(&s), St::Starting);
     assert_eq!(s.start_recording("b", "rec-2".into(), &mut r).unwrap_err(), "Recording is already starting");
     s.egress_started("rec-1", Ok("EG_1".into()), &mut r);
+    assert_eq!(s.start_recording("a", "dup".into(), &mut r).unwrap_err(), "Recording is already starting");
     // LiveKit says it started: "recording".
     assert_eq!(s.webhook_started("rec-1", "EG_1", &mut r), None);
     assert_eq!(status(&s), St::Recording);
@@ -702,8 +703,15 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     assert_eq!(s.stop_recording("b", &mut r).unwrap_err(), "User is not the one recording");
     assert_eq!(s.stop_recording("a", &mut r).unwrap(), Some("EG_1".to_owned()));
     assert_eq!(status(&s), St::Stopping);
+    assert_eq!(s.start_recording("a", "dup".into(), &mut r).unwrap_err(), "Recording is already stopping");
+    s.egress_stop_failed("stale", &mut r);
+    assert_eq!(status(&s), St::Stopping);
+    s.egress_stop_failed("EG_1", &mut r);
+    assert_eq!(status(&s), St::Recording);
+    assert_eq!(s.stop_recording("a", &mut r).unwrap().as_deref(), Some("EG_1"));
     r.take();
     s.webhook_ended("rec-1", &mut r);
+    s.egress_stop_failed("EG_1", &mut r);
     assert_eq!(status(&s), St::Idle);
     assert!(r.take().iter().all(|(_, e)| e != "RecordingUnexpectedlyStopped"), "it was asked");
 
