@@ -56,7 +56,7 @@ pub(super) fn content_type(path: &str) -> &'static str {
         Some("woff") => "font/woff",
         Some("ttf") => "font/ttf",
         Some("pdf") => "application/pdf",
-        _ => "application/octet-stream",
+        _ => mime_guess::from_path(path).first_raw().unwrap_or("application/octet-stream"),
     }
 }
 
@@ -531,6 +531,9 @@ mod tests {
         assert_eq!(content_type("assets/sounds/music.m4a"), "audio/mp4");
         assert_eq!(content_type("assets/sounds/music.flac"), "audio/x-flac");
         assert_eq!(content_type("favicon.ico"), "image/vnd.microsoft.icon");
+        assert_eq!(content_type("assets/Module.WASM"), "application/wasm");
+        assert_eq!(content_type("captions.vtt"), "text/vtt");
+        assert_eq!(content_type("asset.unknown-format"), "application/octet-stream");
         assert_eq!(content_type("index.htm"), "text/html; charset=utf-8");
     }
 

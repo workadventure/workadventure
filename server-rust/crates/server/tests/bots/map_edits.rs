@@ -77,7 +77,7 @@ async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() 
 
     // Both rooms are active, but only u.wam is present in the ZIP.
     let (_owner, mut replaced) = bot(&server, "http://play.test/~/maps//%75.wam", "Chris", 100, 100).await;
-    let zip = zip_of(&[("maps/t.tmj", TILED_MAP), ("maps/u.wam", wam)]);
+    let zip = zip_of(&[("maps/t.tmj", TILED_MAP), ("maps/u.wam", wam), ("maps/assets/module.wasm", EMPTY_WASM)]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
     body.extend_from_slice(&zip);
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
@@ -99,6 +99,12 @@ async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() 
     assert!(!ia.seen().iter().any(|m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_)))));
     assert!(!dir.join("maps/old.png").exists());
     assert!(dir.join("maps/u.wam").exists());
+    let module = format!("{maps}/maps/assets/module.wasm");
+    let get = http.get(&module).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(get.headers()["content-type"], "application/wasm");
+    assert_eq!(get.bytes().await.unwrap().as_ref(), EMPTY_WASM.as_bytes());
+    let head = http.head(module).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(head.headers()["content-type"], "application/wasm");
     // The TMJ-only update preserves t.wam and its edits.
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("maps/t.wam")).unwrap()).unwrap();
     assert_eq!(kept["areas"][0]["id"], "area-1");

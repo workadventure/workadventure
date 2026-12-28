@@ -278,6 +278,8 @@ pub(crate) fn edit_echo(m: &Incoming) -> Option<&pb::EditMapCommandMessage> {
     }
 }
 
+pub(crate) const EMPTY_WASM: &str = "\0asm\x01\0\0\0";
+
 pub(crate) fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use crate::harness::{TILED_MAP, WAIT, start_state, zip_of};
+use crate::harness::{EMPTY_WASM, TILED_MAP, WAIT, start_state, zip_of};
 
 type Bucket = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
@@ -58,6 +58,9 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
                 let data = objects[from.as_ref()].clone();
                 objects.insert(key.into(), data);
                 return "<CopyObjectResult><ETag>copied</ETag></CopyObjectResult>".into_response();
+            }
+            if key.ends_with(".wasm") && headers.get(header::CONTENT_TYPE).is_none_or(|v| v != "application/wasm") {
+                return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
             }
             objects.insert(key.into(), payload(&headers, &body));
             StatusCode::OK.into_response()
@@ -236,7 +239,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     bucket.lock().insert("world/old.png".into(), vec![1]);
     bucket.lock().insert("world2/other.png".into(), vec![2]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
-    body.extend(zip_of(&[("a.tmj", TILED_MAP), ("nested/b.tmj", TILED_MAP)]));
+    body.extend(zip_of(&[("a.tmj", TILED_MAP), ("nested/b.tmj", TILED_MAP), ("assets/module.wasm", EMPTY_WASM)]));
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     http.post(format!("{maps}/upload"))
@@ -251,6 +254,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     assert_eq!(bucket.lock()["world/a.wam"], WAM.as_bytes());
     assert_eq!(bucket.lock()["world//a.tmj"], b"legacy");
     assert!(bucket.lock().contains_key("world/a.tmj"));
+    assert_eq!(bucket.lock()["world/assets/module.wasm"], EMPTY_WASM.as_bytes());
     assert!(!bucket.lock().contains_key("world/old.png"));
     assert!(bucket.lock().contains_key("world2/other.png"));
     let body = http
@@ -268,7 +272,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     let mut names: Vec<String> =
         (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().unwrap().to_string()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["a.tmj", "a.wam", "nested/b.tmj", "nested/b.wam"]);
+    assert_eq!(names, ["a.tmj", "a.wam", "assets/module.wasm", "nested/b.tmj", "nested/b.wam"]);
 }
 
 #[tokio::test]

@@ -4067,6 +4067,7 @@ dependencies = [
  "livekit-api",
  "livekit-protocol",
  "md-5",
+ "mime_guess",
  "parking_lot",
  "percent-encoding",
  "prometheus",
