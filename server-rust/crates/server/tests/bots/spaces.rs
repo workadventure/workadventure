@@ -764,7 +764,8 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), pb::answer_message::Answer::Error(_)));
     let seen = calls.lock().join("\n");
     assert!(seen.contains("!refused:d/invite {\"user_id\":\"@new:d\"}"), "{seen}");
-    assert!(!seen.contains("!refused:d/state/") && !seen.contains("@stale:d"), "{seen}");
+    assert!(seen.contains("!refused:d/state/m.room.member/@new:d"), "{seen}");
+    assert!(!seen.contains("!refused:d/state/m.room.power_levels") && !seen.contains("@stale:d"), "{seen}");
 
     // Disconnect without an explicit leave. Only successful invitations need cleanup.
     let q = alice
@@ -787,12 +788,21 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     .unwrap();
     assert!(!calls.lock().iter().any(|c| c.contains("!refused:d/kick")));
 
-    // Deleting the property: the room emptied of those not joined, then of the admin.
+    // A partial cleanup must keep the admin available for a retry.
+    let mut broken = renamed.clone();
+    broken["serverData"]["matrixRoomId"] = serde_json::json!("!broken:d");
+    let r = http.delete(format!("{server}/roomArea")).header("authorization", "ms").json(&broken).send().await.unwrap();
+    assert_eq!(r.status(), 500);
+    assert!(!calls.lock().iter().any(|c| c.contains("!broken:d/kick") && c.contains("@admin:d")));
+
+    calls.lock().clear();
     let r =
         http.delete(format!("{server}/roomArea")).header("authorization", "ms").json(&renamed).send().await.unwrap();
     assert_eq!(r.status(), 204);
     let seen = calls.lock().join("\n");
-    assert!(seen.contains("\"user_id\":\"@gone:d\""), "{seen}");
+    assert!(seen.contains("@gone:d") && seen.contains("@joined:d"), "{seen}");
+    assert!(!seen.contains("@left:d") && !seen.contains("@banned:d"), "{seen}");
+    assert!(seen.lines().last().unwrap().contains("@admin:d"), "{seen}");
     assert!(seen.contains("kick {\"reason\":\"kick\",\"user_id\":\"@admin:d\"}"), "{seen}");
 }
 

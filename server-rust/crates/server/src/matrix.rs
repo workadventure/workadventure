@@ -22,6 +22,7 @@ const FOLDER: &str = "current-visited-room";
 #[derive(Debug)]
 struct CallError {
     message: String,
+    status: Option<u16>,
     retryable: bool,
     retry_after: Option<Duration>,
 }
@@ -30,13 +31,14 @@ impl CallError {
     fn response(message: String, status: u16, body: &Value, delay: Option<&reqwest::header::HeaderValue>) -> Self {
         Self {
             message,
+            status: Some(status),
             retryable: (status == 429 || status >= 500) && body["errcode"] != "M_UNKNOWN_TOKEN",
             retry_after: retry_delay(body, delay.and_then(|v| v.to_str().ok())),
         }
     }
 
     fn unavailable(message: String) -> Self {
-        Self { message, retryable: true, retry_after: None }
+        Self { message, status: None, retryable: true, retry_after: None }
     }
 }
 
@@ -47,7 +49,10 @@ fn retry_delay(body: &Value, header: Option<&str>) -> Option<Duration> {
         .or_else(|| Duration::try_from_secs_f64(header?.trim().parse().ok()?).ok())
 }
 
+type SetupAttempt = Arc<tokio::sync::OnceCell<Result<(), String>>>;
+
 pub struct Matrix {
+    cleanup_slots: tokio::sync::Semaphore,
     /// MATRIX_API_URI, ending with exactly one `/`.
     api: String,
     domain: String,
@@ -58,7 +63,7 @@ pub struct Matrix {
     http: reqwest::Client,
     redis: Option<ConnectionManager>,
     token: tokio::sync::Mutex<Option<String>>,
-    rate_limit_lifted: tokio::sync::OnceCell<()>,
+    setup: parking_lot::Mutex<SetupAttempt>,
     folder: tokio::sync::OnceCell<String>,
 }
 
@@ -85,7 +90,8 @@ impl Matrix {
             http,
             redis: crate::redis_store::connect(config, None),
             token: Default::default(),
-            rate_limit_lifted: Default::default(),
+            setup: Default::default(),
+            cleanup_slots: tokio::sync::Semaphore::new(10),
             folder: Default::default(),
         }))
     }
@@ -97,6 +103,7 @@ impl Matrix {
 
     async fn login(&self) -> Result<String, CallError> {
         let password = self.password.as_deref().ok_or_else(|| CallError {
+            status: None,
             message: "MATRIX_ADMIN_PASSWORD is not configured".to_owned(),
             retryable: false,
             retry_after: None,
@@ -217,8 +224,16 @@ impl Matrix {
 
     /// Set up the admin account once. Synapse's delay takes priority over linear backoff.
     async fn lift_rate_limit(&self) -> Result<(), String> {
-        self.rate_limit_lifted
-            .get_or_try_init(|| async {
+        // All waiters observe the same failure. Only a new call starts a fresh attempt.
+        let attempt = {
+            let mut setup = self.setup.lock();
+            if setup.get().is_some_and(Result::is_err) {
+                *setup = Default::default();
+            }
+            setup.clone()
+        };
+        attempt
+            .get_or_init(|| async {
                 let path = format!("_synapse/admin/v1/users/{}/override_ratelimit", self.admin_id());
                 let body = json!({"message_per_second": 0, "burst_count": 0});
                 let mut attempt = 1;
@@ -234,7 +249,7 @@ impl Matrix {
                 }
             })
             .await
-            .map(drop)
+            .clone()
             .inspect_err(|e| tracing::error!(error = %e, "Failed to override admin account ratelimit"))
     }
 
@@ -248,15 +263,21 @@ impl Matrix {
         self.folder
             .get_or_try_init(|| async {
                 let alias = format!("_matrix/client/r0/directory/room/%23{FOLDER}:{}", self.domain);
-                if let Ok(v) = self.admin_call(reqwest::Method::GET, &alias, None).await
-                    && let Some(id) = v["room_id"].as_str()
-                {
-                    return Ok(id.to_owned());
-                }
-                tracing::info!("Failed to get chat folder area ID, creating one");
-                let body = json!({"visibility": "public", "room_alias_name": FOLDER, "name": FOLDER,
-                    "creation_content": {"type": "m.space"}});
-                let v = self.admin_call(reqwest::Method::POST, "_matrix/client/r0/createRoom", Some(&body)).await?;
+                let lookup = || self.call(reqwest::Method::GET, &alias, None);
+                let v = match lookup().await {
+                    Ok(found) => found,
+                    Err(error) if error.status == Some(404) => {
+                        let body = json!({"visibility": "public", "room_alias_name": FOLDER, "name": FOLDER,
+                            "creation_content": {"type": "m.space"}});
+                        match self.call(reqwest::Method::POST, "_matrix/client/r0/createRoom", Some(&body)).await {
+                            Ok(created) => created,
+                            // Another server may have registered the alias between lookup and creation.
+                            Err(error) if error.status == Some(409) => lookup().await.map_err(|e| e.message)?,
+                            Err(error) => return Err(error.message),
+                        }
+                    }
+                    Err(error) => return Err(error.message),
+                };
                 v["room_id"].as_str().map(str::to_owned).ok_or_else(|| "no room_id".to_owned())
             })
             .await
@@ -266,7 +287,6 @@ impl Matrix {
     /// createRoomForArea: a private room, its history for those who joined, invitations for the admin only,
     /// in the areas' space.
     pub async fn create_room_for_area(&self) -> Result<String, String> {
-        // Before the folder lookup, which takes any failure for a missing folder.
         self.lift_rate_limit().await?;
         let folder = self.folder().await?;
         let body = json!({
@@ -288,7 +308,20 @@ impl Matrix {
 
     pub async fn invite(&self, user: &str, room: &str) -> Result<(), String> {
         let path = format!("_matrix/client/r0/rooms/{room}/invite");
-        self.admin_call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await.map(drop)
+        self.lift_rate_limit().await?;
+        let Err(error) = self.call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await else {
+            return Ok(());
+        };
+        if error.status == Some(403) {
+            // Another tab may have joined before this invitation.
+            let member = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
+            if let Ok(state) = self.admin_call(reqwest::Method::GET, &member, None).await
+                && state["membership"] == "join"
+            {
+                return Ok(());
+            }
+        }
+        Err(error.message)
     }
 
     /// Power level 50 (moderator), the others' levels kept.
@@ -312,26 +345,32 @@ impl Matrix {
         self.admin_call(reqwest::Method::PUT, &path, Some(&json!({"name": name}))).await.map(drop)
     }
 
-    /// deleteRoom: the members kicked, then the admin itself; the room stays in Synapse, empty. As the pusher's
-    /// kickAllUsersFromRoom, only members who are not `join` are kicked (invited, left...); the admin leaving
-    /// takes the room out of everyone's area list.
+    /// Keep the admin in the room until cleanup succeeds so a failed deletion can be retried.
     pub async fn delete_room(&self, room: &str) -> Result<(), String> {
         let members =
             self.admin_call(reqwest::Method::GET, &format!("_matrix/client/r0/rooms/{room}/members"), None).await?;
         let admin = self.admin_id();
-        let kicks = members["chunk"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|m| m["state_key"].as_str() != Some(admin.as_str()) && m["content"]["membership"] != "join")
-            .filter_map(|m| m["state_key"].as_str().map(str::to_owned))
-            .map(|user| async move {
-                if let Err(e) = self.kick(&user, room).await {
-                    tracing::warn!(%room, %user, error = %e, "Failed to kick all user");
-                }
-            });
-        futures_util::future::join_all(kicks).await;
-        self.kick(&admin, room).await
+        let events = members["chunk"].as_array().ok_or("missing Matrix membership list")?;
+        let mut kicks = futures_util::stream::FuturesUnordered::new();
+        for event in events {
+            let user = event["state_key"].as_str().ok_or("missing Matrix member ID")?;
+            let membership = event["content"]["membership"].as_str().ok_or("missing Matrix membership")?;
+            if user != admin && matches!(membership, "join" | "invite" | "knock") {
+                kicks.push(self.kick_for_cleanup(user, room));
+            }
+        }
+        use futures_util::StreamExt;
+        let mut result = Ok(());
+        while let Some(kick) = kicks.next().await {
+            result = result.and(kick);
+        }
+        result?;
+        self.kick_for_cleanup(&admin, room).await
+    }
+
+    async fn kick_for_cleanup(&self, user: &str, room: &str) -> Result<(), String> {
+        let _slot = self.cleanup_slots.acquire().await.expect("cleanup semaphore is never closed");
+        self.kick(user, room).await
     }
 }
 
@@ -547,18 +586,7 @@ mod tests {
         assert_eq!(matrix.access_token().await.unwrap(), "fixture");
     }
 
-    #[tokio::test]
-    async fn rate_limit_setup_stops_on_the_tenth_failure_without_an_extra_wait() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let attempts = Arc::new(AtomicUsize::new(0));
-        let count = attempts.clone();
-        let router = axum::Router::new().fallback(move || {
-            let attempt = count.fetch_add(1, Ordering::Relaxed);
-            async move {
-                let delay = if attempt < 9 { 0 } else { 60000 };
-                (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"retry_after_ms":delay})))
-            }
-        });
+    async fn configured_matrix(router: axum::Router) -> Arc<Matrix> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let uri = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -573,7 +601,106 @@ mod tests {
             vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
         ))
         .unwrap();
-        let matrix = Matrix::from_config(&config, reqwest::Client::new()).unwrap();
+        Matrix::from_config(&config, reqwest::Client::new()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn folder_creation_requires_a_missing_alias_and_recovers_from_a_race() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let step = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                let (status, body) = match (step, uri.path().ends_with("/createRoom")) {
+                    (0, false) => (StatusCode::SERVICE_UNAVAILABLE, json!({})),
+                    (1, false) => (StatusCode::NOT_FOUND, json!({"errcode":"M_NOT_FOUND"})),
+                    (2, true) => (StatusCode::CONFLICT, json!({"errcode":"M_ROOM_IN_USE"})),
+                    (3, false) => (StatusCode::OK, json!({"room_id":"!winner:d"})),
+                    _ => (StatusCode::BAD_REQUEST, json!({})),
+                };
+                (status, axum::Json(body))
+            }
+        }))
+        .await;
+        assert!(matrix.folder().await.unwrap_err().contains("503"));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
+        assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+    }
+
+    #[tokio::test]
+    async fn concurrent_setup_shares_failure_and_allows_a_later_retry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        let matrix =
+            configured_matrix(
+                axum::Router::new().fallback(move || {
+                    let attempt = count.fetch_add(1, Ordering::Relaxed);
+                    async move {
+                        if attempt == 0 { axum::http::StatusCode::UNAUTHORIZED } else { axum::http::StatusCode::OK }
+                    }
+                }),
+            )
+            .await;
+        let (first, second) = tokio::join!(matrix.lift_rate_limit(), matrix.lift_rate_limit());
+        assert!(first.unwrap_err().contains("401"));
+        assert!(second.unwrap_err().contains("401"));
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        matrix.lift_rate_limit().await.unwrap();
+        matrix.lift_rate_limit().await.unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_deletions_share_the_kick_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let total = Arc::new(AtomicUsize::new(0));
+        let counters = (active, peak.clone(), total.clone());
+        let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let (active, peak, total) = counters.clone();
+            async move {
+                if uri.path().ends_with("/members") {
+                    let members: Vec<_> = (0..20)
+                        .map(|n| json!({"state_key":format!("@{n}:d"),"content":{"membership":"invite"}}))
+                        .collect();
+                    return axum::Json(json!({"chunk":members}));
+                }
+                if uri.path().ends_with("/kick") {
+                    total.fetch_add(1, SeqCst);
+                    peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    active.fetch_sub(1, SeqCst);
+                }
+                axum::Json(json!({}))
+            }
+        }))
+        .await;
+        let (a, b) = tokio::join!(matrix.delete_room("!a:d"), matrix.delete_room("!b:d"));
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(total.load(SeqCst), 42);
+        assert!(peak.load(SeqCst) <= 10);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_setup_stops_on_the_tenth_failure_without_an_extra_wait() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        let router = axum::Router::new().fallback(move || {
+            let attempt = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                let delay = if attempt < 9 { 0 } else { 60000 };
+                (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"retry_after_ms":delay})))
+            }
+        });
+        let matrix = configured_matrix(router).await;
         let result = tokio::time::timeout(Duration::from_secs(3), matrix.lift_rate_limit()).await.unwrap();
         assert!(result.unwrap_err().contains("429"));
         assert_eq!(attempts.load(Ordering::Relaxed), 10);

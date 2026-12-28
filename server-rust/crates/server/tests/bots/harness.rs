@@ -463,7 +463,12 @@ pub(crate) async fn fake_synapse() -> (String, std::sync::Arc<parking_lot::Mutex
                     (200, serde_json::json!({"room_id": "!folder:d"}))
                 }
                 ("POST", "/_matrix/client/r0/createRoom") => (200, serde_json::json!({"room_id": "!area:d"})),
-                ("POST", "/_matrix/client/r0/rooms/!refused:d/invite") => {
+                ("GET", "/_matrix/client/r0/rooms/!second:d/state/m.room.member/@new:d") => {
+                    (200, serde_json::json!({"membership":"join"}))
+                }
+                ("POST", "/_matrix/client/r0/rooms/!broken:d/kick")
+                | ("POST", "/_matrix/client/r0/rooms/!second:d/invite")
+                | ("POST", "/_matrix/client/r0/rooms/!refused:d/invite") => {
                     (403, serde_json::json!({"errcode":"M_FORBIDDEN"}))
                 }
                 ("GET", p) if p.ends_with("/m.room.power_levels") => {
@@ -473,6 +478,9 @@ pub(crate) async fn fake_synapse() -> (String, std::sync::Arc<parking_lot::Mutex
                     200,
                     serde_json::json!({"chunk": [
                     {"state_key": "@admin:d", "content": {"membership": "join"}},
+                    {"state_key":"@joined:d","content":{"membership":"join"}},
+                    {"state_key":"@left:d","content":{"membership":"leave"}},
+                    {"state_key":"@banned:d","content":{"membership":"ban"}},
                     {"state_key": "@gone:d", "content": {"membership": "invite"}}]}),
                 ),
                 _ => (200, serde_json::json!({})),
