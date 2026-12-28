@@ -405,7 +405,9 @@ fn a_desk_claim_compares_livekit_and_access_defaults_without_changing_permission
     properties.push(json!({"id":"rights","type":"restrictedRightsPropertyData","writeTags":["staff"]}));
     properties.push(json!({"id":"call","type":"livekitRoomProperty","roomName":"Desk",
         "livekitRoomConfig":{"startWithAudioMuted":false,"startWithVideoMuted":false}}));
+    properties.push(json!({"id":"tip","type":"tooltipPropertyData","content":"Desk","duration":5000.0}));
     let mut submitted = properties.clone();
+    submitted[3]["duration"] = json!(5000);
     submitted[0]["ownerId"] = json!("alice");
     submitted[1]["readTags"] = json!([]);
     submitted[2]["livekitRoomConfig"]["disableChat"] = json!(false);
@@ -418,6 +420,9 @@ fn a_desk_claim_compares_livekit_and_access_defaults_without_changing_permission
         changed[2]["livekitRoomConfig"]["raiseHandEnabled"] = value;
         assert!(w.authorize(&edit(changed), alice).is_err());
     }
+    let mut changed = submitted.clone();
+    changed[3]["duration"] = json!(5001);
+    assert!(w.authorize(&edit(changed), alice).is_err());
     let mut changed = submitted.clone();
     changed[1]["writeTags"] = json!(["visitor"]);
     assert!(w.authorize(&edit(changed), alice).is_err());

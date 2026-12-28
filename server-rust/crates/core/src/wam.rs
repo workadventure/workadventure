@@ -216,7 +216,7 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
     let mut by_id: HashMap<_, _> = new_props.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
     old.iter().all(|o| {
         let Some(n) = o["id"].as_str().and_then(|id| by_id.remove(id)) else { return false };
-        n == o || comparable(n) == comparable(o)
+        n == o || crate::json::equal(&comparable(n), &comparable(o))
     })
 }
 
