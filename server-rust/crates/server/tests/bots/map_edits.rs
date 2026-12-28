@@ -898,6 +898,9 @@ async fn map_storage_serves_with_and_without_path_prefix_and_the_protocol_hash_i
     assert_eq!(http.get(format!("{maps}/map-storage/ping")).send().await.unwrap().status(), 200);
     // The proxy usually strips the prefix (contrib/docker/tests/docker-compose.server.yaml).
     assert_eq!(http.get(format!("{maps}/ping")).send().await.unwrap().status(), 200);
+    for path in ["/", "/map-storage", "/map-storage/"] {
+        assert_eq!(http.get(format!("{maps}{path}")).send().await.unwrap().status(), 401, "{path}");
+    }
     for path in ["/health/live", "/map-storage/health/live"] {
         let live = http.get(format!("{maps}{path}")).send().await.unwrap();
         assert_eq!(live.status(), 200);

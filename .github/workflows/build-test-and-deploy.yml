@@ -44,10 +44,11 @@ jobs:
       build-args: |
         VERSION=${{ github.event_name == 'release' && github.ref_type == 'tag' && github.ref_name || 'dev' }}
       target: prod
-      # The .proto files and the pusher's data files are named build contexts (server-rust/Dockerfile).
+      # The single-image job exports the UI before building the Rust runtime.
       build-contexts: |
         protos=./messages/protos
         pusherdata=./play/src/pusher/data
+        mapui=./server-rust/target/map-ui
       short_name: server-rust
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./server-rust
@@ -114,8 +115,8 @@ jobs:
       # Read by tests/utils/containers.ts (restarting a container, mas-cli, MAS's database).
       OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-node@v3
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           # tests/ is a workspace: its `npm ci` installs from the root lock
@@ -445,8 +446,8 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-node@v3
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           # tests/ is a workspace: its `npm ci` installs from the root lock
@@ -588,7 +589,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
 
       # Create a slugified value of the branch
       - uses: rlespinasse/github-slug-action@4.2.3
@@ -858,12 +859,12 @@ jobs:
           - shard: 2
             nbShards: 2
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v5
 
       # Create a slugified value of the branch
       - uses: rlespinasse/github-slug-action@4.2.3
 
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           # tests/ is a workspace: its `npm ci` installs from the root lock

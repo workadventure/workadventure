@@ -73,7 +73,9 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         )
             .into_response();
     }
-    let root = raw == "/" && matches!(method, Method::GET | Method::HEAD);
+    // Axum strips a nested prefix from child routes but sends its trailing slash to the outer fallback.
+    let root = matches!(method, Method::GET | Method::HEAD)
+        && (raw == "/" || raw.strip_suffix('/') == Some(state.config.map_storage_prefix.as_str()));
     if (root || matches!(method, Method::PUT | Method::PATCH | Method::DELETE))
         && let Some(refused) = unauthorized(&state, &request).await
     {
@@ -102,8 +104,8 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
             let response = read::serve(&state, &scoped(&decoded), &raw, request.headers()).await;
             if response.status() == StatusCode::NOT_FOUND
                 && matches!(method, Method::GET | Method::HEAD)
-                && let Some(asset) = decoded.strip_prefix("/ui/")
-                && let Some(ui) = read::ui(asset).await
+                && let Some(ui) =
+                    read::ui(std::path::Path::new("dist-ui"), &decoded, &state.config.map_storage_prefix).await
             {
                 return ui;
             }

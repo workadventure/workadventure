@@ -120,14 +120,21 @@ fn read_selected(
 }
 
 /// Like express.static, serve the optional built UI only after stored files, with SPA fallback.
-pub(super) async fn ui(asset: &str) -> Option<Response> {
-    let root = std::path::Path::new("dist-ui");
-    let path = super::resolve(root, asset)?;
-    let (bytes, mime) = match tokio::fs::read(path).await {
-        Ok(bytes) => (bytes, content_type(asset)),
-        Err(_) => (tokio::fs::read(root.join("index.html")).await.ok()?, content_type("index.html")),
+pub(super) async fn ui(root: &std::path::Path, path: &str, prefix: &str) -> Option<Response> {
+    // Path normalization removes the trailing slash from the root redirect.
+    let asset = match path {
+        "/ui" => "index.html",
+        _ => path.strip_prefix("/ui/")?,
     };
-    Some(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+    if asset != "index.html"
+        && let Ok(bytes) = tokio::fs::read(super::resolve(root, asset)?).await
+    {
+        return Some(([(header::CONTENT_TYPE, content_type(asset))], bytes).into_response());
+    }
+    // Vite emits relative asset URLs. Keep those and the UI's ../maps request anchored on deep links.
+    let index = tokio::fs::read_to_string(root.join("index.html")).await.ok()?;
+    let base = format!(r#"<head><base href="{}/ui/">"#, crate::html::escape_html(prefix));
+    Some(Html(index.replacen("<head>", &base, 1)).into_response())
 }
 
 /// S3 compares strong tags. Compression proxies often add a weak prefix to each tag.
@@ -451,6 +458,26 @@ mod tests {
         assert_eq!(content_type("assets/sounds/music.flac"), "audio/x-flac");
         assert_eq!(content_type("favicon.ico"), "image/vnd.microsoft.icon");
         assert_eq!(content_type("index.htm"), "text/html; charset=utf-8");
+    }
+
+    #[tokio::test]
+    async fn map_ui_serves_the_normalized_root_assets_and_prefixed_deep_links() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&root).await.unwrap();
+        tokio::fs::write(root.join("index.html"), "<head></head>").await.unwrap();
+        tokio::fs::write(root.join("app.js"), "export {}").await.unwrap();
+        for path in ["/ui", "/ui/index.html", "/ui/maps/edit"] {
+            let response = ui(&root, path, "/map-storage").await.unwrap();
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+            let html = axum::body::to_bytes(response.into_body(), 256).await.unwrap();
+            assert_eq!(html, r#"<head><base href="&#x2F;map-storage/ui/"></head>"#);
+        }
+        let js = ui(&root, "/ui/app.js", "").await.unwrap();
+        assert_eq!(js.headers()[header::CONTENT_TYPE], "application/javascript; charset=utf-8");
+        assert_eq!(axum::body::to_bytes(js.into_body(), 256).await.unwrap(), "export {}");
+        assert!(ui(&root, "/ui-other", "").await.is_none());
+        assert!(ui(&root, "/ui/../outside", "").await.is_none());
+        tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
     #[test]

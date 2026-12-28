@@ -4,9 +4,10 @@
 #
 # dev: the socle's "server" variant (dev/stack.yaml) bind-mounts the repo at /usr/src/app and runs
 #   SERVER_COMMAND from dev.env (cargo watch). Build caches live in the /cache volume.
-# prod: a release image. The .proto files and the pusher's data files come from two more contexts:
+# prod: a release image. From server-rust/, build the map UI first:
+#   docker buildx build -f ../map-storage/Dockerfile --target ui-export --output type=local,dest=target/map-ui ..
 #   docker build --build-context protos=../messages/protos --build-context pusherdata=../play/src/pusher/data \
-#     --target prod -t wa-server-rust .
+#     --build-context mapui=target/map-ui --target prod -t wa-server-rust .
 
 FROM rust:1.93-bookworm AS base
 # CARGO_BUILD_JOBS caps the memory of a build: the Docker VM is shared with the other stacks.
@@ -33,6 +34,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:bookworm-slim AS prod
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/workadventure-server /usr/local/bin/
+WORKDIR /usr/src/workadventure
+COPY --from=mapui / ./dist-ui/
 # As the map-storage image: the maps in /maps, owned by uid 1000 (the chart chowns its volume to 1000:1000).
 ENV STORAGE_DIRECTORY=/maps
 RUN useradd --uid 1000 --create-home wa && mkdir /maps && chown wa:wa /maps

@@ -90,6 +90,15 @@ jobs:
         id: prev-commit
         run: echo "PREV_SHA=$(git rev-parse HEAD^1)" >> $GITHUB_ENV
 
+      - name: Export the map storage UI
+        if: inputs.short_name == 'server-rust'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: map-storage/Dockerfile
+          target: ui-export
+          outputs: type=local,dest=server-rust/target/map-ui
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

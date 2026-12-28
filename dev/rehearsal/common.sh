@@ -23,17 +23,22 @@ candidate_image() { case "$1" in go) echo "$GO_IMAGE" ;; rust) echo "$RUST_IMAGE
 candidate_src() { case "$1" in go) echo "$GO_SRC" ;; rust) echo "$RUST_SRC" ;; esac; }
 # build_candidate go|rust: docker build --target prod, API_VERSION from the candidate's api-version.sh (must equal the
 # front's API hash). Records what went into the image in .<mode>-image-info (read by rehearse.sh).
-build_candidate() {
+build_candidate() (
   local img src; img=$(candidate_image "$1"); src=$(candidate_src "$1")
   [ -f "$src/Dockerfile" ] && [ -f "$src/api-version.sh" ] || { echo "$1: no Dockerfile + api-version.sh in $src" >&2; return 1; }
   local contexts=()
-  # The Rust image reads the protos and the pusher's static data from named contexts (server-rust/Dockerfile).
-  [ "$1" = rust ] && contexts=(--build-context "protos=$src/../messages/protos" --build-context "pusherdata=$src/../play/src/pusher/data")
+  if [ "$1" = rust ]; then
+    local mapui
+    mapui=$(mktemp -d)
+    trap 'rm -rf "$mapui"' EXIT
+    docker buildx build -f "$src/../map-storage/Dockerfile" --target ui-export --output "type=local,dest=$mapui" "$src/.."
+    contexts=(--build-context "protos=$src/../messages/protos" --build-context "pusherdata=$src/../play/src/pusher/data" --build-context "mapui=$mapui")
+  fi
   docker buildx build --load ${contexts[@]+"${contexts[@]}"} --target prod --build-arg "API_VERSION=$(sh "$src/api-version.sh")" --build-arg VERSION=1.0.0 -t "$img" "$src"
   # The worktree may carry uncommitted work.
   { echo "commit=$(git -C "$src" rev-parse HEAD)"; echo "dirty_files=$(git -C "$src" status --porcelain . | wc -l | tr -d ' ')"
     echo "api_version=$(sh "$src/api-version.sh")"; echo "built_at=$(date -u +%FT%TZ)"; } > "$HERE/.$1-image-info"
-}
+)
 # minikube image load, falling back to a pull in the node (some multi-arch ghcr images: "not found in tar").
 # minikube image load keeps the node's image when the tag already exists there (a rebuilt :rehearsal stayed stale):
 # untag it in the node first, then check the node now has the local build (Created: the IDs differ between the host's containerd store and the node).

@@ -12,7 +12,7 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # typescript build
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS builder
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS ui-source
 EXPOSE 3000 50053
 WORKDIR /usr/src
 ENV STORAGE_DIRECTORY=/maps
@@ -31,7 +31,17 @@ RUN npm ci --workspace map-storage
 COPY libs ./libs
 COPY --from=proto-builder /usr/libs/messages/src ./libs/messages/src
 COPY --chown=node:node map-storage map-storage
-RUN cd map-storage && npm run front:build
+WORKDIR /usr/src/map-storage
+
+# The unified server resolves PATH_PREFIX when serving the index.
+FROM ui-source AS portable-ui
+RUN npm run front:build -- --base=./
+
+FROM scratch AS ui-export
+COPY --from=portable-ui /usr/src/map-storage/dist-ui /
+
+FROM ui-source AS builder
+RUN npm run front:build
 
 # final production image
 FROM node:24-trixie-slim

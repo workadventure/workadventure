@@ -74,6 +74,10 @@ case "${1:-} ${2:-}" in
         [ -n "${SERVER_COMMAND:-}" ] || { echo "$SERVER_DIR/dev.env must set SERVER_COMMAND" >&2; exit 1; }
     fi
     [[ "$variant" =~ ^(ts|server)$ ]] || usage
+    if [[ "$variant" = server && "$SERVER_DIR" = server-rust ]]; then
+        docker buildx build -f "$REPO/map-storage/Dockerfile" --target ui-export \
+            --output "type=local,dest=$REPO/$SERVER_DIR/dist-ui" "$REPO"
+    fi
     stack "$name" --profile "$variant" up -d --build --wait --remove-orphans "$@"
     url="http://play.$name.workadventure.localhost$SOCLE_URL_PORT"
     # Traefik routes a container once it is healthy, a moment after compose returns.
