@@ -465,6 +465,15 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
         ("save-companion-texture", "texture", json!(null), json!([])),
         ("save-companion-texture", "texture", json!("cat"), json!(false)),
     ] {
+        let array = http
+            .post(format!("{server}/{action}"))
+            .header("Authorization", token("logged"))
+            .json(&json!([]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(array.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert_eq!(array.json::<Value>().await.unwrap(), json!(["Parameter : Expected object, received array"]));
         let post = |access: &str, value: &Value| {
             http.post(format!("{server}/{action}"))
                 .header("Authorization", token(access))

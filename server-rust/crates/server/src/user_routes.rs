@@ -66,6 +66,9 @@ impl Choice {
     }
 
     fn validate(self, body: &Value) -> Vec<String> {
+        if !body.is_object() {
+            return vec![type_error("", "object", body)];
+        }
         let mut errors = Vec::new();
         let field = self.field();
         match (self, body.get(field)) {
