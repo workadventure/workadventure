@@ -324,6 +324,8 @@ and a variable response that exceeds the limit.
 An Admin HTTP 403 denies Room API event dispatch even when the response body is empty.
 Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty body as
 `INTERNAL`. The loopback test checks the gRPC error and the room mailbox.
+The authorization client decodes JSON string errors, including escaped quotes.
+Plain text and the message field of a JSON object also reach the gRPC caller.
 
 ## 6. Intégrations SaaS
 
@@ -454,8 +456,11 @@ iframes. A guest script that optimistically sets a hidden world value or deletes
 a room override receives the effective value directly. Other guest tabs apply
 incoming persisted updates to their own room and world values before notifying
 scripts. When another tab removes a room override, each guest tab republishes
-its own public world value without persistence. A private fallback sends only a
-clear operation. The jsdom tests check emitted messages. The WebSocket test
+its own public world value without persistence. Before revealing a persisted
+fallback, the tab reads the current value, visibility and expiry from shared
+browser storage. Hidden writes can change all three without a WebSocket message.
+A transient world override stays local to its tab. Private, deleted and expired
+fallbacks send only a clear operation. The jsdom tests check emitted messages. The WebSocket test
 `guest_tabs_restore_their_own_public_world_values_after_a_shared_room_deletion`
 checks live observers and later join snapshots.
 
@@ -794,7 +799,9 @@ the first PATCH. Explicit template values take precedence. JSON PUT and PATCH
 requests share `BODY_PARSER_JSON_SIZE_LIMIT` after gzip, deflate or Brotli decoding.
 The compressed buffer allows 64 KiB above this limit for encoding overhead. Oversized
 requests return 413 before storage changes. Unsupported encodings return 415.
-Binary and multipart uploads keep their own size limit.
+A single leading UTF-8 byte order mark counts toward the decoded JSON limit and
+is removed before parsing. Marks inside strings survive. Binary and multipart
+uploads keep their own size limit and bytes.
 
 With webhooks enabled, the first nonempty `GET /maps` listing of a storage directory
 triggers one A27 update unless a write has already announced that directory. Concurrent
