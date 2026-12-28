@@ -304,6 +304,16 @@ The space tests cover both boundaries.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+A JavaScript client using grpc-js 1.14.4 against the Rust server verified that saving
+a structured value returned by `readVariable` five times produces no notification.
+Changing it once produces one update. Object key order and equivalent numeric forms
+do not count as changes. An undeclared variable fails with `UNKNOWN`, matching the
+grpc-js handling of a plain application error. A missing room reply remains `INTERNAL`.
+
+Public events reach WebSocket clients after `RoomConnectedMessage`, including while
+they load the map. Targeted events require a joined player ID. The WebSocket regression
+test covers both player and Room API broadcasts across the join boundary.
+
 `GRPC_MAX_MESSAGE_SIZE` defaults to 20 MiB. The browser receives the same byte limit
 that the Rust Room API applies to incoming and outgoing protobuf messages. Rust applies
 it directly to the public service because it has no internal pusher-to-back gRPC hop.
