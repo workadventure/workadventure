@@ -167,10 +167,17 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         .storage
         .change_objects(&[&key], async {
             let current = state.storage.load(&key).await.map_err(read_failed)?;
+            // The write lock serializes storage I/O, but rooms can still acknowledge edits.
+            // Claim the persisted revision and hold it until change_objects invalidates the old generation.
+            let storage = &state.storage;
+            let claim = storage
+                .claim(&key, storage.generation(&key), storage.revision(&key))
+                .ok_or_else(|| (StatusCode::CONFLICT, "Map edit pending. Retry the patch.".to_owned()))?;
             let bytes = tokio::task::spawn_blocking(move || patch_document(&current, &ops))
                 .await
                 .map_err(|e| io_failure(std::io::Error::other(e)))??;
-            state.storage.store(&key, bytes).await.map_err(write_failed)
+            storage.store(&key, bytes).await.map_err(write_failed)?;
+            Ok(claim)
         })
         .await;
     if let Err((status, message)) = patched {
@@ -464,6 +471,47 @@ mod tests {
         assert_eq!(entity["disableChat"], true);
         assert_eq!(entity["raiseHandEnabled"], true);
         assert_eq!(patch_document(&output, &[]).unwrap(), output);
+    }
+
+    #[tokio::test]
+    async fn patch_cannot_discard_an_acknowledged_room_edit_waiting_for_storage() {
+        let root = std::env::temp_dir().join(format!("wa-patch-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned())]
+                .into_iter()
+                .collect(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let storage = &state.storage;
+        let key = "office.wam";
+        let original = Wam::fresh("./map.tmj", b"{}").to_json();
+        storage.store(key, original.clone()).await.unwrap();
+        let generation = storage.generation(key);
+        let edit = storage.claim(key, generation, 0).unwrap();
+        let revision = edit.revision();
+        edit.commit();
+
+        let request = || {
+            Request::builder()
+                .header(header::CONTENT_TYPE, "application/json-patch+json")
+                .body(axum::body::Body::from(r#"[{"op":"add","path":"/metadata/name","value":"Office"}]"#))
+                .unwrap()
+        };
+        assert_eq!(patch(state.clone(), key.into(), request()).await.status(), StatusCode::CONFLICT);
+        assert_eq!(storage.generation(key), generation);
+        assert_eq!(storage.latest_revision(key), revision);
+        let mut edited: Value = serde_json::from_slice(&original).unwrap();
+        edited["lastCommandId"] = json!("room-edit");
+        storage.save(key, generation, revision, serde_json::to_vec(&edited).unwrap()).await;
+        assert_eq!(patch(state.clone(), key.into(), request()).await.status(), StatusCode::OK);
+        let stored: Value = serde_json::from_slice(&storage.load(key).await.unwrap()).unwrap();
+        assert_eq!(stored["lastCommandId"], "room-edit");
+        assert_eq!(stored["metadata"]["name"], "Office");
+        assert_eq!(storage.latest_revision(key), revision);
+        assert!(storage.claim(key, generation, revision).is_none());
+        assert!(storage.claim(key, storage.generation(key), revision).is_some());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

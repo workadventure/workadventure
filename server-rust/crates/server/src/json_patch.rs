@@ -91,6 +91,9 @@ fn index(token: &str, len: usize, insert: bool) -> Result<usize, String> {
 }
 
 fn remove(doc: &mut Value, path: &str) -> Result<Value, String> {
+    if path.is_empty() {
+        return Ok(doc.take());
+    }
     let (parent, last) = split(path)?;
     match doc.pointer_mut(parent) {
         Some(Value::Object(m)) => m.remove(&last).ok_or_else(|| format!("No value at {path}")),
@@ -122,6 +125,23 @@ fn add(doc: &mut Value, path: &str, value: Value) -> Result<(), String> {
     }
 }
 
+// RFC 6902 compares numbers by value, including inside containers. Converting every
+// integer to f64 would make distinct integers above 2^53 compare equal.
+fn equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
+            let (float, integer) = if a.is_f64() { (a, b) } else { (b, a) };
+            let exact = integer.as_i64().map(i128::from).or_else(|| integer.as_u64().map(i128::from));
+            float.as_f64().is_some_and(|n| n.fract() == 0.0 && Some(n as i128) == exact)
+        }
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equal(x, y)),
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, x)| b.get(k).is_some_and(|y| equal(x, y)))
+        }
+        _ => left == right,
+    }
+}
+
 /// Applies the operations in order: add, remove, replace, move, copy, test.
 pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
     for op in ops {
@@ -146,7 +166,8 @@ pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
                 add(doc, path, copied)?;
             }
             Some("test") => {
-                if doc.pointer(path) != Some(&value()?) {
+                let expected = op.get("value").ok_or("Operation without a value")?;
+                if !doc.pointer(path).is_some_and(|actual| equal(actual, expected)) {
                     return Err(format!("Test failed at {path}"));
                 }
             }
@@ -175,6 +196,30 @@ mod tests {
             apply(&mut doc, &ops).unwrap();
             assert_eq!(doc, b, "{ops:?}");
         }
+    }
+
+    #[test]
+    fn test_compares_nested_numbers_by_value() {
+        let mut doc = json!({"vendor":{"a":[1,-2,0]}});
+        let test = |value: Value| json!({"op":"test","path":"/vendor","value":value});
+        apply(&mut doc, &[test(json!({"a":[1.0,-2.0,-0.0]}))]).unwrap();
+        for other in [json!({"a":[1,-2,0.1]}), json!({"a":[1,-2]}), json!({"b":[1,-2,0]}), json!({"a":[true,-2,0]})] {
+            assert!(apply(&mut doc, &[test(other)]).is_err());
+        }
+        let mut large = json!(9_007_199_254_740_993_u64);
+        assert!(apply(&mut large, &[json!({"op":"test","path":"","value":9_007_199_254_740_992.0})]).is_err());
+    }
+
+    #[test]
+    fn root_can_be_removed_and_replaced_in_a_single_patch() {
+        let mut doc = json!({"mapUrl":"old"});
+        let ops = [
+            json!({"op":"remove","path":""}),
+            json!({"op":"test","path":"","value":null}),
+            json!({"op":"add","path":"","value":{"mapUrl":"new"}}),
+        ];
+        apply(&mut doc, &ops).unwrap();
+        assert_eq!(doc, json!({"mapUrl":"new"}));
     }
 
     #[test]
