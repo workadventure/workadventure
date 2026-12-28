@@ -515,6 +515,28 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
         let (_, _, body) = calls.try_recv().unwrap();
         assert_eq!(body, json!({"playUri":room,"userIdentifier":"alice",(field):expected}));
     }
+    for (charset, field, expected) in [
+        ("ISO-8859-1", "Caf%E9+%26+Th%E9", "Café & Thé"),
+        ("UTF-8", "Zo%C3%AB+%2B+%26+Ren%C3%A9", "Zoë + & René"),
+        ("utf-8", "New%20Yo%ZZrk", "New%20Yo%ZZrk"),
+        ("utf-8", "Caf%E9+%26+Th%E9", "Caf%E9 %26 Th%E9"),
+    ] {
+        let response = request("save-name")
+            .header("content-type", format!("application/x-www-form-urlencoded; charset=\"{charset}\""))
+            .body(format!("roomUrl={room}&name={field}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 204);
+        let (_, _, body) = calls.try_recv().unwrap();
+        assert_eq!(body["name"], expected);
+    }
+    for kind in ["application/json; charset=iso-8859-1", "application/x-www-form-urlencoded; charset=utf-16"] {
+        let response =
+            request("save-name").header("content-type", kind).body("name=ignored&roomUrl=room").send().await.unwrap();
+        assert_eq!(response.status(), 415);
+        assert!(calls.try_recv().is_err());
+    }
     for request in [request("save-name"), request("save-name").header("content-type", "text/plain")] {
         let body = json!({"roomUrl":room,"name":"ignored"}).to_string();
         assert_eq!(request.body(body).send().await.unwrap().status(), 400);

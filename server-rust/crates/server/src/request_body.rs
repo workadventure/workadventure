@@ -5,6 +5,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
+const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+
 pub(crate) struct Posted(pub Value);
 
 impl<S: Send + Sync> FromRequest<S> for Posted {
@@ -29,10 +31,16 @@ pub(crate) async fn read(headers: &HeaderMap, body: Body) -> Result<Value, Respo
     if !form && !media.eq_ignore_ascii_case("application/json") {
         return Ok(Value::Null);
     }
-    let bytes = decoded_bytes(headers, body, 100 * 1024).await.map_err(|e| *e)?;
     if form {
-        return parse_form(&bytes).map_err(IntoResponse::into_response);
+        let latin1 = match charset(headers).as_str() {
+            "utf-8" => false,
+            "iso-8859-1" => true,
+            _ => return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response()),
+        };
+        let bytes = inflate(headers, body, 100 * 1024).await.map_err(|e| *e)?;
+        return parse_form(&bytes, latin1).map_err(IntoResponse::into_response);
     }
+    let bytes = decoded_bytes(headers, body, 100 * 1024).await.map_err(|e| *e)?;
     if bytes.is_empty() {
         return Ok(json!({}));
     }
@@ -42,14 +50,48 @@ pub(crate) async fn read(headers: &HeaderMap, body: Body) -> Result<Value, Respo
     }
 }
 
-fn parse_form(bytes: &[u8]) -> Result<Value, StatusCode> {
+fn charset(headers: &HeaderMap) -> String {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|s| s.parse::<mime_guess::Mime>().ok())
+        .and_then(|mime| mime.get_param("charset").map(|v| v.as_str().to_ascii_lowercase()))
+        .unwrap_or_else(|| "utf-8".to_owned())
+}
+
+fn form_field(bytes: &[u8], latin1: bool) -> String {
+    let raw: Vec<_> = bytes.iter().map(|&c| if c == b'+' { b' ' } else { c }).collect();
+    if latin1 {
+        return percent_encoding::percent_decode(&raw).map(char::from).collect();
+    }
+    // qs keeps the entire field when decodeURIComponent fails, including valid escapes.
+    let valid = raw
+        .iter()
+        .enumerate()
+        .all(|(i, &c)| c != b'%' || raw.get(i + 1..i + 3).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)));
+    if valid && let Ok(value) = percent_encoding::percent_decode(&raw).decode_utf8() {
+        return value.into_owned();
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn parse_form(bytes: &[u8], latin1: bool) -> Result<Value, StatusCode> {
     let mut body = json!({});
-    for (index, (key, value)) in form_urlencoded::parse(bytes).enumerate() {
+    let bytes = if latin1 { bytes } else { bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes) };
+    for (index, pair) in bytes.split(|&c| c == b'&').enumerate() {
         if index >= 1000 {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        let field = &mut body[key.as_ref()];
-        let next = Value::String(value.into_owned());
+        if pair.is_empty() {
+            continue;
+        }
+        let mut fields = pair.splitn(2, |&c| c == b'=');
+        let key = form_field(fields.next().unwrap_or_default(), latin1);
+        if key.is_empty() || key == "__proto__" {
+            continue;
+        }
+        let field = &mut body[key];
+        let next = Value::String(form_field(fields.next().unwrap_or_default(), latin1));
         match field {
             Value::Null => *field = next,
             Value::Array(items) => items.push(next),
@@ -69,10 +111,42 @@ pub(crate) async fn json_bytes(request: Request, limit: usize) -> Result<Bytes, 
 }
 
 async fn decoded_bytes(headers: &HeaderMap, body: Body, limit: usize) -> Result<Bytes, Box<Response>> {
+    let charset = charset(headers);
+    let width = match charset.as_str() {
+        "utf-8" => 1,
+        "utf-16" | "utf-16le" | "utf-16be" => 2,
+        "utf-32" | "utf-32le" | "utf-32be" => 4,
+        _ => return Err(Box::new(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response())),
+    };
     let body = inflate(headers, body, limit).await?;
-    // body-parser removes one leading UTF-8 BOM after enforcing the decoded byte limit.
-    const BOM: &[u8] = b"\xef\xbb\xbf";
-    Ok(if body.starts_with(BOM) { body.slice(BOM.len()..) } else { body })
+    let bytes = if width == 1 {
+        body
+    } else {
+        // Large maps must not hold the async worker while transcoding.
+        tokio::task::spawn_blocking(move || wide_json(&body, width, &charset))
+            .await
+            .map_err(|_| Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))?
+            .ok_or_else(|| Box::new((StatusCode::BAD_REQUEST, "Invalid Unicode body").into_response()))?
+    };
+    Ok(if bytes.starts_with(UTF8_BOM) { bytes.slice(UTF8_BOM.len()..) } else { bytes })
+}
+
+fn wide_json(body: &[u8], width: usize, charset: &str) -> Option<Bytes> {
+    if !body.len().is_multiple_of(width) {
+        return None;
+    }
+    // Without an explicit byte order, use the BOM or the first ASCII JSON delimiter.
+    let big_endian = charset.ends_with("be")
+        || (!charset.ends_with("le") && (body.starts_with(&[0xfe, 0xff]) || body.first() == Some(&0)));
+    let text = if width == 2 {
+        let read = if big_endian { u16::from_be_bytes } else { u16::from_le_bytes };
+        let units = body.as_chunks::<2>().0.iter().copied().map(read);
+        char::decode_utf16(units).collect::<Result<String, _>>().ok()?
+    } else {
+        let read = if big_endian { u32::from_be_bytes } else { u32::from_le_bytes };
+        body.as_chunks::<4>().0.iter().copied().map(read).map(char::from_u32).collect::<Option<String>>()?
+    };
+    Some(Bytes::from(text))
 }
 
 async fn inflate(headers: &HeaderMap, body: Body, limit: usize) -> Result<Bytes, Box<Response>> {

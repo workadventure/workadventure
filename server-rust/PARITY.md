@@ -175,6 +175,12 @@ Room pages accept a posted `authToken` from JSON or a URL-encoded form. A nonemp
 token disables response compression and LogRocket. The desktop exchange accepts a
 single form code and keeps `Cache-Control: no-store` on malformed requests.
 The pusher body reader limits decoded input to 100 KiB and forms to 1,000 fields.
+Pusher and map JSON requests accept UTF-8 by default and declared UTF-16 or
+UTF-32 in either byte order. The size check precedes conversion to UTF-8.
+Truncated code units return HTTP 400 without writing the map. The Express
+decoder also accepts UTF-7, which Rust rejects with HTTP 415. Forms accept
+UTF-8 or ISO-8859-1. If a UTF-8 percent escape is malformed, the entire field
+keeps its escapes after plus signs become spaces, as in Express.
 It shares gzip, deflate, Brotli and UTF-8 BOM handling with map storage. The LiveKit
 webhook still uses the original signed bytes. See
 `posted_room_tokens_disable_compression_and_logrocket_for_json_and_forms` and

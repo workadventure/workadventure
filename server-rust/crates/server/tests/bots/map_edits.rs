@@ -1362,6 +1362,51 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
 }
 
 #[tokio::test]
+async fn map_json_uses_the_declared_charset_and_rejects_truncated_writes() {
+    let dir = std::env::temp_dir().join(format!("wa-charset-{}", uuid::Uuid::new_v4()));
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    let url = format!("{maps}/m.wam");
+    let put = |charset: &str, bytes: Vec<u8>| {
+        http.put(&url)
+            .bearer_auth("t")
+            .header("content-type", format!("application/json; charset=\"{charset}\""))
+            .body(bytes)
+            .send()
+    };
+    let wam = r#"{"version":"2.1.0","mapUrl":"./m.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"a"}}"#;
+    let utf16be = format!("\u{feff}{wam}").encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>();
+    let utf16le = wam.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    let utf32be = wam.chars().flat_map(|c| (c as u32).to_be_bytes()).collect::<Vec<_>>();
+    for (charset, bytes) in [("UTF-16", &utf16be), ("utf-16le", &utf16le), ("utf-32", &utf32be)] {
+        assert_eq!(put(charset, bytes.clone()).await.unwrap().status(), 200, "{charset}");
+    }
+    let rename = r#"[{"op":"replace","path":"/metadata/name","value":"Café 🎨"}]"#;
+    let wide = rename.chars().flat_map(|c| (c as u32).to_le_bytes()).collect::<Vec<_>>();
+    let update = http
+        .patch(&url)
+        .bearer_auth("t")
+        .header("content-type", "application/json-patch+json; charset=utf-32le")
+        .body(wide);
+    assert_eq!(update.send().await.unwrap().status(), 200);
+
+    assert_eq!(put("iso-8859-1", wam.as_bytes().to_vec()).await.unwrap().status(), 415);
+    for (charset, mut bytes) in [("utf-16be", utf16be), ("utf-32be", utf32be)] {
+        bytes.push(0);
+        assert_eq!(put(charset, bytes).await.unwrap().status(), 400);
+    }
+    let stored: serde_json::Value = http.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(stored["metadata"]["name"], "Café 🎨");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn patch_initializes_empty_vendor_data_and_keeps_existing_fields() {
     use serde_json::json;
     let dir = std::env::temp_dir().join(format!("wa-vendor-{}", uuid::Uuid::new_v4()));
