@@ -4,6 +4,16 @@ use wa_proto::messages as pb;
 
 #[tokio::test]
 async fn a_large_room_snapshot_precedes_the_visible_peer_without_disconnect() {
+    large_room_joins(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "sustained WebSocket load with more than 512 MiB of room snapshots"]
+async fn sustained_room_joins_release_session_and_resume_budgets() {
+    large_room_joins(64).await;
+}
+
+async fn large_room_joins(rounds: usize) {
     let dir = std::env::temp_dir().join(format!("wa-large-join-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     for i in 0..4 {
@@ -18,40 +28,73 @@ async fn a_large_room_snapshot_precedes_the_visible_peer_without_disconnect() {
         "name":"board","class":"variable","properties":[{"name":"default","value":value}]
     }]}]});
     std::fs::write(dir.join("large.tmj"), tmj.to_string()).unwrap();
-    let (server, _maps) = start_with(&[
+    let (server, _maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("SERVER_OUTBOX_BUDGET_MB", "1"),
+        ("SERVER_RESUME_BUDGET_MB", "4"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
     ])
     .await;
     let join_pair = async |index| {
         let url = format!("http://play.test/~/large{index}.wam");
         let room = url.as_str();
-        let (alice, _alice_inbox) = bot(&server, room, "Alice", 100, 100).await;
-        let (mut bob, mut inbox) = bot(&server, room, "Bob", 300, 300).await;
-        assert_eq!(bob.joined.variable[0].value.len(), value.len() + 2);
-        inbox
-            .expect(WAIT, |message| {
-                matches!(message, Incoming::Sub(Sub::UserJoinedMessage(user)) if user.user_id == alice.user_id)
-                    .then_some(())
-            })
-            .await
-            .unwrap();
-        bob.send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
-            name: "board".into(),
-            value: "true".into(),
-        }))
-        .await
-        .unwrap();
-        inbox
-            .expect(WAIT, |message| {
-                matches!(message, Incoming::Sub(Sub::VariableMessage(v)) if v.name=="board" && v.value=="true")
-                    .then_some(())
-            })
-            .await
-            .unwrap();
+        let (alice, mut observer) = bot(&server, room, "Alice", 100, 100).await;
+        for round in 0..rounds {
+            let (mut bob, mut inbox) = bot(&server, room, "Bob", 300, 300).await;
+            assert_eq!(bob.joined.variable[0].value.len(), value.len() + 2);
+            inbox
+                .expect(WAIT, |message| {
+                    matches!(message, Incoming::Sub(Sub::UserJoinedMessage(user)) if user.user_id == alice.user_id)
+                        .then_some(())
+                })
+                .await
+                .unwrap();
+            bob.move_to(310, 310, false, SCREEN).await.unwrap();
+            let id = bob.user_id;
+            observer
+                .expect(WAIT, |message| {
+                    matches!(message, Incoming::Sub(Sub::UserMovedMessage(user)) if user.user_id == id).then_some(())
+                })
+                .await
+                .unwrap();
+            if round + 1 == rounds {
+                bob.send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+                    name: "board".into(),
+                    value: "true".into(),
+                }))
+                .await
+                .unwrap();
+                inbox
+                    .expect(WAIT, |message| {
+                        matches!(message, Incoming::Sub(Sub::VariableMessage(v)) if v.name=="board" && v.value=="true")
+                            .then_some(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            bob.close().await;
+            observer
+                .expect(WAIT, |message| {
+                    matches!(message, Incoming::Sub(Sub::UserLeftMessage(user)) if user.user_id == id).then_some(())
+                })
+                .await
+                .unwrap();
+            observer.clear();
+        }
+        alice.close().await;
     };
     tokio::join!(join_pair(0), join_pair(1), join_pair(2), join_pair(3));
+    tokio::time::timeout(WAIT, async {
+        while !state.sessions.is_empty()
+            || !state.rooms.live().is_empty()
+            || state.budgets.outboxes.used() != 0
+            || state.budgets.resume.used() != 0
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("all rooms, sessions and queue charges must be released");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
