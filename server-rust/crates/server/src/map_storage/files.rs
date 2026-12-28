@@ -218,6 +218,35 @@ mod tests {
         assert_eq!(partial.headers()[header::CONTENT_LENGTH], "3");
         assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 1-3/5");
         assert!(partial.bytes().await.unwrap().is_empty());
+        for method in [Method::GET, Method::HEAD] {
+            for (name, value) in [
+                (header::IF_MATCH, etag),
+                (header::IF_MATCH, r#""old""#),
+                (header::IF_UNMODIFIED_SINCE, "Wed, 21 Oct 2015 07:28:00 GMT"),
+            ] {
+                let failed = http
+                    .request(method.clone(), &url)
+                    .header(name, value)
+                    .header(header::RANGE, "bytes=99-")
+                    .header(header::IF_NONE_MATCH, "*")
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(failed.status(), 412);
+                assert_eq!(failed.headers()[header::CACHE_CONTROL], "no-store");
+                assert!(failed.bytes().await.unwrap().is_empty());
+            }
+        }
+        let current = http
+            .get(&url)
+            .header(header::IF_MATCH, "*")
+            .header(header::IF_UNMODIFIED_SINCE, "Wed, 21 Oct 2015 07:28:00 GMT")
+            .header(header::RANGE, "bytes=1-2")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(current.status(), 206);
+        assert_eq!(current.bytes().await.unwrap(), "ir");
         let strong = etag.strip_prefix("W/").unwrap();
         for request in [
             http.get(&url).header(header::IF_NONE_MATCH, etag).header(header::RANGE, "bytes=1-3"),

@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import {
     S3ServiceException,
     type GetObjectCommandInput,
@@ -7,7 +8,23 @@ import {
 } from "@aws-sdk/client-s3";
 import type { Response } from "express";
 import { mime } from "../Services/Mime";
-import { matchesVersion, notModified, selectDownload, setDownloadLength, type Span } from "./DownloadRange";
+import {
+    matchesVersion,
+    endConditionalDownload,
+    requiresVersion,
+    selectDownload,
+    setDownloadLength,
+    type Span,
+} from "./DownloadRange";
+
+// Before pipeline takes ownership, aborting the socket can emit ECONNRESET on
+// the SDK checksum stream. No downstream consumer exists for this discarded body.
+export function discardDownload(result: GetObjectOutput, controller: AbortController): void {
+    const body = result.Body;
+    if (body instanceof Readable) body.once("error", () => undefined);
+    controller.abort();
+    if (body instanceof Readable) body.destroy();
+}
 
 function setMetadata(res: Response, key: string, object: HeadObjectOutput): void {
     res.set("Accept-Ranges", "bytes");
@@ -27,7 +44,8 @@ export async function downloadObject(
     const input = {
         Bucket: bucket,
         Key: key,
-        IfNoneMatch: res.req.get("If-None-Match")?.replace(/(^|,\s*)W\//g, "$1"),
+        // Keep the metadata available until we have checked higher-priority preconditions.
+        IfNoneMatch: requiresVersion(res) ? undefined : res.req.get("If-None-Match")?.replace(/(^|,\s*)W\//g, "$1"),
     };
     const range = res.req.get("Range");
     const head = res.req.method === "HEAD";
@@ -73,7 +91,7 @@ async function fetchRange(
             return result;
         }
         // Release a stale slice before fetching the replacement, even with a one-socket pool.
-        slice.abort();
+        discardDownload(result, slice);
     } catch (error) {
         if (!(error instanceof S3ServiceException) || ![412, 416].includes(error.$metadata.httpStatusCode ?? 0)) {
             throw error;
@@ -84,10 +102,7 @@ async function fetchRange(
 
 export function prepareDownload(res: Response, key: string, result: GetObjectOutput): boolean {
     setMetadata(res, key, result);
-    if (notModified(res, result)) {
-        res.status(304).end();
-        return false;
-    }
+    if (endConditionalDownload(res, result)) return false;
     if (result.ContentLength !== undefined) res.set("Content-Length", String(result.ContentLength));
     if (result.ContentRange) {
         res.status(206);

@@ -19,7 +19,7 @@ import type ZipStream from "zip-stream";
 import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
-import { downloadObject, prepareDownload } from "./S3Download";
+import { discardDownload, downloadObject, prepareDownload } from "./S3Download";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { finishWrites } from "./StorageWrites";
 import { S3Archive, assertPublicKey, isRecoveryKey, copyObject, rejectedByBucket } from "./S3Archive";
@@ -284,7 +284,7 @@ export class S3FileSystem implements FileSystemInterface {
             .then((result) => {
                 if (!result) return;
                 if (res.destroyed || !prepareDownload(res, virtualPath, result)) {
-                    controller.abort();
+                    discardDownload(result, controller);
                     return;
                 }
                 if (!(result.Body instanceof Readable)) {

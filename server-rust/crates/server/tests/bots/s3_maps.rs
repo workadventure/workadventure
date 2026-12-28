@@ -308,6 +308,44 @@ async fn s3_head_reads_only_metadata_and_applies_conditions_before_ranges() {
 }
 
 #[tokio::test]
+async fn s3_preconditions_take_priority_over_cache_hits_and_byte_ranges() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("clip.mp4".into(), b"abcd".to_vec());
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let url = format!("{maps}/clip.mp4");
+    for method in [Method::GET, Method::HEAD] {
+        for (name, value) in [
+            (header::IF_MATCH, r#"W/"fixture""#),
+            (header::IF_MATCH, r#""stale""#),
+            (header::IF_UNMODIFIED_SINCE, "Wed, 21 Oct 2015 07:27:59 GMT"),
+        ] {
+            let failed = http
+                .request(method.clone(), &url)
+                .header(name, value)
+                .header(header::IF_NONE_MATCH, r#""fixture""#)
+                .header(header::RANGE, "bytes=1-2")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(failed.status(), 412);
+            assert_eq!(failed.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(!failed.headers().contains_key(header::CONTENT_RANGE));
+            assert!(failed.bytes().await.unwrap().is_empty());
+        }
+        let ok = http
+            .request(method, &url)
+            .header(header::IF_MATCH, r#""old", "fixture""#)
+            .header(header::IF_UNMODIFIED_SINCE, "Wed, 21 Oct 2015 07:27:59 GMT")
+            .header(header::RANGE, "bytes=1-2")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), 206);
+        assert_eq!(ok.headers()[header::CONTENT_RANGE], "bytes 1-2/4");
+    }
+}
+
+#[tokio::test]
 async fn s3_merges_adjacent_ranges_but_serves_disjoint_ranges_in_full() {
     let (maps, _, bucket) = setup().await;
     bucket.lock().insert("movie.mp4".into(), b"abcd".to_vec());

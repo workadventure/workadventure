@@ -198,8 +198,8 @@ fn object_response(
     let h = response.headers_mut();
     *h = object_headers(path, object.e_tag(), object.expires_string(), object.last_modified(), object.content_type());
     // Some providers ignore lists of ETags. Check the returned version before streaming.
-    if not_modified(headers, h, object.last_modified()) {
-        *response.status_mut() = StatusCode::NOT_MODIFIED;
+    if let Some(status) = read_condition(headers, h, object.last_modified()) {
+        *response.status_mut() = status;
         return response;
     }
     if let Some(len) = object.content_length().filter(|n| *n >= 0) {
@@ -217,21 +217,47 @@ fn object_response(
     response
 }
 
-/// If-None-Match takes precedence over If-Modified-Since, including when no tag matches.
-/// HTTP dates have second precision even when the filesystem records subsecond writes.
-fn not_modified(headers: &HeaderMap, metadata: &HeaderMap, modified: Option<&DateTime>) -> bool {
-    if headers.contains_key(header::IF_NONE_MATCH) {
-        let current =
-            metadata.get(header::ETAG).and_then(|v| v.to_str().ok()).map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
-        return request_tags(headers)
-            .is_some_and(|tags| tags == "*" || tags.split(',').map(str::trim).any(|tag| Some(tag) == current));
+fn condition_date(headers: &HeaderMap, name: header::HeaderName) -> Option<i64> {
+    let mut values = headers.get_all(name).iter();
+    let date = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
     }
-    let dates = headers.get_all(header::IF_MODIFIED_SINCE);
-    let mut values = dates.iter();
-    let Some(date) = values.next().and_then(|v| v.to_str().ok()) else { return false };
-    values.next().is_none()
-        && DateTime::from_str(date, DateTimeFormat::HttpDate)
-            .is_ok_and(|since| modified.is_some_and(|time| time.secs() <= since.secs()))
+    DateTime::from_str(date, DateTimeFormat::HttpDate).ok().map(|date| date.secs())
+}
+
+fn requires_version(headers: &HeaderMap) -> bool {
+    headers.contains_key(header::IF_MATCH) || headers.contains_key(header::IF_UNMODIFIED_SINCE)
+}
+
+/// A failed version requirement takes precedence over a cache hit and any requested range.
+fn read_condition(headers: &HeaderMap, metadata: &mut HeaderMap, modified: Option<&DateTime>) -> Option<StatusCode> {
+    let current = metadata.get(header::ETAG).and_then(|v| v.to_str().ok());
+    let failed = if headers.contains_key(header::IF_MATCH) {
+        !headers
+            .get_all(header::IF_MATCH)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .any(|tag| tag == "*" || (tag.starts_with('"') && Some(tag) == current))
+    } else {
+        condition_date(headers, header::IF_UNMODIFIED_SINCE)
+            .is_some_and(|since| modified.is_some_and(|time| time.secs() > since))
+    };
+    if failed {
+        metadata.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Some(StatusCode::PRECONDITION_FAILED);
+    }
+    let cached = if headers.contains_key(header::IF_NONE_MATCH) {
+        let weak = current.map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
+        request_tags(headers)
+            .is_some_and(|tags| tags == "*" || tags.split(',').map(str::trim).any(|tag| Some(tag) == weak))
+    } else {
+        condition_date(headers, header::IF_MODIFIED_SINCE)
+            .is_some_and(|since| modified.is_some_and(|time| time.secs() <= since))
+    };
+    cached.then_some(StatusCode::NOT_MODIFIED)
 }
 
 fn range_headers(h: &mut HeaderMap, range: Ranged, len: usize) -> (StatusCode, usize) {
@@ -259,8 +285,8 @@ async fn select_object(
     let object = objects.head(path).await?;
     let mut h =
         object_headers(path, object.e_tag(), object.expires_string(), object.last_modified(), object.content_type());
-    if not_modified(headers, &h, object.last_modified()) {
-        return Ok(((StatusCode::NOT_MODIFIED, h).into_response(), Ranged::Whole));
+    if let Some(status) = read_condition(headers, &mut h, object.last_modified()) {
+        return Ok(((status, h).into_response(), Ranged::Whole));
     }
     let len = object.content_length().and_then(|n| usize::try_from(n).ok()).ok_or(StatusCode::BAD_GATEWAY)?;
     let range = requested_range(headers, &h).map_or(Ranged::Whole, |r| byte_range(r, len));
@@ -275,7 +301,8 @@ async fn serve_object(
     method: &Method,
     headers: &HeaderMap,
 ) -> Result<Response, StatusCode> {
-    let tags = request_tags(headers);
+    // S3 can answer 304 without exposing the metadata needed to check If-Match first.
+    let tags = if requires_version(headers) { None } else { request_tags(headers) };
     let raw = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).filter(|r| r.starts_with("bytes="));
     // S3 only accepts one range. Merge adjacent spans using the object's actual size.
     let mut expected_span = None;
@@ -311,7 +338,7 @@ async fn serve_object(
             }
             Err(StatusCode::RANGE_NOT_SATISFIABLE) => {
                 let (head, _) = select_object(objects, path, headers).await?;
-                if matches!(head.status(), StatusCode::NOT_MODIFIED | StatusCode::RANGE_NOT_SATISFIABLE) {
+                if !head.status().is_success() {
                     return Ok(head);
                 }
             }
@@ -352,7 +379,7 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
     };
     if let Some(objects) = &state.storage.objects {
         let mut response = match serve_object(objects, path, method, headers).await {
-            Ok(response) if response.status() == StatusCode::RANGE_NOT_SATISFIABLE => return response,
+            Ok(response) if response.status().is_client_error() => return response,
             Ok(response) => response,
             Err(StatusCode::NOT_FOUND) => return not_found(),
             Err(StatusCode::NOT_MODIFIED) => StatusCode::NOT_MODIFIED.into_response(),
@@ -389,8 +416,10 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
     if let Some(value) = last_modified {
         h.insert(header::LAST_MODIFIED, value);
     }
-    if matches!(*method, Method::GET | Method::HEAD) && not_modified(headers, h, modified.as_ref()) {
-        *response.status_mut() = StatusCode::NOT_MODIFIED;
+    if matches!(*method, Method::GET | Method::HEAD)
+        && let Some(status) = read_condition(headers, h, modified.as_ref())
+    {
+        *response.status_mut() = status;
         return response;
     }
     let range = requested_range(headers, h).map_or(Ranged::Whole, |r| byte_range(r, len));

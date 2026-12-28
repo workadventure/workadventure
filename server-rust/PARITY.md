@@ -1206,8 +1206,16 @@ non-ASCII names and literal percent signs. The root download remains `map.zip`.
 `download_names_preserve_quoted_and_unicode_directories` checks the HTTP header
 and reads an entry from each returned archive.
 
-Disk and S3 GET and HEAD requests evaluate `If-None-Match` before `If-Modified-Since` and before byte ranges.
-Matching requests return 304. HEAD computes range headers without reading file contents.
+Disk and S3 GET and HEAD requests check `If-Match` first, or
+`If-Unmodified-Since` when `If-Match` is absent. Disk ETags are weak, so
+only `If-Match: *` succeeds for an existing disk file. A failed precondition
+returns an empty 412 with `Cache-Control: no-store` even on a cache hit or
+an unsatisfiable range. The servers then evaluate `If-None-Match` before
+`If-Modified-Since` and before byte ranges. Matching cache validators
+return 304. HEAD computes range headers without reading file contents.
+Both servers passed 28 GET and HEAD checks against the same MinIO bucket.
+The TypeScript adapter handles a possible checksum stream reset when it
+aborts a rejected S3 body before handing it to the response pipeline.
 Disk downloads read at most 64 KiB per chunk from the same open file used for
 the headers. Replacing the path leaves an ongoing download on the original
 version. Truncating the open file interrupts the body. Dropping the response

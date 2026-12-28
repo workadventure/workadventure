@@ -73,6 +73,21 @@ describe("S3FileSystem", () => {
             expect(invalid.status).toBe(416);
             expect(invalid.headers.get("content-range")).toBe("bytes */10");
             expect(invalid.headers.get("cache-control")).toBe("no-store");
+            const rejected = await request("bytes=99-", { "If-Match": 'W/"v1"', "If-None-Match": '"v1"' });
+            expect(rejected.status).toBe(412);
+            expect(rejected.headers.get("cache-control")).toBe("no-store");
+            const older = await request(
+                "bytes=1-2",
+                { "If-Unmodified-Since": "Sun, 31 Dec 2023 23:59:59 GMT" },
+                "HEAD",
+            );
+            expect(older.status).toBe(412);
+            const valid = await request(
+                "bytes=1-2",
+                { "If-Match": '"old", "v1"', "If-Unmodified-Since": "Sun, 31 Dec 2023 23:59:59 GMT" },
+                "HEAD",
+            );
+            expect(valid.status).toBe(206);
             expect(reads).toEqual([]);
             await Promise.all(
                 ['"v1"', modified].map(async (validator) => {
@@ -97,6 +112,9 @@ describe("S3FileSystem", () => {
             const disjoint = await request("bytes=0-1,8-9");
             expect(disjoint.status).toBe(200);
             expect(await disjoint.text()).toBe("0123456789");
+            const raced = await request("bytes=5-", { "If-Match": '"v1"' }, "GET", "race.mp3");
+            expect(raced.status).toBe(412);
+            expect(await raced.text()).toBe("");
             const changed = await request("bytes=5-", { "If-Range": '"v1"' }, "GET", "race.mp3");
             expect(changed.status).toBe(200);
             expect(changed.headers.get("etag")).toBe('"v2"');
@@ -237,6 +255,19 @@ describe("S3FileSystem", () => {
                 expect.anything(),
             );
             expect(status).toBe(304);
+        });
+
+        it("handles a checksum stream reset when discarding an unmatched object", async () => {
+            const body = new PassThrough();
+            const getObject = vi.fn((_input: unknown, opts?: { abortSignal?: AbortSignal }) => {
+                opts?.abortSignal?.addEventListener("abort", () => body.destroy(new Error("aborted")));
+                return Promise.resolve({ Body: body, ETag: '"current"' });
+            });
+            const { status } = await fetchFromS3FileSystem(getObject as unknown as S3["getObject"], "asset.mp3", {
+                "If-Match": '"old"',
+            });
+            expect(status).toBe(412);
+            expect(body.destroyed).toBe(true);
         });
 
         it("answers 304 itself (without reading the body) when S3 ignores If-None-Match", async () => {

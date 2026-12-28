@@ -158,15 +158,6 @@ export class DiskFileSystem implements FileSystemInterface {
             // Use the same weak validator as Express and the Rust map server.
             const tag = `"${stat.size.toString(16)}-${stat.mtime.getTime().toString(16)}"`;
             const modified = stat.mtime.toUTCString();
-            const match = res.req.get("If-Match");
-            const since = res.req.get("If-Unmodified-Since");
-            const failed = match
-                ? match !== "*" && !match.split(",").some((item) => item.trim().replace(/^W\//, "") === tag)
-                : since && Date.parse(modified) > Date.parse(since);
-            if (failed) {
-                res.status(412).end();
-                return;
-            }
             const version = { ETag: "W/" + tag, LastModified: stat.mtime };
             res.set("ETag", version.ETag);
             res.set("Last-Modified", modified);

@@ -75,6 +75,22 @@ describe("disk downloads", () => {
         expect((await fetch(new URL("/.hidden", url))).status).toBe(404);
     });
 
+    it("requires a strong match before checking freshness or a range", async () => {
+        const head = await fetch(url, { method: "HEAD" });
+        const tag = head.headers.get("etag")!;
+        const old = "Wed, 21 Oct 2015 07:28:00 GMT";
+        const failed = await fetch(url, { headers: { "If-Match": tag, "If-None-Match": "*", Range: "bytes=99-" } });
+        expect(failed.status).toBe(412);
+        expect(failed.headers.get("cache-control")).toBe("no-store");
+        const stale = await fetch(url, { method: "HEAD", headers: { "If-Unmodified-Since": old } });
+        expect(stale.status).toBe(412);
+        const current = await fetch(url, {
+            headers: { "If-Match": "*", "If-Unmodified-Since": old, Range: "bytes=2-3" },
+        });
+        expect(current.status).toBe(206);
+        expect(await current.text()).toBe("23");
+    });
+
     it("preserves restricted file permissions and removes failed staging files", async () => {
         const path = join(root, "clip.mp3");
         await chmod(path, 0o600);

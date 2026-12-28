@@ -31,7 +31,7 @@ export function matchesVersion(validator: string | undefined, object: Version): 
     );
 }
 
-export function notModified(res: Response, object: Version): boolean {
+function notModified(res: Response, object: Version): boolean {
     const tags = res.req.get("If-None-Match");
     if (tags !== undefined) {
         return (
@@ -47,14 +47,46 @@ export function notModified(res: Response, object: Version): boolean {
     );
 }
 
+export function requiresVersion(res: Response): boolean {
+    return res.req.get("If-Match") !== undefined || res.req.get("If-Unmodified-Since") !== undefined;
+}
+
+function preconditionFailed(res: Response, version: Version): boolean {
+    const match = res.req.get("If-Match");
+    if (match !== undefined) {
+        // A weak disk ETag permits revalidation but cannot establish a strong match.
+        return (
+            match !== "*" &&
+            !match.split(",").some((item) => {
+                const tag = item.trim();
+                return tag.startsWith('"') && tag === version.ETag;
+            })
+        );
+    }
+    const since = res.req.get("If-Unmodified-Since");
+    return (
+        !!since &&
+        !!version.LastModified &&
+        Math.floor(version.LastModified.getTime() / 1000) > Math.floor(Date.parse(since) / 1000)
+    );
+}
+
+export function endConditionalDownload(res: Response, version: Version): boolean {
+    if (preconditionFailed(res, version)) {
+        res.set("Cache-Control", "no-store");
+        res.status(412).end();
+        return true;
+    }
+    if (!notModified(res, version)) return false;
+    if (version.ETag) res.set("ETag", version.ETag);
+    if (version.LastModified) res.set("Last-Modified", version.LastModified.toUTCString());
+    res.status(304).end();
+    return true;
+}
+
 // A completed response returns undefined so the caller never opens a body stream.
 export function selectDownload(res: Response, version: Version, size: number): Span | "whole" | undefined {
-    if (notModified(res, version)) {
-        if (version.ETag) res.set("ETag", version.ETag);
-        if (version.LastModified) res.set("Last-Modified", version.LastModified.toUTCString());
-        res.status(304).end();
-        return;
-    }
+    if (endConditionalDownload(res, version)) return;
     const range = res.req.get("Range");
     const span =
         range?.startsWith("bytes=") && matchesVersion(res.req.get("If-Range"), version)
