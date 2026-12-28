@@ -1,5 +1,5 @@
 import { fileURLToPath } from "url";
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import Dockerode from "dockerode";
 import { play_url } from "./urls";
@@ -73,12 +73,35 @@ function devTraefik(action: "stop" | "start" | "restart"): boolean {
     return true;
 }
 
+function backService(): "play" | "back" {
+    const files = process.env.OVERRIDE_DOCKER_COMPOSE?.split(/\s+/) ?? [];
+    return files.some((file) => file.split("/").pop() === "docker-compose.server.yml") ? "play" : "back";
+}
+
+/** Resolve the service in the same Compose project and overrides used for the restart. */
+export function composeContainerId(service: "play" | "back" | "redis"): string {
+    const target = service === "back" ? backService() : service;
+    const id = dockerCompose(`ps -q ${target}`).toString().trim();
+    if (!/^[a-f0-9]{12,64}$/.test(id)) {
+        throw new Error(`Expected one running ${target} container in the test stack`);
+    }
+    return id;
+}
+
+/** The room actor can serve pending writes from memory while Redis is still reconnecting. */
+export function readStoredRoomVariable(room: string, name: string): string {
+    const redis = composeContainerId("redis");
+    return execFileSync("docker", ["exec", redis, "redis-cli", "--raw", "HGET", room, name], {
+        encoding: "utf8",
+    }).trimEnd();
+}
+
 export async function rebootBack(): Promise<void> {
     if (process.env.DEV_REBOOT_BACK) {
         execSync(process.env.DEV_REBOOT_BACK);
         return;
     }
-    dockerCompose("up --force-recreate -d back");
+    dockerCompose(`up --force-recreate -d --wait ${backService()}`);
 }
 
 export function rebootTraefik(): void {
