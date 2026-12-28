@@ -119,6 +119,10 @@ export default {
             text: "Fai clic su questo pulsante o premi {keys}. Chi accetta cammina con te.",
             textWithoutKey: "Fai clic su questo pulsante. Chi accetta cammina con te.",
         },
+        resize: {
+            title: "Ingrandisci i video",
+            text: "Trascina questa maniglia verso il basso per dare più spazio ai video.",
+        },
     },
     mapEditor: {
         selectObject: {

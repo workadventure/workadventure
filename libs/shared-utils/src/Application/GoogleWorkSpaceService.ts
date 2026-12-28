@@ -35,42 +35,35 @@ export function getGoogleWorkSpaceEmbedUrl(url: URL): string {
     return url.toString();
 }
 
-// create function to validate google docs link
 export const validateGoogleDocsLink = (url: URL) => {
     if (!isGoogleDocsLink(url)) throw new GoogleDocsException();
 };
 
-// create function to check if the link is a Google Docs link
 export const isGoogleDocsLink = (url: URL): boolean => {
     return url.toString().indexOf("/document/") > -1;
 };
 
-// create function to validate google sheet link
 export const validateGoogleSheetLink = (url: URL) => {
     if (!isGoogleSheetsLink(url)) throw new GoogleSheetsException();
 };
 
-// create function to check if the link is a Google Sheets link
 export const isGoogleSheetsLink = (url: URL): boolean => {
     return url.toString().indexOf("/spreadsheets/") > -1;
 };
 
-// create function to validate google sheet link
 export const validateGoogleSlideLink = (url: URL) => {
     if (!isGoogleSlidesLink(url)) throw new GoogleSlidesException();
 };
 
-// create function to check if the link is a Google Slides link
 export const isGoogleSlidesLink = (url: URL): boolean => {
     return url.toString().indexOf("/presentation/") > -1;
 };
 
-// create function to check if the Google WorkSpace link in parameter is embedable or not
 export const isEmbedableGooglWorkSapceLink = (url: URL): boolean => {
     return url.searchParams.get("embedded") === "true";
 };
 
-// create function get basic url of Google WorkSpace link
+// Returns the link without the parameter added by getGoogleWorkSpaceEmbedUrl
 export const getGoogleWorkSpaceBasicUrl = (url: URL): string => {
     if (!isEmbedableGooglWorkSapceLink(url)) return url.toString();
     url.searchParams.delete("embedded");
@@ -208,7 +201,7 @@ export const initGooglePicker = (
                     } catch (e) {
                         reject(asError(e));
                     }
-                }, // defined later
+                },
             })
             .requestAccessToken({ prompt: "consent" });
     });

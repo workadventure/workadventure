@@ -117,6 +117,10 @@ export default {
             text: "Klik op deze knop of druk op {keys}. Wie accepteert, loopt met je mee.",
             textWithoutKey: "Klik op deze knop. Wie accepteert, loopt met je mee.",
         },
+        resize: {
+            title: "Maak de video's groter",
+            text: "Sleep deze greep omlaag om de video's meer ruimte te geven.",
+        },
     },
     mapEditor: {
         selectObject: {

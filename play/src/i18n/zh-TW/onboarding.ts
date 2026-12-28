@@ -112,6 +112,10 @@ export default {
             text: "點選此按鈕，或按 {keys}。接受的人會跟您一起走。",
             textWithoutKey: "點選此按鈕。接受的人會跟您一起走。",
         },
+        resize: {
+            title: "放大視訊",
+            text: "向下拖曳此控點，讓視訊有更多空間。",
+        },
     },
     mapEditor: {
         selectObject: {

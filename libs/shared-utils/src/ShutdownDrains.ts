@@ -2,19 +2,14 @@
  * Where services say "I hold something in memory that must reach its destination
  * before this process exits".
  *
- * A server would otherwise name each drainable service, import it and hand-write its
- * drain-then-stop pair, so adding one meant editing a file that has nothing to do
- * with it — and forgetting to meant losing its buffer on every deploy, silently.
- * A service now registers itself where it is built.
+ * A service registers itself where it is built, so the server does not have to name
+ * each one. A service that does not register silently loses its buffer on every deploy.
  *
  * Shared by the back and the pusher: both hold analytics in memory that a deploy
  * would otherwise throw away, and the registry has nothing process-specific in it.
  *
  * Registration only records the callback: nothing runs until `runDrains` is
- * called. That ordering is the point. The previous version built an array of
- * already-started promises, so the drains began the moment the array literal was
- * evaluated — harmless there because the array was built inside the signal
- * handler, but a trap for anyone who moved it.
+ * called.
  */
 type DrainableService = {
     name: string;

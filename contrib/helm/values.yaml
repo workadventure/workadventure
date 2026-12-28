@@ -194,7 +194,7 @@ play:
   replicaCount: 1
 
   image:
-    repository: thecodingmachine/workadventure-play
+    repository: ghcr.io/workadventure/play
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is appVersion.
     tag: ""
@@ -387,7 +387,7 @@ back:
   replicaCount: 1
 
   image:
-    repository: thecodingmachine/workadventure-back
+    repository: ghcr.io/workadventure/back
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is appVersion.
     tag: ""
@@ -479,7 +479,7 @@ maps:
   replicaCount: 1
 
   image:
-    repository: thecodingmachine/workadventure-maps
+    repository: ghcr.io/workadventure/maps
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is appVersion.
     tag: ""
@@ -620,7 +620,7 @@ mapstorage:
   replicaCount: 1
 
   image:
-    repository: thecodingmachine/workadventure-map-storage
+    repository: ghcr.io/workadventure/map-storage
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is appVersion.
     tag: ""

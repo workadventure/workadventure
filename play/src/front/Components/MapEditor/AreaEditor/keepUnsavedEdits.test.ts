@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepUnsavedEdits } from "./keepUnsavedEdits";
+import { isUnchanged, keepUnsavedEdits } from "./keepUnsavedEdits";
 
 describe("keepUnsavedEdits", () => {
     const docs = { id: "docs", link: "" };
@@ -29,5 +29,18 @@ describe("keepUnsavedEdits", () => {
 
         expect(result).toEqual([sheets]);
         expect(result[0]).not.toBe(sheets);
+    });
+});
+
+describe("isUnchanged", () => {
+    const saved = { id: "site", type: "openWebsite", link: "https://workadventu.re", newTab: false };
+
+    it("finds nothing to save in a property its editor only re-checked", () => {
+        expect(isUnchanged(saved, { ...saved, buttonLabel: undefined })).toBe(true);
+    });
+
+    it("saves a changed property", () => {
+        expect(isUnchanged(saved, { ...saved, newTab: true })).toBe(false);
+        expect(isUnchanged(saved, { ...saved, policy: "fullscreen" })).toBe(false);
     });
 });

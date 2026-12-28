@@ -120,6 +120,10 @@ const onboarding: DeepPartial<Translation["onboarding"]> = {
             text: "Nhấp vào nút này hoặc nhấn {keys}. Những ai chấp nhận sẽ đi cùng bạn.",
             textWithoutKey: "Nhấp vào nút này. Những ai chấp nhận sẽ đi cùng bạn.",
         },
+        resize: {
+            title: "Phóng to video",
+            text: "Kéo tay cầm này xuống để video có thêm không gian.",
+        },
     },
     mapEditor: {
         selectObject: {

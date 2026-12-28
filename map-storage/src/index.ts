@@ -9,7 +9,7 @@ import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
 import { mapStorageServer } from "./MapStorageServer";
 
-import { proxyFiles } from "./FileFetcher/FileFetcher";
+import { notFound, proxyFiles } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
 import { passportStrategies } from "./Services/Authentication";
@@ -200,6 +200,9 @@ if (fs.existsSync("dist-ui")) {
         res.sendFile("index.html", { root: "dist-ui" });
     });
 }
+
+// No route served the request.
+app.use(notFound);
 
 // Error-handling middlewares. They must be registered last, after all routes.
 

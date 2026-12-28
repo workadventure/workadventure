@@ -21,7 +21,7 @@ Please note that [access to the map editor](../index.md) is required to perform 
 ![](../../images/editor/megaphone_speaker_1.png)
 
 1. Open the map editor.
-2. Access the "area map editor" section.
+2. Select the "Area editor" tool in the side bar.
 3. Create an area by clicking on the map directly or by selecting a zone.
 4. Click on the "podium" icon.
 

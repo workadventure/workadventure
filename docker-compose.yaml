@@ -1,6 +1,6 @@
 services:
   reverse-proxy:
-    image: traefik:v3.6.1
+    image: ghcr.io/traefik/traefik:v3.6.1
     expose:
       - "8080"
     ports:
@@ -215,7 +215,7 @@ services:
       - "traefik.http.services.play-ws.loadbalancer.sticky.cookie.sameSite=lax"
 
   maps:
-    image: thecodingmachine/php:8.1-v4-apache-node12
+    image: ghcr.io/thecodingmachine/php:8.6-v5-apache-node24
     environment:
       DEBUG_MODE: "$DEBUG_MODE"
       HOST: "0.0.0.0"
@@ -266,6 +266,8 @@ services:
       NODE_ENV: development
       STORE_VARIABLES_FOR_LOCAL_MAPS: "true"
       PROMETHEUS_AUTHORIZATION_TOKEN: "$PROMETHEUS_AUTHORIZATION_TOKEN"
+      # IPv4 only, for machines without IPv6: the default, "[::]", stops the server there
+      GRPC_BIND_HOST: "0.0.0.0"
       MAP_STORAGE_URL: "map-storage:50053"
       PUBLIC_MAP_STORAGE_URL: "http://map-storage.workadventure.localhost"
       INTERNAL_MAP_STORAGE_URL: "http://map-storage:3000"
@@ -306,6 +308,8 @@ services:
       AUTHENTICATION_PASSWORD: "password"
       ENABLE_BEARER_AUTHENTICATION: "true"
       AUTHENTICATION_TOKEN: "123"
+      # IPv4 only, for machines without IPv6: the default, "[::]", stops the server there
+      GRPC_BIND_HOST: "0.0.0.0"
       API_URL: back:50051
       # Sentry integration
       SENTRY_DSN: ${SENTRY_DSN_MAPSTORAGE:-}
@@ -349,7 +353,7 @@ services:
       - ./libs:/usr/src/libs
 
   redis:
-    image: redis:6
+    image: ghcr.io/redis/docker-library-redis:6
 
   redisinsight:
     image: redislabs/redisinsight:latest
@@ -416,7 +420,7 @@ services:
               },
               {
                 "Type": "email",
-                "Value": "john.doe@example.com",
+                "Value": "user1@example.com",
                 "ValueType": "string"
               },
               {
@@ -495,7 +499,7 @@ services:
     # flag even over http: Chromium and Firefox accept them on *.localhost, WebKit (Safari) drops them, so the chat's
     # Matrix login does not complete in Safari on this http stack. The e2e tests skip WebKit for the @matrix specs.
     # Fixed upstream by https://github.com/element-hq/synapse/pull/19309 once it is merged.
-    image: matrixdotorg/synapse:v1.166.0
+    image: ghcr.io/element-hq/synapse:v1.166.0
     entrypoint: /data/start.sh
     labels:
       - "traefik.enable=true"

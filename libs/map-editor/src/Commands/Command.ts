@@ -9,5 +9,4 @@ export abstract class Command {
     }
 
     public abstract execute(): Promise<void | undefined | WAMFileFormat>;
-    //public abstract undo(): Promise<void>;
 }

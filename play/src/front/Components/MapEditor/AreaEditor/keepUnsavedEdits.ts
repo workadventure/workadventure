@@ -13,3 +13,11 @@ export function keepUnsavedEdits<T extends { id: string }>(saved: T[], lastRead:
         return before && current && deepEqual(before, property) ? current : structuredClone(property);
     });
 }
+
+/**
+ * Whether saving `edited` over `saved` changes nothing. They are compared as the map stores them, in JSON: a key set
+ * to undefined is the same as a missing key.
+ */
+export function isUnchanged(saved: object, edited: object): boolean {
+    return deepEqual(JSON.parse(JSON.stringify(saved)), JSON.parse(JSON.stringify(edited)));
+}

@@ -12,6 +12,7 @@ type FakeMiniWindow = {
 const fake = vi.hoisted(() => ({
     miniWindow: undefined as FakeMiniWindow | undefined,
     main: { minimized: false, focused: true },
+    mainFocusable: [] as boolean[],
     presence: {},
     presenceListener: () => {},
     sent: [] as unknown[],
@@ -78,6 +79,7 @@ vi.mock("./window", () => ({
         isVisible: () => true,
         isMinimized: () => fake.main.minimized,
         isFocused: () => fake.main.focused,
+        setFocusable: (focusable: boolean) => fake.mainFocusable.push(focusable),
         getBounds: () => ({ x: 0, y: 0, width: 1, height: 1 }),
     }),
 }));
@@ -98,6 +100,7 @@ beforeEach(async () => {
     vi.resetModules();
     fake.miniWindow = undefined;
     fake.main = { minimized: false, focused: true };
+    fake.mainFocusable = [];
     fake.presence = { inWorld: true, inMeeting: true, withOthers: true, autoOpenAllowed: true };
     fake.sent = [];
     fake.displays = [1];
@@ -389,6 +392,38 @@ test("closed by hand: the focus its closing gives WA for a few milliseconds is n
     await comeBack();
     await focusTo(null);
     expect(isOpen()).toBe(true);
+});
+
+function onMacOS(): () => void {
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    return () => Object.defineProperty(process, "platform", { value: platform });
+}
+
+test("closed by hand on macOS from another app: the main window cannot take the focus during the close", async () => {
+    const restore = onMacOS();
+    try {
+        await focusTo(null);
+        controller.dismissMiniWindow();
+        expect(fake.mainFocusable).toEqual([false]);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fake.mainFocusable).toEqual([false, true]);
+    } finally {
+        restore();
+    }
+});
+
+test("closed by hand on macOS while in WA: the main window keeps its focus", async () => {
+    const restore = onMacOS();
+    try {
+        controller.toggleMiniWindow();
+        await vi.advanceTimersByTimeAsync(0);
+        controller.dismissMiniWindow();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fake.mainFocusable).toEqual([]);
+    } finally {
+        restore();
+    }
 });
 
 test("closed by hand while in WA: leaving WA again reopens it", async () => {

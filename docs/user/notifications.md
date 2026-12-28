@@ -50,7 +50,7 @@ Some messages appear inside WorkAdventure, whatever the **Notifications** settin
 
 | Sound | When | How to turn it off |
 |---|---|---|
-| Bubble | You, or someone, join or leave your bubble (up to 5 people) | You cannot turn it off; choose **Ding** or **Wobble** in **Bubble sound** in the [Settings](/user/settings#other-settings) |
+| Bubble | You, or someone, join or leave your bubble (up to 5 people) | There is no setting for it, only your status; choose **Ding** or **Wobble** in **Bubble sound** in the [Settings](/user/settings#other-settings) |
 | Meeting room | You, or someone, join or leave your meeting room (up to 5 people); you receive or send a meeting invitation | Your status |
 | New message | A message arrives in a conversation you are not looking at | If you are logged in, **Chat sounds** in the menu, **Chat** tab; or **Mute Room** for one room |
 | Megaphone | Someone starts the megaphone | Chosen by the map creator (see [Megaphone](/map-building/inline-editor/megaphone)) |

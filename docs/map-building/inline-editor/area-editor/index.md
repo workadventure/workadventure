@@ -10,7 +10,7 @@ sidebar_position: 30
 ## Create an area
 To create an area, follow these steps:
 1. Open the map editor.
-2. Access the "area map editor" section.
+2. Select the "Area editor" tool in the side bar.
 ![](../../images/editor/area_editor.png)
 
 3. Create an area by clicking on the map directly or by selecting a zone.
@@ -29,6 +29,7 @@ You can delete an area by clicking on it and then by clicking on the trash icon 
 You can trigger actions when a user enters an area. Available properties:
 - [Start / Exit](entry-exit.md)
 - [Open a link](open-link.md)
+- [Open a file](open-file.md)
 - [Podium/Audience zone](broadcast.md)
 - [Meeting room](meetingRoom.md)
 - [Silent zone](silent.md)

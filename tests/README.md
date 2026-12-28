@@ -9,18 +9,6 @@ npm install
 npx playwright install --with-deps
 ```
 
-## Build typings
-
-In order to remove warnings in your IDE, you need to build the typings from the scripting API.
-
-Run:
-
-```console
-docker compose exec play npm run build-typings
-```
-
-If you change the scripting API, you will need to re-run this command.
-
 ## Build room-api-clients
 ```bash
 cd libs/room-api-clients/room-api-client-js/

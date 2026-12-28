@@ -354,10 +354,23 @@ export function dismissMiniWindow(): void {
     ElectronLog.info(`Mini window closed by hand: ${signalsForLog()}`);
     dismissed = true;
     dismissedAt = Date.now();
+    // On macOS, a click in the mini window activates WA, and closing it then gives the main window the focus,
+    // bringing it over the app the user is in. Unfocusable during the close, it stays where it was.
+    const mainWindow = getWindow();
+    const keepMainInPlace =
+        process.platform === "darwin" && leftApp && !isMainWindowFocused() && mainWindow && !mainWindow.isDestroyed();
+    if (keepMainInPlace) {
+        mainWindow.setFocusable(false);
+    }
     closeMiniWindow();
     updateMiniWindow();
     // Still in WA once the bounce is over: the close is lifted, as when closed from WA.
-    setTimeout(updateMiniWindow, CLOSE_FOCUS_BOUNCE_MS);
+    setTimeout(() => {
+        if (keepMainInPlace && !mainWindow.isDestroyed()) {
+            mainWindow.setFocusable(true);
+        }
+        updateMiniWindow();
+    }, CLOSE_FOCUS_BOUNCE_MS);
 }
 
 export function isMiniWindowVisible(): boolean {

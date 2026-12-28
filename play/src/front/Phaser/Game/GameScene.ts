@@ -3915,7 +3915,7 @@ ${escapedMessage}
     }
 
     public setTileAnimationsPaused(paused: boolean): void {
-        this.gameMapFrontWrapper?.setTileAnimationsPaused(paused);
+        this.gameMapFrontWrapper?.tileAnimations.setPaused(paused);
         if (!paused) {
             this.markDirty();
         }
@@ -3927,7 +3927,7 @@ ${escapedMessage}
 
         this.setTileAnimationsPaused(localUserStore.getDisableAnimations());
 
-        const refreshDelay = this.gameMapFrontWrapper.getTileAnimationRefreshDelay();
+        const refreshDelay = this.gameMapFrontWrapper.tileAnimations.getRefreshDelay();
         if (refreshDelay === undefined) {
             return;
         }
@@ -3936,7 +3936,10 @@ ${escapedMessage}
             delay: refreshDelay,
             loop: true,
             callback: () => {
-                if (!localUserStore.getDisableAnimations()) {
+                if (
+                    !localUserStore.getDisableAnimations() &&
+                    this.gameMapFrontWrapper.tileAnimations.isAnimatedTileInView(this.cameras.main.worldView)
+                ) {
                     this.markDirty();
                 }
             },

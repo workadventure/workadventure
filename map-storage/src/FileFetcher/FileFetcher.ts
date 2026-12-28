@@ -19,6 +19,15 @@ export function isPrivatePath(unescapedPath: string): boolean {
 }
 
 /**
+ * Answers 404 without letting it be cached. proxyFiles sets its Cache-Control (up to a year, immutable) before knowing
+ * whether the file exists: left on the 404, browsers and CDNs would keep answering it once the file is uploaded.
+ */
+export function notFound(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store");
+    res.sendStatus(404);
+}
+
+/**
  * Serves the stored files. "private/" is only served when the route already checked the caller (allowPrivate).
  */
 export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = false } = {}) {
@@ -34,7 +43,7 @@ export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = fal
             return;
         }
         if (!allowPrivate && isPrivatePath(unescapedPath)) {
-            res.sendStatus(404);
+            notFound(req, res);
             return;
         }
 

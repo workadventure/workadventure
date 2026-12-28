@@ -119,6 +119,10 @@ export default {
             text: "Fes clic en aquest botó o prem {keys}. Els qui acceptin caminaran amb tu.",
             textWithoutKey: "Fes clic en aquest botó. Els qui acceptin caminaran amb tu.",
         },
+        resize: {
+            title: "Fes els vídeos més grans",
+            text: "Arrossega aquesta nansa cap avall per donar més espai als vídeos.",
+        },
     },
     mapEditor: {
         selectObject: {

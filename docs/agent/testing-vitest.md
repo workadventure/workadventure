@@ -7,7 +7,7 @@ Vitest test locations vary by package: some are under `tests/`, while others are
 ```bash
 cd play && npm test -- --run tests/front/Utils/TokenBucket.test.ts
 cd back && npm test -- --run tests/CommunicationManager.test.ts
-cd map-storage && npm test -- --run src/Services/tests/LockByKey.test.ts
+cd map-storage && npm test -- --run src/Services/tests/PathMapper.test.ts
 cd libs/map-editor && npm test -- tests/WAMSetting.test.ts
 ```
 

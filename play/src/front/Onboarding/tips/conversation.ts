@@ -216,6 +216,25 @@ export const lockBubbleTip: BuiltinOnboardingItem = {
     ],
 };
 
+export const resizeTip: BuiltinOnboardingItem = {
+    id: "wa.conversation.resize",
+    kind: "tour",
+    title: () => get(LL).onboarding.conversation.resize.title(),
+    // The handle only shows in a conversation, while the user stands still.
+    when: { minDaysSinceFirstVisit: 1, onAnchor: "conversation.resizeHandle" },
+    startWhen: calm,
+    skipIfUsed: ["meeting.camera_layout_resized"],
+    steps: [
+        {
+            type: "popover",
+            anchor: "conversation.resizeHandle",
+            side: "bottom",
+            title: () => get(LL).onboarding.conversation.resize.title(),
+            text: () => get(LL).onboarding.conversation.resize.text(),
+        },
+    ],
+};
+
 export const screenShareTip: BuiltinOnboardingItem = {
     id: "wa.conversation.screenShare",
     kind: "tour",
