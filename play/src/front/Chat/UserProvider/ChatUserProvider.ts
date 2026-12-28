@@ -11,11 +11,9 @@ export class ChatUserProvider implements UserProviderInterface {
         this.users = derived(
             [chat.directRoomsUsers, this._searchText],
             ([users, searchText]) => {
-                return (
-                    users.filter((user) => {
-                        return user?.username?.toLocaleLowerCase().includes(searchText.toLocaleLowerCase());
-                    }) || []
-                );
+                return users.filter((user) => {
+                    return user?.username?.toLocaleLowerCase().includes(searchText.toLocaleLowerCase());
+                });
             },
             [],
         );

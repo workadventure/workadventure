@@ -24,37 +24,23 @@
     let errorName = $state("");
 
     let logo = gameManager.currentStartedRoom.loginSceneLogo ?? logoImg;
-    let legals = gameManager.currentStartedRoom?.legals ?? {};
+    let legals = gameManager.currentStartedRoom.legals ?? {};
 
     const sceneBg = gameManager.currentStartedRoom.backgroundSceneImage ?? bgMap;
 
+    function legalLink(url: string, label: string): string {
+        return `<a href="${encodeURI(url)}" target="_blank" class="text-white no-underline hover:underline bold hover:text-white">${label}</a>`;
+    }
+
     let legalStrings: string[] = [];
-    if (legals?.termsOfUseUrl) {
-        legalStrings.push(
-            '<a href="' +
-                encodeURI(legals.termsOfUseUrl) +
-                '" target="_blank" class="text-white no-underline hover:underline bold hover:text-white">' +
-                $LL.login.termsOfUse() +
-                "</a>",
-        );
+    if (legals.termsOfUseUrl) {
+        legalStrings.push(legalLink(legals.termsOfUseUrl, $LL.login.termsOfUse()));
     }
-    if (legals?.privacyPolicyUrl) {
-        legalStrings.push(
-            '<a href="' +
-                encodeURI(legals.privacyPolicyUrl) +
-                '" target="_blank" class="text-white no-underline hover:underline bold hover:text-white">' +
-                $LL.login.privacyPolicy() +
-                "</a>",
-        );
+    if (legals.privacyPolicyUrl) {
+        legalStrings.push(legalLink(legals.privacyPolicyUrl, $LL.login.privacyPolicy()));
     }
-    if (legals?.cookiePolicyUrl) {
-        legalStrings.push(
-            '<a href="' +
-                encodeURI(legals.cookiePolicyUrl) +
-                '" target="_blank" class="text-white no-underline hover:underline bold hover:text-white">' +
-                $LL.login.cookiePolicy() +
-                "</a>",
-        );
+    if (legals.cookiePolicyUrl) {
+        legalStrings.push(legalLink(legals.cookiePolicyUrl, $LL.login.cookiePolicy()));
     }
 
     let legalString: string | undefined = $state();
