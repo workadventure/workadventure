@@ -21,7 +21,7 @@ import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
 
 /* eslint-disable no-await-in-loop */
 
@@ -48,45 +48,52 @@ export class S3FileSystem implements FileSystemInterface {
         private bucketName: string,
     ) {}
 
-    async deleteFiles(path: string): Promise<void> {
-        if (!path.endsWith("/")) {
-            // The path might be a single file
-            if (await this.isFile(path)) {
-                await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
-                return;
-            }
+    async deleteFiles(path: string, prepare?: PrepareWamDeletion): Promise<void> {
+        if (path && !path.endsWith("/") && (await this.isFile(path))) {
+            const confirmed = path.endsWith(".wam") ? await prepare?.(path) : undefined;
+            await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
+            confirmed?.();
+            return;
         }
 
-        let directory = path;
-
-        if (!directory.endsWith("/")) {
-            directory += "/";
-        }
-
-        // Delete all files in the S3 bucket
-        let listObjectsResponse: ListObjectsV2CommandOutput;
-        let continuationToken: string | undefined;
+        const prefix = path && !path.endsWith("/") ? path + "/" : path;
+        const seen = new Set<string>();
+        let token: string | undefined;
         do {
-            const command: ListObjectsV2CommandInput = {
-                Bucket: this.bucketName,
-                MaxKeys: 1000,
-                Prefix: directory,
-                ContinuationToken: continuationToken,
-            };
-
-            listObjectsResponse = await this.s3.send(new ListObjectsV2Command(command));
-            const objects = listObjectsResponse.Contents;
-
-            if (objects && objects.length > 0) {
-                await this.s3.send(
+            const page: ListObjectsV2CommandOutput = await this.s3.send(
+                new ListObjectsV2Command({
+                    Bucket: this.bucketName,
+                    MaxKeys: 1000,
+                    Prefix: prefix,
+                    ContinuationToken: token,
+                }),
+            );
+            const keys = (page.Contents ?? []).flatMap(({ Key }) => (Key?.startsWith(prefix) ? [Key] : []));
+            if (keys.length) {
+                const confirmations = new Map<string, () => void>();
+                for (const key of keys) {
+                    if (prepare && key.endsWith(".wam")) confirmations.set(key, await prepare(key));
+                }
+                const result = await this.s3.send(
                     new DeleteObjectsCommand({
                         Bucket: this.bucketName,
-                        Delete: { Objects: objects.map((o) => ({ Key: o.Key })) },
+                        Delete: { Objects: keys.map((Key) => ({ Key })) },
                     }),
                 );
+                for (const { Key } of result.Deleted ?? []) {
+                    if (Key) {
+                        confirmations.get(Key)?.();
+                        confirmations.delete(Key);
+                    }
+                }
+                if (result.Errors?.length) throw new Error("S3 deletion failed: " + result.Errors[0].Code);
+                if (confirmations.size) throw new Error("S3 did not confirm every map deletion");
             }
-            continuationToken = listObjectsResponse.NextContinuationToken;
-        } while (listObjectsResponse.IsTruncated);
+            if (!page.IsTruncated) return;
+            token = page.NextContinuationToken;
+            if (!token || seen.has(token)) throw new Error("Invalid S3 continuation token");
+            seen.add(token);
+        } while (token);
     }
 
     private async isFile(path: string): Promise<boolean> {
@@ -94,7 +101,11 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey) {
+            if (
+                e instanceof NoSuchKey ||
+                (e instanceof Error && e.name === "NotFound") ||
+                (e instanceof S3ServiceException && e.$metadata.httpStatusCode === 404)
+            ) {
                 return false;
             }
             throw e;

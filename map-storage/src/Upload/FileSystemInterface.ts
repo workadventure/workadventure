@@ -2,8 +2,11 @@ import type { NextFunction, Response } from "express";
 import type ZipStream from "zip-stream";
 import type * as unzipper from "unzipper";
 
+/** Read the WAM before removal and return a callback for a confirmed deletion. */
+export type PrepareWamDeletion = (key: string) => Promise<() => void>;
+
 export interface FileSystemInterface {
-    deleteFiles(path: string): Promise<void>;
+    deleteFiles(path: string, prepare?: PrepareWamDeletion): Promise<void>;
 
     deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void>;
 

@@ -6,22 +6,50 @@ import type * as unzipper from "unzipper";
 import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
 
-    async deleteFiles(path: string): Promise<void> {
-        const fullPath = this.getFullPath(path);
-        if (await fs.pathExists(fullPath)) {
-            if (path === "/" || path === "" || path === "./") {
-                // Special case: if root dir, empty the directory but don't try to remove it (we might not have the right to do so)
-                await fs.emptyDir(fullPath);
-            } else {
-                await fs.rm(fullPath, { recursive: true, force: true });
+    async deleteFiles(key: string, prepare?: PrepareWamDeletion): Promise<void> {
+        const target = this.getFullPath(key);
+        const root = path.resolve(this.baseDirectory);
+        if (!(await fs.pathExists(root))) return;
+        const absoluteRoot = await fs.realpath(root);
+        if (target !== root) {
+            const parent = await fs.realpath(path.dirname(target)).catch((error: unknown) => {
+                if (NodeError.safeParse(error).data?.code === "ENOENT") return undefined;
+                throw error;
+            });
+            if (!parent) return;
+            if (parent !== path.resolve(absoluteRoot, path.relative(root, path.dirname(target)))) {
+                throw new Error("Cannot delete through a symbolic link");
             }
         }
+        const file = path.resolve(absoluteRoot, path.relative(root, target));
+        const stat = await fs.lstat(file).catch((error: unknown) => {
+            if (NodeError.safeParse(error).data?.code === "ENOENT") return undefined;
+            throw error;
+        });
+        if (!stat || (key.endsWith("/") && !stat.isDirectory())) return;
+        await this.removeEntry(absoluteRoot, file, prepare);
+    }
+
+    private async removeEntry(root: string, file: string, prepare?: PrepareWamDeletion): Promise<void> {
+        const stat = await fs.lstat(file);
+        if (stat.isDirectory()) {
+            for (const name of await fs.readdir(file)) {
+                // eslint-disable-next-line no-await-in-loop
+                await this.removeEntry(root, path.join(file, name), prepare);
+            }
+            if (file !== root) await fs.rmdir(file);
+            return;
+        }
+        const confirmed =
+            stat.isFile() && file.endsWith(".wam") ? await prepare?.(path.relative(root, file)) : undefined;
+        await fs.unlink(file);
+        confirmed?.();
     }
 
     async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
@@ -200,7 +228,8 @@ export class DiskFileSystem implements FileSystemInterface {
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop
-                const stat = await fs.promises.stat(file);
+                const stat = await fs.promises.lstat(file);
+                if (stat.isSymbolicLink()) continue;
                 if (stat && stat.isDirectory()) {
                     /* Recurse into a subdirectory */
                     // TODO: Optimize this by using a Promise.all
