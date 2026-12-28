@@ -7,6 +7,11 @@ import { LocalUrlError } from "./LocalUrlError";
 import { WAMFileFormat } from "./types";
 import { wamFileMigration } from "./Migrations/WamFileMigration";
 
+const downloadLimits = {
+    maxContentLength: 50 * 1024 * 1024,
+    timeout: 10_000,
+};
+
 class MapFetcher {
     async getMapUrl(
         mapUrl: string | undefined,
@@ -77,20 +82,8 @@ class MapFetcher {
         internalUrl: string | undefined = undefined,
         stripPrefix: string | undefined = undefined,
     ) {
-        // Note: mapUrl is provided by the client. A possible attack vector would be to use a rogue DNS server that
-        // returns local URLs. Alas, Axios cannot pin a URL to a given IP. So "isLocalUrl" and axios.get could potentially
-        // target to different servers (and one could trick axios.get into loading resources on the internal network
-        // despite isLocalUrl checking that).
-        // We can deem this problem not that important because:
-        // - We make sure we are only passing "GET" requests
-        // - The result of the query is never displayed to the end user
-        if (
-            internalUrl === undefined &&
-            (await this.isLocalUrl(url)) &&
-            !storeVariableForLocalMaps &&
-            !canLoadLocalUrl
-        ) {
-            throw new LocalUrlError('URL for map "' + url + '" targets a local map');
+        if (internalUrl === undefined && !storeVariableForLocalMaps && !canLoadLocalUrl) {
+            await this.requirePublicUrl(url);
         }
 
         const headers: Record<string, string> = {};
@@ -112,11 +105,21 @@ class MapFetcher {
             url = internalUrl + path + urlObj.search;
         }
 
-        return await axios.get<unknown>(url, {
-            maxContentLength: 50 * 1024 * 1024, // Max content length: 50MB. Maps should not be bigger
-            timeout: 10000, // Timeout after 10 seconds
-            headers,
-        });
+        return axios.get<unknown>(url, { ...downloadLimits, headers });
+    }
+
+    // Preserve the original text so validation distinguishes malformed JSON from a valid JSON string.
+    public async fetchPublicMapText(url: string): Promise<string> {
+        await this.requirePublicUrl(url);
+        const response = await axios.get<string>(url, { ...downloadLimits, responseType: "text" });
+        return response.data;
+    }
+
+    private async requirePublicUrl(url: string): Promise<void> {
+        // Axios resolves the host again when connecting. This check does not pin its destination.
+        if (await this.isLocalUrl(url)) {
+            throw new LocalUrlError('URL for map "' + url + '" targets a local map');
+        }
     }
 
     /**
