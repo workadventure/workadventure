@@ -77,64 +77,66 @@ impl Logic {
             session.push(wire::answer_error(id, "Empty query"));
             return;
         };
-        if matches!(q, Q::JitsiJwtQuery(_) | Q::JoinBbbMeetingQuery(_)) {
-            let (Some(user), Some(room)) = (session.user_id(), self.room.clone()) else {
-                session.push(wire::answer_error(id, "Not joined"));
-                return;
-            };
-            let app = self.app.clone();
-            let name = self.name.clone();
-            self.spawn_answer(id, async move {
-                meetings::answer(&app, room, &session.info, user, &name, q).await.map_err(str::to_owned)
-            });
-            return;
-        }
         let admin = self.app.admin.as_ref().filter(|a| crate::admin_queries::handles(&q, a));
-        if matches!(q, Q::IceServersQuery(_)) {
-            let Some(user) = session.user_id() else {
+        if let Some(admin) = admin.cloned() {
+            if matches!(q, Q::IceServersQuery(_)) && session.user_id().is_none() {
                 session.push(wire::answer_error(id, "User id not found"));
                 return;
-            };
-            if admin.is_none() {
-                let ice_servers = local_admin::ice_servers(&self.app.config, user);
-                session.push(wire::answer(id, A::IceServersAnswer(pb::IceServersAnswer { ice_servers })));
-                return;
             }
-        }
-        if let Some(admin) = admin.cloned() {
             self.spawn_answer(id, async move { crate::admin_queries::answer(&admin, &session.info, q).await });
             return;
         }
-        if let Q::BanIpPreviewQuery(preview) = q {
-            let app = self.app.clone();
-            self.spawn_answer(id, async move {
-                let info = &session.info;
-                if !info.tags.iter().any(|t| t == "admin") {
-                    return Err("Only an admin of the world can preview a ban".into());
-                }
-                let users = crate::room_actor::world_users(&app, &info.world).await.ok_or("A room did not answer")?;
-                let ip = users
-                    .iter()
-                    .find(|u| u.uuid == preview.ban_user_uuid)
-                    .map(|u| u.ip.clone())
-                    .filter(|ip| !ip.is_empty());
-                let answer = match ip {
-                    None => pb::BanIpPreviewAnswer { ip_known: false, includes_moderator: false, users: vec![] },
-                    Some(ip) => pb::BanIpPreviewAnswer {
-                        ip_known: true,
-                        includes_moderator: ip == info.ip_address,
-                        users: users
-                            .into_iter()
-                            .filter(|u| u.ip == ip && u.uuid != preview.ban_user_uuid && u.uuid != info.user_uuid)
-                            .map(|u| pb::BanIpPreviewUser { name: u.name })
-                            .collect(),
-                    },
-                };
-                Ok(A::BanIpPreviewAnswer(answer))
-            });
-            return;
-        }
         let answer = match q {
+            Q::IceServersQuery(_) => {
+                let Some(user) = session.user_id() else {
+                    session.push(wire::answer_error(id, "User id not found"));
+                    return;
+                };
+                let ice_servers = local_admin::ice_servers(&self.app.config, user);
+                A::IceServersAnswer(pb::IceServersAnswer { ice_servers })
+            }
+            Q::JitsiJwtQuery(_) | Q::JoinBbbMeetingQuery(_) => {
+                let (Some(user), Some(room)) = (session.user_id(), self.room.clone()) else {
+                    session.push(wire::answer_error(id, "Not joined"));
+                    return;
+                };
+                let app = self.app.clone();
+                let name = self.name.clone();
+                self.spawn_answer(id, async move {
+                    meetings::answer(&app, room, &session.info, user, &name, q).await.map_err(str::to_owned)
+                });
+                return;
+            }
+            Q::BanIpPreviewQuery(preview) => {
+                let app = self.app.clone();
+                self.spawn_answer(id, async move {
+                    let info = &session.info;
+                    if !info.tags.iter().any(|t| t == "admin") {
+                        return Err("Only an admin of the world can preview a ban".into());
+                    }
+                    let users =
+                        crate::room_actor::world_users(&app, &info.world).await.ok_or("A room did not answer")?;
+                    let ip = users
+                        .iter()
+                        .find(|u| u.uuid == preview.ban_user_uuid)
+                        .map(|u| u.ip.clone())
+                        .filter(|ip| !ip.is_empty());
+                    let answer = match ip {
+                        None => pb::BanIpPreviewAnswer { ip_known: false, includes_moderator: false, users: vec![] },
+                        Some(ip) => pb::BanIpPreviewAnswer {
+                            ip_known: true,
+                            includes_moderator: ip == info.ip_address,
+                            users: users
+                                .into_iter()
+                                .filter(|u| u.ip == ip && u.uuid != preview.ban_user_uuid && u.uuid != info.user_uuid)
+                                .map(|u| pb::BanIpPreviewUser { name: u.name })
+                                .collect(),
+                        },
+                    };
+                    Ok(A::BanIpPreviewAnswer(answer))
+                });
+                return;
+            }
             Q::JoinSpaceQuery(join) => {
                 let Some(space_user_id) = session.space_user_id() else {
                     session.push(wire::answer_error(id, "Space user id not found"));
@@ -294,8 +296,12 @@ impl Logic {
                 session.push(wire::answer_error(id, "User not found, probably left"));
                 return;
             }
-            _ => {
-                session.push(wire::answer_error(id, "Not supported by this server yet"));
+            Q::SearchMemberQuery(_) => {
+                session.push(wire::answer_error(id, "No admin backoffice set!"));
+                return;
+            }
+            Q::OauthRefreshTokenQuery(_) => {
+                session.push(wire::answer_error(id, crate::admin_queries::OAUTH_REFRESH_FAILED));
                 return;
             }
         };

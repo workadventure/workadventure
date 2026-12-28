@@ -10,6 +10,9 @@ use crate::session::SessionInfo;
 use pb::answer_message::Answer as A;
 use pb::query_message::Query as Q;
 
+pub(crate) const OAUTH_REFRESH_FAILED: &str =
+    "The token refresh failed. Please try to login again or contact your administrator.";
+
 fn member(m: MemberData) -> pb::Member {
     pb::Member { id: m.id, name: m.name, email: m.email, visit_card_url: m.visit_card_url, chat_id: m.chat_id }
 }
@@ -95,12 +98,10 @@ pub async fn answer(admin: &AdminApi, info: &SessionInfo, q: Q) -> Result<A, Str
             A::GetMemberAnswer(pb::GetMemberAnswer { member: Some(member(m)) })
         }
         Q::OauthRefreshTokenQuery(o) => {
-            let failed =
-                "The token refresh failed. Please try to login again or contact your administrator.".to_owned();
             let r = admin
                 .refresh_oauth_token(&o.token_to_refresh, o.provider.as_deref(), o.user_identifier.as_deref())
                 .await
-                .map_err(|_| failed)?;
+                .map_err(|_| OAUTH_REFRESH_FAILED.to_owned())?;
             A::OauthRefreshTokenAnswer(pb::OauthRefreshTokenAnswer { message: r.message, token: r.token })
         }
         Q::IceServersQuery(_) => {

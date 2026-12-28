@@ -513,6 +513,23 @@ async fn member_search_only_returns_summary_fields_and_get_returns_the_card() {
 }
 
 #[tokio::test]
+async fn local_member_search_and_oauth_refresh_return_specific_errors() {
+    let (server, _) = start_with(&[("SECRET_KEY", "test")]).await;
+    let (mut client, mut inbox) = bot(&server, LOBBY, "Alice", 100, 100).await;
+    let search = Q::SearchMemberQuery(pb::SearchMemberQuery { search_text: SEARCH.into() });
+    assert!(
+        matches!(ask(&mut client,&mut inbox,search).await,Answer::Error(e) if e.message=="No admin backoffice set!")
+    );
+    let refresh = Q::OauthRefreshTokenQuery(pb::OauthRefreshTokenQuery {
+        token_to_refresh: "fixture".into(),
+        ..Default::default()
+    });
+    assert!(
+        matches!(ask(&mut client,&mut inbox,refresh).await,Answer::Error(e) if e.message.starts_with("The token refresh failed.") && !e.message.contains("fixture"))
+    );
+}
+
+#[tokio::test]
 async fn oauth_refresh_omits_absent_fields_and_preserves_supplied_fields() {
     let endpoint = server().await;
     let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
