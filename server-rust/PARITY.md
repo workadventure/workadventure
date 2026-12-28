@@ -709,6 +709,17 @@ private corrections directly to the owner's session. The Redis-backed
 `world_variables` tests check both tabs, live observers, late arrivals and the
 stored fields after a write in one tab and a deletion in another.
 
+The TypeScript backend and Rust server update each player hash and its deadline
+in one Redis script. A permanent field keeps the hash alive across writes from
+other sessions. Deleting it restores the latest remaining deadline in milliseconds.
+Cleanup deletes an expired field only if its stored value still matches the read.
+The TypeScript repository tests passed on isolated Redis 6.2.24 and 7.4.12. Run
+`WA_TEST_REDIS_PORT=<port> npm test -- --run tests/RedisPlayersVariablesRepository.test.ts`
+from `back/` with a disposable Redis on loopback. All 13 Rust `world_variables`
+tests passed on Redis 7.4.12. `PlayerVariableTabs.test.ts` covers the TypeScript
+owner and observer updates, and `ZoneFanOutEncoding.test.ts` checks that cleared
+variables stay out of later join snapshots.
+
 When a peer closes its WebSocket, the writer flushes the queued acknowledgement
 on the original transport with a bounded timeout. The three TypeScript clients in
 the invitation check each observed a clean close with code 1000 and the original
