@@ -7,7 +7,7 @@ function firstHop(req: Request, header: string) {
 }
 
 export function forwardedPrefix(req: Request): string {
-    return (firstHop(req, "x-forwarded-prefix") ?? "").replace(/\/+$/, "");
+    return (firstHop(req, "x-forwarded-prefix") || PATH_PREFIX || "").replace(/\/+$/, "");
 }
 
 /**

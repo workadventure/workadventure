@@ -147,7 +147,29 @@ impl Drop for Fixture {
 #[tokio::test]
 async fn upload_discovery_uses_the_public_proxy_hop_and_keeps_its_port() {
     for direct in ["", "https://uploads.test/direct"] {
-        let (_, maps) = start_with(&[("SECRET_KEY", "test"), ("DIRECT_UPLOAD_URL", direct)]).await;
+        let (_, maps) =
+            start_with(&[("SECRET_KEY", "test"), ("DIRECT_UPLOAD_URL", direct), ("PATH_PREFIX", "/storage///")]).await;
+        let mounted: Value = reqwest::get(format!("{maps}/storage/upload-endpoint"))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let fallback = format!("{maps}/storage/upload");
+        assert_eq!(mounted["url"], if direct.is_empty() { fallback.as_str() } else { direct });
+        let root: Value = reqwest::Client::new()
+            .get(format!("{maps}/upload-endpoint"))
+            .header("x-forwarded-prefix", "/")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let root_upload = format!("{maps}/upload");
+        assert_eq!(root["url"], if direct.is_empty() { root_upload.as_str() } else { direct });
         let body: Value = reqwest::Client::new()
             .get(format!("{maps}/upload-endpoint"))
             .header("host", "private.test")

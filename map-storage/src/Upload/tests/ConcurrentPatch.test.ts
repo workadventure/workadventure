@@ -162,11 +162,15 @@ async function withStorage(
 
 const headers = { "x-map-storage-host": "tenant.test" };
 
-it("redirects to the public UI with a single slash after the mount", async () => {
+it("uses the configured public mount for the UI and upload discovery without proxy headers", async () => {
     await withStorage(async (base) => {
         const response = await fetch(base, { redirect: "manual" });
         expect(response.status).toBe(302);
         expect(response.headers.get("location")).toBe("/maps/ui/");
+        const discovery = await fetch(base + "/upload-endpoint");
+        expect(await discovery.json()).toEqual({ url: base + "/maps/upload" });
+        const root = await fetch(base + "/upload-endpoint", { headers: { "x-forwarded-prefix": "/" } });
+        expect(await root.json()).toEqual({ url: base + "/upload" });
     });
 });
 
@@ -428,7 +432,7 @@ it.each(["PUT", "PATCH", "ZIP"])("notifies the target world after a direct %s up
     await withStorage(async (base, _files, office, _events, cache) => {
         const name = "café #1 %.wam";
         refresh.mockClear();
-        const direct = { ...headers, "x-forwarded-host": "proxy.test", "x-forwarded-prefix": "/maps/" };
+        const direct = { ...headers, "x-forwarded-host": "proxy.test" };
         await mkdir(office, { recursive: true });
         if (method === "PATCH") await writeFile(join(office, name), wam);
         const url = "/office/" + encodeURIComponent(name);
@@ -469,12 +473,12 @@ it("discovers the public upload port and lists a forwarded upload in the same wo
         const forwarded = {
             "x-forwarded-proto": "https, http",
             "x-forwarded-host": "tenant.test:8443, ingress.test",
-            "x-forwarded-prefix": "/maps/, /internal",
+            "x-forwarded-prefix": "/public/, /internal",
         };
         const discovery = await fetch(base + "/upload-endpoint", {
             headers: { ...forwarded, "x-map-storage-host": "other.test" },
         });
-        expect.soft(await discovery.json()).toEqual({ url: "https://tenant.test:8443/maps/upload" });
+        expect.soft(await discovery.json()).toEqual({ url: "https://tenant.test:8443/public/upload" });
         refresh.mockClear();
         const response = await fetch(base + "/upload", {
             method: "POST",
@@ -482,7 +486,7 @@ it("discovers the public upload port and lists a forwarded upload in the same wo
             body: await archive({ "floor.wam": wam }),
         });
         expect(response.status, await response.text()).toBe(200);
-        expect.soft(refresh).toHaveBeenCalledExactlyOnceWith("https://tenant.test:8443/maps/office/floor.wam");
+        expect.soft(refresh).toHaveBeenCalledExactlyOnceWith("https://tenant.test:8443/public/office/floor.wam");
         const listing = await fetch(base + "/maps", { headers: forwarded });
         expect(await listing.json()).toMatchObject({ maps: { "office/floor.wam": { mapUrl: "./floor.tmj" } } });
         expect(await readFile(join(root, "tenant.test/office/floor.wam"), "utf8")).toBe(wam);

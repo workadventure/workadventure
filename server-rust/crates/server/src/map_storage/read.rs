@@ -418,7 +418,7 @@ pub(in crate::map_storage) async fn upload_endpoint(State(state): State<AppState
     let url = state.config.raw.get("DIRECT_UPLOAD_URL").filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| {
         let proto = get("x-forwarded-proto").unwrap_or("http");
         let host = get("x-forwarded-host").or_else(|| get("host")).unwrap_or("localhost");
-        let prefix = get("x-forwarded-prefix").unwrap_or("").trim_end_matches('/');
+        let prefix = get("x-forwarded-prefix").unwrap_or(&state.config.map_storage_prefix).trim_end_matches('/');
         format!("{proto}://{host}{prefix}/upload")
     });
     axum::Json(json!({ "url": url })).into_response()

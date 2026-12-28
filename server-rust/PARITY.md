@@ -743,6 +743,8 @@ A connection shares a queue across all watched rooms. The queue allows 1,000 mes
 ### Forwarded origins
 
 The upload endpoint uses the first forwarded protocol, host and path prefix.
+When the proxy omits the prefix, upload discovery and map change notifications
+use the configured `PATH_PREFIX`. A forwarded `/` explicitly selects the root.
 It preserves the external port, strips trailing prefix slashes and honors
 `DIRECT_UPLOAD_URL` before proxy headers. `X-Map-Storage-Host` identifies a target
 world for authenticated writes and does not change the advertised upload address.
