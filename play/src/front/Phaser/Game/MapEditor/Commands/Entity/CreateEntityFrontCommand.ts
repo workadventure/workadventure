@@ -29,8 +29,8 @@ export class CreateEntityFrontCommand extends CreateEntityCommand implements Fro
         return new DeleteEntityFrontCommand(this.wamFile, this.entityId, undefined, this.entitiesManager);
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorCreateEntity(this.commandId, this.entityId, this.entityData, this.entityDimensions);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorCreateEntity(commandId, this.entityId, this.entityData, this.entityDimensions);
         analyticsClient.trackAdminEvent("map_editor.entity.added", { entityType: this.entityData.prefabRef?.id });
     }
 }

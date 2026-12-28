@@ -33,9 +33,10 @@ function setup() {
     const manager: MapEditorModeManager = Object.create(MapEditorModeManager.prototype);
     const messages = new Subject<EditMapCommandMessage>();
     const handleIncomingCommandMessage = vi.fn();
+    const updateLastCommandIdProperty = vi.fn();
     Object.assign(manager, {
         editorTools: { AreaEditor: { handleIncomingCommandMessage } },
-        scene: { connection: {}, getGameMap: () => ({ getWamFile: () => undefined }) },
+        scene: { connection: {}, getGameMap: () => ({ getWamFile: () => ({ updateLastCommandIdProperty }) }) },
         localCommandsHistory: [],
         pendingCommands: [],
         currentCommandIndex: -1,
@@ -57,7 +58,7 @@ function setup() {
     async function reject() {
         warn.mockClear();
         messages.next({
-            id: sent[0],
+            id: sent.shift() ?? "",
             editMapMessage: { message: { $case: "errorCommandMessage", errorCommandMessage: { reason: "Rejected" } } },
         });
         await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
@@ -72,15 +73,49 @@ function setup() {
                 value = after;
                 return Promise.resolve();
             },
-            emitEvent: () => sent.push(commandId),
+            emitEvent: (_connection, id = commandId) => sent.push(id),
             getUndoCommand: () => setValue(after, before),
         };
     }
     const command = setValue(0, 1);
-    return { manager, messages, command, receiveRemoteEdit, acknowledge, reject, setValue, value: () => value };
+    return {
+        manager,
+        messages,
+        command,
+        sent,
+        updateLastCommandIdProperty,
+        handleIncomingCommandMessage,
+        receiveRemoteEdit,
+        acknowledge,
+        reject,
+        setValue,
+        value: () => value,
+    };
 }
 
 describe("pending map editor commands", () => {
+    it("matches delayed acknowledgements by transmission without changing the history entry", async () => {
+        const { manager, command, sent, acknowledge, updateLastCommandIdProperty, handleIncomingCommandMessage } =
+            setup();
+        await manager.executeCommand(command);
+        await manager.undoCommand();
+        await manager.redoCommand();
+        const [original, , redo] = sent;
+        expect(original).toBe(command.commandId);
+        expect(new Set(sent).size).toBe(3);
+        expect(updateLastCommandIdProperty).not.toHaveBeenCalled();
+        await acknowledge();
+        expect(updateLastCommandIdProperty).toHaveBeenLastCalledWith(redo);
+        expect(handleIncomingCommandMessage).not.toHaveBeenCalled();
+        expect(manager["localCommandsHistory"]).toEqual([command]);
+    });
+
+    it("records the server cursor when a remote command has its own local ID", async () => {
+        const { manager, command, updateLastCommandIdProperty } = setup();
+        await manager.executeLocalCommand(command, "remote");
+        expect(updateLastCommandIdProperty).toHaveBeenCalledWith("remote");
+    });
+
     it("applies copied file links to the sender without replaying stale edits", async () => {
         const { manager, messages } = setup();
         const file = {
@@ -171,16 +206,20 @@ describe("pending map editor commands", () => {
     });
 
     it("keeps a rejected redo available to retry", async () => {
-        const { manager, command, acknowledge, reject, value } = setup();
+        const { manager, command, acknowledge, reject, value, sent, updateLastCommandIdProperty } = setup();
         await manager.executeCommand(command);
         await manager.undoCommand();
         await acknowledge();
         await manager.redoCommand();
+        const rejected = sent[0];
         await reject();
+        expect(updateLastCommandIdProperty).not.toHaveBeenCalledWith(rejected);
         expect(value()).toBe(0);
         expect(manager["currentCommandIndex"]).toBe(-1);
         expect(manager["localCommandsHistory"]).toEqual([command]);
         await manager.redoCommand();
+        expect(sent[0]).not.toBe(rejected);
+        await acknowledge();
         expect(value()).toBe(1);
     });
 

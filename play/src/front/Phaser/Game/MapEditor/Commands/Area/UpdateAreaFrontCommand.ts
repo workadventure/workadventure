@@ -42,8 +42,8 @@ export class UpdateAreaFrontCommand extends UpdateAreaCommand implements FrontCo
         this.newConfig = newConfig;
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorModifyArea(this.commandId, this.newConfig);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorModifyArea(commandId, this.newConfig);
         analyticsClient.trackAdminEvent("map_editor.area.updated", { areaType: this.newConfig.name });
     }
 }

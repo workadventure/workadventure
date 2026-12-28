@@ -36,8 +36,8 @@ export class CreateAreaFrontCommand extends CreateAreaCommand implements FrontCo
         );
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorCreateArea(this.commandId, this.areaConfig);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorCreateArea(commandId, this.areaConfig);
         analyticsClient.trackAdminEvent("map_editor.area.created", { areaType: this.areaConfig.name });
     }
 }

@@ -78,7 +78,7 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
         );
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
         const entity = this.entitiesManager.getEntities().get(this.entityId);
         if (!entity) {
             console.error("Entity not found");
@@ -86,7 +86,7 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
             return;
         }
         roomConnection.emitMapEditorModifyEntity(
-            this.commandId,
+            commandId,
             this.entityId,
             {
                 x: entity.x,

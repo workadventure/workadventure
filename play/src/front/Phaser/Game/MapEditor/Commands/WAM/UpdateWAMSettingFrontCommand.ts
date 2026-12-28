@@ -89,7 +89,7 @@ export class UpdateWAMSettingFrontCommand extends UpdateWAMSettingCommand implem
         }
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitUpdateWAMSettingMessage(this.commandId, this.updateWAMSettingsMessage);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitUpdateWAMSettingMessage(commandId, this.updateWAMSettingsMessage);
     }
 }

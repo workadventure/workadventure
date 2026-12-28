@@ -1,9 +1,10 @@
 import * as Sentry from "@sentry/svelte";
-import type { AreaData, Command } from "@workadventure/map-editor";
+import type { AreaData } from "@workadventure/map-editor";
 import { UpdateWAMSettingCommand } from "@workadventure/map-editor";
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import type { EditMapCommandMessage } from "@workadventure/messages";
+import { v4 as uuidv4 } from "uuid";
 import pLimit from "p-limit";
 import debug from "debug";
 import { deepmergeInto } from "deepmerge-ts";
@@ -26,7 +27,6 @@ import type { MapEditorTool } from "./Tools/MapEditorTool";
 import { FloorEditorTool } from "./Tools/FloorEditorTool";
 import { EntityEditorTool } from "./Tools/EntityEditorTool";
 import { WAMSettingsEditorTool } from "./Tools/WAMSettingsEditorTool";
-import type { FrontCommandInterface } from "./Commands/FrontCommandInterface";
 import type { FrontCommand } from "./Commands/FrontCommand";
 import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
@@ -76,7 +76,7 @@ export class MapEditorModeManager {
     /**
      * Commands sent by us that are still to be acknowledged by the server
      */
-    private pendingCommands: { command: FrontCommand; revertHistory: () => void }[];
+    private pendingCommands: { id: string; command: FrontCommand; revertHistory: () => void }[];
     /**
      * Which command was called most recently
      */
@@ -125,25 +125,18 @@ export class MapEditorModeManager {
 
     private currentRunningCommand: Promise<void>;
 
-    /**
-     * Creates new Command object from given command config and executes it
-     * @param command what to execute
-     *
-     */
-    public async executeCommand(
-        command: (Command & FrontCommandInterface) | (Command & FrontCommandInterface & UpdateWAMSettingCommand),
-    ): Promise<void> {
+    public async executeCommand(command: FrontCommand): Promise<void> {
         await this.isReverting;
         // Commands are throttled. Only one at a time.
         return (this.currentRunningCommand = this.currentRunningCommand.then(async () => {
-            const delay = 0;
             try {
                 await command.execute();
-                this.emitMapEditorUpdate(command, delay);
+                this.emitMapEditorUpdate(command, command.commandId);
 
                 if (!(command instanceof UpdateWAMSettingCommand)) {
                     const redoTail = this.localCommandsHistory.splice(this.currentCommandIndex + 1);
                     this.pendingCommands.push({
+                        id: command.commandId,
                         command,
                         revertHistory: () => {
                             this.localCommandsHistory.pop();
@@ -156,7 +149,6 @@ export class MapEditorModeManager {
                     this.currentCommandIndex += 1;
                 }
 
-                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(command.commandId);
                 return;
             } catch (error) {
                 console.error(error);
@@ -166,13 +158,13 @@ export class MapEditorModeManager {
         }));
     }
 
-    public async executeLocalCommand(command: Command & FrontCommandInterface): Promise<void> {
+    public async executeLocalCommand(command: FrontCommand, commandId = command.commandId): Promise<void> {
         await this.isReverting;
         // Commands are throttled. Only one at a time.
         return (this.currentRunningCommand = this.currentRunningCommand.then(async () => {
             try {
                 await command.execute();
-                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(command.commandId);
+                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(commandId);
                 return;
             } catch (error) {
                 console.error(error);
@@ -196,10 +188,11 @@ export class MapEditorModeManager {
             await undoCommand.execute();
             logger("adding command to pendingList : ", undoCommand);
 
-            // this should not be called with every change. Use some sort of debounce
-            this.emitMapEditorUpdate(undoCommand);
+            const id = uuidv4();
+            this.emitMapEditorUpdate(undoCommand, id);
             this.currentCommandIndex -= 1;
             this.pendingCommands.push({
+                id,
                 command: undoCommand,
                 revertHistory: () => {
                     this.currentCommandIndex += 1;
@@ -226,13 +219,11 @@ export class MapEditorModeManager {
             await command.execute();
             logger("adding command to pendingList : ", command);
 
-            // do any necessary changes for active tool interface
-            //this.handleCommandExecutionByTools(commandConfig, true);
-
-            // this should not be called with every change. Use some sort of debounce
-            this.emitMapEditorUpdate(command);
+            const id = uuidv4();
+            this.emitMapEditorUpdate(command, id);
             this.currentCommandIndex += 1;
             this.pendingCommands.push({
+                id,
                 command,
                 revertHistory: () => {
                     this.currentCommandIndex -= 1;
@@ -359,9 +350,7 @@ export class MapEditorModeManager {
                     // failure analytics belongs — reporting it next to the send would
                     // have counted every rejected edit as a success.
                     analyticsClient.trackAdminEvent("map_editor.save.failed", { reason });
-                    const pending = this.pendingCommands.some(
-                        ({ command }) => command.commandId === editMapCommandMessage.id,
-                    );
+                    const pending = this.pendingCommands.some(({ id }) => id === editMapCommandMessage.id);
                     if (pending) {
                         // The server refused the command, so the optimistic local state is now wrong.
                         // Roll back every pending command: the ones the server did accept come back
@@ -379,7 +368,7 @@ export class MapEditorModeManager {
 
                 // Local command execution (undo/redo)
                 if (this.pendingCommands.length > 0) {
-                    if (this.pendingCommands[0].command.commandId === editMapCommandMessage.id) {
+                    if (this.pendingCommands[0].id === editMapCommandMessage.id) {
                         logger("removing command of pendingList : ", editMapCommandMessage.id);
                         const command = this.pendingCommands.shift()?.command;
 
@@ -402,6 +391,7 @@ export class MapEditorModeManager {
                         } else {
                             await this.applyServerChangesToCreatedProperties(message);
                         }
+                        this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(editMapCommandMessage.id);
 
                         return;
                     }
@@ -491,18 +481,11 @@ export class MapEditorModeManager {
         return true;
     }
 
-    private emitMapEditorUpdate(command: FrontCommandInterface, delay = 0): void {
-        const func = () => {
-            if (this.scene.connection === undefined) {
-                throw new Error("No connection attached to room to emit map editor update");
-            }
-            command.emitEvent(this.scene.connection);
-        };
-        if (delay === 0) {
-            func();
-            return;
+    private emitMapEditorUpdate(command: FrontCommand, id: string): void {
+        if (this.scene.connection === undefined) {
+            throw new Error("No connection attached to room to emit map editor update");
         }
-        setTimeout(func, delay);
+        command.emitEvent(this.scene.connection, id);
     }
 
     /**

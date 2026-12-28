@@ -47,8 +47,8 @@ export class DeleteEntityFrontCommand extends DeleteEntityCommand implements Fro
         );
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorDeleteEntity(this.commandId, this.entityId);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorDeleteEntity(commandId, this.entityId);
         analyticsClient.trackAdminEvent("map_editor.entity.removed", { entityType: this.entityData?.prefabRef?.id });
     }
 }

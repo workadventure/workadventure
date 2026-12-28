@@ -45,8 +45,8 @@ export class DeleteAreaFrontCommand extends DeleteAreaCommand implements FrontCo
         );
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorDeleteArea(this.commandId, this.areaId);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorDeleteArea(commandId, this.areaId);
         analyticsClient.trackAdminEvent("map_editor.area.removed", { areaType: this.areaConfig?.name });
     }
 }
