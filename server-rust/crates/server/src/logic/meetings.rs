@@ -1,7 +1,7 @@
 //! Room-specific conference credentials stay on the server.
 use super::{AppState, bbb, pb};
 use crate::{
-    room_actor::{MeetingDetails, MeetingMap},
+    room_actor::{MeetingDetails, MeetingMap, MeetingProvider},
     room_map,
     session::SessionInfo,
 };
@@ -18,21 +18,28 @@ pub(super) struct Settings<'a> {
 fn settings<'a>(
     details: &'a Value,
     env: &'a std::collections::HashMap<String, String>,
-    jitsi: bool,
+    provider: MeetingProvider,
 ) -> Option<Settings<'a>> {
-    let provider = if jitsi { "jitsi" } else { "bbb" };
-    let data = &details["thirdParty"][provider];
+    let (key, url, secret) = match provider {
+        MeetingProvider::Jitsi => ("jitsi", "JITSI_URL", "SECRET_JITSI_KEY"),
+        MeetingProvider::BigBlueButton => ("bbb", "BBB_URL", "BBB_SECRET"),
+    };
+    let data = &details["thirdParty"][key];
     let get = |field: &str, key: &str| {
         (if data.is_null() { env.get(key).map(String::as_str) } else { data[field].as_str() }).filter(|v| !v.is_empty())
     };
-    Some(Settings {
-        url: get("url", if jitsi { "JITSI_URL" } else { "BBB_URL" })?,
-        secret: get("secret", if jitsi { "SECRET_JITSI_KEY" } else { "BBB_SECRET" })?,
-        issuer: get("iss", "JITSI_ISS"),
-    })
+    Some(Settings { url: get("url", url)?, secret: get("secret", secret)?, issuer: get("iss", "JITSI_ISS") })
 }
 
-async fn moderator(app: &AppState, info: &SessionInfo, details: &MeetingDetails, meeting: &str, jitsi: bool) -> bool {
+async fn moderator(
+    app: &AppState,
+    actor: &super::RoomHandle,
+    info: &SessionInfo,
+    details: &MeetingDetails,
+    meeting: &str,
+    provider: MeetingProvider,
+) -> bool {
+    let jitsi = provider == MeetingProvider::Jitsi;
     if info.tags.iter().any(|t| t == "admin") {
         return true;
     }
@@ -64,6 +71,7 @@ async fn moderator(app: &AppState, info: &SessionInfo, details: &MeetingDetails,
         return !tag.is_empty() && info.tags.contains(tag);
     }
     let Ok(map) = room_map::load_tmj(app, current.source.as_ref()).await else {
+        let _ = actor.send(super::RoomCmd::MeetingMapUnavailable { version: details.version, provider }).await;
         return false;
     };
     let tag = meeting_tag(&map, None, room, meeting, jitsi);
@@ -117,14 +125,15 @@ pub(super) async fn answer(
     }
     match query {
         Query::JitsiJwtQuery(q) => {
-            let settings = settings(&details.settings, &app.config.raw, true)
+            let settings = settings(&details.settings, &app.config.raw, MeetingProvider::Jitsi)
                 .ok_or("You must set the SECRET_JITSI_KEY key to the secret to generate JWT tokens for Jitsi.")?;
-            let admin = moderator(app, info, &details, &q.jitsi_room, true).await;
+            let admin = moderator(app, &room, info, &details, &q.jitsi_room, MeetingProvider::Jitsi).await;
             jitsi_token(&settings, &q.jitsi_room, user, name, admin).map(Answer::JitsiJwtAnswer)
         }
         Query::JoinBbbMeetingQuery(q) => {
-            let settings = settings(&details.settings, &app.config.raw, false).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
-            let admin = moderator(app, info, &details, &q.local_meeting_id, false).await;
+            let settings = settings(&details.settings, &app.config.raw, MeetingProvider::BigBlueButton).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
+            let admin =
+                moderator(app, &room, info, &details, &q.local_meeting_id, MeetingProvider::BigBlueButton).await;
             bbb::join(app, &settings, &q, user, name, &info.room_id, admin).await.map(Answer::JoinBbbMeetingAnswer)
         }
         _ => Err("Unknown meeting query"),
@@ -138,8 +147,8 @@ mod tests {
     #[test]
     fn tenant_settings_never_inherit_a_global_secret() {
         let env = [("JITSI_URL".into(), "global".into()), ("SECRET_JITSI_KEY".into(), "key".into())].into();
-        assert!(settings(&Value::Null, &env, true).is_some());
-        assert!(settings(&json!({"thirdParty":{"jitsi":{"url":"tenant"}}}), &env, true).is_none());
+        assert!(settings(&Value::Null, &env, MeetingProvider::Jitsi).is_some());
+        assert!(settings(&json!({"thirdParty":{"jitsi":{"url":"tenant"}}}), &env, MeetingProvider::Jitsi).is_none());
     }
 
     #[test]

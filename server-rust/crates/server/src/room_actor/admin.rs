@@ -65,7 +65,21 @@ impl RoomActor {
             }
             RoomCmd::MeetingDetails { jitsi_room, reply } => {
                 let current = self.meeting_map(jitsi_room.as_deref());
-                let _ = reply.send(MeetingDetails { settings: self.details.clone(), current });
+                let _ = reply.send(MeetingDetails { version: self.version, settings: self.details.clone(), current });
+            }
+            RoomCmd::MeetingMapUnavailable { version, provider } => {
+                // Concurrent joins report the same outage. Ignore late results from an earlier map.
+                if version == self.version && self.meeting_warnings.insert(provider) {
+                    let property = match provider {
+                        MeetingProvider::Jitsi => "jitsiRoomAdminTag",
+                        MeetingProvider::BigBlueButton => "bbbMeetingAdminTag",
+                    };
+                    let message = format!(
+                        "WorkAdventure could not load the map to check '{property}'. Map-based moderator rights are unavailable for this meeting."
+                    );
+                    let frame = wire::direct(Top::ErrorMessage(pb::ErrorMessage { message }));
+                    Fanout::new(&mut self.sessions).each_all(&frame);
+                }
             }
             RoomCmd::PlayerVariableGroup(reply) => {
                 let _ = reply.send(self.player_variable_scope.clone());
@@ -154,6 +168,7 @@ impl RoomActor {
                     }
                     self.details = details;
                     self.version += 1;
+                    self.meeting_warnings.clear();
                     self.vars_loaded = std::time::Instant::now();
                     self.flush_retries();
                     self.fanout_refresh();

@@ -1,5 +1,7 @@
 use crate::harness::*;
+use wa_bot::{Incoming, Top};
 use wa_proto::messages::{self as pb, answer_message::Answer, query_message::Query};
+use wa_server::room_actor::{MeetingProvider, RoomCmd};
 
 #[tokio::test]
 async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unreadable_maps() {
@@ -16,7 +18,7 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
         }),
     );
     let service = tokio::spawn(async move { axum::serve(listener, api).await });
-    let (server, _) = start_with(&[
+    let (server, _, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("JITSI_URL", "meet.test"),
         ("SECRET_JITSI_KEY", "conference"),
@@ -24,7 +26,9 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
         ("BBB_SECRET", "example"),
     ])
     .await;
-    let (mut client, mut inbox) = bot(&server, "http://play.test/_/global/127.0.0.1/map.json", "Alice", 100, 100).await;
+    let room = "http://play.test/_/global/127.0.0.1/map.json";
+    let (mut client, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let (peer, mut peer_inbox) = bot(&server, room, "Bob", 500, 500).await;
     let jitsi = client.query(Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })).await.unwrap();
     let Answer::JitsiJwtAnswer(reply) = inbox.expect(WAIT, answer_to(jitsi)).await.unwrap() else {
         panic!("expected Jitsi token")
@@ -58,6 +62,40 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
     assert!(
         matches!(inbox.expect(WAIT,answer_to(rejected)).await.unwrap(),Answer::Error(e) if e.message=="Unable to create BigBlueButton meeting")
     );
+    let warning = |field: &'static str| {
+        move |message: &Incoming| match message {
+            Incoming::Top(Top::ErrorMessage(error)) if error.message.contains(field) => Some(()),
+            _ => None,
+        }
+    };
+    for field in ["jitsiRoomAdminTag", "bbbMeetingAdminTag"] {
+        peer_inbox.expect(WAIT, warning(field)).await.unwrap();
+        inbox.expect(WAIT, warning(field)).await.unwrap();
+        assert_eq!(inbox.seen().iter().filter_map(warning(field)).count(), 1);
+    }
+    // A successful room refresh starts another warning cycle. A late failure from
+    // the old version must not consume the new version's warning.
+    let actor = state.rooms.get(room).unwrap();
+    actor.send(RoomCmd::Refresh).await.unwrap();
+    let version = inbox
+        .expect(WAIT, |message| match message {
+            Incoming::Top(Top::RefreshRoomMessage(refresh)) => Some(refresh.version_number),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    inbox.clear();
+    actor
+        .send(RoomCmd::MeetingMapUnavailable { version: version - 1, provider: MeetingProvider::Jitsi })
+        .await
+        .unwrap();
+    actor.send(RoomCmd::MeetingMapUnavailable { version, provider: MeetingProvider::BigBlueButton }).await.unwrap();
+    inbox.expect(WAIT, warning("bbbMeetingAdminTag")).await.unwrap();
+    assert!(inbox.seen().iter().all(|message| warning("jitsiRoomAdminTag")(message).is_none()));
+    let id = client.query(Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })).await.unwrap();
+    inbox.expect(WAIT, answer_to(id)).await.unwrap();
+    inbox.expect(WAIT, warning("jitsiRoomAdminTag")).await.unwrap();
+    peer.close().await;
     client.close().await;
     service.abort();
 }

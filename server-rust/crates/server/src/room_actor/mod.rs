@@ -2,7 +2,7 @@
 //! the logic is sequential, and the fan-out only pushes shared bytes into the recipients' outboxes (their
 //! writer tasks, on any core, do the rest).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -68,8 +68,15 @@ impl PlayerVariableScope {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MeetingProvider {
+    Jitsi,
+    BigBlueButton,
+}
+
 /// Settings and the requested meeting's WAM override from the same room snapshot.
 pub struct MeetingDetails {
+    pub(crate) version: i32,
     pub(crate) settings: serde_json::Value,
     pub(crate) current: Option<MeetingMap>,
 }
@@ -172,6 +179,10 @@ pub enum RoomCmd {
     MeetingDetails {
         jitsi_room: Option<String>,
         reply: tokio::sync::oneshot::Sender<MeetingDetails>,
+    },
+    MeetingMapUnavailable {
+        version: i32,
+        provider: MeetingProvider,
     },
     /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
     PlayerVariableGroup(tokio::sync::oneshot::Sender<PlayerVariableScope>),
@@ -471,6 +482,7 @@ struct RoomActor {
     variable_source: Option<room_map::MapSource>,
     room_vars: RoomVariables,
     map_warning: Option<&'static str>,
+    meeting_warnings: HashSet<MeetingProvider>,
     vars_loaded: std::time::Instant,
     map_reload: JoinSet<VariableReload>,
     redis_recovery: RedisRecovery,
@@ -546,6 +558,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         variable_source: source,
         room_vars,
         map_warning,
+        meeting_warnings: HashSet::new(),
         vars_loaded,
         map_reload,
         redis_recovery,
@@ -773,6 +786,7 @@ impl RoomActor {
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
             | RoomCmd::MeetingDetails { .. }
+            | RoomCmd::MeetingMapUnavailable { .. }
             | RoomCmd::PlayerVariableGroup(_)
             | RoomCmd::Group(_)
             | RoomCmd::Users(_)
@@ -1141,6 +1155,7 @@ mod refresh_load_tests {
             variable_source: None,
             room_vars: RoomVariables::new(None),
             map_warning: None,
+            meeting_warnings: HashSet::new(),
             vars_loaded: std::time::Instant::now(),
             map_reload: JoinSet::new(),
             redis_recovery: RedisRecovery::new(),
