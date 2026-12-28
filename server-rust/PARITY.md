@@ -542,6 +542,14 @@ on the original transport with a bounded timeout. The three TypeScript clients i
 the invitation check each observed a clean close with code 1000 and the original
 reason. The Rust regression is `peer_close_is_acknowledged_with_the_original_code_and_reason`.
 
+Frames expire at the retention deadline. Both servers reject a resume with code 1008
+if the client reports a future nonce or needs an expired frame, even if the entire
+history has expired. A client that already received everything can still resume.
+When the TypeScript pusher loses an unsent frame under backpressure, it closes
+the session with 4000 before sending later frames. The browser stops transport
+retries for both codes. See `resume::tests::evicts_by_age`,
+`PusherRoomSocketController.test.ts` and `WorkAdventureWebSocket.test.ts`.
+
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
 expiry and socket replacement. A successful resume cancels the old deadline. A failed replay

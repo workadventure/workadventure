@@ -475,6 +475,57 @@ describe("PusherWebSocket backpressure", () => {
         vi.restoreAllMocks();
     });
 
+    it("rejects a future nonce without displacing the active socket", () => {
+        vi.useFakeTimers();
+        const socket = createSocket();
+        const wrapper = createPusherWebSocket(socket);
+        wrapper.send({ message: undefined });
+        const replacement = createSocket();
+        expect(wrapper.replaceSocket(replacement, 2)).toBe(false);
+        expect(getEndMock(replacement)).toHaveBeenCalledWith(
+            1008,
+            "Cannot replace socket: server is missing messages to replay",
+        );
+        expect(wrapper.isCurrentTransport(socket)).toBe(true);
+    });
+
+    it("accepts only an up-to-date client after all stored messages expire", () => {
+        vi.useFakeTimers();
+        const wrapper = createPusherWebSocket(createSocket());
+        wrapper.send({ message: undefined });
+        vi.advanceTimersByTime(CLIENT_DISCONNECTION_RETENTION_MS);
+        wrapper.handleTransportClosed();
+
+        const stale = createSocket();
+        expect(wrapper.replaceSocket(stale, 0)).toBe(false);
+        expect(getEndMock(stale)).toHaveBeenCalledWith(
+            1008,
+            "Cannot replace socket: server is missing messages to replay",
+        );
+        const current = createSocket();
+        expect(wrapper.replaceSocket(current, 1)).toBe(true);
+        expect(getSendMock(current)).not.toHaveBeenCalled();
+        wrapper.send({ message: undefined });
+        expect(getSendMock(current)).toHaveBeenCalledOnce();
+    });
+
+    it("ends the session instead of sending a later frame past an expired dropped frame", () => {
+        vi.useFakeTimers();
+        const socket = createSocket();
+        getSendMock(socket).mockReturnValueOnce(2);
+        const wrapper = createPusherWebSocket(socket);
+        wrapper.send({ message: undefined });
+        vi.advanceTimersByTime(CLIENT_DISCONNECTION_RETENTION_MS);
+        wrapper.send({ message: undefined });
+        wrapper.handleDrain();
+
+        expect(getSendMock(socket)).toHaveBeenCalledOnce();
+        expect(getEndMock(socket)).toHaveBeenCalledWith(
+            WS_CLOSE_CODE_SESSION_DESTROYED,
+            "Cannot deliver expired messages",
+        );
+    });
+
     it("records messages without attempting new sends while waiting for drain", () => {
         const socket = createSocket();
         getSendMock(socket).mockReturnValueOnce(0).mockReturnValue(1);

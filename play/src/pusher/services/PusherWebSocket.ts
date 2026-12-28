@@ -7,7 +7,8 @@ import {
 } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { CLIENT_DISCONNECTION_RETENTION_MS } from "../enums/EnvironmentVariable";
-import { NoncedMessageStore } from "../../common/NoncedMessageStore";
+import { WS_CLOSE_CODE_SESSION_DESTROYED } from "../../common/WebSocketCloseCodes";
+import { NoncedMessageStore, type NoncedMessage } from "../../common/NoncedMessageStore";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { encodeBatchFrame, type BatchEntry } from "./BatchFrame";
 
@@ -46,11 +47,20 @@ export class PusherWebSocket {
     }
 
     public handleDrain(): void {
-        if (!this.transportAvailable) {
+        if (!this.transportAvailable || this.isDisconnecting()) {
             return;
         }
+        const pending = this.outgoingMessagesStore.replayAfter(this.lastSentNonce, this.nextOutgoingNonce - 1);
+        if (!pending) {
+            this.end(WS_CLOSE_CODE_SESSION_DESTROYED, "Cannot deliver expired messages");
+            return;
+        }
+        this.drain(pending);
+    }
+
+    private drain(pending: NoncedMessage<Uint8Array<ArrayBuffer>>[]): void {
         this.waitingForDrain = false;
-        for (const { nonce, payload } of this.outgoingMessagesStore.getAfter(this.lastSentNonce)) {
+        for (const { nonce, payload } of pending) {
             if (this.sendStoredPayload(nonce, payload) !== 1) {
                 return;
             }
@@ -178,27 +188,13 @@ export class PusherWebSocket {
             `Replacing WebSocket transport for user ${socketData.userUuid} on tab ${socketData.tabId} (lastReceivedNonce=${clientLastReceivedNonce})`,
         );
 
-        if (!this.outgoingMessagesStore.hasEveryNonceAfter(clientLastReceivedNonce)) {
-            console.warn(
-                `Cannot replace WebSocket transport for user ${socketData.userUuid} on tab ${
-                    socketData.tabId
-                }: server is missing messages to replay (lastReceivedNonce=${clientLastReceivedNonce}, oldestStoredNonce=${
-                    this.outgoingMessagesStore.getAll()[0]?.nonce
-                })`,
-            );
-            Sentry.captureMessage(
-                `Cannot replace WebSocket transport for user ${socketData.userUuid} on tab ${
-                    socketData.tabId
-                }: server is missing messages to replay (lastReceivedNonce=${clientLastReceivedNonce}, oldestStoredNonce=${
-                    this.outgoingMessagesStore.getAll()[0]?.nonce
-                })`,
-                {
-                    tags: {
-                        userUuid: socketData.userUuid,
-                        tabId: socketData.tabId,
-                    },
-                },
-            );
+        const lastGenerated = this.nextOutgoingNonce - 1;
+        const replay = this.outgoingMessagesStore.replayAfter(clientLastReceivedNonce, lastGenerated);
+        if (!replay) {
+            const message = "Cannot replace WebSocket transport: incomplete replay";
+            const extra = { clientLastReceivedNonce, lastGenerated };
+            console.warn(message, extra);
+            Sentry.captureMessage(message, { extra });
             newSocket.end(1008, "Cannot replace socket: server is missing messages to replay");
             return false;
         }
@@ -245,7 +241,7 @@ export class PusherWebSocket {
         this.lastSentNonce = clientLastReceivedNonce;
 
         this.startKeepAlive();
-        this.handleDrain();
+        this.drain(replay);
 
         // Close the old transport only after rebinding so the logical connection keeps running.
         try {

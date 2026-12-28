@@ -69,16 +69,16 @@ describe("WorkAdventureWebSocket close codes", () => {
         expect(FakeWebSocket.instances[0].close).toHaveBeenCalledWith(1000, "Page unloading");
     });
 
-    it("does not resume after the pusher destroyed the session", () => {
+    it.each([1008, WS_CLOSE_CODE_SESSION_DESTROYED])("stops retrying after terminal close %i", (code) => {
         socket = new WorkAdventureWebSocket("ws://pusher/ws/room?tabId=tab");
         const onclose = vi.fn();
         socket.onclose = onclose;
 
-        FakeWebSocket.instances[0].serverCloses(WS_CLOSE_CODE_SESSION_DESTROYED);
+        FakeWebSocket.instances[0].serverCloses(code);
         vi.advanceTimersByTime(10_000);
 
         expect(onclose).toHaveBeenCalledOnce();
-        expect(onclose.mock.calls[0][0].code).toBe(WS_CLOSE_CODE_SESSION_DESTROYED);
+        expect(onclose.mock.calls[0][0].code).toBe(code);
         expect(FakeWebSocket.instances).toHaveLength(1);
     });
 });

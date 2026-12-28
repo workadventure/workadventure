@@ -45,7 +45,7 @@ impl ResumeStore {
 
     fn prune(&mut self, now: Instant) {
         while let Some((_, frame, at)) = self.frames.front() {
-            let too_old = now.duration_since(*at) > self.limits.retention;
+            let too_old = now.duration_since(*at) >= self.limits.retention;
             let too_many_frames = self.limits.max_frames.is_some_and(|limit| self.frames.len() > limit);
             let too_many_bytes = self.limits.max_bytes.is_some_and(|limit| self.bytes > limit);
             if !too_old && !too_many_frames && !too_many_bytes && !self.budget.exceeded() {
@@ -178,8 +178,11 @@ mod tests {
         let t0 = Instant::now();
         let mut s = store();
         s.add(1, Bytes::from_static(b"x"), t0);
-        assert!(!s.can_resume_after(0, t0 + Duration::from_secs(31)));
-        // Nothing left to replay, and the client had everything but frame 1.
-        assert!(s.can_resume_after(1, t0 + Duration::from_secs(31)));
+        let expires = t0 + limits().retention;
+        assert!(s.can_resume_after(0, expires - Duration::from_millis(1)));
+        assert!(!s.can_resume_after(0, expires));
+        assert_eq!(s.bytes(), 0);
+        assert!(s.can_resume_after(1, expires));
+        assert!(!s.can_resume_after(2, expires));
     }
 }
