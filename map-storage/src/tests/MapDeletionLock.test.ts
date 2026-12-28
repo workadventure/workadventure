@@ -59,3 +59,85 @@ describe("deletion and editor writes", () => {
         release?.();
     });
 });
+
+describe("Matrix room references during autosave", () => {
+    it.each(["stored", "in memory"])("preserves a reference %s until the last successful save", async (reference) => {
+        vi.useFakeTimers();
+        const { HookManager } = await import("../Modules/HookManager");
+        const { ResourceUrlModule } = await import("../Modules/ResourceUrlModule");
+        const { DeleteAreaMapStorageCommand } = await import("../Commands/Area/DeleteAreaMapStorageCommand");
+        const { UpdateAreaMapStorageCommand } = await import("../Commands/Area/UpdateAreaMapStorageCommand");
+        const { _axios } = await import("../Services/axiosInstance");
+        const hooks = new HookManager();
+        new ResourceUrlModule().init(hooks);
+        const cleanup = vi.spyOn(_axios, "delete").mockResolvedValue(undefined);
+        const copy = "office/copy.wam";
+        const property = {
+            id: "chat",
+            type: "matrixRoomPropertyData",
+            displayName: "Chat",
+            shouldOpenAutomatically: false,
+            resourceUrl: "https://play.test/roomArea",
+            serverData: { matrixRoomId: "!shared:d" },
+        };
+        const content = JSON.stringify({
+            version: "1.0.0",
+            mapUrl: "./a.tmj",
+            entities: {},
+            entityCollections: [],
+            areas: [
+                { id: "area", name: "Lobby", x: 0, y: 0, width: 1, height: 1, visible: true, properties: [property] },
+            ],
+        });
+        const disk = new Map([
+            [key, content],
+            [copy, content],
+        ]);
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation((path) => Promise.resolve(disk.get(path) ?? ""));
+        vi.spyOn(fileSystem, "listFiles").mockResolvedValue([key, copy]);
+        const write = vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((path, data) => {
+            disk.set(path, data);
+            return Promise.resolve();
+        });
+        const copied = await mapsManager.loadWAMToMemory(copy);
+        const source = await mapsManager.loadWAMToMemory(key);
+        if (reference === "in memory") {
+            disk.set(key, JSON.stringify({ ...source.getWam(), areas: [] }));
+        } else {
+            mapsManager.clearAfterUpload(key);
+        }
+        const removeProperty = new UpdateAreaMapStorageCommand(
+            copied,
+            { id: "area", properties: [] },
+            "edit",
+            undefined,
+            hooks,
+            "test",
+        );
+        await mapsManager.executeCommand(copy, "test", removeProperty);
+        expect(cleanup).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(disk.get(copy)).not.toContain("!shared:d");
+        expect(cleanup).not.toHaveBeenCalled();
+        await mapsManager.executeCommand(
+            key,
+            "test",
+            new DeleteAreaMapStorageCommand(
+                reference === "stored" ? await mapsManager.loadWAMToMemory(key) : source,
+                "area",
+                "delete",
+                "test",
+                hooks,
+            ),
+        );
+        expect(cleanup).not.toHaveBeenCalled();
+        write.mockRejectedValueOnce(new Error("disk offline"));
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(cleanup).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(cleanup.mock.calls[0][0]).toBe(property.resourceUrl);
+        expect(cleanup.mock.calls[0][1]).toMatchObject({ data: { serverData: property.serverData } });
+        mapsManager.clearAfterUpload(copy);
+    });
+});

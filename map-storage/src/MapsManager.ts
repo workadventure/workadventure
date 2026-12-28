@@ -1,5 +1,5 @@
-import type { Command } from "@workadventure/map-editor";
-import { WamFile, WAMFileFormat } from "@workadventure/map-editor";
+import type { AreaDataProperty, Command } from "@workadventure/map-editor";
+import { DeleteAreaCommand, UpdateAreaCommand, WamFile, WAMFileFormat } from "@workadventure/map-editor";
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
@@ -7,7 +7,8 @@ import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
-import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
+import { checkReferences, deletionLocks, matrixRooms, releaseResources } from "./Upload/MatrixRoomReferences";
+import { USE_DOMAIN_NAME_IN_PATH, WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
 
 /**
  * Time after which a map edition lock operation is considered stuck and rejected, so a wedged
@@ -25,6 +26,7 @@ class MapsManager {
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private readonly dirty = new Map<string, symbol>();
+    private readonly removedRooms = new Map<string, Map<string, AreaDataProperty>>();
     private readonly saving = new Set<string>();
     private readonly edits = new Set<{ key: string }>();
     private readonly deletions = new Set<string>();
@@ -99,10 +101,22 @@ class MapsManager {
         if (!wamFile) {
             throw new Error('Could not find WAM file with key "' + mapKey + '"');
         }
+        const before =
+            command instanceof DeleteAreaCommand || command instanceof UpdateAreaCommand
+                ? matrixRooms(wamFile.getWam())
+                : undefined;
         const updatedWamFile = await command.execute();
 
         // Security check: Check that the map is valid after the change (it should be, but better safe than sorry)
-        WAMFileFormat.parse(wamFile.getWam());
+        const validated = WAMFileFormat.parse(wamFile.getWam());
+        if (before?.size) {
+            const after = matrixRooms(validated);
+            const removed = this.removedRooms.get(mapKey) ?? new Map<string, AreaDataProperty>();
+            for (const [id, property] of before) {
+                if (property.resourceUrl && !after.has(id)) removed.set(id, property);
+            }
+            if (removed.size) this.removedRooms.set(mapKey, removed);
+        }
         this.dirty.set(mapKey, Symbol());
         if (!this.saveMapIntervals.has(mapKey)) {
             this.startSavingMapInterval(mapKey, this.AUTO_SAVE_INTERVAL_MS);
@@ -164,6 +178,7 @@ class MapsManager {
         console.info(`[${new Date().toISOString()}] UPLOAD/DELETE DETECTED. CLEAR CACHE FOR: ${key}`);
         this.loadedMaps.delete(key);
         this.loadedMapsCommandsQueue.delete(key);
+        this.removedRooms.delete(key);
         this.clearSaveMapInterval(key);
     }
 
@@ -253,11 +268,28 @@ class MapsManager {
         if (!revision || !wamFile || this.saving.has(key) || this.isEditing(key)) return;
         this.saving.add(key);
         try {
-            await fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam()));
-            if (this.dirty.get(key) === revision) {
+            const snapshot = JSON.stringify(wamFile.getWam());
+            const write = async () => {
+                await fileSystem.writeStringAsFile(key, snapshot);
+                if (this.dirty.get(key) !== revision) return;
                 this.clearSaveMapInterval(key);
                 if (!this.loadedMapsCommandsQueue.has(key) && !this.isEditing(key)) this.loadedMaps.delete(key);
+                const removed = this.removedRooms.get(key);
+                this.removedRooms.delete(key);
+                return removed;
+            };
+            if (!this.removedRooms.has(key)) {
+                await write();
+                return;
             }
+            const tenant = USE_DOMAIN_NAME_IN_PATH ? key.split("/")[0] + "/" : "";
+            const release = await deletionLocks.waitForLock(tenant, async () => {
+                const removed = await write();
+                if (!removed) return [];
+                await checkReferences(fileSystem, tenant, this, removed);
+                return [...removed.values()];
+            });
+            await releaseResources(release);
         } finally {
             this.saving.delete(key);
         }
