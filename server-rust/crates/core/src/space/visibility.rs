@@ -72,18 +72,25 @@ impl Space {
         emit(sink, &[u1], SpaceEvent::WebRtcStart { sender: b, initiator: false, connection_id: &cid });
     }
 
-    pub(super) fn disconnect_all(&mut self, id: &str, sink: &mut impl SpaceSink) {
+    pub(super) fn disconnect_peers(
+        &mut self,
+        id: &str,
+        sink: &mut impl SpaceSink,
+        select: impl Fn(&Self, &SpaceUser) -> bool,
+    ) {
         // During a switch the old peer-to-peer links are left to the clients, which drop them on finalize.
         if self.comm != Comm::WebRtc {
             return;
         }
-        let others: Vec<SpaceUserId> = self.member_ids().filter(|m| *m != id).map(str::to_owned).collect();
+        let others: Vec<SpaceUserId> = self
+            .members
+            .iter()
+            .filter(|peer| peer.space_user_id != id && select(self, peer))
+            .map(|peer| peer.space_user_id.clone())
+            .collect();
         for other in others {
             self.disconnect(id, &other, sink);
             self.disconnect(&other, id, sink);
-        }
-        if let Some(c) = &mut self.connections {
-            c.retain(|(_, b), _| b != id);
         }
     }
 

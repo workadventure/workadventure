@@ -1019,3 +1019,66 @@ fn a_late_restart_cannot_resubscribe_a_viewer() {
     s.watch("viewer", &mut r);
     assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
 }
+
+#[test]
+fn removing_a_speakers_filter_keeps_their_stream_for_listeners() {
+    let filter = FilterType::LiveStreamingUsers;
+    let mut s = Space::new("s".into(), filter, vec!["cameraState".into()], "i".into());
+    let mut r = Rec::default();
+    let mut speaker = user("speaker");
+    speaker.megaphone_state = true;
+    s.join(filter, speaker, &mut r).unwrap();
+    s.join(filter, user("viewer"), &mut r).unwrap();
+    s.watch("speaker", &mut r);
+    s.watch("viewer", &mut r);
+    assert_eq!(r.take().iter().filter(|(_, e)| e == "WebRtcStart").count(), 2);
+    s.unwatch("speaker", &mut r);
+    assert!(r.take().iter().all(|(_, e)| !e.starts_with("WebRtc")));
+    s.unwatch("viewer", &mut r);
+    assert_eq!(r.take().iter().filter(|(_, e)| e == "WebRtcDisconnect").count(), 2);
+}
+
+#[test]
+fn returning_to_the_stage_on_livekit_does_not_start_peer_connections() {
+    let filter = FilterType::LiveStreamingUsers;
+    let mut s = Space::new("s".into(), filter, vec!["cameraState".into()], "i".into());
+    s.configure_media(
+        MediaConfig { max_webrtc: 1, livekit: true, ..MediaConfig::default() },
+        Box::new(TestClock::default()),
+    );
+    let mut r = Rec::default();
+    for id in ["a", "b", "viewer"] {
+        let mut member = user(id);
+        member.megaphone_state = id != "viewer";
+        s.join(filter, member, &mut r).unwrap();
+        s.after_join(id, &mut r);
+        s.watch(id, &mut r);
+    }
+    assert_eq!(s.comm(), Comm::Livekit);
+    r.take();
+    for on_air in [false, true] {
+        s.update_from_client("a", &client_patch(&[(ClientField::MegaphoneState, on_air)]), &mut r);
+        assert_eq!(s.comm(), Comm::Livekit);
+    }
+    let events = r.take();
+    assert!(events.iter().all(|(_, e)| !e.starts_with("WebRtc")), "{events:?}");
+}
+
+#[test]
+fn active_peers_get_fresh_links_when_a_filter_is_restored() {
+    for filter in [FilterType::AllUsers, FilterType::LiveStreamingUsers] {
+        let mut space = Space::new("stage".into(), filter, vec!["cameraState".into()], "i".into());
+        let mut r = Rec::default();
+        for id in ["a", "b"] {
+            let mut member = user(id);
+            member.megaphone_state = true;
+            space.join(filter, member, &mut r).unwrap();
+            space.watch(id, &mut r);
+        }
+        assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+        space.unwatch("a", &mut r);
+        assert_eq!(kinds(&mut r, "WebRtcDisconnect").len(), 2);
+        space.watch("a", &mut r);
+        assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+    }
+}

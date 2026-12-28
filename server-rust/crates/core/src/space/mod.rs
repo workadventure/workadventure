@@ -187,7 +187,8 @@ impl Space {
     pub fn unwatch(&mut self, id: &str, sink: &mut impl SpaceSink) {
         self.dropped.retain(|(a, b)| a != id && b != id);
         if self.watchers.remove(id) {
-            self.disconnect_all(id, sink);
+            // Drop the peers this filter subscribed to. Viewer-only peers still need our stream.
+            self.disconnect_peers(id, sink, Self::active);
             self.livekit_reconcile(sink);
             self.evaluate(sink);
         }
@@ -198,7 +199,7 @@ impl Space {
         self.watchers.remove(id);
         self.dropped.retain(|(a, b)| a != id && b != id);
         // Watching or not, its peers are told before it disappears from the members.
-        self.disconnect_all(id, sink);
+        self.disconnect_peers(id, sink, |_, _| true);
         let Some(pos) = self.members.iter().position(|m| m.space_user_id == id) else { return };
         let user = self.members.remove(pos);
         self.publishers -= usize::from(self.publishing(&user));
@@ -326,7 +327,7 @@ impl Space {
     /// disconnect to both ends (the other end may still hold its side, and a front ignores a start for a peer it
     /// has), then a new connection if one is wanted.
     fn follow_lists(&mut self, changes: Vec<(SpaceUserId, SpaceUserId, bool)>, sink: &mut impl SpaceSink) {
-        if self.connections.is_none() {
+        if self.comm != Comm::WebRtc {
             return;
         }
         for (watcher, member, sees) in changes {
