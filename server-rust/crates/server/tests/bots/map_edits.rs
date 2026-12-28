@@ -1045,6 +1045,86 @@ async fn distinct_local_url_hosts_and_queries_get_distinct_wam_locks() {
 }
 
 #[tokio::test]
+async fn searchable_edits_notify_the_map_list_after_the_counts_are_readable() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::{Value, json};
+
+    let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+            send.send(body).unwrap();
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook = format!("http://{}/hook", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-search-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("office.wam"), wa_core::wam::Wam::fresh("./office.tmj", b"{}").to_json()).unwrap();
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("WEB_HOOK_URL", &hook),
+    ])
+    .await;
+    let (mut player, mut inbox) = bot(&server, "http://play.test/~/office.wam", "Alice", 100, 100).await;
+    let searchable = |kind| wa_server::wire::json_to(&json!({"type":kind,"id":"description","searchable":true}));
+    let area = pb::CreateAreaMessage {
+        id: "library".into(),
+        width: 32,
+        height: 32,
+        properties: vec![searchable("areaDescriptionProperties")],
+        ..Default::default()
+    };
+    let entity = pb::CreateEntityMessage {
+        id: "chair".into(),
+        prefab_id: "chair".into(),
+        collection_name: "office".into(),
+        properties: vec![searchable("entityDescriptionProperties")],
+        ..Default::default()
+    };
+    for (id, command, areas, entities) in [
+        ("area", E::CreateAreaMessage(area), 1, 0),
+        ("entity", E::CreateEntityMessage(entity), 1, 1),
+        (
+            "hide",
+            E::ModifyAreaMessage(pb::ModifyAreaMessage {
+                id: "library".into(),
+                modify_properties: Some(true),
+                ..Default::default()
+            }),
+            0,
+            1,
+        ),
+        ("remove", E::DeleteEntityMessage(pb::DeleteEntityMessage { id: "chair".into() }), 0, 0),
+    ] {
+        player.send(edit(id, command)).await.unwrap();
+        inbox
+            .expect(WAIT, |m| {
+                let response = edit_echo(m).filter(|c| c.id == id)?;
+                assert!(
+                    !matches!(response.edit_map_message.as_ref()?.message.as_ref()?, E::ErrorCommandMessage(_)),
+                    "{response:?}"
+                );
+                Some(())
+            })
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(WAIT, events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("missing webhook for {id}"))
+            .unwrap();
+        assert_eq!(event["mapPath"], "office.wam");
+        let list = state.storage.wam_list("").await.unwrap();
+        assert_eq!(list[0].1["metadata"]["areasSearchable"], areas);
+        assert_eq!(list[0].1["metadata"]["entitiesSearchable"], entities);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefab() {
     use pb::edit_map_message::Message as E;
     use serde_json::{Value, json};
@@ -1052,7 +1132,18 @@ async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefa
     std::fs::create_dir_all(dir.join("assets/entities")).unwrap();
     let instance =
         |id: &str| json!({"prefabRef":{"id":id,"collectionName":"custom entities"},"x":32,"y":32,"properties":[]});
-    let doc = json!({"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{"lamp":instance("lamp"),"desk":instance("desk")},"entityCollections":[]});
+    let mut lamp = instance("lamp");
+    lamp["properties"] = json!([{"type":"openFile","id":"p","name":"agenda.pdf",
+        "link":"http://maps.test/private/files/agenda-p.pdf","newTab":false}]);
+    let mut second = instance("lamp");
+    second["properties"] = json!([{"type":"playAudio","id":"s","audioName":"bell.ogg",
+        "audioLink":"http://maps.test/assets/sounds/bell-s.ogg"}]);
+    let files = [dir.join("private/files/agenda-p.pdf"), dir.join("assets/sounds/bell-s.ogg")];
+    for path in &files {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"shared").unwrap();
+    }
+    let doc = json!({"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{"lamp":lamp,"second":second,"desk":instance("desk")},"entityCollections":[]});
     for file in ["a.wam", "b.wam"] {
         std::fs::write(dir.join(file), doc.to_string()).unwrap();
     }
@@ -1061,7 +1152,7 @@ async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefa
         r#"{"collection":[{"id":"lamp","imagePath":"lamp.png"}]}"#,
     )
     .unwrap();
-    let (server, _) = start_with(&[
+    let (server, _, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_MAP_EDITOR", "true"),
@@ -1104,6 +1195,10 @@ async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefa
         })
         .await
         .unwrap();
+        let _guard = state.storage.hold_writes().await;
+        for path in &files {
+            assert_eq!(path.exists(), file == "a.wam", "attachment {path:?} after editing {file}");
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

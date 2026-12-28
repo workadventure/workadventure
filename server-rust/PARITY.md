@@ -796,9 +796,12 @@ Player storage requires Redis permission to run `EVAL`. Each player write uses a
 
 ### Editor reconnects and property hooks
 
-Editor changes to map metadata and entity updates notify the configured map webhook after
-the new WAM is readable. Coalesced saves retain the pending notification. Failed or superseded
-writes cannot publish it.
+Map metadata edits, entity updates and changes to the number of searchable areas or
+entities notify the configured map webhook after the new WAM is readable. Coalesced saves
+retain the pending notification. A failed WAM write cannot publish it. TypeScript also
+recomputes both counts when rebuilding the cache from WAM files without metadata.
+See `searchable_edits_notify_the_map_list_after_the_counts_are_readable` and the
+searchable map listing tests in `map-storage/src/tests/MapDeletionLock.test.ts`.
 
 Rooms and link previews resolve Tiled references against the stored WAM. Same-origin paths
 stay within the tenant, decode each segment once and ignore query strings and fragments.
@@ -850,7 +853,8 @@ See `an_invalid_area_edit_neither_calls_its_resource_url_nor_copies_files`,
 in `map-storage/src/tests/MapStorageServer.test.ts`.
 
 Rust queues document and sound removals with the WAM revision that dropped them.
-After a successful save, it checks saved and pending WAMs in the same tenant for
+Deleting a custom prefab collects attachments from every removed instance on that map.
+After a successful save, Rust checks saved and pending WAMs in the same tenant for
 references in both areas and entities. A replacement upload cancels a pending
 removal of the same path. If a surviving map cannot be read, Rust keeps the file.
 When the last reference is removed, Rust keeps up to 64 deleted uploads totaling

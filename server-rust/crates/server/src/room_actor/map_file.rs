@@ -496,37 +496,33 @@ impl MapFile {
             self.queue.push_front(Pending::Load { refresh: None });
             return Err("The map changed while you were editing it. Try again.".into());
         }
-        let mut files = wa_core::wam::Applied::default();
-        let wam_changed = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
+        let applied = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
             // Done by the I/O: the custom entity collection and the private files are not in the WAM.
-            Some(M::UploadEntityMessage(_) | M::ModifyCustomEntityMessage(_) | M::UploadFileMessage(_)) => false,
-            Some(M::DeleteCustomEntityMessage(m)) => {
-                wam.apply(&command.id, Edit::DeleteCustomEntity(m.id.clone()), editor)?;
-                true
-            }
+            Some(M::UploadEntityMessage(_) | M::ModifyCustomEntityMessage(_) | M::UploadFileMessage(_)) => None,
             Some(other) => {
                 let edit = wire::edit_from(other).ok_or("This map edit is not supported by this server yet")?;
-                files = wam.apply(&command.id, edit, editor)?;
-                true
+                Some(wam.apply(&command.id, edit, editor)?)
             }
             None => return Err("Empty map edit".into()),
         };
         let now = SystemClock.monotonic_ms();
-        if wam_changed {
+        if let Some(applied) = applied {
             let mut claim = claim.ok_or("WAM edit completed without a revision claim")?;
             let in_world = |file: String| format!("{}{file}", self.dir);
-            claim.removed_files = files.dropped_files.into_iter().map(in_world).collect();
-            claim.added_files = files.added_files.into_iter().map(in_world).collect();
+            claim.removed_files = applied.dropped_files.into_iter().map(in_world).collect();
+            claim.added_files = applied.added_files.into_iter().map(in_world).collect();
             if let Some(M::ModifyAreaMessage(update)) =
                 command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
             {
                 echo_stored_area(wam, update);
             }
             self.revision = claim.revision();
-            if matches!(
-                command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
-                Some(M::ModifiyWamMetadataMessage(_) | M::ModifyEntityMessage(_))
-            ) {
+            if applied.search_counts_changed
+                || matches!(
+                    command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
+                    Some(M::ModifiyWamMetadataMessage(_) | M::ModifyEntityMessage(_))
+                )
+            {
                 claim.mark_listing_change();
             }
             let Some(snapshot) = claim.publish(wam.to_json(), now, command.clone()) else {

@@ -14,7 +14,7 @@ use wa_core::room::{Clock, Event, JoinRequest, Room, Sink, UserId};
 use wa_core::social::{FollowMsg, Invitations};
 use wa_core::user::{AvatarTextures, DetailsChange};
 use wa_core::variables::{RoomVariables, VariableError, Writer};
-use wa_core::wam::{Edit, Editor, Wam};
+use wa_core::wam::{Editor, Wam};
 use wa_proto::messages as pb;
 
 use crate::AppState;

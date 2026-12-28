@@ -59,11 +59,24 @@ pub struct Editor<'a> {
     pub can_edit: bool,
 }
 
-/// Upload references changed by an accepted edit, relative to the world folder.
+/// Changes outside the WAM that must follow an accepted edit.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
+    pub search_counts_changed: bool,
     pub added_files: Vec<String>,
     pub dropped_files: Vec<String>,
+}
+
+fn searchable(properties: &[Value]) -> bool {
+    properties.iter().any(|property| property["searchable"] == true)
+}
+
+impl Applied {
+    fn track_properties(&mut self, old: &[Value], new: &[Value]) {
+        self.search_counts_changed |= searchable(old) != searchable(new);
+        self.added_files.extend(file_difference(new, old));
+        self.dropped_files.extend(file_difference(old, new));
+    }
 }
 
 /// What an uploaded file is for (UploadedFileKind of messages.proto), which decides where it is stored and which
@@ -534,7 +547,7 @@ impl Wam {
             Edit::CreateArea(mut area) => {
                 area.insert("visible".into(), true.into());
                 let area = Value::Object(area);
-                applied.added_files = file_difference(props(&area), &[]);
+                applied.track_properties(&[], props(&area));
                 self.areas_mut().push(area);
             }
             Edit::ModifyArea { id, fields, properties } => {
@@ -545,7 +558,7 @@ impl Wam {
                 // An id that is already there is ignored (GameMapEntities.addEntity).
                 self.entities_mut().entry(id).or_insert_with(|| {
                     let entity = Value::Object(entity);
-                    applied.added_files = file_difference(props(&entity), &[]);
+                    applied.track_properties(&[], props(&entity));
                     entity
                 });
             }
@@ -554,7 +567,13 @@ impl Wam {
             }
             Edit::DeleteEntity(id) => self.apply_delete_entity(&id, &mut applied),
             Edit::DeleteCustomEntity(prefab) => {
-                self.entities_mut().retain(|_, e| e["prefabRef"]["id"] != prefab.as_str());
+                self.entities_mut().retain(|_, entity| {
+                    let keep = entity["prefabRef"]["id"] != prefab.as_str();
+                    if !keep {
+                        applied.track_properties(props(entity), &[]);
+                    }
+                    keep
+                });
             }
             Edit::Settings { key, value } => self.apply_settings(key, value)?,
             Edit::Metadata { fields, tags } => self.apply_metadata(fields, tags),
@@ -592,8 +611,7 @@ impl Wam {
         if let Some(mut new) = properties {
             normalize_area_update(&mut new);
             let old = area.get("properties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-            applied.added_files = file_difference(&new, old);
-            applied.dropped_files = file_difference(old, &new);
+            applied.track_properties(old, &new);
             for property in &mut new {
                 if needs_stored_data(property)
                     && let Some(previous) = old.iter().find(|p| p["id"] == property["id"])
@@ -610,7 +628,7 @@ impl Wam {
         let areas = self.areas_mut();
         if let Some(i) = areas.iter().position(|a| a["id"] == id) {
             let area = areas.remove(i);
-            applied.dropped_files = file_difference(props(&area), &[]);
+            applied.track_properties(props(&area), &[]);
         }
     }
 
@@ -624,8 +642,7 @@ impl Wam {
         let Some(current) = self.doc["entities"].get(id).cloned() else { return };
         let Some(Value::Object(entity)) = self.entities_mut().get_mut(id) else { return };
         if let Some(new) = properties {
-            applied.added_files = file_difference(&new, props(&current));
-            applied.dropped_files = file_difference(props(&current), &new);
+            applied.track_properties(props(&current), &new);
             fields.insert("properties".into(), Value::Array(new));
         }
         for (k, v) in fields {
@@ -641,7 +658,7 @@ impl Wam {
     fn apply_delete_entity(&mut self, id: &str, applied: &mut Applied) {
         let Some(current) = self.doc["entities"].get(id).cloned() else { return };
         self.entities_mut().shift_remove(id);
-        applied.dropped_files = file_difference(props(&current), &[]);
+        applied.track_properties(props(&current), &[]);
     }
 
     fn apply_settings(&mut self, key: &str, value: Option<Value>) -> Result<(), String> {
