@@ -10,7 +10,7 @@ use wa_core::viewer_budget::ViewerLimits;
 use crate::local_admin::LocalAdminRoomMetadata;
 use crate::outbox::BatchTiming;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     // --- HTTP ---
     /// SERVER_HTTP_PORT or PUSHER_HTTP_PORT: the single HTTP/WebSocket port.
@@ -87,6 +87,17 @@ pub struct Config {
 
     /// Every variable, for the parts that pass values through untouched (the front configuration).
     pub raw: HashMap<String, String>,
+}
+
+// The raw environment also contains credentials for services outside map storage.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("http_port", &self.http_port)
+            .field("map_storage_port", &self.map_storage_port)
+            .field("map_auth", &self.map_auth)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct Env {
@@ -194,11 +205,27 @@ pub(crate) fn js_number(value: &str) -> f64 {
     value.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct MapAuth {
-    pub basic: bool,
-    pub bearer: bool,
-    pub digest: bool,
+    pub(crate) basic: Option<Vec<u8>>,
+    pub(crate) digest: Option<(String, String)>,
+    pub(crate) bearer: Option<BearerAuth>,
+}
+
+#[derive(Clone)]
+pub(crate) struct BearerAuth {
+    pub token: Option<String>,
+    pub validator: Option<reqwest::Url>,
+}
+
+impl std::fmt::Debug for MapAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapAuth")
+            .field("basic", &self.basic.is_some())
+            .field("digest", &self.digest.is_some())
+            .field("bearer", &self.bearer.is_some())
+            .finish()
+    }
 }
 
 impl MapAuth {
@@ -211,13 +238,26 @@ impl MapAuth {
         let basic = env.bool("ENABLE_BASIC_AUTHENTICATION", false) || legacy == Some("Basic");
         let digest = env.bool("ENABLE_DIGEST_AUTHENTICATION", false) || legacy == Some("Digest");
         let bearer = env.bool("ENABLE_BEARER_AUTHENTICATION", false) || legacy == Some("Bearer");
-        if basic || digest {
-            env.required("AUTHENTICATION_USER");
-            env.required("AUTHENTICATION_PASSWORD");
-        }
-        if bearer && env.str("AUTHENTICATION_TOKEN").is_none() && env.str("AUTHENTICATION_VALIDATOR_URL").is_none() {
+        let (basic, digest) = if basic || digest {
+            let user = env.required("AUTHENTICATION_USER");
+            let password = env.required("AUTHENTICATION_PASSWORD");
+            (basic.then(|| format!("{user}:{password}").into_bytes()), digest.then_some((user, password)))
+        } else {
+            (None, None)
+        };
+        let token = env.str("AUTHENTICATION_TOKEN");
+        let validator_url = env.str("AUTHENTICATION_VALIDATOR_URL");
+        if bearer && token.is_none() && validator_url.is_none() {
             env.errors.push("Bearer requires AUTHENTICATION_TOKEN or AUTHENTICATION_VALIDATOR_URL".into());
         }
+        let validator = validator_url.and_then(|value| match reqwest::Url::parse(&value) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
+            _ => {
+                env.errors.push("AUTHENTICATION_VALIDATOR_URL: expected an HTTP or HTTPS URL".into());
+                None
+            }
+        });
+        let bearer = bearer.then_some(BearerAuth { token, validator });
         Self { basic, bearer, digest }
     }
 }
@@ -353,6 +393,51 @@ mod tests {
         for strategy in ["Bearer", "unknown"] {
             assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
         }
+    }
+
+    #[test]
+    fn map_authentication_validates_every_nonempty_validator_url_at_startup() {
+        for invalid in ["/validator", "http://", "ftp://example.test/private-value", "not a URL"] {
+            for enabled in ["true", "false"] {
+                let errors = Config::load(env(&[
+                    ("SECRET_KEY", "test"),
+                    ("ENABLE_BEARER_AUTHENTICATION", enabled),
+                    ("AUTHENTICATION_TOKEN", "test-token"),
+                    ("AUTHENTICATION_VALIDATOR_URL", invalid),
+                ]))
+                .unwrap_err();
+                assert_eq!(errors, ["AUTHENTICATION_VALIDATOR_URL: expected an HTTP or HTTPS URL"]);
+            }
+        }
+        for valid in ["https://example.test/verify", "http://localhost:9000/check"] {
+            let config = Config::load(env(&[
+                ("SECRET_KEY", "test"),
+                ("AUTHENTICATION_STRATEGY", "Bearer"),
+                ("AUTHENTICATION_VALIDATOR_URL", valid),
+            ]))
+            .unwrap();
+            let bearer = config.map_auth.bearer.unwrap();
+            assert_eq!(bearer.validator.unwrap().as_str(), valid);
+            assert!(bearer.token.is_none());
+        }
+    }
+
+    #[test]
+    fn map_authentication_debug_reports_enabled_schemes_without_credentials() {
+        let config = Config::load(env(&[
+            ("SECRET_KEY", "private-secret"),
+            ("ENABLE_BASIC_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_STRATEGY", "Digest"),
+            ("AUTHENTICATION_USER", "private-user"),
+            ("AUTHENTICATION_PASSWORD", "private-password"),
+            ("ENABLE_BEARER_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_TOKEN", "private-token"),
+            ("AUTHENTICATION_VALIDATOR_URL", "https://example.test/private-url"),
+        ]))
+        .unwrap();
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("private-"));
+        assert!(debug.contains("MapAuth { basic: true, digest: true, bearer: true }"));
     }
 
     #[test]

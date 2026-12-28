@@ -636,55 +636,49 @@ fn unauthorized<'a>(state: &'a AppState, request: &'a Request) -> impl Future<Ou
 }
 
 async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, target: &str) -> Option<Response> {
-    let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty());
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| std::str::from_utf8(v.as_bytes()).ok()).unwrap_or("");
-    let schemes = state.config.map_auth;
-    if schemes.digest
-        && let (Some(user), Some(password)) = (env("AUTHENTICATION_USER"), env("AUTHENTICATION_PASSWORD"))
+    let schemes = &state.config.map_auth;
+    if let Some((user, password)) = &schemes.digest
         && state.storage.challenges.verify(auth, method.as_str(), target, user, password)
     {
         return None;
     }
-    let basic = schemes.basic
-        && auth
-            .strip_prefix("Basic ")
-            .and_then(|e| base64::engine::general_purpose::STANDARD.decode(e.trim()).ok())
-            .is_some_and(|decoded| {
-                let (Some(user), Some(password)) = (env("AUTHENTICATION_USER"), env("AUTHENTICATION_PASSWORD")) else {
-                    return false;
-                };
-                decoded == format!("{user}:{password}").into_bytes()
-            });
-    let token = auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty());
-    let mut bearer = schemes.bearer && token.is_some_and(|t| env("AUTHENTICATION_TOKEN").is_some_and(|e| e == t));
-    // A26: another bearer may be one the admin knows, for this domain.
-    if schemes.bearer
-        && !bearer
-        && let (Some(t), Some(validator)) = (token, env("AUTHENTICATION_VALIDATOR_URL"))
+    if let Some(expected) = &schemes.basic
+        && let Some(encoded) = auth.strip_prefix("Basic ")
+        && base64::engine::general_purpose::STANDARD.decode(encoded.trim()).is_ok_and(|decoded| &decoded == expected)
     {
-        let domain = request_domain(headers, true);
-        let asked = state
-            .http
-            .get(validator)
-            .query(&[("domain", domain)])
-            .header("X-API-Key", t)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await;
-        bearer = asked.is_ok_and(|r| r.status().is_success());
-    }
-    if basic || bearer {
         return None;
+    }
+    if let Some(bearer) = &schemes.bearer
+        && let Some(token) = auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty())
+    {
+        if bearer.token.as_deref() == Some(token) {
+            return None;
+        }
+        // A26: another bearer may be one the admin knows, for this domain.
+        if let Some(validator) = &bearer.validator {
+            let asked = state
+                .http
+                .get(validator.clone())
+                .query(&[("domain", request_domain(headers, true))])
+                .header("X-API-Key", token)
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await;
+            if asked.is_ok_and(|r| r.status().is_success()) {
+                return None;
+            }
+        }
     }
     let mut response = (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
     let headers = response.headers_mut();
-    if schemes.digest {
+    if schemes.digest.is_some() {
         headers.append(header::WWW_AUTHENTICATE, state.storage.challenges.issue());
     }
-    if schemes.basic {
+    if schemes.basic.is_some() {
         headers.append(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Basic realm="Users""#));
     }
-    if schemes.bearer {
+    if schemes.bearer.is_some() {
         headers.append(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Bearer realm="Users""#));
     }
     Some(response)
