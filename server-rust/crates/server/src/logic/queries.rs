@@ -209,11 +209,7 @@ impl Logic {
                     }
                     let users =
                         crate::room_actor::world_users(&app, &info.world).await.ok_or("A room did not answer")?;
-                    let ip = users
-                        .iter()
-                        .find(|u| u.uuid == preview.ban_user_uuid)
-                        .map(|u| u.ip.clone())
-                        .filter(|ip| !ip.is_empty());
+                    let ip = super::moderation::unique_user_ip(&users, &preview.ban_user_uuid)?;
                     let answer = match ip {
                         None => pb::BanIpPreviewAnswer { ip_known: false, includes_moderator: false, users: vec![] },
                         Some(ip) => pb::BanIpPreviewAnswer {

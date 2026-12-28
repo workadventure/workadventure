@@ -1874,4 +1874,28 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         assert_eq!(notice.r#type, expected);
         assert_eq!(notice.message, "spam");
     }
+
+    let (mut admin, mut inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "last", "last").await;
+    let (_first, _first_inbox) = bot_with_ids(&remote, room, "First", 100, 100, token("multi"), "one", "one").await;
+    let (_second, _second_inbox) =
+        bot_with_ids(&server, "http://play.test/@/org/world/other", "Second", 100, 100, token("multi"), "two", "two")
+            .await;
+    let query = admin
+        .query(pb::query_message::Query::BanIpPreviewQuery(pb::BanIpPreviewQuery { ban_user_uuid: "multi".into() }))
+        .await
+        .unwrap();
+    let preview = inbox.expect(WAIT, answer_to(query)).await.unwrap();
+    assert!(matches!(preview, pb::answer_message::Answer::Error(error)
+        if error.message == "Cannot confirm a single address for this account"));
+    admin
+        .send(pb::client_to_server_message::Message::BanPlayerMessage(pb::BanPlayerMessage {
+            ban_user_uuid: "multi".into(),
+            by_ip: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let (_, body) = tokio::time::timeout(WAIT, posted.recv()).await.unwrap().unwrap();
+    assert_eq!(body["uuidToBan"], "multi");
+    assert!(body.get("ipAddress").is_none());
 }

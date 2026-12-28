@@ -3,6 +3,19 @@
 use super::*;
 use pb::client_to_server_message::Message as M;
 
+/// A ban targets an account, not one tab. Room iteration order must not select a network.
+pub(super) fn unique_user_ip(
+    users: &[crate::room_actor::WorldUser],
+    uuid: &str,
+) -> Result<Option<String>, &'static str> {
+    let mut addresses = users.iter().filter(|user| user.uuid == uuid).map(|user| &user.ip);
+    let Some(first) = addresses.next() else { return Ok(None) };
+    if first.is_empty() || addresses.any(|ip| ip != first) {
+        return Err("Cannot confirm a single address for this account");
+    }
+    Ok(Some(first.clone()))
+}
+
 impl Logic {
     pub(super) async fn moderation(&mut self, message: M) {
         let session = self.parts_session.clone();
@@ -25,11 +38,9 @@ impl Logic {
                     // byIp: the address the server sees for the user, unless the moderator shares it.
                     let ip = if m.by_ip {
                         let users = crate::room_actor::world_users(&app, &session.info.world).await.unwrap_or_default();
-                        users
-                            .into_iter()
-                            .find(|u| u.uuid == m.ban_user_uuid)
-                            .map(|u| u.ip)
-                            .filter(|ip| !ip.is_empty() && *ip != session.info.ip_address)
+                        unique_user_ip(&users, &m.ban_user_uuid)
+                            .unwrap_or_default()
+                            .filter(|ip| *ip != session.info.ip_address)
                     } else {
                         None
                     };
