@@ -502,6 +502,31 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     )
 }
 
+/// Replace provider-controlled parameters once while preserving unrelated query pairs and fragments.
+fn logout_url(raw: &str, params: &[(&str, &str)]) -> Option<String> {
+    let mut url = reqwest::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let kept: Vec<_> = url
+        .query_pairs()
+        .filter(|(key, _)| !params.iter().any(|(name, _)| key == name))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    url.query_pairs_mut().clear().extend_pairs(kept).extend_pairs(params.iter().copied());
+    Some(url.into())
+}
+
+/// Only the Admin can choose the browser destination after the provider signs out.
+async fn after_logout_url(state: &AppState, play_uri: &str) -> Option<String> {
+    let issuer = reqwest::Url::parse(&state.oidc.as_ref()?.issuer).ok()?;
+    let details = state.admin.as_ref()?.map_details(play_uri, None, None).await;
+    let details = serde_json::from_value::<crate::admin_types::MapDetailsData>(details).ok()?;
+    let page = details.opid_logout_redirect_url.filter(|s| !s.trim().is_empty())?;
+    let target = reqwest::Url::parse(play_uri).ok()?.join(&page).ok()?;
+    (matches!(target.scheme(), "http" | "https") && target.origin() != issuer.origin()).then(|| target.into())
+}
+
 async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
@@ -549,25 +574,30 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
         && let Some(end_session) = &p.end_session_endpoint
     {
         let logout_state = random_token();
-        let mut target = append_query_param(end_session, "client_id", &oidc.client_id);
-        target = append_query_param(&target, "post_logout_redirect_uri", &oidc.redirect_logout_url);
-        target = append_query_param(&target, "state", &logout_state);
-        if let Some(id_token) = cookie(&headers, ID_TOKEN_COOKIE).filter(|s| !s.is_empty()) {
-            target = append_query_param(&target, "id_token_hint", &id_token);
-        }
-        let mut cookies = vec![
-            set_cookie("playUri", &play_uri),
-            set_cookie("logoutState", &logout_state),
-            clear_cookie_at(ID_TOKEN_COOKIE, &oidc.id_token_cookie_path),
+        let id_token = cookie(&headers, ID_TOKEN_COOKIE).filter(|s| !s.is_empty());
+        let mut params = vec![
+            ("client_id", oidc.client_id.as_str()),
+            ("post_logout_redirect_uri", oidc.redirect_logout_url.as_str()),
+            ("state", logout_state.as_str()),
         ];
-        if is_desktop {
-            cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
-        } else {
-            cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
+        if let Some(hint) = id_token.as_deref() {
+            params.push(("id_token_hint", hint));
         }
-        return redirect(&target, &cookies);
+        if let Some(target) = logout_url(end_session, &params) {
+            let mut cookies = vec![
+                set_cookie("playUri", &play_uri),
+                set_cookie("logoutState", &logout_state),
+                clear_cookie_at(ID_TOKEN_COOKIE, &oidc.id_token_cookie_path),
+            ];
+            if is_desktop {
+                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
+            } else {
+                cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
+            }
+            return redirect(&target, &cookies);
+        }
     }
-    match get("redirect") {
+    match get("redirect").filter(|url| !url.is_empty()) {
         None => {
             let target =
                 if is_desktop { desktop_logout_redirect(desktop_callback_url.as_deref(), &play_uri) } else { play_uri };
@@ -580,9 +610,12 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
             } else {
                 cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
             }
-            let target = match state.oidc.as_ref() {
-                Some(oidc) => append_query_param(&to, "post_logout_redirect_uri", &oidc.redirect_logout_url),
-                None => to,
+            let callback = state.oidc.as_ref().map_or_else(
+                || format!("{}/logout-callback", state.config.pusher_url.trim_end_matches('/')),
+                |oidc| oidc.redirect_logout_url.clone(),
+            );
+            let Some(target) = logout_url(&to, &[("post_logout_redirect_uri", &callback)]) else {
+                return (StatusCode::BAD_REQUEST, "Invalid logout redirect").into_response();
             };
             redirect(&target, &cookies)
         }
@@ -595,9 +628,9 @@ async fn logout_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     let logout_state = cookie(&headers, "logoutState");
     let cleared = [clear_cookie("playUri"), clear_cookie("desktopLogoutCallbackUrl"), clear_cookie("logoutState")];
     let pairs = query_pairs(q.as_deref());
-    let query_state = pairs.iter().find(|(k, _)| k == "state").map(|(_, v)| v.as_str());
+    let query_states = pairs.iter().filter(|(k, _)| k == "state").map(|(_, v)| v.as_str());
     if let Some(expected) = logout_state.as_deref()
-        && Some(expected) != query_state
+        && !query_states.eq([expected])
     {
         return redirect(&state.config.front_url, &cleared);
     }
@@ -609,6 +642,7 @@ async fn logout_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     }
     let target = match desktop_cb {
         Some(cb) => desktop_logout_redirect(Some(&cb), &play_uri),
+        None if logout_state.is_some() => after_logout_url(&state, &play_uri).await.unwrap_or(play_uri),
         None => play_uri,
     };
     redirect(&target, &cleared)
@@ -937,6 +971,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_logout_uses_the_verified_world_page_only_for_browser_callbacks() {
+        use axum::extract::Query;
+        use serde_json::json;
+        use std::collections::HashMap;
+        let (sent, mut lookups) = tokio::sync::mpsc::unbounded_channel();
+        let api = Router::new()
+            .route(
+                "/api/domain/verify",
+                get(|Query(q): Query<HashMap<String, String>>| async move {
+                    if q["uri"].starts_with("https://tenant.test/") { StatusCode::OK } else { StatusCode::FORBIDDEN }
+                }),
+            )
+            .route(
+                "/api/map",
+                get(move |Query(q): Query<HashMap<String, String>>| async move {
+                    let play = &q["playUri"];
+                    sent.send(play.clone()).unwrap();
+                    let page = match play.rsplit('/').next().unwrap() {
+                        "provider" => "https://idp.example.com:443/logout",
+                        "external" => "https://customer.test/thanks",
+                        "invalid" => "javascript:invalid",
+                        "error" => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                        _ => "/bye?world=office",
+                    };
+                    axum::Json(json!({"group":null, "authenticationMandatory":true,"opidLogoutRedirectUrl":page}))
+                        .into_response()
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(axum::serve(listener, api).into_future());
+        let mut state = oidc_state(&[("OPENID_RP_INITIATED_LOGOUT", "true")]);
+        state.admin = Some(crate::admin_api::AdminApi::with(
+            &base,
+            "test",
+            json!({"api/domain/verify":"v1"}),
+            reqwest::Client::new(),
+        ));
+        let callback = async |play: &str, cookies: &str, query: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, format!("playUri={play}{cookies}").parse().unwrap());
+            let response = logout_callback(State(state.clone()), headers, RawQuery(Some(query.into()))).await;
+            assert_eq!(response.headers().get_all(header::SET_COOKIE).iter().count(), 3);
+            response.headers()[header::LOCATION].to_str().unwrap().to_owned()
+        };
+        let play = "https://tenant.test/room";
+        let signed = "; logoutState=s";
+        assert_eq!(callback(play, "", "").await, play);
+        assert_eq!(callback(play, signed, "state=s&state=x").await, "https://play.example.com");
+        assert_eq!(callback(play, signed, "state=x").await, "https://play.example.com");
+        assert_eq!(callback("https://other.test/room", signed, "state=s").await, "https://play.example.com");
+        let desktop = callback(
+            play,
+            "; logoutState=s; desktopLogoutCallbackUrl=http://localhost:8010/logout/callback",
+            "state=s",
+        )
+        .await;
+        assert!(desktop.starts_with("http://localhost:8010/logout/callback?url="));
+        assert!(lookups.try_recv().is_err());
+        for (path, destination) in [
+            ("room", "https://tenant.test/bye?world=office"),
+            ("external", "https://customer.test/thanks"),
+            ("provider", "https://tenant.test/provider"),
+            ("invalid", "https://tenant.test/invalid"),
+            ("error", "https://tenant.test/error"),
+        ] {
+            let play = format!("https://tenant.test/{path}");
+            assert_eq!(callback(&play, signed, "state=s").await, destination);
+            assert_eq!(lookups.try_recv().unwrap(), play);
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn custom_logout_replaces_duplicate_callbacks_even_without_oidc() {
+        let state = oidc_state(&[("OPENID_CLIENT_ID", "")]);
+        assert!(state.oidc.is_none());
+        let query = form_urlencoded::Serializer::new(String::new())
+            .append_pair("playUri", "https://play.example.com/map")
+            .append_pair("token", "expired")
+            .append_pair(
+                "redirect",
+                "https://customer.test/bye?post_logout_redirect_uri=old&keep=y&post_logout_redirect_uri=older#done",
+            )
+            .finish();
+        let response = logout(State(state), HeaderMap::new(), RawQuery(Some(query))).await;
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "https://customer.test/bye?keep=y&post_logout_redirect_uri=https%3A%2F%2Fplay.example.com%2Flogout-callback#done"
+        );
+    }
+
+    #[tokio::test]
     async fn rp_initiated_logout_redirects_and_checks_state_when_enabled() {
         let disabled = oidc_state(&[]);
         assert!(!disabled.oidc.as_ref().unwrap().rp_initiated_logout);
@@ -947,7 +1074,9 @@ mod tests {
             token_endpoint: "https://idp.example.com/token".into(),
             userinfo_endpoint: "https://idp.example.com/userinfo".into(),
             revocation_endpoint: None,
-            end_session_endpoint: Some("https://idp.example.com/logout".into()),
+            end_session_endpoint: Some(
+                "https://idp.example.com/logout?state=old&client_id=old&post_logout_redirect_uri=old".into(),
+            ),
         });
         let tok = jwt::create("test-secret", Claims { identifier: "u@example.com".into(), ..Default::default() });
         let q = format!("playUri=https%3A%2F%2Fplay.example.com%2Froom&token={tok}");
@@ -965,11 +1094,30 @@ mod tests {
             token_endpoint: "https://idp.example.com/token".into(),
             userinfo_endpoint: "https://idp.example.com/userinfo".into(),
             revocation_endpoint: None,
-            end_session_endpoint: Some("https://idp.example.com/logout".into()),
+            end_session_endpoint: Some(
+                "https://idp.example.com/logout?state=old&client_id=old&post_logout_redirect_uri=old".into(),
+            ),
         });
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, "oidc_id_token=hint-tok".parse().unwrap());
-        let resp_on = logout(State(enabled.clone()), h, RawQuery(Some(q))).await;
+        let resp_on = logout(State(enabled.clone()), h, RawQuery(Some(q.clone()))).await;
+        enabled.oidc_provider.lock().as_mut().unwrap().end_session_endpoint = Some("invalid".into());
+        let desktop = format!("{q}&desktop=true&desktopCallbackUrl=http://localhost:8010/logout/callback");
+        let fallback = logout(State(enabled.clone()), HeaderMap::new(), RawQuery(Some(desktop.clone()))).await;
+        assert!(
+            fallback.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("http://localhost:8010/logout/callback?url=")
+        );
+        let custom = format!("{desktop}&redirect=https://customer.test/bye");
+        let fallback = logout(State(enabled.clone()), HeaderMap::new(), RawQuery(Some(custom))).await;
+        assert!(
+            fallback.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("https://customer.test/bye?post_logout_redirect_uri=")
+        );
         assert_eq!(resp_on.status(), StatusCode::FOUND);
         let loc = resp_on.headers().get(header::LOCATION).unwrap().to_str().unwrap();
         assert!(loc.starts_with("https://idp.example.com/logout?"), "{loc}");
@@ -977,6 +1125,7 @@ mod tests {
         assert!(loc.contains("client_id=wa-client"), "{loc}");
         assert!(loc.contains("post_logout_redirect_uri="), "{loc}");
         assert!(loc.contains("state="), "{loc}");
+        assert!(!loc.contains("=old"), "{loc}");
 
         let mut bad_cb = HeaderMap::new();
         bad_cb.insert(
