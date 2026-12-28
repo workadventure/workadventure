@@ -218,12 +218,15 @@ impl Storage {
     /// Returns true when this write made an editor change to the map list visible.
     pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: Vec<u8>) -> bool {
         let _guard = self.write.lock().await;
-        let key = rel.trim_start_matches('/').to_owned();
+        let key = rel.trim_start_matches('/');
         let accepted = {
-            let mut versions = self.versions.lock();
-            let current_generation = versions.generations.get(&key).copied().unwrap_or(0);
-            let state = versions.revisions.entry(key.clone()).or_default();
-            current_generation == generation && revision <= state.claimed && state.written < revision
+            let versions = self.versions.lock();
+            versions.generations.get(key).copied().unwrap_or(0) == generation
+                && versions.revisions.get(key).is_some_and(|state| {
+                    revision <= state.claimed
+                        && revision > state.written
+                        && state.failed_revision.is_none_or(|failed| revision > failed)
+                })
         };
         if !accepted {
             return false;
@@ -231,18 +234,19 @@ impl Storage {
         let result = self.store(rel, bytes).await;
         {
             let mut versions = self.versions.lock();
-            let state = versions.revisions.entry(key).or_default();
+            let state = versions.revisions.get_mut(key).expect("accepted revision exists");
             match result {
                 Ok(()) => {
                     state.written = revision;
+                    state.failed_revision = None;
                     state.listing_revision.take_if(|changed| *changed <= revision).is_some()
                 }
                 Err(error) => {
                     tracing::error!(%rel, error = %error, "could not save the WAM file");
                     if state.claimed == revision {
-                        state.claimed = state.written;
-                        state.listing_revision = None;
-                        versions.reset_history(rel.trim_start_matches('/'));
+                        versions.advance_generation(key);
+                    } else {
+                        state.failed_revision = Some(revision);
                     }
                     false
                 }
@@ -422,12 +426,7 @@ impl Storage {
         let mut versions = self.versions.lock();
         let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
         for rel in &changed {
-            *versions.generations.get_mut(rel).expect("generation key exists") += 1;
-            versions.reset_history(rel);
-            if let Some(state) = versions.revisions.get_mut(rel) {
-                state.claimed = state.written;
-                state.listing_revision = None;
-            }
+            versions.advance_generation(rel);
         }
         changed
     }
@@ -868,11 +867,81 @@ mod tests {
         assert!(!storage.save(key, generation, 1, vec![]).await);
         assert!(history.lock().after(2, None).is_empty());
         assert_eq!(storage.latest_revision(key), 0);
+        let current = storage.generation(key);
+        assert_ne!(current, generation);
         let guard = storage.reserve_patch(key).unwrap();
-        assert!(storage.claim(key, generation, 1).is_none());
-        assert!(storage.claim(key, generation, 0).is_none());
+        assert!(storage.claim(key, current, 1).is_none());
+        assert!(storage.claim(key, current, 0).is_none());
         drop(guard);
-        assert!(storage.claim(key, generation, 0).is_some());
+        assert!(storage.claim(key, current, 0).is_some());
+    }
+
+    #[tokio::test]
+    async fn failed_room_snapshot_cannot_overwrite_an_alias_reusing_the_same_revision() {
+        let dir = std::env::temp_dir().join(format!("wa-rollback-{}", uuid::Uuid::new_v4()));
+        let key = "office.wam";
+        let blocker = dir.join("office.wam.tmp");
+        std::fs::create_dir_all(&blocker).unwrap();
+        std::fs::write(dir.join(key), b"base").unwrap();
+        let storage = Arc::new(Storage::new(&dir));
+        let stale = storage.generation(key);
+        let edit = storage.claim(key, stale, 0).unwrap();
+        let revision = edit.revision();
+        edit.commit();
+        storage.save(key, stale, revision, b"failed".to_vec()).await;
+        std::fs::remove_dir(blocker).unwrap();
+
+        let (fresh, base, bytes) = storage.read_versioned(key).await;
+        assert_eq!(bytes.as_deref(), Some(b"base".as_slice()));
+        let alias = storage.claim(key, fresh, base).unwrap();
+        assert_eq!(alias.revision(), revision);
+        alias.commit();
+        storage.save(key, stale, revision, b"late".to_vec()).await;
+        storage.save(key, fresh, revision, b"alias".to_vec()).await;
+        assert!(storage.claim(key, stale, revision).is_none());
+        assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"alias");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejected_queued_edit_rolls_back_a_failed_base_and_releases_patch() {
+        let storage = Arc::new(Storage::new(std::env::current_exe().unwrap()));
+        let key = "office.wam";
+        let generation = storage.generation(key);
+        let history = storage.map_history(key);
+        storage.claim(key, generation, 0).unwrap().commit();
+        history.lock().record(generation, 1, Default::default());
+        let queued = storage.claim(key, generation, 1).unwrap();
+        storage.save(key, generation, 1, vec![]).await;
+        assert!(storage.reserve_patch(key).is_none());
+        drop(queued);
+        assert_eq!(storage.latest_revision(key), storage.revision(key));
+        assert_ne!(storage.generation(key), generation);
+        assert!(history.lock().after(2, None).is_empty());
+        assert!(storage.reserve_patch(key).is_some());
+    }
+
+    #[tokio::test]
+    async fn committed_queued_edit_can_still_persist_a_failed_base_and_its_listing_change() {
+        let dir = std::env::temp_dir().join(format!("wa-queued-save-{}", uuid::Uuid::new_v4()));
+        let blocker = dir.join("office.wam.tmp");
+        std::fs::create_dir_all(&blocker).unwrap();
+        let storage = Arc::new(Storage::new(&dir));
+        let key = "office.wam";
+        let generation = storage.generation(key);
+        let edit = storage.claim(key, generation, 0).unwrap();
+        edit.mark_listing_change();
+        edit.commit();
+        let queued = storage.claim(key, generation, 1).unwrap();
+        storage.save(key, generation, 1, vec![]).await;
+        std::fs::remove_dir(blocker).unwrap();
+        queued.commit();
+        assert!(storage.save(key, generation, 2, b"both".to_vec()).await);
+        assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"both");
+        assert_eq!(storage.generation(key), generation);
+        assert_eq!(storage.revision(key), 2);
+        assert!(storage.reserve_patch(key).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

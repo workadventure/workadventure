@@ -11,6 +11,8 @@ pub(super) struct RevisionState {
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
+    /// A newer claim may still save this edit, or be rejected and leave it stranded.
+    pub(super) failed_revision: Option<u64>,
     /// Newest edit affecting the map list. A later save may include several edits.
     pub(super) listing_revision: Option<u64>,
 }
@@ -44,10 +46,18 @@ pub(super) struct Versions {
 }
 
 impl Versions {
-    pub(super) fn reset_history(&self, key: &str) {
+    /// After a replacement or rollback, old room snapshots must stay stale even if revision numbers repeat.
+    pub(super) fn advance_generation(&mut self, key: &str) {
+        let generation = self.generations.entry(key.to_owned()).or_default();
+        *generation += 1;
+        if let Some(state) = self.revisions.get_mut(key) {
+            state.claimed = state.written;
+            state.failed_revision = None;
+            state.listing_revision = None;
+        }
         if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
             let mut history = history.lock();
-            history.generation = self.generations.get(key).copied().unwrap_or(0);
+            history.generation = *generation;
             history.commands.clear();
         }
     }
@@ -111,8 +121,11 @@ impl Drop for RevisionClaim {
             && state.claimed == self.revision
             && state.written < self.revision
         {
-            state.claimed = self.base;
-            drop(versions);
+            if state.failed_revision == Some(self.base) {
+                versions.advance_generation(key);
+            } else {
+                state.claimed = self.base;
+            }
         }
     }
 }
