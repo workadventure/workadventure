@@ -340,6 +340,19 @@ mod tests {
         space
     }
 
+    #[test]
+    fn admin_receives_the_same_status_for_both_livekit_enum_encodings() {
+        let space = recording_space();
+        for status in [serde_json::json!("EGRESS_COMPLETE"), serde_json::json!(3)] {
+            let payload = crate::space_actor::recording_event(
+                space.recording_session().unwrap(),
+                "EG_1",
+                &serde_json::json!({"status":status}),
+            );
+            assert_eq!(payload["status"], "EGRESS_COMPLETE");
+        }
+    }
+
     #[tokio::test]
     async fn recording_ended_after_space_teardown_reaches_admin() {
         for start_before_detach in [false, true] {

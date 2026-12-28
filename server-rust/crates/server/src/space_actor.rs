@@ -1158,9 +1158,14 @@ pub(crate) fn recording_event(
         })
         .collect();
     let error = f("error", "error");
+    let status = &info["status"];
+    let status = status.as_str().or_else(|| {
+        let code = i32::try_from(status.as_i64()?).ok()?;
+        Some(livekit_protocol::EgressStatus::try_from(code).ok()?.as_str_name())
+    });
     serde_json::json!({
         "phase": "ended",
-        "status": f("status", "status").as_str().unwrap_or_default(),
+        "status": status.unwrap_or_default(),
         "egressId": egress_id,
         "recordingSessionId": r.session_id,
         "playUri": r.play_uri,
