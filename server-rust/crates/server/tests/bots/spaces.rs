@@ -1225,6 +1225,29 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     assert!(seen.contains("!refused:d/state/m.room.member/%40new%3Ad"), "{seen}");
     assert!(!seen.contains("!refused:d/state/m.room.power_levels") && !seen.contains("@stale:d"), "{seen}");
 
+    // Two failed restores must not turn a temporary grant into permanent access.
+    let enter =
+        || pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery { room_id: "!retry:d".into() });
+    let q = alice.query(enter()).await.unwrap();
+    assert!(matches!(
+        ia.expect(WAIT, answer_to(q)).await.unwrap(),
+        pb::answer_message::Answer::EnterChatRoomAreaAnswer(_)
+    ));
+    alice.send(M::LeaveChatRoomAreaMessage(pb::LeaveChatRoomAreaMessage { room_id: "!retry:d".into() })).await.unwrap();
+    let q = alice.query(enter()).await.unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), pb::answer_message::Answer::Error(_)));
+    let seen = calls.lock().join("\n");
+    assert_eq!(seen.matches("!retry:d/invite").count(), 1);
+    assert_eq!(seen.matches("!retry:d/kick").count(), 1);
+    let q = alice.query(enter()).await.unwrap();
+    assert!(matches!(
+        ia.expect(WAIT, answer_to(q)).await.unwrap(),
+        pb::answer_message::Answer::EnterChatRoomAreaAnswer(_)
+    ));
+    let seen = calls.lock().join("\n");
+    assert_eq!(seen.matches("\"@new:d\":15").count(), 3);
+    assert_eq!(seen.matches("!retry:d/invite").count(), 2);
+
     // Disconnect without an explicit leave. Only successful invitations need cleanup.
     let q = alice
         .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {

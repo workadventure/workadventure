@@ -4,24 +4,23 @@ use super::Matrix;
 use crate::session::Session;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use tokio::sync::Mutex;
 
 type Room = Mutex<HashMap<String, Presence>>;
 
 #[derive(Default)]
-pub(super) struct Rooms(parking_lot::Mutex<HashMap<String, Weak<Room>>>);
+pub(super) struct Rooms(parking_lot::Mutex<HashMap<String, Arc<Room>>>);
 
 impl Rooms {
     fn get(&self, room: &str) -> Arc<Room> {
         let mut rooms = self.0.lock();
-        if let Some(current) = rooms.get(room).and_then(Weak::upgrade) {
-            return current;
+        if let Some(current) = rooms.get(room) {
+            return current.clone();
         }
-        rooms.retain(|_, room| room.strong_count() > 0);
-        let current = Arc::new(Room::default());
-        rooms.insert(room.to_owned(), Arc::downgrade(&current));
-        current
+        // A failed restore can outlive the last tab. Reclaim only idle, empty rooms.
+        rooms.retain(|_, room| Arc::get_mut(room).is_none_or(|users| !users.get_mut().is_empty()));
+        rooms.entry(room.to_owned()).or_default().clone()
     }
 }
 
@@ -56,6 +55,19 @@ impl Matrix {
         let mut users = members.lock().await;
         if session.is_disconnecting() {
             return Err("Chat session closed".into());
+        }
+        if let Some(presence) = users.get_mut(&user)
+            && presence.moderators == 0
+            && let Some(grant) = &presence.grant
+        {
+            self.restore_power(room, &user, grant).await?;
+            presence.grant = None;
+            if presence.tabs == 0 {
+                users.remove(&user);
+            }
+            if session.is_disconnecting() {
+                return Err("Chat session closed".into());
+            }
         }
         if !users.contains_key(&user) {
             self.invite(&user, room).await?;
@@ -93,7 +105,9 @@ impl Matrix {
             }
         }
         if presence.tabs == 0 {
-            users.remove(user);
+            if presence.grant.is_none() {
+                users.remove(user);
+            }
             if let Err(error) = self.kick(user, room).await {
                 tracing::warn!(%room, %error, "could not remove the last tab from the area");
             }

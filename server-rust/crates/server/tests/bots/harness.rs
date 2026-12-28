@@ -454,10 +454,12 @@ pub(crate) async fn fake_synapse_with_pending_invite(
 ) -> (String, std::sync::Arc<parking_lot::Mutex<Vec<String>>>) {
     use axum::extract::{OriginalUri, Request};
     let calls = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let retry_power = std::sync::Arc::new(parking_lot::Mutex::new((15, 2)));
     let log = calls.clone();
     let app = axum::Router::new().fallback(move |OriginalUri(uri): OriginalUri, req: Request| {
         let log = log.clone();
         let resume = resume.clone();
+        let retry_power = retry_power.clone();
         async move {
             let method = req.method().clone();
             let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap_or_default();
@@ -485,6 +487,21 @@ pub(crate) async fn fake_synapse_with_pending_invite(
                 | ("POST", "/_matrix/client/r0/rooms/!second:d/invite")
                 | ("POST", "/_matrix/client/r0/rooms/!refused:d/invite") => {
                     (403, serde_json::json!({"errcode":"M_FORBIDDEN"}))
+                }
+                ("GET", "/_matrix/client/r0/rooms/!retry:d/state/m.room.power_levels") => {
+                    (200, serde_json::json!({"users": {"@new:d": retry_power.lock().0}}))
+                }
+                ("PUT", "/_matrix/client/r0/rooms/!retry:d/state/m.room.power_levels") => {
+                    let levels: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let level = levels["users"]["@new:d"].as_i64().unwrap();
+                    let mut power = retry_power.lock();
+                    if level == 15 && power.1 > 0 {
+                        power.1 -= 1;
+                        (503, serde_json::json!({}))
+                    } else {
+                        power.0 = level;
+                        (200, serde_json::json!({}))
+                    }
                 }
                 ("GET", p) if p.ends_with("/m.room.power_levels") => {
                     (200, serde_json::json!({"users": {"@admin:d": 100}}))

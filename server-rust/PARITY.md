@@ -872,6 +872,9 @@ against Synapse 1.140.0. Closing the moderator's area leaves the account joined
 for the second tab and restores its prior power level. Disconnecting the last tab
 removes the account. The test also deletes a room while disconnect cleanup runs.
 Both servers serialize membership and power changes per room within one process.
+If restoring a temporary moderator grant fails, the last tab still triggers removal.
+The next entry retries the restore before inviting the account. A failed retry
+rejects entry. This recovery state lives in memory and is lost on restart.
 Tabs on different server replicas do not share these counts. The browser delegates
 the final leave to the server and ignores delayed invitations after leaving the area.
 
