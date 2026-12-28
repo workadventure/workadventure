@@ -218,22 +218,12 @@ impl Session {
         true
     }
 
-    fn transport_closed(self: &Arc<Self>, generation: u64, reason: Disconnect) {
-        if self.generation.load(Ordering::SeqCst) != generation {
-            return; // An old transport, already replaced.
-        }
+    fn retention_deadline(&self, reason: Disconnect) -> Option<Instant> {
         let final_close = matches!(reason, Disconnect::Closed(Some(1000 | 1001 | CLOSE_SESSION_DESTROYED)));
         if final_close || self.info.connection_id.is_none() || self.resume_limits.retention.is_zero() {
-            self.end();
-            return;
+            return None;
         }
-        let session = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(session.resume_limits.retention).await;
-            if session.generation.load(Ordering::SeqCst) == generation {
-                session.end();
-            }
-        });
+        Some(Instant::now() + self.resume_limits.retention)
     }
 }
 
@@ -282,9 +272,15 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
     let mut app_ping = tokio::time::interval_at(Instant::now() + timing.app_ping_every, timing.app_ping_every);
     let mut subs: Vec<Sub> = Vec::new();
 
+    // The writer owns both expiry and replacement. A detached timer could end
+    // the new transport between checking its generation and closing the outbox.
+    let mut retention_deadline: Option<Instant> = None;
     let closed = loop {
+        if retention_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+            session.end();
+        }
         if !session.outbox.has_direct() && !session.outbox.is_closed() {
-            let deadline = session.outbox.deadline().map(Instant::from_std);
+            let deadline = session.outbox.deadline().map(Instant::from_std).into_iter().chain(retention_deadline).min();
             let wait_deadline = async {
                 match deadline {
                     Some(deadline) => sleep_until(deadline).await,
@@ -298,7 +294,9 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                     match cmd {
                         WriterCmd::Attach { sink: new, last_received, reply } => {
                             // Ended after the upgrade looked at it (isDisconnecting), or not replayable.
-                            let refusal = if session.outbox.is_closed() {
+                            let refusal = if session.outbox.is_closed()
+                                || retention_deadline.is_some_and(|deadline| deadline <= Instant::now())
+                            {
                                 Some("Cannot replace socket: previous connection not retained")
                             } else if !store.can_resume_after(last_received, std::time::Instant::now()) {
                                 Some("Cannot replace socket: server is missing messages to replay")
@@ -310,6 +308,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                 let _ = reply.send(None);
                                 continue;
                             }
+                            retention_deadline = None;
                             let generation = session.generation.fetch_add(1, Ordering::SeqCst) + 1;
                             if let Some(previous) = sink.replace(new) {
                                 spawn_close(
@@ -332,7 +331,10 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                 {
                                     spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
                                 }
-                                session.transport_closed(generation, reason);
+                                retention_deadline = session.retention_deadline(reason);
+                                if retention_deadline.is_none() {
+                                    session.end();
+                                }
                             }
                         }
                     }
@@ -622,6 +624,47 @@ mod tests {
             ws_ping_every: Duration::from_secs(3600),
             app_ping_every: Duration::from_secs(3600),
         }
+    }
+
+    #[tokio::test]
+    async fn a_successful_resume_releases_the_previous_retention_timer() {
+        let (mut session, commands, _ended) = test_session(BatchTiming::DEFAULT);
+        Arc::get_mut(&mut session).unwrap().info.connection_id = Some("retained".into());
+        let weak = Arc::downgrade(&session);
+        let (old, _old_messages) = recording_sink();
+        let (new, mut messages) = recording_sink();
+        let task = tokio::spawn(writer(session.clone(), old, commands, short_timing()));
+        session.writer.send(WriterCmd::Detach { generation: 0, reason: Disconnect::Closed(None) }).await.unwrap();
+        let (reply, attached) = oneshot::channel();
+        session.writer.send(WriterCmd::Attach { sink: new, last_received: 0, reply }).await.unwrap();
+        assert_eq!(timeout(Duration::from_secs(2), attached).await.unwrap().unwrap(), Some(1));
+
+        session.writer.send(WriterCmd::Detach { generation: 0, reason: Disconnect::Closed(Some(1000)) }).await.unwrap();
+        session.push(Frame::Direct(Bytes::from_static(b"after resume")));
+        assert!(matches!(timeout(Duration::from_secs(2), messages.recv()).await.unwrap(), Some(Message::Binary(_))));
+        session.writer.send(WriterCmd::Detach { generation: 1, reason: Disconnect::Closed(Some(1000)) }).await.unwrap();
+        timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+        drop(session);
+        assert!(weak.upgrade().is_none(), "a previous transport kept the ended session alive");
+    }
+
+    #[tokio::test]
+    async fn a_refused_replay_does_not_cancel_an_existing_retention_deadline() {
+        let (mut session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
+        let config = Arc::get_mut(&mut session).unwrap();
+        config.info.connection_id = Some("retained".into());
+        config.resume_limits.retention = Duration::from_millis(100);
+        let (old, _old_messages) = recording_sink();
+        let (new, _new_messages) = recording_sink();
+        let (reply, attached) = oneshot::channel();
+        session.writer.send(WriterCmd::Detach { generation: 0, reason: Disconnect::Closed(None) }).await.unwrap();
+        session.writer.send(WriterCmd::Attach { sink: new, last_received: 1, reply }).await.unwrap();
+        let started = Instant::now();
+        tokio::spawn(writer(session.clone(), old, commands, short_timing()));
+        assert_eq!(timeout(Duration::from_secs(2), attached).await.unwrap().unwrap(), None);
+        timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
+        assert!(started.elapsed() >= session.resume_limits.retention);
+        assert!(session.is_ended());
     }
 
     #[tokio::test]
