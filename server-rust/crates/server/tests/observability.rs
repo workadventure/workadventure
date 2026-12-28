@@ -94,11 +94,15 @@ fn raw(pairs: &[(&str, String)]) -> Env {
 }
 
 #[tokio::test]
-async fn catalog_token_failures_reach_sentry_without_credentials_or_room_details() {
+async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sink_address = sink_listener.local_addr().unwrap();
-    let sink = Router::new().route("/api/42/envelope/", post(capture)).with_state(captures.clone());
+    let sink = Router::new()
+        .route("/api/42/envelope/", post(capture))
+        .route("/api/woka/list", get(|| async { Json(json!({"unexpected":"private-data"})) }))
+        .route("/api/companion/list", get(|| async { (StatusCode::BAD_GATEWAY, "private-data") }))
+        .with_state(captures.clone());
     tokio::spawn(async move { axum::serve(sink_listener, sink).await.unwrap() });
 
     let config = Config::load(raw(&[
@@ -106,13 +110,23 @@ async fn catalog_token_failures_reach_sentry_without_credentials_or_room_details
         ("SENTRY_DSN_PUSHER", format!("http://public-key@{sink_address}/42")),
     ]))
     .unwrap();
-    let state = AppState::new(config);
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(
+        &format!("http://{sink_address}"),
+        "private-admin",
+        json!({"api/woka/list":"v1","api/companion/list":"v1"}),
+        state.http.clone(),
+    ));
     let observability = state.observability.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, wa_server::router(state)).await.unwrap() });
 
     let client = reqwest::Client::new();
+    let token = wa_server::jwt::create(
+        "test-key",
+        wa_server::jwt::Claims { identifier: "private-user".into(), ..Default::default() },
+    );
     let paths = ["woka/list", "companion/list"];
     for path in paths {
         let url = format!("{server}/{path}?roomUrl=https://play.test/private-room");
@@ -122,20 +136,32 @@ async fn catalog_token_failures_reach_sentry_without_credentials_or_room_details
         let invalid = client.get(&url).header("Authorization", "private-credential").send().await.unwrap();
         assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(invalid.text().await.unwrap(), "Invalid token sent");
+        let failed = client.get(&url).header("Authorization", &token).send().await.unwrap();
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(failed.text().await.unwrap(), "Error on getting data");
     }
 
     observability.flush().await;
     let received = captures.0.lock().unwrap();
-    assert_eq!(received.len(), paths.len());
-    for ((_, envelope), path) in received.iter().zip(paths) {
-        assert!(!envelope.contains("private-credential"));
-        assert!(!envelope.contains("private-room"));
+    let mut reports = Vec::new();
+    for (_, envelope) in received.iter() {
+        assert!(!envelope.contains("private-"));
+        assert!(!envelope.contains(&token));
         let event: Value = serde_json::from_str(envelope.lines().next_back().unwrap()).unwrap();
         assert_eq!(event["tags"]["entryPoint"], "pusher.error");
         let exception = &event["exception"]["values"][0];
-        assert_eq!(exception["type"], "CatalogAuthenticationError");
-        assert_eq!(exception["value"], format!("Invalid token for api/{path}"));
+        reports.push((exception["type"].as_str().unwrap().to_owned(), exception["value"].as_str().unwrap().to_owned()));
     }
+    reports.sort();
+    assert_eq!(
+        reports,
+        [
+            ("CatalogAuthenticationError".into(), "Invalid token for api/companion/list".into()),
+            ("CatalogAuthenticationError".into(), "Invalid token for api/woka/list".into()),
+            ("CatalogRequestError".into(), "Failed to fetch api/companion/list".into()),
+            ("CatalogSchemaError".into(), "Invalid catalog for api/woka/list".into()),
+        ]
+    );
 }
 
 #[tokio::test]

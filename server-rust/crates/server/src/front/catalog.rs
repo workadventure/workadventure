@@ -126,16 +126,18 @@ async fn data_list(state: &AppState, headers: &HeaderMap, query: Option<&str>, c
         return ([(header::CONTENT_TYPE, "application/json; charset=utf-8")], catalog.local()).into_response();
     };
     let path = format!("/{capability}");
-    match admin.list(&path, &room_url(&room), &claims.identifier).await {
+    let (kind, message) = match admin.list(&path, &room_url(&room), &claims.identifier).await {
         Ok(value) => {
             if let Some(list) = catalog.parse(value) {
                 return axum::Json(list).into_response();
             }
-            tracing::error!(%path, "the admin returned an invalid catalog");
+            ("CatalogSchemaError", format!("Invalid catalog for {capability}"))
         }
-        Err(error) => tracing::error!(%error, %path, "the admin did not give its list"),
-    }
-    (StatusCode::INTERNAL_SERVER_ERROR, "Error on getting data").into_response()
+        Err(_) => ("CatalogRequestError", format!("Failed to fetch {capability}")),
+    };
+    tracing::error!(%kind, %message);
+    let response = (StatusCode::INTERNAL_SERVER_ERROR, "Error on getting data").into_response();
+    ApiError::new(response, ErrorReport::new(kind, message, "pusher.error")).into_response()
 }
 
 pub(super) async fn woka_list(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
