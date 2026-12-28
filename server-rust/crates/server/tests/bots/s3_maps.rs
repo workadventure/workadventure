@@ -65,6 +65,9 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             objects.insert(key.into(), payload(&headers, &body));
             StatusCode::OK.into_response()
         }
+        Method::GET if key == "denied.wam" => {
+            (StatusCode::FORBIDDEN, "<Error><Code>AccessDenied</Code></Error>").into_response()
+        }
         Method::GET => {
             let Some(bytes) = objects.get(key) else {
                 return (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response();
@@ -244,6 +247,20 @@ async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
     assert!(bucket.lock().contains_key("partial/z.wam"));
     assert_eq!(state.storage.generation("partial/zz.wam"), untouched);
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
+}
+
+#[tokio::test]
+async fn s3_map_list_keeps_readable_maps_when_one_object_is_denied() {
+    let (maps, _, bucket) = setup().await;
+    for key in ["denied.wam", "office.wam"] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+    }
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let response = http.get(format!("{maps}/maps")).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value = response.json().await.unwrap();
+    assert_eq!(list["maps"].as_object().unwrap().len(), 1);
+    assert_eq!(list["maps"]["office.wam"]["metadata"]["name"], "Office");
 }
 
 #[tokio::test]

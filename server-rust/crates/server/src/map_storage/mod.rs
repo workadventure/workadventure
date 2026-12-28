@@ -393,22 +393,20 @@ impl Storage {
     /// List WAM metadata without fetching other tenants' files.
     pub async fn wam_list(&self, prefix: &str) -> std::io::Result<Vec<(String, serde_json::Value)>> {
         if let Some(objects) = &self.objects {
-            use futures_util::{StreamExt, TryStreamExt, stream};
+            use futures_util::{StreamExt, stream};
+            // Fail a bucket listing error, but isolate unreadable files just like the disk walk.
             let keys = objects.list(prefix).await?;
             let maps = stream::iter(keys.into_iter().filter(|k| k.ends_with(".wam")))
                 .map(|key| async move {
                     let _permit = self.listing_reads.acquire().await.expect("listing semaphore stays open");
-                    let bytes = match objects.get(&key).await {
-                        Ok(bytes) => bytes,
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                        Err(e) => return Err(e),
-                    };
-                    Ok(Self::map_entry(&bytes).map(|entry| (key, entry)))
+                    let bytes = self.read(&key).await?;
+                    Self::map_entry(&bytes).map(|entry| (key, entry))
                 })
-                .buffer_unordered(8)
-                .try_collect::<Vec<_>>()
-                .await?;
-            return Ok(maps.into_iter().flatten().collect());
+                .buffered(8)
+                .filter_map(std::future::ready)
+                .collect()
+                .await;
+            return Ok(maps);
         }
         let root = self.root.clone();
         let start = self.path(prefix).ok_or(std::io::ErrorKind::InvalidInput)?;
