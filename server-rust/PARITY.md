@@ -84,7 +84,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Statique local / proxy (`ASSETS_URL` + `ASSETS_INTERNAL_URL`) | assets du front | `validé` (mode proxy) | stacks du socle | mode fichiers locaux non testé | — |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` vérifie l'override local et la priorité de l'admin | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
 | `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1 and `me_forwards_the_optional_chat_id_to_room_access` | A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
-| `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | vérification du domaine A21 codée, non vérifiée | parcours SaaS |
+| `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
 | `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | Invalid values return 400. Anonymous sessions with valid input return 204 without forwarding. | parcours SaaS |
@@ -113,7 +113,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `queryMessage`, `abortQueryMessage` | `partiel` | voir §4 | — |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
-| `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `partiel` | `core/tests/room.rs` covers distant followers, audio and bubble splitting | Replay silent-zone transitions with several clients. |
+| `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs` and `following_respects_silence_and_stops_distant_audio_on_abort` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `social.rs` (5ᵉ invitation refusée) | — | — |
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
@@ -164,7 +164,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. `world_variables` covers Admin group resolution, room overrides, refreshes, isolation and local fallback with a loopback Admin. | parcours SaaS |
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` checks A7 responses and subsequent access against a loopback Admin. | Verify A3 and A7 with SaaS. |
-| Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec` | — |
+| Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
 
 ### Redis persistence
 
@@ -192,6 +192,8 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 ### Map storage routes
 
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
+
+A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation.
 
 ### Map validation
 
