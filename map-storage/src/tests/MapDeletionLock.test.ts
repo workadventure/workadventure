@@ -1,4 +1,4 @@
-import type { Command } from "@workadventure/map-editor";
+import { MapsCacheFileFormat, type Command } from "@workadventure/map-editor";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -8,6 +8,8 @@ vi.hoisted(() => {
 });
 import { fileSystem } from "../fileSystem";
 import { mapsManager } from "../MapsManager";
+import { MapListService } from "../Services/MapListService";
+import { WebHookService } from "../Services/WebHookService";
 
 const key = "office/a.wam";
 
@@ -15,6 +17,65 @@ afterEach(() => {
     mapsManager.clearAfterUpload(key);
     vi.useRealTimers();
     vi.restoreAllMocks();
+});
+
+describe("searchable map listings", () => {
+    const property = { id: "description", type: "areaDescriptionProperties", searchable: true } as const;
+    const area = { id: "desk", name: "Desk", x: 0, y: 0, height: 32, width: 32, visible: true, properties: [property] };
+    const map = {
+        version: "1.0.0",
+        mapUrl: "./a.tmj",
+        areas: [area],
+        entityCollections: [],
+        entities: {
+            chair: {
+                x: 0,
+                y: 0,
+                prefabRef: { id: "chair", collectionName: "office" },
+                properties: [{ id: "text", type: "entityDescriptionProperties", searchable: true }],
+            },
+        },
+    };
+    it("rebuilds both search counts from the WAM even when metadata is absent", async () => {
+        const service = new MapListService(fileSystem, new WebHookService(undefined));
+        vi.spyOn(fileSystem, "listFiles").mockResolvedValue([key]);
+        vi.spyOn(fileSystem, "readFileAsString").mockResolvedValue(JSON.stringify(map));
+        const write = vi.spyOn(fileSystem, "writeStringAsFile").mockResolvedValue();
+        await service.generateCacheFile("test");
+        expect(MapsCacheFileFormat.parse(JSON.parse(write.mock.calls[0][1])).maps[key].metadata).toMatchObject({
+            areasSearchable: 1,
+            entitiesSearchable: 1,
+        });
+    });
+
+    it("publishes the latest search counts only after autosave succeeds", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(fileSystem, "readFileAsString").mockResolvedValue(JSON.stringify(map));
+        const update = vi.spyOn(MapListService.prototype, "updateWAMFileInCache").mockResolvedValue();
+        const write = vi
+            .spyOn(fileSystem, "writeStringAsFile")
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue(undefined);
+        const loaded = await mapsManager.loadWAMToMemory(key);
+        await mapsManager.executeCommand(key, "office", {
+            commandId: "hide",
+            execute: () => {
+                loaded.getWam().areas[0].properties = [];
+                return Promise.resolve();
+            },
+        });
+        expect(update).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(write).toHaveBeenCalledOnce();
+        expect(update).not.toHaveBeenCalled();
+        await mapsManager.executeCommand(key, "office", { commandId: "noop", execute: () => Promise.resolve() });
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(update).toHaveBeenCalledExactlyOnceWith(
+            "office",
+            key,
+            expect.objectContaining({ areas: [expect.objectContaining({ properties: [] })] }),
+        );
+    });
 });
 
 describe("deletion and editor writes", () => {

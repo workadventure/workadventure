@@ -5,7 +5,7 @@ import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import { fileSystem } from "./fileSystem";
-import { MapListService } from "./Services/MapListService";
+import { MapListService, searchCounts } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
 import { checkReferences, deletionLocks, matrixRooms, releaseResources } from "./Upload/MatrixRoomReferences";
 import { USE_DOMAIN_NAME_IN_PATH, WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
@@ -25,7 +25,7 @@ class MapsManager {
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
-    private readonly dirty = new Map<string, symbol>();
+    private readonly dirty = new Map<string, { listingDomain?: string }>();
     private readonly removedRooms = new Map<string, Map<string, AreaDataProperty>>();
     private readonly saving = new Set<string>();
     private readonly edits = new Set<{ key: string }>();
@@ -105,6 +105,7 @@ class MapsManager {
             command instanceof DeleteAreaCommand || command instanceof UpdateAreaCommand
                 ? matrixRooms(wamFile.getWam())
                 : undefined;
+        const previousCounts = searchCounts(wamFile.getWam());
         const updatedWamFile = await command.execute();
 
         // Security check: Check that the map is valid after the change (it should be, but better safe than sorry)
@@ -117,15 +118,15 @@ class MapsManager {
             }
             if (removed.size) this.removedRooms.set(mapKey, removed);
         }
-        this.dirty.set(mapKey, Symbol());
+        const counts = searchCounts(validated);
+        const listingChanged =
+            updatedWamFile != undefined ||
+            previousCounts.areasSearchable !== counts.areasSearchable ||
+            previousCounts.entitiesSearchable !== counts.entitiesSearchable;
+        // Each edit gets a fresh identity. A coalesced save still owes the earlier cache update.
+        this.dirty.set(mapKey, { listingDomain: listingChanged ? domain : this.dirty.get(mapKey)?.listingDomain });
         if (!this.saveMapIntervals.has(mapKey)) {
             this.startSavingMapInterval(mapKey, this.AUTO_SAVE_INTERVAL_MS);
-        }
-
-        if (updatedWamFile != undefined) {
-            this.mapListService
-                .updateWAMFileInCache(domain, mapKey.replace(domain, ""), updatedWamFile)
-                .catch((e) => console.error(e));
         }
     }
 
@@ -272,6 +273,15 @@ class MapsManager {
             const write = async () => {
                 await fileSystem.writeStringAsFile(key, snapshot);
                 if (this.dirty.get(key) !== revision) return;
+                if (revision.listingDomain !== undefined) {
+                    const relative = USE_DOMAIN_NAME_IN_PATH ? key.slice(key.indexOf("/") + 1) : key;
+                    await this.mapListService.updateWAMFileInCache(
+                        revision.listingDomain,
+                        relative,
+                        WAMFileFormat.parse(JSON.parse(snapshot)),
+                    );
+                    if (this.dirty.get(key) !== revision) return;
+                }
                 this.clearSaveMapInterval(key);
                 if (!this.loadedMapsCommandsQueue.has(key) && !this.isEditing(key)) this.loadedMaps.delete(key);
                 const removed = this.removedRooms.get(key);

@@ -1,15 +1,26 @@
-import type { AreaDescriptionPropertyData, EntityDescriptionPropertyData } from "@workadventure/map-editor";
 import { MapsCacheFileFormat, WAMFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import type { LimitFunction } from "p-limit";
 import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
-import { fileSystem } from "../fileSystem";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { ENABLE_WEB_HOOK, MAX_SIMULTANEOUS_FS_READS } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
 import type { WebHookService } from "./WebHookService";
+
+export function searchCounts(wam: WAMFileFormat) {
+    const searchable = (item: { properties?: { type: string }[] }) =>
+        item.properties?.some((property) => "searchable" in property && property.searchable === true);
+    return {
+        areasSearchable: wam.areas.filter(searchable).length,
+        entitiesSearchable: Object.values(wam.entities).filter(searchable).length,
+    };
+}
+
+function mapEntry(wam: WAMFileFormat) {
+    return { mapUrl: wam.mapUrl, metadata: { ...wam.metadata, ...searchCounts(wam) }, vendor: wam.vendor };
+}
 
 /**
  * Manages the cache file containing the list of maps.
@@ -38,7 +49,7 @@ export class MapListService {
     }
 
     private async generateCacheFileNoLimit(domain: string): Promise<void> {
-        const files = await fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
+        const files = await this.fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
 
         const wamFiles: MapsCacheFileFormat = {
             version: WAMVersionHash,
@@ -54,19 +65,10 @@ export class MapListService {
             );
         }
 
-        /*const promises: Promise<{ wamFilePath: string; wam: WAMFileFormat }>[] = [];
-        for (const wamFilePath of files) {
-            promises.push(this.readWamFile(wamFilePath, domain));
-        }*/
-
         const settledPromises = await Promise.allSettled(promises);
         for (const outcome of settledPromises) {
             if (outcome.status === "fulfilled") {
-                wamFiles.maps[outcome.value.wamFilePath] = {
-                    mapUrl: outcome.value.wam.mapUrl,
-                    metadata: outcome.value.wam.metadata,
-                    vendor: outcome.value.wam.vendor,
-                };
+                wamFiles.maps[outcome.value.wamFilePath] = mapEntry(outcome.value.wam);
             } else {
                 Sentry.captureException(outcome.reason);
                 console.error(`[${new Date().toISOString()}]`, outcome.reason);
@@ -133,31 +135,7 @@ export class MapListService {
                 wamFilePath = wamFilePath.substring(1);
             }
 
-            cacheFile.maps[wamFilePath] = {
-                mapUrl: wamFile.mapUrl,
-                metadata: {
-                    ...wamFile.metadata,
-                    areasSearchable: wamFile.areas.reduce((nb, area) => {
-                        if (
-                            area.properties &&
-                            area.properties.find((property) => (property as AreaDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                    entitiesSearchable: Object.values(wamFile.entities).reduce((nb, entity) => {
-                        if (
-                            entity.properties &&
-                            entity.properties.find((property) => (property as EntityDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                },
-                vendor: wamFile.vendor,
-            };
+            cacheFile.maps[wamFilePath] = mapEntry(wamFile);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "update");
