@@ -63,15 +63,13 @@ pub(super) fn normalize_desktop_callback_url(value: &str) -> Option<String> {
 }
 
 fn desktop_logout_redirect(desktop_callback_url: Option<&str>, play_uri: &str) -> String {
-    let base = desktop_callback_url
+    desktop_callback_url
         .and_then(normalize_desktop_callback_url)
-        .unwrap_or_else(|| "workadventure://join".to_owned());
-    if let Ok(mut url) = reqwest::Url::parse(&base) {
-        url.query_pairs_mut().append_pair("url", play_uri);
-        url.into()
-    } else {
-        format!("workadventure://join?url={}", form_urlencoded::byte_serialize(play_uri.as_bytes()).collect::<String>())
-    }
+        .and_then(|url| http_url_with_params(&url, &[("url", play_uri)]))
+        .unwrap_or_else(|| {
+            let query = form_urlencoded::Serializer::new(String::new()).append_pair("url", play_uri).finish();
+            format!("workadventure://join?{query}")
+        })
 }
 
 fn append_query_param(raw_url: &str, key: &str, value: &str) -> String {
@@ -358,7 +356,12 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             clear_cookie("desktopAuth"),
         ];
         let target = match desktop_cb {
-            Some(cb) => append_query_param(&cb, "error", &error),
+            Some(cb) => {
+                let Some(url) = desktop_auth_redirect(&cb, &[("error", &error)]) else {
+                    return sign_in_recovery();
+                };
+                url
+            }
             None => play_uri,
         };
         return redirect(&target, &cleared);
@@ -440,8 +443,10 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         let Ok(pusher) = reqwest::Url::parse(&state.config.pusher_url) else {
             return fail();
         };
-        let target = append_query_param(&callback, "origin", &pusher.origin().ascii_serialization());
-        let target = append_query_param(&target, "code", &code);
+        let origin = pusher.origin().ascii_serialization();
+        let Some(target) = desktop_auth_redirect(&callback, &[("origin", &origin), ("code", &code)]) else {
+            return sign_in_recovery();
+        };
         if matrix.is_none() {
             consumed.push(clear_cookie("playUri"));
             return redirect(&target, &consumed);
@@ -487,24 +492,21 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter loginToken: Required"])))
             .into_response();
     };
-    if let Some(sealed) = cookie(&headers, "desktopMatrix") {
-        let Some(callback) =
-            unseal(&state.config.secret_key, &sealed).and_then(|url| normalize_desktop_callback_url(&url))
-        else {
-            return StatusCode::BAD_REQUEST.into_response();
-        };
-        let mut target = append_query_param(&callback, "matrixLoginToken", &login_token);
-        if let Some(localpart) = get("localpart").filter(|s| !s.is_empty()) {
-            target = append_query_param(&target, "matrixLocalPart", &localpart);
-        }
-        return redirect(&target, &[clear_cookie("playUri"), clear_cookie("desktopMatrix")]);
-    }
     let local = get("localpart");
-    let room = get("chatRoomId");
     let mut params = vec![("matrixLoginToken", login_token.as_str())];
     if let Some(name) = local.as_deref().filter(|name| !name.is_empty()) {
         params.push(("matrixLocalPart", name));
     }
+    if let Some(sealed) = cookie(&headers, "desktopMatrix") {
+        let Some(callback) = unseal(&state.config.secret_key, &sealed)
+            .and_then(|url| normalize_desktop_callback_url(&url))
+            .and_then(|url| replace_http_query(&url, &params, &["matrixLocalPart"]))
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        return redirect(&callback, &[clear_cookie("playUri"), clear_cookie("desktopMatrix")]);
+    }
+    let room = get("chatRoomId");
     if let Some(room) = room.as_deref() {
         params.push(("chatRoomId", room));
     }
@@ -522,13 +524,22 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
 
 /// Replace provider-controlled parameters once while preserving unrelated query pairs and fragments.
 fn http_url_with_params(raw: &str, params: &[(&str, &str)]) -> Option<String> {
+    replace_http_query(raw, params, &[])
+}
+
+// Electron treats a callback with a code as a successful login, even when it also carries an error.
+fn desktop_auth_redirect(raw: &str, params: &[(&str, &str)]) -> Option<String> {
+    replace_http_query(raw, params, &["origin", "code", "error", "matrixLoginToken", "matrixLocalPart"])
+}
+
+fn replace_http_query(raw: &str, params: &[(&str, &str)], discard: &[&str]) -> Option<String> {
     let mut url = reqwest::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
     let kept: Vec<_> = url
         .query_pairs()
-        .filter(|(key, _)| !params.iter().any(|(name, _)| key == name))
+        .filter(|(key, _)| !discard.contains(&key.as_ref()) && !params.iter().any(|(name, _)| key == name))
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
     url.query_pairs_mut().clear().extend_pairs(kept).extend_pairs(params.iter().copied());
@@ -982,7 +993,8 @@ mod tests {
         let login = |extra: String| login_screen(State(state.clone()), RawQuery(Some(format!("{room}&{extra}"))));
         assert_eq!(login("desktop=true".into()).await.status(), StatusCode::BAD_REQUEST);
         assert_eq!(login(format!("login_hint={}", "a".repeat(321))).await.status(), StatusCode::BAD_REQUEST);
-        let cb = "http://127.0.0.1:43210/auth/callback/0123456789abcdef";
+        let callback = "http://127.0.0.1:43210/auth/callback/0123456789abcdef?state=app&error=old&error=older&code=stale&origin=old&matrixLoginToken=expired#finish";
+        let cb: String = form_urlencoded::byte_serialize(callback.as_bytes()).collect();
         let auth = login(format!("desktop=true&desktopCallbackUrl={cb}&login_hint=a%2Bb%40example.com")).await;
         let url = reqwest::Url::parse(auth.headers()[header::LOCATION].to_str().unwrap()).unwrap();
         assert!(url.query_pairs().any(|(k, v)| k == "login_hint" && v == "a+b@example.com"));
@@ -1020,7 +1032,7 @@ mod tests {
         assert_eq!(desktop_resp.status(), StatusCode::FOUND);
         assert_eq!(
             desktop_resp.headers().get(header::LOCATION).unwrap().to_str().unwrap(),
-            "http://127.0.0.1:43210/auth/callback/0123456789abcdef?error=access_denied"
+            "http://127.0.0.1:43210/auth/callback/0123456789abcdef?state=app&error=access_denied#finish"
         );
     }
 
@@ -1198,18 +1210,51 @@ mod tests {
         assert_eq!(good.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "https://play.example.com/room");
     }
 
+    #[test]
+    fn desktop_sign_in_has_one_fresh_code_and_no_previous_matrix_session() {
+        let callback = "http://localhost:8080/auth/callback?code=x&state=app&origin=old&matrixLoginToken=x&matrixLocalPart=y&error=old&code=y#done";
+        let target = desktop_auth_redirect(callback, &[("origin", "https://play.test"), ("code", "fresh")]).unwrap();
+        assert_eq!(
+            target,
+            "http://localhost:8080/auth/callback?state=app&origin=https%3A%2F%2Fplay.test&code=fresh#done"
+        );
+    }
+
+    #[tokio::test]
+    async fn desktop_logout_callback_replaces_stale_world_urls_and_keeps_app_state() {
+        let mut headers = HeaderMap::new();
+        let callback = "http://localhost:8010/logout/callback?state=abc&url=old&url=older#done";
+        let encoded: String = form_urlencoded::byte_serialize(callback.as_bytes()).collect();
+        headers.insert(
+            header::COOKIE,
+            format!("playUri=https://play.example.com/world; desktopLogoutCallbackUrl={encoded}").parse().unwrap(),
+        );
+        let response = logout_callback(State(oidc_state(&[])), headers, RawQuery(None)).await;
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "http://localhost:8010/logout/callback?state=abc&url=https%3A%2F%2Fplay.example.com%2Fworld#done"
+        );
+        assert_eq!(
+            desktop_logout_redirect(None, "https://play.example.com/world"),
+            "workadventure://join?url=https%3A%2F%2Fplay.example.com%2Fworld"
+        );
+    }
+
     #[tokio::test]
     async fn desktop_matrix_callback_keeps_the_loopback_state_and_code() {
         let state = oidc_state(&[]);
         let target = "http://127.0.0.1:1234/auth/callback?state=xyz&code=single";
-        let sealed = seal(&state.config.secret_key, target);
+        let sealed = seal(&state.config.secret_key, &format!("{target}&matrixLoginToken=old&matrixLocalPart=bob#done"));
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, format!("playUri=https://play.example.com; desktopMatrix={sealed}").parse().unwrap());
+        let anonymous =
+            matrix_callback(State(state.clone()), h.clone(), RawQuery(Some("loginToken=tok456".into()))).await;
+        assert_eq!(anonymous.headers()[header::LOCATION], format!("{target}&matrixLoginToken=tok456#done"));
         let response =
             matrix_callback(State(state), h, RawQuery(Some("loginToken=tok123&localpart=alice".into()))).await;
         assert_eq!(
             response.headers()[header::LOCATION].to_str().unwrap(),
-            format!("{target}&matrixLoginToken=tok123&matrixLocalPart=alice")
+            format!("{target}&matrixLoginToken=tok123&matrixLocalPart=alice#done")
         );
     }
 
