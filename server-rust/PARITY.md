@@ -137,6 +137,11 @@ Keep the build separate from `STORAGE_DIRECTORY`. Overlapping paths fail configu
 either listener starts. With no local build, an internal-only asset URL still works as a proxy.
 API routes take precedence over files. A mismatched `API_VERSION_HASH` keeps `/ready` at 503.
 The browser receives only the normalized pathname of `PUBLIC_MAP_STORAGE_URL`.
+Room links use its origin and path without query strings, fragments or duplicate trailing
+slashes. When the proxy strips the public mount and `PATH_PREFIX` is empty, WAM and Tiled
+lookups remove the public prefix only on the configured origin and at a path boundary.
+`the_editor_files_of_a_world_stay_in_its_folder` checks a tenant's Tiled variable, uploaded
+files, edit history and deletion through a prefixed room.
 
 Chromium loaded a production frontend build from `dist/public` with Rust serving both the
 page and the map. The build and `/api-version` agreed on `ea1029f2`. With the camera screen
@@ -830,6 +835,12 @@ disable bubbles. Two allows a pair and excludes a third participant. See
 Rust requires HTTP(S) base URLs for `ASSETS_URL` and `ASSETS_INTERNAL_URL`. Credentials,
 queries and fragments are rejected because the server appends paths to these values.
 Empty settings remain unset. The internal URL defaults to the public one.
+
+When configured, `PUBLIC_MAP_STORAGE_URL`, `DIRECT_UPLOAD_URL`, `WAM_TEMPLATE_URL` and
+`AWS_URL` require absolute HTTP(S) URLs. The public map base rejects credentials.
+A WAM template takes precedence over `ENTITY_COLLECTION_URLS`. Without a template,
+each nonempty comma-separated entry is checked at startup. Errors identify the entry
+by zero-based index. Generated WAMs preserve the order of the collections.
 
 The Rust server sends pusher errors to `SENTRY_DSN_PUSHER`. Map-storage HTTP 5xx responses
 (excluding health probes) and failed map update webhooks use `SENTRY_DSN`. A webhook
