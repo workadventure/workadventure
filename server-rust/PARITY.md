@@ -365,13 +365,20 @@ S3 lists exclude keys whose normalized form would address a different object. Fo
 
 Removing a WebRTC filter disconnects active peers so a new subscription starts fresh links.
 A speaker who stops watching keeps broadcasting to viewer-only peers. Changes to the speaker
-list cannot start WebRTC links while LiveKit is active.
+list cannot start WebRTC links while LiveKit is active. Going on or off air restarts the
+20-second delay before switching back to WebRTC.
 
 Recording discovery strips the owner prefix and accepts only `recording-YYYY-MM-DDTHH:MM:SS.mp4`.
 Preview and deletion match numbered JPEG frames for that timestamp. Nested files, manifests
 and partial uploads stay untouched. The S3 fixture in
 `tests/bots/s3_maps.rs` covers owner IDs containing filename markers, thumbnail order and
-deletion with a second owner's recording at the same timestamp.
+deletion with a second owner's recording at the same timestamp. A recording without frames
+has an empty poster. If signing a poster, preview or download URL fails, the query returns
+an error. Deletion still works because it only needs the storage endpoint.
+
+If multiple microphone tracks share the same sanitized speaker name and start millisecond,
+the first keeps its original filename. Subsequent files use suffixes such as `_2.ogg` and
+`_3.ogg`. The manifest retains each track's original speaker and timing.
 
 Normal microphone recording finalization waits 30 seconds for LiveKit file timings. Shutdown skips
 this delay for pending and newly closing meetings. The process waits for manifest uploads alongside
@@ -425,6 +432,11 @@ The signaling test runs without media. `recording_ended_after_space_teardown_rea
 A meeting tag applies to its exact local space. A dot inside another local name does not
 introduce a world prefix. The two-space WebSocket test checks mute requests outside the
 meeting and moderator actions inside it.
+
+Jitsi moderator rights follow acknowledged WAM edits even while the file write is pending.
+A room that cannot read the latest revision withholds map-based moderator rights until it
+catches up. The WebSocket test `jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes`
+checks both the former and new moderator during a delayed save.
 
 Jitsi uses the last matching WAM entity and LiveKit uses the first. Numeric array indices precede
 other keys in insertion order, including after editor deletions and JSON Patch. Files saved by older
