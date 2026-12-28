@@ -9,7 +9,7 @@
 #   docker build --build-context protos=../messages/protos --build-context pusherdata=../play/src/pusher/data \
 #     --build-context mapui=target/map-ui --target prod -t wa-server-rust .
 
-FROM rust:1.93-bookworm AS base
+FROM rust:1.94.1-bookworm AS base
 # CARGO_BUILD_JOBS caps the memory of a build: the Docker VM is shared with the other stacks.
 ENV CARGO_TERM_COLOR=always \
     CARGO_BUILD_JOBS=4
