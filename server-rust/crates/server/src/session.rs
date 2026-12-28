@@ -404,14 +404,25 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
         };
         let _ = bounded_send(&mut closing, close(CLOSE_SESSION_DESTROYED, reason), timing.send_timeout).await;
     }
-    let _ = session.ended.send(true);
+    session.ended.send_replace(true);
 }
 
 fn close(code: u16, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame { code, reason: reason.into() }))
 }
 
-async fn reader(session: Arc<Session>, mut stream: WsStream, generation: u64) {
+async fn reader(session: Arc<Session>, stream: WsStream, generation: u64) {
+    // A timed-out writer has dropped its sink without sending a close frame. Release the
+    // other half even if the peer is idle or the inbox is full. Only the writer ends a session.
+    let mut ended = session.ended.subscribe();
+    tokio::select! {
+        biased;
+        _ = ended.wait_for(|done| *done) => {}
+        _ = read_transport(&session, stream, generation) => {}
+    }
+}
+
+async fn read_transport(session: &Session, mut stream: WsStream, generation: u64) {
     let idle = session_idle_timer();
     let reason = loop {
         let next = match timeout(idle, stream.next()).await {
@@ -669,6 +680,44 @@ mod tests {
 
         tokio::time::timeout(Duration::from_millis(200), ended.changed()).await.unwrap().unwrap();
         assert!(session.is_ended());
+    }
+
+    #[tokio::test]
+    async fn a_stuck_writer_releases_the_idle_socket_without_waiting_for_client_input() {
+        let (socket, mut client) = pair().await;
+        let (sink, stream) = socket.split();
+        drop(sink);
+        let (session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
+        tokio::spawn(reader(session.clone(), stream, 0));
+        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        session.push(Frame::Direct(Bytes::from_static(b"stalled")));
+
+        timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
+        let next = timeout(Duration::from_secs(2), client.next()).await.expect("reader kept the idle socket open");
+        assert!(matches!(next, None | Some(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn session_end_interrupts_a_reader_waiting_for_inbox_capacity() {
+        use tokio_tungstenite::tungstenite::Message as WsMsg;
+        let (socket, mut client) = pair().await;
+        let (_, stream) = socket.split();
+        let (mut session, _commands, _ended) = test_session(BatchTiming::DEFAULT);
+        let (inbox, _full) = mpsc::channel(1);
+        inbox.try_send(pb::ClientToServerMessage::default()).unwrap();
+        Arc::get_mut(&mut session).unwrap().inbox = inbox;
+        let task = tokio::spawn(reader(session.clone(), stream, 0));
+        let frame = pb::FrontToPusherWebSocketMessage { nonce: 1, message: Some(Default::default()) };
+        client.send(WsMsg::Binary(frame.encode_to_vec().into())).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            while session.last_client_nonce.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        session.ended.send_replace(true);
+        timeout(Duration::from_secs(2), task).await.expect("reader blocked on full inbox").unwrap();
     }
 
     #[tokio::test]
