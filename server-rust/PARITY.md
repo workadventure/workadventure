@@ -1201,7 +1201,7 @@ staging leaves existing files and room revisions intact. Staged maps are exclude
 listings, direct reads and downloads. Disk and S3 both reject a file used as a directory,
 including a retained or generated WAM.
 
-On disk, publication saves the previous files under `.wa-upload-backup-` in the
+On disk, Rust publication saves the previous files under `.wa-upload-backup-` in the
 destination. Replaced files use hard links where available and copies otherwise.
 An I/O error reverses completed operations, including file/directory swaps. A successful
 rollback preserves room revisions. If rollback fails, the server logs and keeps the
@@ -1210,6 +1210,13 @@ covering that backup. Inspect the logged directory and restore or archive the re
 files outside the map tree before retrying. Readers can observe intermediate changes.
 Recovery after process termination is manual.
 
+TypeScript stages disk uploads and copies the affected originals under a private
+`wa-upload-` directory in the OS temporary directory. Provision enough temporary
+space for both. Publication begins only after staging and backup succeed. On failure
+it removes newly published files and directories before restoring the original tree.
+If restoration fails, the error identifies the retained backup. Recovery requires
+access to the same temporary volume. Readers may see partial changes during publication.
+
 S3 ZIP uploads copy only the objects being replaced or deleted to a unique
 `.wa-upload-backup-<uuid>/` prefix inside the destination. This requires server-side
 copy permissions and adds temporary storage and requests. Map listing, download and
@@ -1217,7 +1224,7 @@ direct HTTP reads exclude these copies. On a failed write, the server restores p
 objects and deletes new keys in reverse order, including the last dispatched request.
 It removes the copies after success or a confirmed client error followed by successful
 recovery. A timeout, an uncertain response or a failed restore leaves the copies for
-manual recovery and invalidates affected room revisions. Inspect the logged prefix
+manual recovery. Rust also invalidates affected room revisions. Inspect the logged prefix
 before restoring any objects. A delayed request can still change a restored key.
 The write lock is local to one server. This does not coordinate independent writers.
 
@@ -1225,6 +1232,11 @@ A loopback MinIO test injected an HTTP error after a completed delete. The indep
 `mc` client verified the original object bytes and key list, then verified a successful
 retry with no remaining backup objects. The HTTP fixture also covers delayed deletion,
 failed copies and failed restores.
+
+The TypeScript MinIO check injected a client error after a successful PUT and
+compared the full key list and contents before and after rollback. A successful
+retry preserved an edited WAM, removed obsolete objects and left no backup keys.
+The simulated S3 tests also cover an ambiguous write and partial batch deletion.
 
 Each storage instance admits up to four ZIP requests before buffering their bodies.
 Once the multipart destination is known, uploads to the same normalized directory wait
@@ -1299,8 +1311,8 @@ Within one TypeScript server, PUT, PATCH and ZIP uploads wait for earlier writes
 to the same key or an overlapping directory. Tenant prefixes and decoded filenames
 determine which paths overlap. Unrelated folders can proceed while a ZIP finishes.
 After an entry fails, the queue waits for outstanding writes before releasing the
-directory. The queue does not coordinate separate processes or roll back partial
-uploads. See `StorageWrites.test.ts`, `ConcurrentPatch.test.ts` and the Rust tests
+directory. The queue does not coordinate separate processes. See
+`StorageWrites.test.ts`, `ConcurrentPatch.test.ts` and the Rust tests
 `concurrent_wam_patches_apply_to_the_latest_file` and
 `zip_pairs_wams_by_relative_path_and_encodes_generated_map_links`.
 

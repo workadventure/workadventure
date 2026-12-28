@@ -21,7 +21,8 @@ import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
+import { S3Archive, assertPublicKey, isRecoveryKey } from "./S3Archive";
+import type { ArchiveWrites, FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
 
 /* eslint-disable no-await-in-loop */
 
@@ -49,6 +50,7 @@ export class S3FileSystem implements FileSystemInterface {
     ) {}
 
     async deleteFiles(path: string, prepare?: PrepareWamDeletion): Promise<void> {
+        assertPublicKey(path);
         if (path && !path.endsWith("/") && (await this.isFile(path))) {
             const confirmed = path.endsWith(".wam") ? await prepare?.(path) : undefined;
             await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
@@ -58,24 +60,7 @@ export class S3FileSystem implements FileSystemInterface {
 
         if (path.endsWith(".wam")) throw new Error("File not found");
         const prefix = path && !path.endsWith("/") ? path + "/" : path;
-        await this.deletePrefix(prefix, new Set(), prepare);
-    }
-
-    private async deletePrefix(prefix: string, retained: ReadonlySet<string>, prepare?: PrepareWamDeletion) {
-        const seen = new Set<string>();
-        let token: string | undefined;
-        do {
-            const page: ListObjectsV2CommandOutput = await this.s3.send(
-                new ListObjectsV2Command({
-                    Bucket: this.bucketName,
-                    MaxKeys: 1000,
-                    Prefix: prefix,
-                    ContinuationToken: token,
-                }),
-            );
-            const keys = (page.Contents ?? []).flatMap(({ Key }) =>
-                Key?.startsWith(prefix) && !retained.has(Key.slice(prefix.length)) ? [Key] : [],
-            );
+        for await (const keys of this.keyPages(prefix)) {
             if (keys.length) {
                 const confirmations = new Map<string, () => void>();
                 for (const key of keys) {
@@ -96,6 +81,25 @@ export class S3FileSystem implements FileSystemInterface {
                 if (result.Errors?.length) throw new Error("S3 deletion failed: " + result.Errors[0].Code);
                 if (confirmations.size) throw new Error("S3 did not confirm every map deletion");
             }
+        }
+    }
+
+    private async *keyPages(prefix: string) {
+        const seen = new Set<string>();
+        let token: string | undefined;
+        do {
+            const page: ListObjectsV2CommandOutput = await this.s3.send(
+                new ListObjectsV2Command({
+                    Bucket: this.bucketName,
+                    MaxKeys: 1000,
+                    Prefix: prefix,
+                    ContinuationToken: token,
+                }),
+            );
+            const keys = (page.Contents ?? []).flatMap(({ Key }) =>
+                Key?.startsWith(prefix) && !isRecoveryKey(Key) ? [Key] : [],
+            );
+            yield keys;
             if (!page.IsTruncated) return;
             token = page.NextContinuationToken;
             if (!token || seen.has(token)) throw new Error("Invalid S3 continuation token");
@@ -119,9 +123,14 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void> {
+    async replaceArchive(directory: string, retained: ReadonlySet<string>, writes: ArchiveWrites): Promise<void> {
+        assertPublicKey(directory);
         const prefix = directory && !directory.endsWith("/") ? directory + "/" : directory;
-        await this.deletePrefix(prefix, retained);
+        const existing = new Set<string>();
+        for await (const keys of this.keyPages(prefix)) {
+            for (const key of keys) existing.add(key);
+        }
+        await new S3Archive(this.s3, this.bucketName).publish(this, prefix, existing, retained, writes);
     }
 
     async exist(virtualPath: string): Promise<boolean> {
@@ -137,6 +146,8 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     private async moveInternal(virtualPath: string, newVirtualPath: string, deletePrevious = false) {
+        assertPublicKey(virtualPath);
+        assertPublicKey(newVirtualPath);
         let isTruncated = true;
         let continuationToken: string | undefined = undefined;
         let result;
@@ -163,6 +174,7 @@ export class S3FileSystem implements FileSystemInterface {
                         throw new Error("No key on object : " + JSON.stringify(object));
                     }
 
+                    if (isRecoveryKey(objectKey)) return;
                     const targetObjectKey = objectKey.replace(virtualPath, newVirtualPath);
                     await limit(async () => {
                         await this.s3.send(
@@ -193,6 +205,7 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void> {
+        assertPublicKey(targetFilePath);
         await s3UploadConcurrencyLimit(async () => {
             await this.s3.send(
                 new PutObjectCommand({
@@ -228,7 +241,7 @@ export class S3FileSystem implements FileSystemInterface {
             continuationToken = listObjectsResponse.NextContinuationToken;
         } while (listObjectsResponse.IsTruncated);
 
-        const recordsPaths: string[] = allObjects.map((record) => record.Key ?? "") ?? [];
+        const recordsPaths = allObjects.map((record) => record.Key ?? "").filter((key) => !isRecoveryKey(key));
         if (extension) {
             return recordsPaths
                 .filter((record) => path.extname(record) === extension)
@@ -238,6 +251,10 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void {
+        if (isRecoveryKey(virtualPath)) {
+            next();
+            return;
+        }
         // The client may already be gone; nothing to serve, and nothing to release yet.
         if (res.destroyed) {
             return;
@@ -350,6 +367,7 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async readFileAsString(virtualPath: string): Promise<string> {
+        assertPublicKey(virtualPath);
         try {
             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
 
@@ -369,6 +387,7 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
+        assertPublicKey(virtualPath);
         await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
@@ -383,6 +402,7 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
+        assertPublicKey(virtualPath);
         await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
@@ -421,7 +441,7 @@ export class S3FileSystem implements FileSystemInterface {
                     if (!key) {
                         throw new Error("Failed to get file from S3");
                     }
-                    if (key.endsWith("/") || key.includes(MapListService.CACHE_NAME)) {
+                    if (isRecoveryKey(key) || key.endsWith("/") || key.includes(MapListService.CACHE_NAME)) {
                         continue;
                     }
 

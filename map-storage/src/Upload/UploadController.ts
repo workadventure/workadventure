@@ -27,10 +27,10 @@ import {
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
-import { StorageWrites, finishWrites } from "./StorageWrites";
+import { StorageWrites } from "./StorageWrites";
 import { applyWamPatch } from "./WamPatch";
 import { deleteMaps } from "./MapDeletion";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { ArchiveWrite, FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
 
 const upload = multer({
@@ -130,7 +130,7 @@ export class UploadController {
                     return;
                 }
 
-                const virtualDirectory = mapPath(directory, req);
+                const virtualDirectory = mapPath(path.posix.resolve("/", directory), req);
                 await this.writes.run(virtualDirectory, async () => {
                     // Read the contents of the ZIP archive
                     const zipDirectory = await UnzipperOpen.file(zipFile.path);
@@ -238,26 +238,24 @@ export class UploadController {
                         return;
                     }
 
-                    await this.fileSystem.deleteFilesExceptWAM(virtualDirectory, retained);
-
-                    const promises: Promise<void>[] = [];
+                    const writes = new Map<string, ArchiveWrite>();
                     const wamToPurge: string[] = [];
                     // Iterate over the entries in the ZIP archive
                     for (const { zipEntry, name } of zipEntries) {
-                        const key = mapPath(path.join(directory, name), req);
-                        // Store the file
-                        promises.push(this.fileSystem.writeFile(zipEntry, key));
-                        if (path.extname(key) === ".tmj") {
+                        writes.set(name, (target, key) => target.writeFile(zipEntry, key));
+                        if (path.extname(name) === ".tmj") {
                             if (retained.has(wamPathFor(name))) {
-                                promises.push(this.createWAMFileIfMissing(key, zipEntry));
+                                writes.set(wamPathFor(name), async (target, key) => {
+                                    await target.writeStringAsFile(key, await this.createWAMFile(name, zipEntry));
+                                });
                             }
-                        } else if (path.extname(key) === ".wam") {
+                        } else if (path.extname(name) === ".wam") {
                             const wamUrl = `${req.protocol}://${getRequestDomain(req)}${directory}/${name}`;
                             wamToPurge.push(wamUrl);
                         }
                     }
 
-                    await finishWrites(promises);
+                    await this.fileSystem.replaceArchive(virtualDirectory, retained, writes);
 
                     for (const wamUrl of wamToPurge) {
                         uploadDetector.refresh(wamUrl).catch((err) => {
@@ -522,19 +520,16 @@ export class UploadController {
         });
     }
 
-    private async createWAMFileIfMissing(tmjKey: string, zipEntry: File): Promise<void> {
-        const wamPath = wamPathFor(tmjKey);
-        if (!(await this.fileSystem.exist(wamPath))) {
-            // Get the content of the file as a string
-            const buffer = await zipEntry.buffer();
-            const tmjString = buffer.toString("utf-8");
+    private async createWAMFile(tmjKey: string, zipEntry: File): Promise<string> {
+        // Get the content of the file as a string
+        const buffer = await zipEntry.buffer();
+        const tmjString = buffer.toString("utf-8");
 
-            // Using "as" instead of Zod because the Zod check was already performed before.
-            const tmjContent = JSON.parse(tmjString) as ITiledMap;
-            const mapUrl = `./${encodeURIComponent(path.basename(tmjKey))}`;
-            const wam = await this.getFreshWAMFileContent(mapUrl, tmjContent);
-            await this.fileSystem.writeStringAsFile(wamPath, JSON.stringify(wam, null, 4));
-        }
+        // Using "as" instead of Zod because the Zod check was already performed before.
+        const tmjContent = JSON.parse(tmjString) as ITiledMap;
+        const mapUrl = `./${encodeURIComponent(path.basename(tmjKey))}`;
+        const wam = await this.getFreshWAMFileContent(mapUrl, tmjContent);
+        return JSON.stringify(wam, null, 4);
     }
 
     private async getFreshWAMFileContent(tmjFilePath: string, tmjContent: ITiledMap): Promise<WAMFileFormat> {

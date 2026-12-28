@@ -5,10 +5,15 @@ import type * as unzipper from "unzipper";
 /** Read the WAM before removal and return a callback for a confirmed deletion. */
 export type PrepareWamDeletion = (key: string) => Promise<() => void>;
 
+/** Relative names, with writes deferred until the previous files can be recovered. */
+export type ArchiveTarget = Pick<FileSystemInterface, "writeFile" | "writeStringAsFile">;
+export type ArchiveWrite = (target: ArchiveTarget, key: string) => Promise<void>;
+export type ArchiveWrites = ReadonlyMap<string, ArchiveWrite>;
+
 export interface FileSystemInterface {
     deleteFiles(path: string, prepare?: PrepareWamDeletion): Promise<void>;
 
-    deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void>;
+    replaceArchive(directory: string, retained: ReadonlySet<string>, writes: ArchiveWrites): Promise<void>;
 
     writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void>;
 

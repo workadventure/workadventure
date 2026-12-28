@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import ZipStream from "zip-stream";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { MapListService } from "../../Services/MapListService";
 import type { FileSystemInterface } from "../FileSystemInterface";
 
@@ -22,6 +22,10 @@ vi.mock("../../Services/Authentication", () => ({
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
 import { DiskFileSystem } from "../DiskFileSystem";
 import { UploadController } from "../UploadController";
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
 
 it("serializes patches to the same tenant map across encoded path aliases", async () => {
     const app = express();
@@ -184,18 +188,23 @@ it.each(invalidArchives)("refuses empty and conflicting archives before pruning 
 
 it("waits for the parent ZIP upload before reading a nested WAM for PATCH", async () => {
     await withStorage(async (base, files, office, events) => {
-        const write = files.writeFile.bind(files);
+        // eslint-disable-next-line @typescript-eslint/unbound-method -- call with the staging instance supplied to the spy
+        const write = DiskFileSystem.prototype.writeFile;
         const order: string[] = [];
         const read = files.readFileAsString.bind(files);
         vi.spyOn(files, "readFileAsString").mockImplementation((key) => {
             order.push("read");
             return read(key);
         });
-        vi.spyOn(files, "writeFile").mockImplementation(async (entry, key) => {
+        vi.spyOn(DiskFileSystem.prototype, "writeFile").mockImplementation(async function (
+            this: DiskFileSystem,
+            entry,
+            key,
+        ) {
             const dispatched = once(events, "patch-dispatched");
             events.emit("write-started");
             await dispatched;
-            await write(entry, key);
+            await write.call(this, entry, key);
             order.push("written");
         });
         const started = once(events, "write-started");
@@ -213,5 +222,29 @@ it("waits for the parent ZIP upload before reading a nested WAM for PATCH", asyn
         expect(JSON.parse(await readFile(join(office, "nested/floor.wam"), "utf8"))).toMatchObject({
             vendor: { edited: true },
         });
+    });
+});
+
+it("keeps existing files when staging a ZIP entry fails", async () => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        await writeFile(join(office, "previous.png"), "original");
+        // eslint-disable-next-line @typescript-eslint/unbound-method -- call with the staging instance supplied to the spy
+        const write = DiskFileSystem.prototype.writeFile;
+        vi.spyOn(DiskFileSystem.prototype, "writeFile").mockImplementation(async function (
+            this: DiskFileSystem,
+            entry,
+            key,
+        ) {
+            await write.call(this, entry, key);
+            if (key.endsWith("new.png")) throw new Error("write failed during staging");
+        });
+        const body = await archive({ "floor.wam": wam.replace("floor", "changed"), "new.png": "new" });
+        const response = await fetch(base + "/upload", { method: "POST", headers, body });
+        expect(response.status).toBe(500);
+        expect(await readFile(join(office, "floor.wam"), "utf8")).toBe(wam);
+        expect(await readFile(join(office, "previous.png"), "utf8")).toBe("original");
+        await expect(readFile(join(office, "new.png"))).rejects.toMatchObject({ code: "ENOENT" });
     });
 });

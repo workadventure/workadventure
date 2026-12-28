@@ -7,8 +7,8 @@ import type * as unzipper from "unzipper";
 import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
-import { finishWrites } from "./StorageWrites";
+import type { ArchiveWrites, FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
+import { replaceDiskArchive } from "./DiskArchive";
 import { NodeError } from "./NodeError";
 
 export class DiskFileSystem implements FileSystemInterface {
@@ -55,11 +55,22 @@ export class DiskFileSystem implements FileSystemInterface {
         confirmed?.();
     }
 
-    async deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void> {
-        const fullPath = this.getFullPath(directory);
-        const files = await this.getAllFilesWithin(fullPath, fullPath);
-        const obsolete = files.filter((file) => !retained.has(file.split(path.sep).join("/")));
-        await finishWrites(obsolete.map((file) => fs.promises.unlink(path.resolve(fullPath, file))));
+    async replaceArchive(directory: string, retained: ReadonlySet<string>, writes: ArchiveWrites): Promise<void> {
+        const root = this.getFullPath(directory);
+        let current = path.resolve(this.baseDirectory);
+        for (const part of path.relative(current, root).split(path.sep)) {
+            if (!part) continue;
+            current = path.join(current, part);
+            // Check ancestors before creating directories or moving existing files.
+            // eslint-disable-next-line no-await-in-loop
+            const stat = await fs.lstat(current).catch((error: unknown) => {
+                if (NodeError.safeParse(error).data?.code === "ENOENT") return undefined;
+                throw error;
+            });
+            if (!stat) break;
+            if (stat.isSymbolicLink()) throw new Error("Cannot replace a linked map directory");
+        }
+        await replaceDiskArchive(root, retained, writes, (dir) => new DiskFileSystem(dir));
     }
 
     async exist(virtualPath: string): Promise<boolean> {
