@@ -393,6 +393,12 @@ export class MapEditorModeManager {
                         ) {
                             command.setNewConfig(message.modifyAreaMessage);
                             await command.execute();
+                        } else if (
+                            command instanceof UpdateEntityFrontCommand &&
+                            message?.$case === "modifyEntityMessage" &&
+                            message.modifyEntityMessage.modifyProperties
+                        ) {
+                            command.applyCopiedLinks(message.modifyEntityMessage.properties);
                         } else {
                             await this.applyServerChangesToCreatedProperties(message);
                         }

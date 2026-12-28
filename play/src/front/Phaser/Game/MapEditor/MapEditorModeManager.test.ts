@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import type { WamFile, EntityDataProperties } from "@workadventure/map-editor";
 import { Subject } from "rxjs";
 import type { EditMapCommandMessage } from "@workadventure/messages";
+import type { GameScene } from "../GameScene";
+import type { EntitiesManager } from "../GameMap/EntitiesManager";
 import type { RoomConnection } from "../../../Connection/RoomConnection";
+import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 import { MapEditorModeManager } from "./MapEditorModeManager";
 import type { FrontCommand } from "./Commands/FrontCommand";
 
@@ -24,7 +28,6 @@ vi.mock("./Tools/TrashEditorTool", () => ({}));
 vi.mock("./Tools/ExplorerTool", () => ({}));
 vi.mock("./Tools/CloseTool", () => ({}));
 vi.mock("./Commands/Area/UpdateAreaFrontCommand", () => ({ UpdateAreaFrontCommand: class {} }));
-vi.mock("./Commands/Entity/UpdateEntityFrontCommand", () => ({}));
 
 function setup() {
     const manager: MapEditorModeManager = Object.create(MapEditorModeManager.prototype);
@@ -74,10 +77,72 @@ function setup() {
         };
     }
     const command = setValue(0, 1);
-    return { manager, command, receiveRemoteEdit, acknowledge, reject, setValue, value: () => value };
+    return { manager, messages, command, receiveRemoteEdit, acknowledge, reject, setValue, value: () => value };
 }
 
 describe("pending map editor commands", () => {
+    it("applies copied file links to the sender without replaying stale edits", async () => {
+        const { manager, messages } = setup();
+        const file = {
+            type: "openFile" as const,
+            id: "doc",
+            name: "report.pdf",
+            link: "original",
+            newTab: false,
+            hideUrl: false,
+        };
+        const audio = { type: "playAudio" as const, id: "sound", audioName: "music.mp3", audioLink: "old" };
+        const entity: { properties: EntityDataProperties } = { properties: [file, audio] };
+        const updateEntity = vi.fn((id: string, config: { properties: EntityDataProperties }) =>
+            Object.assign(entity, config),
+        );
+        const entities = { getEntity: () => entity, updateEntity };
+        const wam = { getGameMapEntities: () => entities, getWam: () => ({}) } as unknown as WamFile;
+        const command = new UpdateEntityFrontCommand(
+            wam,
+            "desk",
+            entity,
+            "attach",
+            undefined,
+            { getEntities: () => new Map() } as unknown as EntitiesManager,
+            {} as GameScene,
+        );
+        const emit = vi.spyOn(command, "emitEvent").mockImplementation(() => undefined);
+        await manager.executeCommand(command);
+        updateEntity("desk", {
+            properties: [
+                { ...file, newTab: true },
+                { ...audio, audioLink: "newer" },
+            ],
+        });
+        messages.next({
+            id: "attach",
+            editMapMessage: {
+                message: {
+                    $case: "modifyEntityMessage",
+                    modifyEntityMessage: {
+                        id: "desk",
+                        x: 0,
+                        y: 0,
+                        width: 32,
+                        height: 32,
+                        modifyProperties: true,
+                        properties: [
+                            { ...file, link: "copied" },
+                            { ...audio, audioLink: "copy" },
+                        ],
+                    },
+                },
+            },
+        });
+        await vi.waitFor(() => expect(manager["pendingCommands"]).toHaveLength(0));
+        expect(entity.properties).toEqual([
+            { ...file, newTab: true, link: "copied" },
+            { ...audio, audioLink: "newer" },
+        ]);
+        expect(emit).toHaveBeenCalledOnce();
+    });
+
     it("removes a rejected execute and restores its redo tail", async () => {
         const { manager, command, acknowledge, reject, setValue, value } = setup();
         await manager.executeCommand(command);

@@ -1,4 +1,4 @@
-import type { WamFile, WAMEntityData, WAMFileFormat } from "@workadventure/map-editor";
+import type { EntityDataProperties, WamFile, WAMEntityData, WAMFileFormat } from "@workadventure/map-editor";
 import { UpdateEntityCommand } from "@workadventure/map-editor";
 import type { EntitiesManager } from "../../../GameMap/EntitiesManager";
 import type { Entity } from "../../../../ECS/Entity";
@@ -25,6 +25,45 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
         this.handleEntityUpdate(this.newConfig);
 
         return returnVal;
+    }
+
+    public applyCopiedLinks(received: EntityDataProperties): void {
+        const entities = this.wamFile.getGameMapEntities();
+        const current = entities.getEntity(this.entityId)?.properties;
+        const sent = this.newConfig.properties;
+        if (!current || !sent) {
+            return;
+        }
+
+        // An acknowledgement can arrive after another edit. Replace only the link we sent.
+        const properties = current.map((property) => {
+            const before = sent.find((p) => p.id === property.id);
+            const after = received.find((p) => p.id === property.id);
+            if (
+                property.type === "openFile" &&
+                before?.type === "openFile" &&
+                after?.type === "openFile" &&
+                property.link === before.link &&
+                before.link !== after.link
+            ) {
+                return { ...property, link: after.link };
+            }
+            if (
+                property.type === "playAudio" &&
+                before?.type === "playAudio" &&
+                after?.type === "playAudio" &&
+                property.audioLink === before.audioLink &&
+                before.audioLink !== after.audioLink
+            ) {
+                return { ...property, audioLink: after.audioLink };
+            }
+            return property;
+        });
+        this.newConfig.properties = received;
+        if (properties.some((property, index) => property !== current[index])) {
+            entities.updateEntity(this.entityId, { properties });
+            this.handleEntityUpdate({ properties });
+        }
     }
 
     public getUndoCommand(): UpdateEntityFrontCommand {
