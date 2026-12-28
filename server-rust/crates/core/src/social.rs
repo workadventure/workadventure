@@ -118,17 +118,23 @@ pub const INVITATION_WINDOW_MS: u64 = 10 * 60 * 1000;
 const INVITATIONS_TO_ONE: usize = 3;
 const INVITATIONS_IN_ALL: usize = 50;
 
+#[derive(Debug)]
+pub struct Invitation {
+    pub sender: UserId,
+    pub id: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Invitations {
     /// Each tab displays at most one invitation, from a specific room user.
-    visible: HashMap<UserId, (UserId, String)>,
+    visible: HashMap<UserId, Invitation>,
     /// sender uuid -> (when, receiver uuid), oldest first.
     sent: HashMap<String, VecDeque<(u64, String)>>,
 }
 
 impl Invitations {
     pub fn show(&mut self, recipient: UserId, sender: UserId, invitation_id: &str) {
-        self.visible.insert(recipient, (sender, invitation_id.to_owned()));
+        self.visible.insert(recipient, Invitation { sender, id: invitation_id.to_owned() });
     }
 
     /// Older clients return only the sender. New clients also identify the exact invitation.
@@ -137,12 +143,12 @@ impl Invitations {
         recipient: UserId,
         senders: &[UserId],
         invitation_id: Option<&str>,
-    ) -> Option<String> {
-        let (sender, current) = self.visible.get(&recipient)?;
-        if !senders.contains(sender) || invitation_id.is_some_and(|id| id != current) {
+    ) -> Option<Invitation> {
+        let current = self.visible.get(&recipient)?;
+        if !senders.contains(&current.sender) || invitation_id.is_some_and(|id| id != current.id) {
             return None;
         }
-        self.visible.remove(&recipient).map(|(_, id)| id)
+        self.visible.remove(&recipient)
     }
 
     pub fn left(&mut self, recipient: UserId) {

@@ -392,11 +392,12 @@ impl Logic {
             | M::BackEvent(_)) => self.space_message(m).await,
             M::AskPositionMessage(ask) => {
                 let Some(user) = user else { return };
+                let Ok(action) = pb::ask_position_message::AskType::try_from(ask.ask_type) else { return };
                 self.to_room(RoomCmd::AskPosition {
                     user,
                     target_uuid: ask.user_identifier,
                     target_id: ask.user_id,
-                    locate: ask.ask_type == pb::ask_position_message::AskType::Locate as i32,
+                    action,
                 })
                 .await;
             }

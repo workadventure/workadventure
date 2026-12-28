@@ -126,7 +126,7 @@ pub enum RoomCmd {
         user: UserId,
         target_uuid: String,
         target_id: Option<UserId>,
-        locate: bool,
+        action: pb::ask_position_message::AskType,
     },
     /// By session: the room resolves the user itself, so a leave sent right after a join (FIFO) is never lost.
     Leave {
@@ -861,8 +861,10 @@ impl RoomActor {
             RoomCmd::Avatar { user, textures } => {
                 self.room.update_avatar(user, textures, &mut Fanout::new(&mut self.sessions));
             }
-            RoomCmd::AskPosition { user, target_uuid, target_id, locate } => {
-                self.handle_ask_position(user, &target_uuid, target_id, locate);
+            RoomCmd::AskPosition { user, target_uuid, target_id, action } => {
+                if let Some(target) = self.room.find(&target_uuid, target_id) {
+                    self.send_position(user, target, action);
+                }
             }
         }
     }
@@ -1028,19 +1030,18 @@ impl RoomActor {
         self.room.update_details(user, change, &mut Fanout::new(&mut self.sessions));
     }
 
-    fn handle_ask_position(&self, user: UserId, target_uuid: &str, target_id: Option<i32>, locate: bool) {
-        let (Some(target), Some(session)) = (self.room.find(target_uuid, target_id), self.sessions.get(&user)) else {
-            return;
-        };
+    fn send_position(&self, user: UserId, target: &wa_core::room::User, action: pb::ask_position_message::AskType) {
+        use pb::ask_position_message::AskType;
+        use pb::server_to_client_message::Message as Top;
+        let Some(session) = self.sessions.get(&user) else { return };
         let position = Some(wire::position_to(&target.position));
-        session.push(wire::direct(if locate {
-            pb::server_to_client_message::Message::LocatePositionMessage(pb::LocatePositionMessage {
+        session.push(wire::direct(match action {
+            AskType::Locate => Top::LocatePositionMessage(pb::LocatePositionMessage {
                 position,
                 user_id: target.id,
                 user_uuid: target.profile.uuid.clone(),
-            })
-        } else {
-            pb::server_to_client_message::Message::MoveToPositionMessage(pb::MoveToPositionMessage { position })
+            }),
+            AskType::Move => Top::MoveToPositionMessage(pb::MoveToPositionMessage { position }),
         }));
     }
 

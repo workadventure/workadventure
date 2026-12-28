@@ -80,7 +80,7 @@ impl RoomActor {
             }
             Social::InvitationResponse(m) => {
                 let requesters = self.room.ids_of(&m.request_sender_user_uuid);
-                let Some(invitation_id) = self.invitations.dismiss_from(me, &requesters, m.invitation_id.as_deref())
+                let Some(invitation) = self.invitations.dismiss_from(me, &requesters, m.invitation_id.as_deref())
                 else {
                     return;
                 };
@@ -97,16 +97,22 @@ impl RoomActor {
                 }
                 if m.accept {
                     self.invitations.clear(&m.request_sender_user_uuid);
+                    // Legacy clients request movement separately. Tagged replies move only the winning tab.
+                    if m.invitation_id.is_some()
+                        && let Some(sender) = self.room.user(invitation.sender)
+                    {
+                        self.send_position(me, sender, pb::ask_position_message::AskType::Move);
+                    }
                 }
                 for to in self.room.ids_of(&session.info.user_uuid).into_iter().filter(|u| *u != me) {
-                    if self.invitations.dismiss_from(to, &requesters, Some(&invitation_id)).is_none() {
+                    if self.invitations.dismiss_from(to, &requesters, Some(&invitation.id)).is_none() {
                         continue;
                     }
                     direct(
                         to,
                         &self.sessions,
                         Top::MeetingInvitationRequestClosedMessage(pb::MeetingInvitationRequestClosedMessage {
-                            invitation_id: Some(invitation_id.clone()),
+                            invitation_id: Some(invitation.id.clone()),
                         }),
                     );
                 }

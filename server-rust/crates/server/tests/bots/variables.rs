@@ -1169,6 +1169,111 @@ async fn repeated_invitations_share_one_id_across_tabs_and_accept_only_one_reply
 }
 
 #[tokio::test]
+async fn accepting_an_invitation_moves_only_the_winning_tab_to_the_actual_sender() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::jwt::{Claims, create};
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/invitations.json";
+    let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
+    let (_old, _old_inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut alice, _) = bot_with_ids(&server, room, "Alice", 450, 50, token("alice"), "d", "4").await;
+    let (mut bob, mut first) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "b", "2").await;
+    let (mut other, mut sibling) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
+    let request = || {
+        M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
+            receiver_user_uuid: "bob".into(),
+            receiver_user_id: None,
+        })
+    };
+    let received = |m: &Incoming| match m {
+        Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(r)) => r.invitation_id.clone(),
+        _ => None,
+    };
+    let accept = |invitation_id| {
+        M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
+            request_sender_user_uuid: "alice".into(),
+            invitation_id,
+            accept: true,
+        })
+    };
+    let moved = |m: &Incoming| match m {
+        Incoming::Top(Top::MoveToPositionMessage(r)) => Some(r.position.as_ref()?.x),
+        _ => None,
+    };
+    let barrier =
+        || M::ItemEventMessage(pb::ItemEventMessage { item_id: 9, state_json: "true".into(), ..Default::default() });
+    let seen = |m: &Incoming| matches!(m,Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==9).then_some(());
+    alice.send(request()).await.unwrap();
+    let id = first.expect(WAIT, received).await.unwrap();
+    alice.move_to(550, 50, false, SCREEN).await.unwrap();
+    first
+        .expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::UserMovedMessage(u)) if u.user_id == alice.user_id && u.position.as_ref()?.x == 550 => {
+                Some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    bob.send(accept(Some("stale".into()))).await.unwrap();
+    bob.send(accept(Some(id.clone()))).await.unwrap();
+    sibling
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_))).then_some(()))
+        .await
+        .unwrap();
+    other.send(accept(Some(id))).await.unwrap();
+    other.send(barrier()).await.unwrap();
+    for inbox in [&mut first, &mut sibling] {
+        inbox.expect(WAIT, seen).await.unwrap();
+    }
+    assert_eq!(first.seen().iter().filter_map(moved).collect::<Vec<_>>(), [550]);
+    assert!(!sibling.seen().iter().any(|m| moved(m).is_some()));
+    first.clear();
+    alice.send(request()).await.unwrap();
+    let next = first.expect(WAIT, received).await.unwrap();
+    let departed = alice.user_id;
+    alice.close().await;
+    first
+        .expect(WAIT, |m| matches!(m,Incoming::Sub(Sub::UserLeftMessage(u)) if u.user_id==departed).then_some(()))
+        .await
+        .unwrap();
+    bob.send(accept(Some(next))).await.unwrap();
+    bob.send(barrier()).await.unwrap();
+    first.expect(WAIT, seen).await.unwrap();
+    assert!(!first.seen().iter().any(|m| moved(m).is_some()));
+}
+
+#[tokio::test]
+async fn position_queries_ignore_unknown_actions_and_keep_the_requested_identity() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::jwt::{Claims, create};
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/positions.json";
+    let (mut bob, mut inbox) = bot(&server, room, "Bob", 100, 100).await;
+    let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
+    let (alice, _) = bot_with_ids(&server, room, "Alice", 400, 100, token, "a", "1").await;
+    for ask_type in [2, pb::ask_position_message::AskType::Locate as i32] {
+        bob.send(M::AskPositionMessage(pb::AskPositionMessage {
+            user_identifier: "alice".into(),
+            user_id: Some(bob.user_id),
+            ask_type,
+            play_uri: room.into(),
+        }))
+        .await
+        .unwrap();
+    }
+    let located = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Top(Top::LocatePositionMessage(r)) => Some((r.user_id, r.position.as_ref()?.x)),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(located, (alice.user_id, 400));
+    assert!(!inbox.seen().iter().any(|m| matches!(m, Incoming::Top(Top::MoveToPositionMessage(_)))));
+}
+
+#[tokio::test]
 async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
     use pb::client_to_server_message::Message as M;
     use wa_server::jwt::{Claims, create};
