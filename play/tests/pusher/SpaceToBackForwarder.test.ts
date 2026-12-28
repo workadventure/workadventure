@@ -2,7 +2,8 @@ import type { SubMessage } from "@workadventure/messages";
 import { FilterType, SpaceUser } from "@workadventure/messages";
 import { describe, it, vi, expect } from "vitest";
 import { mock } from "vitest-mock-extended";
-import type { Space } from "../../src/pusher/models/Space";
+import { Space } from "../../src/pusher/models/Space";
+import type { SpaceConnectionInterface } from "../../src/pusher/models/SpaceConnection";
 import type { Query } from "../../src/pusher/models/SpaceQuery";
 import { SpaceToBackForwarder } from "../../src/pusher/models/SpaceToBackForwarder";
 import type { SpaceToFrontDispatcher } from "../../src/pusher/models/SpaceToFrontDispatcher";
@@ -135,74 +136,62 @@ describe("SpaceToBackForwarder", () => {
             expect(mockSendQuery).toHaveBeenCalledOnce();
         });
 
-        it.skip("should send metadata to client when metadata is not empty", async () => {
-            const callbackMap = new Map<string, (...args: unknown[]) => void>();
-
-            const mockWriteFunction = vi.fn();
-
-            const mockBackSpaceConnection = mock<BackSpaceConnection>({
-                write: mockWriteFunction,
-                closed: false,
-                on: vi.fn().mockImplementation((event: string, callback: (...args: unknown[]) => void) => {
-                    callbackMap.set(event, callback);
-                    return mockBackSpaceConnection;
-                }),
+        it("sends existing metadata on the first watch and deltas to members before they watch", async () => {
+            const space = new Space(
+                "world.hall",
+                "hall",
+                eventProcessor,
+                FilterType.ALL_USERS,
+                vi.fn(),
+                mock<SpaceConnectionInterface>(),
+                "world",
+            );
+            const emitInBatch = vi.fn();
+            const client = mock<PusherWebSocket>({
+                emitInBatch,
+                getUserData: vi
+                    .fn()
+                    .mockReturnValue({ name: "Alice", spaceUserId: "alice", spaces: new Set<string>() }),
             });
-
-            const mockSocket = mock<PusherWebSocket>({
-                getUserData: vi.fn().mockReturnValue({
-                    spaceUserId: "foo_1",
-                    name: "foo_1",
-                    spaces: new Set<string>(),
-                }),
+            vi.spyOn(space.query, "send").mockResolvedValue({
+                $case: "addSpaceUserAnswer",
+                addSpaceUserAnswer: { spaceName: space.name, spaceUserId: "alice" },
             });
-
-            const mockNotifyMeFunction = vi
-                .fn()
-                .mockImplementation((socket: PusherWebSocket, message: SubMessage) => {});
-
-            const mockSpace = {
-                name: "test",
-                localName: "test",
-                _localConnectedUser: new Map<string, PusherWebSocket>(),
-                _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>(),
-                spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
-                metadata: new Map([["metadata-1", "value-1"]]),
-                dispatcher: mock<SpaceToFrontDispatcher>({
-                    notifyMe: mockNotifyMeFunction,
-                }),
-                query: mock<Query>({
-                    send: vi.fn().mockResolvedValue({
-                        $case: "addSpaceUserAnswer",
-                        addSpaceUserAnswer: {
-                            spaceName: "test",
-                            user: SpaceUser.fromPartial({
-                                spaceUserId: "foo_1",
-                                name: "foo_1",
-                            }),
-                        },
-                    }),
-                }),
-            } as unknown as Space;
-
-            const spaceForwarder = new SpaceToBackForwarder(mockSpace, eventProcessor);
-
-            await spaceForwarder.registerUser(mockSocket, FilterType.ALL_USERS);
-            await flushPromises();
-
-            expect(mockNotifyMeFunction).toHaveBeenCalledWith(mockSocket, {
+            vi.spyOn(space.forwarder, "addUserToNotify").mockImplementation(() => {});
+            space.dispatcher.handleMessage({
                 message: {
-                    $case: "updateSpaceMetadataMessage",
-                    updateSpaceMetadataMessage: {
-                        spaceName: "test",
-                        metadata: JSON.stringify({
-                            "metadata-1": "value-1",
-                        }),
+                    $case: "initSpaceUsersMessage",
+                    initSpaceUsersMessage: {
+                        spaceName: space.name,
+                        users: [],
+                        metadata: '{"topic":"maps","open":false}',
+                        state: "",
                     },
                 },
             });
-
-            expect(mockNotifyMeFunction).toHaveBeenCalledOnce();
+            await space.forwarder.registerUser(client, FilterType.ALL_USERS);
+            expect(emitInBatch).not.toHaveBeenCalled();
+            const metadata = '{"open":true}';
+            space.dispatcher.handleMessage({
+                message: {
+                    $case: "updateSpaceMetadataMessage",
+                    updateSpaceMetadataMessage: { spaceName: space.name, metadata },
+                },
+            });
+            expect(emitInBatch).toHaveBeenCalledExactlyOnceWith({
+                message: {
+                    $case: "updateSpaceMetadataMessage",
+                    updateSpaceMetadataMessage: { spaceName: "hall", metadata },
+                },
+            });
+            await space.handleWatch(client);
+            expect(emitInBatch).toHaveBeenCalledTimes(2);
+            expect(emitInBatch.mock.lastCall?.[0]).toMatchObject({
+                message: {
+                    $case: "initSpaceUsersMessage",
+                    initSpaceUsersMessage: { spaceName: "hall", metadata: '{"topic":"maps","open":true}' },
+                },
+            });
         });
 
         it("should not send metadata to client when metadata is empty", async () => {
@@ -554,6 +543,7 @@ describe("SpaceToBackForwarder", () => {
             const first = spaceForwarder.unregisterUser(mockSocket);
             const second = spaceForwarder.unregisterUser(mockSocket);
             await flushPromises();
+            expect(mockSpace._localWatchers.has("foo_1")).toBe(false);
 
             resolveRemoveQuery({
                 $case: "removeSpaceUserAnswer",

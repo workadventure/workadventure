@@ -182,6 +182,8 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
             );
         }
 
+        // Cancel a pending watch before awaiting removal from the back.
+        this._space._localWatchers.delete(spaceUserId);
         const spaceUser = this._space._localConnectedUserWithSpaceUser.get(socket);
 
         if (spaceUser) {

@@ -94,6 +94,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
     // Note: Space._localConnectedUser, Space._localConnectedUserWithSpaceUser and SocketData.spaces must be in sync.
     public readonly _localConnectedUser: Map<string, PusherWebSocket>;
     public readonly _localConnectedUserWithSpaceUser = new Map<PusherWebSocket, SpaceUserExtended>();
+    private readonly pendingWatches = new WeakMap<PusherWebSocket, symbol>();
     public readonly _localWatchers: Set<string> = new Set<string>();
     public spaceStreamToBackPromise: Promise<BackSpaceConnection> | undefined;
     public readonly forwarder: SpaceToBackForwarderInterface;
@@ -154,18 +155,22 @@ export class Space implements SpaceForSpaceConnectionInterface {
 
         this._localWatchers.add(spaceUser.spaceUserId);
 
-        // Wait for the list of users to have been received from the back and then send all the users to the front
-        await this.dispatcher.notifyMeInit(watcher);
-
-        // That wait is a full round trip to the back for the first watcher of a space. The user may have left
-        // or stopped watching in the meantime; both paths already told the back to drop them and both clear
-        // _localWatchers. Forwarding now would put them back in the back's "users to notify" list, where they
-        // would stay until this pusher disconnects.
-        if (!this._localWatchers.has(spaceUser.spaceUserId)) {
-            debug(`${this.name} : filter dropped before init completed for ${watcher.getUserData().userId}`);
+        // A later watch can reuse both the socket and the user ID while initialization is pending.
+        const watch = Symbol();
+        this.pendingWatches.set(watcher, watch);
+        await this.dispatcher.waitForInit();
+        if (this.pendingWatches.get(watcher) !== watch) {
+            return;
+        }
+        this.pendingWatches.delete(watcher);
+        if (
+            !this._localWatchers.has(spaceUser.spaceUserId) ||
+            this._localConnectedUserWithSpaceUser.get(watcher) !== spaceUser
+        ) {
             return;
         }
 
+        this.dispatcher.notifyMeInit(watcher);
         this.forwarder.addUserToNotify(spaceUser);
     }
 

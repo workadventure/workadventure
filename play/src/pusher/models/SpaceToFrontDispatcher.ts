@@ -27,7 +27,8 @@ export interface SpaceToFrontDispatcherInterface {
     handleMessage(message: BackToPusherSpaceMessage): void;
     notifyMe(watcher: PusherWebSocket, subMessage: SubMessage): void;
     notifyMeAddUser(watcher: PusherWebSocket, user: SpaceUserExtended): void;
-    notifyMeInit(watcher: PusherWebSocket): Promise<void>;
+    waitForInit(): Promise<void>;
+    notifyMeInit(watcher: PusherWebSocket): void;
     notifyMeState(socket: PusherWebSocket): Promise<void>;
     /**
      * Notify all watchers in this space. Notification is done only to watchers.
@@ -455,9 +456,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         this.notifyMe(watcher, subMessage);
     }
 
-    public async notifyMeInit(watcher: PusherWebSocket) {
-        await this.waitForInit();
-
+    public notifyMeInit(watcher: PusherWebSocket): void {
         let users = Array.from(this._space.users.values());
 
         // Use strategy to filter users for this observer
@@ -487,7 +486,11 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
      * follow reach every user of the space, watching it or not, so from then on their copy stays up to date.
      */
     public async notifyMeState(socket: PusherWebSocket) {
+        const member = this.localConnectedUserWithSpaceUser.get(socket);
         await this.waitForInit();
+        if (!member || this.localConnectedUserWithSpaceUser.get(socket) !== member) {
+            return;
+        }
         socket.emitInBatch({
             message: {
                 $case: "spaceStatePatchMessage",
@@ -591,7 +594,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         }
     }
 
-    private waitForInit(): Promise<void> {
+    public waitForInit(): Promise<void> {
         return this.initDeferred.promise;
     }
 
