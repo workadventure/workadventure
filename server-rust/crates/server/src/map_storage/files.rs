@@ -256,8 +256,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wam_urls_strip_only_the_complete_storage_mount() {
+        let state = test_state(&[("PATH_PREFIX", "/maps///"), ("USE_DOMAIN_NAME_IN_PATH", "true")]);
+        for (path, key) in [
+            ("/maps/My%20maps/floor.wam", "tenant.test/My maps/floor.wam"),
+            ("/maps-old/floor.wam", "tenant.test/maps-old/floor.wam"),
+        ] {
+            let url = format!("https://tenant.test{path}");
+            assert_eq!(crate::map_storage::wam_key_of_url(&state.config, &url).as_deref(), Some(key));
+        }
+    }
+
+    #[tokio::test]
     async fn root_requires_authentication_and_redirects_to_the_prefixed_ui() {
-        let state = test_state(&[("PATH_PREFIX", "/map-storage/")]);
+        let state = test_state(&[("PATH_PREFIX", "/map-storage///")]);
         let denied = any(State(state.clone()), Request::new(Body::empty())).await;
         assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
         let request = Request::builder()
