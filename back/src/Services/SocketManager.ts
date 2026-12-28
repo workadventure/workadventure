@@ -1318,45 +1318,21 @@ export class SocketManager {
         };
     }
 
-    handleAskPositionMessage(room: GameRoom, user: User, askPositionMessage: AskPositionMessage) {
-        if (room) {
-            // Get user by uuid, is obligatory. If userId is provided, use it to get the user.
-            let userToJoin = room.getUserByUuid(askPositionMessage.userIdentifier);
-            if (userToJoin === undefined) {
-                return;
-            }
-            if (askPositionMessage.userId !== undefined) {
-                // Try to get user by id, if it exists.
-                // Improve multi user connected management.
-                // If the user is connected twice, have the same uuid.
-                // In this case, we could apply an ask poition message to the user by id to be more efficient.
-                const userToJoinById = room.getUserById(askPositionMessage.userId);
-                if (userToJoinById !== undefined) {
-                    userToJoin = userToJoinById;
-                }
-            }
-            const position = userToJoin?.getPosition();
-            if (position && askPositionMessage.askType === AskPositionMessage_AskType.MOVE) {
-                user.write({
-                    $case: "moveToPositionMessage",
-                    moveToPositionMessage: {
-                        position: ProtobufUtils.toPositionMessage(position),
-                    },
-                });
-            } else if (userToJoin && position && askPositionMessage.askType === AskPositionMessage_AskType.LOCATE) {
-                user.write({
-                    $case: "locatePositionMessage",
-                    locatePositionMessage: {
-                        position: ProtobufUtils.toPositionMessage(position),
-                        userId: userToJoin.id,
-                        userUuid: userToJoin.uuid,
-                    },
-                });
-            }
+    handleAskPositionMessage(room: GameRoom, user: User, { userIdentifier, userId, askType }: AskPositionMessage) {
+        const tab = userId === undefined ? undefined : room.getUserById(userId);
+        const target = tab?.uuid === userIdentifier ? tab : room.getUserByUuid(userIdentifier);
+        if (target) this.sendPosition(user, target, askType);
+    }
 
-            if (room.isEmpty()) {
-                // TODO delete room;
-            }
+    private sendPosition(user: User, target: User, action: AskPositionMessage_AskType): void {
+        const position = ProtobufUtils.toPositionMessage(target.getPosition());
+        if (action === AskPositionMessage_AskType.MOVE) {
+            user.write({ $case: "moveToPositionMessage", moveToPositionMessage: { position } });
+        } else if (action === AskPositionMessage_AskType.LOCATE) {
+            user.write({
+                $case: "locatePositionMessage",
+                locatePositionMessage: { position, userId: target.id, userUuid: target.uuid },
+            });
         }
     }
 
@@ -1397,13 +1373,17 @@ export class SocketManager {
         message: MeetingInvitationResponseMessage,
     ): void {
         const requesters = room.getUsersByUuid(message.requestSenderUserUuid);
-        const invitationId = room.meetingInvitations.respond(responder, requesters, message);
-        if (!invitationId) {
+        const invitation = room.meetingInvitations.respond(responder, requesters, message);
+        if (!invitation) {
             return;
         }
+        const { id: invitationId, senderId } = invitation;
         for (const requester of requesters) {
             if (requester.id === responder.id) {
                 continue;
+            }
+            if (message.accept && message.invitationId !== undefined && requester.id === senderId) {
+                this.sendPosition(responder, requester, AskPositionMessage_AskType.MOVE);
             }
             requester.write({
                 $case: "meetingInvitationResponseReceivedMessage",

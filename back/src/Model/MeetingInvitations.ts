@@ -38,13 +38,13 @@ export class MeetingInvitations {
         responder: Tab,
         senders: Set<Tab>,
         message: { requestSenderUserUuid: string; invitationId?: string; accept: boolean },
-    ): string | undefined {
+    ): Invitation | undefined {
         const current = this.visible.get(responder);
         if (!current || (message.invitationId !== undefined && message.invitationId !== current.id)) return undefined;
         if (![...senders].some((sender) => sender.id === current.senderId)) return undefined;
         this.visible.delete(responder);
         if (message.accept) this.sent.delete(message.requestSenderUserUuid);
-        return current.id;
+        return current;
     }
 
     public dismiss(tab: Tab, invitationId: string): boolean {

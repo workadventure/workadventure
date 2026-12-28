@@ -16,7 +16,11 @@ describe("meeting invitations", () => {
         expect(next).toBeDefined();
         expect(first).not.toBe(next);
         expect(invites.respond(bob, senders, { ...response, invitationId: first })).toBeUndefined();
-        expect(invites.respond(bob, senders, { ...response, invitationId: next })).toBe(next);
+        const bothTabs = new Set([{ ...alice, id: 4 }, alice]);
+        expect(invites.respond(bob, bothTabs, { ...response, invitationId: next })).toEqual({
+            id: next,
+            senderId: alice.id,
+        });
         expect(invites.dismiss(sibling, next!)).toBe(true);
         expect(invites.respond(sibling, senders, { ...response, invitationId: next })).toBeUndefined();
     });
