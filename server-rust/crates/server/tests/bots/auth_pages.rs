@@ -148,6 +148,8 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
             .get_all("set-cookie")
             .iter()
             .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned())
+            // A browser drops the expired desktop transaction on a web login.
+            .filter(|pair| !pair.ends_with('='))
             .collect();
         (param("state"), param("nonce"), cookies.join("; "))
     };
