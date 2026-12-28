@@ -225,6 +225,12 @@ The space tests cover both boundaries.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+`GRPC_MAX_MESSAGE_SIZE` defaults to 20 MiB. The browser receives the same byte limit
+that the Rust Room API applies to incoming and outgoing protobuf messages. Rust applies
+it directly to the public service because it has no internal pusher-to-back gRPC hop.
+The codec tests exercise a request exactly at the limit, rejection before event delivery
+and a variable response that exceeds the limit.
+
 An Admin HTTP 403 denies Room API event dispatch even when the response body is empty.
 Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty body as
 `INTERNAL`. The loopback test checks the gRPC error and the room mailbox.
@@ -432,6 +438,10 @@ Once accepted, PUT, ZIP upload, move and copy finish even if the client disconne
 refresh rooms whose WAMs changed, including replacements before a partial failure. Equivalent
 storage paths share a revision history. Replacing only the TMJ preserves pending WAM edits.
 
+`MAX_UNCOMPRESSED_SIZE` bounds both the uploaded ZIP and the sum of extracted files.
+Multipart framing does not count toward the file size. Oversized archives return HTTP 413
+before replacing any stored files. The test also extracts a file exactly at the limit.
+
 ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full archive
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
@@ -588,6 +598,10 @@ with HTTPS and no embedded credentials. Invalid settings stop startup.
   Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
   With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
   `OPID_PROFILE_SCREEN_PROVIDER`, then `ADMIN_URL` with `/profile` appended. Local profiles use `/profile`.
+  The browser checks for the presence of the legacy field to show the Profile menu.
+  An explicit empty legacy setting keeps the menu visible to signed-in users.
+- Inline settings, Admin capabilities and the PostHog context escape less-than signs.
+  Parsing the JSON restores the original strings.
 - A page request with `logrocket=true` and a configured `LOGROCKET_ID` gets a fresh identifier.
   Pages carrying a login token skip replay initialization. The test checks the rendered template.
 - `MAX_SIMULTANEOUS_FS_READS` defaults to 100 and limits concurrent map listing reads across requests.
