@@ -1,6 +1,6 @@
-import type { IncomingMessage } from "http";
 import path from "path";
-import { pipeline, type Readable } from "stream";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import type { ListObjectsV2CommandInput, ListObjectsV2CommandOutput, S3 } from "@aws-sdk/client-s3";
 import {
     DeleteObjectCommand,
@@ -19,6 +19,7 @@ import type ZipStream from "zip-stream";
 import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
+import { downloadObject, prepareDownload } from "./S3Download";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { finishWrites } from "./StorageWrites";
 import { S3Archive, assertPublicKey, isRecoveryKey, copyObject, rejectedByBucket } from "./S3Archive";
@@ -279,73 +280,21 @@ export class S3FileSystem implements FileSystemInterface {
         res.setMaxListeners(res.getMaxListeners() + 1);
         res.on("close", onClose);
 
-        this.s3
-            .getObject(
-                {
-                    Bucket: this.bucketName,
-                    Key: virtualPath,
-                    // When the browser already holds this version, S3 answers 304 and the file is not even read.
-                    // S3 compares ETags strictly: drop the "W/" a CDN adds to the ETag once it compressed the file.
-                    IfNoneMatch: res.req.get("If-None-Match")?.replaceAll("W/", ""),
-                },
-                { abortSignal: controller.signal },
-            )
+        downloadObject(this.s3, this.bucketName, virtualPath, res, controller.signal)
             .then((result) => {
-                if (res.destroyed) {
-                    controller.abort(new ClientDisconnectedError());
-                    return;
-                }
-
-                // Set the content type and content length headers. The type comes from the extension first: maps
-                // uploaded before `.tmj`/`.wam` were known are stored in S3 as application/octet-stream.
-                res.set("Content-Type", mime.getType(virtualPath) ?? result.ContentType);
-
-                if (result.ContentLength) {
-                    res.set("Content-Length", result.ContentLength.toString());
-                }
-
-                if (result.ETag) {
-                    res.set("ETag", result.ETag);
-                }
-
-                if (result.Expires) {
-                    res.set("Expires", result.Expires.toString());
-                }
-
-                // Fallback for S3 servers that ignored IfNoneMatch (or a list of ETags, on MinIO): the browser already
-                // holds this version, answer 304 instead of sending the file again.
-                if (res.req.fresh) {
-                    // Aborting releases the S3 socket without reading the body (see above).
+                if (!result) return;
+                if (res.destroyed || !prepareDownload(res, virtualPath, result)) {
                     controller.abort();
-                    res.status(304).end();
                     return;
                 }
-
-                // TODO assess this idea: REDIRECT TO THE BUCKET PUBLIC URL FOR MOST FILES EXCEPT .html files
-
-                if (!result.Body) {
-                    throw new Error("Missing body");
+                if (!(result.Body instanceof Readable)) {
+                    controller.abort();
+                    throw new Error("Missing S3 response stream");
                 }
-
-                // Keep this promise pending until the response is fully streamed (or torn down), so
-                // the "close" listener stays attached for the whole download and can abort a
-                // mid-stream disconnect.
-                return new Promise<void>((resolve) => {
-                    // Typescript doc is wrong in AWS: see: https://github.com/aws/aws-sdk-js-v3/issues/1877#issuecomment-755387549
-                    //eslint-disable-next-line @typescript-eslint/ban-ts-comment
-                    //@ts-ignore
-                    pipeline(result.Body as IncomingMessage, res, (error) => {
-                        // On client disconnect the response is destroyed and the abort above releases
-                        // the socket; pipeline surfaces that as an (expected) error we must not forward.
-                        if (error && !res.destroyed) {
-                            next(error);
-                        }
-                        resolve();
-                    });
-                });
+                return pipeline(result.Body, res);
             })
             .catch((err) => {
-                if (isClientDisconnectedAbort(err)) {
+                if (res.destroyed || isClientDisconnectedAbort(err)) {
                     // The client went away before/while we were fetching; the request was aborted and
                     // its socket released. Nothing to respond to.
                     return;
@@ -355,7 +304,10 @@ export class S3FileSystem implements FileSystemInterface {
                     res.status(304).end();
                     return;
                 }
-                if (err instanceof Error && err.constructor.name === "NoSuchKey") {
+                if (
+                    err instanceof NoSuchKey ||
+                    (err instanceof S3ServiceException && err.$metadata.httpStatusCode === 404)
+                ) {
                     next();
                 } else {
                     next(err);

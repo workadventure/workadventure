@@ -1,6 +1,6 @@
 import type { AddressInfo } from "net";
 import { PassThrough, Readable } from "stream";
-import { GetObjectCommand, ListObjectsV2Command, S3ServiceException, type S3 } from "@aws-sdk/client-s3";
+import { GetObjectCommand, ListObjectsV2Command, S3ServiceException, S3 } from "@aws-sdk/client-s3";
 import express, { type Response } from "express";
 import type ZipStream from "zip-stream";
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +15,105 @@ vi.mock("../../Services/S3Client", () => ({
 }));
 
 describe("S3FileSystem", () => {
+    it("resumes only the selected S3 version and evaluates conditional HEAD without fetching the body", async () => {
+        const bucket = express();
+        const reads: string[] = [];
+        const modified = "Mon, 01 Jan 2024 00:00:00 GMT";
+        bucket.use((req, res) => {
+            const ignoresMatch = req.path.endsWith("/ignores-match.mp3");
+            const replaced = req.method === "GET" && (ignoresMatch || req.path.endsWith("/race.mp3"));
+            const bytes = replaced ? (ignoresMatch ? "abcdefghij" : "new") : "0123456789";
+            const tag = replaced ? '"v2"' : '"v1"';
+            res.set({ ETag: tag, "Last-Modified": modified, "Content-Length": String(bytes.length) });
+            if (req.method === "HEAD") {
+                res.end();
+                return;
+            }
+            reads.push(req.get("range") ?? "whole");
+            if (!ignoresMatch && req.get("if-match") && req.get("if-match") !== tag) {
+                res.status(412).set("Content-Length", "0").end();
+                return;
+            }
+            const span = /^bytes=(\d+)-(\d+)$/.exec(req.get("range") ?? "");
+            if (!span) {
+                res.end(bytes);
+                return;
+            }
+            const part = bytes.slice(Number(span[1]), Number(span[2]) + 1);
+            res.status(206)
+                .set("Content-Range", `bytes ${span[1]}-${span[2]}/${bytes.length}`)
+                .set("Content-Length", String(part.length))
+                .end(part);
+        });
+        const storage = bucket.listen(0);
+        const endpoint = (server: typeof storage) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const s3 = new S3({
+            endpoint: endpoint(storage),
+            requestHandler: { httpAgent: { maxSockets: 1 } },
+            forcePathStyle: true,
+            region: "us-east-1",
+            credentials: { accessKeyId: "fixture", secretAccessKey: "fixture" },
+        });
+        const files = new S3FileSystem(s3, "maps");
+        const app = express();
+        app.use((req, res, next) => files.serveStaticFile(req.path.slice(1), res, next));
+        const web = app.listen(0);
+        const request = (range: string, headers: Record<string, string> = {}, method = "GET", name = "sound.mp3") =>
+            fetch(`${endpoint(web)}/${name}`, { method, headers: { Range: range, ...headers } });
+        try {
+            const head = await request("bytes=2-4", {}, "HEAD");
+            expect(head.status).toBe(206);
+            expect(head.headers.get("content-range")).toBe("bytes 2-4/10");
+            expect(head.headers.get("content-length")).toBe("3");
+            expect(head.headers.get("last-modified")).toBe(modified);
+            expect(await head.text()).toBe("");
+            const cached = await request("bytes=99-", { "If-None-Match": 'W/"v1"', "Cache-Control": "max-age=0" });
+            expect(cached.status).toBe(304);
+            const invalid = await request("bytes=10-");
+            expect(invalid.status).toBe(416);
+            expect(invalid.headers.get("content-range")).toBe("bytes */10");
+            expect(invalid.headers.get("cache-control")).toBe("no-store");
+            expect(reads).toEqual([]);
+            await Promise.all(
+                ['"v1"', modified].map(async (validator) => {
+                    const part = await request("bytes=4-6,2-3", { "If-Range": validator });
+                    expect(part.status).toBe(206);
+                    expect(part.headers.get("accept-ranges")).toBe("bytes");
+                    expect(part.headers.get("content-range")).toBe("bytes 2-6/10");
+                    expect(await part.text()).toBe("23456");
+                }),
+            );
+            expect(reads).toEqual(["bytes=2-6", "bytes=2-6"]);
+            const suffix = await request("bytes=-99");
+            expect(suffix.status).toBe(206);
+            expect(await suffix.text()).toBe("0123456789");
+            await Promise.all(
+                ['W/"v1"', '"old"', "Fri, 01 Jan 2100 00:00:00 GMT"].map(async (validator) => {
+                    const full = await request("bytes=99-", { "If-Range": validator });
+                    expect(full.status).toBe(200);
+                    expect(await full.text()).toBe("0123456789");
+                }),
+            );
+            const disjoint = await request("bytes=0-1,8-9");
+            expect(disjoint.status).toBe(200);
+            expect(await disjoint.text()).toBe("0123456789");
+            const changed = await request("bytes=5-", { "If-Range": '"v1"' }, "GET", "race.mp3");
+            expect(changed.status).toBe(200);
+            expect(changed.headers.get("etag")).toBe('"v2"');
+            expect(changed.headers.has("content-range")).toBe(false);
+            expect(await changed.text()).toBe("new");
+            expect(reads.slice(-2)).toEqual(["bytes=5-9", "whole"]);
+            const ignored = await request("bytes=2-4", { "If-Range": '"v1"' }, "GET", "ignores-match.mp3");
+            expect(ignored.status).toBe(200);
+            expect(await ignored.text()).toBe("abcdefghij");
+            expect(reads.slice(-2)).toEqual(["bytes=2-4", "whole"]);
+        } finally {
+            web.close();
+            s3.destroy();
+            storage.close();
+        }
+    });
+
     describe("serveStaticFile", () => {
         it("aborts the S3 request (releasing its socket) when the client disconnects", async () => {
             let signal: AbortSignal | undefined;

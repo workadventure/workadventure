@@ -1217,7 +1217,16 @@ A Linux container limited to 96 MiB with swap disabled served a 192 MiB file
 over HTTP. Both the full download and a disconnected GET resumed with
 `If-Range` and a 206 response matched the original SHA-256 digest.
 
-S3 uses HeadObject for HEAD. For a single GET range, Rust checks If-Range against the
+Both servers use HeadObject for S3 HEAD requests. The TypeScript service also
+uses HeadObject before a ranged GET to resolve offsets and validate If-Range.
+It sends the object's ETag as If-Match to S3 and checks the returned slice before
+streaming. If the object changed, it releases the old request and fetches the
+whole replacement. `S3FileSystem.test.ts` covers a provider that returns 412 and
+one that ignores If-Match. A disposable MinIO bucket with a one-socket pool also
+passed a disconnected and resumed download, adjacent and disjoint ranges,
+conditional reads, shorter replacements and empty files through Express.
+
+For a single GET range, Rust checks If-Range against the
 actual GetObject response before sending any bytes. If the validator no longer matches,
 it drops the slice and releases the request permit before fetching the entire file.
 A 416 from S3 triggers a metadata check so a stale If-Range can still receive a
