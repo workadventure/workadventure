@@ -121,6 +121,13 @@ fn storage_room(path: &str) -> Option<&str> {
     path.split_once("/~/").map(|(_, rest)| rest).filter(|rest| !rest.is_empty())
 }
 
+// Encode the URL path without normalizing dot segments or escaping existing percent sequences.
+fn encode_room_path(path: &str) -> percent_encoding::PercentEncode<'_> {
+    use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+    const PATH: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`').add(b'{').add(b'}');
+    utf8_percent_encode(path, PATH)
+}
+
 fn room_redirect(play_uri: &str, path: &str) -> Value {
     // The relative form of playUri has no origin to return to the browser.
     let origin = world_of(play_uri);
@@ -152,6 +159,11 @@ fn config_flag(config: &Config, key: &str, default: bool) -> bool {
 /// The map-storage path of a room's WAM file (`/~/maps/a.wam` -> `maps/a.wam`), for a map-storage room.
 pub fn wam_path(room_url: &str) -> Option<String> {
     crate::map_storage::local_wam_key(storage_room(path_of(room_url))?)
+}
+
+/// Room discovery also supports WAMs served under aliases such as lobby.json.
+pub(crate) fn is_storage_room(room_url: &str) -> bool {
+    storage_room(path_of(room_url)).and_then(crate::map_storage::local_storage_key).is_some()
 }
 
 pub fn can_edit(config: &Config, room_url: &str, identifier: &str, tags: &[String]) -> bool {
@@ -198,13 +210,13 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
             return Err(room_redirect(play_uri, &format!("{stem}.wam")));
         }
         let base = env("PUBLIC_MAP_STORAGE_URL").unwrap_or_default();
-        (None, Some(format!("{base}/{rest}")), json!("default"))
+        (None, Some(format!("{base}/{}", encode_room_path(rest))), json!("default"))
     } else if let Some((instance, rest)) = path.split_once("/_/").and_then(|(_, route)| route.split_once('/'))
         && !instance.is_empty()
         && !rest.is_empty()
     {
         let scheme = reqwest::Url::parse(play_uri).map_or_else(|_| "http".to_owned(), |url| url.scheme().to_owned());
-        (Some(format!("{scheme}://{rest}")), None, Value::Null)
+        (Some(format!("{scheme}://{}", encode_room_path(rest))), None, Value::Null)
     } else {
         return Err(json!({
             "status": "error", "type": "error", "code": "UNSUPPORTED_URL_FORMAT",
@@ -423,6 +435,14 @@ mod tests {
     #[test]
     fn map_urls_follow_the_local_admin_rules() {
         let c = config(&[("PUBLIC_MAP_STORAGE_URL", "http://map-storage.localhost")]);
+        for name in ["Café Hall", "Caf%C3%A9%20Hall"] {
+            let stored = map_details(&c, &format!("https://play.test/~/{name}.wam?entry=start"));
+            assert_eq!(stored["wamUrl"], "http://map-storage.localhost/Caf%C3%A9%20Hall.wam");
+            let relative = map_details(&c, &format!("/~/{name}.wam"));
+            assert_eq!(relative["wamUrl"], stored["wamUrl"]);
+            let external = map_details(&c, &format!("https://play.test/_/global/maps.test/{name}.tmj#door"));
+            assert_eq!(external["mapUrl"], "https://maps.test/Caf%C3%A9%20Hall.tmj");
+        }
         let d = map_details(&c, "http://play.localhost/_/global/maps.localhost/tests/E2E/empty.json?x=1");
         assert_eq!(d["mapUrl"], "http://maps.localhost/tests/E2E/empty.json");
         assert!(d.get("wamUrl").is_none());

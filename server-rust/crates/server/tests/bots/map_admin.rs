@@ -272,3 +272,25 @@ async fn generated_map_links_round_trip_reserved_characters_in_the_room_picker()
     let tmj = reqwest::get(url.join(wam["mapUrl"].as_str().unwrap()).unwrap()).await.unwrap();
     assert_eq!(tmj.text().await.unwrap(), TILED_MAP);
 }
+
+#[tokio::test]
+async fn room_picker_accepts_storage_aliases_but_rejects_external_or_invalid_paths() {
+    use super::harness::{answer_to, bot};
+    use wa_proto::messages::{RoomsFromSameWorldQuery, answer_message::Answer, query_message::Query};
+
+    let fixture = Fixture::start().await;
+    assert_eq!(fixture.upload(&[("lobby.json", WAM), ("office.wam", WAM)]).await, 200);
+    for (path, allowed) in [("/~/lobby.json", true), ("/_/global/maps.test/hall.tmj", false), ("/~/a%2Fb.json", false)]
+    {
+        let url = format!("https://play.test{path}");
+        let (mut client, mut inbox) = bot(&fixture.play, &url, "Alice", 100, 100).await;
+        let id = client.query(Query::RoomsFromSameWorldQuery(RoomsFromSameWorldQuery {})).await.unwrap();
+        let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        if allowed {
+            let Answer::RoomsFromSameWorldAnswer(list) = answer else { panic!("no list for {path}: {answer:?}") };
+            assert!(list.room_descriptions.iter().any(|room| room.room_url == "/~/office.wam"));
+        } else {
+            assert!(matches!(answer, Answer::Error(_)), "{path}: {answer:?}");
+        }
+    }
+}

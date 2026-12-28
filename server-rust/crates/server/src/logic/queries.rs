@@ -74,7 +74,7 @@ pub(super) async fn local_world_rooms(
     app: &AppState,
     room: &str,
 ) -> Result<Vec<pb::RoomShortDescription>, &'static str> {
-    if local_admin::wam_path(room).is_none() {
+    if !local_admin::is_storage_room(room) {
         return Err("No admin backoffice set!");
     }
     let base = app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();

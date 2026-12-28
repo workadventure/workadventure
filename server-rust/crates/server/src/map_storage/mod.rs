@@ -504,9 +504,12 @@ pub(crate) fn encode_path(key: &str) -> percent_encoding::PercentEncode<'_> {
     utf8_percent_encode(key, ESCAPE)
 }
 
+pub(crate) fn local_storage_key(path: &str) -> Option<String> {
+    objects::key(&files::decode(path)?).ok()
+}
+
 pub(crate) fn local_wam_key(path: &str) -> Option<String> {
-    let key = objects::key(&files::decode(path)?).ok()?;
-    key.ends_with(".wam").then_some(key)
+    local_storage_key(path).filter(|key| key.ends_with(".wam"))
 }
 
 pub(crate) fn resolve(root: &Path, rel: &str) -> Option<PathBuf> {
