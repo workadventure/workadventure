@@ -746,6 +746,10 @@ The upload endpoint uses the first forwarded protocol, host and path prefix.
 It preserves the external port, strips trailing prefix slashes and honors
 `DIRECT_UPLOAD_URL` before proxy headers. `X-Map-Storage-Host` identifies a target
 world for authenticated writes and does not change the advertised upload address.
+The Rust Admin fixture checks that PUT, PATCH, copy, move, delete and ZIP webhooks
+carry that world and its explicit port even when the upload proxy has another host.
+TypeScript tests check the cache domain and room refresh URL for direct PUT, PATCH
+and ZIP requests. Notification paths encode literal map names and omit upload queries.
 
 A Linux check sent requests through two Nginx 1.22.1 proxy hops with a forwarded
 HTTPS scheme. Two hosts on port 8443 stored distinct WAMs at the same path.
