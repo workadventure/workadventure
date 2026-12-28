@@ -27,6 +27,10 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Self {
+        Self::with_templates(vec![WAM.to_owned()]).await
+    }
+
+    async fn with_templates(responses: Vec<String>) -> Self {
         let (send, events) = mpsc::unbounded_channel();
         let templates = Arc::new(AtomicUsize::new(0));
         let calls = templates.clone();
@@ -55,12 +59,9 @@ impl Fixture {
             )
             .route(
                 "/template",
-                get(move || async move {
-                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                        (StatusCode::OK, WAM)
-                    } else {
-                        (StatusCode::SERVICE_UNAVAILABLE, "")
-                    }
+                get(move || {
+                    let body = responses.get(calls.fetch_add(1, Ordering::SeqCst)).cloned();
+                    async move { body.ok_or(StatusCode::SERVICE_UNAVAILABLE) }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -81,6 +82,11 @@ impl Fixture {
         ])
         .await;
         Self { play, maps, dir, events, templates }
+    }
+
+    async fn expect_no_webhook(&mut self) {
+        // A webhook is sent by a detached task, potentially after the upload response.
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(150), self.events.recv()).await.is_err());
     }
 
     async fn event(&mut self) -> Value {
@@ -159,6 +165,39 @@ async fn only_a_new_map_requires_the_admin_template_and_a_failed_fetch_preserves
     assert_eq!(fixture.upload(&[("other.tmj", TILED_MAP)]).await, 500);
     assert_eq!(fixture.templates.load(Ordering::SeqCst), 2);
     assert_eq!(std::fs::read(file).unwrap(), content);
+}
+
+#[tokio::test]
+async fn each_generated_wam_gets_its_own_template_even_with_identical_basenames() {
+    let responses = [1, 2].map(|id| {
+        let mut wam: Value = serde_json::from_str(WAM).unwrap();
+        wam["vendor"]["id"] = id.into();
+        wam.to_string()
+    });
+    let mut fixture = Fixture::with_templates(responses.into()).await;
+    let files = [("north/map.tmj", TILED_MAP), ("south/map.tmj", TILED_MAP)];
+    assert_eq!(fixture.upload(&files).await, 200);
+    assert_eq!(fixture.templates.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test:8443"}));
+    for (path, id) in [("north/map.wam", 1), ("south/map.wam", 2)] {
+        let wam: Value = serde_json::from_slice(&std::fs::read(fixture.dir.join(path)).unwrap()).unwrap();
+        assert_eq!(wam["vendor"]["id"], id);
+        assert_eq!(wam["mapUrl"], "./map.tmj");
+    }
+    fixture.expect_no_webhook().await;
+}
+
+#[tokio::test]
+async fn a_failed_second_template_leaves_the_directory_and_webhooks_untouched() {
+    let mut fixture = Fixture::start().await;
+    std::fs::create_dir_all(&fixture.dir).unwrap();
+    let original = fixture.dir.join("old.wam");
+    std::fs::write(&original, WAM).unwrap();
+    assert_eq!(fixture.upload(&[("a.tmj", TILED_MAP), ("b.tmj", TILED_MAP)]).await, 500);
+    assert_eq!(fixture.templates.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read_to_string(original).unwrap(), WAM);
+    assert_eq!(std::fs::read_dir(&fixture.dir).unwrap().count(), 1);
+    fixture.expect_no_webhook().await;
 }
 
 #[tokio::test]

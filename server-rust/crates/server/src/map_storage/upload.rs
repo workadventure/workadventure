@@ -1,9 +1,10 @@
 //! `POST /upload` of a zip and `GET /download` of a directory (UploadController).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
 
+use axum::body::Bytes;
 use axum::extract::{Multipart, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -89,8 +90,7 @@ async fn apply_upload(
 
 enum Template {
     Default(Vec<String>),
-    Admin(Vec<u8>),
-    ExistingOnly,
+    Admin(HashMap<String, Bytes>),
 }
 
 /// Only newly generated WAMs depend on the template service. Validate the response before
@@ -109,10 +109,12 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
         return Ok(Template::Default(urls));
     };
     let names: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    // A template can assign map-specific vendor data. Fetch in sequence, keyed by the full archive path.
+    let mut templates = HashMap::new();
     for (name, _) in files {
         let Some(base) = name.strip_suffix(".tmj") else { continue };
         let wam = format!("{base}.wam");
-        if names.contains(wam.as_str()) {
+        if names.contains(wam.as_str()) || templates.contains_key(name) {
             continue;
         }
         let path = normalize(directory, &wam);
@@ -144,9 +146,9 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
         if Wam::parse(&bytes).is_none_or(|wam| wam.check().is_err()) {
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".into()));
         }
-        return Ok(Template::Admin(bytes.to_vec()));
+        templates.insert(name.clone(), bytes);
     }
-    Ok(Template::ExistingOnly)
+    Ok(Template::Admin(templates))
 }
 
 /// The zip's files, skipping directories and anything under a name starting with a dot.
@@ -339,11 +341,14 @@ fn unpack(
 fn fresh_wam(name: &str, tmj: &[u8], template: &Template) -> Result<Wam, Refusal> {
     let map_url = format!("./{}", super::encode_path(name.rsplit('/').next().unwrap_or(name)));
     match template {
-        Template::Admin(t) => Wam::fresh_from_template(t, &map_url, tmj)
-            .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned())),
+        Template::Admin(templates) => {
+            // A concurrent delete must never cause another map's template to be used.
+            let bytes =
+                templates.get(name).ok_or((StatusCode::CONFLICT, "The stored WAM changed during upload".to_owned()))?;
+            Wam::fresh_from_template(bytes, &map_url, tmj)
+                .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned()))
+        }
         Template::Default(urls) => Ok(Wam::fresh_with_collections(&map_url, tmj, urls)),
-        // A concurrent delete between the admin preflight and the write lock must not bypass the template.
-        Template::ExistingOnly => Err((StatusCode::CONFLICT, "The stored WAM changed during upload".into())),
     }
 }
 
@@ -588,7 +593,7 @@ mod tests {
         let revision = edit.revision();
         edit.commit();
         let files = vec![("desk.tmj".into(), b"{}".to_vec()), ("replaced.wam".into(), b"new".to_vec())];
-        let (result, mut changed) = unpack_files(&storage, "world", files, Template::ExistingOnly).await;
+        let (result, mut changed) = unpack_files(&storage, "world", files, Template::Admin(HashMap::new())).await;
         result.unwrap();
         changed.sort();
         assert_eq!(changed, ["world/deleted.wam", "world/replaced.wam"]);
@@ -610,7 +615,7 @@ mod tests {
         let revision = claim.revision();
         claim.commit();
         let files = vec![("missing.tmj".into(), b"{}".to_vec())];
-        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        let (result, changed) = unpack_files(&storage, "", files, Template::Admin(HashMap::new())).await;
         assert!(changed.is_empty());
         assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
         assert_eq!(std::fs::read(root.join(rel)).unwrap(), b"old");
@@ -625,7 +630,7 @@ mod tests {
         std::fs::write(root.join("scene.wam"), b"saved edits").unwrap();
         let storage = Storage::new(&root);
         let files = vec![("scene.tmj".into(), b"{}".to_vec()), ("scene.wam/asset".into(), vec![])];
-        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        let (result, changed) = unpack_files(&storage, "", files, Template::Admin(HashMap::new())).await;
         assert!(changed.is_empty());
         assert!(matches!(result, Err((StatusCode::BAD_REQUEST, _))));
         assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"saved edits");
@@ -640,7 +645,7 @@ mod tests {
         // The directory blocks the second atomic write after the first file is replaced.
         std::fs::create_dir(root.join("blocked.tmp")).unwrap();
         let files = vec![("scene.wam".into(), b"new".to_vec()), ("blocked".into(), vec![])];
-        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        let (result, changed) = unpack_files(&storage, "", files, Template::Admin(HashMap::new())).await;
         assert!(result.is_err());
         assert_eq!(changed, ["scene.wam"]);
         assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"new");
@@ -673,14 +678,17 @@ mod tests {
     #[test]
     fn a_missing_wam_after_template_preflight_cannot_be_replaced_with_defaults() {
         let files = vec![("map.tmj".into(), b"{}".to_vec())];
-        let result = plan_upload("", vec![], files, &Template::ExistingOnly);
+        let other = Wam::fresh("./other.tmj", b"{}").to_json();
+        let template = Template::Admin([("other/map.tmj".into(), Bytes::from(other))].into());
+        let result = plan_upload("", vec![], files, &template);
         assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
     }
 
     #[test]
     fn invalid_template_rejects_an_object_upload_before_any_writes() {
         let files = vec![("map.tmj".into(), b"{}".to_vec())];
-        assert!(plan_upload("", vec![], files, &Template::Admin(b"invalid".to_vec())).is_err());
+        let template = Template::Admin([("map.tmj".into(), Bytes::from_static(b"invalid"))].into());
+        assert!(matches!(plan_upload("", vec![], files, &template), Err((StatusCode::INTERNAL_SERVER_ERROR, _))));
         assert_eq!(object_prefix(&normalize("", "./")), "");
     }
 
