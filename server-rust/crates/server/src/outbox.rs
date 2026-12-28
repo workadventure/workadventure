@@ -234,6 +234,13 @@ pub struct Drained {
     pub closed: Option<CloseReason>,
 }
 
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        // A cancelled writer can leave before draining the last batch.
+        self.budget.sub(self.state.get_mut().bytes);
+    }
+}
+
 impl Outbox {
     pub fn new(limits: Limits, budget: Arc<Budget>, timing: BatchTiming) -> Self {
         Self { state: Mutex::new(State::default()), notify: Notify::new(), limits, budget, timing }
@@ -679,6 +686,33 @@ mod tests {
         o.push(Frame::Direct(Bytes::from(vec![0; 50]))).unwrap();
         assert_eq!(o.push(Frame::Sub(raw_entry(Bytes::from(vec![0; 8])))), Err(Closed));
         assert!(o.is_closed());
+    }
+
+    #[test]
+    fn cancelled_writers_return_only_their_own_bytes_under_sustained_pressure() {
+        let budget = Arc::new(Budget::new(2 * LAGGING_BYTES));
+        let queue = || Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
+        let chunk = Bytes::from(vec![0; LAGGING_BYTES + 1]);
+        let active = queue();
+        active.push(Frame::Direct(chunk.clone())).unwrap();
+
+        for round in 0..256 {
+            let abandoned = queue();
+            abandoned.push_move(1, raw_entry(chunk.clone())).unwrap();
+            abandoned.push_move(1, raw_entry(chunk.clone())).unwrap();
+            assert!(budget.exceeded());
+            match round % 4 {
+                0 => abandoned.close_after_queued(CloseReason::Ended),
+                1 => abandoned.close(CloseReason::Replaced),
+                2 => assert_eq!(abandoned.drain().frames.len(), 1),
+                _ => {}
+            }
+            drop(abandoned);
+            assert_eq!(budget.used(), chunk.len());
+        }
+        active.push(Frame::Direct(b("next"))).unwrap();
+        assert_eq!(active.drain().frames.len(), 2);
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]
