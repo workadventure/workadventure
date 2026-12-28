@@ -477,8 +477,16 @@ without waiting for the retention timer, even if displacement came after detach.
 
 On shutdown, readiness and new WebSocket upgrades return 503 while reachable.
 All listeners stop accepting connections together. Outstanding HTTP requests share
-the drain deadline with recording, analytics, telemetry and Redis. A handler that
-outlives that deadline can be interrupted.
+the drain deadline with map writes, recording, analytics, telemetry and Redis.
+The server waits for pending WAM revisions, accepted HTTP mutations and their map
+update webhooks even after the client disconnects. Idle room handles do not hold
+the drain open. Work still pending at `DRAIN_TIMEOUT_MS` can be interrupted.
+
+On Unix, `sigterm_drains_pending_wam_writes` launches the server binary against a
+loopback S3 fixture. It holds the first PUT until SIGTERM stops the listener, then
+verifies that the second acknowledged edit and both areas reached the bucket before
+exit. `accepted_relocations_finish_and_notify_after_the_client_disconnects` checks
+the write and webhook separately with a dropped request.
 
 ### Redis persistence
 
