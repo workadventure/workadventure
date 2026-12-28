@@ -113,8 +113,7 @@ impl OidcConfig {
             locale_claim: get("OPENID_LOCALE_CLAIM", "OPID_LOCALE_CLAIM").unwrap_or_else(|| "locale".into()),
             tags_claim: get("OPENID_TAGS_CLAIM", "OPID_TAGS_CLAIM").unwrap_or_else(|| "tags".into()),
             redirect_url: format!("{base}/openid-callback"),
-            redirect_logout_url: get("OPENID_CLIENT_REDIRECT_LOGOUT_URL", "OPID_CLIENT_REDIRECT_LOGOUT_URL")
-                .unwrap_or_else(|| format!("{base}/logout-callback")),
+            redirect_logout_url: format!("{base}/logout-callback"),
         })
     }
 }

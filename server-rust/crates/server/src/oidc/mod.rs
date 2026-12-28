@@ -819,7 +819,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(axum::serve(listener, app).into_future());
-        let vars = [("SECRET_KEY", "s"), ("OPENID_CLIENT_ID", "client")];
+        let vars = [("SECRET_KEY", "s"), ("OPENID_CLIENT_ID", "client"), ("PUSHER_URL", "https://play.test")];
         let env = crate::config::Env::new(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
         let state = AppState::new(crate::config::Config::load(env).unwrap());
         let p = Provider {

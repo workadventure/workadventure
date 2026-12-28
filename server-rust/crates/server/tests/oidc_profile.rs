@@ -53,6 +53,7 @@ async fn profile_requires_access_token_and_safely_renders_provider_claims() {
     let config = Config::load(Env::new(
         [
             ("SECRET_KEY".to_owned(), "test".to_owned()),
+            ("PUSHER_URL".to_owned(), "https://play.test".to_owned()),
             ("OPENID_CLIENT_ID".to_owned(), "test-client".to_owned()),
             ("OPENID_CLIENT_ISSUER".to_owned(), issuer),
         ]

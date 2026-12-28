@@ -471,7 +471,11 @@ impl Config {
             None => env.number("PUSHER_HTTP_PORT", 3000),
         };
         let prometheus_port = env.number("PROMETHEUS_PORT", 0);
-        let pusher_url = env.str("PUSHER_URL").unwrap_or_default();
+        let pusher_url = if env.str("OPENID_CLIENT_ID").is_some() || env.str("OPID_CLIENT_ID").is_some() {
+            env.required("PUSHER_URL")
+        } else {
+            env.str("PUSHER_URL").unwrap_or_default()
+        };
         let assets_url = env.str("ASSETS_URL").map(|u| u.trim_end_matches('/').to_owned());
         let (bypass_app, bypass_pwa) = (env.optional_bool("BYPASS_APP"), env.optional_bool("BYPASS_PWA"));
         let viewer_budget_enabled = env.bool("PUSHER_VIEWER_BUDGET_ENABLED", false);
@@ -665,6 +669,36 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains("private-"));
         assert!(debug.contains("MapAuth { basic: true, digest: true, bearer: true }"));
+    }
+
+    #[test]
+    fn openid_callbacks_require_the_public_pusher_url_for_both_client_aliases() {
+        for client in ["OPENID_CLIENT_ID", "OPID_CLIENT_ID"] {
+            for missing in [None, Some("")] {
+                let mut vars = vec![("SECRET_KEY", "test"), (client, "client")];
+                if let Some(value) = missing {
+                    vars.push(("PUSHER_URL", value));
+                }
+                assert_eq!(Config::load(env(&vars)).unwrap_err(), ["PUSHER_URL: required"]);
+            }
+        }
+        assert!(Config::load(env(&[("SECRET_KEY", "test"), ("OPENID_CLIENT_ID", "")])).is_ok());
+    }
+
+    #[test]
+    fn openid_callbacks_keep_the_public_port_and_prefix_despite_legacy_overrides() {
+        for key in ["OPENID_CLIENT_REDIRECT_LOGOUT_URL", "OPID_CLIENT_REDIRECT_LOGOUT_URL"] {
+            let config = Config::load(env(&[
+                ("SECRET_KEY", "test"),
+                ("OPID_CLIENT_ID", "client"),
+                ("PUSHER_URL", "https://play.test:8443/pusher///"),
+                (key, "https://old.test/logout"),
+            ]))
+            .unwrap();
+            let provider = crate::oidc::OidcConfig::from(&config).unwrap();
+            assert_eq!(provider.redirect_url, "https://play.test:8443/pusher/openid-callback");
+            assert_eq!(provider.redirect_logout_url, "https://play.test:8443/pusher/logout-callback");
+        }
     }
 
     #[test]

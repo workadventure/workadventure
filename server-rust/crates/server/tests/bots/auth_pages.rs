@@ -27,6 +27,7 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
     tokio::spawn(async move { axum::serve(provider, app).await });
     let vars = [
         ("SECRET_KEY", "test"),
+        ("PUSHER_URL", "https://play.test"),
         ("OPENID_CLIENT_ID", "c"),
         ("OPENID_CLIENT_ISSUER", issuer.as_str()),
         ("LIVEKIT_RECORDING_S3_ENDPOINT", "https://storage.test"),
@@ -179,7 +180,7 @@ async fn the_manifest_accepts_exactly_one_url_string() {
         let response = http
             .get(format!("{server}/manifest.json?{query}"))
             .header("Host", "play.test")
-            .header("X-Forwarded-Proto", "https")
+            .header("X-Forwarded-Proto", "https, http")
             .send()
             .await
             .unwrap();
