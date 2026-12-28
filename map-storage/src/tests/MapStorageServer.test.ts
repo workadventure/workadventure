@@ -283,7 +283,7 @@ describe("MapStorageServer entity edit permissions", () => {
             expect(wamFile.getWam().entities.inside.properties).toEqual([document]);
         });
 
-        it("deletes attachments when explicitly clearing entity properties", async () => {
+        it("clears entity properties without deleting attachments before autosave", async () => {
             const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
             wamFile.getWam().entities.inside.properties = [document];
             await expectAccepted(ZONE_EDITOR, {
@@ -298,7 +298,7 @@ describe("MapStorageServer entity edit permissions", () => {
                     modifyProperties: true,
                 },
             });
-            expect(remove).toHaveBeenCalledOnce();
+            expect(remove).not.toHaveBeenCalled();
             expect(wamFile.getWam().entities.inside.properties).toEqual([]);
         });
 

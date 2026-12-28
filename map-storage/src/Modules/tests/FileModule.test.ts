@@ -37,7 +37,7 @@ describe("FileModule", () => {
         vi.clearAllMocks();
     });
 
-    it("deletes an uploaded sound replaced by a URL, by another file, or deleted with its entity", async () => {
+    it("leaves removal to autosave when a sound is replaced or deleted", async () => {
         await hookManager.fireEntityPropertyChange({}, uploadedSound, linkedSound, "world.test");
         await hookManager.fireEntityPropertyChange(
             {},
@@ -46,7 +46,7 @@ describe("FileModule", () => {
             "world.test",
         );
         await hookManager.fireEntityPropertyDelete({}, uploadedSound, "world.test");
-        expect(vi.mocked(fileSystem.deleteFiles).mock.calls).toEqual([[SOUND_PATH], [SOUND_PATH], [SOUND_PATH]]);
+        expect(fileSystem.deleteFiles).not.toHaveBeenCalled();
     });
 
     it("keeps the sound while it is still used, and deletes nothing for a URL", async () => {

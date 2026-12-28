@@ -6,6 +6,11 @@ vi.hoisted(() => {
     process.env.MAP_STORAGE_API_TOKEN = "token";
     process.env.PUSHER_URL = "http://play.test";
 });
+import { UploadedFileKind } from "@workadventure/messages";
+import { DeleteEntityMapStorageCommand } from "../Commands/Entity/DeleteEntityMapStorageCommand";
+import { FileModule } from "../Modules/FileModule";
+import { HookManager } from "../Modules/HookManager";
+import { CustomFileService } from "../Services/CustomFileService";
 import { fileSystem } from "../fileSystem";
 import { mapsManager } from "../MapsManager";
 import { MapListService } from "../Services/MapListService";
@@ -17,6 +22,131 @@ afterEach(() => {
     mapsManager.clearAfterUpload(key);
     vi.useRealTimers();
     vi.restoreAllMocks();
+});
+
+describe("attachment cleanup after autosave", () => {
+    const audio = {
+        id: "sound",
+        type: "playAudio",
+        audioName: "bell.ogg",
+        audioLink: "https://test/assets/sounds/bell-sound.ogg",
+    };
+    const path = "assets/sounds/bell-sound.ogg";
+    const source = {
+        version: "2.1.0",
+        mapUrl: "./a.tmj",
+        areas: [],
+        entityCollections: [],
+        entities: {
+            chair: { x: 0, y: 0, prefabRef: { id: "chair", collectionName: "office" }, properties: [audio] },
+        },
+    };
+    async function prepare(copy?: string) {
+        vi.useFakeTimers();
+        const disk = new Map([[key, JSON.stringify(source)]]);
+        if (copy) disk.set("b.wam", copy);
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation((file) => Promise.resolve(disk.get(file) ?? ""));
+        vi.spyOn(fileSystem, "listFiles").mockImplementation(() => Promise.resolve([...disk.keys()]));
+        const write = vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((file, data) => {
+            disk.set(file, data);
+            return Promise.resolve();
+        });
+        const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
+        const loaded = await mapsManager.loadWAMToMemory(key);
+        const hooks = new HookManager();
+        new FileModule().init(hooks);
+        await mapsManager.executeCommand(
+            key,
+            "test",
+            new DeleteEntityMapStorageCommand(loaded, "chair", "remove", "test", hooks),
+        );
+        expect(remove).not.toHaveBeenCalled();
+        return { remove, write, disk };
+    }
+
+    it("keeps a removed upload through a failed save and releases it after retry", async () => {
+        const { remove, write } = await prepare();
+        write.mockRejectedValueOnce(new Error("disk offline"));
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(remove).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(remove).toHaveBeenCalledExactlyOnceWith(path);
+    });
+    it.each(["copy", "unreadable"])("preserves uploads when another map is a %s", async (mode) => {
+        const copy = {
+            ...source,
+            entities: {},
+            areas: [
+                {
+                    id: "copy",
+                    name: "Copy",
+                    visible: true,
+                    x: 0,
+                    y: 0,
+                    width: 32,
+                    height: 32,
+                    properties: [
+                        { ...audio, id: "other", audioLink: "https://test/maps/assets/sounds/bell-%73ound.ogg" },
+                    ],
+                },
+            ],
+        };
+        const { remove, write } = await prepare(mode === "copy" ? JSON.stringify(copy) : "{");
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(write).toHaveBeenCalledOnce();
+        expect(remove).not.toHaveBeenCalled();
+    });
+    it("preserves a reference that only exists in another loaded map", async () => {
+        const { remove, disk } = await prepare();
+        const copy = "unsaved.wam";
+        disk.set(copy, JSON.stringify(source));
+        await mapsManager.loadWAMToMemory(copy);
+        disk.delete(copy);
+        try {
+            await vi.advanceTimersByTimeAsync(15000);
+            expect(remove).not.toHaveBeenCalled();
+        } finally {
+            mapsManager.clearAfterUpload(copy);
+        }
+    });
+
+    function replaceSound() {
+        return new CustomFileService("test").uploadFile({
+            id: "replace",
+            kind: UploadedFileKind.Sound,
+            name: "bell.ogg",
+            propertyId: "sound",
+            file: new Uint8Array([1]),
+        });
+    }
+
+    it("waits for a running reference scan before writing a replacement", async () => {
+        const { remove } = await prepare();
+        let finishScan!: (keys: string[]) => void;
+        const scan = new Promise<string[]>((resolve) => {
+            finishScan = resolve;
+        });
+        vi.mocked(fileSystem.listFiles).mockReturnValueOnce(scan);
+        const upload = vi.spyOn(fileSystem, "writeByteArrayAsFile").mockResolvedValue();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(fileSystem.listFiles).toHaveBeenCalledOnce();
+        const replacement = replaceSound();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(upload).not.toHaveBeenCalled();
+        finishScan([key]);
+        await replacement;
+        expect(remove).toHaveBeenCalledExactlyOnceWith(path);
+        expect(remove).toHaveBeenCalledBefore(upload);
+        expect(upload).toHaveBeenCalledExactlyOnceWith(path, new Uint8Array([1]));
+    });
+
+    it("does not remove a replacement uploaded while the map is dirty", async () => {
+        const { remove } = await prepare();
+        vi.spyOn(fileSystem, "writeByteArrayAsFile").mockResolvedValue();
+        await replaceSound();
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(remove).not.toHaveBeenCalled();
+    });
 });
 
 describe("searchable map listings", () => {

@@ -5,6 +5,7 @@ import pLimit from "p-limit";
 import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import * as Sentry from "@sentry/node";
 import { _axios } from "../Services/axiosInstance";
+import { preserveUploads } from "./AttachmentReferences";
 import type { FileSystemInterface } from "./FileSystemInterface";
 
 const limit = pLimit(10);
@@ -16,10 +17,14 @@ export function roomId(property: AreaDataProperty): string | undefined {
 }
 
 export async function readProperties(files: FileSystemInterface, key: string): Promise<AreaDataProperty[] | undefined> {
+    const wam = await readMap(files, key);
+    return wam?.areas.flatMap((area) => area.properties);
+}
+
+async function readMap(files: FileSystemInterface, key: string): Promise<WAMFileFormat | undefined> {
     const raw = await files.readFileAsString(key);
     try {
-        const wam = WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(raw)));
-        return wam.areas.flatMap((area) => area.properties);
+        return WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(raw)));
     } catch (error) {
         // Invalid maps must still be removable.
         Sentry.captureException(error);
@@ -53,34 +58,46 @@ export async function checkReferences(
     tenant: string,
     loaded: LoadedMaps,
     matrix: Map<string, AreaDataProperty>,
+    uploads = new Set<string>(),
 ) {
-    function preserve(properties: AreaDataProperty[]) {
-        for (const property of properties) {
-            const id = roomId(property);
-            if (id) matrix.delete(id);
-        }
+    function keepAll() {
+        matrix.clear();
+        uploads.clear();
     }
-    if (!matrix.size) return;
+    function preserve(wam: WAMFileFormat) {
+        if (matrix.size) {
+            for (const id of matrixRooms(wam).keys()) matrix.delete(id);
+        }
+        preserveUploads(wam, tenant, uploads);
+    }
+    if (!matrix.size && !uploads.size) return;
     try {
         const keys = await files.listFiles(tenant, ".wam");
         await Promise.all(
             keys.map((key) =>
                 limit(async () => {
-                    if (!matrix.size) return;
-                    const properties = await readProperties(files, tenant + key);
-                    if (properties) preserve(properties);
-                    else matrix.clear();
+                    if (!matrix.size && !uploads.size) return;
+                    const wam = await readMap(files, tenant + key);
+                    if (wam) preserve(wam);
+                    else keepAll();
                 }),
             ),
         );
         for (const key of loaded.getLoadedMaps()) {
             if (!key.startsWith(tenant)) continue;
             const wam = loaded.getWamFile(key)?.getWam();
-            if (wam) preserve(wam.areas.flatMap((area) => area.properties));
+            if (wam) preserve(wam);
         }
     } catch (error) {
-        matrix.clear();
+        keepAll();
         report(error);
+    }
+}
+
+export async function releaseUploads(files: FileSystemInterface, uploads: Set<string>) {
+    const results = await Promise.allSettled([...uploads].map((path) => limit(() => files.deleteFiles(path))));
+    for (const result of results) {
+        if (result.status === "rejected") report(result.reason);
     }
 }
 

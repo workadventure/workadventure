@@ -852,11 +852,15 @@ See `an_invalid_area_edit_neither_calls_its_resource_url_nor_copies_files`,
 `a_copied_area_gets_its_own_uploaded_file` and the invalid property batch tests
 in `map-storage/src/tests/MapStorageServer.test.ts`.
 
-Rust queues document and sound removals with the WAM revision that dropped them.
+Both servers defer document and sound removal until the WAM save succeeds.
 Deleting a custom prefab collects attachments from every removed instance on that map.
-After a successful save, Rust checks saved and pending WAMs in the same tenant for
-references in both areas and entities. A replacement upload cancels a pending
-removal of the same path. If a surviving map cannot be read, Rust keeps the file.
+Before deleting a file, both servers check areas and entities in saved and pending
+maps in the same tenant, including old copies that still link to the original file.
+A replacement upload cancels a pending removal of the same path. If a surviving
+map cannot be read, both servers keep the file. The TypeScript tests in
+`map-storage/src/tests/MapDeletionLock.test.ts` exercise autosave retries,
+unreadable maps, shared links, in-memory references and replacement uploads.
+
 When the last reference is removed, Rust keeps up to 64 deleted uploads totaling
 32 MiB per storage instance in memory. After an undo is saved, only the deleting
 session can restore the bytes in the same WAM generation. A later upload takes

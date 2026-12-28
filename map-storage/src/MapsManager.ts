@@ -7,7 +7,14 @@ import { LockByKey } from "@workadventure/shared-utils/src/LockByKey";
 import { fileSystem } from "./fileSystem";
 import { MapListService, searchCounts } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
-import { checkReferences, deletionLocks, matrixRooms, releaseResources } from "./Upload/MatrixRoomReferences";
+import {
+    checkReferences,
+    deletionLocks,
+    matrixRooms,
+    releaseResources,
+    releaseUploads,
+} from "./Upload/MatrixRoomReferences";
+import { ownedUploads, pendingAttachmentRemovals } from "./Upload/AttachmentReferences";
 import { USE_DOMAIN_NAME_IN_PATH, WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
 
 /**
@@ -15,6 +22,10 @@ import { USE_DOMAIN_NAME_IN_PATH, WEB_HOOK_URL } from "./Enum/EnvironmentVariabl
  * operation cannot block map edition forever.
  */
 const EDITION_LOCK_TIMEOUT_MS = 10_000;
+
+function tenantFolder(key: string) {
+    return USE_DOMAIN_NAME_IN_PATH ? key.split("/")[0] + "/" : "";
+}
 
 function covers(target: string, key: string): boolean {
     return !target || key === target || key.startsWith(target.endsWith("/") ? target : target + "/");
@@ -105,6 +116,8 @@ class MapsManager {
             command instanceof DeleteAreaCommand || command instanceof UpdateAreaCommand
                 ? matrixRooms(wamFile.getWam())
                 : undefined;
+        const tenant = tenantFolder(mapKey);
+        const uploads = ownedUploads(wamFile.getWam(), tenant);
         const previousCounts = searchCounts(wamFile.getWam());
         const updatedWamFile = await command.execute();
 
@@ -117,6 +130,12 @@ class MapsManager {
                 if (property.resourceUrl && !after.has(id)) removed.set(id, property);
             }
             if (removed.size) this.removedRooms.set(mapKey, removed);
+        }
+        if (uploads.size) {
+            const retained = ownedUploads(validated, tenant);
+            const pending = pendingAttachmentRemovals.get(mapKey) ?? new Set<string>();
+            for (const path of uploads) if (!retained.has(path)) pending.add(path);
+            if (pending.size) pendingAttachmentRemovals.set(mapKey, pending);
         }
         const counts = searchCounts(validated);
         const listingChanged =
@@ -180,6 +199,7 @@ class MapsManager {
         this.loadedMaps.delete(key);
         this.loadedMapsCommandsQueue.delete(key);
         this.removedRooms.delete(key);
+        pendingAttachmentRemovals.delete(key);
         this.clearSaveMapInterval(key);
     }
 
@@ -284,20 +304,23 @@ class MapsManager {
                 }
                 this.clearSaveMapInterval(key);
                 if (!this.loadedMapsCommandsQueue.has(key) && !this.isEditing(key)) this.loadedMaps.delete(key);
-                const removed = this.removedRooms.get(key);
+                const matrix = this.removedRooms.get(key) ?? new Map<string, AreaDataProperty>();
+                const uploads = pendingAttachmentRemovals.get(key) ?? new Set<string>();
                 this.removedRooms.delete(key);
-                return removed;
+                pendingAttachmentRemovals.delete(key);
+                return { matrix, uploads };
             };
-            if (!this.removedRooms.has(key)) {
+            if (!this.removedRooms.has(key) && !pendingAttachmentRemovals.has(key)) {
                 await write();
                 return;
             }
-            const tenant = USE_DOMAIN_NAME_IN_PATH ? key.split("/")[0] + "/" : "";
+            const tenant = tenantFolder(key);
             const release = await deletionLocks.waitForLock(tenant, async () => {
                 const removed = await write();
                 if (!removed) return [];
-                await checkReferences(fileSystem, tenant, this, removed);
-                return [...removed.values()];
+                await checkReferences(fileSystem, tenant, this, removed.matrix, removed.uploads);
+                await releaseUploads(fileSystem, removed.uploads);
+                return [...removed.matrix.values()];
             });
             await releaseResources(release);
         } finally {
