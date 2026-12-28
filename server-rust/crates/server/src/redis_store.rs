@@ -23,6 +23,54 @@ enum Write {
 }
 
 type Pending = HashMap<(String, String), Write>;
+type Changes = HashMap<String, Option<String>>;
+
+#[derive(Default)]
+struct WriteQueue {
+    pending: Pending,
+    readers: HashMap<String, HashMap<uuid::Uuid, Changes>>,
+}
+
+// HGETALL may finish before the session task resumes. Keep the latest local
+// changes for each overlapping read, even if Redis has already acknowledged them.
+struct HashRead<'a> {
+    store: &'a RedisStore,
+    key: Option<&'a str>,
+    id: uuid::Uuid,
+}
+
+impl<'a> HashRead<'a> {
+    fn begin(store: &'a RedisStore, key: &'a str) -> Self {
+        let id = uuid::Uuid::new_v4();
+        let mut queue = store.writes.lock();
+        let mut changes = Changes::new();
+        for ((k, field), write) in &queue.pending {
+            if k == key {
+                let (Write::Room(value) | Write::Player(value)) = write;
+                changes.insert(field.clone(), value.clone());
+            }
+        }
+        queue.readers.entry(key.to_owned()).or_default().insert(id, changes);
+        Self { store, key: Some(key), id }
+    }
+
+    fn take_changes(&mut self) -> Changes {
+        let Some(key) = self.key.take() else { return Changes::new() };
+        let mut queue = self.store.writes.lock();
+        let Some(readers) = queue.readers.get_mut(key) else { return Changes::new() };
+        let changes = readers.remove(&self.id).unwrap_or_default();
+        if readers.is_empty() {
+            queue.readers.remove(key);
+        }
+        changes
+    }
+}
+
+impl Drop for HashRead<'_> {
+    fn drop(&mut self) {
+        self.take_changes();
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct HashSnapshot {
@@ -32,7 +80,7 @@ pub(crate) struct HashSnapshot {
 
 pub struct RedisStore {
     conn: Option<ConnectionManager>,
-    pending: parking_lot::Mutex<Pending>,
+    writes: parking_lot::Mutex<WriteQueue>,
     wake: tokio::sync::Notify,
     drained: tokio::sync::Notify,
 }
@@ -80,7 +128,7 @@ impl RedisStore {
         }
         let store = Arc::new(Self {
             conn,
-            pending: parking_lot::Mutex::new(Pending::default()),
+            writes: Default::default(),
             wake: tokio::sync::Notify::new(),
             drained: tokio::sync::Notify::new(),
         });
@@ -95,15 +143,6 @@ impl RedisStore {
         self.read_hash(key, None).await.values
     }
 
-    fn pending_fields(&self, key: &str, fields: &mut HashMap<String, Option<String>>) {
-        for ((k, field), write) in self.pending.lock().iter() {
-            if k == key {
-                let (Write::Room(value) | Write::Player(value)) = write;
-                fields.insert(field.clone(), value.clone());
-            }
-        }
-    }
-
     pub(crate) async fn room_snapshot(&self, key: &str) -> HashSnapshot {
         // Bound the initial wait even while the connection manager is reconnecting.
         self.read_hash(key, Some(Duration::from_secs(2))).await
@@ -111,9 +150,7 @@ impl RedisStore {
 
     async fn read_hash(&self, key: &str, timeout: Option<Duration>) -> HashSnapshot {
         let Some(mut conn) = self.conn.clone() else { return HashSnapshot::default() };
-        // A queued write can finish while HGETALL is in flight.
-        let mut pending = HashMap::new();
-        self.pending_fields(key, &mut pending);
+        let mut overlay = HashRead::begin(self, key);
         let read = conn.hgetall(key);
         let result = match timeout {
             Some(duration) => tokio::time::timeout(duration, read).await,
@@ -126,8 +163,7 @@ impl RedisStore {
                 HashSnapshot { incomplete: true, ..Default::default() }
             }
         };
-        self.pending_fields(key, &mut pending);
-        for (name, value) in pending {
+        for (name, value) in overlay.take_changes() {
             if let Some(value) = value {
                 snapshot.values.insert(name, value);
             } else {
@@ -175,7 +211,7 @@ impl RedisStore {
     pub async fn drain(&self) {
         loop {
             let drained = self.drained.notified();
-            if self.pending.lock().is_empty() {
+            if self.writes.lock().pending.is_empty() {
                 return;
             }
             drained.await;
@@ -186,7 +222,15 @@ impl RedisStore {
         if self.conn.is_none() {
             return;
         }
-        self.pending.lock().insert((key.to_owned(), field.to_owned()), write);
+        let mut queue = self.writes.lock();
+        if let Some(readers) = queue.readers.get_mut(key) {
+            let (Write::Room(value) | Write::Player(value)) = &write;
+            for changes in readers.values_mut() {
+                changes.insert(field.to_owned(), value.clone());
+            }
+        }
+        queue.pending.insert((key.to_owned(), field.to_owned()), write);
+        drop(queue);
         self.wake.notify_one();
     }
 
@@ -289,7 +333,7 @@ async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: 
             }
             return false;
         }
-        let mut p = store.pending.lock();
+        let p = &mut store.writes.lock().pending;
         // Unless it changed meanwhile: then the newer one goes next round.
         if p.get(&(key.clone(), field.clone())) == Some(&write) {
             p.remove(&(key, field));
@@ -305,7 +349,7 @@ async fn writer(store: Arc<RedisStore>) {
     let Some(mut conn) = store.conn.clone() else { return };
     let mut delay = Duration::from_millis(250);
     loop {
-        let fields = store.pending.lock().clone();
+        let fields = store.writes.lock().pending.clone();
         if fields.is_empty() {
             store.wake.notified().await;
             continue;
@@ -368,19 +412,52 @@ mod tests {
         let healthy = keys.next().unwrap();
         let store = RedisStore {
             conn: Some(conn.clone()),
-            pending: parking_lot::Mutex::new(fields.clone()),
+            writes: parking_lot::Mutex::new(WriteQueue { pending: fields.clone(), ..Default::default() }),
             wake: tokio::sync::Notify::new(),
             drained: tokio::sync::Notify::new(),
         };
         conn.set::<_, _, ()>(&blocked, "not a hash").await.unwrap();
         assert!(!flush_fields(&store, &mut conn, fields).await);
         assert_eq!(conn.hget::<_, _, Option<String>>(&healthy, "door").await.unwrap().as_deref(), Some("true"));
-        let remaining = store.pending.lock().clone();
+        let remaining = store.writes.lock().pending.clone();
         assert_eq!(remaining.len(), 1);
         conn.del::<_, ()>(&blocked).await.unwrap();
         assert!(flush_fields(&store, &mut conn, remaining).await);
         assert_eq!(conn.hget::<_, _, String>(&blocked, "door").await.unwrap(), "true");
         conn.del::<_, ()>(&[blocked, healthy]).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn a_suspended_hash_read_observes_writes_acknowledged_before_it_resumes() {
+        let store = RedisStore::new(&isolated_redis());
+        let key = uuid::Uuid::new_v4().to_string();
+        store.save_room_variable(&key, "door", "false");
+        store.save_room_variable(&key, "score", "1");
+        let read = store.hash(&key);
+        tokio::pin!(read);
+        tokio::select! {
+            biased;
+            _ = &mut read => panic!("expected HGETALL to wait for Redis"),
+            _ = std::future::ready(()) => {}
+        }
+
+        tokio::select! {
+            biased;
+            _ = store.hash(&key) => panic!("expected another pending read"),
+            _ = std::future::ready(()) => {}
+        }
+        assert_eq!(store.writes.lock().readers[&key].len(), 1, "the cancelled reader must be released");
+        // Let the writer finish without polling the reader again.
+        store.save_room_variable(&key, "door", "");
+        store.save_room_variable(&key, "score", "2");
+        store.save_room_variable(&key, "new", "3");
+        drain(&store).await;
+        let expected = HashMap::from([("score".into(), "2".into()), ("new".into(), "3".into())]);
+        assert_eq!(read.await, expected);
+        assert!(store.writes.lock().readers.is_empty());
+        assert_eq!(store.hash(&key).await, expected);
+        store.conn.clone().unwrap().del::<_, ()>(&key).await.unwrap();
     }
 
     #[tokio::test]
@@ -441,14 +518,14 @@ mod tests {
     async fn void_store_without_redis_host_is_noop() {
         let store = RedisStore {
             conn: None,
-            pending: parking_lot::Mutex::new(Pending::default()),
+            writes: Default::default(),
             wake: tokio::sync::Notify::new(),
             drained: tokio::sync::Notify::new(),
         };
         store.save_room_variable("room", "k", "v");
         store.save_player_variable("player", "k", None);
         assert!(store.hash("room").await.is_empty());
-        assert!(store.pending.lock().is_empty());
+        assert!(store.writes.lock().pending.is_empty());
     }
 
     #[tokio::test]
