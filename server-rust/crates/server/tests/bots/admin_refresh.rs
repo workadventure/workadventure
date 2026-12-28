@@ -1409,6 +1409,95 @@ async fn map_deleted_clears_pending_refresh_load_and_triggers_queued_refresh() {
 }
 
 #[tokio::test]
+async fn global_admin_requests_share_one_deadline_across_full_room_mailboxes() {
+    use serde_json::{Value, json};
+    use wa_server::room_actor::RoomCmd;
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let room = "http://play.test/available";
+    let (_player, mut inbox) = bot(&server, room, "Available", 100, 100).await;
+    let mut stalled = Vec::new();
+    for index in 0..3 {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let handle = state.rooms.get_or_spawn(&format!("stalled-{index}"), || tx);
+        assert!(handle.try_send(RoomCmd::WorldFull).is_ok());
+        stalled.push((handle, rx));
+    }
+
+    let http = reqwest::Client::new();
+    let broadcast = http
+        .post(format!("{server}/global/event"))
+        .header("Authorization", "t")
+        .json(&json!({"name":"notice","data":{"text":"ready"}}))
+        .send();
+    let count = http.get(format!("{server}/rooms")).header("Authorization", "t").send();
+    let dump = http.get(format!("{server}/dump?token=t")).send();
+    let (sent, counts, users) =
+        tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(broadcast, count, dump) })
+            .await
+            .expect("full room mailboxes must not extend the one-second deadline");
+    assert_eq!(sent.unwrap().text().await.unwrap(), "ok");
+    assert_eq!(counts.unwrap().json::<Value>().await.unwrap(), json!({(room):1}));
+    let users = users.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(users.as_array().unwrap().len(), 1);
+    assert_eq!(users[0]["users"][0]["name"], "Available");
+    let event = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name == "notice" => Some(e.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(event.sender_id, None);
+    assert_eq!(event.data.as_ref().map(wa_server::wire::json_from), Some(json!({"text":"ready"})));
+    for (handle, mut rx) in stalled {
+        assert!(matches!(rx.try_recv(), Ok(RoomCmd::WorldFull)));
+        assert_eq!(handle.capacity(), 1);
+    }
+}
+
+#[tokio::test]
+async fn global_admin_events_preserve_null_and_report_invalid_names() {
+    use serde_json::{Value, json};
+    let (server, _) = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let (_alice, mut first) = bot(&server, "http://play.test/a", "Alice", 100, 100).await;
+    let (_bob, mut second) = bot(&server, "http://play.test/b", "Bob", 100, 100).await;
+    let http = reqwest::Client::new();
+    let post =
+        |body: Value| http.post(format!("{server}/global/event")).header("Authorization", "t").json(&body).send();
+    for body in [json!({"name":"explicit","data":null}), json!({"name":"omitted"})] {
+        assert_eq!(post(body).await.unwrap().status(), 200);
+    }
+    for inbox in [&mut first, &mut second] {
+        inbox
+            .expect(WAIT, |m| {
+                matches!(m, Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name == "omitted").then_some(())
+            })
+            .await
+            .unwrap();
+        let events: Vec<_> = inbox
+            .seen()
+            .iter()
+            .filter_map(|m| match m {
+                Incoming::Sub(Sub::ReceivedEventMessage(e)) => {
+                    Some((e.name.as_str(), e.data.as_ref().map(wa_server::wire::json_from), e.sender_id))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events, [("explicit", Some(Value::Null), None), ("omitted", None, None)]);
+    }
+    for (body, reason) in [
+        (json!({}), "Parameter name: Required"),
+        (json!({"name":42}), "Parameter name: Expected string, received number"),
+        (json!([]), "Parameter : Expected object, received array"),
+    ] {
+        let response = post(body).await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!([reason]));
+    }
+}
+
+#[tokio::test]
 async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_legacy_token() {
     use serde_json::json;
     let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;

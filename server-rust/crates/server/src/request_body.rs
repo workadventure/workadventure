@@ -50,6 +50,18 @@ pub(crate) async fn read(headers: &HeaderMap, body: Body) -> Result<Value, Respo
     }
 }
 
+pub(crate) fn type_error(field: &str, expected: &str, value: &Value) -> String {
+    let received = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    format!("Parameter {field}: Expected {expected}, received {received}")
+}
+
 fn charset(headers: &HeaderMap) -> String {
     headers
         .get(header::CONTENT_TYPE)

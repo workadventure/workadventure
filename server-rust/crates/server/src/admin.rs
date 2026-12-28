@@ -1,6 +1,8 @@
 //! What the admin calls on the pusher with ADMIN_API_TOKEN (AdminController).
 
 use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::{Instant, timeout_at};
 
 use axum::Router;
 use axum::extract::State;
@@ -9,7 +11,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::room_actor::RoomCmd;
-use crate::{AppState, request_body::Posted};
+use crate::{
+    AppState,
+    request_body::{Posted, type_error},
+};
 use wa_proto::messages as pb;
 
 pub fn routes() -> Router<AppState> {
@@ -47,21 +52,28 @@ fn refused_query(state: &AppState, query: &Option<String>) -> Option<Response> {
     None
 }
 
+const ROOM_DEADLINE: Duration = Duration::from_secs(1);
+
+/// Waiting for capacity and receiving the answer share a single deadline across rooms.
+async fn room_snapshots<T>(state: &AppState, command: fn(oneshot::Sender<T>) -> RoomCmd) -> Vec<T> {
+    let deadline = Instant::now() + ROOM_DEADLINE;
+    let asks = state.rooms.live().into_iter().map(|room| async move {
+        let (tx, rx) = oneshot::channel();
+        timeout_at(deadline, room.send(command(tx))).await.ok()?.ok()?;
+        timeout_at(deadline, rx).await.ok()?.ok()
+    });
+    futures_util::future::join_all(asks).await.into_iter().flatten().collect()
+}
+
 /// `GET /dump?token=`: the rooms and who is in them, `[{roomUrl, users: [{uuid, name}]}]` (the back dumps its
 /// whole memory; the specs only look for names in it).
 async fn dump(State(state): State<AppState>, axum::extract::RawQuery(q): axum::extract::RawQuery) -> Response {
     if let Some(r) = refused_query(&state, &q) {
         return r;
     }
-    let asks = state.rooms.live().into_iter().map(|room| async move {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        room.send(RoomCmd::Users(tx)).await.ok()?;
-        tokio::time::timeout(Duration::from_secs(1), rx).await.ok()?.ok()
-    });
-    let rooms: Vec<serde_json::Value> = futures_util::future::join_all(asks)
+    let rooms: Vec<serde_json::Value> = room_snapshots(&state, RoomCmd::Users)
         .await
         .into_iter()
-        .flatten()
         .map(|(url, users)| {
             let users: Vec<_> =
                 users.into_iter().map(|u| serde_json::json!({"uuid": u.uuid, "name": u.name})).collect();
@@ -109,25 +121,32 @@ fn refused(state: &AppState, headers: &HeaderMap) -> Option<Response> {
     None
 }
 
-#[derive(serde::Deserialize)]
-struct GlobalEvent {
-    name: String,
-    data: Option<serde_json::Value>,
-}
-
 /// `POST /global/event` `{name, data?}`: the event to every room, as if from the Room API (no sender).
 async fn global_event(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let Ok(event) = serde_json::from_value::<GlobalEvent>(body) else {
-        return (StatusCode::BAD_REQUEST, "Invalid body: {name: string, data?: unknown}").into_response();
-    };
-    let data = event.data.as_ref().map(crate::wire::json_to);
-    for room in state.rooms.live() {
-        let cmd = RoomCmd::Event { sender: None, name: event.name.clone(), data: data.clone(), targets: Vec::new() };
-        let _ = tokio::time::timeout(Duration::from_secs(1), room.send(cmd)).await;
+    let invalid = |error: String| (StatusCode::BAD_REQUEST, axum::Json([error])).into_response();
+    if !body.is_object() {
+        return invalid(type_error("", "object", &body));
     }
+    let name = match body.get("name") {
+        Some(serde_json::Value::String(name)) => name,
+        Some(value) => return invalid(type_error("name", "string", value)),
+        None => return invalid("Parameter name: Required".into()),
+    };
+    let data = body.get("data").map(crate::wire::json_to);
+    let deadline = Instant::now() + ROOM_DEADLINE;
+    let sends = state.rooms.live().into_iter().map(|room| {
+        let data = &data;
+        async move {
+            // Only clone the payload once the room has space for it.
+            if let Ok(Ok(slot)) = timeout_at(deadline, room.reserve()).await {
+                slot.send(RoomCmd::Event { sender: None, name: name.clone(), data: data.clone(), targets: Vec::new() });
+            }
+        }
+    });
+    futures_util::future::join_all(sends).await;
     "ok".into_response()
 }
 
@@ -286,13 +305,11 @@ async fn rooms(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let asks = state.rooms.live().into_iter().map(|room| async move {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        room.send(RoomCmd::Describe { reply }).await.ok()?;
-        tokio::time::timeout(Duration::from_secs(1), answer).await.ok()?.ok()
-    });
-    let rooms: serde_json::Map<String, serde_json::Value> =
-        futures_util::future::join_all(asks).await.into_iter().flatten().map(|(url, n)| (url, n.into())).collect();
+    let rooms: serde_json::Map<String, serde_json::Value> = room_snapshots(&state, |reply| RoomCmd::Describe { reply })
+        .await
+        .into_iter()
+        .map(|(url, n)| (url, n.into()))
+        .collect();
     axum::Json(rooms).into_response()
 }
 

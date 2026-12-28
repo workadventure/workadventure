@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 use crate::admin_api::SaveError;
 use crate::error::{ApiError, ErrorReport};
 use crate::jwt;
-use crate::{AppState, request_body::Posted};
+use crate::{
+    AppState,
+    request_body::{Posted, type_error},
+};
 
 pub fn routes() -> Router<AppState> {
     let ok = || async { "" };
@@ -92,18 +95,6 @@ impl Choice {
         }
         errors
     }
-}
-
-fn type_error(field: &str, expected: &str, value: &Value) -> String {
-    let received = match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    };
-    format!("Parameter {field}: Expected {expected}, received {received}")
 }
 
 fn save_failure(path: &str, error: SaveError) -> Response {
