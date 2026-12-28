@@ -163,6 +163,7 @@ async fn serve(config: Config) {
             tracing::warn!(%error, "CPU monitor failed");
         }
         state.drain_recordings_after(servers.join_all()).await;
+        state.storage.drain().await;
     };
     drain_on_shutdown(
         observability_task,

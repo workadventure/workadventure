@@ -343,6 +343,124 @@ async fn copy_uses_literal_keys_and_missing_sources_do_not_invalidate_maps() {
     assert_eq!(bucket.lock()["moved/a.txt"], b"fixture");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_drains_pending_wam_writes() {
+    use crate::harness::{bot, edit, edit_echo};
+    use std::process::{Child, Command};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+    use tokio::time::{sleep, timeout};
+    use wa_proto::messages::{CreateAreaMessage, edit_map_message::Message};
+
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let bucket = Bucket::default();
+    bucket.lock().insert("a.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("a.tmj".into(), TILED_MAP.as_bytes().to_vec());
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (entered, resume) = (started.clone(), release.clone());
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone()).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let (entered, resume) = (entered.clone(), resume.clone());
+            async move {
+                if request.method() == Method::PUT {
+                    entered.notify_one();
+                    resume.notified().await;
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let backend = tokio::spawn(async move { axum::serve(listener, app).await });
+    let addr = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_workadventure-server"))
+            .env_clear()
+            .env("SERVER_HTTP_PORT", addr.port().to_string())
+            .env("PUSHER_WS_PORT", "0")
+            .env("SERVER_MAP_STORAGE_PORT", "0")
+            .env("SECRET_KEY", "test")
+            .env("ENABLE_MAP_EDITOR", "true")
+            .env("AWS_BUCKET", "maps")
+            .env("AWS_URL", endpoint)
+            .env("AWS_ACCESS_KEY_ID", "fixture")
+            .env("AWS_SECRET_ACCESS_KEY", "fixture")
+            .env("DRAIN_TIMEOUT_MS", "5000")
+            .env("TOKIO_WORKER_THREADS", "2")
+            .spawn()
+            .unwrap(),
+    );
+    let url = format!("http://{addr}");
+    timeout(WAIT, async {
+        while reqwest::get(format!("{url}/ping")).await.is_err() {
+            assert!(server.0.try_wait().unwrap().is_none());
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (mut editor, mut inbox) = bot(&url, "http://play.test/~/a.wam", "Alice", 100, 100).await;
+    for id in ["first", "second"] {
+        let area = CreateAreaMessage { id: id.into(), width: 32, height: 32, ..Default::default() };
+        editor.send(edit(id, Message::CreateAreaMessage(area))).await.unwrap();
+        inbox
+            .expect(WAIT, |message| {
+                let echo = edit_echo(message).filter(|cmd| cmd.id == id)?;
+                assert!(matches!(echo.edit_map_message.as_ref()?.message.as_ref()?, Message::CreateAreaMessage(_)));
+                Some(())
+            })
+            .await
+            .unwrap();
+        if id == "first" {
+            timeout(WAIT, started.notified()).await.unwrap();
+        }
+    }
+    editor.close().await;
+    assert!(
+        Command::new("sh")
+            .args(["-c", r#"kill -TERM "$1""#, "sh", &server.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    timeout(WAIT, async {
+        while tokio::net::TcpStream::connect(addr).await.is_ok() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The second PUT cannot start until the first has finished after SIGTERM.
+    release.notify_one();
+    timeout(WAIT, started.notified()).await.expect("shutdown lost the queued WAM revision");
+    release.notify_one();
+    let status = timeout(WAIT, async {
+        loop {
+            if let Some(status) = server.0.try_wait().unwrap() {
+                break status;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(status.success());
+    let saved: Value = serde_json::from_slice(&bucket.lock()["a.wam"]).unwrap();
+    assert_eq!(saved["lastCommandId"], "second");
+    assert_eq!(saved["areas"].as_array().unwrap().len(), 2);
+    backend.abort();
+}
+
 async fn serve_bucket() -> (String, Bucket) {
     let bucket = Bucket::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

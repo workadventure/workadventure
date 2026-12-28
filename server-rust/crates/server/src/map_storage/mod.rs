@@ -76,6 +76,8 @@ pub struct Storage {
     objects: Option<Objects>,
     /// Changes to the stored files and room saves never overlap.
     write: tokio::sync::Mutex<()>,
+    /// Receivers belong to accepted work, never to idle rooms.
+    draining: tokio::sync::watch::Sender<bool>,
     /// Per-file HTTP generations and accepted/persisted WAM revisions.
     versions: parking_lot::Mutex<Versions>,
     maps: DashMap<MapRef, MapSlot>,
@@ -112,6 +114,7 @@ impl Storage {
             announced_lists: dashmap::DashSet::new(),
             objects: None,
             write: tokio::sync::Mutex::new(()),
+            draining: tokio::sync::watch::Sender::new(false),
             versions: parking_lot::Mutex::new(Versions::default()),
             maps: DashMap::new(),
         }
@@ -123,6 +126,32 @@ impl Storage {
             objects: Objects::from_config(config),
             ..Self::with_read_limit((&config.storage_directory).into(), config.max_simultaneous_fs_reads)
         }
+    }
+
+    /// Call after the listeners stop accepting requests, under the shared shutdown deadline.
+    pub async fn drain(&self) {
+        self.draining.send_replace(true);
+        self.draining.closed().await;
+    }
+
+    pub(crate) fn track_write(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.draining.subscribe()
+    }
+
+    fn spawn_write<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        let guard = self.track_write();
+        tokio::spawn(async move {
+            let result = task.await;
+            drop(guard);
+            result
+        })
+    }
+
+    async fn finish_mutation(&self, task: impl Future<Output = Response> + Send + 'static) -> Response {
+        self.spawn_write(task).await.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
     }
 
     pub fn generation(&self, rel: &str) -> u64 {
@@ -191,6 +220,10 @@ impl Storage {
     /// Reserves the next physical-file revision if this room's copy is still current.
     pub(crate) fn claim(self: &Arc<Self>, rel: &str, generation: u64, base: u64) -> Option<RevisionClaim> {
         self.path(rel)?;
+        let guard = self.track_write();
+        if *guard.borrow() {
+            return None;
+        }
         let key = rel.trim_start_matches('/').to_owned();
         let revision = base.checked_add(1)?;
         {
@@ -204,14 +237,14 @@ impl Storage {
             }
             state.claimed = revision;
         }
-        Some(RevisionClaim { storage: self.clone(), rel: key, generation, base, revision, committed: false })
+        Some(RevisionClaim { storage: self.clone(), rel: key, generation, base, revision, committed: false, guard })
     }
 
     /// Rooms may use an acknowledged edit while disk or S3 is still saving it.
     /// HTTP file reads continue to serve only persisted content.
     pub async fn read_versioned(&self, rel: &str) -> (u64, u64, Option<Bytes>) {
         let key = rel.trim_start_matches('/');
-        let pending = || self.versions.lock().revisions.get(key)?.pending.clone();
+        let pending = || Some(self.versions.lock().revisions.get(key)?.pending.as_ref()?.snapshot.clone());
         if let Some(edit) = pending() {
             return (edit.generation, edit.revision, Some(edit.bytes));
         }
@@ -254,7 +287,7 @@ impl Storage {
             match result {
                 Ok(()) => {
                     state.written = revision;
-                    state.pending.take_if(|edit| edit.revision <= revision);
+                    state.pending.take_if(|edit| edit.snapshot.revision <= revision);
                     state.failed_revision = None;
                     state.listing_revision.take_if(|changed| *changed <= revision).is_some()
                 }
@@ -623,7 +656,7 @@ fn send_map_update(state: &AppState, domain: &str, map: Option<&str>, initial: b
         request = request.header(header::AUTHORIZATION, token);
     }
     let observability = state.observability.clone();
-    tokio::spawn(async move {
+    state.storage.spawn_write(async move {
         if let Err(e) = request.send().await.and_then(reqwest::Response::error_for_status) {
             let message = match e.status() {
                 Some(status) => format!("Map update webhook returned HTTP {}", status.as_u16()),
@@ -982,6 +1015,27 @@ mod tests {
         assert!(storage.claim(key, current, 0).is_none());
         drop(guard);
         assert!(storage.claim(key, current, 0).is_some());
+    }
+
+    #[tokio::test]
+    async fn shutdown_tracks_a_claim_through_publication_without_waiting_for_idle_rooms() {
+        use futures_util::FutureExt;
+        let dir = std::env::temp_dir().join(format!("wa-drain-{}", uuid::Uuid::new_v4()));
+        let storage = Arc::new(Storage::new(&dir));
+        let key = "room.wam";
+        let room = MapRef { path: key.into(), room_url: "https://play.test/~/room.wam".into() };
+        let _active = storage.map_slot(&room).lock_owned().await;
+        let generation = storage.generation(key);
+        let claim = storage.claim(key, generation, 0).unwrap();
+        let mut drain = std::pin::pin!(storage.drain());
+        assert!(drain.as_mut().now_or_never().is_none());
+        assert!(storage.claim("new.wam", 0, 0).is_none());
+        let edit = claim.publish(b"accepted".to_vec(), 0, Default::default()).unwrap();
+        assert!(drain.as_mut().now_or_never().is_none());
+        storage.save(key, generation, edit.revision, edit.bytes).await;
+        assert!(drain.as_mut().now_or_never().is_some());
+        assert_eq!(storage.read(key).await.unwrap(), b"accepted");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

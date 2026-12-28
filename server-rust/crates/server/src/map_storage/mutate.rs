@@ -114,9 +114,7 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
     if wam && let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
         return invalid_wam(&details);
     }
-    tokio::spawn(apply_put(state, path, domain, bytes))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state.storage.clone().finish_mutation(apply_put(state, path, domain, bytes)).await
 }
 
 async fn apply_put(state: AppState, path: String, domain: String, bytes: Vec<u8>) -> Response {
@@ -163,9 +161,7 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         return (StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response();
     };
     // Finish the write, invalidation and notifications even when the HTTP client disconnects.
-    tokio::spawn(apply_patch(state, path, domain, ops))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state.storage.clone().finish_mutation(apply_patch(state, path, domain, ops)).await
 }
 
 async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Value>) -> Response {
@@ -258,9 +254,7 @@ async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> 
 pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
     let domain = super::request_domain(headers, false).to_owned();
     // Finish invalidation, notifications and cleanup even if the client drops the response.
-    tokio::spawn(apply_delete(state, path, domain))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state.storage.clone().finish_mutation(apply_delete(state, path, domain)).await
 }
 
 async fn apply_delete(state: AppState, path: String, domain: String) -> Response {
@@ -371,9 +365,7 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
     }
     let destination = format!("{dir}{destination}");
     let domain = super::request_domain(&headers, false).to_owned();
-    tokio::spawn(apply_relocation(state, source, destination, domain, copy))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state.storage.clone().finish_mutation(apply_relocation(state, source, destination, domain, copy)).await
 }
 
 async fn apply_relocation(
@@ -626,11 +618,14 @@ mod tests {
 
     #[tokio::test]
     async fn accepted_relocations_finish_and_notify_after_the_client_disconnects() {
+        use futures_util::FutureExt;
         let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
         let api = axum::Router::new().route(
             "/hook",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
-                tx.send(body).unwrap();
+                let (respond, wait) = tokio::sync::oneshot::channel();
+                tx.send((body, respond)).unwrap();
+                wait.await.unwrap();
                 StatusCode::NO_CONTENT
             }),
         );
@@ -666,8 +661,20 @@ mod tests {
                 () = tokio::task::yield_now() => {}
             }
             drop(request);
+            let mut drain = std::pin::pin!(storage.drain());
+            if !copy {
+                assert!(drain.as_mut().now_or_never().is_none(), "the detached move is pending");
+            }
             drop(guard);
-            let event = tokio::time::timeout(std::time::Duration::from_secs(3), events.recv()).await.unwrap().unwrap();
+            let (event, respond) =
+                tokio::time::timeout(std::time::Duration::from_secs(3), events.recv()).await.unwrap().unwrap();
+            if !copy {
+                assert!(drain.as_mut().now_or_never().is_none(), "the webhook is pending");
+            }
+            respond.send(()).unwrap();
+            if !copy {
+                tokio::time::timeout(std::time::Duration::from_secs(3), drain).await.unwrap();
+            }
             assert_eq!(event, json!({"domain":"maps.test", "action":"update"}));
             assert_eq!(storage.load(destination).await.unwrap(), b"source");
             assert_ne!(storage.generation(destination), generation);

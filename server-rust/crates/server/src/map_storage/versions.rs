@@ -14,9 +14,14 @@ pub(crate) struct WamSnapshot {
     pub bytes: axum::body::Bytes,
 }
 
+pub(super) struct PendingSave {
+    pub(super) snapshot: WamSnapshot,
+    _guard: tokio::sync::watch::Receiver<bool>,
+}
+
 #[derive(Default)]
 pub(super) struct RevisionState {
-    pub(super) pending: Option<WamSnapshot>,
+    pub(super) pending: Option<PendingSave>,
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
@@ -131,6 +136,7 @@ pub(crate) struct RevisionClaim {
     pub(super) base: u64,
     pub(super) revision: u64,
     pub(super) committed: bool,
+    pub(super) guard: tokio::sync::watch::Receiver<bool>,
 }
 
 impl RevisionClaim {
@@ -158,7 +164,8 @@ impl RevisionClaim {
             if let Some(history) = versions.histories.get(&self.rel).and_then(Weak::upgrade) {
                 history.lock().record(self.generation, now, command);
             }
-            versions.revisions.get_mut(&self.rel)?.pending = Some(snapshot.clone());
+            let state = versions.revisions.get_mut(&self.rel)?;
+            state.pending = Some(PendingSave { snapshot: snapshot.clone(), _guard: self.guard.clone() });
         }
         self.commit();
         Some(snapshot)

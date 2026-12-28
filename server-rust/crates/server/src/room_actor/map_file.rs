@@ -138,6 +138,8 @@ impl MapFile {
                 let Some(WamSnapshot { generation, revision, bytes }) = pending.borrow_and_update().clone() else {
                     continue;
                 };
+                // Keep the save registered until any resulting webhook has its own guard.
+                let _write = app.storage.track_write();
                 if app.storage.save(&path, generation, revision, bytes).await
                     && let Some(domain) = &domain
                 {

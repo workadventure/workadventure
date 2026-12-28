@@ -92,12 +92,14 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, fo
     };
     let domain = super::request_domain(&headers, true).to_owned();
     // Once accepted, finish the writes, invalidations and notifications even on disconnect.
-    tokio::spawn(async move {
-        let _permits = permits;
-        apply_upload(state, domain, directory, files, template).await
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state
+        .storage
+        .clone()
+        .finish_mutation(async move {
+            let _permits = permits;
+            apply_upload(state, domain, directory, files, template).await
+        })
+        .await
 }
 
 async fn apply_upload(
