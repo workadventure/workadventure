@@ -8,24 +8,8 @@
 
     let request = $derived($meetingInvitationRequestStore);
 
-    function onAccept() {
-        gameManager.getCurrentGameScene().inviteManager?.handleAccept({
-            senderUserUuid: request?.senderUserUuid ?? "",
-            senderPlayUri: request?.senderPlayUri ?? "",
-            senderName: request?.senderName ?? "",
-            senderUserId: request?.senderUserId ?? 0,
-        });
-        meetingInvitationRequestStore.set(null);
-    }
-
-    function onDecline() {
-        gameManager.getCurrentGameScene().inviteManager?.handleDecline({
-            senderUserUuid: request?.senderUserUuid ?? "",
-            senderPlayUri: request?.senderPlayUri ?? "",
-            senderName: request?.senderName ?? "",
-            senderUserId: request?.senderUserId ?? 0,
-        });
-        meetingInvitationRequestStore.set(null);
+    function respond(accept: boolean) {
+        if (request) gameManager.getCurrentGameScene().inviteManager?.respond(request, accept);
     }
 </script>
 
@@ -59,7 +43,7 @@
             variant="light"
             appearance="ghost"
             class="text-nowrap my-2 mx-1 min-w-0 !border !border-solid !border-transparent hover:!bg-white/30"
-            onclick={onAccept}
+            onclick={() => respond(true)}
         >
             {$LL.chat.accept()}
         </Button>
@@ -67,7 +51,7 @@
             variant="light"
             appearance="ghost"
             class="text-nowrap my-2 mx-1 min-w-0 !border !border-solid !border-transparent hover:!border hover:!border-solid hover:!border-white/30 hover:!bg-transparent"
-            onclick={onDecline}
+            onclick={() => respond(false)}
         >
             {$LL.chat.decline()}
         </Button>

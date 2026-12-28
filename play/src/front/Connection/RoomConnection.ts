@@ -1618,13 +1618,14 @@ export class RoomConnection implements RoomConnection {
         });
     }
 
-    public emitMeetingInvitationResponse(accept: boolean, requestSenderUserUuid: string): void {
+    public emitMeetingInvitationResponse(accept: boolean, requestSenderUserUuid: string, invitationId?: string): void {
         this.send({
             message: {
                 $case: "meetingInvitationResponseMessage",
                 meetingInvitationResponseMessage: {
                     accept,
                     requestSenderUserUuid,
+                    invitationId,
                 },
             },
         });

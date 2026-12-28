@@ -244,17 +244,7 @@ export function inviteUser(userId: string): void {
 
 export function respondToInvitation(accept: boolean): void {
     const request = get(meetingInvitationRequestStore);
-    if (!request) return;
-    const payload = {
-        senderUserUuid: request.senderUserUuid ?? "",
-        senderPlayUri: request.senderPlayUri ?? "",
-        senderName: request.senderName ?? "",
-        senderUserId: request.senderUserId ?? 0,
-    };
-    const inviteManager = gameManager.getCurrentGameScene().inviteManager;
-    if (accept) inviteManager?.handleAccept(payload);
-    else inviteManager?.handleDecline(payload);
-    meetingInvitationRequestStore.set(null);
+    if (request) gameManager.getCurrentGameScene().inviteManager?.respond(request, accept);
 }
 
 function sortConversations(list: MiniWindowConversation[]): MiniWindowConversation[] {

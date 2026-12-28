@@ -78,8 +78,10 @@ export class InviteManager {
 
         // Clear the invitation if the user accepts or declines the invitation
         this.subscriptions.push(
-            this.connection.meetingInvitationRequestClosedStream.subscribe(() => {
-                meetingInvitationRequestStore.set(null);
+            this.connection.meetingInvitationRequestClosedStream.subscribe(({ invitationId }) => {
+                if (get(meetingInvitationRequestStore)?.invitationId === invitationId) {
+                    meetingInvitationRequestStore.set(null);
+                }
             }),
         );
 
@@ -93,8 +95,11 @@ export class InviteManager {
         );
     }
 
-    public handleAccept(request: MeetingInvitationRequestReceivedMessage): void {
-        this.connection.emitMeetingInvitationResponse(true, request.senderUserUuid);
+    public respond(request: MeetingInvitationRequestReceivedMessage, accept: boolean): void {
+        if (get(meetingInvitationRequestStore) !== request) return;
+        meetingInvitationRequestStore.set(null);
+        this.connection.emitMeetingInvitationResponse(accept, request.senderUserUuid, request.invitationId);
+        if (!accept) return;
         analyticsClient.trackAdminEvent("invite.accepted", { inviteType: "meeting" });
         // TODO: Change emitAskPosition to a server query to allow for error handling
         // NOTE: For now, if the user leaves while their position is being requested, nothing happens
@@ -104,10 +109,6 @@ export class InviteManager {
             AskPositionMessage_AskType.MOVE,
             request.senderUserId,
         );
-    }
-
-    public handleDecline(request: MeetingInvitationRequestReceivedMessage): void {
-        this.connection.emitMeetingInvitationResponse(false, request.senderUserUuid);
     }
 
     /**
