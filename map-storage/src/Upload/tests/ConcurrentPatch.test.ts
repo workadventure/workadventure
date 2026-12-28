@@ -1,5 +1,10 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+import ZipStream from "zip-stream";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { expect, it, vi } from "vitest";
 import type { MapListService } from "../../Services/MapListService";
@@ -15,6 +20,7 @@ vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: Request, _res: Response, next: NextFunction) => next(),
 }));
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+import { DiskFileSystem } from "../DiskFileSystem";
 import { UploadController } from "../UploadController";
 
 it("serializes patches to the same tenant map across encoded path aliases", async () => {
@@ -74,4 +80,96 @@ it("serializes patches to the same tenant map across encoded path aliases", asyn
     } finally {
         server.close();
     }
+});
+
+async function archive(entries: Record<string, string>) {
+    const zip = new ZipStream();
+    const bytes = buffer(zip);
+    // zip-stream requires the previous entry to finish before accepting another.
+    for (const [name, data] of Object.entries(entries)) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve, reject) => {
+            zip.entry(data, { name }, (error) => (error ? reject(error) : resolve()));
+        });
+    }
+    zip.finalize();
+    const body = new FormData();
+    body.set("directory", "/office/");
+    body.set("file", new Blob([new Uint8Array(await bytes)]), "upload.zip");
+    return body;
+}
+
+const wam = JSON.stringify({ version: "2.1.0", mapUrl: "./floor.tmj", areas: [], entities: {}, entityCollections: [] });
+const tiled = JSON.stringify({
+    type: "map",
+    tiledversion: "1.10",
+    tilewidth: 32,
+    tileheight: 32,
+    orientation: "orthogonal",
+    layers: [{ name: "floorLayer", type: "objectgroup", objects: [], opacity: 1, visible: true }],
+    tilesets: [],
+});
+
+async function withStorage(run: (base: string, files: DiskFileSystem, office: string) => Promise<void>) {
+    const root = await mkdtemp(join(tmpdir(), "wa-zip-"));
+    const app = express();
+    app.use(express.json());
+    const files = new DiskFileSystem(root);
+    new UploadController(app, files, {
+        generateCacheFile: vi.fn(),
+        updateWAMFileInCache: vi.fn(),
+    } as unknown as MapListService);
+    const server = app.listen(0, "127.0.0.1");
+    try {
+        await once(server, "listening");
+        await run(
+            "http://127.0.0.1:" + (server.address() as AddressInfo).port,
+            files,
+            join(root, "tenant.test/office"),
+        );
+    } finally {
+        server.close();
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+const headers = { "x-map-storage-host": "tenant.test" };
+
+it("pairs maps by relative path and preserves edits under a directory containing .wam", async () => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(join(office, "old.wam"), { recursive: true });
+        await writeFile(join(office, "old.wam/floor.wam"), wam);
+        const body = await archive({
+            "old.wam/floor.tmj": tiled,
+            "new.tmj/floor.tmj": tiled,
+            "other/floor.wam": wam,
+            "café #1.tmj": tiled,
+        });
+        const response = await fetch(base + "/upload", { method: "POST", headers, body });
+        expect(response.status, await response.text()).toBe(200);
+        expect(await readFile(join(office, "old.wam/floor.wam"), "utf8")).toBe(wam);
+        expect(await readFile(join(office, "other/floor.wam"), "utf8")).toBe(wam);
+        expect(JSON.parse(await readFile(join(office, "new.tmj/floor.wam"), "utf8"))).toMatchObject({
+            mapUrl: "./floor.tmj",
+        });
+        expect(JSON.parse(await readFile(join(office, "café #1.wam"), "utf8"))).toMatchObject({
+            mapUrl: "./caf%C3%A9%20%231.tmj",
+        });
+    });
+});
+
+const invalidArchives: Record<string, string>[] = [
+    { ".hidden": "ignored" },
+    { "floor.tmj": tiled, "floor.wam/icon.png": "asset" },
+];
+
+it.each(invalidArchives)("refuses empty and conflicting archives before pruning the target %#", async (entries) => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        const body = await archive(entries);
+        const response = await fetch(base + "/upload", { method: "POST", headers, body });
+        expect(response.status).toBe(400);
+        expect(await readFile(join(office, "floor.wam"), "utf8")).toBe(wam);
+    });
 });

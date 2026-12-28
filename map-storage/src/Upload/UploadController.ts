@@ -6,7 +6,7 @@ import multer from "multer";
 import type { LimitFunction } from "p-limit";
 import pLimit from "p-limit";
 import ZipStream from "zip-stream";
-import { type File, type CentralDirectory, Open as UnzipperOpen } from "unzipper";
+import { type File, Open as UnzipperOpen } from "unzipper";
 import type { Operation } from "fast-json-patch";
 import type { OrganizedErrors } from "@workadventure/map-editor/src/GameMap/MapValidator";
 import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
@@ -40,6 +40,28 @@ const upload = multer({
         fileSize: MAX_UNCOMPRESSED_SIZE, // The compressed size cannot be bigger than the uncompressed size so it is safe to put this limit.
     },
 });
+
+function wamPathFor(tmj: string): string {
+    return tmj.slice(0, -".tmj".length) + ".wam";
+}
+
+function archivePaths(names: string[]): Set<string> | undefined {
+    const incoming = new Set(names);
+    if (!incoming.size || incoming.size !== names.length) return undefined;
+
+    // A TMJ without a matching WAM keeps existing edits or creates a new document.
+    const retained = new Set<string>();
+    for (const name of incoming) {
+        if (name.endsWith(".tmj") && !incoming.has(wamPathFor(name))) retained.add(wamPathFor(name));
+    }
+    for (const name of incoming) {
+        for (let slash = name.indexOf("/"); slash !== -1; slash = name.indexOf("/", slash + 1)) {
+            const parent = name.slice(0, slash);
+            if (incoming.has(parent) || retained.has(parent)) return undefined;
+        }
+    }
+    return retained;
+}
 
 export class UploadController {
     private readonly uploadLimiter = new Map<string, LimitFunction>();
@@ -129,16 +151,26 @@ export class UploadController {
                 await this.serializeWrite(virtualDirectory, async () => {
                     // Read the contents of the ZIP archive
                     const zipDirectory = await UnzipperOpen.file(zipFile.path);
-                    const zipEntries = zipDirectory.files.filter(
-                        (zipEntry) => zipEntry.type !== "Directory" && this.filterFile(zipEntry.path),
-                    );
-
-                    let totalSize = 0;
-                    for (const zipEntry of zipEntries) {
-                        totalSize += zipEntry.uncompressedSize;
+                    const zipEntries = zipDirectory.files.flatMap((zipEntry) => {
+                        const name = zipEntry.path.replaceAll("\\", "/");
+                        if (
+                            zipEntry.type === "Directory" ||
+                            !name ||
+                            name.startsWith("/") ||
+                            name.endsWith("/") ||
+                            !this.filterFile(name)
+                        ) {
+                            return [];
+                        }
+                        return [{ zipEntry, name: path.posix.normalize(name) }];
+                    });
+                    const availableFiles = zipEntries.map(({ name }) => name);
+                    const retained = archivePaths(availableFiles);
+                    if (!retained) {
+                        res.status(400).send("Empty or conflicting ZIP paths");
+                        return;
                     }
-
-                    const availableFiles = zipEntries.map((entry) => entry.path);
+                    const totalSize = zipEntries.reduce((sum, { zipEntry }) => sum + zipEntry.uncompressedSize, 0);
 
                     if (totalSize > MAX_UNCOMPRESSED_SIZE) {
                         res.status(413).send(
@@ -149,13 +181,13 @@ export class UploadController {
 
                     const errors: { [key: string]: Partial<OrganizedErrors> } = {};
 
-                    for (const zipEntry of zipEntries) {
+                    for (const { zipEntry, name } of zipEntries) {
                         // Let's validate the archive
-                        const zipFileFetcher = new ZipFileFetcher(zipEntry.path, availableFiles);
+                        const zipFileFetcher = new ZipFileFetcher(name, availableFiles);
 
                         const mapValidator = new MapValidator("error", zipFileFetcher);
 
-                        const extension = path.extname(zipEntry.path);
+                        const extension = path.extname(name);
                         if (extension === ".json") {
                             // Get the content of the file as a string
                             // We handle one zip entry at a time on purpose
@@ -165,7 +197,7 @@ export class UploadController {
 
                             if (mapValidator.doesStringLooksLikeMap(content)) {
                                 // We forbid Maps in JSON format.
-                                errors[zipEntry.path] = {
+                                errors[name] = {
                                     map: [
                                         {
                                             type: "error",
@@ -188,7 +220,7 @@ export class UploadController {
 
                             const result = mapValidator.validateWAMFile(content);
                             if (!result.ok) {
-                                errors[zipEntry.path] = {
+                                errors[name] = {
                                     map: [
                                         {
                                             type: "error",
@@ -214,7 +246,7 @@ export class UploadController {
                         // eslint-disable-next-line no-await-in-loop
                         const result = await mapValidator.validateStringMap(content);
                         if (!result.ok) {
-                            errors[zipEntry.path] = result.error;
+                            errors[name] = result.error;
                         }
                     }
 
@@ -223,43 +255,27 @@ export class UploadController {
                         return;
                     }
 
-                    const filesPathsFromZip = zipEntries
-                        .filter((zipEntry) => zipEntry.path.includes(".wam") || zipEntry.path.includes(".tmj"))
-                        .map((zipEntry) => zipEntry.path);
-
-                    // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.fileSystem.deleteFilesExceptWAM(mapPath(directory, req), filesPathsFromZip);
+                    await this.fileSystem.deleteFilesExceptWAM(virtualDirectory, retained);
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
-                    const wamFilesNames = zipEntries
-                        .filter((zipEntry) => zipEntry.path.includes(".wam"))
-                        .map((zipEntry) => path.parse(zipEntry.path).name);
                     // Iterate over the entries in the ZIP archive
-                    for (const zipEntry of zipEntries) {
-                        const key = mapPath(path.join(directory, zipEntry.path), req);
+                    for (const { zipEntry, name } of zipEntries) {
+                        const key = mapPath(path.join(directory, name), req);
                         // Store the file
                         promises.push(this.fileSystem.writeFile(zipEntry, key));
                         if (path.extname(key) === ".tmj") {
-                            if (!wamFilesNames.includes(path.parse(zipEntry.path).name)) {
-                                promises.push(this.createWAMFileIfMissing(key, zipEntry, zipDirectory));
+                            if (retained.has(wamPathFor(name))) {
+                                promises.push(this.createWAMFileIfMissing(key, zipEntry));
                             }
                         } else if (path.extname(key) === ".wam") {
-                            const wamUrl = `${req.protocol}://${getRequestDomain(req)}${directory}/${zipEntry.path}`;
+                            const wamUrl = `${req.protocol}://${getRequestDomain(req)}${directory}/${name}`;
                             wamToPurge.push(wamUrl);
                         }
                     }
 
                     await Promise.all(promises);
 
-                    // No need to close the directory with unzipper
-                    // Delete the uploaded ZIP file from the disk
-                    fs.unlink(zipFile.path, (err) => {
-                        if (err) {
-                            console.error(`[${new Date().toISOString()}] Error deleting file:`, err);
-                            Sentry.captureException(`Error deleting file: ${JSON.stringify(err)}`);
-                        }
-                    });
                     for (const wamUrl of wamToPurge) {
                         uploadDetector.refresh(wamUrl).catch((err) => {
                             console.error(`[${new Date().toISOString()}]`, err);
@@ -270,7 +286,14 @@ export class UploadController {
 
                     res.send("File successfully uploaded.");
                 });
-            })().catch((e) => next(e));
+            })()
+                .finally(async () => {
+                    if (req.file)
+                        await fs.promises
+                            .rm(req.file.path, { force: true })
+                            .catch((error: unknown) => Sentry.captureException(error));
+                })
+                .catch((e) => next(e));
         });
     }
 
@@ -516,8 +539,8 @@ export class UploadController {
         });
     }
 
-    private async createWAMFileIfMissing(tmjKey: string, zipEntry: File, zip: CentralDirectory): Promise<void> {
-        const wamPath = tmjKey.slice().replace(".tmj", ".wam");
+    private async createWAMFileIfMissing(tmjKey: string, zipEntry: File): Promise<void> {
+        const wamPath = wamPathFor(tmjKey);
         if (!(await this.fileSystem.exist(wamPath))) {
             // Get the content of the file as a string
             const buffer = await zipEntry.buffer();
@@ -525,10 +548,9 @@ export class UploadController {
 
             // Using "as" instead of Zod because the Zod check was already performed before.
             const tmjContent = JSON.parse(tmjString) as ITiledMap;
-            await this.fileSystem.writeStringAsFile(
-                wamPath,
-                JSON.stringify(await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent), null, 4),
-            );
+            const mapUrl = `./${encodeURIComponent(path.basename(tmjKey))}`;
+            const wam = await this.getFreshWAMFileContent(mapUrl, tmjContent);
+            await this.fileSystem.writeStringAsFile(wamPath, JSON.stringify(wam, null, 4));
         }
     }
 

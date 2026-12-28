@@ -8,7 +8,7 @@ export type PrepareWamDeletion = (key: string) => Promise<() => void>;
 export interface FileSystemInterface {
     deleteFiles(path: string, prepare?: PrepareWamDeletion): Promise<void>;
 
-    deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void>;
+    deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void>;
 
     writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void>;
 

@@ -1188,7 +1188,13 @@ An empty archive, an archive with only ignored entries or a collision between no
 paths returns HTTP 400 before replacing any files. Oversized archives return HTTP 413
 before replacing any stored files. The test also extracts a file exactly at the limit.
 
-Disk uploads stage every file under a temporary `.wa-upload-` directory on the destination
+Both servers pair a TMJ with its WAM by the full relative path, replacing only the
+final extension. A WAM in a sibling folder does not suppress creation of a missing
+document. Generated links encode spaces, Unicode and fragment markers in filenames.
+The TypeScript tests in `ConcurrentPatch.test.ts` use HTTP and real ZIP files on disk.
+`DeleteFiles.test.ts` checks relative keys and partial deletion failures with simulated S3 responses.
+
+Rust disk uploads stage every file under a temporary `.wa-upload-` directory on the destination
 filesystem. Exclusive file creation also rejects ZIP entries that resolve to the
 same file on that volume. This requires space for the new files alongside the old ones. A failure during
 staging leaves existing files and room revisions intact. Staged maps are excluded from

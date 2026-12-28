@@ -53,27 +53,11 @@ export class DiskFileSystem implements FileSystemInterface {
         confirmed?.();
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
-        try {
-            const fullPath = this.getFullPath(directory);
-            if (await fs.pathExists(fullPath)) {
-                const files = await this.getAllFilesWithin(fullPath, fullPath);
-                const promises: Promise<void>[] = [];
-                for (const file of files) {
-                    if (file.includes(".wam")) {
-                        const tmjKey = file.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(file)) {
-                            continue;
-                        }
-                    }
-                    promises.push(fs.promises.unlink(path.resolve(fullPath, file)));
-                }
-                await Promise.all(promises);
-            }
-        } catch (error) {
-            console.error(`[${new Date().toISOString()}]`, error);
-        }
+    async deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void> {
+        const fullPath = this.getFullPath(directory);
+        const files = await this.getAllFilesWithin(fullPath, fullPath);
+        const obsolete = files.filter((file) => !retained.has(file.split(path.sep).join("/")));
+        await Promise.all(obsolete.map((file) => fs.promises.unlink(path.resolve(fullPath, file))));
     }
 
     async exist(virtualPath: string): Promise<boolean> {

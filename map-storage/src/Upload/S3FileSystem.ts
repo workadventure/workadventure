@@ -58,6 +58,10 @@ export class S3FileSystem implements FileSystemInterface {
 
         if (path.endsWith(".wam")) throw new Error("File not found");
         const prefix = path && !path.endsWith("/") ? path + "/" : path;
+        await this.deletePrefix(prefix, new Set(), prepare);
+    }
+
+    private async deletePrefix(prefix: string, retained: ReadonlySet<string>, prepare?: PrepareWamDeletion) {
         const seen = new Set<string>();
         let token: string | undefined;
         do {
@@ -69,7 +73,9 @@ export class S3FileSystem implements FileSystemInterface {
                     ContinuationToken: token,
                 }),
             );
-            const keys = (page.Contents ?? []).flatMap(({ Key }) => (Key?.startsWith(prefix) ? [Key] : []));
+            const keys = (page.Contents ?? []).flatMap(({ Key }) =>
+                Key?.startsWith(prefix) && !retained.has(Key.slice(prefix.length)) ? [Key] : [],
+            );
             if (keys.length) {
                 const confirmations = new Map<string, () => void>();
                 for (const key of keys) {
@@ -113,49 +119,9 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
-        if (!directory.endsWith("/")) {
-            directory += "/";
-        }
-
-        // Delete all files in the S3 bucket
-        let listObjectsResponse: ListObjectsV2CommandOutput;
-        let continuationToken: string | undefined;
-        do {
-            const command: ListObjectsV2CommandInput = {
-                Bucket: this.bucketName,
-                MaxKeys: 1000,
-                Prefix: directory,
-                ContinuationToken: continuationToken,
-            };
-            listObjectsResponse = await this.s3.send(new ListObjectsV2Command(command));
-            const objects = listObjectsResponse.Contents;
-
-            if (objects && objects.length > 0) {
-                const filteredObjects = objects.filter((o) => {
-                    if (o.Key?.includes(".wam")) {
-                        const wamKey = o.Key?.slice().replace(directory, "");
-                        const tmjKey = wamKey.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(wamKey)) {
-                            return false;
-                        }
-                    }
-                    return true;
-                });
-                if (filteredObjects.length > 0) {
-                    await this.s3.send(
-                        new DeleteObjectsCommand({
-                            Bucket: this.bucketName,
-                            Delete: {
-                                Objects: filteredObjects.map((o) => ({ Key: o.Key })),
-                            },
-                        }),
-                    );
-                }
-            }
-            continuationToken = listObjectsResponse.NextContinuationToken;
-        } while (listObjectsResponse.IsTruncated);
+    async deleteFilesExceptWAM(directory: string, retained: ReadonlySet<string>): Promise<void> {
+        const prefix = directory && !directory.endsWith("/") ? directory + "/" : directory;
+        await this.deletePrefix(prefix, retained);
     }
 
     async exist(virtualPath: string): Promise<boolean> {

@@ -10,6 +10,32 @@ vi.mock("../../Services/MapListService", () => ({ MapListService: { CACHE_NAME: 
 vi.mock("../../Services/S3Client", () => ({ s3UploadConcurrencyLimit: vi.fn() }));
 
 describe("confirmed map removals", () => {
+    it.each(["", "office/"])("retains exact WAM paths during a ZIP upload under %s", async (prefix) => {
+        const send = vi.fn((command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                expect(command.input.Prefix).toBe(prefix);
+                return {
+                    Contents: ["old.wam/floor.wam", "new/floor.wam", "tile.png"].map((name) => ({
+                        Key: prefix + name,
+                    })),
+                };
+            }
+            if (command instanceof DeleteObjectsCommand) {
+                expect(command.input.Delete?.Objects).toEqual([
+                    { Key: prefix + "new/floor.wam" },
+                    { Key: prefix + "tile.png" },
+                ]);
+                return { Errors: [{ Code: "AccessDenied" }] };
+            }
+            throw new Error("Unexpected request");
+        });
+        const storage = new S3FileSystem({ send } as unknown as S3, "maps");
+        await expect(storage.deleteFilesExceptWAM(prefix, new Set(["old.wam/floor.wam"]))).rejects.toThrow(
+            "AccessDenied",
+        );
+        expect(send).toHaveBeenCalledTimes(2);
+    });
+
     it("reads nested files before unlinking them and leaves sibling and linked maps alone", async () => {
         const root = await mkdtemp(join(tmpdir(), "wa-remove-"));
         try {
