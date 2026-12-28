@@ -90,9 +90,39 @@ async fn the_manifest_uses_workadventure_brand_and_server_json_contains_only_ver
     );
     assert_eq!(m["icons"][0]["src"], "/static/images/favicons/icon-512x512.png");
     assert_eq!(m["related_applications"][0]["url"], "https://workadventu.re");
-    assert_eq!(http.get(format!("{server}/manifest.json")).send().await.unwrap().status(), 400);
     let card: serde_json::Value = http.get(format!("{server}/server.json")).send().await.unwrap().json().await.unwrap();
     assert_eq!(card, serde_json::json!({"version": "1.0.0-dev"}));
+}
+
+#[tokio::test]
+async fn the_manifest_accepts_exactly_one_url_string() {
+    let server = start_with(&[("SECRET_KEY", "test")]).await.0;
+    let http = reqwest::Client::new();
+    for (query, message) in
+        [("", "Parameter url: Required"), ("url=one&%75rl=two", "Parameter url: Expected string, received array")]
+    {
+        let response = http.get(format!("{server}/manifest.json?{query}")).send().await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.json::<serde_json::Value>().await.unwrap(), serde_json::json!([message]));
+    }
+
+    for (query, expected) in [
+        ("url=", ""),
+        ("url=not+a+url%ZZ", "not a url%ZZ"),
+        ("url=https%3A%2F%2Fplay.test%2Froom%252Fname%3Fa%3D1%26b%3D2", "/room%2Fname?a=1&b=2"),
+        ("url=https://play.test.example/room", "https://play.test.example/room"),
+        ("url=https://play.test//example.test", "https://play.test//example.test"),
+    ] {
+        let response = http
+            .get(format!("{server}/manifest.json?{query}"))
+            .header("Host", "play.test")
+            .header("X-Forwarded-Proto", "https")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.json::<serde_json::Value>().await.unwrap()["start_url"], expected);
+    }
 }
 
 #[tokio::test]

@@ -32,7 +32,10 @@ impl FrontAssets {
 
 /// `./assets/...` and the dev `/src/`, `/@vite/` paths point to the front's public URL.
 pub(super) fn rewrite_asset_urls(html: &str, assets_url: &str) -> String {
-    let mut out = html.to_owned();
+    // The manifest embeds the room URL as a query parameter. Keep social links and page metadata unencoded.
+    let mut out = html
+        .replace("/manifest.json?url={{ url }}", "/manifest.json?url={{ manifestRoomUrl }}")
+        .replace("/manifest.json?url={{url}}", "/manifest.json?url={{ manifestRoomUrl }}");
     for ws in [' ', '\n', '\t', '\r'] {
         for attr in ["src", "href"] {
             out = out.replace(&format!("{ws}{attr}=\"./assets/"), &format!("{ws}{attr}=\"{assets_url}/assets/"));

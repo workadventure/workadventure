@@ -81,6 +81,15 @@ mod tests {
     }
 
     #[test]
+    fn only_the_manifest_link_uses_the_encoded_room_url() {
+        let html = r#"<meta property="og:url" content="{{ url }}"><link href="/manifest.json?url={{url}}">"#;
+        assert_eq!(
+            assets::rewrite_asset_urls(html, "https://front.test"),
+            r#"<meta property="og:url" content="{{ url }}"><link href="/manifest.json?url={{ manifestRoomUrl }}">"#
+        );
+    }
+
+    #[test]
     fn asset_urls_point_to_the_front_container() {
         let html = r#"<script type="module" src="./assets/index-1.js"></script>
 <link href="./assets/a.css"><img src="./static/x.png"><script src="/@vite/client">"#;
@@ -226,6 +235,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manifest_link_preserves_the_entire_room_url_on_a_custom_port() {
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let state = AppState::new(config);
+        let source = r#"<link rel="manifest" href="/manifest.json?url={{ url }}" />"#;
+        *state.front.template.write() = Some(Template::parse(&assets::rewrite_asset_urls(source, "")).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let client = reqwest::Client::new();
+        let room = "/_/global/maps.test/a%2Fb.json?first=x+y&url=a%26b&lang=pt";
+        let html = client.get(format!("{server_url}{room}")).send().await.unwrap().text().await.unwrap();
+        let link = html.split_once("href=\"").unwrap().1.split_once('"').unwrap().0;
+        let manifest: Value = client.get(format!("{server_url}{link}")).send().await.unwrap().json().await.unwrap();
+        assert_eq!(manifest["start_url"], room);
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn manifest_and_server_json_expose_the_workadventure_response_shapes() {
         let config = Config::load(Env::new(
             [("SECRET_KEY", "test")].iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
@@ -241,7 +268,7 @@ mod tests {
         let server: Value = client.get(format!("{server_url}/server.json")).send().await.unwrap().json().await.unwrap();
         assert_eq!(server, json!({"version": "1.0.0-dev"}));
 
-        let room_url = "http://127.0.0.1/_/global/maps.test/room.json";
+        let room_url = format!("{server_url}/_/global/maps.test/room.json");
         let manifest_response =
             client.get(format!("{server_url}/manifest.json")).query(&[("url", room_url)]).send().await.unwrap();
         assert_eq!(manifest_response.status(), StatusCode::OK);
@@ -284,7 +311,7 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(ipv6_manifest["start_url"], ":8080/@/org/world/room");
+        assert_eq!(ipv6_manifest["start_url"], "/@/org/world/room");
 
         let redirect = client.get(format!("{server_url}/index.html")).send().await.unwrap();
         assert_eq!(redirect.status(), StatusCode::SEE_OTHER);

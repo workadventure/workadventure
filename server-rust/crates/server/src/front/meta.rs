@@ -13,21 +13,15 @@ use crate::mustache::{Context, Template, Value as V};
 use super::env::{default_meta, posthog_browser_context, string_palette};
 use super::query_pairs;
 
-fn full_url(headers: &HeaderMap, uri: &axum::http::Uri) -> String {
+fn host_origin(headers: &HeaderMap) -> String {
     let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let path = uri.path_and_query().map_or("/", |p| p.as_str());
-    format!("{proto}://{host}{path}")
+    format!("{proto}://{host}")
 }
 
-fn host_origin(headers: &HeaderMap) -> String {
-    let protocol = headers.get("x-forwarded-proto").and_then(|value| value.to_str().ok()).unwrap_or("http");
-    let authority = headers.get(header::HOST).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let Ok(url) = reqwest::Url::parse(&format!("{protocol}://{authority}")) else {
-        return format!("{protocol}://{authority}");
-    };
-    let hostname = url.host_str().unwrap_or_default();
-    format!("{protocol}://{hostname}")
+fn full_url(headers: &HeaderMap, uri: &axum::http::Uri) -> String {
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    format!("{}{path}", host_origin(headers))
 }
 
 pub(super) fn apply_map_preview(meta: &mut Value, map: &Value) {
@@ -65,19 +59,29 @@ async fn meta_tags(state: &AppState, url: &str, map_details: Option<&Value>, use
 
 /// `/manifest.json?url=`: the PWA manifest of that room, dressed like its page.
 pub(super) async fn manifest(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
-    let Some(url) = query_pairs(q.as_deref()).into_iter().find(|(k, _)| k == "url").map(|(_, v)| v) else {
-        return (StatusCode::BAD_REQUEST, "url is required").into_response();
+    // FrontController validates a single string, without requiring a well-formed URL.
+    let mut urls = form_urlencoded::parse(q.as_deref().unwrap_or_default().as_bytes()).filter(|(key, _)| key == "url");
+    let Some((_, url)) = urls.next() else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter url: Required"]))).into_response();
     };
+    if urls.next().is_some() {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter url: Expected string, received array"])))
+            .into_response();
+    }
     let details = match &state.admin {
         Some(admin) => Some(admin.map_details(&url, None, None).await).filter(|d| d.get("group").is_some()),
         None => None,
     };
     let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let meta = meta_tags(&state, &url, details.as_ref(), ua).await;
-    let origin = host_origin(&headers);
+    // Keep the complete authority, including a non-default port. A // path would resolve as another host.
+    let start_url = url
+        .strip_prefix(&host_origin(&headers))
+        .filter(|path| path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\"))
+        .unwrap_or(&url);
     let manifest = json!({
         "short_name": meta["title"], "name": meta["title"], "icons": meta["manifestIcons"],
-        "start_url": url.replacen(&origin, "", 1),
+        "start_url": start_url,
         "background_color": meta["themeColor"],
         "display_override": ["window-control-overlay", "minimal-ui"],
         "display": "standalone", "orientation": "portrait-primary", "scope": "/", "lang": "en",
@@ -201,5 +205,7 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
 pub(super) fn insert_page_urls(ctx: &mut Context, url: String) {
     let canonical = url.split(['?', '#']).next().unwrap_or_default().to_owned();
     ctx.insert("canonicalUrl", V::Str(canonical));
+    let encoded = form_urlencoded::byte_serialize(url.as_bytes()).collect();
+    ctx.insert("manifestRoomUrl", V::Str(encoded));
     ctx.insert("url", V::Str(url));
 }
