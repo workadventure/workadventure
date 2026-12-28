@@ -200,8 +200,11 @@ impl RoomActor {
     pub(super) fn spawn_reload_metadata(&mut self, epoch: MapEpoch, details: serde_json::Value) {
         let app = self.app.clone();
         let url = self.url.clone();
-        let source =
-            room_map::source(&details, self.map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
+        let source = room_map::source(
+            &app.config,
+            &details,
+            self.map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))),
+        );
         self.refresh_task = Some(tokio::spawn(async move {
             RefreshStep::Metadata { details, reload: VariableReload::load(&app, &url, epoch, source).await }
         }));

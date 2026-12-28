@@ -479,13 +479,47 @@ pub fn world_folder(config: &crate::config::Config, wam_url: &str) -> String {
 /// without PATH_PREFIX, under the folder of its host with USE_DOMAIN_NAME_IN_PATH.
 pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
-    let path = files::decode(parsed.path())?;
+    let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
+    storage_key(config, &dir, parsed.path())
+}
+
+/// Resolve a stored WAM's mapUrl as a URL. The tenant directory is outside the URL root,
+/// so even a root-relative reference or excess parent segments stay in the same tenant.
+pub(crate) fn tiled_key(
+    config: &crate::config::Config,
+    wam: &str,
+    wam_url: Option<&str>,
+    reference: &str,
+) -> Option<String> {
+    let (tenant, path) = if config.use_domain_name_in_path {
+        let (host, path) = wam.split_once('/')?;
+        (domain_folder(host)?, path)
+    } else {
+        (String::new(), wam)
+    };
+    let mut base = match wam_url.and_then(|url| reqwest::Url::parse(url).ok()) {
+        Some(url) => url.join("/").ok()?,
+        None => reqwest::Url::parse("https://storage.invalid/").ok()?,
+    };
+    // The physical key is already decoded. Escape its segments before joining the raw reference.
+    base.path_segments_mut()
+        .ok()?
+        .extend(config.map_storage_prefix.split('/').filter(|part| !part.is_empty()))
+        .extend(path.split('/'));
+    let target = base.join(reference).ok()?;
+    if target.origin() != base.origin() {
+        return None;
+    }
+    storage_key(config, &tenant, target.path())
+}
+
+fn storage_key(config: &crate::config::Config, dir: &str, path: &str) -> Option<String> {
+    let path = files::decode(path)?;
     let path = path
         .strip_prefix(config.map_storage_prefix.as_str())
         .filter(|rest| rest.starts_with('/') || rest.is_empty())
         .unwrap_or(&path)
         .trim_start_matches('/');
-    let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
     objects::key(&format!("{dir}{path}")).ok()
 }
 
@@ -839,6 +873,7 @@ mod tests {
         let generation = storage.generation(rel);
         let first = storage.claim(rel, generation, 0).unwrap();
         let revision_1 = first.revision();
+        first.mark_listing_change();
         first.commit();
         let second = storage.claim(rel, generation, revision_1).unwrap();
         let revision_2 = second.revision();
@@ -849,6 +884,9 @@ mod tests {
         assert_eq!(read(), "v12");
         assert_eq!(storage.revision(rel), revision_2);
         // Files replaced over HTTP: a save from before is dropped, whatever its revision.
+        let pending = storage.claim(rel, generation, revision_2).unwrap();
+        pending.mark_listing_change();
+        pending.commit();
         storage.change_if(&["maps"], |_| (), |_| true).await;
         assert!(!storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await);
         assert_eq!(read(), "v12");
@@ -861,7 +899,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-        first.mark_listing_change();
-        let pending = storage.claim(rel, generation, revision_2).unwrap();
-        pending.mark_listing_change();
-        pending.commit();

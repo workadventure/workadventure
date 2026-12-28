@@ -50,7 +50,7 @@ async fn meta_tags(state: &AppState, url: &str, map_details: Option<&Value>, use
     let user_agent = user_agent.to_lowercase();
     if admin_meta.is_none()
         && ["bot", "facebook", "preview"].iter().any(|bot| user_agent.contains(bot))
-        && let Some(map) = crate::room_map::tmj_of_page(state, url).await
+        && let Some(map) = crate::room_map::tmj_of_page(state, url, map_details).await
     {
         apply_map_preview(&mut meta, &map);
     }
@@ -207,4 +207,43 @@ pub(super) fn insert_page_urls(ctx: &mut Context, url: String) {
     let encoded = form_urlencoded::byte_serialize(url.as_bytes()).collect();
     ctx.insert("manifestRoomUrl", V::Str(encoded));
     ctx.insert("url", V::Str(url));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, Env};
+
+    #[tokio::test]
+    async fn bot_preview_reuses_admin_details_and_resolves_tenant_wam_metadata() {
+        let root = std::env::temp_dir().join(format!("wa-preview-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("USE_DOMAIN_NAME_IN_PATH".into(), "true".into()),
+                ("PATH_PREFIX".into(), "/storage".into()),
+                ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let mut app = AppState::new(config);
+        app.admin = Some(crate::admin_api::AdminApi::with("http://127.0.0.1:1", "", json!({}), app.http.clone()));
+        let details = json!({"group":"rooms", "wamUrl":"https://team.test/storage/office/Main%20Hall.wam"});
+        let room = "https://play.test/@/team/office";
+        let wam = wa_core::wam::Wam::fresh("../shared/Team%20Room.tmj?v=2#start", b"{}");
+        let map = json!({"properties":[
+            {"name":"mapName", "value":"Team Room"},
+            {"name":"mapDescription", "value":"Meet here"}
+        ]});
+        app.storage.put_asset("team.test/office/Main Hall.wam".into(), wam.to_json()).await.unwrap();
+        app.storage.put_asset("team.test/shared/Team Room.tmj".into(), map.to_string().into_bytes()).await.unwrap();
+        let preview = meta_tags(&app, room, Some(&details), "Slackbot").await;
+        assert_eq!(preview["title"], "WorkAdventure - Team Room");
+        assert_eq!(preview["description"], "Meet here");
+        let branded = json!({"metatags":{"title":"Admin title"}, "wamUrl":details["wamUrl"]});
+        assert_eq!(meta_tags(&app, room, Some(&branded), "Slackbot").await["title"], "Admin title");
+        assert_eq!(meta_tags(&app, room, Some(&details), "Mozilla").await["title"], default_meta()["title"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

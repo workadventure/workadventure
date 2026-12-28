@@ -53,12 +53,14 @@ pub(crate) enum MapSource {
     Remote(String),
 }
 
-pub(crate) fn source(details: &serde_json::Value, wam: Option<(&str, &Wam)>) -> Option<MapSource> {
+pub(crate) fn source(
+    config: &crate::config::Config,
+    details: &serde_json::Value,
+    wam: Option<(&str, &Wam)>,
+) -> Option<MapSource> {
     match wam {
-        Some((rel, wam)) => {
-            let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-            Some(MapSource::Storage(normalize(dir, wam.map_url()?)))
-        }
+        Some((rel, wam)) => crate::map_storage::tiled_key(config, rel, details["wamUrl"].as_str(), wam.map_url()?)
+            .map(MapSource::Storage),
         None => Some(MapSource::Remote(details["mapUrl"].as_str()?.to_owned())),
     }
 }
@@ -75,7 +77,7 @@ pub(crate) async fn tmj_from_details(
     details: &serde_json::Value,
     wam: Option<(&str, &Wam)>,
 ) -> Result<serde_json::Value, &'static str> {
-    load_tmj(app, source(details, wam).as_ref()).await
+    load_tmj(app, source(&app.config, details, wam).as_ref()).await
 }
 
 pub(crate) async fn load_tmj(app: &AppState, source: Option<&MapSource>) -> Result<serde_json::Value, &'static str> {
@@ -92,13 +94,28 @@ pub(crate) async fn load_tmj(app: &AppState, source: Option<&MapSource>) -> Resu
 }
 
 /// MetaTagsBuilder for a bot (link previews): the map's `mapName` and `mapDescription`.
-pub async fn tmj_of_page(app: &AppState, room_url: &str) -> Option<serde_json::Value> {
-    let rel = local_admin::wam_path(room_url);
-    let wam = match &rel {
-        Some(rel) => Some(Wam::parse(&app.storage.read(rel).await?)?),
-        None => None,
+pub async fn tmj_of_page(
+    app: &AppState,
+    room_url: &str,
+    map_details: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    // The page already fetched Admin details. A failed lookup must not fall back to another tenant.
+    let local;
+    let details = match map_details {
+        Some(details) => details,
+        None if app.admin.is_some() => return None,
+        None => {
+            local = local_admin::map_details(&app.config, room_url);
+            &local
+        }
     };
-    tmj(app, room_url, rel.as_deref().zip(wam.as_ref())).await.ok()
+    if details["mapUrl"].is_string() {
+        return tmj_from_details(app, details, None).await.ok();
+    }
+    details["wamUrl"].as_str()?;
+    let path = map_ref(app, room_url, details)?.path;
+    let wam = Wam::parse(&app.storage.read(&path).await?)?;
+    tmj_from_details(app, details, Some((&path, &wam))).await.ok()
 }
 
 async fn fetch(app: &AppState, url: &str) -> Option<Vec<u8>> {
@@ -121,20 +138,6 @@ async fn fetch(app: &AppState, url: &str) -> Option<Vec<u8>> {
         }
     };
     (bytes.len() <= MAX_MAP).then(|| bytes.to_vec())
-}
-
-fn normalize(dir: &str, rel: &str) -> String {
-    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
-    for p in rel.split('/') {
-        match p {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            p => parts.push(p),
-        }
-    }
-    parts.join("/")
 }
 
 /// MapFetcher.isLocalUrl: `localhost`, `*.localhost`, or a name with an address that is not public unicast.
@@ -190,6 +193,53 @@ pub(crate) fn is_public_unicast(ip: IpAddr) -> bool {
 mod tests {
     use super::*;
 
+    use crate::config::{Config, Env};
+
+    #[test]
+    fn stored_tiled_sources_resolve_encoded_urls_once_and_ignore_query_and_fragment() {
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let resolve = |reference| {
+            let wam = Wam::fresh(reference, b"{}");
+            source(&config, &serde_json::Value::Null, Some(("maps/100%20/sub/main.wam", &wam)))
+        };
+        for (reference, key) in [
+            ("../t.tmj", "maps/100%20/t.tmj"),
+            ("./Team%20Room.tmj?v=2#start", "maps/100%20/sub/Team Room.tmj"),
+            ("../a%2520b%23c.tmj", "maps/100%20/a%20b#c.tmj"),
+            ("/shared/Team%20Room.tmj", "shared/Team Room.tmj"),
+        ] {
+            assert_eq!(resolve(reference), Some(MapSource::Storage(key.into())), "{reference}");
+        }
+    }
+
+    #[test]
+    fn tiled_urls_cannot_replace_the_tenant_directory() {
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("USE_DOMAIN_NAME_IN_PATH".into(), "true".into()),
+                ("PATH_PREFIX".into(), "/storage".into()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let resolve = |reference| {
+            crate::map_storage::tiled_key(
+                &config,
+                "team.test/maps/main.wam",
+                Some("https://team.test/storage/maps/main.wam"),
+                reference,
+            )
+        };
+        assert_eq!(resolve("https://team.test/storage/shared.tmj?v=4").as_deref(), Some("team.test/shared.tmj"));
+        assert_eq!(resolve("../shared.tmj").as_deref(), Some("team.test/shared.tmj"));
+        assert_eq!(resolve("/storage/shared.tmj").as_deref(), Some("team.test/shared.tmj"));
+        assert_eq!(resolve("../../../other.test/a.tmj").as_deref(), Some("team.test/other.test/a.tmj"));
+        for reference in ["https://other.test/a.tmj", "//other.test/a.tmj", "a%2Fb.tmj", "a%5Cb.tmj"] {
+            assert_eq!(resolve(reference), None, "{reference}");
+        }
+    }
+
     #[tokio::test]
     async fn local_and_private_addresses_are_local_public_ones_are_not() {
         for url in [
@@ -206,6 +256,5 @@ mod tests {
         }
         assert!(!is_local("http://8.8.8.8/a.json").await);
         assert!(!is_local("http://[2a00:1450::1]/a.json").await);
-        assert_eq!(normalize("maps/sub", "../t.tmj"), "maps/t.tmj");
     }
 }

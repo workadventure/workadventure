@@ -485,7 +485,8 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         None => None,
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
-    let source = room_map::source(&details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
+    let source =
+        room_map::source(&app.config, &details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
     let VariableReload { source, defs, saved, redis_recovery, .. } =
         VariableReload::load(&app, &url, MapEpoch(0), source).await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
@@ -715,11 +716,16 @@ impl RoomActor {
     pub(super) fn spawn_variable_reload(&mut self) {
         self.vars_loaded = std::time::Instant::now();
         let (app2, url2) = (self.app.clone(), self.url.clone());
-        let wam = self.map.as_ref().and_then(|m| Some((m.rel.clone(), m.wam.clone()?)));
         let epoch = self.map_epoch;
+        let stored = self.map.as_ref().and_then(|map| {
+            let wam = map.wam.as_ref()?;
+            Some(room_map::source(&app2.config, &self.details, Some((&map.rel, wam))))
+        });
         self.map_reload.spawn(async move {
-            let details = if wam.is_none() { room_map::details(&app2, &url2).await } else { serde_json::Value::Null };
-            let source = room_map::source(&details, wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam)));
+            let source = match stored {
+                Some(source) => source,
+                None => room_map::source(&app2.config, &room_map::details(&app2, &url2).await, None),
+            };
             VariableReload::load(&app2, &url2, epoch, source).await
         });
     }
