@@ -709,10 +709,6 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 continue;
             }
         };
-        if matches!(cmd, RoomCmd::Join { .. }) {
-            // A player session now owns the room. Short-lived listeners do not replace the API hold.
-            a.api_hold = None;
-        }
         a.handle(cmd).await;
         a.metrics();
     }
@@ -1045,6 +1041,10 @@ impl RoomActor {
                 player_variables: snapshot,
             },
         );
+        // A cancelled join or a rejected snapshot never hands the saved state to a player.
+        if joining.joined_at().is_some() {
+            self.api_hold = None;
+        }
         if let Some(owner) = player_variables {
             self.owners.insert(joined.user_id, owner);
         }

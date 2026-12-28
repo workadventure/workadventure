@@ -493,6 +493,11 @@ retention period of a saved value. The Redis test
 `cancelled_room_api_calls_still_persist_queued_writes_in_order_after_a_map_reload`
 drops both reply channels and disconnects the last player with retention disabled.
 
+The room releases its API hold when a joining session accepts the initial snapshot.
+A cancelled join or a full outgoing queue leaves the original deadline intact.
+`only_a_completed_join_takes_over_a_room_api_save` covers both failures and checks
+that a successful join followed by departure still releases the room.
+
 With `PUBLIC_MAP_STORAGE_URL` configured and no Admin, the Room API reads the
 stored Tiled map for a direct `/~/maps/Office%20A.tmj` room. The browser still
 redirects to the matching WAM. `direct_tmj_rooms_use_stored_variable_declarations`

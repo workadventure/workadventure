@@ -682,6 +682,71 @@ mod tests {
         assert!(session.joined.notified().now_or_never().is_none());
     }
 
+    #[tokio::test]
+    async fn only_a_completed_join_takes_over_a_room_api_save() {
+        use crate::config::{Config, Env};
+        use crate::room_actor::{RoomApiCmd, RoomCmd, get_or_spawn};
+        use wa_core::{geometry::Viewport, room::JoinRequest};
+
+        let url = "http://play.test/~/maps/room-api.wam";
+        enum Join {
+            Cancelled,
+            SnapshotRejected,
+            Completed,
+        }
+        for outcome in [Join::Cancelled, Join::SnapshotRejected, Join::Completed] {
+            let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+            let state = crate::AppState::new(config);
+            let room = get_or_spawn(&state, url);
+            let (reply, saved) = oneshot::channel();
+            room.send(RoomCmd::Api(RoomApiCmd::Save {
+                room: room.clone(),
+                name: "score".into(),
+                value: "7".into(),
+                reply,
+            }))
+            .await
+            .unwrap();
+            saved.await.unwrap().unwrap();
+
+            let (session, _commands, _ended) = test_session(BatchTiming::DEFAULT);
+            match outcome {
+                Join::Cancelled => session.end(),
+                Join::SnapshotRejected => {
+                    for _ in 0..Limits::default().max_frames {
+                        session.outbox.push(Frame::Direct(Bytes::new())).unwrap();
+                    }
+                    assert!(!session.is_disconnecting());
+                }
+                Join::Completed => {}
+            }
+            room.send(RoomCmd::Join {
+                session: session.clone(),
+                request: JoinRequest {
+                    profile: Default::default(),
+                    position: Default::default(),
+                    availability: Default::default(),
+                    viewport: Viewport { left: 0, top: 0, right: 640, bottom: 480 },
+                    chat_id: None,
+                    variables: Default::default(),
+                },
+                player_variables: None,
+            })
+            .await
+            .unwrap();
+            room.send(RoomCmd::Leave { session: session.clone() }).await.unwrap();
+            // Wait for the actor to process both commands before releasing the test handle.
+            let (reply, read) = oneshot::channel();
+            room.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
+            assert_eq!(read.await.unwrap().as_deref(), Some("7"));
+            assert_eq!(session.user_id().is_none(), matches!(outcome, Join::Cancelled));
+            let completed = matches!(outcome, Join::Completed);
+            assert_eq!(session.joined_at().is_some(), completed);
+            drop(room);
+            assert_eq!(state.rooms.get(url).is_some(), !completed);
+        }
+    }
+
     fn recording_sink() -> (WsSink, mpsc::UnboundedReceiver<Message>) {
         let (messages, received) = mpsc::unbounded_channel();
         (Box::new(RecordingSink { messages }), received)
