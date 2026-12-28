@@ -100,7 +100,14 @@ pub fn verify(secret: &str, token: &str) -> Result<Claims, InvalidToken> {
 
 /// The payload of a token signed with `secret`, which may carry no `exp` (the admin socket's).
 pub fn open_unexpiring(secret: &str, token: &str) -> Result<serde_json::Value, InvalidToken> {
-    open_with_expiry(secret, token, now(), false)
+    let now = now();
+    let payload = open_with_expiry(secret, token, now, false)?;
+    if let Some(nbf) = payload.get("nbf")
+        && nbf.as_f64().ok_or(InvalidToken)? > now as f64
+    {
+        return Err(InvalidToken);
+    }
+    Ok(payload)
 }
 
 /// The claims of a token signed with `secret`, expired or not (GET /map reads the user from it either way).
@@ -128,8 +135,8 @@ fn open_with_expiry(secret: &str, token: &str, now: u64, require_exp: bool) -> R
     m.update(signing_input.as_bytes());
     m.verify_slice(&decode(signature)?).map_err(|_| InvalidToken)?;
     let payload: serde_json::Value = serde_json::from_slice(&decode(payload)?).map_err(|_| InvalidToken)?;
-    let expired = match payload["exp"].as_u64() {
-        Some(exp) => exp <= now,
+    let expired = match payload.get("exp") {
+        Some(exp) => exp.as_f64().ok_or(InvalidToken)? <= now as f64,
         None => require_exp,
     };
     if expired {

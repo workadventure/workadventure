@@ -3,12 +3,14 @@
 //! message}, jwt}` in; `MemberJoin`, `MemberLeave` and `Error` out. The JWT, signed with ADMIN_SOCKETS_TOKEN,
 //! lists the rooms it may watch (`authorizedRoomIds`).
 
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::AppState;
@@ -33,16 +35,31 @@ struct CloseError {
     reason: &'static str,
 }
 
-fn authorize_rooms(authorized: &[&str], asked: &[&str]) -> Result<(), CloseError> {
-    let refused: Vec<&str> = asked.iter().copied().filter(|r| !authorized.contains(r)).collect();
-    if !refused.is_empty() {
-        return Err(CloseError {
-            code: 1008,
-            error: format!("Admin socket refused, listening of: {}", json!(refused)),
-            reason: "Access refused",
-        });
-    }
-    Ok(())
+#[derive(Deserialize)]
+struct AdminCommand {
+    jwt: String,
+    #[serde(flatten)]
+    action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "lowercase", rename_all_fields = "camelCase")]
+enum Action {
+    Listen { room_ids: Vec<String> },
+    Banned { world: String, message: Ban },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Ban {
+    user_uuid: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminClaims {
+    authorized_room_ids: Vec<String>,
 }
 
 async fn handle_incoming_message(
@@ -51,7 +68,7 @@ async fn handle_incoming_message(
     secret: &str,
     tx: &mpsc::Sender<String>,
     overflow: &watch::Sender<()>,
-    rooms: &mut Vec<RoomHandle>,
+    rooms: &mut HashMap<String, RoomHandle>,
 ) -> ControlFlow<Option<CloseError>> {
     let text = match incoming {
         Some(Ok(Message::Text(t))) => t.to_string(),
@@ -59,53 +76,53 @@ async fn handle_incoming_message(
         Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return ControlFlow::Break(None),
         Some(Ok(_)) => return ControlFlow::Continue(()),
     };
-    let Ok(message) = serde_json::from_str::<Value>(&text) else {
+    let Ok(command) = serde_json::from_str::<AdminCommand>(&text) else {
         return ControlFlow::Break(Some(CloseError {
             code: 1007,
             error: "Invalid message received! The connection has been closed.".to_owned(),
             reason: "Invalid message received!",
         }));
     };
-    let valid = message["jwt"].is_string()
-        && match message["event"].as_str() {
-            Some("listen") => message["roomIds"].as_array().is_some_and(|r| r.iter().all(Value::is_string)),
-            Some("banned") => message["world"].is_string() && message["message"]["userUuid"].is_string(),
-            _ => false,
-        };
-    if !valid {
-        return ControlFlow::Break(Some(CloseError {
-            code: 1007,
-            error: "Invalid message received! The connection has been closed.".to_owned(),
-            reason: "Invalid message received!",
-        }));
-    }
-    let Ok(claims) = jwt::open_unexpiring(secret, message["jwt"].as_str().unwrap_or_default()) else {
+    let Some(claims) = jwt::open_unexpiring(secret, &command.jwt)
+        .ok()
+        .and_then(|value| serde_json::from_value::<AdminClaims>(value).ok())
+    else {
         return ControlFlow::Break(Some(CloseError {
             code: 1008,
             error: "Admin socket access refused! The connection has been closed.".to_owned(),
             reason: "Access refused",
         }));
     };
-    let authorized: Vec<&str> =
-        claims["authorizedRoomIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if message["event"] == "listen" {
-        let asked: Vec<&str> = message["roomIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if let Err(err) = authorize_rooms(&authorized, &asked) {
-            return ControlFlow::Break(Some(err));
+    match command.action {
+        Action::Listen { room_ids } => {
+            let authorized: HashSet<_> = claims.authorized_room_ids.into_iter().collect();
+            let refused: Vec<_> = room_ids.iter().filter(|id| !authorized.contains(*id)).collect();
+            if !refused.is_empty() {
+                return ControlFlow::Break(Some(CloseError {
+                    code: 1008,
+                    error: format!("Admin socket refused, listening of: {}", json!(refused)),
+                    reason: "Access refused",
+                }));
+            }
+            let mut seen = HashSet::new();
+            for id in room_ids.iter().filter(|id| seen.insert(*id)) {
+                let room = rooms.entry(id.clone()).or_insert_with(|| room_actor::get_or_spawn(state, id));
+                let _ = room.send(RoomCmd::AdminListen { tx: tx.clone(), overflow: overflow.clone() }).await;
+            }
         }
-        for room_id in asked {
-            let room = room_actor::get_or_spawn(state, room_id);
-            let _ = room.send(RoomCmd::AdminListen { tx: tx.clone(), overflow: overflow.clone() }).await;
-            rooms.push(room);
-        }
-    } else {
-        // Every authorized room of that world (the slug of /@/<org>/<world>/<room>).
-        let world = message["world"].as_str().unwrap_or_default();
-        let uuid = message["message"]["userUuid"].as_str().unwrap_or_default().to_owned();
-        let reason = message["message"]["message"].as_str().unwrap_or_default().to_owned();
-        for room_id in authorized.iter().filter(|r| r.split('/').nth(5) == Some(world)) {
-            if let Some(room) = state.rooms.get(room_id) {
-                let _ = room.send(RoomCmd::Kick { banned: true, uuid: uuid.clone(), reason: reason.clone() }).await;
+        Action::Banned { world, message } => {
+            for id in claims.authorized_room_ids {
+                if id.split('/').nth(5) == Some(&world)
+                    && let Some(room) = state.rooms.get(&id)
+                {
+                    let _ = room
+                        .send(RoomCmd::Kick {
+                            banned: true,
+                            uuid: message.user_uuid.clone(),
+                            reason: message.message.clone(),
+                        })
+                        .await;
+                }
             }
         }
     }
@@ -116,7 +133,7 @@ async fn run(mut socket: WebSocket, state: AppState, secret: String) {
     let (tx, mut events) = mpsc::channel::<String>(1000);
     let (overflow, mut overflowed) = watch::channel(());
     // The rooms watched, kept alive while the socket is.
-    let mut rooms = Vec::new();
+    let mut rooms = HashMap::new();
     loop {
         tokio::select! {
             incoming = socket.recv() => {

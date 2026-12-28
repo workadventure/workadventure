@@ -27,6 +27,8 @@ impl RoomActor {
                 }
             },
             RoomCmd::AdminListen { tx, overflow } => {
+                // Re-listening refreshes the snapshot and replaces this socket's previous subscription.
+                self.admins.retain(|listener| !listener.tx.is_closed() && !listener.tx.same_channel(&tx));
                 let snapshot = self.sessions.values().map(|s| {
                     let name = s
                         .user_id()

@@ -677,6 +677,32 @@ async fn each_tenant_has_its_own_maps_under_the_same_paths() {
 }
 
 #[tokio::test]
+async fn admin_socket_rejects_incomplete_commands_and_invalid_room_claims() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::Message;
+    let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_SOCKETS_TOKEN", "sockets-secret")]).await.0;
+    let url = format!("{}/ws/admin/rooms", server.replacen("http", "ws", 1));
+    let room = "http://play.test/@/acme/world/lobby";
+    let listen = json!({"event":"listen","roomIds":[room]});
+    let valid = json!({"authorizedRoomIds":[room]});
+    let incomplete = json!({"event":"banned","world":"world","message":{"userUuid":"bob"}});
+    for (claims, mut command, code) in [
+        (valid, incomplete, 1007),
+        (json!({"authorizedRoomIds":[room, 7]}), listen.clone(), 1008),
+        (json!({"authorizedRoomIds":[room],"exp":"invalid"}), listen.clone(), 1008),
+        (json!({"authorizedRoomIds":[room],"nbf":4_000_000_000u64}), listen, 1008),
+    ] {
+        command["jwt"] = json!(wa_server::jwt::sign("sockets-secret", &claims));
+        let (mut admin, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        admin.send(Message::Text(command.to_string().into())).await.unwrap();
+        assert_eq!(next(&mut admin).await["type"], "Error");
+        let close = tokio::time::timeout(WAIT, admin.next()).await.unwrap();
+        assert!(matches!(close,Some(Ok(Message::Close(Some(f)))) if u16::from(f.code)==code));
+    }
+}
+
+#[tokio::test]
 async fn the_admin_socket_watches_rooms_and_bans_from_a_whole_world() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -688,13 +714,16 @@ async fn the_admin_socket_watches_rooms_and_bans_from_a_whole_world() {
     let (mut admin, _) = tokio_tungstenite::connect_async(&ws).await.unwrap();
     let jwt = wa_server::jwt::sign("sockets-secret", &serde_json::json!({"authorizedRoomIds": [room]}));
     let listen = serde_json::json!({"event": "listen", "roomIds": [room], "jwt": jwt}).to_string();
-    admin.send(Message::Text(listen.into())).await.unwrap();
+    admin.send(Message::Text(listen.clone().into())).await.unwrap();
     // Who is there already, then who comes.
     let first = next(&mut admin).await;
     assert_eq!(
         (first["type"].as_str(), first["data"]["name"].as_str(), first["data"]["roomId"].as_str()),
         (Some("MemberJoin"), Some("Alice"), Some(room))
     );
+    // A repeated listen refreshes the snapshot but must leave only one live subscription.
+    admin.send(Message::Text(listen.into())).await.unwrap();
+    assert_eq!(next(&mut admin).await, first);
     let (_bob, mut ib) = bot(&server, room, "Bob", 3000, 3000).await;
     let second = next(&mut admin).await;
     assert_eq!(second["data"]["name"], "Bob");
