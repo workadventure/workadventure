@@ -450,6 +450,24 @@ fn a_fifth_user_moves_the_bubble_to_livekit_and_it_comes_back_after_a_quiet_dela
 }
 
 #[test]
+fn a_rejoin_during_fallback_reuses_the_livekit_room() {
+    let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
+    space.leave("e", &mut events);
+    clock.0.store(20_000, Ordering::SeqCst);
+    space.tick(&mut events);
+    assert_eq!(space.comm(), Comm::WebRtc);
+    events.take();
+    clock.0.store(22_000, Ordering::SeqCst);
+    enter(&mut space, &mut events, "e");
+    assert_eq!(space.comm(), Comm::Livekit);
+    clock.0.store(27_000, Ordering::SeqCst);
+    space.tick(&mut events);
+    let messages = events.take();
+    assert_eq!(messages.iter().filter(|(_, e)| e == "LivekitInvite").count(), 5);
+    assert!(!messages.iter().any(|(_, e)| e.starts_with("room ")), "{messages:?}");
+}
+
+#[test]
 fn slice_b_avatar_textures_are_bounded_and_serialize_in_order() {
     assert!(AvatarTextures::new(Vec::new()).is_none());
 

@@ -117,7 +117,7 @@ impl Space {
 
     /// StateLifecycleManager.transitionTo.
     pub(super) fn switch_to(&mut self, next: Comm, sink: &mut impl SpaceSink) {
-        self.finish_switch(sink);
+        self.finish_switch(next, sink);
         let old = self.comm;
         for m in &self.members {
             emit(sink, &[m.space_user_id.as_str()], SpaceEvent::Switch(m, next));
@@ -126,7 +126,6 @@ impl Space {
         match next {
             Comm::Livekit => {
                 self.invited.clear();
-                self.room_open = false;
                 self.livekit_reconcile(sink);
             }
             Comm::WebRtc => {
@@ -145,7 +144,7 @@ impl Space {
     }
 
     /// finalizeSwitchMessage to everyone: the previous strategy is gone.
-    pub(super) fn finish_switch(&mut self, sink: &mut impl SpaceSink) {
+    fn finish_switch(&mut self, next: Comm, sink: &mut impl SpaceSink) {
         let Some((old, _)) = self.finalize.take() else { return };
         for m in &self.members {
             emit(sink, &[m.space_user_id.as_str()], SpaceEvent::FinalizeSwitch(m, old));
@@ -158,7 +157,9 @@ impl Space {
             }
             Comm::Livekit => {
                 self.invited.clear();
-                if std::mem::take(&mut self.room_open) {
+                // A rejoin during fallback needs fresh invitations to the same room.
+                // A delayed delete here would disconnect the returning publishers.
+                if next != Comm::Livekit && std::mem::take(&mut self.room_open) {
                     sink.emit(&[], SpaceEvent::LivekitRoom(false));
                 }
             }
@@ -175,7 +176,7 @@ impl Space {
     pub fn tick(&mut self, sink: &mut impl SpaceSink) {
         let now = self.clock.now_ms();
         if self.finalize.is_some_and(|(_, at)| at <= now) {
-            self.finish_switch(sink);
+            self.finish_switch(self.comm, sink);
         }
         if self.back_to_webrtc_at.is_some_and(|at| at <= now) {
             self.back_to_webrtc_at = None;
