@@ -22,13 +22,13 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 
 ---
 
-## 1. Specs Playwright (`tests/tests`, 66 fichiers, ~290 tests)
+## 1. Specs Playwright (`tests/tests`)
 
 | Spec(s) | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | J1 + J2 : AvailabilityStatus, camera_order, error_pages, meeting, oidc, reconnect, say_bubbles, scripting_moveto, userlist, webrtc_reconnection, raise-hand, raise-hand-megaphone, map_editor_megaphone_speaker_zone, chat/proximityChatPoll, scripting_spaces | connexion, déplacements, bulles, P2P, spaces, état de space, megaphone | `validé` | non-régression J3a : 68 réussis, 2 sautés, 0 échec (`userlist` « Send Message » passe, échoue en TS) | — | rejouer à chaque tranche |
 | Area and entity properties | WAM editor schema | `partiel` | `properties_follow_the_map_editor_schemas`, `optional_room_fields_can_be_missing_but_not_null`, `patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps`, `patch_resolves_editor_defaults_before_testing_or_replacing_fields` | PATCH applies Zod 3 defaults to area and entity properties before resolving operation paths. Typed optional Jitsi, LiveKit and Matrix fields reject null. Area updates preserve stored server data for omitted or empty editor values. Matrix still requires an object when server data is present. | Replay J3a. |
-| J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | Historical Chromium run | [JOURNAL.md](JOURNAL.md) at `f40a6b41a` records 71 passed, 1 skipped (Klaxoon), 0 failed. The TS reference passed 67. | `map_editor_open_website:29` passed twice on replay. The original cause remains unknown. | Replay on the current build. |
+| J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | Historical Chromium run | [JOURNAL.md](JOURNAL.md) at `f40a6b41a` records 71 passed, 1 skipped (Klaxoon), 0 failed. The TS reference passed 67. | `map_editor_open_website:29` passed twice on replay. The original cause remains unknown. | See the focused editor replay below. The full historical batch was not repeated. |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` sauf une ligne | 39 tests : 38 réussis (`metadata` rejouée après correction : 2/2) ; réf. TS 35 réussis, 7 échecs connus | `report_issue:7` : bouton conditionné à `SENTRY_DSN_FRONT`, absent de l'environnement de la stack (environnement, échoue aussi en TS) | — |
 | variables.spec | Persisted variables and changed maps | `validé` (Chromium, isolated Compose) | Alice and Bob saw the new variable after the map changed. Both server recreations loaded the value stored before restart. | The browser runner used a restricted command bridge to the isolated stack. | Run the GitHub Actions stack with its regular Compose overrides. |
 | J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | `validé` sauf deux lignes | Chromium : livekit 5/5, map_editor_livekit 2/3, screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 1/2 ; réf. TS 19/20 | `map_editor_livekit:62` : POST en dur sur `api.workadventure.localhost:80` (environnement) ; `scripting_audio_stream:101` : échec connu TS (@scripting) ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
@@ -36,6 +36,33 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `validé` (Chromium) | Chromium passed Japanese IME composition, unsupported browser, French settings, action bar resizing with OpenID enabled, cowebsite resizing and the desktop installation menu. Mobile Chromium passed the simulated install prompt. The manifest from the compiled HTML preserved the port, encoded slash and nested query parameters. | Mobile and desktop use different installation flows. | Check installation on a physical device. |
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
 | mobile/* (4 files) | parcours mobiles | `partiel` | Both touch navigation cases, three iframe controls and a three-person conversation passed on emulated Pixel 5. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Check mobile OIDC and Jitsi. |
+
+### Editor and sign-in checks on Rust (2026-12-28)
+
+All 26 selected cases passed across 27 runs. The Linux run used the compiled frontend and Rust server from `380e5468d` (API `ea1029f2`),
+Playwright 1.65.0, Chromium 156, the project's OIDC mock 0.7.0 and Synapse 1.140.0.
+The browser used fake media devices. The server served its local frontend and used disk
+storage. Redis was disabled. The test host served the repository iframe with the frontend
+URL substituted for the PHP expression. These checks cover local sign-in with a test
+provider. The private SaaS Admin and production identity provider remain unverified.
+
+The area iframe test passed twice. It checked the warning before granting API access and
+the resulting chat message after granting it. The entity test opened a new tab on both
+activations. Drawing and highlighting areas passed, as did all three OIDC tests, including
+the second login prompt after logout and sign-in through the scripting API.
+
+All 14 area rights cases passed, covering access by role, object edits, personal area
+claims and restricted spawn points. The visibility and search cases passed. The exit
+test verified the destination URL fragment, player coordinates and online status.
+
+To replay from `tests/`, use the Rust stack with OIDC, Matrix and the test maps. Prepare
+`map-storage/tests/assets.zip` with `dev/dev assets rust` from the repository root first.
+
+```sh
+npx playwright test --project=chromium --workers=1 --repeat-each=2 tests/map_editor/map_editor_open_website.spec.ts:29
+npx playwright test --project=chromium --workers=1 tests/map_editor/map_editor_open_website.spec.ts:310 tests/map_editor/map_editor_draw_area.spec.ts tests/map_editor/map_editor_highlight.spec.ts tests/oidc.spec.ts
+npx playwright test --project=chromium --workers=1 tests/map_editor/map_editor_area_rights.spec.ts tests/map_editor/map_editor_searchable.spec.ts tests/map_editor/map_editor_visibility.spec.ts tests/map_editor/map_editor_start_exit.spec.ts
+```
 
 ### Chromium checks against the compiled frontend (2026-12-27)
 
