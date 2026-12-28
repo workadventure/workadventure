@@ -682,6 +682,9 @@ They never select a different tenant's storage directory. Private networks requi
 `STORE_VARIABLES_FOR_LOCAL_MAPS`. The 50 MiB limit applies while streaming, even without
 a content length. Admin metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
 links encode physical names such as `Café + #1%20.tmj` so the browser opens the original file.
+The exit editor prefers an exact room URL. If a saved local exit uses a raw file name,
+it also checks the encoded path to select the destination and load its start areas.
+Opening the editor preserves the stored URL. See `ExitPropertyEditor.test.ts`.
 A valid local storage alias such as `/~/lobby.json` can request the room list. External rooms
 and malformed storage paths cannot. Local WAM file operations still require the `.wam` suffix.
 
