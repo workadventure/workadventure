@@ -708,7 +708,7 @@ fn a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked() 
         let follower = join(&mut room, &mut log, "follower", at(130, 100));
         let nearby = join(&mut room, &mut log, "nearby", at(300, 100));
         let group = room.user(leader).unwrap().group.unwrap();
-        room.confirm_follow(follower, leader);
+        room.confirm_follow(follower, leader, &mut log);
         room.lock_group(leader, locked, &mut log);
         log.take();
         room.move_user(leader, at(280, 100), &mut log);
@@ -728,7 +728,7 @@ fn a_silent_leaders_follower_does_not_pull_the_bubble_away_from_a_late_arrival()
         let follower = join(&mut room, &mut log, "follower", at(130, 100));
         let other = join(&mut room, &mut log, "other", at(100, 100));
         let group = room.user(other).unwrap().group.unwrap();
-        room.confirm_follow(follower, leader);
+        room.confirm_follow(follower, leader, &mut log);
         room.update_details(
             leader,
             DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
@@ -755,7 +755,7 @@ fn a_silent_leader_leaving_ends_audio_for_a_distant_follower() {
     let leader = join(&mut room, &mut log, "leader", at(100, 100));
     let follower = join(&mut room, &mut log, "follower", at(130, 100));
     let other = join(&mut room, &mut log, "other", at(100, 100));
-    room.confirm_follow(follower, leader);
+    room.confirm_follow(follower, leader, &mut log);
     room.update_details(
         leader,
         DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
@@ -776,8 +776,8 @@ fn a_bubble_of_only_followers_uses_their_midpoint_when_the_leader_goes_silent() 
     let first = join(&mut room, &mut log, "first", at(130, 100));
     let second = join(&mut room, &mut log, "second", at(110, 100));
     let group = room.user(leader).unwrap().group.unwrap();
-    room.confirm_follow(first, leader);
-    room.confirm_follow(second, leader);
+    room.confirm_follow(first, leader, &mut log);
+    room.confirm_follow(second, leader, &mut log);
     room.update_details(
         leader,
         DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
@@ -792,7 +792,7 @@ fn a_distant_follower_keeps_audio_and_the_bubble_reappears_at_the_leader() {
     let mut log = Log::default();
     let leader = join(&mut room, &mut log, "leader", at(100, 100));
     let follower = join(&mut room, &mut log, "follower", at(130, 100));
-    room.confirm_follow(follower, leader);
+    room.confirm_follow(follower, leader, &mut log);
     log.take();
 
     room.move_user(follower, at(300, 100), &mut log);
@@ -820,7 +820,7 @@ fn either_player_can_end_distant_audio_without_moving_again() {
         let mut log = Log::default();
         let leader = join(&mut room, &mut log, "leader", at(100, 100));
         let follower = join(&mut room, &mut log, "follower", at(130, 100));
-        room.confirm_follow(follower, leader);
+        room.confirm_follow(follower, leader, &mut log);
         room.move_user(follower, at(300, 100), &mut log);
         assert_eq!(room.group_count(), 1);
         log.take();
@@ -835,13 +835,52 @@ fn either_player_can_end_distant_audio_without_moving_again() {
 }
 
 #[test]
+fn leaving_a_follow_chain_rechecks_the_remaining_bubble_without_another_move() {
+    for (x, stays) in [(130, true), (500, false)] {
+        let mut room = room();
+        let mut log = Log::default();
+        let leader = join(&mut room, &mut log, "leader", at(100, 100));
+        let follower = join(&mut room, &mut log, "follower", at(130, 100));
+        let other = join(&mut room, &mut log, "other", at(120, 100));
+        room.confirm_follow(follower, leader, &mut log);
+        room.move_user(follower, at(x, 100), &mut log);
+        assert_eq!(room.group_members(leader).len(), 3);
+        log.take();
+        room.leave(leader, &mut log);
+        assert_eq!(room.group_count(), usize::from(stays));
+        for user in [other, follower] {
+            assert_eq!(
+                log.for_user(user).iter().filter(|event| event.starts_with("leaveSpace")).count(),
+                usize::from(!stays)
+            );
+        }
+    }
+}
+
+#[test]
+fn switching_leaders_releases_followers_of_the_previous_leader() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let follower = join(&mut room, &mut log, "follower", at(130, 100));
+    let other = join(&mut room, &mut log, "other", at(120, 100));
+    room.confirm_follow(follower, leader, &mut log);
+    room.move_user(follower, at(500, 100), &mut log);
+    log.take();
+    room.confirm_follow(leader, other, &mut log);
+    assert!(room.group_members(follower).is_empty());
+    assert_eq!(room.group_members(other), [leader, other]);
+    assert!(log.for_user(follower).iter().any(|event| event.starts_with("leaveSpace")));
+}
+
+#[test]
 fn a_leader_walking_away_from_a_third_player_keeps_the_original_space() {
     let mut room = room();
     let mut log = Log::default();
     let leader = join(&mut room, &mut log, "leader", at(100, 100));
     let follower = join(&mut room, &mut log, "follower", at(130, 100));
     let other = join(&mut room, &mut log, "other", at(120, 100));
-    room.confirm_follow(follower, leader);
+    room.confirm_follow(follower, leader, &mut log);
     room.move_user(leader, at(300, 100), &mut log);
     assert_eq!(room.group(1).unwrap().users, [follower, leader]);
     assert!(room.group_members(other).is_empty());
@@ -860,7 +899,7 @@ fn a_leader_splits_a_full_bubble_into_two_parties() {
     let follower = join(&mut room, &mut log, "follower", at(130, 100));
     let a = join(&mut room, &mut log, "a", at(120, 100));
     let b = join(&mut room, &mut log, "b", at(110, 100));
-    room.confirm_follow(follower, leader);
+    room.confirm_follow(follower, leader, &mut log);
     room.move_user(leader, at(300, 100), &mut log);
     assert_eq!(room.group(1).unwrap().users, [a, b]);
     assert_eq!(room.group(2).unwrap().users, [leader, follower]);

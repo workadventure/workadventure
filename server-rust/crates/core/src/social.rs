@@ -29,10 +29,6 @@ impl Follows {
         self.following.contains_key(&user)
     }
 
-    pub(crate) fn followers_of(&self, leader: UserId) -> impl Iterator<Item = UserId> + '_ {
-        self.followers.get(&leader).into_iter().flatten().copied()
-    }
-
     pub fn has_followers(&self, leader: UserId) -> bool {
         self.followers.get(&leader).is_some_and(|f| !f.is_empty())
     }

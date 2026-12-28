@@ -1030,6 +1030,47 @@ async fn following_respects_silence_and_stops_distant_audio_on_abort() {
 }
 
 #[tokio::test]
+async fn a_departing_leader_ends_distant_audio_for_both_remaining_clients() {
+    use pb::client_to_server_message::Message as M;
+    let server = start().await;
+    let room = "http://play.test/follow-departure";
+    let (alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, room, "Bob", 130, 100).await;
+    let (_carol, mut c) = bot(&server, room, "Carol", 120, 100).await;
+    let joined = |m: &Incoming| match m {
+        Incoming::Top(Top::JoinSpaceRequestMessage(r)) => Some(r.space_name.clone()),
+        _ => None,
+    };
+    let space = b.expect(WAIT, joined).await.unwrap();
+    assert_eq!(c.expect(WAIT, joined).await.unwrap(), space);
+    let (leader, follower) = (alice.user_id, bob.user_id);
+    bob.send(M::FollowConfirmationMessage(pb::FollowConfirmationMessage { leader, follower })).await.unwrap();
+    a.expect(WAIT, |m| {
+        matches!(m, Incoming::Top(Top::FollowConfirmationMessage(r)) if r.follower == follower).then_some(())
+    })
+    .await
+    .unwrap();
+    bob.move_to(500, 100, false, SCREEN).await.unwrap();
+    c.expect(WAIT, |m| match m {
+        Incoming::Sub(Sub::UserMovedMessage(u)) if u.user_id == follower && u.position.as_ref()?.x == 500 => Some(()),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    let left = |m: &Incoming| {
+        matches!(m, Incoming::Top(Top::LeaveSpaceRequestMessage(r)) if r.space_name == space).then_some(())
+    };
+    assert!(!c.seen().iter().any(|m| left(m).is_some()));
+    alice.close().await;
+    b.expect(WAIT, |m| matches!(m, Incoming::Top(Top::FollowAbortMessage(r)) if r.leader == leader).then_some(()))
+        .await
+        .unwrap();
+    for inbox in [&mut b, &mut c] {
+        inbox.expect(WAIT, left).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn file_offers_use_the_senders_name_and_avatar() {
     use pb::private_space_event::Event::ProximityFileTransferOffer;
     let server = start().await;

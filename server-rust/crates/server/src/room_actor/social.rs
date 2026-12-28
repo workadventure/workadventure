@@ -21,7 +21,8 @@ impl RoomActor {
             }
             Social::FollowConfirmation(m) => {
                 if self.room.user(m.leader).is_some() {
-                    send_follow(self.room.confirm_follow(me, m.leader), &self.sessions);
+                    let messages = self.room.confirm_follow(me, m.leader, &mut Fanout::new(&mut self.sessions));
+                    send_follow(messages, &self.sessions);
                 }
             }
             Social::FollowAbort(m) => {

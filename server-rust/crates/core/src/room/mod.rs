@@ -262,40 +262,39 @@ impl Room {
         Joined { user_id: id, replaced, duplicate }
     }
 
-    pub fn confirm_follow(&mut self, follower: UserId, leader: UserId) -> Vec<FollowMsg> {
-        self.follows.confirm(follower, leader, &self.group_members(follower))
+    pub fn confirm_follow(&mut self, follower: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
+        let messages = self.follows.confirm(follower, leader, &self.group_members(follower));
+        self.recheck_former_followers(&messages, sink);
+        messages
     }
 
     pub fn abort_follow(&mut self, sender: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
-        // The leader may have entered a silent zone while followers stayed in a bubble.
-        let affected: Vec<_> = self
-            .follows
-            .followers_of(leader)
-            .filter(|&id| sender == leader || sender == id)
-            .filter_map(|id| Some((id, self.users.get(&id)?.group?)))
-            .collect();
         let messages = self.follows.abort(sender, leader);
-        for (id, group) in affected {
-            if self.users[&id].group == Some(group) {
-                self.update_user_group(id, sink);
+        self.recheck_former_followers(&messages, sink);
+        messages
+    }
+
+    // A follow can hold a bubble together beyond its normal radius. Recheck each former
+    // follower once, even if the leader left the bubble earlier by entering a silent zone.
+    fn recheck_former_followers(&mut self, messages: &[FollowMsg], sink: &mut impl Sink) {
+        for &message in messages {
+            if let FollowMsg::Abort { to, follower, .. } = message
+                && to == follower
+                && self.users.get(&follower).is_some_and(|u| u.group.is_some())
+            {
+                self.update_user_group(follower, sink);
             }
         }
-        messages
     }
 
     pub fn leave(&mut self, id: UserId, sink: &mut impl Sink) {
         if !self.users.contains_key(&id) {
             return;
         }
-        for message in self.follows.left(id) {
+        let messages = self.follows.left(id);
+        for &message in &messages {
             if let FollowMsg::Abort { to, leader, follower } = message {
                 emit(sink, &[to], Event::FollowAbort { leader, follower });
-                if id == leader
-                    && let Some(group) = self.users.get(&follower).and_then(|user| user.group)
-                    && self.users[&id].group != Some(group)
-                {
-                    self.update_user_group(follower, sink);
-                }
             }
         }
         if self.users[&id].group.is_some() {
@@ -338,6 +337,7 @@ impl Room {
         if let Some(budgets) = &mut self.viewer_budgets {
             budgets.remove_viewer(id);
         }
+        self.recheck_former_followers(&messages, sink);
     }
 
     pub fn move_user(&mut self, id: UserId, position: Position, sink: &mut impl Sink) {
