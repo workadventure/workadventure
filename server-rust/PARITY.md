@@ -251,6 +251,12 @@ once at startup if present. Set `FRONT_ASSETS_DIRECTORY` to the root of a differ
 Keep the build separate from `STORAGE_DIRECTORY`. Overlapping paths fail configuration before
 either listener starts. With no local build, an internal-only asset URL still works as a proxy.
 API routes take precedence over files. A mismatched `API_VERSION_HASH` keeps `/ready` at 503.
+
+Both frontend proxies forward `Range` and `If-Range` and preserve `Accept-Ranges` and
+`Content-Range` from the asset server. `asset_proxy_preserves_byte_ranges_and_their_validators`
+and `AssetsProxy.test.ts` check a partial response (206), an unsatisfiable range (416)
+and a full response (200) when the validator is stale.
+
 The browser receives only the normalized pathname of `PUBLIC_MAP_STORAGE_URL`.
 Room links use its origin and path without query strings, fragments or duplicate trailing
 slashes. When the proxy strips the public mount and `PATH_PREFIX` is empty, WAM and Tiled
