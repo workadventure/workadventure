@@ -14,7 +14,7 @@ struct Tracked {
     rect: (f64, f64, f64, f64),
     lock: Option<String>,
     /// (property id, maxUsers).
-    max: Option<(String, u64)>,
+    max: Option<(String, f64)>,
 }
 
 impl Tracked {
@@ -38,6 +38,8 @@ impl AreaVariables {
     /// (AreaZoneTracker.emitEventsForUpdatedArea). Returns the variables that changed.
     pub fn track(&mut self, areas: &[Value], positions: impl Iterator<Item = (f64, f64)>) -> Vec<(VarKey, String)> {
         let num = |v: &Value| v.as_f64().unwrap_or(0.0);
+        let mut previous_limits: HashMap<_, _> =
+            self.tracked.drain(..).filter_map(|area| Some((area.id, area.max?))).collect();
         self.tracked = areas
             .iter()
             .filter_map(|a| {
@@ -45,7 +47,7 @@ impl AreaVariables {
                 let find = |t: &str| props.iter().find(|p| p["type"] == t);
                 let lock = find("lockableAreaPropertyData").and_then(|p| p["id"].as_str().map(str::to_owned));
                 let max = find("maxUsersInAreaPropertyData")
-                    .and_then(|p| Some((p["id"].as_str()?.to_owned(), p["maxUsers"].as_u64()?)));
+                    .and_then(|p| Some((p["id"].as_str()?.to_owned(), p["maxUsers"].as_f64()?)));
                 (lock.is_some() || max.is_some()).then(|| Tracked {
                     id: a["id"].as_str().unwrap_or_default().to_owned(),
                     rect: (num(&a["x"]), num(&a["y"]), num(&a["width"]), num(&a["height"])),
@@ -64,27 +66,38 @@ impl AreaVariables {
         let mut changes = Vec::new();
         for t in self.tracked.clone() {
             let (before, now) = (previous.get(&t.id).copied().unwrap_or(0), self.inside[&t.id]);
+            let changed = previous_limits.get(&t.id) != t.max.as_ref();
+            if let Some((prop, _)) = &t.max
+                && previous_limits.get(&t.id).is_some_and(|(old, _)| old == prop)
+            {
+                previous_limits.remove(&t.id);
+            }
+            let was_full = changed
+                && t.max.as_ref().is_some_and(|(prop, _)| self.get(&t.id, prop, "maxUsersReached") == Some("true"));
             let mut set = |prop: &str, key: &str, value: &str| {
                 if self.set(&t.id, prop, key, value) {
                     changes.push(((t.id.clone(), prop.to_owned(), key.to_owned()), value.to_owned()));
                 }
             };
-            if now < before {
-                if let Some(lock) = &t.lock
-                    && now == 0
-                {
-                    set(lock, "lock", "false");
-                }
-                if let Some((prop, max)) = &t.max
-                    && now < *max
-                {
+            if now < before
+                && now == 0
+                && let Some(lock) = &t.lock
+            {
+                set(lock, "lock", "false");
+            }
+            // Editing the limit can change fullness without a single crossing.
+            if let Some((prop, max)) = &t.max {
+                if now as f64 >= *max {
+                    set(prop, "maxUsersReached", "true");
+                } else if (now < before && now as f64 <= *max - 1.0) || was_full {
                     set(prop, "maxUsersReached", "false");
                 }
-            } else if now > before
-                && let Some((prop, max)) = &t.max
-                && now >= *max
-            {
-                set(prop, "maxUsersReached", "true");
+            }
+        }
+        for (area, (prop, _)) in previous_limits {
+            let key = (area, prop, "maxUsersReached".to_owned());
+            if self.values.remove(&key).as_deref() == Some("true") {
+                changes.push((key, "false".to_owned()));
             }
         }
         changes
@@ -132,9 +145,9 @@ impl AreaVariables {
                 set(lock, "lock", "false");
             }
             if let Some((prop, max)) = &t.max {
-                if is && count >= *max {
+                if is && count as f64 >= *max {
                     set(prop, "maxUsersReached", "true");
-                } else if !is && count < *max {
+                } else if !is && count as f64 <= *max - 1.0 {
                     set(prop, "maxUsersReached", "false");
                 }
             }
@@ -163,6 +176,43 @@ pub fn may_set(areas: &[Value], area: &str, property: &str, tags: &[String]) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn capacity_edits_recalculate_fullness_without_moving_the_occupant() {
+        let mut v = AreaVariables::default();
+        let mut area =
+            json!({"id":"a","width":20,"height":20,"properties":[{"id":"l","type":"lockableAreaPropertyData"}]});
+        let occupied = || [(5.0, 5.0)].into_iter();
+        v.track(&[area.clone()], occupied());
+        area["properties"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"cap","type":"maxUsersInAreaPropertyData","maxUsers":1}));
+        let changed = |value: &str| vec![(("a".into(), "cap".into(), "maxUsersReached".into()), value.to_owned())];
+        assert_eq!(v.track(&[area.clone()], occupied()), changed("true"));
+        assert!(v.track(&[area.clone()], occupied()).is_empty());
+        area["properties"][1]["maxUsers"] = json!(2);
+        assert_eq!(v.track(&[area.clone()], occupied()), changed("false"));
+        area["properties"][1]["maxUsers"] = json!(1.0);
+        assert_eq!(v.track(&[area.clone()], occupied()), changed("true"));
+        area["properties"].as_array_mut().unwrap().pop();
+        v.track(&[area], occupied());
+        assert_eq!(v.get("a", "cap", "maxUsersReached"), None);
+    }
+
+    #[test]
+    fn fractional_capacity_has_distinct_entry_and_exit_thresholds() {
+        let area = json!({"id":"a","width":20,"height":20,"properties":[{"id":"cap","type":"maxUsersInAreaPropertyData","maxUsers":1.5}]});
+        let mut v = AreaVariables::default();
+        v.track(&[area], std::iter::empty());
+        let inside = Some((5.0, 5.0));
+        assert!(v.moved(None, inside).is_empty());
+        v.moved(None, inside);
+        assert_eq!(v.get("a", "cap", "maxUsersReached"), Some("true"));
+        assert!(v.moved(inside, None).is_empty());
+        v.moved(inside, None);
+        assert_eq!(v.get("a", "cap", "maxUsersReached"), Some("false"));
+    }
 
     #[test]
     fn a_lock_opens_when_the_last_one_leaves_and_a_full_area_says_so() {
