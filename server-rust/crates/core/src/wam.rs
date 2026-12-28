@@ -393,10 +393,17 @@ impl Wam {
         result
     }
 
-    /// The rights map-storage checks for an edit, without changing the document.
+    /// Check permissions and area ID conflicts before any external property hooks run.
     pub fn authorize(&self, edit: &Edit, editor: Editor<'_>) -> Result<(), String> {
         let refused = || Err(format!("User {} is not allowed to edit the map", editor.uuid));
         match edit {
+            Edit::CreateArea(area) if editor.can_edit => {
+                let id = area.get("id").and_then(Value::as_str).unwrap_or_default();
+                if self.areas().iter().any(|a| a["id"] == id) {
+                    return Err(format!("MapEditorError: Could not execute CreateArea Command. Area ID: {id}"));
+                }
+                Ok(())
+            }
             Edit::CreateArea(_) | Edit::DeleteArea(_) | Edit::Settings { .. } | Edit::Metadata { .. } => {
                 if editor.can_edit { Ok(()) } else { refused() }
             }
@@ -451,7 +458,10 @@ impl Wam {
         self.authorize(&edit, editor)?;
         let mut applied = Applied::default();
         match edit {
-            Edit::CreateArea(area) => self.apply_create_area(area)?,
+            Edit::CreateArea(mut area) => {
+                area.insert("visible".into(), true.into());
+                self.areas_mut().push(Value::Object(area));
+            }
             Edit::ModifyArea { id, fields, properties } => {
                 self.apply_modify_area(&id, fields, properties, &mut applied);
             }
@@ -480,17 +490,6 @@ impl Wam {
             *entry = json!({});
         }
         entry.as_object_mut().expect("just made an object")
-    }
-
-    fn apply_create_area(&mut self, mut area: Map<String, Value>) -> Result<(), String> {
-        let id = area.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let areas = self.areas_mut();
-        if areas.iter().any(|a| a["id"] == id.as_str()) {
-            return Err(format!("MapEditorError: Could not execute CreateArea Command. Area ID: {id}"));
-        }
-        area.insert("visible".into(), true.into());
-        areas.push(Value::Object(area));
-        Ok(())
     }
 
     fn apply_modify_area(

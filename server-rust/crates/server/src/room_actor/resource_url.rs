@@ -15,6 +15,7 @@ use crate::AppState;
 #[derive(Clone)]
 pub(crate) struct ResourceUrl {
     app: AppState,
+    timeout: Duration,
 }
 
 fn origin(url: &str) -> Option<String> {
@@ -24,7 +25,7 @@ fn origin(url: &str) -> Option<String> {
 
 impl ResourceUrl {
     pub(crate) fn new(app: AppState) -> Self {
-        Self { app }
+        Self { app, timeout: Duration::from_secs(15) }
     }
 
     fn own(&self, url: &str) -> bool {
@@ -44,7 +45,14 @@ impl ResourceUrl {
     async fn call(&self, method: Method, property: &Value) -> Option<Value> {
         let url = property["resourceUrl"].as_str()?;
         if self.own(url) {
-            return crate::matrix::room_area_change(&self.app, &method, property).await.1;
+            let change = crate::matrix::room_area_change(&self.app, &method, property);
+            return match tokio::time::timeout(self.timeout, change).await {
+                Ok((_, answer, _)) => answer,
+                Err(_) => {
+                    tracing::warn!(%method, "Local Matrix room hook timed out");
+                    None
+                }
+            };
         }
         if !self.allowed(url) {
             tracing::error!(%url, "Unauthorized Resource URL");
@@ -57,7 +65,7 @@ impl ResourceUrl {
             .request(method.clone(), url)
             .header(reqwest::header::AUTHORIZATION, token)
             .json(property)
-            .timeout(Duration::from_secs(15))
+            .timeout(self.timeout)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status);
@@ -120,6 +128,48 @@ pub(crate) fn diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<usize>, Vec
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_stalled_local_room_hook_expires_without_reusing_the_original_chat() {
+        use crate::config::{Config, Env};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let synapse = axum::Router::new().fallback(move || {
+            let attempt = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                if attempt == 0 {
+                    return (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"retry_after_ms": 60000})));
+                }
+                (axum::http::StatusCode::OK, axum::Json(json!({"room_id": "!new:d"})))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, synapse).await.unwrap() });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("PUSHER_URL", "http://play.test"),
+            ("MATRIX_API_URI", uri.as_str()),
+            ("MATRIX_ADMIN_USER", "admin"),
+            ("MATRIX_ADMIN_ACCESS_TOKEN", "fixture"),
+            ("MATRIX_DOMAIN", "d"),
+        ];
+        let config =
+            Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap();
+        let mut hooks = ResourceUrl::new(AppState::new(config));
+        hooks.timeout = Duration::from_secs(1);
+        let property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Copy",
+            "shouldOpenAutomatically":true,"resourceUrl":"http://play.test/roomArea",
+            "serverData":{"matrixRoomId":"!original:d"}});
+        let copy = tokio::time::timeout(Duration::from_secs(5), hooks.added(property.clone())).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(copy.get("serverData").is_none());
+        let next = hooks.added(property).await;
+        assert_eq!(next["serverData"]["matrixRoomId"], "!new:d");
+    }
 
     #[test]
     fn only_properties_with_a_resource_url_are_told() {

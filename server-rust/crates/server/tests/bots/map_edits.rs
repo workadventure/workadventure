@@ -1640,12 +1640,12 @@ async fn a_resource_hook_cannot_replace_another_area_property() {
     ])
     .await;
     let (mut alice, mut inbox) = bot(&server, "http://play.test/~/map.wam", "Alice", 100, 100).await;
-    for (id, method) in [("create", "POST"), ("rename", "PATCH")] {
+    for (id, method) in [("create", Some("POST")), ("duplicate", None), ("rename", Some("PATCH"))] {
         let chat = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":id,
             "shouldOpenAutomatically":true,"resourceUrl":format!("{resource}/hook")});
         let other = json!({"id":"other","type":"silent"});
         let properties = vec![json_to(&chat), json_to(&other)];
-        let command = if id == "create" {
+        let command = if id != "rename" {
             E::CreateAreaMessage(pb::CreateAreaMessage {
                 id: "area".into(),
                 width: 32,
@@ -1663,6 +1663,14 @@ async fn a_resource_hook_cannot_replace_another_area_property() {
         };
         alice.send(edit(id, command)).await.unwrap();
         let echoed = inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).cloned()).await.unwrap();
+        let Some(method) = method else {
+            let Some(E::ErrorCommandMessage(error)) = echoed.edit_map_message.unwrap().message else {
+                panic!("expected duplicate area refusal")
+            };
+            assert!(error.reason.contains("Could not execute CreateArea"));
+            assert!(calls.try_recv().is_err(), "a rejected copy must not create another chat room");
+            continue;
+        };
         assert_eq!(calls.try_recv().unwrap().as_str(), method);
         let properties = match echoed.edit_map_message.unwrap().message.unwrap() {
             E::CreateAreaMessage(area) => area.properties,
