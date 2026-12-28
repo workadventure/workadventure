@@ -15,14 +15,6 @@ const error: DeepPartial<Translation["error"]> = {
     connectionRetry: {
         unableConnect: "서버 연결이 끊어졌습니다. 다른 사람들과 말할 수 없습니다.",
     },
-    errorDialog: {
-        title: "오류 😱",
-        hasReportIssuesUrl: "자세한 정보가 필요하면 관리자에게 문의하거나 다음에서 문제를 보고하세요:",
-        noReportIssuesUrl: "자세한 정보가 필요하면 월드 관리자에게 문의하세요.",
-        messageFAQ: "다음도 확인할 수 있습니다:",
-        reload: "새로 고침",
-        close: "닫기",
-    },
 };
 
 export default error;

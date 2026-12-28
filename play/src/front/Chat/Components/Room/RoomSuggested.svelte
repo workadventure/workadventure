@@ -1,7 +1,6 @@
 <script lang="ts">
     import * as Sentry from "@sentry/svelte";
     import highlightWords from "highlight-words";
-    import { readable } from "svelte/store";
     import { asError } from "catch-unknown";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { selectedRoomStore } from "../../Stores/SelectRoomStore";
@@ -23,7 +22,7 @@
     let { roomInformation, suggested = false, highlight = "", onJoined }: Props = $props();
     let roomName = $derived(roomInformation.name);
     let nameChunks = $derived(highlightWords({ text: roomName, query: highlight }));
-    let pictureStore = $derived(readable(roomInformation.avatarUrl || undefined));
+    let pictureStore = $derived(roomInformation.pictureStore);
     let memberCount = $derived(
         roomInformation.memberCount === undefined
             ? undefined

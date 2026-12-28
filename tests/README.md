@@ -9,18 +9,6 @@ npm install
 npx playwright install --with-deps
 ```
 
-## Build typings
-
-In order to remove warnings in your IDE, you need to build the typings from the scripting API.
-
-Run:
-
-```console
-docker compose exec play npm run build-typings
-```
-
-If you change the scripting API, you will need to re-run this command.
-
 ## Build room-api-clients
 ```bash
 cd libs/room-api-clients/room-api-client-js/
@@ -89,7 +77,7 @@ npm run test-headed-firefox -- [name of the test file]
 
 ## CI sharding
 
-CI splits the suite across 14 parallel jobs (see the `end-to-end-tests` matrix in
+CI splits the suite across 25 parallel jobs (see the `end-to-end-tests` matrix in
 `.github/workflows/build-test-and-deploy.yml`). The pipeline is only as fast as its
 slowest job, so those jobs need to take roughly the same time.
 
@@ -103,18 +91,24 @@ count explicitly. Shards are still contiguous runs of whole spec files in listin
 choosing the counts places the boundaries — and the boundaries can be placed to balance
 duration instead of count.
 
+It also means a shard can never be shorter than its longest spec file, whatever the shard
+count. When one file sets the pipeline's duration, split it (as `chat/matrixChat*.spec.ts`
+were) rather than adding shards.
+
 Those weights are a snapshot of one CI run's timings, so they drift as tests are added and
 changed. **Regenerate them after adding or substantially changing tests:**
 
 ```bash
-node scripts/shard-weights.mjs            # uses the latest successful run
-node scripts/shard-weights.mjs <runId>    # or a specific one
+node scripts/shard-weights.mjs <runId> <runId>...   # recent runs based on master, averaged
+node scripts/shard-weights.mjs                      # or the latest successful run, whatever its branch
 ```
 
 It reads per-test durations from a finished run's logs and prints a `shardWeights` line per
-project; copy each into the matching matrix entries. It needs `gh` authenticated and the
-room-api client built (see [Build room-api-clients](#build-room-api-clients)), otherwise
-`--list` cannot import `room-api.spec.ts`.
+project; copy each into the matching matrix entries. Durations are matched by test title, so
+they survive moving a test to another file or changing its tags. Pass two or three runs: one job's VM can
+run all its tests 25% slower than another's, and a single run bakes that noise into the weights. It needs `gh` authenticated and the
+room-api client built (see [Build room-api-clients](#build-room-api-clients)) and
+`ROOM_API_SECRET_KEY` set in `../.env`, otherwise `--list` cannot import `room-api.spec.ts`.
 
 Stale weights degrade gracefully rather than breaking — Playwright rescales them
 proportionally, so every test still runs, the shards just drift back towards unbalanced. If

@@ -43,14 +43,4 @@ export class UpdateWAMSettingCommand extends Command {
         }
         return Promise.resolve();
     }
-
-    /*undo(): Promise<void> {
-        if (this.wam.settings === undefined) {
-            this.wam.settings = {};
-        }
-        if (this.name === "megaphone") {
-            this.wam.settings.megaphone = this.oldConfig;
-        }
-        return Promise.resolve();
-    }*/
 }

@@ -14,6 +14,7 @@
     import InputSwitch from "../../Input/InputSwitch.svelte";
     import SoundSelect from "../../Input/SoundSelect.svelte";
     import { resolveUrlPlaceholders } from "../../../Utils/UrlPlaceholderResolver";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { IconInfoCircle } from "@wa-icons";
     const DEFAULT_MEGAPHONE_NOTIFICATION_SOUND_URL = "/resources/objects/megaphone/megaphone1.mp3";
 
@@ -147,7 +148,9 @@
 </script>
 
 <div class="flex flex-wrap gap-x-4 items-center h-fit">
-    <InputSwitch id="megaphone-switch" bind:value={enabled} disabled={loading} />
+    <div {@attach onboarding("mapEditor.megaphone.enabled")}>
+        <InputSwitch id="megaphone-switch" bind:value={enabled} disabled={loading} />
+    </div>
     <h3 id="megaphone" style="color: white;">{$LL.mapEditor.settings.megaphone.title()}</h3>
 </div>
 
@@ -165,7 +168,12 @@
             onkeypress={() => (dynamicStrings.error.title = "")}
         />
 
-        <Select label={$LL.mapEditor.settings.megaphone.inputs.scope()} options={scopes} bind:value={scope} />
+        <Select
+            {@attach onboarding("mapEditor.megaphone.scope")}
+            label={$LL.mapEditor.settings.megaphone.inputs.scope()}
+            options={scopes}
+            bind:value={scope}
+        />
 
         <p class="help-text">
             <IconInfoCircle font-size="18" />
@@ -198,11 +206,13 @@
         {#await ensureTags()}
             <PureLoader size={12} color="lighter-purple" customClass="h-full" />
         {:then tags}
-            <InputTags
-                label={$LL.mapEditor.settings.megaphone.inputs.rights()}
-                options={tags ?? []}
-                bind:value={rights}
-            />
+            <div {@attach onboarding("mapEditor.megaphone.rights")}>
+                <InputTags
+                    label={$LL.mapEditor.settings.megaphone.inputs.rights()}
+                    options={tags ?? []}
+                    bind:value={rights}
+                />
+            </div>
             <p class="help-text">
                 <IconInfoCircle font-size="18" />
                 {$LL.mapEditor.settings.megaphone.inputs.rightsHelper()}

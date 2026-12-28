@@ -4,14 +4,12 @@ import {
     PusherToFrontWebSocketMessage,
     type ServerToClientMessage,
     type ClientToServerMessage,
-    type BatchMessage,
-    type SubMessage,
 } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { CLIENT_DISCONNECTION_RETENTION_MS } from "../enums/EnvironmentVariable";
 import { NoncedMessageStore } from "../../common/NoncedMessageStore";
-
 import type { SocketData } from "../models/Websocket/SocketData";
+import { encodeBatchFrame, type BatchEntry } from "./BatchFrame";
 
 export type RawSocket = WebSocket<SocketData>;
 
@@ -24,10 +22,7 @@ export class PusherWebSocket {
     private keepAliveInterval: NodeJS.Timeout | undefined;
     private batchTimeout: NodeJS.Timeout | undefined;
     private pingBackpressured = false;
-    private batchedMessages: BatchMessage = {
-        event: "",
-        payload: [],
-    };
+    private batchedMessages: BatchEntry[] = [];
     private nextOutgoingNonce = 1;
     private lastSentNonce = 0;
     private waitingForDrain = false;
@@ -47,19 +42,7 @@ export class PusherWebSocket {
     }
 
     public send(message: ServerToClientMessage): ReturnType<RawSocket["send"]> {
-        const nonce = this.nextOutgoingNonce;
-        const payloadWithNonce = PusherToFrontWebSocketMessage.encode({
-            nonce,
-            message,
-        }).finish();
-        this.nextOutgoingNonce += 1;
-        this.outgoingMessagesStore.add(nonce, payloadWithNonce);
-
-        if (!this.transportAvailable || this.waitingForDrain || nonce > this.lastSentNonce + 1) {
-            return 0;
-        }
-
-        return this.sendStoredPayload(nonce, payloadWithNonce);
+        return this.sendFrame((nonce) => PusherToFrontWebSocketMessage.encode({ nonce, message }).finish());
     }
 
     public handleDrain(): void {
@@ -78,8 +61,8 @@ export class PusherWebSocket {
         }
     }
 
-    public emitInBatch(payload: SubMessage): void {
-        this.batchedMessages.payload.push(payload);
+    public emitInBatch(payload: BatchEntry): void {
+        this.batchedMessages.push(payload);
 
         if (this.batchTimeout) {
             return;
@@ -101,17 +84,13 @@ export class PusherWebSocket {
             this.resetBatch();
             return;
         }
-        if (this.batchedMessages.payload.length === 0) {
+        if (this.batchedMessages.length === 0) {
             return;
         }
 
-        this.send({
-            message: {
-                $case: "batchMessage",
-                batchMessage: this.batchedMessages,
-            },
-        });
+        const batch = this.batchedMessages;
         this.resetBatch();
+        this.sendFrame((nonce) => encodeBatchFrame(nonce, batch));
     }
 
     public decodeIncomingMessage(payload: ArrayBuffer | ArrayBufferView): ClientToServerMessage | undefined {
@@ -311,10 +290,21 @@ export class PusherWebSocket {
     }
 
     private resetBatch(): void {
-        this.batchedMessages = {
-            event: "",
-            payload: [],
-        };
+        this.batchedMessages = [];
+    }
+
+    /** Numbers the frame `encode` makes, keeps it for a reconnection to replay, and sends it unless the socket is behind. */
+    private sendFrame(encode: (nonce: number) => Uint8Array<ArrayBuffer>): ReturnType<RawSocket["send"]> {
+        const nonce = this.nextOutgoingNonce;
+        const payloadWithNonce = encode(nonce);
+        this.nextOutgoingNonce += 1;
+        this.outgoingMessagesStore.add(nonce, payloadWithNonce);
+
+        if (!this.transportAvailable || this.waitingForDrain || nonce > this.lastSentNonce + 1) {
+            return 0;
+        }
+
+        return this.sendStoredPayload(nonce, payloadWithNonce);
     }
 
     private sendStoredPayload(nonce: number, payload: Uint8Array<ArrayBuffer>): ReturnType<RawSocket["send"]> {

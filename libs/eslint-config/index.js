@@ -1,11 +1,9 @@
 
-//import typescriptEslint from "@typescript-eslint/eslint-plugin";
 import eslint from '@eslint/js';
 import tseslint from "typescript-eslint";
 import rxjs from "@smarttools/eslint-plugin-rxjs";
 import { defineConfig, globalIgnores } from "eslint/config";
 
-//import tsParser from "@typescript-eslint/parser";
 import parser from "svelte-eslint-parser";
 import importPlugin from 'eslint-plugin-import';
 import svelte from 'eslint-plugin-svelte';
@@ -17,12 +15,7 @@ export function generateConfig(tsconfigRootDir) {
     return defineConfig([
         globalIgnores(["**/generated/*.ts", "**/i18n-*.ts"]),
         eslint.configs.recommended,
-        //tseslint.configs.recommended,
         ...tseslint.configs.recommendedTypeChecked,
-        //typescriptEslint.configs.recommendedTypeChecked,
-        //"plugin:@typescript-eslint/eslint-recommended",
-        //"plugin:@typescript-eslint/recommended",
-        //"plugin:@typescript-eslint/recommended-requiring-type-checking",
 
         importPlugin.flatConfigs.recommended,
         importPlugin.flatConfigs.typescript,
@@ -40,10 +33,6 @@ export function generateConfig(tsconfigRootDir) {
                 }
             }
         },
-        //"plugin:import/recommended",
-        //"plugin:import/typescript",
-        //"plugin:rxjs/recommended",
-        //"plugin:svelte/recommended",
         {
             files: ["**/*.svelte"],
 
@@ -52,18 +41,6 @@ export function generateConfig(tsconfigRootDir) {
                     projectService: true,
                     extraFileExtensions: ['.svelte'], // Add support for additional file extensions, such as .svelte
                     parser: tseslint.parser,
-                    // Specify a parser for each language, if needed:
-                    // parser: {
-                    //   ts: ts.parser,
-                    //   js: espree,    // Use espree for .js files (add: import espree from 'espree')
-                    //   typescript: ts.parser
-                    // },
-
-                    // We recommend importing and specifying svelte.config.js.
-                    // By doing so, some rules in eslint-plugin-svelte will automatically read the configuration and adjust their behavior accordingly.
-                    // While certain Svelte settings may be statically loaded from svelte.config.js even if you don’t specify it,
-                    // explicitly specifying it ensures better compatibility and functionality.
-                    //svelteConfig
                 }
             },
         },
@@ -80,13 +57,10 @@ export function generateConfig(tsconfigRootDir) {
 
             languageOptions: {
                 globals: {
-                    /*...globals.browser,
-                    ...globals.node,*/
                     Atomics: "readonly",
                     SharedArrayBuffer: "readonly",
                 },
 
-                //parser: tsParser,
                 ecmaVersion: "latest",
                 sourceType: "module",
 
@@ -99,10 +73,8 @@ export function generateConfig(tsconfigRootDir) {
         },
         {
             plugins: {
-                //"@typescript-eslint": typescriptEslint,
                 rxjs: rxjs,
                 listeners: listeners,
-                //"unused-imports": unusedImports,
             },
 
             settings: {
@@ -134,7 +106,6 @@ export function generateConfig(tsconfigRootDir) {
                 "@typescript-eslint/ban-ts-comment": ["error", {
                     'ts-ignore': 'allow-with-description',
                 }],
-                //"@typescript-eslint/ban-ts-ignore": "off",
                 "@typescript-eslint/no-unsafe-enum-comparison": "off",
                 "@typescript-eslint/no-redundant-type-constituents": "off",
 
@@ -159,12 +130,10 @@ export function generateConfig(tsconfigRootDir) {
                 // The svelte-ignore comments are needed for svelte-check but appear as "unused" to eslint.
                 "svelte/no-unused-svelte-ignore": "off",
 
-                //"svelte/no-at-html-tags": "off",
                 "import/default": "off",
                 "import/no-named-as-default": "off",
                 "import/no-named-as-default-member": "off",
                 "svelte/no-ignored-unsubscribe": "error",
-                //"unused-imports/no-unused-imports": "error",
                 "preserve-caught-error": "error",
             },
         }

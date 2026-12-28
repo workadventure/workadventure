@@ -11,13 +11,15 @@ Also, you can define an entity that will trigger a sound.
 
 ## Setting play sound area
 
-When editing an area or an entity, you can add the play sound property to it. You must click on the "play sound" icon.
+When editing an area or an entity, you can add the play sound property to it. Click the music file icon (its tooltip says **Play Audio File**).
 
 ![](../../images/editor/play_property.png)
 
 1. Choose the sound: either upload an audio file (MP3, OGG, WAV, M4A or FLAC), or give the URL of a sound hosted elsewhere.
 2. You can define the volume of the sound. (0 to 1)
-3. You can define the label of the button that will be displayed to the user. (optional)
+3. You can define the label of the button that plays the sound of an entity. (optional)
+
+The volume and the label are under **Advanced Options**.
 
 ![](../../images/editor/play_sound.png)
 

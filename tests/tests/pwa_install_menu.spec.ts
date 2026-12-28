@@ -5,6 +5,22 @@ import { getPage } from "./utils/auth";
 import Menu from "./utils/menu";
 import { ensureWebAppInstallMenuEligibility } from "./utils/pwaInstall";
 
+test.describe("Desktop app install from profile menu @nomobile", () => {
+    test("offers the desktop app's download page in the profile menu of a computer", async ({ browser }) => {
+        await using page = await getPage(
+            browser,
+            "Alice",
+            publicTestMapUrl("tests/E2E/empty.json", "pwa_install_menu", RENDERER_MODE),
+        );
+        await Menu.openMenu(page);
+        await expect(page.getByTestId("profile-menu-install-desktop-app")).toHaveAttribute(
+            "href",
+            "https://workadventu.re/download/",
+        );
+        await expect(page.getByTestId("profile-menu-install-web-app")).toBeHidden();
+    });
+});
+
 test.describe("Web App install from profile menu @nodesktop @nowebkit @nofirefox", () => {
     test("opens the Web App install screen when clicking Install Web App in the profile menu", async ({ browser }) => {
         await using page = await getPage(

@@ -10,7 +10,37 @@ import {
     toNumber,
 } from "@workadventure/shared-utils/src/EnvironmentVariables/EnvironmentVariableUtils";
 
+import { compareDesktopToRelease, DESKTOP_RELEASE_PATTERN } from "../../common/DesktopVersionPolicy";
+
+const desktopRelease = z
+    .string()
+    .regex(DESKTOP_RELEASE_PATTERN, "Use an exact stable version, e.g. 1.2.3")
+    .or(z.literal(""))
+    .optional()
+    .transform(emptyStringToUndefined);
+
 export const EnvironmentVariables = z.object({
+    DESKTOP_APP_RECOMMENDED_VERSION: desktopRelease.describe(
+        "Desktop release validated for this instance (exact X.Y.Z).",
+    ),
+    DESKTOP_APP_MINIMUM_VERSION: desktopRelease.describe(
+        "Minimum supported desktop release; shows a non-blocking warning.",
+    ),
+    DESKTOP_APP_DOWNLOAD_URL: z
+        .string()
+        .url()
+        .refine((value) => {
+            try {
+                const url = new URL(value);
+                return url.protocol === "https:" && !url.username && !url.password;
+            } catch {
+                return false;
+            }
+        }, "Use an HTTPS download URL without credentials")
+        .or(z.literal(""))
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe("Approved desktop download page for this instance. Required when a version is configured."),
     // Pusher related environment variables
     SECRET_KEY: z
         .string()
@@ -230,6 +260,12 @@ export const EnvironmentVariables = z.object({
         .optional()
         .describe("OAuth2 scopes to request (space-separated). Defaults to 'openid email profile'"),
     OPENID_PROMPT: z.string().optional().describe("OpenID Connect prompt parameter (e.g., 'login', 'consent')"),
+    OPENID_LOGIN_BUTTON_PROMPT: z
+        .string()
+        .optional()
+        .describe(
+            "OpenID Connect prompt parameter added when the user clicks the Login button (not when a world requires a sign-in), so the provider asks them again instead of signing them straight back in. Defaults to 'select_account' for Google and Microsoft, 'login' for other providers",
+        ),
     OPENID_ACCESS_TYPE: z
         .string()
         .optional()
@@ -243,6 +279,11 @@ export const EnvironmentVariables = z.object({
         "Policy for avatar naming: 'user_input', 'allow_override_opid', or 'force_opid'",
     ),
     OPENID_TAGS_CLAIM: z.string().optional().describe("JWT claim containing user tags/roles"),
+    OPENID_RP_INITIATED_LOGOUT: BoolAsString.optional()
+        .transform((val) => toBool(val, false))
+        .describe(
+            "Signing out of WorkAdventure also signs the user out of the OpenID provider (OpenID Connect RP-Initiated Logout), if it has an end_session_endpoint. Register PUSHER_URL/logout-callback at the provider as a post-logout redirect URI. Defaults to false",
+        ),
 
     DISABLE_ANONYMOUS: BoolAsString.optional()
         .transform((val) => toBool(val, false))
@@ -281,11 +322,14 @@ export const EnvironmentVariables = z.object({
         .describe(
             "Initial value of the microphone privacy setting ('keep microphone enabled when the tab is away') for users who have not set their own preference. Defaults to true.",
         ),
-    BYPASS_PWA: BoolAsString.optional()
-        .transform((val) => toBool(val, false))
+    BYPASS_APP: BoolAsString.optional()
+        .transform((val) => (val === undefined ? undefined : toBool(val, false)))
         .describe(
-            "When true, LocalAdmin map details set bypassPwa so the client never shows the Web App install flow. Defaults to false.",
+            "When true, WorkAdventure never offers to install an app: neither the desktop app on a computer nor the Web App on a phone or a tablet. Defaults to BYPASS_PWA, then false.",
         ),
+    BYPASS_PWA: BoolAsString.optional()
+        .transform((val) => (val === undefined ? undefined : toBool(val, false)))
+        .describe("Former name of BYPASS_APP, still read when BYPASS_APP is not set."),
     PROVIDE_DEFAULT_WOKA_NAME: z
         .enum(["no", "random", "fix", "fix-plus-random-numbers", ""])
         .optional()
@@ -309,6 +353,12 @@ export const EnvironmentVariables = z.object({
     ENABLE_TUTORIAL: BoolAsString.optional()
         .transform((val) => toBool(val, true))
         .describe("Whether the onboarding tutorial is enabled or not on this room. Defaults to true."),
+    ONBOARDING_START_DELAY: PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, 30))
+        .describe("Seconds a user spends in a world before onboarding tips can start by themselves. Defaults to 30."),
+    ONBOARDING_URL: AbsoluteOrRelativeUrl.optional().describe(
+        "URL of a JSON file of onboarding tips and announcements (format: https://docs.workadventu.re/docs/schema/onboarding.json). Browsers fetch it, so its server must allow CORS. It is public. Its mistakes show in the browser console. Without it, only the built-in tips and announcements show.",
+    ),
     //DEBUG_ERROR_MESSAGES: BoolAsString.optional().transform((val) => toBool(val, false)),
     ENABLE_OPENAPI_ENDPOINT: BoolAsString.optional()
         .transform((val) => toBool(val, false))
@@ -344,7 +394,6 @@ export const EnvironmentVariables = z.object({
     DEBUG_MODE: BoolAsString.optional()
         .transform((val) => toBool(val, false))
         .describe("Enable debug mode with additional console logging. Defaults to false"),
-    UPLOADER_URL: AbsoluteOrRelativeUrl.describe("URL of the file uploader service"),
     ICON_URL: AbsoluteOrRelativeUrl.describe("Base URL for icon resources"),
     STUN_SERVER: z
         .string()
@@ -517,7 +566,16 @@ export const EnvironmentVariables = z.object({
     MATRIX_API_URI: z.string().optional().describe("Matrix homeserver API URI (internal)"),
     MATRIX_PUBLIC_URI: z.string().optional().describe("Matrix homeserver public URI"),
     MATRIX_ADMIN_USER: z.string().optional().describe("Matrix administrator username"),
-    MATRIX_ADMIN_PASSWORD: z.string().optional().describe("Matrix administrator password"),
+    MATRIX_ADMIN_PASSWORD: z
+        .string()
+        .optional()
+        .describe("Matrix administrator password. Not used when MATRIX_ADMIN_ACCESS_TOKEN is set."),
+    MATRIX_ADMIN_ACCESS_TOKEN: z
+        .string()
+        .optional()
+        .describe(
+            "Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Required once Synapse delegates its authentication (MAS), where password login is not available.",
+        ),
     MATRIX_DOMAIN: z.string().optional().describe("Matrix server domain"),
     EMBEDLY_KEY: z.string().optional().describe("Embedly API key for rich link previews"),
     GRPC_MAX_MESSAGE_SIZE: PositiveIntAsString.optional()
@@ -558,6 +616,27 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("The S3 CDN endpoint for Livekit recording."),
+});
+
+export const ValidatedEnvironmentVariables = EnvironmentVariables.superRefine((env, context) => {
+    if ((env.DESKTOP_APP_RECOMMENDED_VERSION || env.DESKTOP_APP_MINIMUM_VERSION) && !env.DESKTOP_APP_DOWNLOAD_URL) {
+        context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["DESKTOP_APP_DOWNLOAD_URL"],
+            message: "Provide the approved download URL when pinning a desktop version",
+        });
+    }
+    if (
+        env.DESKTOP_APP_RECOMMENDED_VERSION &&
+        env.DESKTOP_APP_MINIMUM_VERSION &&
+        compareDesktopToRelease(env.DESKTOP_APP_RECOMMENDED_VERSION, env.DESKTOP_APP_MINIMUM_VERSION) === -1
+    ) {
+        context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["DESKTOP_APP_RECOMMENDED_VERSION"],
+            message: "Recommended desktop version must be at least the minimum supported version",
+        });
+    }
 });
 
 export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;

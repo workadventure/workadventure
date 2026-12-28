@@ -7,7 +7,7 @@ Vitest test locations vary by package: some are under `tests/`, while others are
 ```bash
 cd play && npm test -- --run tests/front/Utils/TokenBucket.test.ts
 cd back && npm test -- --run tests/CommunicationManager.test.ts
-cd map-storage && npm test -- --run src/Services/tests/LockByKey.test.ts
+cd map-storage && npm test -- --run src/Services/tests/PathMapper.test.ts
 cd libs/map-editor && npm test -- tests/WAMSetting.test.ts
 ```
 
@@ -48,3 +48,5 @@ describe("ClassName", () => {
 - Restore mocks, timers, environment variables, and global state in `afterEach`.
 - For bug fixes, add a regression test that fails for the original behavior.
 - Do not weaken global timeouts to hide an unresolved race or missing readiness condition.
+- In `play`, tests run in Node. A test that needs a DOM ("document is not defined") starts with
+  `// @vitest-environment jsdom` on its first line; starting jsdom takes about 1 s per file, so the others do without.

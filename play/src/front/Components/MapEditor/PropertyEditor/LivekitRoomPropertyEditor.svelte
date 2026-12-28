@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { LivekitRoomConfigData, LivekitRoomPropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import Input from "../../Input/Input.svelte";
     import Button from "../../UI/Button.svelte";
@@ -64,6 +65,7 @@
                 <Input
                     id="roomName"
                     type="text"
+                    {@attach onboarding("mapEditor.meetingRoom.name")}
                     label={$LL.mapEditor.properties.livekitRoomProperty.roomNameLabel()}
                     placeholder={$LL.mapEditor.properties.livekitRoomProperty.roomNamePlaceholder()}
                     bind:value={property.roomName}
@@ -74,6 +76,7 @@
                 class="livekit-config-btn w-full mt-4 bg-transparent rounded-md hover:!bg-white/10 transition-all border !border-white py-2"
                 onclick={OpenPopup}
                 dataTestId="livekitRoomMoreOptionsButton"
+                {@attach onboarding("mapEditor.meetingRoom.options")}
             >
                 {$LL.mapEditor.properties.livekitRoomProperty.moreOptionsLabel()}
             </Button>

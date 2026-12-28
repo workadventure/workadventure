@@ -22,7 +22,6 @@ WorkAdventure is a comprehensive platform for creating customizable collaborativ
 - **`back/`** - Backend API server with gRPC and HTTP endpoints  
 - **`messages/`** - Protocol Buffer definitions for service communication
 - **`map-storage/`** - Map storage and management service (talks to back, stores map on disk or in S3 compatible service)
-- **`uploader/`** - File upload service (deprecated)
 - **`tests/`** - End-to-end tests using Playwright
 
 ### Shared Libraries (`libs/`)
@@ -199,7 +198,6 @@ lsof -ti:3000,3001,8080,9229 | xargs kill -9
 - `play/src/server.ts` - Frontend server (Svelte app + Phaser game)
 - `back/src/server.ts` - Backend API server
 - `map-storage/src/server.ts` - Map storage service
-- `uploader/server.ts` - File upload service
 
 ### Build Configurations
 - `play/vite.config.ts` - Frontend build config (Vite + Svelte)
@@ -221,6 +219,13 @@ Audit missing translation keys with the helper script:
 - Detailed diff for a specific locale:
   - From `play/` run `npm run i18n:diff -- <language-code>` (e.g. `npm run i18n:diff -- fr-FR`)
   - Optionally compare against a different source locale: `npm run i18n:diff -- <target-locale> <source-locale>`
+
+## Release Notes
+
+A PR that adds a feature users will notice must also add it, in English, to the "What's new" of the upcoming minor
+version: `play/announcements/<version>/en-US.md` (the latest `v*` tag with the minor version
+bumped). It must not register that version in `play/src/front/Onboarding/builtinItems.ts`: the release does. See
+`docs/agent/release-notes.md`.
 
 ## Trust These Instructions
 These instructions are comprehensive and validated. Only search for additional information if:

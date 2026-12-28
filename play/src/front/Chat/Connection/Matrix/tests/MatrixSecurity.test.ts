@@ -188,6 +188,31 @@ describe("MatrixSecurity", () => {
             expect(request.startVerification).toHaveBeenCalledTimes(1);
         });
 
+        it("does not start SAS when the other device started it while ours downloaded the device list", async () => {
+            const request = createFakeVerificationRequest();
+            const { mockMatrixClient, crypto } = createInitiatingClient(request);
+            let finishDownload: (devices: Map<string, unknown>) => void = () => {};
+            crypto.getUserDeviceInfo.mockReturnValue(
+                new Promise((resolve) => {
+                    finishDownload = resolve;
+                }),
+            );
+
+            const matrixSecurity = new MatrixSecurity(undefined, undefined, vi.fn());
+            matrixSecurity.updateMatrixClientStore(mockMatrixClient);
+
+            await matrixSecurity.verifyOwnDevice();
+
+            request.phase = VerificationPhase.Ready;
+            request.emit(VerificationRequestEvent.Change);
+            // Their start arrives before the download ends: a second start would make the SDK cancel both.
+            request.phase = VerificationPhase.Started;
+            finishDownload(new Map());
+            await flush();
+
+            expect(request.startVerification).not.toHaveBeenCalled();
+        });
+
         it("does not start SAS when the other party does not support it", async () => {
             const request = createFakeVerificationRequest(false);
             const { mockMatrixClient } = createInitiatingClient(request);

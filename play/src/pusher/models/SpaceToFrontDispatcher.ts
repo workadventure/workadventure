@@ -412,8 +412,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
 
     /**
      * Notify all watchers in this space. Notification is done only to watchers.
-     * For LIVE_STREAMING_USERS_WITH_FEEDBACK, use the specific notifyXxxWithFiltering methods instead
-     * for add/update/remove user messages.
+     * To tell watchers about a user, call the strategy instead: with LIVE_STREAMING_USERS_WITH_FEEDBACK, not every
+     * watcher sees every user.
      */
     public notifyAll(subMessage: SubMessage) {
         this._space._localWatchers.forEach((watcherId) => {

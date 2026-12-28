@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { MatrixClient } from "matrix-js-sdk";
+    import { resolveMediaUrl } from "../../Connection/Matrix/MatrixMediaResolver";
 
     interface Props {
         // A valid Matrix reaction key is either a Unicode emoji or an mxc URI pointing to an image, or even some text.
@@ -11,10 +12,22 @@
     let { key = $bindable(), matrixClient }: Props = $props();
 
     let imageUrl: string | null = $state(null);
+    // The image could not be fetched (network, token): shown as ❓ here, without rewriting the bound key, so the
+    // next render of the reaction tries again.
+    let unavailable = $state(false);
 
     $effect(() => {
+        imageUrl = null;
+        unavailable = false;
         if (matrixClient && key.startsWith("mxc://")) {
-            imageUrl = matrixClient.mxcUrlToHttp(key, 40, 40);
+            const mxcKey = key;
+            resolveMediaUrl(matrixClient, mxcKey, { width: 40, height: 40 })
+                .then((url) => {
+                    if (key !== mxcKey) return;
+                    if (url) imageUrl = url;
+                    else unavailable = true;
+                })
+                .catch(() => undefined);
         }
     });
 
@@ -45,6 +58,8 @@
 
 {#if imageUrl}
     <img src={imageUrl} alt="Reaction" class="w-5 h-5" onerror={handleError} />
+{:else if unavailable}
+    <span title={key}>❓</span>
 {:else if isMultiGrapheme}
     <span title={key}>{firstGrapheme}</span>
 {:else}

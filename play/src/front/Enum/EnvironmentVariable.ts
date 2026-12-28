@@ -8,10 +8,14 @@ declare global {
 }
 
 const env = window.env;
+export const DESKTOP_VERSION_POLICY = {
+    recommendedVersion: env.DESKTOP_APP_RECOMMENDED_VERSION,
+    minimumVersion: env.DESKTOP_APP_MINIMUM_VERSION,
+    downloadUrl: env.DESKTOP_APP_DOWNLOAD_URL,
+};
 export const DEBUG_MODE = env.DEBUG_MODE;
 export const PUSHER_URL = env.PUSHER_URL;
 export const ADMIN_URL = env.ADMIN_URL;
-export const UPLOADER_URL = env.UPLOADER_URL;
 export const ICON_URL = env.ICON_URL;
 export const SKIP_RENDER_OPTIMIZATIONS = env.SKIP_RENDER_OPTIMIZATIONS;
 export const JITSI_URL = env.JITSI_URL;
@@ -83,9 +87,10 @@ export const TURN_CREDENTIALS_RENEWAL_TIME = env.TURN_CREDENTIALS_RENEWAL_TIME;
 export const DEFAULT_WOKA_NAME = env.DEFAULT_WOKA_NAME;
 export const DEFAULT_WOKA_TEXTURE = env.DEFAULT_WOKA_TEXTURE;
 export const SKIP_CAMERA_PAGE = env.SKIP_CAMERA_PAGE;
-export const BYPASS_PWA = env.BYPASS_PWA;
+export const BYPASS_APP = env.BYPASS_APP;
 export const PROVIDE_DEFAULT_WOKA_NAME = env.PROVIDE_DEFAULT_WOKA_NAME;
 export const PROVIDE_DEFAULT_WOKA_TEXTURE = env.PROVIDE_DEFAULT_WOKA_TEXTURE;
 
 // Tutorial settings
 export const ENABLE_TUTORIAL = env.ENABLE_TUTORIAL;
+export const ONBOARDING_START_DELAY = env.ONBOARDING_START_DELAY;

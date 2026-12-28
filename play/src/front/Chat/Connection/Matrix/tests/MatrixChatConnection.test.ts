@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import {
     ClientEvent,
@@ -1038,7 +1039,7 @@ describe("MatrixChatConnection", () => {
                 {
                     id: "Other_room",
                     name: "Other_room",
-                    avatarUrl: "",
+                    pictureStore: expect.objectContaining({ subscribe: expect.any(Function) }),
                     topic: "Weekly sync",
                     memberCount: 3,
                     folderName: "Team folder",

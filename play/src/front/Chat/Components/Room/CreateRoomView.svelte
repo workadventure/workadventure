@@ -74,6 +74,7 @@
         try {
             if (kind === "room") {
                 const { room } = await chat.createRoom(payload);
+                analyticsClient.trackAdminEvent("chat.matrix_room.created");
                 notificationPlayingStore.playNotification($LL.chat.createRoom.creationSuccessNotification());
                 navChat.switchToChat();
                 // Open the new room right away instead of leaving the user to find it (maybe in a closed folder).

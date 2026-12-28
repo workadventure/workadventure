@@ -6,6 +6,8 @@
 
 <script lang="ts">
     import { tick, type Snippet } from "svelte";
+    import type { OnboardingAnchor } from "@workadventure/messages";
+    import { inOnboardingPopover, onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconDots } from "@wa-icons";
 
     interface Props {
@@ -16,11 +18,13 @@
         iconSize?: string;
         dataTestId?: string;
         onopen?: () => void;
+        /** For a tip pointing at the "…" button. */
+        anchor?: OnboardingAnchor;
         /** Menu items: RoomOption buttons (role="menuitem"). Activating one closes the menu. */
         children: Snippet;
     }
 
-    let { label, buttonClass, menuClass, iconSize = "16", dataTestId, onopen, children }: Props = $props();
+    let { label, buttonClass, menuClass, iconSize = "16", dataTestId, onopen, anchor, children }: Props = $props();
 
     let open = $state(false);
     let button: HTMLButtonElement | undefined = $state();
@@ -100,7 +104,13 @@
         if (!open) return;
         const closeOnClickOutside = (event: MouseEvent) => {
             const target = event.target;
-            if (target instanceof Node && !button?.contains(target) && !menu?.contains(target)) {
+            // A tip points into this menu: a click in it must not close the menu.
+            if (
+                target instanceof Node &&
+                !button?.contains(target) &&
+                !menu?.contains(target) &&
+                !inOnboardingPopover(event)
+            ) {
                 close(false);
             }
         };
@@ -118,6 +128,7 @@
     data-testid={dataTestId}
     data-chat-menu-button
     bind:this={button}
+    {@attach anchor && onboarding(anchor)}
     aria-label={label}
     title={label}
     aria-haspopup="menu"

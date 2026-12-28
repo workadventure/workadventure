@@ -7,6 +7,7 @@
     import { EditorToolName } from "../../Phaser/Game/MapEditor/MapEditorModeManager";
     import { BUTTON_ZOOM_FACTOR_PER_SECOND, BUTTON_ZOOM_STEP_FACTOR } from "../../Phaser/Game/CameraZoomUtils";
     import LL from "../../../i18n/i18n-svelte";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconFocusCentered, IconMapSearch, IconMinus, IconPlus } from "@wa-icons";
 
     interface Props {
@@ -161,6 +162,7 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
+                {@attach onboarding("explorer.open")}
                 class="group flex justify-center items-center p-1 rounded hover:bg-white/30 cursor-pointer"
                 onclick={openMapExplorer}
             >

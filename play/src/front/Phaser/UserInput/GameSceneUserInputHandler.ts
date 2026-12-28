@@ -7,7 +7,7 @@ import type { UserInputHandlerInterface } from "../../Interfaces/UserInputHandle
 import type { GameScene } from "../Game/GameScene";
 import { mapEditorModeStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
 import { isActivatable } from "../Game/ActivatableInterface";
-import { mapManagerActivated } from "../../Stores/MenuStore";
+import { activeSecondaryZoneActionBarStore, mapManagerActivated } from "../../Stores/MenuStore";
 import { displayEmote, isEmoteIndex } from "../../Stores/EmoteStore";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import { navChat } from "../../Chat/Stores/ChatStore";
@@ -15,15 +15,15 @@ import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { popupStore } from "../../Stores/PopupStore";
 import SayPopUp from "../../Components/PopUp/SayPopUp.svelte";
 import { isPopupJustClosed } from "../Game/Say/SayManager";
-import LL from "../../../i18n/i18n-svelte";
 import { followRoleStore, followStateStore, followUsersStore } from "../../Stores/FollowStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { isKeyFromInteractiveElement } from "../../Utils/isKeyFromInteractiveElement";
+import { findShortcutAction } from "../../Stores/ShortcutsStore";
+import { anchorClicked, anchorUsed } from "../../Onboarding/OnboardingAnchors";
 import { waScaleManager } from "../Services/WaScaleManager";
 import { MapDragPointerCapture } from "./MapDragPointerCapture";
 import { MapDragGesture } from "./MapDragGesture";
 import { MapPanShortcut } from "./MapPanShortcut";
-import type { Shortcut } from "./UserInputManager";
 
 import Pointer = Phaser.Input.Pointer;
 import GameObject = Phaser.GameObjects.GameObject;
@@ -39,7 +39,6 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     private readonly pointerCapture: MapDragPointerCapture;
     private readonly panShortcut: MapPanShortcut;
     private readonly spaceKey: Phaser.Input.Keyboard.Key | undefined;
-    public shortcuts: Shortcut[] = [];
 
     constructor(gameScene: GameScene) {
         this.gameScene = gameScene;
@@ -63,79 +62,21 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
                 this.gameScene.getCameraManager().panBy(deltaX * scale.x, deltaY * scale.y);
             },
         });
+        // Space held in the map editor: the cursor shows that a press pans the map. On blur, Phaser releases the key
+        // without an "up" event.
+        const updatePanCursor = () =>
+            this.panShortcut.setReady(this.spaceKey?.isDown === true && get(mapEditorModeStore));
+        const clearPanCursor = () => this.panShortcut.setReady(false);
+        this.spaceKey?.on("down", updatePanCursor).on("up", updatePanCursor);
+        gameScene.game.events.on(Phaser.Core.Events.BLUR, clearPanCursor);
+        const unsubscribeMapEditorMode = mapEditorModeStore.subscribe(updatePanCursor);
         gameScene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+            this.spaceKey?.off("down", updatePanCursor).off("up", updatePanCursor);
+            gameScene.game.events.off(Phaser.Core.Events.BLUR, clearPanCursor);
+            unsubscribeMapEditorMode();
             this.pointerCapture.destroy();
             this.panShortcut.destroy();
         });
-
-        this.initShortcuts();
-    }
-
-    public initShortcuts() {
-        this.shortcuts = [
-            {
-                key: "C",
-                description: get(LL).menu.shortcuts.openChat(),
-            },
-            {
-                key: "U",
-                description: get(LL).menu.shortcuts.openUserList(),
-            },
-            {
-                key: "E",
-                description: get(LL).menu.shortcuts.toggleMapEditor(),
-            },
-            {
-                key: "R",
-                description: get(LL).menu.shortcuts.rotatePlayer(),
-            },
-            {
-                key: "1",
-                description: get(LL).menu.shortcuts.emote1(),
-            },
-            {
-                key: "2",
-                description: get(LL).menu.shortcuts.emote2(),
-            },
-            {
-                key: "3",
-                description: get(LL).menu.shortcuts.emote3(),
-            },
-            {
-                key: "4",
-                description: get(LL).menu.shortcuts.emote4(),
-            },
-            {
-                key: "5",
-                description: get(LL).menu.shortcuts.emote5(),
-            },
-            {
-                key: "6",
-                description: get(LL).menu.shortcuts.emote6(),
-            },
-            // Enter
-            {
-                key: "Enter",
-                description: get(LL).menu.shortcuts.openSayPopup(),
-            },
-            // Ctrl + Enter
-            {
-                key: "Enter",
-                description: get(LL).menu.shortcuts.openThinkPopup(),
-                ctrlKey: true,
-            },
-            // Cmd (Mac) / Ctrl (Windows & Linux) + D
-            {
-                key: "D",
-                description: get(LL).menu.shortcuts.walkMyDesk(),
-                ctrlKey: true,
-            },
-            // F
-            {
-                key: "F",
-                description: get(LL).menu.shortcuts.follow(),
-            },
-        ];
     }
 
     public handleMouseWheelEvent(
@@ -329,6 +270,7 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     }
 
     public sendFollowRequest() {
+        analyticsClient.trackAdminEvent("user.follow_requested");
         this.gameScene.connection?.emitFollowRequest();
         followRoleStore.set("leader");
         followStateStore.set("active");
@@ -370,60 +312,68 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             return event;
         }
 
-        switch (event.code) {
-            case "KeyE": {
+        switch (findShortcutAction(event)) {
+            case "toggleMapEditor": {
                 if (get(mapManagerActivated) == false) return event;
+                anchorUsed.next("mapMenu.editMap");
                 mapEditorModeStore.switchMode(!get(mapEditorModeStore));
                 break;
             }
-            case "KeyR": {
+            case "rotatePlayer": {
                 this.gameScene.CurrentPlayer?.rotate();
                 break;
             }
-            case "KeyC":
+            case "openChat":
+                anchorUsed.next("actionBar.chat");
                 this.handleKeyC();
                 break;
-            case "KeyU":
+            case "openUserList":
                 this.handleKeyU();
                 break;
-            case "KeyD": {
-                // Handle Cmd (Mac) / Ctrl (Windows & Linux) + D for "walk my desk"
-                if (event.metaKey || event.ctrlKey) {
-                    // Prevent the shortcut from being triggered when typing in input fields
-                    if (
-                        event.target instanceof HTMLInputElement ||
-                        event.target instanceof HTMLTextAreaElement ||
-                        event.target instanceof HTMLSelectElement
-                    ) {
-                        return event;
-                    }
-                    event.preventDefault();
-                    this.gameScene.walkToPersonalDesk().catch((error) => {
-                        console.warn("Error walking to personal desk", error);
-                    });
+            case "walkMyDesk": {
+                // Prevent the shortcut from being triggered when typing in input fields
+                if (
+                    event.target instanceof HTMLInputElement ||
+                    event.target instanceof HTMLTextAreaElement ||
+                    event.target instanceof HTMLSelectElement
+                ) {
+                    return event;
                 }
+                event.preventDefault();
+                this.gameScene.walkToPersonalDesk().catch((error) => {
+                    console.warn("Error walking to personal desk", error);
+                });
                 break;
             }
+            case "follow": {
+                this.handleKeyF();
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+
+        switch (event.code) {
             case "Digit1":
             case "Digit2":
             case "Digit3":
             case "Digit4":
             case "Digit5":
             case "Digit6": {
+                // The emoji menu handles these keys while it is open: the emote would be sent twice.
+                if (get(activeSecondaryZoneActionBarStore) === "emote") break;
                 // Extract the digit from event.code (e.g., "Digit1" -> 1)
                 const digit = event.code.replace("Digit", "");
                 const emoteIndex = Number.parseInt(digit, 10);
 
                 if (isEmoteIndex(emoteIndex)) {
+                    anchorUsed.next("actionBar.emoji");
                     displayEmote(emoteIndex);
                 } else {
                     console.warn(`Invalid emote index: ${emoteIndex}`);
                     Sentry.captureException(new Error(`Invalid emote index: ${emoteIndex}`));
                 }
-                break;
-            }
-            case "KeyF": {
-                this.handleKeyF();
                 break;
             }
             default: {
@@ -453,6 +403,8 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
             return;
         }
         popupStore.addPopup(SayPopUp, { type: this.controlKeyisPressed ? "think" : "say" }, "say");
+        // The shortcut does what the tour that shows these two buttons asks for.
+        anchorClicked.next(this.controlKeyisPressed ? "emojiMenu.think" : "emojiMenu.say");
         if (this.controlKeyisPressed) {
             analyticsClient.trackAdminEvent("bubble.think.opened");
         } else {

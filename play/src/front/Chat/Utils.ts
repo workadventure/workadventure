@@ -14,6 +14,7 @@ import { userIsConnected } from "../Stores/MenuStore";
 import { chatVisibilityStore } from "../Stores/ChatStore";
 import { warningMessageStore } from "../Stores/ErrorStore";
 import { LL } from "../../i18n/i18n-svelte";
+import { anchorUsed } from "../Onboarding/OnboardingAnchors";
 import { hasMatrixChatCapabilities } from "./Connection/ChatConnection";
 import { navChat } from "./Stores/ChatStore";
 import { selectedRoomStore } from "./Stores/SelectRoomStore";
@@ -75,18 +76,18 @@ export const openTab = (url: string) => {
 /** Chat ids whose direct room is being opened, so every "Send a message" button for them can say so. */
 export const openingDirectChatIdsStore = writable<ReadonlySet<string>>(new Set());
 
-export const openDirectChatRoom = async (chatID: string, name?: string) => {
+/** Resolves to whether the conversation opened: not for someone signed out, nor when it failed (a warning says so). */
+export const openDirectChatRoom = async (chatID: string, name?: string): Promise<boolean> => {
     openingDirectChatIdsStore.update((ids) => new Set(ids).add(chatID));
     try {
         if (!get(userIsConnected)) {
             modals.open(RequiresLoginForChatModal);
-            return;
+            return false;
         }
         const chatConnection = await gameManager.getChatConnection();
         let room = await chatConnection.getDirectRoomFor(chatID);
         if (!room) room = await chatConnection.createDirectRoom(chatID);
         if (!room) throw new Error("Failed to create room");
-        analyticsClient.trackAdminEvent("chat.matrix_room.created");
 
         if (get(room.myMembership) === "invite") {
             room.joinRoom().catch((error: unknown) => console.error(error));
@@ -95,12 +96,16 @@ export const openDirectChatRoom = async (chatID: string, name?: string) => {
         selectedRoomStore.set(room);
         navChat.switchToChat();
         chatVisibilityStore.set(true);
+        // From the user list, a Woka's menu or a business card: the send button of the user list does the same.
+        anchorUsed.next("userList.message");
+        return true;
     } catch (error) {
         warningMessageStore.addWarningMessage(
             name ? get(LL).chat.failedToOpenDirectChat({ name }) : get(LL).chat.failedToOpenRoom(),
         );
         console.error(error);
         Sentry.captureException(error);
+        return false;
     } finally {
         openingDirectChatIdsStore.update((ids) => {
             const next = new Set(ids);

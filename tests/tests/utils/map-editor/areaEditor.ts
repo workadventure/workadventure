@@ -61,7 +61,8 @@ class AreaEditor {
         await page.getByPlaceholder("MainStage").click();
         await page.getByPlaceholder("MainStage").fill(name);
         await page.getByPlaceholder("MainStage").press("Enter");
-        if (enableChat) {
+        // Chat is on by default on new zones: click only to reach the requested state.
+        if ((await page.locator("input#chatEnabled").isChecked()) !== enableChat) {
             await page.getByTestId("chatEnabled").click();
         }
 
@@ -74,7 +75,8 @@ class AreaEditor {
         await page
             .locator(".map-editor .sidebar .properties-container select#speakerZoneSelector")
             .selectOption({ label: name.toLowerCase() });
-        if (enableChat) {
+        // Chat is on by default on new zones: click only to reach the requested state.
+        if ((await page.locator("input#chatEnabled").isChecked()) !== enableChat) {
             await page.getByTestId("chatEnabled").click();
         }
     }

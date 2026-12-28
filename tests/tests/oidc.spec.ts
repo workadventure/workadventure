@@ -39,6 +39,17 @@ test.describe("OpenID connect @oidc @nomobile", () => {
         await expect(page.locator('button:has-text("Login")')).toContainText("Login");
     });
 
+    // Signing out of WorkAdventure leaves the provider's session alive: without a prompt, the provider would sign the
+    // user straight back in.
+    test("a click on Login asks the provider again after a sign-out @nomobile @nowebkit", async ({ browser }) => {
+        await using page = await getPage(browser, "Alice", publicTestMapUrl("tests/E2E/empty.json", "oidc"));
+        await oidcLogin(page);
+        await oidcLogout(page);
+
+        await page.getByRole("button", { name: "Login" }).click();
+        await expect(page.locator("#Input_Username")).toBeVisible({ timeout: 10_000 });
+    });
+
     test("can login with scripting API @nomobile @nowebkit", async ({ browser }) => {
         await using page = await getPage(browser, "Alice", publicTestMapUrl("tests/E2E/empty.json", "oidc"));
 

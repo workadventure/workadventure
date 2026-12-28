@@ -61,12 +61,8 @@ export const openKlaxoonActivityPicker = (clientId: string, successCallback: (ar
     });
 };
 
-// Create function to get url with embedded parameter
 export const getKlaxoonEmbedUrl = (url: URL, klaxoonId = "embedded"): string => {
-    // if the link is not a klaxoon link, throw an exception
-    if (!isKlaxoonLink(url)) {
-        throw new KlaxoonException();
-    }
+    validateKlaxoonBasicUrl(url);
 
     if (url.searchParams.has("from")) {
         return url.toString();
@@ -75,9 +71,8 @@ export const getKlaxoonEmbedUrl = (url: URL, klaxoonId = "embedded"): string => 
     return url.toString();
 };
 
-// Create function to get url without embedded parameter
+// Returns the link without its "from" parameter, which getKlaxoonEmbedUrl adds
 export const getKlaxoonBasicUrl = (url: URL): string => {
-    // Check that the link is valide
     validateKlaxoonBasicUrl(url);
 
     if (url.searchParams.has("from")) {
@@ -87,14 +82,11 @@ export const getKlaxoonBasicUrl = (url: URL): string => {
     return url.toString();
 };
 
-// create function to check if the link is a Klaxoon link
 export const isKlaxoonLink = (url: URL): boolean => {
     return url.hostname === "app.klaxoon.com";
 };
 
-// Create function to validate klaxoon link
 export const validateKlaxoonBasicUrl = (url: URL) => {
-    // if the link is not a klaxoon link, throw an exception
     if (!isKlaxoonLink(url)) {
         throw new KlaxoonException();
     }

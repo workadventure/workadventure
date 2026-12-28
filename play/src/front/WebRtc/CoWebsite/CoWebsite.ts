@@ -11,4 +11,5 @@ export interface CoWebsite {
     getTitle(): string;
     getIcon(): string;
     shouldCloseOnOpenInNewTab(): boolean;
+    onRemoved?(remaining: ReadonlyArray<CoWebsite>): void;
 }

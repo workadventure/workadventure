@@ -78,10 +78,16 @@ export function mapPathUsingDomain(filePath: string, domain: string): string {
         filePath = filePath.substring(1);
     }
     if (USE_DOMAIN_NAME_IN_PATH) {
-        if (domain.includes("..") || domain.includes("/")) {
+        // An empty domain would map "/<other world>/..." into that other world's folder.
+        if (domain === "" || domain.includes("..") || domain.includes("/")) {
             throw new Error("Invalid host name provided");
         }
-        return path.normalize(domain + "/" + filePath);
+        const mappedPath = path.normalize(domain + "/" + filePath);
+        // A ".." in the path would otherwise land in another world's folder.
+        if (mappedPath !== domain && !mappedPath.startsWith(domain + "/")) {
+            throw new Error("Invalid path provided");
+        }
+        return mappedPath;
     }
     return filePath;
 }

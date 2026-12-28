@@ -7,6 +7,7 @@
     import ShareIcon from "../../Icons/ShareIcon.svelte";
     import GuestSubMenu from "../../Menu/GuestSubMenu.svelte";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
 
     interface Props {
         first?: boolean;
@@ -59,6 +60,7 @@
 
 {#if $inviteUserActivated}
     <ActionBarButton
+        {@attach onboarding("actionBar.invite")}
         label={$LL.menu.invite.share()}
         boldLabel={true}
         hideIconInActionBar={false}

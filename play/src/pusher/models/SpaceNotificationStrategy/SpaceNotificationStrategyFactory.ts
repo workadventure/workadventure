@@ -4,11 +4,8 @@ import { DefaultNotificationStrategy } from "./DefaultNotificationStrategy";
 import { LiveStreamingNotificationStrategy } from "./LiveStreamingNotificationStrategy";
 
 /**
- * Factory for creating SpaceNotificationStrategy instances based on filter type.
- *
- * Following the Factory Pattern and Open/Closed Principle:
- * - To add a new filter type, create a new strategy class and add a case here
- * - No modification needed to existing strategies or SpaceToFrontDispatcher
+ * Gives the SpaceNotificationStrategy of a filter type.
+ * To add a filter type that needs its own rules, create a strategy class and add a case here.
  */
 export class SpaceNotificationStrategyFactory {
     private static defaultStrategy = new DefaultNotificationStrategy();

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { LL } from "../../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import Button from "../../UI/Button.svelte";
 
     interface Props {
@@ -33,6 +34,7 @@
     <div class="flex-1 flex text-xxs uppercase text-white/50 pb-0.5 pt-1 relative bold">
         <div class="group flex items-center relative z-10 w-full">
             <Button
+                {@attach onboarding("mediaSettings.background")}
                 variant="light"
                 appearance="ghost"
                 size="sm"

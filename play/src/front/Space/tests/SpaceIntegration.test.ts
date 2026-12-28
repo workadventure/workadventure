@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import * as Phaser from "phaser";
 globalThis.Phaser = Phaser;
 
@@ -287,6 +288,8 @@ describe("", () => {
             showVoiceIndicator: false,
             attendeesState: false,
             cpuLimited: false,
+            cameraHeld: false,
+            microphoneHeld: false,
         } satisfies SpaceUser;
 
         const addSpaceUserMessage: AddSpaceUserMessage = {
@@ -344,6 +347,8 @@ describe("", () => {
             showVoiceIndicator: false,
             attendeesState: false,
             cpuLimited: false,
+            cameraHeld: false,
+            microphoneHeld: false,
         } satisfies SpaceUser;
 
         const addSpaceUserMessage: AddSpaceUserMessage = {
@@ -396,6 +401,8 @@ describe("", () => {
             showVoiceIndicator: false,
             attendeesState: false,
             cpuLimited: false,
+            cameraHeld: false,
+            microphoneHeld: false,
         } satisfies SpaceUser;
 
         const addSpaceUserMessage: AddSpaceUserMessage = {
@@ -542,6 +549,8 @@ describe("", () => {
                 jitsiParticipantId: undefined,
                 attendeesState: false,
                 cpuLimited: false,
+                cameraHeld: false,
+                microphoneHeld: false,
             },
             $case: "muteVideo",
             muteVideo: {

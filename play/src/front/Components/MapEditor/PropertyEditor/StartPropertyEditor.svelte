@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { StartPropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import Select from "../../Input/Select.svelte";
     import { IconDoorIn } from "../../Icons";
@@ -48,6 +49,7 @@
 
                 <Select
                     id="startTypeSelector"
+                    {@attach onboarding("mapEditor.start.type")}
                     label={$LL.mapEditor.properties.start.type()}
                     bind:value={property.isDefault}
                     onchange={() => {

@@ -4,6 +4,7 @@ import { preventTabFreezing } from "../../../src/front/Utils/TabFreezing";
 describe("preventTabFreezing", () => {
     afterEach(() => {
         Reflect.deleteProperty(navigator, "locks");
+        vi.unstubAllGlobals();
     });
 
     it("holds a Web Lock of its own for as long as the page lives", async () => {
@@ -31,6 +32,8 @@ describe("preventTabFreezing", () => {
     });
 
     it("does nothing where Web Locks are not available", () => {
+        // Node 24 has Web Locks too.
+        vi.stubGlobal("navigator", {});
         expect("locks" in navigator).toBe(false);
         expect(() => preventTabFreezing("tab-1")).not.toThrow();
     });

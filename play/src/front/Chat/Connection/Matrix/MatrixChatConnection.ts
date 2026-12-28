@@ -59,6 +59,8 @@ import LL from "../../../../i18n/i18n-svelte";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../../Connection/LocalUserStore";
+import { clearMediaCache, mediaPictureStore, resolveMediaUrl } from "./MatrixMediaResolver";
+import { matrixAvatarProfile } from "./services/MatrixAvatarProfile";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
@@ -131,7 +133,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
      */
     private readonly matrixClientRoomManageQueue: Room[] = [];
     private matrixClientRoomManageQueuePumpBusy = false;
-    nbUnreadInvitationsMessages: Readable<number>;
+    nbPendingInvitations: Readable<number>;
     nbUnreadDirectRoomsMessages: Readable<number>;
     nbUnreadRoomsMessages: Readable<number>;
     connectionStatus: Writable<ConnectionStatus>;
@@ -168,6 +170,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
             | AvailabilityStatus.LIVEKIT
             | AvailabilityStatus.LISTENER
             | AvailabilityStatus.SOUND_BLOCKED
+            | AvailabilityStatus.IDLE
             | RequestedStatus
         >,
         private matrixSecurity: MatrixSecurity = defaultMatrixSecurity,
@@ -252,12 +255,8 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
                 shouldRetrySendingEvents.some((shouldRetrySendingEvent) => shouldRetrySendingEvent),
         );
 
-        this.nbUnreadInvitationsMessages = derived(this.rawUnreadRooms, (rawUnreadRooms) =>
-            Array.from(rawUnreadRooms.values()).reduce(
-                (total, room) => total + (room.membership === KnownMembership.Invite ? room.count : 0),
-                0,
-            ),
-        );
+        // Matrix sends no unread count for a room we are only invited to, so each invitation counts as one.
+        this.nbPendingInvitations = derived(this.invitations, (invitations) => invitations.length);
 
         this.nbUnreadDirectRoomsMessages = readonly(this.nbUnreadDirectRoomsMessagesStore);
         this.directRoomsUnreadAggregateUnsubscriber = this.directRooms.subscribe((directRoomsList) => {
@@ -670,9 +669,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail on restricted networks */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
         const localDisplayName = localUserStore.getDisplayNameForMatrixProfile();
         const localWoka = get(currentPlayerWokaStore);
         const hasCustomWoka = Boolean(localWoka && localWoka !== defaultWoka);
@@ -712,9 +709,7 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         } catch {
             /* profile fetch can fail */
         }
-        const profileAvatarPreviewUrl = profileAvatarMxc
-            ? (this.client.mxcUrlToHttp(profileAvatarMxc, 96, 96) ?? undefined)
-            : undefined;
+        const profileAvatarPreviewUrl = await resolveMediaUrl(this.client, profileAvatarMxc, { width: 96, height: 96 });
 
         return {
             matrixUserId,
@@ -1633,9 +1628,16 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
                     if (client.isInitialSyncComplete()) {
                         const roomName = room.name?.trim() || get(LL).chat.roomInvitation.unknownRoom();
                         const chatRoom = new MatrixChatRoom(room);
+                        const inviter = chatRoom.inviterName;
+                        let message = get(LL).chat.roomInvitation.notification({ roomName });
+                        if (get(chatRoom.type) === "direct") {
+                            message = get(LL).chat.roomInvitation.notificationDirect({ name: inviter ?? roomName });
+                        } else if (inviter && !chatRoom.isRoomFolder) {
+                            message = get(LL).chat.roomInvitation.notificationFrom({ inviter, roomName });
+                        }
                         chatNotificationStore.addNotification(
                             get(LL).chat.roomInvitation.notificationTitle(),
-                            get(LL).chat.roomInvitation.notification({ roomName }),
+                            message,
                             chatRoom,
                             undefined,
                             false,
@@ -2021,9 +2023,11 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
             .map((chunkRoom) => ({
                 id: chunkRoom.room_id,
                 name: chunkRoom.name ?? chunkRoom.canonical_alias ?? "",
-                avatarUrl: chunkRoom.avatar_url
-                    ? (client.mxcUrlToHttp(chunkRoom.avatar_url, 24, 24, "scale") ?? "")
-                    : "",
+                pictureStore: mediaPictureStore(client, chunkRoom.avatar_url, {
+                    width: 24,
+                    height: 24,
+                    method: "scale",
+                }),
                 topic: chunkRoom.topic,
                 memberCount: chunkRoom.num_joined_members,
                 folderName: folderNames.get(chunkRoom.room_id),
@@ -2240,7 +2244,16 @@ export class MatrixChatConnection implements ChatConnectionInterface, MatrixChat
         }
     }
     async destroy(): Promise<void> {
-        await this.client?.logout(true);
+        const client = this.client;
+        try {
+            await client?.logout(true);
+        } finally {
+            if (client) {
+                clearMediaCache(client);
+                // Its cached avatar URLs are the blob: URLs just revoked.
+                matrixAvatarProfile.clear();
+            }
+        }
     }
 }
 

@@ -11,6 +11,7 @@
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { gameSceneStore } from "../../../Stores/GameSceneStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { inOnboardingPopover, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { getColorByString } from "../../../Utils/ColorGenerator";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
@@ -60,6 +61,12 @@
 
     function closeParticipantMenu() {
         openedMenuStore.close("participantMenu");
+    }
+
+    function onClickOutside(event: Event) {
+        if (!inOnboardingPopover(event)) {
+            closeParticipantMenu();
+        }
     }
 
     function onSendMessage() {
@@ -223,7 +230,10 @@
                 openedMenuStore.toggle("participantMenu");
             }}
         >
-            <div class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2">
+            <div
+                {@attach onboarding("actionBar.participants")}
+                class="group bg-contrast/80 backdrop-blur rounded-lg h-16 @sm/actions:h-14 @xl/actions:h-16 p-2"
+            >
                 <div
                     class="flex items-center h-full group-hover:bg-white/10 group-hover:rounded pl-4 pr-4 gap-2 hover:bg-white/10"
                 >
@@ -287,7 +297,7 @@
                 class="absolute bg-contrast/80 backdrop-blur rounded-md w-48 text-white"
                 data-testid="participant-sub-menu"
                 use:floatingUiContent
-                use:clickOutside={closeParticipantMenu}
+                use:clickOutside={onClickOutside}
             >
                 <div use:arrowAction></div>
                 <div class="p-1 m-0 max-h-[calc(100vh-96px)] overflow-y-auto flex flex-col items-stretch">
@@ -372,6 +382,7 @@
                             <IconMessageCircle2 font-size="20" />
                         </ActionBarButton>
                         <ActionBarButton
+                            {@attach onboarding("participantMenu.invite")}
                             label={$LL.actionbar.participantInviteUser()}
                             onclick={onInviteUser}
                             dataTestId="participant-invite-user"

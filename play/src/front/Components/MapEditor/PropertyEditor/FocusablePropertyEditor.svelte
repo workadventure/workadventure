@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { FocusablePropertyData } from "@workadventure/map-editor";
+    import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import Input from "../../Input/Input.svelte";
     import { IconZoomInArea } from "../../Icons";
@@ -31,16 +32,18 @@
     {/snippet}
     {#snippet content()}
         <span>
-            <Input
-                label={$LL.mapEditor.properties.focusable.zoomMarginLabel()}
-                id="zoomMarginName"
-                type="number"
-                min={0}
-                max={2}
-                step={0.1}
-                bind:value={property.zoom_margin}
-                onchange={onValueChange}
-            />
+            <div {@attach onboarding("mapEditor.focusable.margin")}>
+                <Input
+                    label={$LL.mapEditor.properties.focusable.zoomMarginLabel()}
+                    id="zoomMarginName"
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    bind:value={property.zoom_margin}
+                    onchange={onValueChange}
+                />
+            </div>
             {#if !property.hideButtonLabel}
                 <Input
                     id="focusableButtonLabel"

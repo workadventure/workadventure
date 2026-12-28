@@ -1,9 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { MapPanShortcut } from "../../../../src/front/Phaser/UserInput/MapPanShortcut";
 
 function setup() {
     const canvas = document.createElement("canvas");
-    canvas.style.cursor = "crosshair";
     const captured = new Set<number>();
     canvas.setPointerCapture = vi.fn((id) => captured.add(id));
     canvas.hasPointerCapture = (id) => captured.has(id);
@@ -33,7 +33,7 @@ describe("map pan shortcut", () => {
         expect(down.defaultPrevented).toBe(true);
         expect(otherListener).not.toHaveBeenCalled();
         expect(captured.has(7)).toBe(true);
-        expect(canvas.style.cursor).toBe("grabbing");
+        expect(canvas.dataset.mapPan).toBe("panning");
         expect(start).not.toHaveBeenCalled();
 
         dispatch("pointermove", { clientX: 90, clientY: 105 });
@@ -47,7 +47,7 @@ describe("map pan shortcut", () => {
 
         dispatch("pointerup", { clientX: 80, clientY: 105 });
         expect(captured.size).toBe(0);
-        expect(canvas.style.cursor).toBe("crosshair");
+        expect(canvas.dataset.mapPan).toBeUndefined();
         dispatch("pointermove", { clientX: 0, clientY: 0 });
         expect(pan).toHaveBeenCalledTimes(2);
         shortcut.destroy();
@@ -70,6 +70,24 @@ describe("map pan shortcut", () => {
         shortcut.destroy();
         canStart.mockReturnValue(true);
         expect(dispatch("pointerdown").defaultPrevented).toBe(false);
+        removeOtherListener();
+    });
+
+    it("shows an open hand while Space is held, a closed one while panning, then the open one again", () => {
+        const { canvas, shortcut, removeOtherListener, dispatch } = setup();
+        shortcut.setReady(true);
+        expect(canvas.dataset.mapPan).toBe("ready");
+        dispatch("pointerdown");
+        expect(canvas.dataset.mapPan).toBe("panning");
+        // Released during the drag: the closed hand stays until the end of the drag.
+        shortcut.setReady(false);
+        expect(canvas.dataset.mapPan).toBe("panning");
+        shortcut.setReady(true);
+        dispatch("pointerup");
+        expect(canvas.dataset.mapPan).toBe("ready");
+        shortcut.setReady(false);
+        expect(canvas.dataset.mapPan).toBeUndefined();
+        shortcut.destroy();
         removeOtherListener();
     });
 });

@@ -102,7 +102,7 @@ So we are maintaining TWO installation methods:
 The easiest way to install WorkAdventure if you do not have a Kubernetes cluster is to use Docker Compose.
 
 - **WorkAdventure works as a set of Docker containers.**
-- **We provide Docker images for each container in the Docker hub registry, and a docker-compose file to easily start the containers.**
+- **We provide Docker images for each container in the GitHub Container Registry (`ghcr.io`), and a docker-compose file to easily start the containers.**
 - **The proposed install runs on a single domain (you will still need additional domain names for Livekit, Coturn and Jitsi).**
 - **We assume you have one physical server with root access and Docker installed. The server has a public IP address.**
 

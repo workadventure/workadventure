@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { get } from "svelte/store";
 import type { JitsiRoomConfigData } from "@workadventure/map-editor";
-import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
+import { inJitsiStore, requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
+import { jitsiMeetingEnded } from "../JitsiMeetingAnalytics";
 import LL from "../../../i18n/i18n-svelte";
 import jitsiIcon from "../../Components/images/jitsi.png";
+import type { CoWebsite } from "./CoWebsite";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
 
 export const JitsiConfig = z
@@ -11,6 +13,12 @@ export const JitsiConfig = z
         startWithAudioMuted: z.boolean().optional(),
         startWithVideoMuted: z.boolean().optional(),
         prejoinPageEnabled: z.boolean().optional(),
+        prejoinConfig: z
+            .object({
+                enabled: z.boolean().optional(),
+            })
+            .passthrough()
+            .optional(),
         disableDeepLinking: z.boolean().optional(),
         gravatar: z
             .object({
@@ -52,7 +60,11 @@ const getDefaultConfig = (): JitsiConfig => {
     return {
         startWithAudioMuted: !get(requestedMicrophoneState),
         startWithVideoMuted: !get(requestedCameraState),
+        // Older Jitsi Meet versions read prejoinPageEnabled, newer ones read prejoinConfig.enabled.
         prejoinPageEnabled: false,
+        prejoinConfig: {
+            enabled: false,
+        },
         disableDeepLinking: false,
         gravatar: {
             disabled: true,
@@ -67,13 +79,17 @@ export const mergeConfig = (config?: object) => {
     }
 
     const parsedConfig = JitsiConfig.parse(config);
+    // A map enabling the prejoin page through either option enables it on every Jitsi Meet version.
+    const prejoinEnabled = parsedConfig.prejoinPageEnabled === true || parsedConfig.prejoinConfig?.enabled === true;
 
     return {
         ...currentDefaultConfig,
         ...config,
         startWithAudioMuted: parsedConfig.startWithAudioMuted ? true : currentDefaultConfig.startWithAudioMuted,
         startWithVideoMuted: parsedConfig.startWithVideoMuted ? true : currentDefaultConfig.startWithVideoMuted,
-        prejoinPageEnabled: parsedConfig.prejoinPageEnabled ? true : currentDefaultConfig.prejoinPageEnabled,
+        prejoinPageEnabled: prejoinEnabled,
+        // Keeps the map's other prejoin settings, such as hideDisplayName.
+        prejoinConfig: { ...parsedConfig.prejoinConfig, enabled: prejoinEnabled },
     };
 };
 
@@ -163,5 +179,12 @@ export class JitsiCoWebsite extends SimpleCoWebsite {
 
     public shouldCloseOnOpenInNewTab(): boolean {
         return true;
+    }
+
+    public onRemoved(remaining: ReadonlyArray<CoWebsite>): void {
+        if (!remaining.some((coWebsite) => coWebsite instanceof JitsiCoWebsite)) {
+            inJitsiStore.set(false);
+            jitsiMeetingEnded();
+        }
     }
 }

@@ -1,5 +1,7 @@
 <script lang="ts">
+    import type { OnboardingAnchor } from "@workadventure/messages";
     import type { WorkAdventureComponent } from "../../../../../types/component";
+    import { onboarding } from "../../../../Onboarding/OnboardingAnchors";
 
     interface Props {
         IconComponent: WorkAdventureComponent;
@@ -10,6 +12,8 @@
         bg?: string;
         disabled?: boolean;
         onclick?: () => void;
+        /** For a tip pointing at this entry. */
+        anchor?: OnboardingAnchor;
     }
 
     let {
@@ -20,6 +24,7 @@
         bg = "hover:bg-white/10",
         disabled = false,
         onclick,
+        anchor,
     }: Props = $props();
 </script>
 
@@ -29,6 +34,7 @@
     tabindex="-1"
     class="flex gap-2 {tagText ? 'items-start' : 'items-center'} {bg} m-0 p-2 w-full text-sm rounded text-left"
     data-testid={dataTestId}
+    {@attach anchor && onboarding(anchor)}
     onclick={(event) => {
         event.stopPropagation();
         event.preventDefault();

@@ -10,6 +10,7 @@
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { clearIgnoredSuggestedRooms, navChat } from "../Stores/ChatStore";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
     import { IconCheck, IconChevronLeft, IconLoader } from "@wa-icons";
     import { modals } from "@wa-modals";
 
@@ -217,6 +218,7 @@
             <details class="flex flex-col gap-2">
                 <summary
                     class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-white/50 hover:text-white/80"
+                    {@attach onboarding("chat.advanced")}
                 >
                     {$LL.chat.matrixSettings.advancedSection()}
                 </summary>
@@ -226,6 +228,7 @@
                             type="button"
                             class="group flex w-full flex-col gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/60"
                             onclick={() => copyText(row.key, row.value)}
+                            {@attach row.key === "hs" && onboarding("chat.server")}
                         >
                             <span class="flex w-full justify-between gap-2 text-xs">
                                 <span class="text-white/60">{row.label}</span>

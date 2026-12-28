@@ -1,4 +1,4 @@
-import type { TemplatedApp, HttpResponse, HttpRequest, us_socket_context_t } from "uWebSockets.js";
+import type { TemplatedApp, HttpResponse, us_socket_context_t } from "uWebSockets.js";
 import {
     type ClientToServerMessage,
     PusherToFrontWebSocketMessage,
@@ -38,6 +38,9 @@ type ReconnectHandler = (socket: PusherWebSocket) => void | Promise<void>;
 type MessageHandler = (socket: PusherWebSocket, message: ClientToServerMessage) => void | Promise<void>;
 type CloseHandler = (socket: PusherWebSocket, code: number, reason: string) => void | Promise<void>;
 
+// A rejected transport keeps the nonce of the resume it failed, so its error frame comes after the frames the client has.
+type RejectedSocketData = UpgradeFailedData & { clientLastReceivedNonce?: number };
+
 type RoomWsQuery = {
     connectionId?: string;
 };
@@ -76,37 +79,20 @@ export class PusherRoomSocketController {
         return wrapper;
     }
 
-    private rejectWithInternalError(
-        res: HttpResponse,
-        req: HttpRequest,
-        context: us_socket_context_t,
-        details: string,
-    ): void {
-        const websocketKey = req.getHeader("sec-websocket-key");
-        const websocketProtocol = req.getHeader("sec-websocket-protocol");
-        const websocketExtensions = req.getHeader("sec-websocket-extensions");
-
-        res.cork(() => {
-            res.upgrade(
-                {
-                    rejected: true,
-                    reason: "error",
-                    error: {
-                        status: "error",
-                        type: "error",
-                        title: "500 Internal Server Error",
-                        subtitle: "Something wrong happened while connecting!",
-                        image: "",
-                        code: "internal_error",
-                        details,
-                    },
-                } satisfies UpgradeFailedData,
-                websocketKey,
-                websocketProtocol,
-                websocketExtensions,
-                context,
-            );
-        });
+    private internalErrorData(details: string): UpgradeFailedData {
+        return {
+            rejected: true,
+            reason: "error",
+            error: {
+                status: "error",
+                type: "error",
+                title: "500 Internal Server Error",
+                subtitle: "Something wrong happened while connecting!",
+                image: "",
+                code: "internal_error",
+                details,
+            },
+        };
     }
 
     private parseReconnectNonce(rawValue: string | undefined, key: string): number | undefined {
@@ -145,7 +131,7 @@ export class PusherRoomSocketController {
     private upgradeSocket(
         aborted: boolean,
         res: HttpResponse,
-        data: ConnectingSocketData | UpgradeFailedData,
+        data: ConnectingSocketData | RejectedSocketData,
         websocketKey: string,
         websocketProtocol: string,
         websocketExtensions: string,
@@ -172,14 +158,19 @@ export class PusherRoomSocketController {
     }
 
     public ws<TQuery extends RoomWsQuery>(path: string, config: RoomWsConfig<TQuery>): void {
-        this.app.ws<ConnectingSocketData | UpgradeFailedData>(path, {
+        this.app.ws<ConnectingSocketData | RejectedSocketData>(path, {
             idleTimeout: config.idleTimeout,
             maxPayloadLength: config.maxPayloadLength,
             maxBackpressure: config.maxBackpressure,
             upgrade: (res, req, context) => {
-                (async () => {
-                    const upgradeAborted = { aborted: false };
+                const upgradeAborted = { aborted: false };
+                // uWS invalidates req once this handler returns: the error path below runs later and must not read it.
+                const websocketKey = req.getHeader("sec-websocket-key");
+                const websocketProtocol = req.getHeader("sec-websocket-protocol");
+                const websocketExtensions = req.getHeader("sec-websocket-extensions");
+                let clientLastReceivedNonce: number | undefined;
 
+                (async () => {
                     res.onAborted(() => {
                         upgradeAborted.aborted = true;
                     });
@@ -189,12 +180,9 @@ export class PusherRoomSocketController {
                         return;
                     }
 
-                    const websocketKey = req.getHeader("sec-websocket-key");
-                    const websocketProtocol = req.getHeader("sec-websocket-protocol");
-                    const websocketExtensions = req.getHeader("sec-websocket-extensions");
                     const urlSearchParams = new URLSearchParams(req.getQuery());
 
-                    const clientLastReceivedNonce = this.parseReconnectNonce(
+                    clientLastReceivedNonce = this.parseReconnectNonce(
                         urlSearchParams.get("lastReceivedNonce") ?? undefined,
                         "lastReceivedNonce",
                     );
@@ -246,7 +234,7 @@ export class PusherRoomSocketController {
                             this.upgradeSocket(
                                 upgradeAborted.aborted,
                                 res,
-                                data,
+                                { ...data, clientLastReceivedNonce },
                                 websocketKey,
                                 websocketProtocol,
                                 websocketExtensions,
@@ -257,7 +245,15 @@ export class PusherRoomSocketController {
                 })().catch((e) => {
                     Sentry.captureException(e);
                     console.error(e);
-                    this.rejectWithInternalError(res, req, context, asError(e).message);
+                    this.upgradeSocket(
+                        upgradeAborted.aborted,
+                        res,
+                        { ...this.internalErrorData(asError(e).message), clientLastReceivedNonce },
+                        websocketKey,
+                        websocketProtocol,
+                        websocketExtensions,
+                        context,
+                    );
                 });
             },
             open: (ws) => {
@@ -268,7 +264,8 @@ export class PusherRoomSocketController {
                         const errorMessage = await config.rejectedOpen(socketData);
                         ws.send(
                             PusherToFrontWebSocketMessage.encode({
-                                nonce: 1,
+                                // A resuming client ignores any frame numbered at or below the last one it received.
+                                nonce: (socketData.clientLastReceivedNonce ?? 0) + 1,
                                 message: errorMessage,
                             }).finish(),
                             true,

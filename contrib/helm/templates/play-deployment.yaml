@@ -58,8 +58,10 @@ spec:
             - secretRef:
                 name: {{ include "workadventure.fullname" . }}-secret-env-mapstorage
             # The uploader's (REDIS_DB_NUMBER: its files stay in the same Redis database as with the TypeScript one).
+            # Optional: master removed the uploader service and its ConfigMap (#7002).
             - configMapRef:
                 name: {{ include "workadventure.fullname" . }}-env-uploader
+                optional: true
             {{- end }}
             - configMapRef:
                 name: {{ include "workadventure.fullname" . }}-env-play

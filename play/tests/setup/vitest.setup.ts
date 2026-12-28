@@ -36,7 +36,6 @@ if (typeof window !== "undefined" && window.env === undefined) {
         PUSHER_URL: "http://pusher.test",
         FRONT_URL: "http://front.test",
         ADMIN_URL: undefined,
-        UPLOADER_URL: "http://uploader.test",
         ICON_URL: "http://icon.test",
         SKIP_RENDER_OPTIMIZATIONS: false,
         JITSI_URL: undefined,
@@ -95,10 +94,11 @@ if (typeof window !== "undefined" && window.env === undefined) {
         DEFAULT_WOKA_NAME: undefined,
         DEFAULT_WOKA_TEXTURE: undefined,
         SKIP_CAMERA_PAGE: undefined,
-        BYPASS_PWA: undefined,
+        BYPASS_APP: undefined,
         PROVIDE_DEFAULT_WOKA_NAME: undefined,
         PROVIDE_DEFAULT_WOKA_TEXTURE: undefined,
         ENABLE_TUTORIAL: false,
+        ONBOARDING_START_DELAY: 30,
     };
 
     window.env = defaultEnv;

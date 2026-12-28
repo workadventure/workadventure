@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Mock EasyStar to avoid external dependencies
@@ -91,6 +92,31 @@ describe("PathfindingManager", () => {
             expect(path.length).toBeGreaterThan(0);
             expect(mockEasyStar.findPath).toHaveBeenCalled();
             expect(mockEasyStar.calculate).toHaveBeenCalled();
+        });
+
+        // The map is 160 x 160 pixels and the mocked character needs 8 pixels of clearance on each side.
+        it.each([
+            { x: -48, y: 80, expected: { x: 8, y: 80 } },
+            { x: 208, y: 80, expected: { x: 152, y: 80 } },
+            { x: 80, y: -48, expected: { x: 80, y: 8 } },
+            { x: 80, y: 208, expected: { x: 80, y: 152 } },
+            { x: 160, y: 80, expected: { x: 152, y: 80 } },
+            { x: 80, y: 160, expected: { x: 80, y: 152 } },
+            { x: 45, y: 145, expected: { x: 45, y: 145 } },
+        ])("keeps the final waypoint inside the map for a target at ($x, $y)", async ({ x, y, expected }) => {
+            mockEasyStar.findPath.mockImplementationOnce((sx, sy, ex, ey, callback) => {
+                queueMicrotask(() =>
+                    callback([
+                        { x: sx, y: sy },
+                        { x: ex, y: ey },
+                    ]),
+                );
+                return 1;
+            });
+
+            const path = await pathfindingManager.findPathFromGameCoordinates({ x: 80, y: 80 }, { x, y });
+
+            expect(path.at(-1)).toEqual(expected);
         });
 
         it("should return empty path when no path exists", async () => {

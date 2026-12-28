@@ -13,7 +13,7 @@ function createMember(name: string, hasMembershipEvent = true): RoomMember {
         userId: USER_ID,
         name,
         events: { member: hasMembershipEvent ? {} : undefined },
-        getAvatarUrl: () => null,
+        getMxcAvatarUrl: () => undefined,
     } as unknown as RoomMember;
 }
 

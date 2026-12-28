@@ -53,6 +53,7 @@
         pipGridTemplateRows,
         PIP_GRID_MAX_VIDEOS,
     } from "../Video/PictureInPicture/pictureInPictureGridLayout";
+    import { observeElementSize } from "../Video/PictureInPicture/childWindow";
     import ResizeHandle from "./ResizeHandle.svelte";
 
     setContext("inCameraContainer", true);
@@ -434,6 +435,19 @@
         const step = camerasContainer.clientHeight * scrollStepRatio;
         camerasContainer.scrollBy({ top: step, behavior: "smooth" });
     }
+
+    // Measured from the container's own window: in picture-in-picture it lives in another window, where
+    // bind:clientWidth no longer reports. Observe again on each move: back in this window, bind:clientWidth
+    // stays silent if the size did not change while away, which left the picture-in-picture size in place.
+    $effect(() => {
+        // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+        $activePictureInPictureStore;
+        if (!camerasContainer) return;
+        return observeElementSize(camerasContainer, (width, height) => {
+            containerWidth = width;
+            camerasContainerHeight = height;
+        });
+    });
 
     // Re-run scroll indicator check when layout or content changes
     $effect(() => {

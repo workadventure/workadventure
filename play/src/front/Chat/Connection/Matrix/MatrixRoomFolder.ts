@@ -13,6 +13,7 @@ import { ignoredSuggestedRoomIdsStore } from "../../Stores/ChatStore";
 import type { JoinableRoomInfo, RoomFolder } from "../ChatConnection";
 import { summarizeUnreadCounts, type UnreadConversationCount, type UnreadSummary } from "../../Components/unreadCount";
 import { retargetSelectedRoomIfReplaced } from "../../Stores/SelectRoomStore";
+import { mediaPictureStore } from "./MatrixMediaResolver";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import { hasValidViaEntries } from "./MatrixSpaceRelations";
 
@@ -311,14 +312,15 @@ export class MatrixRoomFolder extends MatrixChatRoom implements RoomFolder {
     }
 
     private toJoinableRoomInfo(room: IHierarchyRoom, chatRoom: Room | undefined): JoinableRoomInfo {
-        const client = this.room.client;
         return {
             name: room.name ?? "",
             id: room.room_id,
-            avatarUrl:
-                chatRoom?.getAvatarUrl(client.baseUrl, 24, 24, "scale") ??
-                (room.avatar_url ? client.mxcUrlToHttp(room.avatar_url, 24, 24, "scale") : null) ??
-                "",
+            // A store: the list shows at once, each avatar arrives when downloaded.
+            pictureStore: mediaPictureStore(this.room.client, chatRoom?.getMxcAvatarUrl() ?? room.avatar_url, {
+                width: 24,
+                height: 24,
+                method: "scale",
+            }),
             topic: room.topic,
             memberCount: room.num_joined_members,
         };

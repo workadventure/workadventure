@@ -1,5 +1,7 @@
 import type { IContent, MatrixClient, MatrixEvent } from "matrix-js-sdk";
 import type { EncryptedFile, MediaEventContent } from "matrix-js-sdk/lib/@types/media";
+import { readable } from "svelte/store";
+import type { PictureStore } from "../../../Stores/PictureStore";
 import { sanitizeInlineMimeType } from "../../../Utils/InlineMimeType";
 
 type MediaErrorKind = "download" | "decrypt";
@@ -134,19 +136,187 @@ function getThumbnailEncryptedFile(content: MediaEventContent): EncryptedFile | 
     return info?.thumbnail_file;
 }
 
-function getHttpUrl(client: MatrixClient, mxcUrl: string | undefined): string | undefined {
+// Authenticated media (MSC3916, spec v1.11): with `enable_authenticated_media`, Synapse serves media only on
+// /_matrix/client/v1/media/*, behind an Authorization header. An <img src> or <a href> cannot send that header, so
+// every media is fetched here and handed to the DOM as a blob: URL. A homeserver that does not advertise v1.11
+// keeps the legacy unauthenticated URLs, unchanged.
+// undefined: /versions could not be read, so whether the homeserver requires authentication is unknown.
+const mediaAuthSupport = new WeakMap<MatrixClient, Promise<boolean | undefined>>();
+
+/** Whether media must be fetched with the access token; false when the homeserver could not be asked. */
+export async function isMediaAuthEnabled(client: MatrixClient): Promise<boolean> {
+    return (await getMediaAuthSupport(client)) ?? false;
+}
+
+function getMediaAuthSupport(client: MatrixClient): Promise<boolean | undefined> {
+    let support = mediaAuthSupport.get(client);
+    if (support === undefined) {
+        support = Promise.resolve()
+            .then(() =>
+                Promise.all([
+                    client.isVersionSupported("v1.11"),
+                    client.doesServerSupportUnstableFeature("org.matrix.msc3916.stable"),
+                ]),
+            )
+            .then(
+                ([stable, unstable]) => stable || unstable,
+                () => {
+                    // /versions failed (network): ask again next time.
+                    mediaAuthSupport.delete(client);
+                    return undefined;
+                },
+            );
+        mediaAuthSupport.set(client, support);
+    }
+    return support;
+}
+
+type MediaSize = { width: number; height: number; method?: "crop" | "scale" };
+
+function getHttpUrl(
+    client: MatrixClient,
+    mxcUrl: string | undefined,
+    useAuthentication: boolean,
+    size?: MediaSize,
+): string | undefined {
     if (mxcUrl === undefined) {
         return undefined;
     }
-    return client.mxcUrlToHttp(mxcUrl) ?? undefined;
+    return (
+        client.mxcUrlToHttp(mxcUrl, size?.width, size?.height, size?.method, undefined, undefined, useAuthentication) ??
+        undefined
+    );
 }
 
-async function downloadArrayBuffer(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
-    const response = await fetch(url, { signal });
+async function fetchMedia(
+    url: string,
+    signal: AbortSignal | undefined,
+    accessToken: string | null | undefined,
+): Promise<Response> {
+    const response = await fetch(url, {
+        signal,
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    });
     if (!response.ok) {
         throw new MediaDownloadError("media download failed");
     }
-    return response.arrayBuffer();
+    return response;
+}
+
+async function resolvePlainBlobUrl(
+    client: MatrixClient,
+    mxcUrl: string | undefined,
+    mimeType: string | undefined,
+    blobRegistry: BlobUrlRegistry,
+    signal: AbortSignal,
+): Promise<string | undefined> {
+    const url = getHttpUrl(client, mxcUrl, true);
+    if (url === undefined) {
+        return undefined;
+    }
+    const response = await fetchMedia(url, signal, client.getAccessToken());
+    return blobRegistry.createFromBuffer(await response.arrayBuffer(), mimeType);
+}
+
+// Avatars and reaction images: small, shown many times, so one blob per URL for the whole session.
+const sharedMediaUrls = new WeakMap<MatrixClient, Map<string, Promise<string | undefined>>>();
+
+/**
+ * URL to put in an <img src> for an mxc: URI: the legacy media URL, or a blob: URL when the homeserver requires
+ * authenticated media. Resolves to undefined when the media cannot be loaded.
+ */
+export async function resolveMediaUrl(
+    client: MatrixClient,
+    mxcUrl: string | null | undefined,
+    size?: MediaSize,
+): Promise<string | undefined> {
+    if (!mxcUrl) {
+        return undefined;
+    }
+    const useAuthentication = await getMediaAuthSupport(client);
+    if (useAuthentication === undefined) {
+        // Neither URL is known to work. Undefined is not cached by the avatar stores: the next load asks again.
+        return undefined;
+    }
+    if (!useAuthentication) {
+        return getHttpUrl(client, mxcUrl, false, size);
+    }
+    const url = getHttpUrl(client, mxcUrl, true, size);
+    if (url === undefined) {
+        return undefined;
+    }
+    let cache = sharedMediaUrls.get(client);
+    if (cache === undefined) {
+        cache = new Map();
+        sharedMediaUrls.set(client, cache);
+    }
+    let blobUrl = cache.get(url);
+    if (blobUrl === undefined) {
+        blobUrl = fetchMedia(url, undefined, client.getAccessToken()).then(
+            async (response) =>
+                URL.createObjectURL(
+                    new Blob([await response.arrayBuffer()], {
+                        type: sanitizeInlineMimeType(response.headers.get("content-type") ?? undefined),
+                    }),
+                ),
+            () => {
+                cache.delete(url);
+                return undefined;
+            },
+        );
+        cache.set(url, blobUrl);
+    }
+    return blobUrl;
+}
+
+/** Store flavour of resolveMediaUrl, for the avatar stores: undefined until the media is loaded. */
+/**
+ * The bytes of an mxc: media, for code that reads them (hashing, re-upload). Never go through
+ * resolveMediaUrl for that: its blob: URLs are for <img> only, the page CSP (connect-src) blocks fetch() on them.
+ */
+export async function fetchMediaBlob(client: MatrixClient, mxcUrl: string): Promise<Blob | undefined> {
+    const useAuthentication = await getMediaAuthSupport(client);
+    if (useAuthentication === undefined) {
+        return undefined;
+    }
+    const url = getHttpUrl(client, mxcUrl, useAuthentication);
+    if (url === undefined) {
+        return undefined;
+    }
+    try {
+        const response = await fetchMedia(url, undefined, useAuthentication ? client.getAccessToken() : undefined);
+        return await response.blob();
+    } catch {
+        return undefined;
+    }
+}
+
+export function mediaPictureStore(
+    client: MatrixClient,
+    mxcUrl: string | null | undefined,
+    size?: MediaSize,
+): PictureStore {
+    return readable<string | undefined>(undefined, (set) => {
+        let active = true;
+        resolveMediaUrl(client, mxcUrl, size)
+            .then((url) => {
+                if (active) set(url);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    });
+}
+
+/** Revokes the shared blob: URLs of a client that is stopped. */
+export function clearMediaCache(client: MatrixClient): void {
+    const cache = sharedMediaUrls.get(client);
+    sharedMediaUrls.delete(client);
+    mediaAuthSupport.delete(client);
+    cache?.forEach((blobUrl) => {
+        blobUrl.then((url) => url?.startsWith("blob:") && URL.revokeObjectURL(url)).catch(() => undefined);
+    });
 }
 
 async function resolveEncryptedBlobUrl(
@@ -156,11 +326,13 @@ async function resolveEncryptedBlobUrl(
     blobRegistry: BlobUrlRegistry,
     signal: AbortSignal,
 ): Promise<string> {
-    const downloadUrl = getHttpUrl(client, encryptedFile.url);
+    const useAuthentication = await isMediaAuthEnabled(client);
+    const downloadUrl = getHttpUrl(client, encryptedFile.url, useAuthentication);
     if (downloadUrl === undefined) {
         throw new MediaDownloadError("missing encrypted media URL");
     }
-    const encryptedBuffer = await downloadArrayBuffer(downloadUrl, signal);
+    const response = await fetchMedia(downloadUrl, signal, useAuthentication ? client.getAccessToken() : undefined);
+    const encryptedBuffer = await response.arrayBuffer();
     let decryptedBuffer: ArrayBuffer;
     try {
         decryptedBuffer = await decryptEncryptedFile(new Uint8Array(encryptedBuffer), encryptedFile);
@@ -189,20 +361,56 @@ export async function resolveImageMediaFromEvent(
     }
 
     if (!isEncryptedMediaContent(content)) {
-        const thumbnailUrl = (
-            content.info as
-                | {
-                      thumbnail_url?: string;
-                  }
-                | undefined
-        )?.thumbnail_url;
-        return {
-            isEncrypted: false,
-            sourceUrl: getHttpUrl(client, content.url),
-            thumbnailUrl: getHttpUrl(client, thumbnailUrl),
-            error: undefined,
-            cleanup: blobRegistry.cleanup,
-        };
+        const info = content.info as
+            | {
+                  thumbnail_url?: string;
+                  thumbnail_info?: { mimetype?: string };
+              }
+            | undefined;
+        if (!(await isMediaAuthEnabled(client))) {
+            return {
+                isEncrypted: false,
+                sourceUrl: getHttpUrl(client, content.url, false),
+                thumbnailUrl: getHttpUrl(client, info?.thumbnail_url, false),
+                error: undefined,
+                cleanup: blobRegistry.cleanup,
+            };
+        }
+        try {
+            const sourceUrl = await resolvePlainBlobUrl(
+                client,
+                content.url,
+                content.info?.mimetype,
+                blobRegistry,
+                signal,
+            );
+            // A missing thumbnail is not a missing image: the message falls back to the source.
+            const thumbnailUrl = await resolvePlainBlobUrl(
+                client,
+                info?.thumbnail_url,
+                info?.thumbnail_info?.mimetype,
+                blobRegistry,
+                signal,
+            ).catch((error: unknown) => {
+                if (isAbortError(error)) {
+                    throw error;
+                }
+                return undefined;
+            });
+            return { isEncrypted: false, sourceUrl, thumbnailUrl, error: undefined, cleanup: blobRegistry.cleanup };
+        } catch (error) {
+            blobRegistry.cleanup();
+            if (isAbortError(error)) {
+                throw error;
+            }
+            return {
+                isEncrypted: false,
+                sourceUrl: undefined,
+                thumbnailUrl: undefined,
+                error: "download",
+                cleanup: blobRegistry.cleanup,
+            };
+        }
     }
 
     try {
@@ -281,12 +489,30 @@ export async function resolveAttachmentMediaFromEvent(
     }
 
     if (!isEncryptedMediaContent(content)) {
-        return {
-            isEncrypted: false,
-            sourceUrl: getHttpUrl(client, content.url ?? content.file?.url),
-            error: undefined,
-            cleanup: blobRegistry.cleanup,
-        };
+        if (!(await isMediaAuthEnabled(client))) {
+            return {
+                isEncrypted: false,
+                sourceUrl: getHttpUrl(client, content.url, false),
+                error: undefined,
+                cleanup: blobRegistry.cleanup,
+            };
+        }
+        try {
+            const sourceUrl = await resolvePlainBlobUrl(
+                client,
+                content.url,
+                content.info?.mimetype,
+                blobRegistry,
+                signal,
+            );
+            return { isEncrypted: false, sourceUrl, error: undefined, cleanup: blobRegistry.cleanup };
+        } catch (error) {
+            blobRegistry.cleanup();
+            if (isAbortError(error)) {
+                throw error;
+            }
+            return { isEncrypted: false, sourceUrl: undefined, error: "download", cleanup: blobRegistry.cleanup };
+        }
     }
 
     try {

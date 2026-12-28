@@ -16,6 +16,7 @@
     import { mapEditorSelectedAreaPreviewStore } from "../../../Stores/MapEditorStore";
     import { MATRIX_PUBLIC_URI, PUSHER_URL } from "../../../Enum/EnvironmentVariable";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
+    import { anchorUsed, onboarding } from "../../../Onboarding/OnboardingAnchors";
     import JitsiRoomPropertyEditor from "../PropertyEditor/JitsiRoomPropertyEditor.svelte";
     import PlayAudioPropertyEditor from "../PropertyEditor/PlayAudioPropertyEditor.svelte";
     import OpenWebsitePropertyEditor from "../PropertyEditor/OpenWebsitePropertyEditor.svelte";
@@ -43,6 +44,7 @@
     import MaxUsersInAreaPropertyEditor from "../PropertyEditor/MaxUsersInAreaPropertyEditor.svelte";
     import LockableAreaPropertyEditor from "../PropertyEditor/LockableAreaPropertyEditor.svelte";
     import { getAreaMapEditors, hasMeetingProperty } from "../../../Rules/MeetingRules";
+    import { isUnchanged, keepUnsavedEdits } from "./keepUnsavedEdits";
 
     let properties: AreaDataProperties = $state([]);
     let areaName = $state("");
@@ -70,9 +72,13 @@
 
     const ROOM_AREA_PUSHER_URL = new URL("roomArea", PUSHER_URL).toString();
 
+    // The area's properties as the panel last read them (see keepUnsavedEdits).
+    let lastReadProperties: AreaDataProperties = [];
+
     let selectedAreaPreviewUnsubscriber = mapEditorSelectedAreaPreviewStore.subscribe((currentAreaPreview) => {
         if (currentAreaPreview) {
-            properties = structuredClone(currentAreaPreview.getProperties());
+            properties = keepUnsavedEdits(currentAreaPreview.getProperties(), lastReadProperties, properties);
+            lastReadProperties = structuredClone(currentAreaPreview.getProperties());
             areaName = currentAreaPreview.getAreaData().name;
             const descriptionProperty = $mapEditorSelectedAreaPreviewStore
                 ?.getProperties()
@@ -303,7 +309,7 @@
                     id,
                     type,
                     name: areasName.size > 0 ? `MySpeakerZone${areasName.size + 1}` : "MySpeakerZone1",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     seeAttendees: false,
                 };
             }
@@ -319,7 +325,7 @@
                     id,
                     type,
                     speakerZoneName: areasName.size == 1 ? [...areasName.keys()][0] : "",
-                    chatEnabled: false,
+                    chatEnabled: true,
                     allowTalking: false,
                     raiseHandEnabled: true,
                 };
@@ -413,6 +419,10 @@
     function onAddProperty(type: AreaDataPropertiesKeys, subtype?: string) {
         if ($mapEditorSelectedAreaPreviewStore) {
             analyticsClient.trackAdminEvent("map_editor.property.added", { name: type || "unknown", type: "area" });
+            if (type === "openWebsite" && subtype !== undefined) {
+                // An app opens a website too: what the tip about links is about.
+                anchorUsed.next("mapEditor.property.link");
+            }
             const property = getPropertyFromType(type, subtype);
             $mapEditorSelectedAreaPreviewStore.addProperty(property);
 
@@ -430,6 +440,7 @@
     function onAddSpecificProperty(app: ApplicationDefinitionInterface) {
         if (!$mapEditorSelectedAreaPreviewStore) return;
         analyticsClient.trackAdminEvent("map_editor.property.added", { name: app.name, type: "area" });
+        anchorUsed.next("mapEditor.property.link");
         const property: OpenWebsitePropertyData = {
             id: uuid(),
             type: "openWebsite",
@@ -501,9 +512,20 @@
     }
 
     function onUpdateProperty(property: AreaDataProperty, removeAreaEntities?: boolean) {
-        if ($mapEditorSelectedAreaPreviewStore) {
-            $mapEditorSelectedAreaPreviewStore.updateProperty($state.snapshot(property), removeAreaEntities);
+        const area = $mapEditorSelectedAreaPreviewStore;
+        if (!area) {
+            return;
         }
+        const edited = $state.snapshot(property);
+        const saved = area.getProperties().find((candidate) => candidate.id === edited.id);
+        // Editors also save from their own checks: the website editor checks its link each time it opens. Saving an
+        // unchanged property still sends the whole area to everyone, and loops if that save opens the editor again. A
+        // check that ends after the panel moved to another area finds no such property there. Removing entities always
+        // saves.
+        if (!removeAreaEntities && (saved === undefined || isUnchanged(saved, edited))) {
+            return;
+        }
+        area.updateProperty(edited, removeAreaEntities);
     }
 
     function hasProperty(propertyType: AreaDataPropertiesKeys): boolean {
@@ -559,12 +581,14 @@
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="personalAreaPropertyData"
+                    anchor="mapEditor.property.desk"
                     onclick={() => onAddProperty("personalAreaPropertyData")}
                 />
             {/if}
             {#if !hasPersonalAreaProperty && !hasRightsProperty}
                 <AddPropertyButtonWrapper
                     property="restrictedRightsPropertyData"
+                    anchor="mapEditor.property.rights"
                     onclick={() => onAddProperty("restrictedRightsPropertyData")}
                 />
             {/if}
@@ -573,6 +597,7 @@
             {#if !hasSilentProperty}
                 <AddPropertyButtonWrapper
                     property="silent"
+                    anchor="mapEditor.property.silent"
                     onclick={() => {
                         onAddProperty("silent");
                     }}
@@ -581,6 +606,7 @@
             {#if !hasLivekitRoomProperty}
                 <AddPropertyButtonWrapper
                     property="livekitRoomProperty"
+                    anchor="mapEditor.property.meetingRoom"
                     onclick={() => {
                         onAddProperty("livekitRoomProperty");
                     }}
@@ -590,6 +616,7 @@
             {#if !hasSpeakerMegaphoneProperty}
                 <AddPropertyButtonWrapper
                     property="speakerMegaphone"
+                    anchor="mapEditor.property.podium"
                     onclick={() => {
                         onAddProperty("speakerMegaphone");
                     }}
@@ -599,6 +626,7 @@
             {#if !hasListenerMegaphoneProperty}
                 <AddPropertyButtonWrapper
                     property="listenerMegaphone"
+                    anchor={hasSpeakerMegaphoneProperty ? undefined : "mapEditor.property.audience"}
                     onclick={() => {
                         onAddProperty("listenerMegaphone");
                     }}
@@ -608,6 +636,7 @@
             {#if !hasStartProperty}
                 <AddPropertyButtonWrapper
                     property="start"
+                    anchor="mapEditor.property.start"
                     onclick={() => {
                         onAddProperty("start");
                     }}
@@ -616,6 +645,7 @@
             {#if !hasExitProperty}
                 <AddPropertyButtonWrapper
                     property="exit"
+                    anchor="mapEditor.property.exit"
                     onclick={() => {
                         onAddProperty("exit");
                     }}
@@ -624,6 +654,7 @@
             {#if !hasplayAudioProperty}
                 <AddPropertyButtonWrapper
                     property="playAudio"
+                    anchor="mapEditor.property.sound"
                     onclick={() => {
                         onAddProperty("playAudio");
                     }}
@@ -659,6 +690,7 @@
             {#if !hasFocusableProperty}
                 <AddPropertyButtonWrapper
                     property="focusable"
+                    anchor="mapEditor.property.focusable"
                     onclick={() => {
                         onAddProperty("focusable");
                     }}
@@ -675,6 +707,7 @@
             {#if !hasTooltipPropertyData}
                 <AddPropertyButtonWrapper
                     property="tooltipPropertyData"
+                    anchor="mapEditor.property.tooltip"
                     onclick={() => {
                         onAddProperty("tooltipPropertyData");
                     }}
@@ -726,6 +759,7 @@
         <div class="properties-buttons flex flex-row flex-wrap mt-2">
             <AddPropertyButtonWrapper
                 property="openWebsite"
+                anchor="mapEditor.property.link"
                 onclick={() => {
                     onAddProperty("openWebsite");
                 }}
@@ -733,6 +767,7 @@
 
             <AddPropertyButtonWrapper
                 property="openFile"
+                anchor="mapEditor.property.file"
                 onclick={() => {
                     onAddProperty("openFile");
                 }}
@@ -823,6 +858,7 @@
 
         <Input
             id="objectName"
+            {@attach onboarding("mapEditor.areaName")}
             label={$LL.mapEditor.areaEditor.nameLabel()}
             type="text"
             placeholder={$LL.mapEditor.areaEditor.nameLabelPlaceholder()}
@@ -855,12 +891,14 @@
             {/if}
         </div>
 
-        <InputSwitch
-            id="searchable"
-            label={$LL.mapEditor.areaEditor.areaSerchable()}
-            bind:value={areaSearchable}
-            onchange={onUpdateAreaSearchable}
-        />
+        <div {@attach !areaSearchable && areaName.trim() !== "" && onboarding("mapEditor.searchable")}>
+            <InputSwitch
+                id="searchable"
+                label={$LL.mapEditor.areaEditor.areaSerchable()}
+                bind:value={areaSearchable}
+                onchange={onUpdateAreaSearchable}
+            />
+        </div>
 
         <div class="properties-container flex flex-col gap-8 p-1">
             <!-- Keyed by area too: a copied area can share property ids with its original, and the property

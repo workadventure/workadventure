@@ -13,6 +13,7 @@
     import { getColorHexOfStatus, getStatusLabel } from "../../Utils/AvailabilityStatus";
     import type { WokaMenuAction, WokaMenuData } from "../../Stores/WokaMenuStore";
     import { startMovingEventName } from "../../Phaser/Player/Player";
+    import { onboarding } from "../../Onboarding/OnboardingAnchors";
 
     let wokaMenuData: WokaMenuData | undefined = $state();
     let sortedActions: WokaMenuAction[] | undefined = $state();
@@ -165,6 +166,7 @@
             >
                 {#each sortedActions ?? [] as action (action.uuid)}
                     <Button
+                        {@attach action.onboardingAnchor && onboarding(action.onboardingAnchor)}
                         dataTestId={action.testId}
                         variant="light"
                         appearance="ghost"

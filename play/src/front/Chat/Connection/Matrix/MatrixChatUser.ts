@@ -1,8 +1,9 @@
 import type { MatrixClient, MatrixEvent, Room, RoomMember, User } from "matrix-js-sdk";
 import { SetPresence } from "matrix-js-sdk";
-import { readable, writable, type Writable } from "svelte/store";
+import { writable, type Writable } from "svelte/store";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { ChatUser } from "../ChatConnection";
+import { mediaPictureStore } from "./MatrixMediaResolver";
 import { matrixAvatarProfile } from "./services/MatrixAvatarProfile";
 
 type ChatUserFactoryOptions = {
@@ -61,7 +62,6 @@ export function chatUserFactoryFromEvent(room: Room, event: MatrixEvent): ChatUs
     const roomMember = getEventSenderMember(room, event);
     const displayName =
         roomMember?.name?.trim() || matrixUser?.displayName?.trim() || matrixUser?.rawDisplayName?.trim();
-    const pictureUrl = roomMember?.getAvatarUrl(room.client.baseUrl, 48, 48, "scale", false, false) ?? undefined;
 
     if (matrixUser) {
         return chatUserFactory(matrixUser, room.client, {
@@ -78,7 +78,11 @@ export function chatUserFactoryFromEvent(room: Room, event: MatrixEvent): ChatUs
         username: displayName || roomMember.userId,
         roomName: undefined,
         playUri: undefined,
-        pictureStore: readable(pictureUrl),
+        pictureStore: mediaPictureStore(room.client, roomMember.getMxcAvatarUrl(), {
+            width: 48,
+            height: 48,
+            method: "scale",
+        }),
         color: undefined,
         spaceUserId: undefined,
         availabilityStatus: writable(mapMatrixPresenceToAvailabilityStatus()),

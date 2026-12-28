@@ -2,14 +2,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+const encodeMock = vi.hoisted(() =>
+    vi.fn((_frame: { nonce: number }) => ({
+        finish: () => new Uint8Array([1]),
+    })),
+);
 vi.mock("@workadventure/messages", () => ({
     FrontToPusherWebSocketMessage: {
         decode: vi.fn(),
     },
     PusherToFrontWebSocketMessage: {
-        encode: vi.fn(() => ({
-            finish: () => new Uint8Array([1]),
-        })),
+        encode: encodeMock,
     },
 }));
 
@@ -20,6 +23,7 @@ import { PusherRoomSocketController } from "../../src/pusher/services/PusherRoom
 import { PusherWebSocket, type RawSocket } from "../../src/pusher/services/PusherWebSocket";
 
 type RegisteredHandlers = {
+    upgrade: (res: unknown, req: unknown, context: unknown) => void;
     open: (socket: unknown) => void | Promise<void>;
     close: (socket: unknown, code?: number, message?: ArrayBuffer) => void | Promise<void>;
     drain: (socket: unknown) => void | Promise<void>;
@@ -370,6 +374,81 @@ describe("PusherRoomSocketController transport resume identity", () => {
     });
 });
 
+describe("PusherRoomSocketController rejected connection", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    // The front drops any frame numbered at or below the last one it received, and the 1000 close that follows
+    // the error frame stops its retries: a resume answered with nonce 1 used to leave the tab silently dead.
+    it.each([
+        { query: "tabId=tab-1", expectedNonce: 1 },
+        { query: "tabId=tab-1&lastReceivedNonce=13", expectedNonce: 14 },
+    ])("sends the error frame of $query as nonce $expectedNonce", async ({ query, expectedNonce }) => {
+        let handlers: RegisteredHandlers | undefined;
+        createController(
+            (h) => {
+                handlers = h;
+            },
+            vi.fn(),
+            vi.fn(),
+            ({ reject }) =>
+                reject({ rejected: true, reason: "tokenInvalid", message: "Token expired", roomId: "room-id" }),
+        );
+        const res = { onAborted: vi.fn(), cork: (callback: () => void) => callback(), upgrade: vi.fn() };
+        const req = { getHeader: () => "", getQuery: () => query, getMethod: () => "GET", getUrl: () => "/test" };
+
+        handlers?.upgrade(res, req, {});
+        await flushMicrotasks();
+
+        const socket = createSocket(res.upgrade.mock.calls[0][0]);
+        await handlers?.open(socket);
+        await flushMicrotasks();
+
+        expect(encodeMock.mock.lastCall?.[0]).toMatchObject({
+            nonce: expectedNonce,
+        });
+        expect(getEndMock(socket)).toHaveBeenCalledWith(1000, "Error message sent");
+    });
+
+    it("answers a failed upgrade with an internal error without reading req after the handler returned", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        let handlers: RegisteredHandlers | undefined;
+        createController(
+            (h) => {
+                handlers = h;
+            },
+            vi.fn(),
+            vi.fn(),
+            () => Promise.reject(new Error("admin unreachable")),
+        );
+        let handlerReturned = false;
+        const read = <T>(value: T) => {
+            if (handlerReturned) {
+                throw new Error("uWS.HttpRequest must not be accessed after await or route handler return.");
+            }
+            return value;
+        };
+        const res = { onAborted: vi.fn(), cork: (callback: () => void) => callback(), upgrade: vi.fn() };
+        const req = {
+            getHeader: () => read(""),
+            getQuery: () => read("tabId=tab-1&lastReceivedNonce=13"),
+            getMethod: () => read("GET"),
+            getUrl: () => read("/test"),
+        };
+
+        handlers?.upgrade(res, req, {});
+        handlerReturned = true;
+        await flushMicrotasks();
+
+        expect(res.upgrade.mock.calls[0][0]).toMatchObject({
+            rejected: true,
+            error: { code: "internal_error", details: "admin unreachable" },
+            clientLastReceivedNonce: 13,
+        });
+    });
+});
+
 describe("PusherWebSocket backpressure", () => {
     afterEach(() => {
         vi.useRealTimers();
@@ -449,6 +528,7 @@ function createController(
     registerHandlers: (handlers: RegisteredHandlers) => void,
     openHandler: (socket: unknown) => void | Promise<void> = vi.fn(),
     closeHandler: (socket: unknown) => void | Promise<void> = vi.fn(),
+    upgradeHandler: Parameters<PusherRoomSocketController["ws"]>[1]["upgrade"] = vi.fn(),
 ) {
     const app = {
         ws: vi.fn((_path: string, handlers: unknown) => {
@@ -459,7 +539,7 @@ function createController(
     const controller = new PusherRoomSocketController(app as never);
     controller.ws("/test", {
         queryValidator: z.object({ tabId: z.string() }) as never,
-        upgrade: vi.fn(),
+        upgrade: upgradeHandler,
         open: openHandler,
         rejectedOpen: vi.fn(),
         reconnect: vi.fn(),

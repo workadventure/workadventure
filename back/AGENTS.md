@@ -4,13 +4,18 @@ Backend API (gRPC + HTTP).
 
 ## Prerequisite
 
-The backend imports generated protobuf code. If it is missing or protobufs changed:
+Install the dependencies once, from the root of the repository: `npm install`.
+
+The backend imports generated protobuf code (`libs/messages/src/ts-proto-generated/`). If it is missing or protobufs
+changed, from the root:
 
 ```bash
 cd messages
 npm install
 npm run ts-proto
 ```
+
+To run the backend, start the whole application: see `../docs/agent/dev-setup.md`.
 
 ## Common commands
 
