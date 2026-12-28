@@ -185,6 +185,10 @@ The space tests cover both boundaries.
 
 ## 6. Intégrations SaaS
 
+At startup the server retries A1 if a known capability has a non-string version. Unknown keys
+are ignored. For both `/me` and WebSocket joins, an invalid A3 success body yields
+`ROOM_ACCESS_VALIDATION`. HTTP and transport failures yield `ROOM_ACCESS_ERROR`.
+
 Room access (A3) uses the generated application defaults for both `/me` and WebSocket joins.
 An omitted flag becomes false. A null application list stays null in the profile and yields no
 applications on join. The schema accepts omitted optional application strings and rejects nulls.
@@ -216,6 +220,9 @@ A backward clock adjustment cannot produce a negative duration.
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` checks A7 responses and subsequent access against a loopback Admin. | Verify A3 and A7 with SaaS. |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
+
+When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
+This also covers readers started after the writer timed out.
 
 ### Admin socket limits
 
@@ -294,6 +301,10 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
+Once accepted, PUT, ZIP upload, move and copy finish even if the client disconnects. ZIP uploads
+refresh rooms whose WAMs changed, including replacements before a partial failure. Equivalent
+storage paths share a revision history. Replacing only the TMJ preserves pending WAM edits.
+
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
@@ -326,7 +337,9 @@ Removing a WebRTC filter disconnects active peers so a new subscription starts f
 A speaker who stops watching keeps broadcasting to viewer-only peers. Changes to the speaker
 list cannot start WebRTC links while LiveKit is active.
 
-Recording discovery strips the owner prefix before parsing filenames. The S3 fixture in
+Recording discovery strips the owner prefix and accepts only `recording-YYYY-MM-DDTHH:MM:SS.mp4`.
+Preview and deletion match numbered JPEG frames for that timestamp. Nested files, manifests
+and partial uploads stay untouched. The S3 fixture in
 `tests/bots/s3_maps.rs` covers owner IDs containing filename markers, thumbnail order and
 deletion with a second owner's recording at the same timestamp.
 
