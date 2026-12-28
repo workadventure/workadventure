@@ -341,6 +341,18 @@ leave the WAM unchanged. The queue expires commands after 30 seconds, including 
 Room URLs that resolve to the same tenant and file share replay history even while a save is pending.
 Their local room locks stay independent. File replacement and rollback of the latest failed save clear
 the file’s replay history, so clients cannot receive commands from a discarded revision.
+
+Redo can reuse an earlier command ID. A cursor matching the newest command is treated as
+current, as in TypeScript. Otherwise replay starts after the first retained match so that
+a second author's commands between undo and redo are included. The ID alone cannot
+distinguish two occurrences when the newest command is itself a redo.
+
+A failed WAM save advances the file generation on rollback, so an old room snapshot cannot
+overwrite another room's retry with the same revision number. A later queued edit may still
+save both changes. Rejecting that queued edit releases the pending revision and permits PATCH.
+
+The editor checks duplicate area IDs before creating external resources. Local Matrix hooks
+have the same 15-second timeout as HTTP hooks. A timed-out copy discards the original chat ID.
 Resource hooks can update a property only when the returned ID matches the original. Authenticated
 PATCH and DELETE requests for an area without a Matrix room ID succeed without contacting Synapse.
 
@@ -368,6 +380,10 @@ ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
 receives no update webhook (A27).
+
+Copy and move return `409` when an editor has a pending WAM change under the source or
+destination. Retry after the save finishes. During relocation the editor rejects conflicting
+changes to either path and still accepts edits outside them.
 
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
