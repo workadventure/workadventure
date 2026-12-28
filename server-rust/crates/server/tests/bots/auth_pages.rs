@@ -75,16 +75,18 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
         assert_eq!(profile["canRecord"], can_record);
     }
     // Provider selection is independent of the internal Admin API address.
-    for (current, legacy, expected) in [
-        ("https://new.test/settings?lang=fr#account", "https://old.test/user", "https://new.test/settings"),
-        ("", "https://old.test/user", "https://old.test/user"),
-        ("", "", "https://admin.test/profile"),
+    for (current, legacy, admin, expected) in [
+        ("https://new.test/settings?lang=fr#account", "https://old.test/user", "/admin", "https://new.test/settings"),
+        ("", "https://old.test/user", "/admin", "https://old.test/user"),
+        ("", "", "https://admin.test/", "https://admin.test/profile"),
+        ("/account?lang=fr#account", "", "/admin", "/account"),
+        ("", "", "/admin", "/admin/profile"),
     ] {
         let mut settings = vars.to_vec();
         settings.extend([
             ("OPENID_PROFILE_SCREEN_PROVIDER", current),
             ("OPID_PROFILE_SCREEN_PROVIDER", legacy),
-            ("ADMIN_URL", "https://admin.test/"),
+            ("ADMIN_URL", admin),
         ]);
         let config = Config::load(Env::new(
             settings.into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect(),
@@ -99,8 +101,9 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
         let play = "https://play.test/room?a=1&b=2#door";
         let response = http.get(url).query(&[("token", token.as_str()), ("playUri", play)]).send().await.unwrap();
         assert_eq!(response.status(), 302);
-        let location = reqwest::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
-        assert_eq!(location.as_str().split('?').next(), Some(expected));
+        let raw = response.headers()["location"].to_str().unwrap();
+        assert_eq!(raw.split('?').next(), Some(expected));
+        let location = response.url().join(raw).unwrap();
         let pairs: std::collections::HashMap<_, _> = location.query_pairs().collect();
         assert_eq!(pairs["accessToken"], "good");
         assert_eq!(pairs["playUri"], play);

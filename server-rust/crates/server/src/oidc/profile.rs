@@ -50,10 +50,21 @@ pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q):
         .into_iter()
         .find_map(|key| state.config.raw.get(key).filter(|s| !s.is_empty()).cloned())
         .or_else(|| state.config.admin_url.as_deref().map(|base| format!("{}/profile", base.trim_end_matches('/'))));
-    let Some(target) = screen.and_then(|url| super::http_url_with_params(&url, &params)) else {
+    let Some(target) = screen.and_then(|url| profile_target(&url, &params)) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid admin profile URL").into_response();
     };
     redirect(&target, &[])
+}
+
+fn profile_target(raw: &str, params: &[(&str, &str)]) -> Option<String> {
+    if !raw.starts_with('/') {
+        return super::http_url_with_params(raw, params);
+    }
+    // A root-relative Admin path must stay on the browser origin after URL normalization.
+    let base = "https://profile.invalid";
+    let url = super::http_url_with_params(&format!("{base}{raw}"), params)?;
+    let path = url.strip_prefix(base)?;
+    (!path.starts_with("//")).then(|| path.to_owned())
 }
 
 pub(super) fn profile_image_url(value: Option<&str>) -> String {
@@ -117,4 +128,16 @@ pub(super) async fn profile(State(state): State<AppState>, RawQuery(q): RawQuery
     };
     let issuer = state.oidc.as_ref().map_or("", |oidc| oidc.issuer.as_str());
     ([(header::CONTENT_TYPE, "text/html")], profile_html(issuer, &info)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_profile_paths_cannot_turn_into_authorities() {
+        for raw in ["//example.test", r"/\example.test", "/account/..//example.test", "javascript:alert(1)"] {
+            assert!(profile_target(raw, &[]).is_none(), "{raw}");
+        }
+    }
 }
