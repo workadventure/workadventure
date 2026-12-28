@@ -30,7 +30,7 @@ services:
       - ./tests/traefik-tls.yaml:/etc/traefik/dynamic/tls.yaml:ro
 
   play:
-    image: thecodingmachine/workadventure-server-rust:${VERSION}
+    image: ${SERVER_RUST_IMAGE:-thecodingmachine/workadventure-server-rust:${VERSION}}
     # The image has no curl: the server's own healthcheck subcommand.
     healthcheck:
       test: ["CMD", "workadventure-server", "healthcheck"]
@@ -92,7 +92,7 @@ services:
 
   # The compiled front (play/Dockerfile, target front): the server reads its index.html template.
   front:
-    image: thecodingmachine/workadventure-front:${VERSION}
+    image: ${FRONT_IMAGE:-thecodingmachine/workadventure-front:${VERSION}}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/index.html"]
       interval: 5s

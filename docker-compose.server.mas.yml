@@ -1,0 +1,10 @@
+# Apply after docker-compose.mas.yaml. mas-init has already issued the token.
+services:
+  play:
+    command:
+      - sh
+      - -ec
+      - |
+        MATRIX_ADMIN_ACCESS_TOKEN=$$(cat /mas-token/token)
+        export MATRIX_ADMIN_ACCESS_TOKEN
+        exec workadventure-server

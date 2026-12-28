@@ -111,9 +111,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # Matrix authentication is delegated to MAS (docker-compose.mas.yaml), as in production after the migration.
-      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.server.mas.yml
       # Read by tests/utils/containers.ts (restarting a container, mas-cli, MAS's database).
-      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml -f docker-compose.mas.yaml -f docker-compose.server.mas.yml
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v6
@@ -175,31 +175,21 @@ jobs:
           KLAXOON_CLIENT_ID: ${{ secrets.KLAXOON_CLIENT_ID }}
 
 
-      - name: Download artifact
+      - &download-images
+        name: Download test images from forks
         if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
         uses: actions/download-artifact@v4
         with:
-          name: front
-          path: /tmp
-      - name: Download artifact
-        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
-        uses: actions/download-artifact@v4
-        with:
-          name: server-rust
-          path: /tmp
-      - name: Download artifact
-        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
-        uses: actions/download-artifact@v4
-        with:
-          name: maps
-          path: /tmp
-      - name: Load image
+          pattern: "{front,server-rust,maps}"
+          merge-multiple: true
+          path: /tmp/test-images
+      - &load-images
+        name: Load test images from forks
         if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.owner.login != 'workadventure') && (github.event_name == 'pull_request' || github.repository_owner != 'workadventure') }}
         run: |
-          docker image load --input /tmp/front.tar.gz
-          docker image load --input /tmp/server-rust.tar.gz
-          docker image load --input /tmp/maps.tar.gz
-          docker image ls -a
+          for image in front server-rust maps; do
+            docker image load --input "/tmp/test-images/$image.tar.gz"
+          done
       - name: Start WorkAdventure
         run: docker compose $COMPOSE_FILES up -d --scale egress=2
 
@@ -445,6 +435,9 @@ jobs:
       - build-maps
     timeout-minutes: 60
     runs-on: ubuntu-24.04
+    env:
+      SERVER_RUST_IMAGE: ghcr.io/workadventure/server-rust-dev-build:amd64-${{ github.sha }}
+      FRONT_IMAGE: ghcr.io/workadventure/front-dev-build:amd64-${{ github.sha }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v6
@@ -517,6 +510,8 @@ jobs:
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.cnf -out cert.pem
           chmod a+r key.pem
         working-directory: contrib/docker
+      - *download-images
+      - *load-images
       - name: Start WorkAdventure
         run: docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml -f tests/docker-compose.server.yaml up -d --scale egress=2
         env:
@@ -585,7 +580,10 @@ jobs:
       - build-server
       - build-maps
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')) }}
+    if: >-
+      (github.event_name == 'push' && github.repository_owner == 'workadventure') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure' &&
+       (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas')))
 
     steps:
       - name: Checkout

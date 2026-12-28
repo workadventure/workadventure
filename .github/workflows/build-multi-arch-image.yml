@@ -88,7 +88,7 @@ jobs:
     needs:
       - build-amd-image
       - build-arm-image
-    if: ${{ inputs.final_build == true }}
+    if: ${{ inputs.final_build && inputs.push-to-registry }}
     steps:
       - name: Login to DockerHub
         uses: docker/login-action@v3
