@@ -499,6 +499,9 @@ jobs:
       - name: "Test"
         run: cargo test
 
+      - name: "Test Redis persistence and LiveKit signaling"
+        run: ./tools/check-services.sh
+
       - name: "Coverage of the core"
         run: |
           {
