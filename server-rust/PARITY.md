@@ -346,6 +346,19 @@ also checks the UTF-16 length limit for `login_hint`. The comparison excludes th
 list-valued `providerScopes`. Rust continues to accept one scope, as sent by the
 browser when a provider needs only one.
 
+A local logout skips provider discovery unless a token needs revocation or
+RP-initiated logout is enabled. If the provider refuses the access token revocation,
+Rust still attempts to revoke the refresh token and redirects the browser. Each
+failed request reports its token type and HTTP status when available. The report
+omits token values, endpoint URLs and response bodies.
+
+A loopback check with `openid-client` 5.7.1 accepted HTTP 200 for discovery, refresh,
+userinfo and revocation and rejected 201, 202, 204, 400 and 502. Rust checks for 200
+before using provider data, including key sets. The Rust regression test
+`only_http_200_supplies_openid_metadata_tokens_and_claims` verifies that a 502
+with well-formed metadata leaves the discovery cache empty and a later 200 succeeds.
+The logout test covers revocations returning 200, 202, 401 and 502.
+
 In `openid_failures_report_the_stage_without_the_sign_in_session`, an incomplete token
 response and a rejected identity token produce distinct Sentry messages. Both preserve
 the browser's HTTP 500 response. An expired session returns HTTP 400 without a report.

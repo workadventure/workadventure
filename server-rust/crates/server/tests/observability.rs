@@ -146,6 +146,7 @@ async fn openid_server() -> OpenIdServer {
                 let status = match body.as_str() {
                     "token=private-access" => StatusCode::UNAUTHORIZED,
                     "token=private-refresh&token_type_hint=refresh_token" => StatusCode::BAD_GATEWAY,
+                    "token=pending" => StatusCode::ACCEPTED,
                     "token=accepted" => StatusCode::OK,
                     _ => StatusCode::BAD_REQUEST,
                 };
@@ -201,7 +202,7 @@ async fn local_logout_skips_provider_discovery() {
 #[tokio::test]
 async fn logout_reports_both_refusals_without_exposing_tokens_or_interfering_with_redirects() {
     let OpenIdServer { server, client, captures, observability, .. } = openid_server().await;
-    for (access, refresh) in [("private-access", Some("private-refresh")), ("accepted", None)] {
+    for (access, refresh) in [("private-access", Some("private-refresh")), ("pending", None), ("accepted", None)] {
         let token = wa_server::jwt::create(
             "test-key",
             wa_server::jwt::Claims {
@@ -233,7 +234,11 @@ async fn logout_reports_both_refusals_without_exposing_tokens_or_interfering_wit
     messages.sort();
     assert_eq!(
         messages,
-        ["OpenID access token revocation returned HTTP 401", "OpenID refresh token revocation returned HTTP 502"]
+        [
+            "OpenID access token revocation returned HTTP 202",
+            "OpenID access token revocation returned HTTP 401",
+            "OpenID refresh token revocation returned HTTP 502"
+        ]
     );
 }
 

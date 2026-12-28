@@ -104,8 +104,7 @@ async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: 
         DecodingKey::from_secret(oidc.client_secret.as_bytes())
     } else {
         let uri = p.jwks_uri.as_deref().ok_or("no jwks_uri")?;
-        let r = state.http.get(uri).timeout(Duration::from_secs(50)).send().await.map_err(|e| e.to_string())?;
-        let keys: JwkSet = r.json().await.map_err(|e| e.to_string())?;
+        let keys: JwkSet = config::provider_json(state.http.get(uri), "key set").await?;
         let jwk = match &header.kid {
             Some(kid) => keys.find(kid),
             None => keys.keys.first(),
@@ -246,12 +245,12 @@ async fn userinfo(
     if let Some(uri) = play_uri {
         req = req.query(&[("playUri", uri)]);
     }
-    let r = req.send().await.map_err(|e| UserinfoError::Failed(e.to_string()))?;
+    let r = req.send().await.map_err(|_| UserinfoError::Failed("userinfo request failed".into()))?;
     if r.status() == StatusCode::UNAUTHORIZED {
         return Err(UserinfoError::Refused);
     }
     let status = r.status();
-    if !status.is_success() {
+    if status != StatusCode::OK {
         if let Ok(body) = r.json::<Value>().await
             && matches!(body["error"].as_str(), Some("invalid_token" | "invalid_grant"))
         {
@@ -259,7 +258,7 @@ async fn userinfo(
         }
         return Err(UserinfoError::Failed(format!("userinfo answered {status}")));
     }
-    r.json().await.map_err(|e| UserinfoError::Failed(e.to_string()))
+    r.json().await.map_err(|_| UserinfoError::Failed("invalid userinfo response".into()))
 }
 
 /// The access token, the id_token, and the refresh token if the provider gives one.
@@ -566,7 +565,7 @@ async fn logout_provider(state: &AppState, claims: Option<Claims>) -> Option<Pro
                 .await;
             let kind = if hint.is_some() { "refresh" } else { "access" };
             let message = match result {
-                Ok(response) if response.status().is_success() => continue,
+                Ok(response) if response.status() == StatusCode::OK => continue,
                 Ok(response) => format!("OpenID {kind} token revocation returned HTTP {}", response.status().as_u16()),
                 Err(_) => format!("OpenID {kind} token revocation request failed"),
             };
@@ -795,6 +794,48 @@ mod tests {
 
         let empty = profile_html("https://identity.test", &serde_json::json!({}));
         assert!(empty.contains("No information about your profile provided 😱"));
+    }
+
+    #[tokio::test]
+    async fn only_http_200_supplies_openid_metadata_tokens_and_claims() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let metadata = serde_json::json!({
+            "issuer": issuer, "authorization_endpoint": format!("{issuer}/auth"),
+            "token_endpoint": format!("{issuer}/token"), "userinfo_endpoint": format!("{issuer}/userinfo")
+        });
+        let status = std::sync::Arc::new(parking_lot::Mutex::new(StatusCode::BAD_GATEWAY));
+        let current = status.clone();
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(move || async move { axum::Json(metadata) }))
+            .route(
+                "/token",
+                axum::routing::post(|| async { axum::Json(serde_json::json!({"access_token":"fixture"})) }),
+            )
+            .route("/userinfo", get(|| async { axum::Json(serde_json::json!({"sub":"user"})) }))
+            .layer(axum::middleware::map_response(move |mut response: Response| {
+                *response.status_mut() = *current.lock();
+                async move { response }
+            }));
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let state = oidc_state(&[("OPENID_CLIENT_ISSUER", &issuer)]);
+        // A well-formed body on a failed discovery must never populate the cache.
+        assert!(provider(&state).await.is_err());
+        assert!(state.oidc_provider.lock().is_none());
+        *status.lock() = StatusCode::OK;
+        let p = provider(&state).await.unwrap();
+        for code in [
+            StatusCode::OK,
+            StatusCode::CREATED,
+            StatusCode::ACCEPTED,
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_GATEWAY,
+        ] {
+            *status.lock() = code;
+            let accepted = code == StatusCode::OK;
+            assert_eq!(token_request(&state, &p, &[]).await.is_ok(), accepted, "{code}");
+            assert_eq!(userinfo(&state, &p, "fixture", None).await.is_ok(), accepted, "{code}");
+        }
     }
 
     #[tokio::test]

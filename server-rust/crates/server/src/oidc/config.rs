@@ -129,22 +129,29 @@ pub struct Provider {
     pub(super) end_session_endpoint: Option<String>,
 }
 
+/// Discovery, key sets and token responses must be HTTP 200 before the body is trusted.
+pub(super) async fn provider_json<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    operation: &'static str,
+) -> Result<T, String> {
+    let response = request
+        .timeout(Duration::from_secs(50))
+        .send()
+        .await
+        .map_err(|_| format!("OpenID {operation} request failed"))?;
+    if response.status() != axum::http::StatusCode::OK {
+        return Err(format!("OpenID {operation} returned HTTP {}", response.status().as_u16()));
+    }
+    response.json().await.map_err(|_| format!("Invalid OpenID {operation} response"))
+}
+
 pub(super) async fn provider(state: &AppState) -> Result<Provider, String> {
     if let Some(p) = state.oidc_provider.lock().clone() {
         return Ok(p);
     }
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
     let url = format!("{}/.well-known/openid-configuration", oidc.issuer.trim_end_matches('/'));
-    let meta: Value = state
-        .http
-        .get(&url)
-        .timeout(Duration::from_secs(50))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let meta: Value = provider_json(state.http.get(url), "discovery").await?;
     let field = |k: &str| meta[k].as_str().map(str::to_owned);
     let p = Provider {
         issuer: field("issuer").ok_or("no issuer")?,
@@ -189,15 +196,11 @@ pub(super) fn basic_auth(oidc: &OidcConfig) -> String {
 pub(super) async fn token_request(state: &AppState, p: &Provider, form: &[(&str, &str)]) -> Result<Value, String> {
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
     let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
-    let r = state
+    let request = state
         .http
         .post(&p.token_endpoint)
         .header(header::AUTHORIZATION, basic_auth(oidc))
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(body)
-        .timeout(Duration::from_secs(50))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    r.json().await.map_err(|e| e.to_string())
+        .body(body);
+    provider_json(request, "token").await
 }
