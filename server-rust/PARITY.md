@@ -159,6 +159,9 @@ room access supplies these values. See `local_profile_and_room_share_the_ordered
 WebSocket joins validate scalar parameters before resuming a session. Character layers can
 repeat, but a companion ID cannot. See `websocket_query_only_accepts_repeated_character_layers`.
 
+Local `/map` and the browser configuration share the Woka name policy. Both read
+`OPENID_WOKA_NAME_POLICY`, then the legacy `OPID_WOKA_NAME_POLICY`, and default to `user_input`.
+
 Local `/map` encodes spaces and Unicode in stored and external map paths once. Local
 link previews follow both the start-room redirect and the final `.tmj` to `.wam` redirect.
 The browser keeps its original shared URL. See `local_preview_follows_start_room_and_tmj_redirects`.
@@ -379,9 +382,13 @@ A backward clock adjustment cannot produce a negative duration.
 
 When a client sends both requests together, the session waits for the room to assign its user
 ID and queue the initial snapshot before it processes the space join. The space answer carries
-that same ID. A rejected snapshot retains the ID for cleanup. If the room stops during the join,
-the server closes the connection. The movement tests exercise this ordering and resume the
-same session after two invalid frames.
+that same ID. A rejected snapshot retains the ID for cleanup. The movement tests also
+verify that a client can resume the same session after two invalid frames.
+
+If the room stops, the server ends the session even after the join or during transport
+retention. A resume then receives close code 1008. A fresh connection can replace the
+closed mailbox while old senders still exist. See
+`losing_the_room_after_join_invalidates_a_retained_session`.
 
 ### Variable updates during a room session
 
@@ -689,8 +696,10 @@ receives no update webhook (A27).
 
 Generated WAMs include editor defaults for area and entity properties before
 the first PATCH. Explicit template values take precedence. JSON PUT and PATCH
-requests share `BODY_PARSER_JSON_SIZE_LIMIT`. Oversized JSON returns 413 before
-storage changes. Binary and multipart uploads keep their own size limit.
+requests share `BODY_PARSER_JSON_SIZE_LIMIT` after gzip, deflate or Brotli decoding.
+The compressed buffer allows 64 KiB above this limit for encoding overhead. Oversized
+requests return 413 before storage changes. Unsupported encodings return 415.
+Binary and multipart uploads keep their own size limit.
 
 With webhooks enabled, the first nonempty `GET /maps` listing of a storage directory
 triggers one A27 update unless a write has already announced that directory. Concurrent
