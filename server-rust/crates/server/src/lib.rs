@@ -94,7 +94,7 @@ pub struct AppState {
     pub observability: Arc<observability::Observability>,
     /// Turns true on SIGTERM: sessions and spaces end their intervals before the queue is drained.
     pub shutdown: Arc<tokio::sync::watch::Sender<bool>>,
-    // Only active recorders and pending manifest uploads hold receivers.
+    // Recorders, egress requests, webhook deliveries and manifest uploads hold receivers.
     recording_shutdown: tokio::sync::watch::Sender<bool>,
     /// Synapse, when MATRIX_* is set: the chat rooms of the areas.
     pub matrix: Option<Arc<matrix::Matrix>>,
@@ -105,6 +105,17 @@ pub struct AppState {
 /// full aws-lc backend first.
 pub fn install_jwt_crypto() {
     let _ = jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER.install_default();
+}
+
+/// The receiver keeps graceful shutdown waiting until the recording RPC finishes.
+fn spawn_recording_task(
+    guard: tokio::sync::watch::Receiver<bool>,
+    task: impl Future<Output = ()> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        task.await;
+        drop(guard);
+    })
 }
 
 impl AppState {
@@ -157,11 +168,7 @@ impl AppState {
     }
 
     pub(crate) fn spawn_recording_task(&self, task: impl Future<Output = ()> + Send + 'static) {
-        let guard = self.recording_shutdown.subscribe();
-        tokio::spawn(async move {
-            task.await;
-            drop(guard);
-        });
+        spawn_recording_task(self.recording_shutdown.subscribe(), task);
     }
 
     /// Wake finalizers already waiting for LiveKit and include spaces still closing their meetings.

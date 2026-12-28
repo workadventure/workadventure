@@ -378,6 +378,7 @@ struct Out<'a> {
 
 /// What the media events of a space need: LiveKit, the name of the space's room there, an HTTP client.
 struct Media {
+    recording_shutdown: tokio::sync::watch::Sender<bool>,
     lease: Lease,
     opening: Option<Completion>,
     ready: bool,
@@ -388,20 +389,25 @@ struct Media {
 }
 
 async fn request_egress_stop(livekit: &Livekit, egress_id: &str) -> Result<(), String> {
-    if let Err(error) = livekit.stop_egress(egress_id).await
-        && !["EGRESS_COMPLETE", "EGRESS_FAILED", "EGRESS_ABORTED", "EGRESS_LIMIT_REACHED"]
-            .iter()
-            .any(|status| error.contains(status))
+    let Err(error) = livekit.stop_egress(egress_id).await else { return Ok(()) };
+    let message = error.to_ascii_uppercase();
+    if ["EGRESS_COMPLETE", "EGRESS_FAILED", "EGRESS_ABORTED", "EGRESS_LIMIT_REACHED"]
+        .iter()
+        .any(|status| message.contains(status))
     {
-        return Err(error);
+        Ok(())
+    } else {
+        Err(error)
     }
-    Ok(())
 }
 
 impl Media {
     /// stopEgress, off the actor; a recording that already ended is not an error.
     fn stop_egress(&self, egress_id: &str) {
-        tokio::spawn(stop_egress(self.livekit.clone(), egress_id.to_owned(), self.replies.upgrade()));
+        crate::spawn_recording_task(
+            self.recording_shutdown.subscribe(),
+            stop_egress(self.livekit.clone(), egress_id.to_owned(), self.replies.upgrade()),
+        );
     }
 }
 
@@ -610,6 +616,7 @@ async fn run(
     let registry = app.spaces.clone();
     let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media = Media {
+        recording_shutdown: app.recording_shutdown.clone(),
         lease,
         opening: None,
         ready: false,
@@ -916,7 +923,7 @@ async fn run(
                                 let webhooks = app.recording_webhooks.clone();
                                 let s3 = livekit::s3_upload(&app.config);
                                 let play_url = app.config.raw.get("PLAY_URL").cloned().unwrap_or_default();
-                                tokio::spawn(async move {
+                                app.spawn_recording_task(async move {
                                     let result = match (lk, reqwest::Url::parse(&play_url), opening) {
                                         (Some(lk), Ok(base), Some(opening)) => {
                                             let mut hook = base.join("/livekit/egress/webhook").expect("absolute path");
@@ -1225,6 +1232,7 @@ mod tests {
                 max_users_for_webrtc: std::num::NonZeroU64::new(9),
             };
             let mut media = Media {
+                recording_shutdown: tokio::sync::watch::Sender::new(false),
                 replies: tokio::sync::mpsc::channel(1).0.downgrade(),
                 livekit: None,
                 room: "hall".into(),
@@ -1289,8 +1297,20 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let livekit_url = format!("http://{}", listener.local_addr().unwrap());
-        let app =
-            axum::Router::new().fallback(|| async { (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "stop failed") });
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let app = axum::Router::new().fallback(move || {
+            let message = if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                "stop failed"
+            } else {
+                "cannot stop egress in status egress_complete"
+            };
+            async move {
+                (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({"code":"invalid_argument","msg":message})),
+                )
+            }
+        });
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -1304,6 +1324,7 @@ mod tests {
         let livekit = Livekit { host: livekit_url, key: "devkey".into(), secret: "test-secret".into() };
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let media = Media {
+            recording_shutdown: tokio::sync::watch::Sender::new(false),
             livekit: Some(livekit),
             room: "hall".into(),
             lease: crate::livekit_room::Rooms::default().claim("hall".into()),
@@ -1320,7 +1341,16 @@ mod tests {
         };
         space.egress_stop_failed(&egress_id, &mut sink);
         assert_eq!(space.state().recording.status, RecordingStatus::Recording);
-        assert_eq!(space.stop_recording("space-user", &mut sink).unwrap().as_deref(), Some("EG_1"));
+        let retry = space.stop_recording("space-user", &mut sink).unwrap().unwrap();
+        assert_eq!(retry, "EG_1");
+        media.stop_egress(&retry);
+        assert_eq!(media.recording_shutdown.receiver_count(), 1);
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv()).await.unwrap();
+        assert!(matches!(reply, Some(SpaceCmd::EgressStopAnswer { egress_id, success: true }) if egress_id == retry));
+        tokio::time::timeout(std::time::Duration::from_secs(3), media.recording_shutdown.closed()).await.unwrap();
+        assert_eq!(space.state().recording.status, RecordingStatus::Stopping);
+        space.webhook_ended("session-1", &mut sink);
+        assert_eq!(space.state().recording.status, RecordingStatus::Idle);
 
         let _ = shutdown.send(());
         server.await.unwrap();

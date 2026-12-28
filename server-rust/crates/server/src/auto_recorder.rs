@@ -113,7 +113,7 @@ impl AutoRecorder {
         let Some(session) = session else { return };
         let mut meeting = Meeting::new(&self.world, session);
         for mic in &self.microphones {
-            meeting.record(mic, &self.room, &self.livekit, &self.upload);
+            meeting.record(mic, &self.room, &self.livekit, &self.upload, self.shutdown.clone());
         }
         self.meeting = Some(meeting);
     }
@@ -121,7 +121,7 @@ impl AutoRecorder {
     pub(crate) fn microphone_published(&mut self, user: &SpaceUser, publication: MicrophoneTrackPublishedMessage) {
         let mic = Microphone { identity: user.space_user_id.clone(), speaker: user.uuid.clone(), publication };
         if let Some(meeting) = &mut self.meeting {
-            meeting.record(&mic, &self.room, &self.livekit, &self.upload);
+            meeting.record(&mic, &self.room, &self.livekit, &self.upload, self.shutdown.clone());
         }
         if let Some(previous) = self.microphones.iter_mut().find(|m| m.identity == mic.identity) {
             *previous = mic;
@@ -167,7 +167,14 @@ impl Meeting {
         Some(receiver)
     }
 
-    fn record(&mut self, mic: &Microphone, room: &str, livekit: &Livekit, upload: &livekit_protocol::S3Upload) {
+    fn record(
+        &mut self,
+        mic: &Microphone,
+        room: &str,
+        livekit: &Livekit,
+        upload: &livekit_protocol::S3Upload,
+        guard: watch::Receiver<bool>,
+    ) {
         let Some(stop) = self.subscribe(mic) else { return };
         let requested_at_ms = now_ms();
         let file = self.recording_file(&mic.speaker, requested_at_ms);
@@ -185,7 +192,7 @@ impl Meeting {
             // Stopping is independent of collecting metadata. Even a start that completes
             // after the manifest deadline still needs to stop its egress.
             let recording = Recording { file, mic, requested_at_ms, egress_id: egress_id.clone() };
-            let stop = tokio::spawn(async move {
+            let stop = crate::spawn_recording_task(guard, async move {
                 let _ = stop.await;
                 if let Err(error) = livekit.stop_egress(&egress_id).await {
                     tracing::debug!(%error, "Microphone egress may have ended with the track");
@@ -343,6 +350,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_late_microphone_start_keeps_shutdown_open_through_the_stop_response() {
+        use axum::{Router, body::Bytes, routing::post};
+        use livekit_protocol::{EgressInfo, ParticipantInfo, StopEgressRequest, TrackInfo, TrackSource};
+        use prost::Message;
+
+        let (requests, mut received) = tokio::sync::mpsc::channel(2);
+        let api = Router::new()
+            .route(
+                "/twirp/livekit.RoomService/GetParticipant",
+                post(|| async {
+                    let mic =
+                        TrackInfo { sid: "TR_a".into(), source: TrackSource::Microphone as i32, ..Default::default() };
+                    ParticipantInfo { tracks: vec![mic], ..Default::default() }.encode_to_vec()
+                }),
+            )
+            .route(
+                "/twirp/livekit.Egress/{method}",
+                post(move |axum::extract::Path(method): axum::extract::Path<String>, body: Bytes| {
+                    let requests = requests.clone();
+                    async move {
+                        let (reply, wait) = oneshot::channel();
+                        requests.send((method, body, reply)).await.unwrap();
+                        wait.await.unwrap();
+                        EgressInfo { egress_id: "EG_late".into(), ..Default::default() }.encode_to_vec()
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let livekit = Livekit { host, key: "devkey".into(), secret: "test-secret".into() };
+        let (shutdown, guard) = watch::channel(false);
+        let mut meeting = Meeting::new("world", &session());
+        meeting.record(&microphone("TR_a"), "room", &livekit, &Default::default(), guard);
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (method, _, start) = received.recv().await.unwrap();
+            assert_eq!(method, "StartTrackEgress");
+            // The manifest deadline has elapsed and the start task is now detached.
+            drop(meeting);
+            shutdown.send(true).unwrap();
+            start.send(()).unwrap();
+            let (method, body, stop) = received.recv().await.unwrap();
+            assert_eq!(method, "StopEgress");
+            assert_eq!(StopEgressRequest::decode(body).unwrap().egress_id, "EG_late");
+            assert!(futures_util::FutureExt::now_or_never(shutdown.closed()).is_none());
+            stop.send(()).unwrap();
+            shutdown.closed().await;
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn shutdown_keeps_tracks_with_slow_stops_and_waits_for_manifest_uploads() {
         use crate::config::{Config, Env};
         use axum::{Router, body::Bytes, routing::put};
@@ -392,7 +454,10 @@ mod tests {
         };
         let (finish_stop, pending_stop) = oneshot::channel();
         let mut active = Some(recording("active", tokio::spawn(async {})));
-        recording("previous", tokio::spawn(async move { pending_stop.await.unwrap() })).session_changed(None);
+        let delayed_stop = crate::spawn_recording_task(app.recording_shutdown.subscribe(), async move {
+            pending_stop.await.unwrap();
+        });
+        recording("previous", delayed_stop).session_changed(None);
         let mut drain = std::pin::pin!(app.drain_recordings());
         tokio::time::timeout(Duration::from_secs(5), async {
             for id in ["previous", "active"] {
@@ -414,11 +479,12 @@ mod tests {
                 assert!(futures_util::FutureExt::now_or_never(&mut drain).is_none());
                 ack.send(()).unwrap();
             }
+            assert!(futures_util::FutureExt::now_or_never(&mut drain).is_none());
+            finish_stop.send(()).expect("slow stop should still be running");
             drain.await;
         })
         .await
         .expect("shutdown must skip the normal 30-second delay");
-        finish_stop.send(()).expect("slow stop should still be running");
         server.abort();
     }
 
