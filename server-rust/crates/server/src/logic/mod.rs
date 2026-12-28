@@ -16,7 +16,7 @@ use crate::metrics::METRICS;
 use crate::move_limiter::{MoveState, MoveVerdict, MovingTransition};
 use crate::room_actor::{self, PlayerVariableScope, RoomCmd, RoomHandle, Social};
 use crate::session::SessionParts;
-use crate::space_actor::{self, SpaceCmd, SpaceHandle};
+use crate::space_actor::{self, JoinAttempts, SpaceCmd};
 use crate::wire;
 
 mod analytics;
@@ -26,11 +26,6 @@ mod meetings;
 mod moderation;
 mod queries;
 mod spaces;
-
-struct Membership {
-    handle: SpaceHandle,
-    attempts: space_actor::JoinAttempts,
-}
 
 struct Logic {
     parts_session: std::sync::Arc<crate::session::Session>,
@@ -44,7 +39,7 @@ struct Logic {
     avatar: AvatarSlot,
     chat_areas: Option<chat::AreaQueue>,
     /// Joined spaces, by the name the front uses.
-    spaces: HashMap<String, Membership>,
+    spaces: HashMap<String, JoinAttempts>,
     query_tasks: queries::QueryTasks,
     moves: MoveState,
     /// A logged player's saved variables in this room.
@@ -124,8 +119,8 @@ impl Logic {
     }
 
     async fn to_space(&self, local: &str, cmd: SpaceCmd) {
-        if let Some(space) = self.spaces.get(local) {
-            let _ = space.handle.send(cmd).await;
+        if let Some(space) = self.spaces.get(local).and_then(JoinAttempts::handle) {
+            let _ = space.send(cmd).await;
         }
     }
 
@@ -169,8 +164,8 @@ impl Logic {
         self.to_room(RoomCmd::Avatar { user, textures: textures.clone() }).await;
         if let Some(id) = session.space_user_id() {
             let update = DetailsUpdate { textures: Some(textures.clone()), ..DetailsUpdate::default() };
-            for space in self.spaces.values() {
-                let _ = space.handle.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
+            for space in self.spaces.values().filter_map(JoinAttempts::handle) {
+                let _ = space.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
             }
         }
         self.avatar_ack(&result.request_id, Some(&textures));
@@ -391,8 +386,8 @@ impl Logic {
                 }
                 if let Some(id) = &space_user_id {
                     let update = DetailsUpdate::from(&change);
-                    for space in self.spaces.values() {
-                        let _ = space.handle.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
+                    for space in self.spaces.values().filter_map(JoinAttempts::handle) {
+                        let _ = space.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
                     }
                 }
                 self.to_room(RoomCmd::Details { user, change }).await;
@@ -400,16 +395,14 @@ impl Logic {
             M::QueryMessage(query) => self.query(query).await,
             M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
             M::AbortQueryMessage(abort) => {
-                self.query_tasks.abort_read(abort.id);
-                let local = self
-                    .spaces
-                    .iter()
-                    .find(|(_, m)| m.attempts.should_leave_on_abort(abort.id))
-                    .map(|(name, _)| name.clone());
+                self.query_tasks.abort(abort.id);
+                let local =
+                    self.spaces.iter().find(|(_, m)| m.should_leave_on_abort(abort.id)).map(|(name, _)| name.clone());
                 if let Some(local) = local
-                    && let (Some(space), Some(id)) = (self.spaces.remove(&local), space_user_id)
+                    && let (Some(space), Some(id)) =
+                        (self.spaces.remove(&local).and_then(JoinAttempts::take_handle), space_user_id)
                 {
-                    let _ = space.handle.send(SpaceCmd::Leave { session, id, query_id: None }).await;
+                    let _ = space.send(SpaceCmd::Leave { session, id, query_id: None }).await;
                 }
             }
             m @ (M::AddSpaceFilterMessage(_)
@@ -445,11 +438,8 @@ impl Logic {
         let session = self.parts_session.clone();
         self.to_room(RoomCmd::Leave { session: session.clone() }).await;
         if let Some(id) = session.space_user_id() {
-            for (_, space) in self.spaces.drain() {
-                let _ = space
-                    .handle
-                    .send(SpaceCmd::Leave { session: session.clone(), id: id.clone(), query_id: None })
-                    .await;
+            for space in self.spaces.drain().filter_map(|(_, m)| m.take_handle()) {
+                let _ = space.send(SpaceCmd::Leave { session: session.clone(), id: id.clone(), query_id: None }).await;
             }
         }
         self.room = None;

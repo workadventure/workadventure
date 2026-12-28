@@ -11,6 +11,7 @@ const QUERY_TASK_LIMIT_ERROR: &str = "Too many concurrent queries";
 pub(super) struct QueryTasks {
     tasks: tokio::task::JoinSet<()>,
     active: HashMap<tokio::task::Id, (Option<i32>, tokio::task::AbortHandle)>,
+    pending_state: HashMap<i32, tokio::sync::oneshot::Sender<()>>,
 }
 
 impl QueryTasks {
@@ -23,7 +24,17 @@ impl QueryTasks {
         true
     }
 
-    pub(super) fn abort_read(&mut self, id: i32) {
+    fn track_state(&mut self, id: i32) -> tokio::sync::oneshot::Receiver<()> {
+        self.pending_state.retain(|_, tx| !tx.is_closed());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending_state.insert(id, tx);
+        rx
+    }
+
+    pub(super) fn abort(&mut self, id: i32) {
+        if let Some(tx) = self.pending_state.remove(&id) {
+            let _ = tx.send(());
+        }
         self.active.retain(|_, (read_id, handle)| {
             if *read_id == Some(id) {
                 handle.abort();
@@ -216,22 +227,19 @@ impl Logic {
                         return;
                     }
                 };
-                self.spaces.retain(|_, m| !m.attempts.is_empty() && !m.handle.is_closed());
+                self.spaces.retain(|_, m| m.handle().is_some_and(|handle| !handle.is_closed()));
                 let user = self.space_user(space_user_id);
                 let key = self.world_key(&join.space_name);
-                let membership = self.spaces.entry(join.space_name.clone()).or_insert_with(|| Membership {
-                    handle: space_actor::get_or_spawn(&self.app, &key, &join.space_name),
-                    attempts: Default::default(),
-                });
-                if !membership.attempts.start(id) {
+                let attempts = self.spaces.entry(join.space_name.clone()).or_default();
+                let Some(handle) = attempts.start(id, || space_actor::get_or_spawn(&self.app, &key, &join.space_name))
+                else {
                     session.push(wire::answer_error(id, "Duplicate join query id"));
                     return;
-                }
-                if membership
-                    .handle
+                };
+                if handle
                     .send(SpaceCmd::Join {
                         session: session.clone(),
-                        attempts: membership.attempts.clone(),
+                        attempts: attempts.clone(),
                         user,
                         filter,
                         properties_to_sync: join.properties_to_sync,
@@ -246,8 +254,10 @@ impl Logic {
                 return;
             }
             Q::LeaveSpaceQuery(leave) => {
-                if let (Some(space), Some(user)) = (self.spaces.remove(&leave.space_name), session.space_user_id()) {
-                    let _ = space.handle.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) }).await;
+                if let (Some(space), Some(user)) =
+                    (self.spaces.remove(&leave.space_name).and_then(JoinAttempts::take_handle), session.space_user_id())
+                {
+                    let _ = space.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) }).await;
                     return;
                 }
                 A::LeaveSpaceAnswer(pb::LeaveSpaceAnswer {})
@@ -262,13 +272,15 @@ impl Logic {
                     session.push(wire::answer_error(id, "You are not allowed to record"));
                     return;
                 }
-                if let (Some(space), Some(user)) = (self.spaces.get(&state.space_name), session.space_user_id()) {
+                if let (Some(space), Some(user)) =
+                    (self.spaces.get(&state.space_name).and_then(JoinAttempts::handle), session.space_user_id())
+                {
                     let _ = space
-                        .handle
                         .send(SpaceCmd::StateQuery {
                             session,
                             id: user,
                             query_id: id,
+                            cancelled: self.query_tasks.track_state(id),
                             query: state.query.and_then(|q| q.query),
                         })
                         .await;
@@ -388,9 +400,9 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(2), tasks.reap()).await.unwrap();
 
         assert!(tasks.spawn(Some(7), std::future::pending()));
-        tasks.abort_read(8);
+        tasks.abort(8);
         assert!(!tasks.spawn(None, async {}));
-        tasks.abort_read(7);
+        tasks.abort(7);
         assert!(tasks.spawn(Some(7), std::future::pending()));
         tokio::time::timeout(std::time::Duration::from_secs(2), tasks.reap()).await.unwrap();
         assert!(!tasks.spawn(None, async {}), "reaping the old task must preserve the new one");

@@ -40,7 +40,9 @@ impl Logic {
             }
             M::VideoQualityReportMessage(report) => {
                 if let Some((a, ctx)) = self.analytics() {
-                    a.video_quality(&ctx, report, |space| self.spaces.contains_key(space));
+                    a.video_quality(&ctx, report, |space| {
+                        self.spaces.get(space).and_then(JoinAttempts::handle).is_some()
+                    });
                 }
             }
             _ => {}

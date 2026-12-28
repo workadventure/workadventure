@@ -23,34 +23,45 @@ use crate::wire;
 
 pub const MAILBOX: usize = 1024;
 
-/// All outstanding joins for one client and space. Only the actor knows which
-/// filter matches after credential loading. Keep the successful query until leave.
+/// Pending and accepted joins share one lease. A rejected join must release it
+/// immediately if this client has no other reason to keep the space alive.
 #[derive(Clone, Default)]
-pub struct JoinAttempts(Arc<Mutex<HashMap<i32, Option<Instant>>>>);
+pub struct JoinAttempts(Arc<Mutex<Membership>>);
+
+#[derive(Default)]
+struct Membership {
+    queries: HashMap<i32, Option<Instant>>,
+    handle: Option<SpaceHandle>,
+}
 
 impl JoinAttempts {
-    pub(crate) fn start(&self, id: i32) -> bool {
-        let mut attempts = self.0.lock();
-        if attempts.contains_key(&id) {
-            return false;
+    pub(crate) fn start(&self, id: i32, spawn: impl FnOnce() -> SpaceHandle) -> Option<SpaceHandle> {
+        let mut membership = self.0.lock();
+        if membership.queries.contains_key(&id) {
+            return None;
         }
-        attempts.insert(id, None);
-        true
+        membership.queries.insert(id, None);
+        Some(membership.handle.get_or_insert_with(spawn).clone())
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.lock().is_empty()
+    pub(crate) fn handle(&self) -> Option<SpaceHandle> {
+        self.0.lock().handle.clone()
+    }
+
+    /// Queued commands may still reference the attempts after a leave.
+    pub(crate) fn take_handle(self) -> Option<SpaceHandle> {
+        self.0.lock().handle.take()
     }
 
     /// The front can cancel a pending join or one answered in the last five
     /// seconds. Only leave if it was the accepted join or the last pending one.
     pub(crate) fn should_leave_on_abort(&self, id: i32) -> bool {
-        let mut attempts = self.0.lock();
-        match attempts.get(&id) {
+        let mut membership = self.0.lock();
+        match membership.queries.get(&id) {
             Some(Some(at)) => at.elapsed() < Duration::from_secs(5),
             Some(None) => {
-                attempts.remove(&id);
-                attempts.is_empty()
+                membership.queries.remove(&id);
+                membership.queries.is_empty()
             }
             None => false,
         }
@@ -97,6 +108,7 @@ pub enum SpaceCmd {
         session: Arc<Session>,
         id: String,
         query_id: i32,
+        cancelled: tokio::sync::oneshot::Receiver<()>,
         query: Option<pb::space_state_query::Query>,
     },
     /// `moderator`: the sender moderates this space (an admin, or a holder of its meeting room's tag), as the
@@ -746,8 +758,8 @@ async fn run(
             SpaceCmd::Join { session, user, filter, query_id, attempts, .. } => {
                 let id = user.space_user_id.clone();
                 let joined = {
-                    let mut attempts = attempts.0.lock();
-                    if !attempts.contains_key(&query_id) {
+                    let mut membership = attempts.0.lock();
+                    if !membership.queries.contains_key(&query_id) {
                         session.push(wire::answer_error(query_id, "Join space aborted"));
                         continue;
                     }
@@ -757,9 +769,12 @@ async fn run(
                         &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
                     );
                     if result.is_ok() {
-                        attempts.insert(query_id, Some(Instant::now()));
+                        membership.queries.insert(query_id, Some(Instant::now()));
                     } else {
-                        attempts.remove(&query_id);
+                        membership.queries.remove(&query_id);
+                        if membership.queries.is_empty() {
+                            membership.handle = None;
+                        }
                     }
                     result
                 };
@@ -812,8 +827,14 @@ async fn run(
                 delta,
                 &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
-            SpaceCmd::StateQuery { session, id, query_id, query } => {
+            SpaceCmd::StateQuery { session, id, query_id, query, mut cancelled } => {
                 use pb::space_state_query::Query as Q;
+                // The query can be cancelled while waiting for the join's credentials.
+                // Once it starts, recording and other state changes must finish.
+                if cancelled.try_recv().is_ok() {
+                    session.push(wire::answer_error(query_id, "Client abort message received"));
+                    continue;
+                }
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 let ok = |session: &Session| {
                     session.push(wire::answer(query_id, Answer::SpaceStateAnswer(pb::SpaceStateAnswer {})))

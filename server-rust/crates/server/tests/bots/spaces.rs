@@ -310,6 +310,15 @@ async fn a_slow_first_join_livekit_fetch_keeps_details_and_does_not_block_a_spac
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leave_while_awaiting_credentials_cancels_queued_join_and_state_query_with_errors() {
+    check_queued_state_query(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborting_a_queued_state_query_keeps_the_join_and_skips_the_patch() {
+    check_queued_state_query(true).await;
+}
+
+async fn check_queued_state_query(abort_only_query: bool) {
     use pb::answer_message::Answer;
     use pb::space_state_query::Query as Q;
     use tokio::sync::{Notify, Semaphore};
@@ -395,19 +404,42 @@ async fn leave_while_awaiting_credentials_cancels_queued_join_and_state_query_wi
 
     let state_query_id =
         alice.query(state_query(space_name, Q::RaiseHand(pb::RaiseHandQuery { raised: true }))).await.unwrap();
-    let leave_id = alice
-        .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: space_name.into() }))
-        .await
-        .unwrap();
+    let leave = |name: &str| pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() });
+    if abort_only_query {
+        alice
+            .send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage {
+                id: state_query_id,
+            }))
+            .await
+            .unwrap();
+        // A reply for another space proves the socket processed the abort before credentials arrived.
+        let barrier = alice.query(leave("unrelated")).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(barrier)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+        release_credentials.add_permits(1);
+        assert!(matches!(inbox.expect(WAIT, answer_to(join_id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+        assert!(matches!(inbox.expect(WAIT, answer_to(state_query_id)).await.unwrap(),
+            Answer::Error(e) if e.message == "Client abort message received"));
+        assert!(inbox.seen().iter().filter_map(state_patch).all(|patch| patch[0]["path"] != "/raisedHands/0"));
 
-    assert!(matches!(inbox.expect(Duration::from_secs(1), answer_to(join_id)).await.unwrap(), Answer::Error(_)));
-    assert!(matches!(inbox.expect(Duration::from_secs(1), answer_to(state_query_id)).await.unwrap(), Answer::Error(_)));
-    assert!(matches!(
-        inbox.expect(Duration::from_secs(1), answer_to(leave_id)).await.unwrap(),
-        Answer::LeaveSpaceAnswer(_)
-    ));
-
-    release_credentials.add_permits(1);
+        // The next request on this membership can still raise the hand.
+        inbox.clear();
+        let next =
+            alice.query(state_query(space_name, Q::RaiseHand(pb::RaiseHandQuery { raised: true }))).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(next)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+        assert!(inbox.seen().iter().filter_map(state_patch).any(|patch| patch[0]["path"] == "/raisedHands/0"));
+    } else {
+        let leave_id = alice.query(leave(space_name)).await.unwrap();
+        assert!(matches!(inbox.expect(Duration::from_secs(1), answer_to(join_id)).await.unwrap(), Answer::Error(_)));
+        assert!(matches!(
+            inbox.expect(Duration::from_secs(1), answer_to(state_query_id)).await.unwrap(),
+            Answer::Error(_)
+        ));
+        assert!(matches!(
+            inbox.expect(Duration::from_secs(1), answer_to(leave_id)).await.unwrap(),
+            Answer::LeaveSpaceAnswer(_)
+        ));
+        release_credentials.add_permits(1);
+    }
     alice.close().await;
     let _ = stop_play.send(());
     let _ = stop_admin.send(());
@@ -1020,6 +1052,33 @@ async fn file_offers_use_the_senders_name_and_avatar() {
     offer.name = Some(sender.name);
     offer.character_textures = sender.character_textures;
     assert_eq!(received, offer);
+}
+
+#[tokio::test]
+async fn rejected_join_does_not_keep_an_empty_space_alive() {
+    use pb::{answer_message::Answer, query_message::Query as Q};
+
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/space-lease.json";
+    let (mut alice, mut alice_inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut bob_inbox) = bot(&server, room, "Bob", 300, 100).await;
+    let (mut carol, mut carol_inbox) = bot(&server, room, "Carol", 500, 100).await;
+    let streaming = || {
+        Q::JoinSpaceQuery(pb::JoinSpaceQuery { space_name: "hall".into(), filter_type: 1, properties_to_sync: vec![] })
+    };
+
+    let joined = alice.join_space("hall", &[]).await.unwrap();
+    assert!(matches!(alice_inbox.expect(WAIT, answer_to(joined)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let rejected = bob.query(streaming()).await.unwrap();
+    assert!(matches!(bob_inbox.expect(WAIT, answer_to(rejected)).await.unwrap(), Answer::Error(_)));
+
+    // Bob stays connected. Alice was the only member, so Carol can now choose a different filter.
+    let left = alice.query(Q::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "hall".into() })).await.unwrap();
+    assert!(matches!(alice_inbox.expect(WAIT, answer_to(left)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+    let fresh = carol.query(streaming()).await.unwrap();
+    let answer = carol_inbox.expect(WAIT, answer_to(fresh)).await.unwrap();
+    assert!(matches!(answer, Answer::JoinSpaceAnswer(_)), "{answer:?}");
+    bob.close().await;
 }
 
 #[tokio::test]
