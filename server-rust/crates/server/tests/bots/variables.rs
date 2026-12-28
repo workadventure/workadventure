@@ -792,3 +792,98 @@ async fn a_room_recovers_a_failed_initial_redis_read_without_losing_live_writes(
     redis.del::<_, ()>(&room).await.unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn the_last_player_can_leave_while_persistent_writes_wait_for_a_map_reload() {
+    use redis::AsyncCommands;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
+    let mut redis = redis::Client::open(format!("redis://127.0.0.1:{port}"))
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let room = format!("http://play.test/_/{}/{}/map.json", uuid::Uuid::new_v4(), listener.local_addr().unwrap());
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let gate = (started.clone(), release.clone());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let app = axum::Router::new().route("/map.json", axum::routing::get(move || {
+        let request = requests.fetch_add(1, Ordering::SeqCst);
+        let (started, release) = gate.clone();
+        async move {
+            if request == 1 {
+                started.notify_one();
+                release.notified().await;
+            }
+            let name = if request == 0 { "old" } else { "score" };
+            axum::Json(serde_json::json!({"layers":[{"type":"objectgroup","objects":[
+                {"class":"variable","name":name,"properties":[{"name":"persist","value":true},{"name":"default","value":0}]}
+            ]}]}))
+        }
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORE_VARIABLES_FOR_LOCAL_MAPS", "true"),
+        ("REDIS_HOST", "127.0.0.1"),
+        ("REDIS_PORT", &port),
+    ])
+    .await;
+    let (mut alice, mut inbox) = bot(&server, &room, "Alice", 100, 100).await;
+    assert_eq!(alice.joined.variable[0].name, "old");
+    // A refused write reloads the declarations after the ten-second cache interval.
+    tokio::time::sleep(Duration::from_millis(10_100)).await;
+    for value in ["1", "2"] {
+        alice
+            .send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+                name: "score".into(),
+                value: value.into(),
+            }))
+            .await
+            .unwrap();
+    }
+    tokio::time::timeout(WAIT, started.notified()).await.unwrap();
+    // The actor acknowledges this query after consuming both writes.
+    let fence = alice
+        .query(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+            name: "fence".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        inbox.expect(WAIT, answer_to(fence)).await.unwrap(),
+        pb::answer_message::Answer::SendEventAnswer(_)
+    ));
+    alice.close().await;
+    tokio::time::timeout(WAIT, async {
+        while !state.sessions.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("session cleanup did not release the room");
+    // No test handle or subscription may keep the actor alive through this check.
+    assert!(state.rooms.get(&room).is_some(), "the pending writes lost their room");
+    release.notify_one();
+    tokio::time::timeout(WAIT, async {
+        while state.rooms.count() != 0
+            || redis.hget::<_, _, Option<String>>(&room, "score").await.unwrap().as_deref() != Some("2")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the room must persist its last write and stop");
+    let (bob, _) = bot(&server, &room, "Bob", 100, 100).await;
+    let score = bob.joined.variable.iter().find(|v| v.name == "score").unwrap();
+    assert_eq!(score.value, "2");
+    let _: usize = redis.del(&room).await.unwrap();
+}

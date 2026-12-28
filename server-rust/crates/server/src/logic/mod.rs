@@ -311,7 +311,13 @@ impl Logic {
             M::SetAreaPropertyVariableMessage(variable) => {
                 self.to_room(RoomCmd::SetAreaVariable { session, variable }).await;
             }
-            M::VariableMessage(v) => self.to_room(RoomCmd::Variable { session, name: v.name, value: v.value }).await,
+            M::VariableMessage(v) => {
+                if let Some(room) = &self.room {
+                    let _ = room
+                        .send(RoomCmd::Variable { session, room: room.clone(), name: v.name, value: v.value })
+                        .await;
+                }
+            }
             M::FollowRequestMessage(m) => self.social(Social::FollowRequest(m)).await,
             M::FollowConfirmationMessage(m) => self.social(Social::FollowConfirmation(m)).await,
             M::FollowAbortMessage(m) => self.social(Social::FollowAbort(m)).await,

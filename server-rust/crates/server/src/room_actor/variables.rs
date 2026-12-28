@@ -31,8 +31,8 @@ impl RoomActor {
                 }
             }
             RoomCmd::Event { sender, name, data, targets } => self.dispatch_event(sender, name, data, targets),
-            RoomCmd::Variable { session, name, value } => {
-                self.write_variable(VariableSource::Player(session), name, value);
+            RoomCmd::Variable { session, room, name, value } => {
+                self.write_variable(VariableSource::Player { session, _room: room }, name, value);
             }
             _ => {}
         }
@@ -104,7 +104,7 @@ impl RoomActor {
 
     fn try_write_variable(&mut self, source: &VariableSource, name: &str, value: &str) -> Result<(), VariableError> {
         let writer = match source {
-            VariableSource::Player(session) => player(&self.room, session),
+            VariableSource::Player { session, .. } => player(&self.room, session),
             VariableSource::Api(_) => Writer::RoomApi,
         };
         let change = if self.redis_recovery.is_empty() {
@@ -133,14 +133,16 @@ impl RoomActor {
 }
 
 pub(super) enum VariableSource {
-    Player(Arc<Session>),
+    // The player may leave while this write waits in retries. Release the room
+    // only once the write is refused or handed off to the shared Redis writer.
+    Player { session: Arc<Session>, _room: RoomHandle },
     Api(tokio::sync::oneshot::Sender<Result<(), String>>),
 }
 
 impl VariableSource {
     fn finish(self, result: Result<(), VariableError>) {
         match self {
-            Self::Player(session) => {
+            Self::Player { session, .. } => {
                 if let Err(error) = result {
                     refuse(&session, error);
                 }

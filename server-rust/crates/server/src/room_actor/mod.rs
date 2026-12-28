@@ -180,6 +180,8 @@ pub enum RoomCmd {
     /// variableMessage: a room variable (WA.state).
     Variable {
         session: Arc<Session>,
+        // Keep this actor registered from enqueue through any declaration reload.
+        room: RoomHandle,
         name: String,
         value: String,
     },
