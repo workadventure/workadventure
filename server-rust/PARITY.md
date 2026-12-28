@@ -234,9 +234,21 @@ Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty 
 The page and installation manifest forward the same `Accept-Language` value to A2, defaulting
 to English. Both responses vary by language when an Admin provides branding.
 
+A single nonempty `access_key` (A31) uses `AUTOLOGIN_URL` or the public `ADMIN_URL` plus
+`/workadventure/login`. Without either setting it returns 400. Repeated keys render the
+ordinary page. Chromium checked both destinations with an encoded key, a language, an
+entry parameter and a fragment. The return URL excludes the key. The browser test
+intercepted the destination before leaving the test environment.
+
+Local world announcements (A6 fallback) match active rooms by origin and decoded WAM key.
+`world_announcements_reach_other_local_map_storage_rooms` covers both literal and
+percent-encoded parentheses and verifies isolation from a second origin.
+
 Member lookups (A15) and Matrix updates (A16) encode the member ID as one URL segment.
 The Admin receives the original ID, including literal percent sequences, slashes and
 email aliases containing `#`. Empty IDs and standalone dot segments are rejected.
+A failed A16 update emits a top-level WebSocket error with the HTTP status. Transport
+errors omit the destination URL. The connection remains available for subsequent queries.
 
 At startup the server retries A1 if a known capability has a non-string version. Unknown keys
 are ignored. For both `/me` and WebSocket joins, an invalid A3 success body yields
@@ -424,6 +436,11 @@ ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
 receives no update webhook (A27).
+
+With webhooks enabled, the first nonempty `GET /maps` listing of a storage directory
+triggers one A27 update unless a write has already announced that directory. Concurrent
+listings share this decision. Rust tracks it in memory per process, so a restart can
+announce existing maps again. Empty listings do not trigger a webhook.
 
 Copy and move return `409` when an editor has a pending WAM change under the source or
 destination. Retry after the save finishes. During relocation the editor rejects conflicting
