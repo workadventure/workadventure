@@ -342,7 +342,10 @@ Room URLs that resolve to the same tenant and file share replay history even whi
 Their local room locks stay independent. File replacement and rollback of the latest failed save clear
 the file’s replay history, so clients cannot receive commands from a discarded revision.
 
-Redo can reuse an earlier command ID. A cursor matching the newest command is treated as
+The editor sends a new ID for each undo and redo, including retries. This lets a
+reconnecting client replay another author's edits even when redo is the latest edit.
+
+Older clients can reuse an earlier command ID. A cursor matching the newest command is treated as
 current, as in TypeScript. Otherwise replay starts after the first retained match so that
 a second author's commands between undo and redo are included. The ID alone cannot
 distinguish two occurrences when the newest command is itself a redo.

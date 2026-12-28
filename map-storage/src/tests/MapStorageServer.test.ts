@@ -1,7 +1,11 @@
 import type { ServerUnaryCall } from "@grpc/grpc-js";
 import { WamFile } from "@workadventure/map-editor";
 import type { WAMFileFormat } from "@workadventure/map-editor";
-import type { EditMapCommandMessage, EditMapCommandWithKeyMessage } from "@workadventure/messages";
+import type {
+    EditMapCommandMessage,
+    EditMapCommandWithKeyMessage,
+    UpdateMapToNewestWithKeyMessage,
+} from "@workadventure/messages";
 import { UploadedFileKind } from "@workadventure/messages";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +18,8 @@ vi.hoisted(() => {
 });
 
 import { entitiesManager } from "../EntitiesManager";
+import { fileSystem } from "../fileSystem";
+import { mapPathUsingUrl } from "../Services/PathMapper";
 import { mapsManager } from "../MapsManager";
 import { mapStorageServer } from "../MapStorageServer";
 
@@ -218,4 +224,40 @@ describe("MapStorageServer entity edit permissions", () => {
             expect(entitiesExecute).toHaveBeenCalledOnce();
         });
     });
+});
+
+it("replays intervening edits for a client holding the pre-redo cursor", async () => {
+    vi.useFakeTimers();
+    const mapKey = "http://play.test/redo.wam";
+    const key = mapPathUsingUrl(new URL(mapKey));
+    const replay = (commandId: string) =>
+        new Promise<string[]>((resolve, reject) => {
+            const request = { mapKey, updateMapToNewestMessage: { commandId } };
+            mapStorageServer.handleUpdateMapToNewestMessage(
+                { request } as ServerUnaryCall<UpdateMapToNewestWithKeyMessage, Empty>,
+                (error, response) => {
+                    if (response) resolve(response.editMapCommands.map((command) => command.id));
+                    else reject(new Error(JSON.stringify(error)));
+                },
+            );
+        });
+    try {
+        vi.spyOn(fileSystem, "readFileAsString").mockResolvedValue(JSON.stringify(makeWam()));
+        const wam = await mapsManager.loadWAMToMemory(key);
+        const add = (id: string, message: EditMapMessage) =>
+            mapsManager.addCommandToQueue(key, { id, editMapMessage: { message } });
+        add("original", createEntity(32, 32));
+        expect(wam.getLastCommandId()).toBe("original");
+        add("undo", deleteEntity("new"));
+        add("remote", modifyEntity("inside", 64, 64));
+        add("redo", createEntity(32, 32));
+        expect(wam.getLastCommandId()).toBe("redo");
+        await expect(replay("original")).resolves.toEqual(["undo", "remote", "redo"]);
+        await expect(replay("redo")).resolves.toEqual([]);
+    } finally {
+        mapsManager.clearAfterUpload(key);
+        vi.clearAllTimers();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    }
 });

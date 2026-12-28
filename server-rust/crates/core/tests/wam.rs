@@ -116,6 +116,18 @@ fn a_fresh_file_takes_its_metadata_from_the_map() {
 }
 
 #[test]
+fn fresh_redo_id_preserves_intervening_edits_on_reconnect() {
+    let mut h = History::default();
+    h.push(0, "create".into(), "create lobby");
+    h.push(1, "undo".into(), "delete lobby");
+    h.push(2, "desk".into(), "create desk");
+    h.push(3, "redo".into(), "create lobby");
+
+    assert_eq!(h.after(3, Some("create")), [&"delete lobby", &"create desk", &"create lobby"]);
+    assert!(h.after(3, Some("redo")).is_empty());
+}
+
+#[test]
 fn redo_reuses_the_cursor_without_hiding_intervening_edits() {
     let mut h = History::default();
     h.push(0, "a".into(), "create");
