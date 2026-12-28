@@ -332,6 +332,11 @@ impl Context<'_> {
     }
 }
 
+/// The catalog checks client IDs and timed handles against JavaScript string lengths.
+fn valid_client_id(id: &str) -> bool {
+    !id.is_empty() && id.encode_utf16().nth(MAX_EVENT_ID_LENGTH_UTF16).is_none()
+}
+
 fn bounded_event_id(readable: String) -> String {
     if readable.encode_utf16().count() <= MAX_EVENT_ID_LENGTH_UTF16 {
         readable
@@ -458,12 +463,9 @@ impl Timed {
                     let client_openable = CATALOG.get(name).is_some_and(|d| d.openable_by.as_deref() == Some("client"));
                     let inner = properties.get("properties").cloned().unwrap_or(Value::Object(Map::new()));
                     let fits = serde_json::to_string(&inner).is_ok_and(|s| s.len() <= MAX_PROPERTIES_BYTES);
-                    if let (true, true, true, Value::Object(inner)) = (
-                        client_openable,
-                        fits,
-                        (1..=MAX_EVENT_ID_LENGTH_UTF16).contains(&handle.encode_utf16().count()),
-                        inner,
-                    ) {
+                    if let (true, true, true, Value::Object(inner)) =
+                        (client_openable, fits, valid_client_id(handle), inner)
+                    {
                         self.open(a, ctx, handle, name, inner, now_ms());
                     }
                 }
@@ -481,11 +483,11 @@ impl Timed {
                 name => {
                     // A name the catalog does not know, or one the server signs: dropped.
                     let ok = CATALOG.get(name).is_some_and(|d| d.source == e.source)
+                        && valid_client_id(&e.event_id)
                         && properties.is_object()
                         && client_time(e.client_event_time_ms).is_some();
                     if ok {
-                        let id = bounded_event_id(e.event_id);
-                        a.enqueue_opt(ctx.envelope(name, &e.source, e.client_event_time_ms, id, properties));
+                        a.enqueue_opt(ctx.envelope(name, &e.source, e.client_event_time_ms, e.event_id, properties));
                     }
                 }
             }
@@ -853,7 +855,31 @@ mod tests {
     }
 
     #[test]
-    fn timed_open_close_and_report_hash_event_ids_exceeding_utf16_limit() {
+    fn invalid_client_ids_do_not_evict_valid_events_from_a_full_queue() {
+        let analytics = analytics_for(&[("ANALYTICS_MAX_QUEUE_SIZE", "1")]);
+        let info = analytics_session("tab-1");
+        let ctx = analytics_context(&info);
+        let mut timed = Timed::default();
+        for valid in ["x".to_owned(), "r".repeat(255), format!("{}x", "😀".repeat(127))] {
+            let events = [valid.clone(), String::new(), "r".repeat(256), "😀".repeat(128)]
+                .into_iter()
+                .map(|event_id| pb::AnalyticsEventMessage {
+                    event_name: "menu.opened".into(),
+                    source: "front".into(),
+                    client_event_time_ms: 1_700_000_000_000,
+                    event_id,
+                    properties: None,
+                })
+                .collect();
+            timed.report(&analytics, &ctx, pb::AnalyticsEventReportMessage { events });
+            let queue = analytics.pusher.as_ref().unwrap().queue.lock();
+            assert_eq!(queue.len(), 1);
+            assert_eq!(queue[0]["eventId"], valid);
+        }
+    }
+
+    #[test]
+    fn timed_open_and_close_hash_generated_ids_exceeding_utf16_limit() {
         let analytics = analytics_for(&[]);
         let info = analytics_session(&"t".repeat(240));
         let ctx = analytics_context(&info);
@@ -863,23 +889,8 @@ mod tests {
         assert!(timed.open(&analytics, &ctx, &handle, "user.disconnected", Map::new(), 1_700_000_000_000));
         timed.close(&analytics, &ctx, &handle, "closed_by_client");
 
-        let long_report_id = "r".repeat(256);
-        timed.report(
-            &analytics,
-            &ctx,
-            pb::AnalyticsEventReportMessage {
-                events: vec![pb::AnalyticsEventMessage {
-                    event_name: "onboarding.woka_validated".into(),
-                    source: "front".into(),
-                    client_event_time_ms: 1_700_000_000_000,
-                    event_id: long_report_id,
-                    properties: Some(crate::wire::json_to(&json!({"scene": "woka"}))),
-                }],
-            },
-        );
-
         let events: Vec<Value> = analytics.pusher.as_ref().unwrap().queue.lock().iter().cloned().collect();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 2);
         for event in &events {
             let event_id = event["eventId"].as_str().expect("eventId string");
             assert!(
