@@ -186,6 +186,10 @@ impl Session {
         self.outbox.close(CloseReason::Ended);
     }
 
+    pub(crate) fn end_replaced(&self) {
+        self.outbox.close(CloseReason::Replaced);
+    }
+
     /// Ends the session once the frames already queued are sent.
     pub fn end_after_queued(&self) {
         self.outbox.close_after_queued(CloseReason::Ended);
@@ -394,7 +398,11 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
     }
     if let Some(s) = sink {
         let mut closing = Some(s);
-        let _ = bounded_send(&mut closing, close(CLOSE_SESSION_DESTROYED, "Session ended"), timing.send_timeout).await;
+        let reason = match closed {
+            CloseReason::Replaced => "Back lost: A new connection from the same browser tab replaced this connection.",
+            CloseReason::Ended | CloseReason::SlowConsumer => "Session ended",
+        };
+        let _ = bounded_send(&mut closing, close(CLOSE_SESSION_DESTROYED, reason), timing.send_timeout).await;
     }
     let _ = session.ended.send(true);
 }
@@ -767,6 +775,18 @@ mod tests {
             Ok(Some(Ok(WsMsg::Close(Some(frame))))) => Some(frame.code.into()),
             _ => None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_replaced_session_explains_the_close_to_the_old_tab() {
+        use tokio_tungstenite::tungstenite::Message as WsMsg;
+        let (socket, mut client) = pair().await;
+        let parts = start(socket);
+        parts.session.end_replaced();
+        let frame = timeout(Duration::from_secs(5), client.next()).await.unwrap();
+        let Some(Ok(WsMsg::Close(Some(frame)))) = frame else { panic!("expected close frame") };
+        assert_eq!(u16::from(frame.code), 4000);
+        assert!(frame.reason.contains("same browser tab"));
     }
 
     #[tokio::test]

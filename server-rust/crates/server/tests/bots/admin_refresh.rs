@@ -763,6 +763,42 @@ async fn admin_socket_rejects_incomplete_commands_and_invalid_room_claims() {
 }
 
 #[tokio::test]
+async fn admin_observes_balanced_membership_when_a_tab_reconnects() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let server = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("ADMIN_SOCKETS_TOKEN", "sockets-secret"),
+        ("CLIENT_DISCONNECTION_RETENTION_MS", "0"),
+    ])
+    .await
+    .0;
+    let room = "http://play.test/@/acme/world/lobby";
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let (old, _) = bot_with_ids(&server, room, "Old", 50, 50, token.clone(), "tab", "first").await;
+    let ws = format!("{}/ws/admin/rooms", server.replacen("http", "ws", 1));
+    let (mut admin, _) = tokio_tungstenite::connect_async(&ws).await.unwrap();
+    let jwt = wa_server::jwt::sign("sockets-secret", &serde_json::json!({"authorizedRoomIds": [room]}));
+    let listen = serde_json::json!({"event": "listen", "roomIds": [room], "jwt": jwt}).to_string();
+    admin.send(Message::Text(listen.into())).await.unwrap();
+    let first = next(&mut admin).await;
+    assert_eq!(first["type"], "MemberJoin");
+    assert_eq!(first["data"]["name"], "Old");
+    let (new, _) = bot_with_ids(&server, room, "New", 50, 50, token, "tab", "second").await;
+    let left = next(&mut admin).await;
+    assert_eq!(left["type"], "MemberLeave");
+    assert_eq!(left["data"]["uuid"], first["data"]["uuid"]);
+    let second = next(&mut admin).await;
+    assert_eq!(second["type"], "MemberJoin");
+    assert_eq!(second["data"]["name"], "New");
+    assert_eq!(second["data"]["uuid"], first["data"]["uuid"]);
+    old.close().await;
+    new.close().await;
+    assert_eq!(next(&mut admin).await, left);
+}
+
+#[tokio::test]
 async fn the_admin_socket_watches_rooms_and_bans_from_a_whole_world() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;

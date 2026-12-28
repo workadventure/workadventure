@@ -172,7 +172,9 @@ impl BatchSchedule {
 pub enum CloseReason {
     /// The consumer did not keep up: frames were lost, the session cannot be resumed.
     SlowConsumer,
-    /// The session ended for another reason (left, kicked, replaced...).
+    /// A new connection from the same browser tab superseded this session.
+    Replaced,
+    /// The session ended for another reason (left, kicked...).
     Ended,
 }
 

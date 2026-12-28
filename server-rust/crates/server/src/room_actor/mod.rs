@@ -662,6 +662,10 @@ impl RoomActor {
     fn remove_session(&mut self, user: UserId) -> Option<Arc<Session>> {
         let session = self.sessions.remove(&user)?;
         METRICS.room_client_left(&self.url);
+        tell_admins(
+            &mut self.admins,
+            &serde_json::json!({"type": "MemberLeave", "data": {"uuid": session.info.user_uuid}}).to_string(),
+        );
         Some(session)
     }
 
@@ -669,12 +673,7 @@ impl RoomActor {
         let changes = self.variables.moved(self.room.position_of(user), None);
         self.room.leave(user, &mut Fanout::new(&mut self.sessions));
         Fanout::new(&mut self.sessions).variables(changes);
-        let session = self.remove_session(user)?;
-        tell_admins(
-            &mut self.admins,
-            &serde_json::json!({"type": "MemberLeave", "data": {"uuid": session.info.user_uuid}}).to_string(),
-        );
-        Some(session)
+        self.remove_session(user)
     }
 
     fn kick_sessions(&mut self, uuid: &str, kind: &str, reason: &str) {
@@ -917,7 +916,7 @@ impl RoomActor {
             )));
         }
         if let Some(old) = joined.replaced.and_then(|id| self.remove_session(id)) {
-            old.end();
+            old.end_replaced();
         }
         METRICS.room_client_joined(&self.url);
         if !self.admins.is_empty() {
