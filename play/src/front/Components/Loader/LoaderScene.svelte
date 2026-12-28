@@ -18,11 +18,6 @@
 >
     <div class="flex items-center min-h-dvh w-dvw relative z-30">
         <div class="flex flex-col items-center justify-center w-full h-full relative">
-            <!--
-            {#if gameManager.currentStartedRoom.loadingLogo && gameManager.currentStartedRoom.showPoweredBy !== false}
-                <h1 class="text-white" >COUCOU { $loaderProgressStore }</h1>
-            {/if}
-            -->
             <div class="mb-4 w-full flex justify-center">
                 <img draggable="false" src={logo} class="max-w-[300px] max-h-[150px] px-4" alt="Logo loading screen" />
             </div>
