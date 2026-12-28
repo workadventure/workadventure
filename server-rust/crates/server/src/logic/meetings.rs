@@ -7,7 +7,7 @@ use crate::{
 };
 use pb::{answer_message::Answer, query_message::Query};
 use serde_json::{Value, json};
-use wa_core::wam::{Wam, meeting_tag};
+use wa_core::wam::meeting_tag;
 
 pub(super) struct Settings<'a> {
     pub(super) url: &'a str,
@@ -50,14 +50,10 @@ async fn moderator(
     } else {
         let path = room_map::map_ref(app, room, &details.settings).map(|m| m.path);
         let wam = match &path {
-            Some(path) => {
-                // An alias can lag behind another room's acknowledged, still pending edit.
-                let (generation, revision, bytes) = app.storage.read_versioned(path).await;
-                if generation != app.storage.generation(path) || revision != app.storage.latest_revision(path) {
-                    return false;
-                }
-                bytes.and_then(|data| Wam::parse(&data))
-            }
+            Some(path) => match room_map::meeting_wam(&app.storage, path).await {
+                Ok(wam) => wam,
+                Err(_) => return false,
+            },
             None => None,
         };
         fallback = MeetingMap {

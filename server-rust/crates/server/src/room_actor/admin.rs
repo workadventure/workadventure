@@ -9,18 +9,23 @@ pub(super) enum RefreshStep {
 }
 
 impl RoomActor {
-    fn meeting_map(&self, jitsi_room: Option<&str>) -> Option<MeetingMap> {
+    pub(super) fn current_meeting_wam(&self, path: &str) -> Option<&Wam> {
         let map = self.map.as_ref()?;
-        let wam = map.wam.as_ref()?;
         // During refresh the actor may have opened a new map before publishing its settings.
-        if room_map::map_ref(&self.app, &self.url, &self.details)?.path != map.rel
+        if path != map.rel
             || self.app.storage.generation(&map.rel) != map.generation
             || self.app.storage.latest_revision(&map.rel) != map.revision
         {
             return None;
         }
+        map.wam.as_ref()
+    }
+
+    fn meeting_map(&self, jitsi_room: Option<&str>) -> Option<MeetingMap> {
+        let path = room_map::map_ref(&self.app, &self.url, &self.details)?.path;
+        let wam = self.current_meeting_wam(&path)?;
         Some(MeetingMap {
-            source: room_map::source(&self.app.config, &self.details, Some((&map.rel, wam))),
+            source: room_map::source(&self.app.config, &self.details, Some((&path, wam))),
             jitsi_tag: jitsi_room.and_then(|room| wam.jitsi_room_admin_tag(&self.url, room)),
         })
     }

@@ -39,6 +39,18 @@ pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> O
     Some(crate::map_storage::MapRef { path, room_url: room_url.to_owned() })
 }
 
+/// An alias may have acknowledged an edit that has not reached disk or S3 yet.
+pub(crate) async fn meeting_wam(
+    storage: &crate::map_storage::Storage,
+    path: &str,
+) -> Result<Option<Wam>, &'static str> {
+    let (generation, revision, bytes) = storage.read_versioned(path).await;
+    if generation != storage.generation(path) || revision != storage.latest_revision(path) {
+        return Err("Map changed during moderator lookup");
+    }
+    Ok(bytes.and_then(|data| Wam::parse(&data)))
+}
+
 pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Defs {
     variables::from_tmj(&tmj(app, room_url, wam).await?)
 }

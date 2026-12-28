@@ -402,7 +402,10 @@ impl Wam {
             .filter(|p| p["type"] == "livekitRoomProperty")
             .filter_map(|p| {
                 let tag = p["livekitRoomAdminTag"].as_str().filter(|t| !t.is_empty())?;
-                let room = p["roomName"].as_str().filter(|r| !r.trim().is_empty()).or_else(|| p["id"].as_str())?;
+                let room = p["roomName"]
+                    .as_str()
+                    .filter(|r| !r.trim_matches(js_whitespace).is_empty())
+                    .or_else(|| p["id"].as_str())?;
                 (slugify_jitsi_room_name(room, room_url).trim() == space_name).then(|| tag.to_owned())
             })
             .next()
@@ -779,14 +782,18 @@ impl<T> History<T> {
     }
 }
 
+// ECMAScript trim includes the byte order mark and excludes NEXT LINE.
+fn js_whitespace(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
 /// shared-utils' slugify: accents dropped, lower case, dashes for spaces.
 pub fn slugify(value: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     let plain: String = value.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
     let kept: String = plain
         .to_lowercase()
-        // ECMAScript trim includes the byte order mark and excludes NEXT LINE.
-        .trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
+        .trim_matches(js_whitespace)
         .chars()
         .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | ' '))
         .collect();

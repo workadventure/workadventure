@@ -173,7 +173,7 @@ fn the_meeting_room_admin_tag_is_found_by_space_name() {
         br#"{"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],
         "areas":[{"id":"a1","name":"","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[
             {"id":"p1","type":"livekitRoomProperty","roomName":"Board","livekitRoomAdminTag":"chair"},
-            {"id":"p2","type":"livekitRoomProperty","roomName":" ","livekitRoomAdminTag":"host"}]}],
+            {"id":"p2","type":"livekitRoomProperty","roomName":" \uFEFF ","livekitRoomAdminTag":"host"}]}],
         "entities":{"e1":{"x":0,"y":0,"prefabRef":{"id":"t","collectionName":"c"},"properties":[
             {"id":"p3","type":"livekitRoomProperty","roomName":"Desk","livekitRoomAdminTag":"owner"}]}}}"#,
     )

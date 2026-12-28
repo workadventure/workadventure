@@ -823,9 +823,26 @@ impl RoomActor {
             | RoomCmd::WorldFull
             | RoomCmd::ExternalModule(_)
             | RoomCmd::Describe { .. }) => self.admin(cmd).await,
-            RoomCmd::ModeratorTag { space, reply } => {
-                let wam = self.map.as_ref().and_then(|m| m.wam.as_ref());
-                let _ = reply.send(wam.and_then(|w| w.livekit_room_admin_tag(&self.url, &space)));
+            RoomCmd::ModeratorTag { space, mut reply } => {
+                let Some(map) = room_map::map_ref(&self.app, &self.url, &self.details) else {
+                    let _ = reply.send(None);
+                    return;
+                };
+                if let Some(wam) = self.current_meeting_wam(&map.path) {
+                    let _ = reply.send(wam.livekit_room_admin_tag(&self.url, &space));
+                } else {
+                    // Storage may be remote. Keep the room mailbox responsive during an alias reload.
+                    let storage = self.app.storage.clone();
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            _ = reply.closed() => {}
+                            result = room_map::meeting_wam(&storage, &map.path) => {
+                                let tag = result.ok().flatten().and_then(|wam| wam.livekit_room_admin_tag(&map.room_url, &space));
+                                let _ = reply.send(tag);
+                            }
+                        }
+                    });
+                }
             }
             RoomCmd::MapFiles(change) => self.handle_map_files(change),
             RoomCmd::Join { session, request, player_variables } => {

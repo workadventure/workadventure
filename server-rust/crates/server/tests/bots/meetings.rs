@@ -217,7 +217,7 @@ async fn a_joined_room_reuses_conference_settings_and_tags_until_refresh() {
 }
 
 #[tokio::test]
-async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
+async fn jitsi_and_livekit_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     use axum::{Json, Router, routing::get};
     use pb::edit_map_message::Message as E;
     use serde_json::json;
@@ -241,6 +241,11 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
 
     let dir = std::env::temp_dir().join(format!("wa-jitsi-live-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let livekit = |tag: &str| {
+        json!({
+            "id":"livekit","type":"livekitRoomProperty","roomName":"Board","livekitRoomAdminTag":tag
+        })
+    };
     let property = |tag: &str| {
         json!({
             "id":"jitsi","type":"jitsiRoomProperty","roomName":"Board","noPrefix":true,
@@ -250,7 +255,7 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     let wam = json!({
         "version":"2.1.0","mapUrl":"./board.tmj","entities":{},"entityCollections":[],
         "areas":[{"id":"meeting","name":"Board","x":0,"y":0,"width":32,"height":32,
-            "visible":true,"properties":[property("hosts")]}]
+            "visible":true,"properties":[property("hosts"),livekit("hosts")]}]
     });
     std::fs::write(dir.join("maps/board.wam"), wam.to_string()).unwrap();
     std::fs::write(dir.join("maps/board.tmj"), TILED_MAP).unwrap();
@@ -296,12 +301,21 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", play.local_addr().unwrap());
     let storage = state.storage.clone();
+    let rooms = state.rooms.clone();
     let server = tokio::spawn(async move { axum::serve(play, wa_server::router(state)).await });
     let room = "http://play.test/@/org/world/room";
     let (mut host, mut host_inbox) = bot(&endpoint, room, "Host", 100, 100).await;
     let (mut teacher, mut teacher_inbox) = bot(&endpoint, room, "Teacher", 500, 500).await;
     let alias = "http://office.test/@/org/world/room";
     let (mut guest, mut guest_inbox) = bot(&endpoint, alias, "Visiting teacher", 200, 200).await;
+    let actor = rooms.get(alias).unwrap();
+    let livekit_tag = || async {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let space = wa_core::wam::slugify_jitsi_room_name("Board", alias);
+        actor.send(wa_server::room_actor::RoomCmd::ModeratorTag { space, reply }).await.unwrap();
+        tokio::time::timeout(WAIT, answer).await.unwrap().unwrap()
+    };
+    assert_eq!(livekit_tag().await.as_deref(), Some("hosts"));
     assert!(!moderator(&mut guest, &mut guest_inbox).await);
     assert!(moderator(&mut host, &mut host_inbox).await);
     assert!(!moderator(&mut teacher, &mut teacher_inbox).await);
@@ -315,7 +329,10 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     let change = pb::ModifyAreaMessage {
         id: "meeting".into(),
         modify_properties: Some(true),
-        properties: vec![wa_server::wire::json_to(&property("teachers"))],
+        properties: vec![
+            wa_server::wire::json_to(&property("teachers")),
+            wa_server::wire::json_to(&livekit("teachers")),
+        ],
         ..Default::default()
     };
     host.send(edit("change-role", E::ModifyAreaMessage(change))).await.unwrap();
@@ -331,6 +348,7 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     assert!(moderator(&mut teacher, &mut teacher_inbox).await);
     // The second room still has its original map, but role checks must see the accepted revision.
     assert!(moderator(&mut guest, &mut guest_inbox).await);
+    assert_eq!(livekit_tag().await.as_deref(), Some("teachers"));
     assert_eq!(storage.revision("maps/board.wam"), 0);
     guest.close().await;
     drop(held);
