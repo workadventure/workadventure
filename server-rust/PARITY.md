@@ -775,7 +775,18 @@ A successful retry reevaluates the current membership and threshold. It cannot e
 recording mid-conversation. The opt-in test `livekit_recovers_world_credentials_with_a_real_room`
 uses the disposable LiveKit server from `tools/check-services.sh`.
 
-The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin` covers signed callbacks, including a start that arrives before the RPC response, mismatched room and egress IDs, and repeated completion.
+The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin`
+uses loopback LiveKit and Admin endpoints. A signed start racing space teardown triggers
+one deferred stop even when the callback repeats. Mismatched rooms and egress IDs are
+ignored. A repeated completion does not enqueue another event. Shutdown waits for
+in-flight handlers and an Admin retry after HTTP 503 within the existing drain deadline.
+The queue is in memory and cannot survive a process crash. Admin receives the same
+status name for numeric and named LiveKit enum values.
+
+Within one space actor, reopening a meeting in the same millisecond or after a clock
+rollback adds a sequence suffix to the event ID input. Recording folders and analytics
+rows share that ID. The reported opening time still comes from the clock. See
+`same_millisecond_reopens_keep_recording_folders_and_analytics_distinct`.
 
 ### Meeting moderator lookup
 
