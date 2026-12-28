@@ -151,6 +151,45 @@ async fn map_route_applies_path_overrides_locally_but_keeps_admin_metadata_autho
 }
 
 #[tokio::test]
+async fn local_metadata_matches_storage_paths_without_decoding_twice() {
+    let config = config(&[
+        ("SECRET_KEY", "test"),
+        (
+            "LOCAL_ADMIN_ROOM_METADATA",
+            r#"{
+                "/~/Café Hall.wam":{"enableTutorial":false},
+                "/~/Caf%C3%A9%2520Hall.wam":{"literal":true},
+                "/base/~/a%2Bb.wam":{"plus":true}
+            }"#,
+        ),
+    ]);
+    let (server, task) = start(AppState::new(config)).await;
+    let http = reqwest::Client::new();
+    for (play, metadata) in [
+        ("/~/Café Hall.wam", json!({"enableTutorial": false})),
+        ("https://play.test/~/Caf%c3%a9%20Hall.wam?x=1#door", json!({"enableTutorial": false})),
+        ("/~/Café%2520Hall.wam", json!({"enableTutorial":true,"literal":true})),
+        ("/base/~/a+b.wam", json!({"enableTutorial":true,"plus":true})),
+        ("/~/a+b.wam", json!({"enableTutorial":true})),
+        ("/~/Café%2FHall.wam", json!({"enableTutorial":true})),
+    ] {
+        let response: Value = http
+            .get(format!("{server}/map"))
+            .query(&[("playUri", play)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response["metadata"], metadata, "{play}");
+    }
+    task.abort();
+}
+
+#[tokio::test]
 async fn map_route_applies_local_metadata_override_for_relative_play_uri() {
     let local_config = config(&[
         ("SECRET_KEY", "test"),

@@ -172,6 +172,12 @@ changing the final `.tmj` extension to `.wam`. Profiles use the browser origin, 
 validates the original path segments. See
 `local_room_redirects_keep_entry_parameters_and_replace_only_the_map_extension`.
 
+`LOCAL_ADMIN_ROOM_METADATA` matches local storage files after one decoding pass.
+For example, `Café Hall.wam` and `Caf%C3%A9%20Hall.wam` select the same override.
+`Caf%C3%A9%2520Hall.wam` names a different file with a literal `%20`. The deployment
+prefix remains part of the key. Conflicting overrides for aliases of one file fail
+configuration validation. External room paths still match exactly.
+
 Room pages accept a posted `authToken` from JSON or a URL-encoded form. A nonempty
 token disables response compression and LogRocket. The desktop exchange accepts a
 single form code and keeps `Cache-Control: no-store` on malformed requests.

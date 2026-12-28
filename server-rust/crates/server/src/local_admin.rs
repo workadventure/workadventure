@@ -37,13 +37,32 @@ impl LocalAdminRoomMetadata {
             if !metadata.is_object() {
                 return Err("LOCAL_ADMIN_ROOM_METADATA: each room value must be a metadata object".into());
             }
-            parsed.insert(path.clone(), metadata.clone());
+            let key = Self::room_key(path);
+            if let Some(previous) = parsed.insert(key, metadata.clone())
+                && previous != *metadata
+            {
+                return Err("LOCAL_ADMIN_ROOM_METADATA: conflicting overrides for the same room path".into());
+            }
         }
         Ok(Self(parsed))
     }
 
+    fn room_key(path: &str) -> String {
+        // Only storage files share aliases. Keep the deployment prefix and external URLs distinct.
+        if let Some(file) = storage_room(path)
+            && let Some(key) = crate::map_storage::local_storage_key(file)
+        {
+            let prefix = &path[..path.len() - file.len()];
+            return format!("{prefix}{}", crate::map_storage::encode_path(&key));
+        }
+        path.to_owned()
+    }
+
     pub fn get(&self, path: &str) -> Option<&Value> {
-        self.0.get(path)
+        if self.is_empty() {
+            return None;
+        }
+        self.0.get(&Self::room_key(path))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -491,6 +510,16 @@ mod tests {
         assert_eq!(d["bypassApp"], false);
         assert_eq!(d["onboardingUrl"], "https://cdn.test/onboarding.json");
         assert_eq!(d["enableMatrixChat"], true);
+    }
+
+    #[test]
+    fn conflicting_storage_aliases_cannot_silently_replace_metadata() {
+        let overrides = r#"{"/~/Main Hall.wam":{"x":1},"/~/Main%20Hall.wam":{"x":2}}"#;
+        assert!(LocalAdminRoomMetadata::parse(overrides).unwrap_err().contains("conflicting"));
+        let external = r#"{"/_/global/maps.test/a+b.wam":{"x":1},"/_/global/maps.test/a%2Bb.wam":{"x":2}}"#;
+        let metadata = LocalAdminRoomMetadata::parse(external).unwrap();
+        assert_eq!(metadata.get("/_/global/maps.test/a+b.wam"), Some(&json!({"x":1})));
+        assert_eq!(metadata.get("/_/global/maps.test/a%2Bb.wam"), Some(&json!({"x":2})));
     }
 
     #[test]
