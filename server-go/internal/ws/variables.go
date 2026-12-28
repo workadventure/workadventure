@@ -238,6 +238,19 @@ func (s *Session) storedPlayerVariables() []core.StoredVariable {
 	return out
 }
 
+// playerVariableTTL is how many seconds a player's variable is kept, false for ever: what the script asks for, at most
+// PLAYER_VARIABLES_MAX_TTL (maximum; -1: none), and that maximum when it asks for nothing.
+func playerVariableTTL(asked *int32, maximum int64) (int64, bool) {
+	switch {
+	case asked == nil:
+		return maximum, maximum >= 0
+	case maximum >= 0:
+		return min(int64(*asked), maximum), true
+	default:
+		return int64(*asked), true
+	}
+}
+
 // storePlayerVariable keeps a persistent variable of a logged player. ponytail: the key itself gets no EXPIRE (an
 // expired field is dropped when read), so the key of a player who never comes back stays in Redis.
 func (s *Session) storePlayerVariable(v *core.PlayerVariable) {
@@ -250,11 +263,7 @@ func (s *Session) storePlayerVariable(v *core.PlayerVariable) {
 		return
 	}
 	expiry := ""
-	if v.TTL != nil {
-		ttl := int64(*v.TTL)
-		if max := s.srv.cfg.PlayerVariablesMaxTTL; max >= 0 && ttl > max {
-			ttl = max // the back takes the larger of the two, which defeats the maximum
-		}
+	if ttl, ok := playerVariableTTL(v.TTL, s.srv.cfg.PlayerVariablesMaxTTL); ok {
 		expiry = strconv.FormatInt(time.Now().UnixMilli()+ttl*1000, 10)
 	}
 	public := "0"

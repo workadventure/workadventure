@@ -172,6 +172,26 @@ func TestARefusedBanEjectsNoOne(t *testing.T) {
 	moderator.waitFor("bob moving", func(_ *pb.ServerToClientMessage, s *pb.SubMessage) bool { return s.GetUserMovedMessage() != nil })
 }
 
+func TestThePlayerVariablesMaximumTTLAlsoAppliesWithoutATTL(t *testing.T) {
+	ttl := func(v int32) *int32 { return &v }
+	for _, c := range []struct {
+		asked   *int32
+		maximum int64
+		want    int64
+		expires bool
+	}{
+		{ttl(86400), 3600, 3600, true},
+		{ttl(300), 3600, 300, true},
+		{nil, 3600, 3600, true},
+		{ttl(86400), -1, 86400, true},
+		{nil, -1, -1, false},
+	} {
+		if got, expires := playerVariableTTL(c.asked, c.maximum); got != c.want || expires != c.expires {
+			t.Errorf("maximum %d: got %d %v, want %d %v", c.maximum, got, expires, c.want, c.expires)
+		}
+	}
+}
+
 // A logged player's persistent variable is there when it comes back, with its TTL capped by PLAYER_VARIABLES_MAX_TTL;
 // an anonymous player's is not kept.
 func TestALoggedPlayersPersistentVariableComesBack(t *testing.T) {
