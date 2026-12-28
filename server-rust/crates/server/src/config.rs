@@ -190,6 +190,50 @@ impl Env {
     }
 }
 
+/// DesktopVersionPolicy compares decimal components by length then digits, without a machine integer limit.
+fn desktop_release(value: &str) -> Option<[(usize, &str); 3]> {
+    let mut parts = value.split('.');
+    let release = [parts.next()?, parts.next()?, parts.next()?];
+    if parts.next().is_some()
+        || release.iter().any(|part| {
+            part.is_empty() || (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return None;
+    }
+    Some(release.map(|part| (part.len(), part)))
+}
+
+fn validate_desktop_policy(env: &mut Env) {
+    let recommended = env.str("DESKTOP_APP_RECOMMENDED_VERSION");
+    let minimum = env.str("DESKTOP_APP_MINIMUM_VERSION");
+    let [recommended_release, minimum_release] = [
+        ("DESKTOP_APP_RECOMMENDED_VERSION", recommended.as_deref()),
+        ("DESKTOP_APP_MINIMUM_VERSION", minimum.as_deref()),
+    ]
+    .map(|(name, value)| {
+        let release = desktop_release(value?);
+        if release.is_none() {
+            env.errors.push(format!("{name}: use an exact stable version, e.g. 1.2.3"));
+        }
+        release
+    });
+    if let (Some(recommended), Some(minimum)) = (recommended_release, minimum_release)
+        && recommended < minimum
+    {
+        env.errors.push("DESKTOP_APP_RECOMMENDED_VERSION: must be at least the minimum supported version".into());
+    }
+    if let Some(value) = env.str("DESKTOP_APP_DOWNLOAD_URL") {
+        if !reqwest::Url::parse(&value)
+            .is_ok_and(|url| url.scheme() == "https" && url.username().is_empty() && url.password().is_none())
+        {
+            env.errors.push("DESKTOP_APP_DOWNLOAD_URL: use an HTTPS download URL without credentials".into());
+        }
+    } else if recommended.is_some() || minimum.is_some() {
+        env.errors.push("DESKTOP_APP_DOWNLOAD_URL: required when pinning a desktop version".into());
+    }
+}
+
 fn optional_limit(env: &mut Env, name: &str) -> Option<usize> {
     let value = env.saturating_digits(name, 0);
     (value > 0).then(|| usize::try_from(value).unwrap_or(usize::MAX))
@@ -312,6 +356,7 @@ impl Config {
     }
 
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
+        validate_desktop_policy(&mut env);
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
         let http_port = match env.str("SERVER_HTTP_PORT") {
             Some(_) => env.number("SERVER_HTTP_PORT", 3000),
@@ -708,6 +753,58 @@ mod tests {
         let invalid = Config::load(env(&[("SECRET_KEY", "s"), ("POSTHOG_REPLAY_SAMPLE_RATE", "1.1")])).unwrap();
         assert_eq!(invalid.posthog_replay_sample_rate, 0.1);
         assert!(Config::load(env(&[("SECRET_KEY", "s"), ("POSTHOG_REPLAY_ENABLED", "yes")])).is_err());
+    }
+
+    #[test]
+    fn desktop_policy_accepts_empty_settings_and_orders_stable_releases_numerically() {
+        for (recommended, minimum, url) in [
+            ("", "", ""),
+            ("", "", "https://downloads.example.org/desktop"),
+            ("1.10.0", "1.9.2", "https://downloads.example.org/desktop"),
+            ("0.0.0", "0.0.0", "https://downloads.example.org/desktop"),
+            ("1.18446744073709551616.0", "1.18446744073709551615.0", "https://downloads.example.org/desktop"),
+        ] {
+            let config = Config::load(env(&[
+                ("SECRET_KEY", "s"),
+                ("DESKTOP_APP_RECOMMENDED_VERSION", recommended),
+                ("DESKTOP_APP_MINIMUM_VERSION", minimum),
+                ("DESKTOP_APP_DOWNLOAD_URL", url),
+            ]))
+            .unwrap();
+            let page = crate::front::front_env(&config);
+            for (name, value) in [
+                ("DESKTOP_APP_RECOMMENDED_VERSION", recommended),
+                ("DESKTOP_APP_MINIMUM_VERSION", minimum),
+                ("DESKTOP_APP_DOWNLOAD_URL", url),
+            ] {
+                assert_eq!(page.get(name).and_then(|v| v.as_str()), (!value.is_empty()).then_some(value));
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_policy_rejects_invalid_pins_and_download_urls_without_echoing_credentials() {
+        const URL: &str = "https://downloads.example.org/desktop";
+        for (recommended, minimum, url, field) in [
+            ("1.3.0", "", "", "DESKTOP_APP_DOWNLOAD_URL"),
+            ("", "1.2.0", "", "DESKTOP_APP_DOWNLOAD_URL"),
+            ("1.3", "", URL, "DESKTOP_APP_RECOMMENDED_VERSION"),
+            ("1.3.0-beta.1", "", URL, "DESKTOP_APP_RECOMMENDED_VERSION"),
+            ("", "1.02.0", URL, "DESKTOP_APP_MINIMUM_VERSION"),
+            ("1.9.2", "1.10.0", URL, "DESKTOP_APP_RECOMMENDED_VERSION"),
+            ("", "", "http://downloads.example.org", "DESKTOP_APP_DOWNLOAD_URL"),
+            ("", "", "https://user:fixture@downloads.example.org", "DESKTOP_APP_DOWNLOAD_URL"),
+        ] {
+            let errors = Config::load(env(&[
+                ("SECRET_KEY", "s"),
+                ("DESKTOP_APP_RECOMMENDED_VERSION", recommended),
+                ("DESKTOP_APP_MINIMUM_VERSION", minimum),
+                ("DESKTOP_APP_DOWNLOAD_URL", url),
+            ]))
+            .unwrap_err();
+            assert!(errors.iter().any(|error| error.starts_with(field)), "{errors:?}");
+            assert!(errors.iter().all(|error| !error.contains("fixture")));
+        }
     }
 
     #[test]
