@@ -83,14 +83,23 @@ fn byte_range(header: &str, len: usize) -> Ranged {
     Ranged::Part(start, end)
 }
 
+// A range endpoint or suffix may exceed both the representation size and usize.
+fn range_number(raw: &str) -> Option<usize> {
+    let digits = raw.trim();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse().unwrap_or(usize::MAX))
+}
+
 fn byte_span(spec: &str, len: usize) -> Option<(usize, usize)> {
     let last = len.checked_sub(1)?;
     let (a, b) = spec.split_once('-')?;
     let (start, end) = if a.trim().is_empty() {
-        (len.checked_sub(b.trim().parse().ok()?)?, last)
+        (len.saturating_sub(range_number(b)?), last)
     } else {
-        let end = if b.trim().is_empty() { last } else { b.trim().parse::<usize>().ok()?.min(last) };
-        (a.trim().parse().ok()?, end)
+        let end = if b.trim().is_empty() { last } else { range_number(b)?.min(last) };
+        (range_number(a)?, end)
     };
     (start <= end).then_some((start, end))
 }
@@ -287,7 +296,10 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
         Ranged::Part(start, end) => {
             (StatusCode::PARTIAL_CONTENT, end - start + 1, Some(format!("bytes {start}-{end}/{len}")))
         }
-        Ranged::Unsatisfiable => (StatusCode::RANGE_NOT_SATISFIABLE, 0, Some(format!("bytes */{len}"))),
+        Ranged::Unsatisfiable => {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            (StatusCode::RANGE_NOT_SATISFIABLE, 0, Some(format!("bytes */{len}")))
+        }
     };
     if let Some(value) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
         h.insert(header::CONTENT_RANGE, value);
@@ -590,6 +602,11 @@ mod tests {
         assert_eq!(requested_range(&headers, None), Some("bytes=2-6"));
         headers.insert(header::IF_RANGE, current);
         assert_eq!(requested_range(&headers, None), None);
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=-4096"));
+        let suffix = serve(&state, path, path, &Method::GET, &headers).await;
+        assert_eq!(suffix.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(suffix.headers()[header::CONTENT_RANGE], "bytes 0-9/10");
+        assert_eq!(axum::body::to_bytes(suffix.into_body(), 10).await.unwrap(), "0123456789");
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=4-6,2-3"));
         let partial = serve(&state, path, path, &Method::GET, &headers).await;
         assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
@@ -613,14 +630,18 @@ mod tests {
     }
 
     #[test]
-    fn a_single_byte_range_is_answered_as_send_does() {
+    fn a_single_byte_range_is_bounded_by_the_file_size() {
         assert_eq!(byte_range("bytes=0-", 10), Ranged::Part(0, 9));
         assert_eq!(byte_range("bytes=2-4", 10), Ranged::Part(2, 4));
         assert_eq!(byte_range("bytes=5-100", 10), Ranged::Part(5, 9));
         assert_eq!(byte_range("bytes=-3", 10), Ranged::Part(7, 9));
         assert_eq!(byte_range("bytes=10-", 10), Ranged::Unsatisfiable);
         assert_eq!(byte_range("bytes=4-2", 10), Ranged::Unsatisfiable);
-        assert_eq!(byte_range("bytes=-20", 10), Ranged::Unsatisfiable);
+        assert_eq!(byte_range("bytes=-20", 10), Ranged::Part(0, 9));
+        assert_eq!(byte_range("bytes=-0", 10), Ranged::Unsatisfiable);
+        assert_eq!(byte_range("bytes=-20", 0), Ranged::Unsatisfiable);
+        assert_eq!(byte_range("bytes=-99999999999999999999999", 10), Ranged::Part(0, 9));
+        assert_eq!(byte_range("bytes=3-99999999999999999999999", 10), Ranged::Part(3, 9));
         assert_eq!(byte_range("bytes=0-1,5-6", 10), Ranged::Whole);
         assert_eq!(byte_range("items=0-1", 10), Ranged::Whole);
     }

@@ -197,6 +197,18 @@ mod tests {
         let url = format!("http://{}/storage/tile.png", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         let http = reqwest::Client::new();
+        let hashed_url = url.replace("tile.png", "tile-deadbeef.png");
+        tokio::fs::write(dir.join("tile-deadbeef.png"), b"first").await.unwrap();
+        for request in [http.get(&hashed_url), http.head(&hashed_url)] {
+            let error = request.header(header::RANGE, "bytes=5-").send().await.unwrap();
+            assert_eq!(error.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+            assert_eq!(error.headers()[header::CONTENT_RANGE], "bytes */5");
+            assert_eq!(error.headers()[header::CACHE_CONTROL], "no-store");
+        }
+        let suffix = http.get(&hashed_url).header(header::RANGE, "bytes=-99").send().await.unwrap();
+        assert_eq!(suffix.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(suffix.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+        assert_eq!(suffix.bytes().await.unwrap(), "first");
         let original = http.get(&url).send().await.unwrap();
         assert_eq!(original.status(), StatusCode::OK);
         let etag = original.headers()[header::ETAG].to_str().unwrap();
