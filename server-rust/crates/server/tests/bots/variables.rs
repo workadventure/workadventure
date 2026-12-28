@@ -458,3 +458,72 @@ async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_ano
     proxy.abort();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn a_player_write_reloads_an_updated_map_for_everyone() {
+    check_updated_map_write(false).await;
+}
+
+#[tokio::test]
+async fn a_room_api_write_reloads_an_updated_map_for_everyone() {
+    check_updated_map_write(true).await;
+}
+
+async fn check_updated_map_write(via_api: bool) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wa_server::room_actor::{RoomApiCmd, RoomCmd};
+
+    let maps = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let room = format!("http://play.test/_/variables/{}/map.json", maps.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = requests.clone();
+    let app = axum::Router::new().route(
+        "/map.json",
+        axum::routing::get(move || {
+            let first = counter.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                let name = if first { "old" } else { "myvar" };
+                axum::Json(serde_json::json!({"layers": [{"type":"objectgroup","objects":[
+                    {"class":"variable","name":name,"properties":[{"name":"default","value":false}]}
+                ]}]}))
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(maps, app).await });
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("STORE_VARIABLES_FOR_LOCAL_MAPS", "true")]).await;
+    let (alice, mut ia) = bot(&server, &room, "Alice", 100, 100).await;
+    assert_eq!(alice.joined.variable[0].name, "old");
+
+    // The room caches its definitions for ten seconds, even when a second user joins.
+    tokio::time::sleep(std::time::Duration::from_millis(10_100)).await;
+    let (mut bob, mut ib) = bot(&server, &room, "Bob", 200, 200).await;
+    assert_eq!(bob.joined.variable[0].name, "old");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+    let value = r#"{"foo":"bar"}"#;
+    if via_api {
+        let actor = state.rooms.get(&room).unwrap();
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        actor.send(RoomCmd::Api(RoomApiCmd::Save { name: "myvar".into(), value: value.into(), reply })).await.unwrap();
+        assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap(), Ok(()));
+    } else {
+        bob.send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+            name: "myvar".into(),
+            value: value.into(),
+        }))
+        .await
+        .unwrap();
+    }
+    for inbox in [&mut ia, &mut ib] {
+        let received = inbox
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::VariableMessage(v)) if v.name == "myvar" => Some(v.value.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(received, value);
+    }
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+}

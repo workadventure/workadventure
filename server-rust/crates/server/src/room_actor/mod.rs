@@ -299,6 +299,14 @@ struct MapEpoch(u64);
 struct VariableReload {
     epoch: MapEpoch,
     defs: room_map::Defs,
+    saved: Vec<(String, String)>,
+}
+
+impl VariableReload {
+    async fn load(app: &AppState, url: &str, epoch: MapEpoch, defs: room_map::Defs) -> Self {
+        let saved = if defs.is_ok() { app.redis.room_variables(url).await } else { Vec::new() };
+        Self { epoch, defs, saved }
+    }
 }
 
 fn apply_variable_reload(
@@ -311,7 +319,7 @@ fn apply_variable_reload(
         return false;
     }
     *map_warning = reload.defs.as_ref().err().copied();
-    room_vars.reload(reload.defs.ok());
+    room_vars.reload(reload.defs.ok(), reload.saved);
     true
 }
 
@@ -449,7 +457,7 @@ struct RoomActor {
     map_warning: Option<&'static str>,
     vars_loaded: std::time::Instant,
     map_reload: JoinSet<VariableReload>,
-    retries: Vec<(Arc<Session>, String, String)>,
+    retries: Vec<(variables::VariableSource, String, String)>,
     var_listeners: Listeners<String>,
     event_listeners: Listeners<EventData>,
     variables: AreaVariables,
@@ -497,7 +505,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     // A refused write may come from a map changed since: it is read again (at most every 10 s) and the writes
     // waiting for it are tried again.
     let map_reload: JoinSet<VariableReload> = JoinSet::new();
-    let retries: Vec<(Arc<Session>, String, String)> = Vec::new();
+    let retries: Vec<(variables::VariableSource, String, String)> = Vec::new();
     let var_listeners: Listeners<String> = Listeners::default();
     let event_listeners: Listeners<EventData> = Listeners::default();
     let mut variables = AreaVariables::default();
@@ -691,28 +699,9 @@ impl RoomActor {
         let wam = self.map.as_ref().and_then(|m| Some((m.rel.clone(), m.wam.clone()?)));
         let epoch = self.map_epoch;
         self.map_reload.spawn(async move {
-            VariableReload {
-                epoch,
-                defs: room_map::variable_defs(&app2, &url2, wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam))).await,
-            }
+            let defs = room_map::variable_defs(&app2, &url2, wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam))).await;
+            VariableReload::load(&app2, &url2, epoch, defs).await
         });
-    }
-
-    pub(super) fn flush_retries(&mut self) {
-        for (session, name, value) in std::mem::take(&mut self.retries) {
-            if let Err(e) = set_variable(
-                &mut self.room_vars,
-                &self.app,
-                &self.url,
-                &self.sessions,
-                &mut self.var_listeners,
-                player(&self.room, &session),
-                &name,
-                &value,
-            ) {
-                refuse(&session, &e);
-            }
-        }
     }
 
     async fn handle(&mut self, cmd: RoomCmd) {
@@ -1002,7 +991,7 @@ mod variable_reload_tests {
             MapEpoch(2),
             &mut room_vars,
             &mut map_warning,
-            VariableReload { epoch: MapEpoch(1), defs: Ok(vec![variable("staleMapOnly")]) },
+            VariableReload { epoch: MapEpoch(1), defs: Ok(vec![variable("staleMapOnly")]), saved: vec![] },
         );
 
         assert!(!applied, "a reload from an older map must be discarded");

@@ -1,7 +1,7 @@
 //! Room variables (`WA.state`, the back's VariablesManager): declared in the Tiled map as `variable` objects,
 //! values kept as raw JSON strings, checked against `readableBy` / `writableBy`, the `persist` ones saved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -81,18 +81,23 @@ pub struct RoomVariables {
     /// None: the map could not be read; anything goes and nothing is saved (map=null on the back).
     defs: Option<HashMap<String, VariableDef>>,
     values: HashMap<String, String>,
+    written: HashSet<String>,
 }
 
 impl RoomVariables {
     pub fn new(defs: Option<Vec<VariableDef>>) -> Self {
         let values = defs.iter().flatten().filter_map(|d| Some((d.name.clone(), d.default.clone()?))).collect();
-        Self { defs: defs.map(|d| d.into_iter().map(|d| (d.name.clone(), d)).collect()), values }
+        Self {
+            defs: defs.map(|d| d.into_iter().map(|d| (d.name.clone(), d)).collect()),
+            values,
+            written: HashSet::new(),
+        }
     }
 
     /// Saved values, kept when the variable still exists and persists.
     pub fn restore(&mut self, saved: impl IntoIterator<Item = (String, String)>) {
         for (name, value) in saved {
-            if self.defs.as_ref().is_some_and(|d| d.get(&name).is_some_and(|d| d.persist)) {
+            if self.persists(&name) {
                 self.values.insert(name, value);
             }
         }
@@ -114,16 +119,25 @@ impl RoomVariables {
         self.defs.as_ref()?.get(name)?.readable_by.as_deref()
     }
 
-    /// Keep the last definitions on a failed read; otherwise retain values for variables still defined.
-    pub fn reload(&mut self, defs: Option<Vec<VariableDef>>) {
+    /// A failed read keeps the current ACLs. Start a successful reload from the new defaults
+    /// and saved data, preserving local persistent writes that may be newer than the snapshot.
+    pub fn reload(&mut self, defs: Option<Vec<VariableDef>>, saved: impl IntoIterator<Item = (String, String)>) {
         let Some(defs) = defs else { return };
         let mut fresh = Self::new(Some(defs));
-        for (name, value) in std::mem::take(&mut self.values) {
-            if fresh.defs.as_ref().is_none_or(|d| d.contains_key(&name)) {
+        fresh.restore(saved);
+        for name in self.written.drain() {
+            if fresh.persists(&name)
+                && let Some(value) = self.values.remove(&name)
+            {
+                fresh.written.insert(name.clone());
                 fresh.values.insert(name, value);
             }
         }
         *self = fresh;
+    }
+
+    fn persists(&self, name: &str) -> bool {
+        self.defs.as_ref().and_then(|defs| defs.get(name)).is_some_and(|def| def.persist)
     }
 
     /// A variable's JSON text, whoever may read it (the Room API).
@@ -159,6 +173,9 @@ impl RoomVariables {
             Changed { readable_by: def.and_then(|d| d.readable_by.clone()), persist: def.is_some_and(|d| d.persist) };
         if self.values.get(name).map(String::as_str) == Some(value) {
             return Ok(None);
+        }
+        if changed.persist {
+            self.written.insert(name.to_owned());
         }
         self.values.insert(name.to_owned(), value.to_owned());
         Ok(Some(changed))
@@ -224,7 +241,7 @@ mod tests {
     fn failed_reload_keeps_variable_values_and_access_restrictions() {
         let mut v = RoomVariables::new(Some(from_tmj(&map())));
         v.set("secret", "\"private\"", Writer::RoomApi).unwrap();
-        v.reload(None);
+        v.reload(None, []);
 
         assert!(v.has_map());
         assert!(!v.readable(&[]).iter().any(|(name, _)| name == "secret"));
@@ -238,11 +255,36 @@ mod tests {
         let mut v = RoomVariables::new(Some(vec![]));
         let alice = Writer::User { name: "Alice", tags: &[] };
         assert!(v.set("doorOpen", "false", alice).is_err());
-        v.reload(Some(from_tmj(&map())));
+        v.reload(Some(from_tmj(&map())), []);
         assert_eq!(v.set("doorOpen", "false", Writer::RoomApi).unwrap().map(|c| c.persist), Some(true));
-        v.reload(Some(from_tmj(&map())));
+        v.reload(Some(from_tmj(&map())), []);
         assert_eq!(v.readable(&[]), vec![("doorOpen".into(), "false".into())]);
-        v.reload(Some(vec![]));
+        v.reload(Some(vec![]), []);
         assert!(v.readable(&[]).is_empty());
+    }
+
+    #[test]
+    fn reload_restores_new_persistent_variables_and_replaces_transient_values() {
+        let mut defs = from_tmj(&map());
+        let mut vars = RoomVariables::new(Some(defs.clone()));
+        vars.set("secret", "1", Writer::RoomApi).unwrap();
+        vars.set("doorOpen", "false", Writer::RoomApi).unwrap();
+        defs[1].persist = true;
+        let mut added = defs[1].clone();
+        added.name = "new".into();
+        defs.push(added);
+        vars.reload(
+            Some(defs.clone()),
+            [("secret".into(), "2".into()), ("new".into(), "3".into()), ("doorOpen".into(), "true".into())],
+        );
+        assert_eq!(vars.get("secret"), Some("2"));
+        assert_eq!(vars.get("new"), Some("3"));
+        assert_eq!(vars.readable(&[]), vec![("doorOpen".into(), "false".into())]);
+
+        defs[0].persist = false;
+        defs[1].persist = false;
+        vars.reload(Some(defs), [("secret".into(), "2".into())]);
+        assert_eq!(vars.get("doorOpen"), Some("true"));
+        assert_eq!(vars.get("secret"), None);
     }
 }

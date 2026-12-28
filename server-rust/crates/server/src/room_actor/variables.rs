@@ -32,32 +32,68 @@ impl RoomActor {
                 }
             }
             RoomCmd::Variable { session, name, value } => {
-                if !self.map_reload.is_empty() {
-                    self.retries.push((session, name, value));
-                    return;
-                }
-                let Err(e) = set_variable(
-                    &mut self.room_vars,
-                    &self.app,
-                    &self.url,
-                    &self.sessions,
-                    &mut self.var_listeners,
-                    player(&self.room, &session),
-                    &name,
-                    &value,
-                ) else {
-                    return;
-                };
-                if self.vars_loaded.elapsed() < std::time::Duration::from_secs(10) {
-                    tracing::error!(%self.url, %name, "a variable was refused, and the map was read less than 10 seconds ago");
-                    refuse(&session, &e);
-                    return;
-                }
-                tracing::warn!(%self.url, %name, "a variable was refused: reading the map again");
-                self.retries.push((session, name, value));
-                self.spawn_variable_reload();
+                self.write_variable(VariableSource::Player(session), name, value);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn write_variable(&mut self, source: VariableSource, name: String, value: String) {
+        if !self.map_reload.is_empty() {
+            self.retries.push((source, name, value));
+            return;
+        }
+        let result = self.try_write_variable(&source, &name, &value);
+        if result.is_err() && self.vars_loaded.elapsed() >= std::time::Duration::from_secs(10) {
+            tracing::warn!(%self.url, %name, "a variable was refused: reading the map again");
+            self.retries.push((source, name, value));
+            self.spawn_variable_reload();
+        } else {
+            source.finish(result);
+        }
+    }
+
+    pub(super) fn flush_retries(&mut self) {
+        for (source, name, value) in std::mem::take(&mut self.retries) {
+            let result = self.try_write_variable(&source, &name, &value);
+            source.finish(result);
+        }
+    }
+
+    fn try_write_variable(&mut self, source: &VariableSource, name: &str, value: &str) -> Result<(), VariableError> {
+        let writer = match source {
+            VariableSource::Player(session) => player(&self.room, session),
+            VariableSource::Api(_) => Writer::RoomApi,
+        };
+        set_variable(
+            &mut self.room_vars,
+            &self.app,
+            &self.url,
+            &self.sessions,
+            &mut self.var_listeners,
+            writer,
+            name,
+            value,
+        )
+    }
+}
+
+pub(super) enum VariableSource {
+    Player(Arc<Session>),
+    Api(tokio::sync::oneshot::Sender<Result<(), String>>),
+}
+
+impl VariableSource {
+    fn finish(self, result: Result<(), VariableError>) {
+        match self {
+            Self::Player(session) => {
+                if let Err(error) = result {
+                    refuse(&session, error);
+                }
+            }
+            Self::Api(reply) => {
+                let _ = reply.send(result.map_err(|error| error.to_string()));
+            }
         }
     }
 }

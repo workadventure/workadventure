@@ -4,16 +4,8 @@ use super::*;
 
 pub(super) enum RefreshStep {
     Details(serde_json::Value),
-    MapOpened {
-        epoch: MapEpoch,
-        details: serde_json::Value,
-        map: Box<MapFile>,
-    },
-    Metadata {
-        epoch: MapEpoch,
-        details: serde_json::Value,
-        defs: Result<Vec<wa_core::variables::VariableDef>, &'static str>,
-    },
+    MapOpened { epoch: MapEpoch, details: serde_json::Value, map: Box<MapFile> },
+    Metadata { details: serde_json::Value, reload: VariableReload },
 }
 
 impl RoomActor {
@@ -25,17 +17,7 @@ impl RoomActor {
                     let _ = reply.send(self.room_vars.get(&name).map(str::to_owned));
                 }
                 RoomApiCmd::Save { name, value, reply } => {
-                    let saved = set_variable(
-                        &mut self.room_vars,
-                        &self.app,
-                        &self.url,
-                        &self.sessions,
-                        &mut self.var_listeners,
-                        Writer::RoomApi,
-                        &name,
-                        &value,
-                    );
-                    let _ = reply.send(saved.map_err(|e| e.to_string()));
+                    self.write_variable(variables::VariableSource::Api(reply), name, value);
                 }
                 RoomApiCmd::ListenVariable { name, tx } => self.var_listeners.add(name, tx),
                 RoomApiCmd::ListenEvent { name, tx } => self.event_listeners.add(name, tx),
@@ -137,16 +119,14 @@ impl RoomActor {
                     return;
                 }
             }
-            Ok(RefreshStep::Metadata { epoch, details, defs }) => {
-                if epoch == self.map_epoch {
+            Ok(RefreshStep::Metadata { details, reload }) => {
+                if apply_variable_reload(self.map_epoch, &mut self.room_vars, &mut self.map_warning, reload) {
                     // Pin the first successful group for this actor's lifetime.
                     if self.player_variable_scope == PlayerVariableScope::Unresolved {
                         self.player_variable_scope = PlayerVariableScope::from_details(&self.app, &details);
                     }
                     self.details = details;
                     self.version += 1;
-                    self.map_warning = defs.as_ref().err().copied();
-                    self.room_vars.reload(defs.ok());
                     self.vars_loaded = std::time::Instant::now();
                     self.flush_retries();
                     self.fanout_refresh();
@@ -206,6 +186,7 @@ impl RoomActor {
 
     pub(super) fn spawn_reload_metadata(&mut self, epoch: MapEpoch, details: serde_json::Value) {
         let app = self.app.clone();
+        let url = self.url.clone();
         let wam = self.map.as_ref().and_then(|map| Some((map.rel.clone(), map.wam.clone()?)));
         self.refresh_task = Some(tokio::spawn(async move {
             let defs = room_map::variable_defs_from_details(
@@ -214,7 +195,7 @@ impl RoomActor {
                 wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam)),
             )
             .await;
-            RefreshStep::Metadata { epoch, details, defs }
+            RefreshStep::Metadata { details, reload: VariableReload::load(&app, &url, epoch, defs).await }
         }));
         let areas = self.map.as_ref().and_then(|map| map.wam.as_ref()).map(Wam::areas).unwrap_or(&[]);
         let changes = self.variables.track(areas, self.room.positions());
