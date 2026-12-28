@@ -264,7 +264,9 @@ pub fn verify_webhook(lk: &Livekit, authorization: &str, body: &[u8]) -> Result<
 
 /// getLivekitRoomName: the space name, or its SHA-256 when it is longer than LiveKit allows.
 pub fn room_name(space: &str) -> String {
-    if space.len() <= 250 {
+    // LiveKit caps room names at 256 bytes. Within that limit match the TypeScript
+    // server's threshold of 250 JavaScript (UTF-16) code units.
+    if space.len() <= 256 && space.encode_utf16().count() <= 250 {
         space.to_owned()
     } else {
         Sha256::digest(space.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
@@ -326,7 +328,9 @@ mod tests {
         let metadata: Value = serde_json::from_str(claims["metadata"].as_str().unwrap()).unwrap();
         assert_eq!(metadata, json!({"userId": "room_7", "uuid": "u-1"}));
         assert_eq!(room_name("short"), "short");
-        assert_eq!(room_name(&"x".repeat(300)).len(), 64);
+        assert_eq!(room_name(&"🚀".repeat(64)), "🚀".repeat(64));
+        assert_eq!(room_name(&"🚀".repeat(65)).len(), 64);
+        assert_eq!(room_name(&"x".repeat(251)).len(), 64);
     }
 
     #[test]
