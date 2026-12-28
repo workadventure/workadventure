@@ -4,7 +4,7 @@ import { mock } from "vitest-mock-extended";
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 const matrix = vi.hoisted(() => ({
     inviteUserToRoom: vi.fn<() => Promise<void>>(),
-    promoteUserToModerator: vi.fn<() => Promise<void>>(),
+    promoteUserToModerator: vi.fn<() => Promise<(() => Promise<void>) | undefined>>(),
     kickUserFromRoom: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: matrix }));
@@ -23,6 +23,22 @@ describe("Matrix area membership", () => {
         for (const action of Object.values(matrix)) {
             action.mockReset().mockResolvedValue(undefined);
         }
+    });
+
+    it("keeps the account joined until the last tab leaves", async () => {
+        const { manager, socket } = setup();
+        const restore = vi.fn().mockResolvedValue(undefined);
+        matrix.promoteUserToModerator.mockResolvedValueOnce(restore);
+        const second = setup();
+        second.data.tags = [];
+        await manager.handleEnterChatRoomAreaQuery(socket, "!area:d");
+        await manager.handleEnterChatRoomAreaQuery(second.socket, "!area:d");
+        await manager.leaveChatRoomArea(socket);
+        expect(restore).toHaveBeenCalledOnce();
+        expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+        await manager.handleLeaveChatRoomArea(second.socket, "!area:d");
+        expect(matrix.inviteUserToRoom).toHaveBeenCalledOnce();
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledExactlyOnceWith("@alice:d", "!area:d");
     });
 
     it("removes only the invited account after an account switch and repeated leave", async () => {

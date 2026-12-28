@@ -1,10 +1,11 @@
 import pLimit from "p-limit";
+import { updateAreaRoom } from "./MatrixAreaRooms";
 import { matrixProvider } from "./MatrixProvider";
 
 /** One logical socket keeps its memberships across transport replacement. */
 export class ChatRoomAreas {
     private readonly run = pLimit(1);
-    private readonly invited = new Map<string, string>();
+    private readonly invited = new Map<string, { chatID: string; moderator: boolean }>();
     private closed = false;
 
     enter(roomID: string, chatID: string, admin: boolean): Promise<void> {
@@ -12,15 +13,34 @@ export class ChatRoomAreas {
             if (this.closed) {
                 throw new Error("Chat session closed");
             }
-            if (this.invited.get(roomID) === chatID) {
+            if (this.invited.get(roomID)?.chatID === chatID) {
                 return;
             }
             await this.remove(roomID);
-            await matrixProvider.inviteUserToRoom(chatID, roomID);
-            this.invited.set(roomID, chatID);
-            if (admin && !this.closed) {
-                await matrixProvider.promoteUserToModerator(chatID, roomID).catch((error) => console.error(error));
-            }
+            await updateAreaRoom(roomID, async (members) => {
+                if (this.closed) {
+                    throw new Error("Chat session closed");
+                }
+                let presence = members.get(chatID);
+                if (!presence) {
+                    await matrixProvider.inviteUserToRoom(chatID, roomID);
+                    presence = { tabs: 0, moderators: 0 };
+                    members.set(chatID, presence);
+                }
+                presence.tabs++;
+                const moderator = admin && !this.closed;
+                this.invited.set(roomID, { chatID, moderator });
+                if (moderator) {
+                    presence.moderators++;
+                    if (!presence.restorePower) {
+                        try {
+                            presence.restorePower = await matrixProvider.promoteUserToModerator(chatID, roomID);
+                        } catch (error) {
+                            console.error("Could not grant area moderation", error);
+                        }
+                    }
+                }
+            });
         });
     }
 
@@ -36,10 +56,27 @@ export class ChatRoomAreas {
     }
 
     private async remove(roomID: string): Promise<void> {
-        const chatID = this.invited.get(roomID);
-        if (chatID) {
-            this.invited.delete(roomID);
-            await matrixProvider.kickUserFromRoom(chatID, roomID).catch((error) => console.error(error));
-        }
+        const membership = this.invited.get(roomID);
+        if (!membership) return;
+        this.invited.delete(roomID);
+        const { chatID, moderator } = membership;
+        await updateAreaRoom(roomID, async (members) => {
+            const presence = members.get(chatID);
+            if (!presence) return;
+            presence.tabs--;
+            if (moderator) presence.moderators--;
+            if (!presence.moderators && presence.restorePower) {
+                try {
+                    await presence.restorePower();
+                    presence.restorePower = undefined;
+                } catch (error) {
+                    console.error("Could not restore area permissions", error);
+                }
+            }
+            if (!presence.tabs) {
+                members.delete(chatID);
+                await matrixProvider.kickUserFromRoom(chatID, roomID).catch((error) => console.error(error));
+            }
+        });
     }
 }

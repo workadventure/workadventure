@@ -85,6 +85,41 @@ describe("MatrixProvider admin access token", () => {
         expect(client.get).toHaveBeenCalledWith("_matrix/client/r0/rooms/!area:d/state/m.room.member/%40alice%3Ad");
     });
 
+    it("restores only the temporary power level and preserves other users", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 10, bob: 20 } } });
+        const restore = await provider.promoteUserToModerator("alice", "!area:d");
+        expect(client.put).toHaveBeenCalledWith(expect.any(String), { users: { alice: 50, bob: 20 } });
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 50, bob: 75 } } });
+        await restore?.();
+        expect(client.put).toHaveBeenLastCalledWith(expect.any(String), { users: { alice: 10, bob: 75 } });
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 100 } } });
+        expect(await provider.promoteUserToModerator("alice", "!area:d")).toBeUndefined();
+        expect(client.put).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the room admin until all active members are removed", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        const kick = vi.spyOn(provider, "kickUserFromRoom").mockResolvedValue(undefined);
+        const admin = "@test-matrix-user:matrix.test";
+        const chunk = ["join", "invite", "knock", "leave", "ban"].map((membership) => ({
+            state_key: membership,
+            content: { membership },
+        }));
+        chunk.push({ state_key: admin, content: { membership: "join" } });
+        client.get.mockResolvedValue({ status: 200, data: { chunk } });
+        kick.mockRejectedValueOnce(new Error("busy"));
+        await expect(provider.deleteRoom("!area:d")).rejects.toThrow("busy");
+        expect(kick.mock.calls.map(([id]) => id)).toEqual(["join", "invite", "knock"]);
+        kick.mockClear();
+        await provider.deleteRoom("!area:d");
+        expect(kick.mock.calls.map(([id]) => id)).toEqual(["join", "invite", "knock", admin]);
+    });
+
     it("uses MATRIX_ADMIN_ACCESS_TOKEN as is, without logging in", async () => {
         const matrixProvider = await loadMatrixProvider("configured-token");
 

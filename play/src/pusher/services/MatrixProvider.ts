@@ -12,6 +12,7 @@ import {
     MATRIX_DOMAIN,
 } from "../enums/EnvironmentVariable";
 import type { RedisClient } from "./RedisClient";
+import { updateAreaRoom } from "./MatrixAreaRooms";
 import { getRedisClient } from "./RedisClient";
 
 const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
@@ -288,31 +289,30 @@ class MatrixProvider {
         }
     }
 
-    async promoteUserToModerator(userID: string, roomID: string): Promise<void> {
+    async promoteUserToModerator(userID: string, roomID: string): Promise<(() => Promise<void>) | undefined> {
         await this.ensureAdminRateLimitOverridden();
-        const axiosInstance = await this.getAxios();
-        const actualPowerLevelsResponse = await axiosInstance.get(
-            `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`,
-        );
+        const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
+        type PowerLevels = { users?: Record<string, number>; users_default?: number };
+        const client = await this.getAxios();
+        const { data } = await client.get<PowerLevels>(path);
+        const previous = data.users?.[userID];
+        if ((previous ?? data.users_default ?? 0) >= 50) return undefined;
+        await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
 
-        if (actualPowerLevelsResponse.status !== 200) {
-            throw new Error("Failed get actual powerLevels " + actualPowerLevelsResponse.status);
-        }
-
-        const response = await axiosInstance.put(`_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`, {
-            ...(actualPowerLevelsResponse.data ?? {}),
-            users: {
-                ...(actualPowerLevelsResponse.data.users ?? {}),
-                [userID]: 50,
-            },
-        });
-
-        if (response.status === 200) {
-            return;
-        } else {
-            throw new Error("Failed with status " + response.status);
-        }
+        return async () => {
+            const current = await this.getAxios();
+            const { data: levels } = await current.get<PowerLevels>(path);
+            if (levels.users?.[userID] !== 50) return;
+            const users = { ...levels.users };
+            if (previous === undefined) {
+                delete users[userID];
+            } else {
+                users[userID] = previous;
+            }
+            await current.put(path, { ...levels, users });
+        };
     }
+
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
         if (!roomID) {
             throw new Error("Missing Matrix room ID");
@@ -511,8 +511,11 @@ class MatrixProvider {
     }
 
     async deleteRoom(roomID: string): Promise<void> {
-        await this.kickAllUsersFromRoom(roomID);
-        return this.kickUserFromRoom(ADMIN_CHAT_ID, roomID);
+        await updateAreaRoom(roomID, async (members) => {
+            await this.kickAllUsersFromRoom(roomID);
+            await this.kickUserFromRoom(ADMIN_CHAT_ID, roomID);
+            members.clear();
+        });
     }
 
     async kickAllUsersFromRoom(roomID: string): Promise<void> {
@@ -524,22 +527,14 @@ class MatrixProvider {
             throw new Error(`Failed to fetch members for room: ${roomID}`);
         }
 
-        const kickMembersPromises = response.data.chunk.reduce(
-            (acc: Promise<void>[], currentMember: { state_key: string; content: { membership: string } }) => {
-                if (currentMember.state_key !== ADMIN_CHAT_ID && currentMember.content.membership !== "join") {
-                    acc.push(limit(() => this.kickUserFromRoom(currentMember.state_key, roomID)));
-                }
-                return acc;
-            },
-            [],
-        );
-        try {
-            await Promise.all(kickMembersPromises);
-            return;
-        } catch (e) {
-            console.error("Failed to kick all user", e);
-            return;
-        }
+        const active = new Set(["join", "invite", "knock"]);
+        const members: { state_key: string; content: { membership: string } }[] = response.data.chunk;
+        const removals = members
+            .filter((member) => member.state_key !== ADMIN_CHAT_ID && active.has(member.content.membership))
+            .map((member) => limit(() => this.kickUserFromRoom(member.state_key, roomID)));
+        const results = await Promise.allSettled(removals);
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
     }
 }
 
