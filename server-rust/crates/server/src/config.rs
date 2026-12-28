@@ -12,6 +12,25 @@ use crate::local_admin::LocalAdminRoomMetadata;
 use crate::outbox::BatchTiming;
 
 pub(crate) const DEFAULT_FS_READS: usize = 100;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+fn parse_json_body_limit(raw: &str) -> Option<usize> {
+    let value = raw.trim();
+    let value = value.strip_prefix('+').unwrap_or(value);
+    let split = value.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(value.len());
+    let (amount, unit) = value.split_at(split);
+    let exponent = match unit.trim_start().to_ascii_lowercase().as_str() {
+        "" | "b" => 0,
+        "kb" => 1,
+        "mb" => 2,
+        "gb" => 3,
+        "tb" => 4,
+        "pb" => 5,
+        _ => return None,
+    };
+    let bytes = (amount.parse::<f64>().ok()? * 1024_f64.powi(exponent)).floor();
+    (bytes <= MAX_SAFE_INTEGER.min(usize::MAX as u64) as f64).then_some(bytes as usize)
+}
 
 #[derive(Clone)]
 pub(crate) enum WamTemplate {
@@ -122,6 +141,7 @@ pub struct Config {
     pub(crate) s3_max_parallel_requests: usize,
     pub(crate) s3_upload_concurrency_limit: usize,
     pub max_uncompressed_size: usize,
+    pub(crate) json_body_limit: usize,
 
     // --- Variables (back) ---
     pub player_variables_max_ttl: Option<Duration>,
@@ -265,9 +285,19 @@ impl Env {
         default
     }
 
+    fn json_body_limit(&mut self) -> usize {
+        let name = "BODY_PARSER_JSON_SIZE_LIMIT";
+        let Some(raw) = self.str(name) else { return 100 * 1024 * 1024 };
+        parse_json_body_limit(&raw).unwrap_or_else(|| {
+            self.errors.push(format!(
+                "{name}: expected a nonnegative size in bytes, KB, MB, GB, TB or PB within the safe integer range"
+            ));
+            0
+        })
+    }
+
     fn concurrency_limit(&mut self, name: &str, default: usize) -> usize {
         // The TypeScript service reads the same limits as JavaScript numbers.
-        const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
         let max = MAX_SAFE_INTEGER.min(tokio::sync::Semaphore::MAX_PERMITS as u64);
         let limit = self.number(name, default);
         if !(1..=max).contains(&(limit as u64)) {
@@ -703,6 +733,7 @@ impl Config {
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
             use_domain_name_in_path: env.bool("USE_DOMAIN_NAME_IN_PATH", false),
             ws_port: env.number("PUSHER_WS_PORT", 3001),
+            json_body_limit: env.json_body_limit(),
             max_uncompressed_size: env
                 .saturating_digits("MAX_UNCOMPRESSED_SIZE", 1024 * 1024 * 1024)
                 .try_into()
@@ -1056,6 +1087,39 @@ mod tests {
             assert!(load(name, invalid).is_err_and(|errors| errors.iter().any(|e| e.contains(name))), "{name}");
             assert_eq!(load(name, valid).unwrap().raw[name], valid);
             assert_eq!(load(name, "").unwrap().raw[name], "");
+        }
+    }
+
+    #[test]
+    fn json_body_limit_uses_whole_bytes_and_binary_units() {
+        let defaults = Config::load(env(&[("SECRET_KEY", "s")])).unwrap();
+        assert_eq!(defaults.json_body_limit, 100 * 1024 * 1024);
+        for (value, expected) in [
+            ("", 100 * 1024 * 1024),
+            ("0", 0),
+            ("250", 250),
+            ("250B", 250),
+            (" 1.5 KB ", 1536),
+            ("1.1kb", 1126),
+            (".5mb", 524288),
+            ("+2gb", 2 << 30),
+            ("1TB", 1_u64 << 40),
+            ("1pb", 1_u64 << 50),
+        ] {
+            let config = Config::load(env(&[("SECRET_KEY", "s"), ("BODY_PARSER_JSON_SIZE_LIMIT", value)]));
+            if let Ok(size) = usize::try_from(expected) {
+                assert_eq!(config.unwrap().json_body_limit, size, "{value}");
+            } else {
+                assert!(config.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_json_body_limits_fail_at_startup() {
+        for value in [" ", "-1mb", "1mbx", "1.2.3kb", "1e3", "mb", "8pb", "9007199254740992"] {
+            let errors = Config::load(env(&[("SECRET_KEY", "s"), ("BODY_PARSER_JSON_SIZE_LIMIT", value)])).unwrap_err();
+            assert!(errors.iter().any(|error| error.starts_with("BODY_PARSER_JSON_SIZE_LIMIT:")), "{value}");
         }
     }
 

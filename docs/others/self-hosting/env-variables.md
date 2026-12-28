@@ -248,7 +248,7 @@ Environment variables for the Map Storage service.
 | `WHITELISTED_RESOURCE_URLS` | No | Comma-separated list of allowed URLs for loading external resources |
 | `SECRET_KEY` | No | The JWT token to use when the map-storage is used as a file server. This token will be used to authenticate the user when accessing files. |
 | `GRPC_MAX_MESSAGE_SIZE` | Yes | The maximum size of a gRPC message. Defaults to 20 MB. |
-| `BODY_PARSER_JSON_SIZE_LIMIT` | No | The maximum size of JSON request bodies accepted by the body parser (used in PUT / PATCH HTTP requests). Defaults to 100mb. Examples: '50mb', '200mb', '1gb' |
+| `BODY_PARSER_JSON_SIZE_LIMIT` | No | Maximum decoded JSON body size. Use bytes or binary units KB, MB, GB, TB or PB. Fractional sizes round down to whole bytes. Defaults to 100mb. |
 
 ## Deprecated Variables
 

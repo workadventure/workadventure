@@ -1309,6 +1309,13 @@ receives no update webhook (A27).
 Generated WAMs include editor defaults for area and entity properties before
 the first PATCH. Explicit template values take precedence. JSON PUT and PATCH
 requests share `BODY_PARSER_JSON_SIZE_LIMIT` after gzip, deflate or Brotli decoding.
+Both servers parse the limit once at startup, defaulting to 100 MiB for an
+unset or empty value. They accept bytes and binary units through PB, round
+down fractional bytes and reject malformed, negative or unsafe sizes.
+`move_and_copy_enforce_the_json_limit_before_writing` checks 1,536 and 1,537
+bytes for a limit of `1.5 KB`. The WAM test
+`wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests` checks
+1,024 and 1,025 bytes for both plain PUT and gzip PATCH.
 The compressed buffer allows 64 KiB above this limit for encoding overhead. Oversized
 requests return 413 before storage changes. Unsupported encodings return 415.
 A single leading UTF-8 byte order mark counts toward the decoded JSON limit and

@@ -16,6 +16,21 @@ function concurrencyLimit(fallback: number) {
         .refine((value) => Number.isSafeInteger(value) && value > 0, "Expected a positive safe integer");
 }
 
+function parseJsonBodyLimit(value: string, ctx: z.RefinementCtx): number {
+    const match = /^\+?(\d+(?:\.\d*)?|\.\d+)\s*([kmgtp]?b)?$/i.exec(value.trim());
+    if (match) {
+        const unit = match[2]?.toLowerCase() ?? "b";
+        const exponent = ["b", "kb", "mb", "gb", "tb", "pb"].indexOf(unit);
+        const bytes = Math.floor(Number(match[1]) * 1024 ** exponent);
+        if (Number.isSafeInteger(bytes)) return bytes;
+    }
+    ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Expected a nonnegative size in bytes, KB, MB, GB, TB or PB within the safe integer range",
+    });
+    return z.NEVER;
+}
+
 export const EnvironmentVariables = z.object({
     API_URL: z.string().min(1).describe("The URI(s) of the back server"),
     AWS_ACCESS_KEY_ID: z
@@ -220,8 +235,9 @@ export const EnvironmentVariables = z.object({
         .string()
         .optional()
         .transform(emptyStringToDefault("100mb"))
+        .transform(parseJsonBodyLimit)
         .describe(
-            "The maximum size of JSON request bodies accepted by the body parser (used in PUT / PATCH HTTP requests). Defaults to 100mb. Examples: '50mb', '200mb', '1gb'",
+            "Maximum decoded JSON body size. Use bytes or binary units KB, MB, GB, TB or PB. Fractional sizes round down to whole bytes. Defaults to 100mb.",
         ),
 });
 

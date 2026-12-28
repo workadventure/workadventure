@@ -13,22 +13,6 @@ use crate::{AppState, json_patch, request_body::json_bytes};
 mod deletion;
 pub(super) use deletion::delete;
 
-/// BODY_PARSER_JSON_SIZE_LIMIT, as body-parser reads it ("100mb", "1gb", "500kb", or bytes); 100 MiB by default.
-fn json_limit(state: &AppState) -> usize {
-    let raw =
-        state.config.raw.get("BODY_PARSER_JSON_SIZE_LIMIT").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
-    let split = raw.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(raw.len());
-    let (n, unit) = raw.split_at(split);
-    let scale = match unit.trim() {
-        "" | "b" => 1.0,
-        "kb" => 1024.0,
-        "mb" => 1024.0 * 1024.0,
-        "gb" => 1024.0 * 1024.0 * 1024.0,
-        _ => return 100 * 1024 * 1024,
-    };
-    n.parse::<f64>().map_or(100 * 1024 * 1024, |n| (n * scale) as usize)
-}
-
 fn is_json(headers: &HeaderMap) -> bool {
     headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| {
         let t = v.split(';').next().unwrap_or_default().trim();
@@ -38,7 +22,7 @@ fn is_json(headers: &HeaderMap) -> bool {
 
 /// PUT stores the decoded bytes. PATCH needs the parsed operations.
 async fn json_body(state: &AppState, request: Request) -> Result<(axum::body::Bytes, Value), Box<Response>> {
-    let body = json_bytes(request, json_limit(state)).await?;
+    let body = json_bytes(request, state.config.json_body_limit).await?;
     // Strict, as body-parser: an object or an array.
     match serde_json::from_slice::<Value>(&body) {
         Ok(v @ (Value::Object(_) | Value::Array(_))) => Ok((body, v)),
@@ -50,7 +34,7 @@ async fn extract_upload_bytes(state: &AppState, path: &str, request: Request) ->
     if is_json(request.headers()) {
         // WAM validation parses the decoded bytes and reports the location of malformed JSON.
         if path.ends_with(".wam") {
-            return json_bytes(request, json_limit(state)).await.map(|bytes| bytes.to_vec());
+            return json_bytes(request, state.config.json_body_limit).await.map(|bytes| bytes.to_vec());
         }
         let (bytes, _) = json_body(state, request).await?;
         return Ok(bytes.to_vec());
@@ -252,7 +236,7 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
 
 async fn relocate(state: AppState, request: Request, copy: bool) -> Response {
     let headers = request.headers().clone();
-    let body = match json_bytes(request, json_limit(&state)).await {
+    let body = match json_bytes(request, state.config.json_body_limit).await {
         Ok(body) => body,
         Err(response) => return *response,
     };

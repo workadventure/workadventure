@@ -1591,7 +1591,7 @@ async fn move_and_copy_enforce_the_json_limit_before_writing() {
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
         ("AUTHENTICATION_TOKEN", "t"),
-        ("BODY_PARSER_JSON_SIZE_LIMIT", "1kb"),
+        ("BODY_PARSER_JSON_SIZE_LIMIT", " 1.5 KB "),
     ])
     .await;
     let http = reqwest::Client::new();
@@ -1605,10 +1605,10 @@ async fn move_and_copy_enforce_the_json_limit_before_writing() {
                 .body(format!("{body:size$}"))
                 .send()
         };
-        assert_eq!(post(1025).await.unwrap().status(), 413);
+        assert_eq!(post(1537).await.unwrap().status(), 413);
         assert_eq!(std::fs::read(dir.join("before.txt")).unwrap(), b"source");
         assert!(!dir.join(&destination).exists());
-        assert_eq!(post(1024).await.unwrap().status(), status);
+        assert_eq!(post(1536).await.unwrap().status(), status);
         assert_eq!(std::fs::read(dir.join(destination)).unwrap(), b"source");
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -1650,6 +1650,8 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     assert_eq!(replace("application/json", format!("{bom}{wam}")).await.unwrap().status(), 200);
     assert_eq!(replace("application/json", format!("{bom}{bom}{wam}")).await.unwrap().status(), 400);
     let at_limit = format!("{wam:1024}");
+    assert_eq!(replace("application/json", at_limit.clone()).await.unwrap().status(), 200);
+    assert_eq!(replace("application/json", format!("{at_limit} ")).await.unwrap().status(), 413);
     assert_eq!(replace("application/json", format!("{bom}{at_limit}")).await.unwrap().status(), 413);
     let ops = r#"[{"op":"replace","path":"/metadata/name","value":"b"}]"#.to_owned();
     assert_eq!(patch("application/json-patch+json", format!("{bom}{ops}")).await.unwrap().status(), 200);
@@ -1679,6 +1681,8 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     assert_eq!(compressed("gzip", gzip(&format!("{bom}{embedded}"))).await.unwrap().status(), 200);
     let stored: serde_json::Value = http.get(format!("{maps}/m.wam")).send().await.unwrap().json().await.unwrap();
     assert_eq!(stored["metadata"]["name"], format!("a{bom}b"));
+    assert_eq!(compressed("gzip", gzip(&format!("{rename:1024}"))).await.unwrap().status(), 200);
+    assert_eq!(compressed("gzip", gzip(&format!("{rename:1025}"))).await.unwrap().status(), 413);
     assert_eq!(compressed("gzip", gzip(rename)).await.unwrap().status(), 200);
     assert_eq!(compressed("gzip", gzip(&big)).await.unwrap().status(), 413);
     assert_eq!(compressed("gzip", vec![1, 2, 3]).await.unwrap().status(), 400);
