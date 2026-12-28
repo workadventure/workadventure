@@ -7,36 +7,7 @@ import {
 } from "@aws-sdk/client-s3";
 import type { Response } from "express";
 import { mime } from "../Services/Mime";
-
-type Span = { start: number; end: number };
-
-// S3 only serves a single interval. Disjoint spans fall back to the whole object.
-function selectRange(header: string, size: number): Span | "whole" | "unsatisfiable" {
-    const spans: Span[] = [];
-    for (const part of header.slice("bytes=".length).split(",")) {
-        const match = /^(\d*)\s*-\s*(\d*)$/.exec(part.trim());
-        if (!match || (!match[1] && !match[2])) continue;
-        const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-        const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-        if (start <= end) spans.push({ start, end });
-    }
-    spans.sort((a, b) => a.start - b.start);
-    const merged = spans.shift();
-    if (!merged) return "unsatisfiable";
-    for (const span of spans) {
-        if (span.start > merged.end + 1) return "whole";
-        merged.end = Math.max(merged.end, span.end);
-    }
-    return merged;
-}
-
-function matchesVersion(validator: string | undefined, object: HeadObjectOutput): boolean {
-    return (
-        validator === undefined ||
-        (validator.startsWith('"') && validator === object.ETag) ||
-        validator === object.LastModified?.toUTCString()
-    );
-}
+import { matchesVersion, notModified, selectDownload, setDownloadLength, type Span } from "./DownloadRange";
 
 function setMetadata(res: Response, key: string, object: HeadObjectOutput): void {
     res.set("Accept-Ranges", "bytes");
@@ -44,19 +15,6 @@ function setMetadata(res: Response, key: string, object: HeadObjectOutput): void
     if (object.ETag) res.set("ETag", object.ETag);
     if (object.LastModified) res.set("Last-Modified", object.LastModified.toUTCString());
     if (object.Expires) res.set("Expires", object.Expires.toUTCString());
-}
-
-function notModified(res: Response, object: HeadObjectOutput): boolean {
-    const tags = res.req.get("If-None-Match");
-    if (tags !== undefined) {
-        return tags === "*" || tags.split(",").some((tag) => tag.trim().replace(/^W\//, "") === object.ETag);
-    }
-    const since = res.req.get("If-Modified-Since");
-    return (
-        !!since &&
-        !!object.LastModified &&
-        Math.floor(object.LastModified.getTime() / 1000) <= Math.floor(Date.parse(since) / 1000)
-    );
 }
 
 export async function downloadObject(
@@ -77,31 +35,13 @@ export async function downloadObject(
     if (head || range?.startsWith("bytes=")) {
         const meta = await s3.headObject(input, { abortSignal: signal });
         if (signal.aborted) return;
-        if (notModified(res, meta)) {
-            setMetadata(res, key, meta);
-            res.status(304).end();
-            return;
-        }
         const size = meta.ContentLength;
         if (size === undefined) throw new Error("Missing S3 object length");
-        const span =
-            range?.startsWith("bytes=") && matchesVersion(validator, meta) ? selectRange(range, size) : "whole";
-        if (span === "unsatisfiable") {
-            res.set("Content-Range", `bytes */${size}`);
-            res.set("Cache-Control", "no-store");
-            res.set("Accept-Ranges", "bytes");
-            res.status(416).end();
-            return;
-        }
+        const span = selectDownload(res, meta, size);
+        if (!span) return;
         if (head) {
             setMetadata(res, key, meta);
-            if (span === "whole") {
-                res.set("Content-Length", String(size));
-            } else {
-                res.status(206);
-                res.set("Content-Range", `bytes ${span.start}-${span.end}/${size}`);
-                res.set("Content-Length", String(span.end - span.start + 1));
-            }
+            setDownloadLength(res, span, size);
             res.end();
             return;
         }

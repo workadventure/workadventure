@@ -1217,6 +1217,14 @@ A Linux container limited to 96 MiB with swap disabled served a 192 MiB file
 over HTTP. Both the full download and a disconnected GET resumed with
 `If-Range` and a 206 response matched the original SHA-256 digest.
 
+TypeScript shares range selection between the disk and S3 adapters. Disk
+`If-Range` accepts only the exact Last-Modified date since disk ETags are
+weak. Direct text and byte writes publish by renaming a sibling temporary
+file. `DiskDownload.test.ts` checks conditional reads, oversized suffixes,
+file replacement and cleanup. In an Express transfer of a 16 MiB fixture,
+both full and partial reads finished on the original version after a write
+while a second request read the replacement.
+
 Both servers use HeadObject for S3 HEAD requests. The TypeScript service also
 uses HeadObject before a ranged GET to resolve offsets and validate If-Range.
 It sends the object's ETag as If-Match to S3 and checks the returned slice before

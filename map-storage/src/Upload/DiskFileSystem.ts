@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import path from "path";
 import fs from "fs-extra";
@@ -9,7 +11,11 @@ import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { ArchiveWrites, FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
 import { checkRecoveryPath, checkRecoveryTree, isRecoveryPath, replaceDiskArchive } from "./DiskArchive";
+import { selectDownload, setDownloadLength } from "./DownloadRange";
 import { NodeError } from "./NodeError";
+
+// The Rust map server also reserves the .wa-upload- prefix on shared volumes.
+const PENDING_WRITE = ".wa-upload-write-";
 
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
@@ -121,25 +127,64 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void {
-        (async () => {
-            const fullPath = this.getFullPath(virtualPath);
-            if (await fs.pathExists(fullPath)) {
-                // `sendFile` does not know the map formats (.tmj, .wam...) and would send them as application/octet-stream.
-                const contentType = mime.getType(fullPath);
-                if (contentType) {
-                    res.set("Content-Type", contentType);
-                }
-                res.sendFile(fullPath, (err) => {
-                    if (err) {
-                        next(err);
-                    }
-                });
-            } else {
-                next();
-            }
-        })().catch((e) => {
-            next(e);
+        this.serveDownload(virtualPath, res, next).catch((error: unknown) => {
+            if (!res.destroyed) next(error);
         });
+    }
+
+    private async serveDownload(virtualPath: string, res: Response, next: NextFunction): Promise<void> {
+        // Express sendFile ignores dotfiles, including upload recovery and staging files.
+        if (virtualPath.split(/[/\\]/).some((part) => part.startsWith("."))) {
+            next();
+            return;
+        }
+        const fullPath = this.getFullPath(virtualPath);
+        const file = await open(fullPath, "r").catch((error: unknown) => {
+            const code = NodeError.safeParse(error).data?.code;
+            if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+            throw error;
+        });
+        if (!file) {
+            next();
+            return;
+        }
+        try {
+            const stat = await file.stat();
+            if (res.destroyed) return;
+            if (!stat.isFile() || virtualPath.endsWith("/")) {
+                next();
+                return;
+            }
+            // Use the same weak validator as Express and the Rust map server.
+            const tag = `"${stat.size.toString(16)}-${stat.mtime.getTime().toString(16)}"`;
+            const modified = stat.mtime.toUTCString();
+            const match = res.req.get("If-Match");
+            const since = res.req.get("If-Unmodified-Since");
+            const failed = match
+                ? match !== "*" && !match.split(",").some((item) => item.trim().replace(/^W\//, "") === tag)
+                : since && Date.parse(modified) > Date.parse(since);
+            if (failed) {
+                res.status(412).end();
+                return;
+            }
+            const version = { ETag: "W/" + tag, LastModified: stat.mtime };
+            res.set("ETag", version.ETag);
+            res.set("Last-Modified", modified);
+            res.set("Accept-Ranges", "bytes");
+            if (!res.hasHeader("Cache-Control")) res.set("Cache-Control", "public, max-age=0");
+            const span = selectDownload(res, version, stat.size);
+            if (!span) return;
+            res.set("Content-Type", mime.getType(fullPath) ?? "application/octet-stream");
+            setDownloadLength(res, span, stat.size);
+            if (res.req.method === "HEAD" || stat.size === 0) {
+                res.end();
+                return;
+            }
+            const offsets = span === "whole" ? { start: 0, end: stat.size - 1 } : span;
+            await pipeline(file.createReadStream(offsets), res);
+        } finally {
+            await file.close();
+        }
     }
 
     async readFileAsString(virtualPath: string): Promise<string> {
@@ -159,20 +204,39 @@ export class DiskFileSystem implements FileSystemInterface {
         }
     }
 
+    private async replaceFile(virtualPath: string, content: string | Uint8Array): Promise<void> {
+        const target = this.getFullPath(virtualPath);
+        const parent = path.dirname(target);
+        await fs.mkdirp(parent);
+        // Publish on the same filesystem so an open download keeps the old inode.
+        const pending = path.join(parent, PENDING_WRITE + randomUUID());
+        const mode = await fs.promises.lstat(target).then(
+            (stat) => stat.mode & 0o777,
+            (error: unknown) => {
+                if (NodeError.safeParse(error).data?.code === "ENOENT") return undefined;
+                throw error;
+            },
+        );
+        const file = await open(pending, "wx", mode);
+        try {
+            try {
+                await file.writeFile(content);
+            } finally {
+                await file.close();
+            }
+            await fs.promises.rename(pending, target);
+        } catch (error) {
+            await fs.promises.rm(pending, { force: true });
+            throw error;
+        }
+    }
+
     async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
-        const fullPath = this.getFullPath(virtualPath);
-        const dir = path.dirname(fullPath);
-        await fs.mkdirp(dir);
-        return fs.writeFile(fullPath, content, {
-            encoding: "utf-8",
-        });
+        return this.replaceFile(virtualPath, content);
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
-        const fullPath = this.getFullPath(virtualPath);
-        const dir = path.dirname(fullPath);
-        await fs.mkdirp(dir);
-        return fs.writeFile(fullPath, Buffer.from(content), { encoding: "utf-8" });
+        return this.replaceFile(virtualPath, content);
     }
 
     async archiveDirectory(archive: ZipStream, virtualPath: string): Promise<void> {
@@ -222,7 +286,7 @@ export class DiskFileSystem implements FileSystemInterface {
             let results: string[] = [];
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
-                if (isRecoveryPath(file)) continue;
+                if (isRecoveryPath(file) || file.startsWith(PENDING_WRITE)) continue;
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop
