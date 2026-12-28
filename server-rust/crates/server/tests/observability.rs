@@ -93,6 +93,22 @@ fn raw(pairs: &[(&str, String)]) -> Env {
     Env::new(pairs.iter().map(|(key, value)| ((*key).to_owned(), value.clone())).collect())
 }
 
+fn sentry_event(envelope: &str) -> Value {
+    let mut lines = envelope.splitn(3, '\n');
+    let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let item: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let payload = lines.next().unwrap();
+    assert!(header["sent_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(item["type"], "event");
+    assert_eq!(item["length"], payload.len());
+    let event: Value = serde_json::from_str(payload).unwrap();
+    let id = header["event_id"].as_str().unwrap();
+    assert_eq!(id.len(), 32);
+    assert!(Uuid::parse_str(id).is_ok());
+    assert_eq!(event["event_id"], id);
+    event
+}
+
 #[tokio::test]
 async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_details() {
     let captures = Captures::default();
@@ -161,7 +177,7 @@ async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_d
     for (_, envelope) in received.iter() {
         assert!(!envelope.contains("private-"));
         assert!(!envelope.contains(&token));
-        let event: Value = serde_json::from_str(envelope.lines().next_back().unwrap()).unwrap();
+        let event = sentry_event(envelope);
         assert_eq!(event["tags"]["entryPoint"], "pusher.error");
         let exception = &event["exception"]["values"][0];
         reports.push((exception["type"].as_str().unwrap().to_owned(), exception["value"].as_str().unwrap().to_owned()));
@@ -279,15 +295,7 @@ async fn http_errors_and_unhandled_panics_reach_telemetry_without_changing_respo
     let sentry_events = received.iter().filter(|(path, _)| path == "/api/42/envelope/").collect::<Vec<_>>();
     assert_eq!(sentry_events.len(), 3);
     for (_, envelope) in sentry_events {
-        let mut lines = envelope.splitn(4, '\n');
-        let envelope_id = lines.next().unwrap();
-        let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
-        let item: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
-        let event: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
-        assert!(header["sent_at"].as_str().unwrap().ends_with('Z'));
-        assert_eq!(item["type"], "event");
-        assert_eq!(item["length"].as_u64().unwrap() as usize, serde_json::to_vec(&event).unwrap().len());
-        assert_eq!(event["event_id"], envelope_id);
+        let event = sentry_event(envelope);
         assert_eq!(event["exception"]["values"][0]["mechanism"]["handled"], true);
         if event["exception"]["values"][0]["type"] == "UpstreamError" {
             let forwarded = event["exception"]["values"][0]["value"].as_str().unwrap();
@@ -566,11 +574,7 @@ async fn sentry_redacts_report_kind_and_message_bypasses() {
 
     let received = captures.0.lock().unwrap().clone();
     assert_eq!(received.len(), 1);
-    let mut lines = received[0].1.splitn(4, '\n');
-    let _envelope_id = lines.next().unwrap();
-    let _header = lines.next().unwrap();
-    let _item = lines.next().unwrap();
-    let event: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let event = sentry_event(&received[0].1);
     let serialized = serde_json::to_string(&event).unwrap();
     for secret in [
         "kind-secret",

@@ -254,11 +254,10 @@ impl Observability {
                 return;
             }
         };
-        let envelope = format!(
-            "{event_id}\n{{\"sent_at\":\"{timestamp}\"}}\n{{\"type\":\"event\",\"content_type\":\"application/json\",\"length\":{}}}\n{}",
-            event.len(),
-            String::from_utf8_lossy(&event),
-        );
+        let header = json!({"event_id":event_id, "sent_at":timestamp});
+        let item = json!({"type":"event","content_type":"application/json","length":event.len()});
+        let mut envelope = format!("{header}\n{item}\n").into_bytes();
+        envelope.extend_from_slice(&event);
         let result = self
             .http
             .post(sentry.envelope_url.clone())
@@ -270,7 +269,7 @@ impl Observability {
         match result {
             Ok(response) if response.status().is_success() => {}
             Ok(response) => tracing::warn!(status = response.status().as_u16(), "Sentry error capture failed"),
-            Err(error) => tracing::warn!(%error, "Sentry error capture failed"),
+            Err(error) => tracing::warn!(error = %error.without_url(), "Sentry error capture failed"),
         }
     }
 
