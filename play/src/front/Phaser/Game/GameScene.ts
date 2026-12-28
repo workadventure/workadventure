@@ -2497,44 +2497,9 @@ export class GameScene extends DirtyScene {
         );
         areaPropertyVariablesManagerStore.set(this.areaPropertyVariablesManager);
 
-        const playerVariables: Map<string, unknown> = room.playerVariables;
-
-        // If the user is not logged, we initialize the variables with variables from the local storage
-        if (!localUserStore.isLogged()) {
-            if (this._room.group) {
-                for (const [key, { isPublic, value }] of localUserStore
-                    .getAllUserProperties(this._room.group)
-                    .entries()) {
-                    if (isPublic) {
-                        this.connection?.emitPlayerSetVariable({
-                            key,
-                            value,
-                            persist: false,
-                            public: true,
-                            scope: "world",
-                        });
-                    }
-                    playerVariables.set(key, value);
-                }
-            }
-
-            for (const [key, { isPublic, value }] of localUserStore.getAllUserProperties(this._room.id).entries()) {
-                if (isPublic) {
-                    this.connection?.emitPlayerSetVariable({
-                        key,
-                        value,
-                        persist: false,
-                        public: true,
-                        scope: "room",
-                    });
-                }
-                playerVariables.set(key, value);
-            }
-        }
         this.playerVariablesManager = new PlayerVariablesManager(
             this.connection,
-            this.playersEventDispatcher,
-            playerVariables,
+            room.playerVariables,
             this._room.id,
             this._room.group ?? undefined,
         );
@@ -3534,7 +3499,6 @@ ${escapedMessage}
                 roomId: this.roomUrl,
                 tags: this.connection ? this.connection.getAllTags() : [],
                 variables: this.sharedVariablesManager.variables,
-                //playerVariables: localUserStore.getAllUserProperties(),
                 playerVariables: this.playerVariablesManager.variables,
                 userRoomToken: this.connection ? this.connection.userRoomToken : "",
                 metadata: this._room.metadata,

@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localUserStore } from "../../../../src/front/Connection/LocalUserStore";
+import { iframeListener } from "../../../../src/front/Api/IframeListener";
+import { PlayerVariablesManager } from "../../../../src/front/Phaser/Game/PlayerVariablesManager";
+
+vi.mock("../../../../src/front/Api/IframeListener", () => ({
+    iframeListener: {
+        registerAnswerer: vi.fn(),
+        unregisterAnswerer: vi.fn(),
+        dispatchPlayerVariableToOtherIframes: vi.fn(),
+    },
+}));
+vi.mock("../../../../src/front/Connection/RoomConnection", () => ({
+    RoomConnection: { unserializeVariable: (raw: string) => (raw ? JSON.parse(raw) : undefined) },
+}));
+vi.mock("../../../../src/front/Stores/Utils/emojiSchema", () => ({ arrayEmoji: {} }));
+vi.mock("../../../../src/front/Rules/StatusRules/StatusFactory/RequestedStatusFactory", () => ({
+    requestedStatusFactory: {},
+}));
+vi.mock("../../../../src/front/Stores/ChatStore", () => ({ INITIAL_SIDEBAR_WIDTH: 320 }));
+vi.mock("../../../../src/front/Api/Desktop/desktopCanNotify", () => ({ desktopCanNotify: vi.fn() }));
+vi.mock("../../../../src/front/Connection/LocalUserUtils", () => ({
+    areCharacterTexturesValid: vi.fn(),
+    isUserNameValid: vi.fn(),
+}));
+
+describe("player variable scopes", () => {
+    const emitPlayerSetVariable = vi.fn();
+    function join(world: string | undefined) {
+        return new PlayerVariablesManager({ emitPlayerSetVariable }, new Map(), "room", world);
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("never broadcasts a shadowed public value when restoring a guest", () => {
+        localUserStore.setUserProperty("badge", 7, "world", true, undefined);
+        localUserStore.setUserProperty("expired", 1, "room", true, Date.now() - 1);
+        localUserStore.setUserProperty("badge", "private:badge", "room", false, undefined);
+        const player = join("world");
+        expect(player.variables.get("badge")).toBe("private:badge");
+        expect(player.variables.has("expired")).toBe(false);
+        expect(emitPlayerSetVariable).not.toHaveBeenCalled();
+        player.setVariableFromApp("badge", 8, { scope: "world", public: true });
+        expect(player.variables.get("badge")).toBe("private:badge");
+        expect(emitPlayerSetVariable).not.toHaveBeenCalled();
+        player.setVariableFromApp("badge", undefined, { scope: "room" });
+        expect(player.variables.get("badge")).toBe(8);
+        expect(emitPlayerSetVariable).toHaveBeenNthCalledWith(1, {
+            key: "badge",
+            value: 8,
+            scope: "world",
+            public: true,
+            persist: false,
+        });
+    });
+
+    it("restores just the public room override and respects equal-value privacy changes", () => {
+        localUserStore.setUserProperty("badge", 7, "world", true, undefined);
+        localUserStore.setUserProperty("badge", 3, "room", true, undefined);
+        const player = join("world");
+        expect(emitPlayerSetVariable).toHaveBeenCalledTimes(1);
+        expect(emitPlayerSetVariable).toHaveBeenCalledWith({
+            key: "badge",
+            value: 3,
+            scope: "room",
+            public: true,
+            persist: false,
+        });
+        player.setVariableFromApp("badge", 3, { scope: "room", public: false });
+        expect(localUserStore.getAllUserProperties("room").get("badge")).toEqual({ value: 3, isPublic: false });
+        expect(emitPlayerSetVariable).toHaveBeenLastCalledWith({
+            key: "badge",
+            value: 3,
+            scope: "room",
+            public: false,
+            persist: true,
+        });
+        expect(iframeListener.dispatchPlayerVariableToOtherIframes).not.toHaveBeenCalled();
+    });
+
+    it("clears stale public world data before deleting a room override", () => {
+        const player = join("world");
+        player.setVariableFromApp("badge", 7, { scope: "world", public: true });
+        player.setVariableFromApp("badge", 3, { scope: "room", public: true });
+        player.setVariableFromApp("badge", 8, { scope: "world", public: false });
+        emitPlayerSetVariable.mockClear();
+        player.setVariableFromApp("badge", undefined, { scope: "room" });
+        expect(emitPlayerSetVariable.mock.calls).toEqual([
+            [{ key: "badge", scope: "world", value: undefined, public: false, persist: false }],
+            [{ key: "badge", scope: "room", value: undefined, public: false, persist: true }],
+        ]);
+        expect(player.variables.get("badge")).toBe(8);
+    });
+
+    it("uses room storage without a world and expires zero TTL immediately", () => {
+        const player = join(undefined);
+        player.setVariableFromApp("a", 1);
+        expect(localUserStore.getAllUserProperties("room").get("a")?.value).toBe(1);
+        localUserStore.setUserProperty("b", 2, "room", true, Date.now());
+        expect(localUserStore.getAllUserProperties("room").has("b")).toBe(false);
+    });
+
+    it("sends equal-value metadata changes for logged-in players without using local storage", () => {
+        vi.spyOn(localUserStore, "isLogged").mockReturnValue(true);
+        const player = join("world");
+        player.setVariableFromApp("badge", 7, { public: true });
+        player.setVariableFromApp("badge", 7, { public: false });
+        expect(emitPlayerSetVariable).toHaveBeenCalledTimes(2);
+        expect(iframeListener.dispatchPlayerVariableToOtherIframes).toHaveBeenCalledTimes(1);
+        expect(localUserStore.getAllUserProperties("world").size).toBe(0);
+    });
+});
