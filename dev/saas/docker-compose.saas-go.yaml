@@ -56,7 +56,7 @@ services:
       - --entryPoints.web.address=:80
       - --providers.docker.exposedbydefault=false
       # Only this project's containers: never pick up the labels of the other stacks on the same Docker.
-      - --providers.docker.constraints=Label(`com.docker.compose.project`,`wa-saas-go`)
+      - --providers.docker.constraints=Label(`com.docker.compose.project`,`${COMPOSE_PROJECT_NAME}`)
     networks:
       default:
         aliases:
@@ -125,34 +125,34 @@ services:
       front:
         condition: service_started
     labels:
-      - traefik.enable=true
+      traefik.enable: 'true'
       # Play: catch-all (play., pusher., whitelabel.localhost, any custom domain)
-      - traefik.http.routers.go-play.rule=HostRegexp(`^.+$$`)
-      - traefik.http.routers.go-play.priority=1
-      - traefik.http.routers.go-play.entryPoints=web
-      - traefik.http.routers.go-play.service=go-play
-      - traefik.http.services.go-play.loadbalancer.server.port=3000
-      - traefik.http.routers.go-play-ws.rule=HostRegexp(`^.+$$`) && PathPrefix(`/ws/`)
-      - traefik.http.routers.go-play-ws.priority=2
-      - traefik.http.routers.go-play-ws.entryPoints=web
-      - traefik.http.routers.go-play-ws.service=go-play-ws
-      - traefik.http.services.go-play-ws.loadbalancer.server.port=3001
+      traefik.http.routers.go-play.rule: 'HostRegexp(`^.+$$`)'
+      traefik.http.routers.go-play.priority: '1'
+      traefik.http.routers.go-play.entryPoints: 'web'
+      traefik.http.routers.go-play.service: 'go-play'
+      traefik.http.services.go-play.loadbalancer.server.port: '3000'
+      traefik.http.routers.go-play-ws.rule: 'HostRegexp(`^.+$$`) && PathPrefix(`/ws/`)'
+      traefik.http.routers.go-play-ws.priority: '2'
+      traefik.http.routers.go-play-ws.entryPoints: 'web'
+      traefik.http.routers.go-play-ws.service: 'go-play-ws'
+      traefik.http.services.go-play-ws.loadbalancer.server.port: '3001'
       # Room API (gRPC over h2c)
-      - traefik.http.routers.go-room-api.rule=Host(`room-api.workadventure.localhost`)
-      - traefik.http.routers.go-room-api.entryPoints=web
-      - traefik.http.routers.go-room-api.service=go-room-api
-      - traefik.http.services.go-room-api.loadbalancer.server.port=50051
-      - traefik.http.services.go-room-api.loadbalancer.server.scheme=h2c
+      traefik.http.routers.go-room-api.rule: 'Host(`room-api.workadventure.localhost`)'
+      traefik.http.routers.go-room-api.entryPoints: 'web'
+      traefik.http.routers.go-room-api.service: 'go-room-api'
+      traefik.http.services.go-room-api.loadbalancer.server.port: '50051'
+      traefik.http.services.go-room-api.loadbalancer.server.scheme: 'h2c'
       # Maps: <subdomain>.map-storage.workadventure.localhost
-      - traefik.http.routers.go-map-storage.rule=HostRegexp(`^[A-Za-z0-9-]+\.map-storage\.workadventure\.localhost$$`)
-      - traefik.http.routers.go-map-storage.entryPoints=web
-      - traefik.http.routers.go-map-storage.service=go-map-storage
-      - traefik.http.services.go-map-storage.loadbalancer.server.port=3002
+      traefik.http.routers.go-map-storage.rule: 'HostRegexp(`^[A-Za-z0-9-]+\.map-storage\.workadventure\.localhost$$`)'
+      traefik.http.routers.go-map-storage.entryPoints: 'web'
+      traefik.http.routers.go-map-storage.service: 'go-map-storage'
+      traefik.http.services.go-map-storage.loadbalancer.server.port: '3002'
       # Uploader
-      - traefik.http.routers.go-uploader.rule=Host(`uploader.workadventure.localhost`)
-      - traefik.http.routers.go-uploader.entryPoints=web
-      - traefik.http.routers.go-uploader.service=go-uploader
-      - traefik.http.services.go-uploader.loadbalancer.server.port=3003
+      traefik.http.routers.go-uploader.rule: 'Host(`uploader.workadventure.localhost`)'
+      traefik.http.routers.go-uploader.entryPoints: 'web'
+      traefik.http.routers.go-uploader.service: 'go-uploader'
+      traefik.http.services.go-uploader.loadbalancer.server.port: '3003'
 
 volumes:
   gomaps:

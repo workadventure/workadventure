@@ -1,11 +1,33 @@
-# SaaS admin + Go server (project `wa-saas-go`)
+# SaaS Admin with Rust or Go
+
+Run one project at a time on a Docker host with port 80 available. Both projects use the same
+Laravel checkout and local configuration. Compose keeps their databases and map volumes separate.
+
+## Rust rehearsal
+
+Set `SAAS_REPO` to a prepared `workadventure-saas` checkout with the Admin dependencies installed.
+The host needs Compose 2.24.4 or newer, Buildx, the SaaS images and the maps image listed below.
+The Rust project builds the frontend, map UI and release server from this checkout.
+
+```sh
+SEED=1 dev/saas/up.sh rust    # First run on an empty test database
+dev/saas/up.sh rust           # Rebuild and restart without seeding
+dev/saas/down.sh rust         # Stop wa-saas-rust and keep its data
+```
+
+`SEED=1` runs Laravel migrations and seeders after readiness. Use it only on a disposable database.
+The Rust overlay pins the frontend protocol hash, mounts `rustmaps` at `/maps` and removes the
+legacy uploader. Check the public and white-label worlds listed below after startup.
+The two scripts default to Go when the runtime argument is omitted.
+
+## Go rehearsal
 
 A local SaaS environment where the Laravel admin of `workadventure-saas` talks to the Go server (`server-go`: pusher,
 play, back, map-storage and uploader in one process). It runs as its own compose project, **`wa-saas-go`**: it never
 touches the usual SaaS stack (`workadventure-*`), nor `wa-socle`, `wa-go`, `wa-rust` or minikube. Traefik only follows
 the containers of this project (`providers.docker.constraints`).
 
-## Prerequisites
+### Go prerequisites
 
 - Docker with about 3 GB free in the VM (the project uses ~2.6 GB: admin 1.5, db 0.5, clickhouse 0.4).
 - Port **80 free** (the SaaS Traefik binds it): do not run another SaaS stack at the same time.
@@ -16,7 +38,7 @@ the containers of this project (`providers.docker.constraints`).
 - The SaaS checkout at `$SAAS_REPO` (default `/Users/yannisdiarra/Documents/Git/workadventure-saas`) with `admin/vendor`
   and `admin/node_modules`: the admin bind-mounts `./admin`. No tracked file is modified.
 
-## Commands
+### Go commands
 
 ```sh
 dev/saas/up.sh                 # build the Go image if missing, start, wait, seed an empty database
@@ -29,7 +51,7 @@ PURGE=1 dev/saas/down.sh       # also drop the volumes of wa-saas-go (-v, this p
 `up.sh` copies `.env.example` to `.env` on the first run (local-only values, no real secret). Compose is called as
 `docker compose -p wa-saas-go --project-directory $SAAS_REPO --env-file dev/saas/.env -f docker-compose.yaml -f dev/saas/docker-compose.saas-go.yaml`.
 
-## What the override does
+### What the Go override does
 
 - No `map-storage-saas`, no `messages`, no docs/nft/phpmyadmin: only traefik, admin, db, clickhouse, rustfs (+init),
   redis, mailhog, maps, front and server.

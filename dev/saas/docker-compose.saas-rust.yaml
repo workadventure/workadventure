@@ -1,0 +1,32 @@
+# Apply after the shared SaaS overlay. The Rust server integrates map storage and has no uploader.
+services:
+  traefik:
+    init: true
+  admin:
+    init: true
+  maps:
+    init: true
+  front:
+    init: true
+    image: wa-saas-rust-front:local
+  server:
+    init: true
+    image: wa-saas-rust-server:local
+    stop_grace_period: 30s
+    environment:
+      API_VERSION_HASH: ${WA_RUST_HASH:?use dev/saas/up.sh rust}
+      PUSHER_WS_PORT: "3001"
+      ROOM_API_PORT: "50051"
+      SERVER_ROOM_API_PORT: !reset null
+      SERVER_UPLOADER_PORT: !reset null
+      UPLOADER_URL: !reset null
+    volumes: !override
+      - rustmaps:/maps
+    labels:
+      traefik.http.routers.go-uploader.rule: !reset null
+      traefik.http.routers.go-uploader.entryPoints: !reset null
+      traefik.http.routers.go-uploader.service: !reset null
+      traefik.http.services.go-uploader.loadbalancer.server.port: !reset null
+
+volumes:
+  rustmaps:
