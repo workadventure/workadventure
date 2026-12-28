@@ -139,13 +139,18 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
         return localized_response(&state, (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]));
     }
     let query = query_pairs(parts.uri.query());
-    if let Some(key) = query.iter().find(|(k, _)| k == "access_key").map(|(_, v)| v.clone()).filter(|k| !k.is_empty()) {
-        let Some(autologin) = state.config.raw.get("AUTOLOGIN_URL").filter(|v| !v.is_empty()) else {
+    let mut access_keys = query.iter().filter(|(name, _)| name == "access_key");
+    if let (Some((_, key)), None) = (access_keys.next(), access_keys.next())
+        && !key.is_empty()
+    {
+        let autologin = state.config.raw.get("AUTOLOGIN_URL").filter(|url| !url.is_empty()).cloned().or_else(|| {
+            state.config.admin_url.as_ref().map(|base| format!("{}/workadventure/login", base.trim_end_matches('/')))
+        });
+        let Some(autologin) = autologin else {
             return (StatusCode::BAD_REQUEST, "AUTOLOGIN_URL is not configured.").into_response();
         };
         let mut c = Context::new();
-        c.insert("accessKey", V::Str(key));
-        c.insert("AUTOLOGIN_URL", V::Str(autologin.clone()));
+        c.insert("AUTOLOGIN_URL", V::Str(autologin));
         let html = Template::parse(include_str!("../redirect_to_admin.html")).expect("valid template").render(&c);
         return ([(header::CACHE_CONTROL, "no-cache"), (header::CONTENT_TYPE, "text/html; charset=utf-8")], html)
             .into_response();

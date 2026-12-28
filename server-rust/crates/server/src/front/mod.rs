@@ -473,6 +473,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn access_key_login_defaults_to_the_public_admin_and_requires_a_single_key() {
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("ADMIN_URL".into(), "https://admin.test/team/".into())].into(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        *state.front.template.write() = Some(Template::parse("ordinary page").unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let page = format!("http://{}/_/global/maps.test/room.json", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let login = reqwest::get(format!("{page}?access_key=a%2Bb%26c&lang=pt")).await.unwrap();
+        assert_eq!(login.status(), StatusCode::OK);
+        assert_eq!(login.headers()[header::CACHE_CONTROL], "no-cache");
+        let body = login.text().await.unwrap();
+        assert!(body.contains("admin.test&#x2F;team&#x2F;workadventure&#x2F;login"), "{body}");
+        for query in ["access_key=", "access_key=one&access_key=two"] {
+            let response = reqwest::get(format!("{page}?{query}")).await.unwrap();
+            assert_eq!(response.text().await.unwrap(), "ordinary page");
+        }
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn page_compresses_only_without_auth_token_and_keeps_direct_access_key_branch() {
         use std::io::Read;
 
@@ -550,6 +573,7 @@ mod tests {
             .send()
             .await
             .unwrap();
+        assert_eq!(direct.status(), StatusCode::OK);
         assert!(direct.headers().get(header::CONTENT_ENCODING).is_none());
         let vary = direct
             .headers()
@@ -559,5 +583,6 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         assert!(!vary.contains("Accept-Encoding"), "{vary}");
+        assert!(direct.text().await.unwrap().contains("login.test"));
     }
 }
