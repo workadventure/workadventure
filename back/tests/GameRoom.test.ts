@@ -266,6 +266,7 @@ describe("GameRoom", () => {
             expect(saveVariable.mock.lastCall?.[0]).toBe(key);
             expect(fetchWam).toHaveBeenCalledTimes(url === external ? 0 : 1);
             if (url !== external) {
+                expect(fetchWam.mock.calls[0][2]).toBe("https://storage.test/base/");
                 expect(fetchWam.mock.calls[0][0]).toBe("https://storage.test/base/" + url.split("/~/")[1]);
             }
         } finally {

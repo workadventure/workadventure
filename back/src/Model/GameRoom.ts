@@ -35,7 +35,6 @@ import {
     JITSI_ISS,
     JITSI_URL,
     MAX_PER_GROUP,
-    PUBLIC_MAP_STORAGE_PREFIX,
     PUBLIC_MAP_STORAGE_URL,
     SECRET_JITSI_KEY,
     STORE_VARIABLES_FOR_LOCAL_MAPS,
@@ -181,7 +180,7 @@ export class GameRoom implements BrothersFinder {
         if (!wamUrl && mapDetails.mapUrl) {
             mapUrl = mapDetails.mapUrl;
         } else if (wamUrl) {
-            wamFile = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+            wamFile = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_URL);
             mapUrl = new URL(wamFile.mapUrl, wamUrl).toString();
         } else {
             throw new Error("No mapUrl or wamUrl");
@@ -982,7 +981,7 @@ export class GameRoom implements BrothersFinder {
             mapDetails.mapUrl,
             mapDetails.wamUrl,
             INTERNAL_MAP_STORAGE_URL,
-            PUBLIC_MAP_STORAGE_PREFIX,
+            PUBLIC_MAP_STORAGE_URL,
         );
         if (this._mapUrl !== mapUrl) {
             this._mapUrl = mapUrl;
@@ -1122,7 +1121,7 @@ export class GameRoom implements BrothersFinder {
                 canLoadLocalUrl,
                 STORE_VARIABLES_FOR_LOCAL_MAPS,
                 INTERNAL_MAP_STORAGE_URL,
-                PUBLIC_MAP_STORAGE_PREFIX,
+                PUBLIC_MAP_STORAGE_URL,
             );
         }
 
