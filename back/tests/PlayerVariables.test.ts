@@ -30,7 +30,7 @@ describe("PlayerVariables", () => {
         environment.PLAYER_VARIABLES_MAX_TTL = maxTtl;
         const saveVariable = vi.fn<PlayersVariablesRepositoryInterface["saveVariable"]>().mockResolvedValue();
         const repository: PlayersVariablesRepositoryInterface = {
-            loadVariables: () => Promise.resolve({ maxExpire: 0, variables: new Map() }),
+            loadVariables: () => Promise.resolve(new Map()),
             saveVariable,
         };
         const variables = new PlayerVariables("user", "http://play.test/~/room.wam", "world", repository, true);
@@ -47,7 +47,32 @@ describe("PlayerVariables", () => {
         return expire === undefined ? undefined : (expire - NOW) / 1000;
     }
 
+    it("reveals the world value again after deleting a private room override", async () => {
+        const saveVariable = vi.fn<PlayersVariablesRepositoryInterface["saveVariable"]>().mockResolvedValue();
+        const variables = new PlayerVariables(
+            "user",
+            "room",
+            "world",
+            {
+                loadVariables: () => Promise.resolve(new Map()),
+                saveVariable,
+            },
+            true,
+        );
+        await variables.load();
+        await variables.saveWorldVariable("score", "1", true, undefined, true);
+        await variables.saveRoomVariable("score", "2", false, undefined, false);
+        expect(variables.getVariables().get("score")).toEqual({ value: "2", isPublic: false });
+        await variables.saveRoomVariable("score", "", false, undefined, false);
+        expect(variables.getVariables().get("score")).toEqual({ value: "1", isPublic: true });
+        expect(saveVariable).toHaveBeenCalledOnce();
+    });
+
     describe.each(["room", "world"] as const)("TTL of a %s variable", (scope) => {
+        it("uses whole milliseconds and treats negative requested TTLs as immediate expiry", async () => {
+            expect(await getSavedTtl(scope, 1.5009, undefined)).toBe(1.5);
+            expect(await getSavedTtl(scope, -1, -5)).toBe(0);
+        });
         it("should be capped to the maximum when it is longer", async () => {
             expect(await getSavedTtl(scope, ONE_HOUR, ONE_DAY)).toBe(ONE_HOUR);
         });

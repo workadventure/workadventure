@@ -249,10 +249,7 @@ describe("GameRoom", () => {
         const saveVariable = vi.fn();
         const repository = vi.spyOn(repositories, "getPlayersVariablesRepository").mockResolvedValue({
             loadVariables: (hash) =>
-                Promise.resolve({
-                    variables: new Map(hash === worldKey ? [["score", { value: "7", isPublic: false }]] : []),
-                    maxExpire: undefined,
-                }),
+                Promise.resolve(new Map(hash === worldKey ? [["score", { value: "7", isPublic: false }]] : [])),
             saveVariable,
         });
         try {

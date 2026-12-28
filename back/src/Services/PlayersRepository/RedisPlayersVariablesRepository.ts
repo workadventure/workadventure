@@ -6,94 +6,66 @@ import type {
     VariableWithScope,
 } from "./PlayersVariablesRepositoryInterface";
 
-/**
- * Class in charge of saving/loading variables relative to a player in DB.
- *
- * Data is stored in Redis, in a Hashmap.
- *
- * The key is made of user's "subject" (as in OpenID Connect subject) + world or room URL
- * The key of the maps is the variable names
- * The value is in the form: "TTL:isPublic:JsonString"
- * Note: TTL empty means "no TTL"
- *       isPublic is "1" or "0"
- */
+// Match SAVE_PLAYER_VARIABLE in server-rust. A tab's snapshot cannot determine the lifetime
+// of fields written by other sessions. Change the field and its hash deadline atomically.
+const SAVE_PLAYER_VARIABLE = `
+local key = KEYS[1]
+if ARGV[2] == '' then
+    redis.call('HDEL', key, ARGV[1])
+else
+    redis.call('HSET', key, ARGV[1], ARGV[2])
+    if string.sub(ARGV[2], 1, 1) == ':' then
+        return redis.call('PERSIST', key)
+    end
+end
+local deadline = 0
+for _, value in ipairs(redis.call('HVALS', key)) do
+    local expires = tonumber(string.match(value, '^(%d+):'))
+    if not expires then return redis.call('PERSIST', key) end
+    deadline = math.max(deadline, expires)
+end
+return redis.call('PEXPIREAT', key, deadline)
+`;
+
+// A different session can replace a field between HGETALL and cleanup.
+const REMOVE_EXPIRED = `
+for i = 1, #ARGV, 2 do
+    if redis.call('HGET', KEYS[1], ARGV[i]) == ARGV[i + 1] then
+        redis.call('HDEL', KEYS[1], ARGV[i])
+    end
+end
+return 1
+`;
+
 export class RedisPlayersVariablesRepository implements PlayersVariablesRepositoryInterface {
-    constructor(private redisClient: RedisClient) {}
+    constructor(private readonly redisClient: RedisClient) {}
 
-    /**
-     * Load all variables for a user in a room / world.
-     */
     async loadVariables(hashKey: string): LoadVariablesReturn {
-        const variables = await this.redisClient.hGetAll(hashKey);
-
-        const map = new Map<string, VariableWithScope>();
-
-        const now = new Date().getTime();
-
-        let maxExpire: number | undefined = 0;
-        for (const entry of Object.entries(variables ?? [])) {
-            const key = entry[0];
-            const [expireStr, isPublicStr] = entry[1].split(":", 2);
-            const value = entry[1].split(":").slice(2).join(":");
-            if (isPublicStr === undefined || value === undefined) {
-                console.error(
-                    'Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format. Got: ',
-                    entry[1],
-                );
-                Sentry.captureException(
-                    `Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format. Got: 
-                    ${entry[1]}`,
-                );
+        const fields = await this.redisClient.hGetAll(hashKey);
+        const variables = new Map<string, VariableWithScope>();
+        const expired: string[] = [];
+        const now = Date.now();
+        for (const [key, raw] of Object.entries(fields)) {
+            const match = /^(\d*):([01]):([\s\S]*)$/.exec(raw);
+            if (!match) {
+                Sentry.captureException(new Error("Invalid Redis player variable format"));
                 continue;
             }
-            let isPublic: boolean;
-            if (isPublicStr === "0") {
-                isPublic = false;
-            } else if (isPublicStr === "1") {
-                isPublic = true;
-            } else {
-                console.error('Invalid value stored in Redis for isPublic. Expecting "0" or "1"');
-                Sentry.captureException('Invalid value stored in Redis for isPublic. Expecting "0" or "1"');
+            const [, deadline, visibility, value] = match;
+            if (deadline && Number(deadline) <= now) {
+                expired.push(key, raw);
                 continue;
             }
-            let expire: number | undefined;
-            if (expireStr === "") {
-                expire = undefined;
-                maxExpire = undefined;
-            } else {
-                expire = parseInt(expireStr);
-                if (isNaN(expire)) {
-                    console.error("Invalid value stored in Redis. The TTL is not a number");
-                    Sentry.captureException("Invalid value stored in Redis. The TTL is not a number");
-                    continue;
-                }
-
-                // Let's check the TTL. If it is less than current date, let's remove the key.
-                if (expire < now) {
-                    this.redisClient.hDel(hashKey, key).catch((e) => {
-                        console.error(e);
-                        Sentry.captureException(e);
-                    });
-                    continue;
-                }
-
-                if (expire === undefined) {
-                    maxExpire = undefined;
-                } else if (maxExpire !== undefined) {
-                    maxExpire = Math.max(expire, maxExpire);
-                }
-            }
-
-            map.set(key, {
-                value,
-                isPublic,
-            });
+            variables.set(key, { value, isPublic: visibility === "1" });
         }
-
-        return {
-            maxExpire,
-            variables: map,
-        };
+        if (expired.length) {
+            await this.redisClient
+                .eval(REMOVE_EXPIRED, { keys: [hashKey], arguments: expired })
+                .catch((error: unknown) => {
+                    Sentry.captureException(error);
+                });
+        }
+        return variables;
     }
 
     public async saveVariable(
@@ -102,27 +74,8 @@ export class RedisPlayersVariablesRepository implements PlayersVariablesReposito
         value: string,
         isPublic: boolean,
         expire?: number,
-        maxExpire?: number,
     ): Promise<void> {
-        // The value is passed to JSON.stringify client side. If value is "undefined", JSON.stringify returns "undefined"
-        // which is translated to empty string when fetching the value in the pusher.
-        // Therefore, empty string server side == undefined client side.
-        if (value === "") {
-            await this.redisClient.hDel(redisKey, key);
-            return;
-        }
-
-        const storedValue =
-            (expire !== undefined ? expire.toString() : "") + ":" + (isPublic ? "1" : "0") + ":" + value;
-
-        // TODO: SLOW WRITING EVERY 2 SECONDS WITH A TIMEOUT
-
-        await this.redisClient.hSet(redisKey, key, storedValue);
-        if (maxExpire !== undefined) {
-            this.redisClient.expire(redisKey, Math.floor((maxExpire - new Date().getTime()) / 1000)).catch((e) => {
-                console.error("Failed calling EXPIRE", e);
-                Sentry.captureException(`Failed calling EXPIRE ${JSON.stringify(e)}`);
-            });
-        }
+        const stored = value === "" ? "" : `${expire ?? ""}:${isPublic ? "1" : "0"}:${value}`;
+        await this.redisClient.eval(SAVE_PLAYER_VARIABLE, { keys: [redisKey], arguments: [key, stored] });
     }
 }
