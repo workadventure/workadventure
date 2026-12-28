@@ -76,7 +76,9 @@ const isRecordingConfigured = !!(
     LIVEKIT_RECORDING_S3_REGION
 );
 
-const storageBase = PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "");
+function storageBase(room: URL): string {
+    return PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "") || room.origin;
+}
 
 class LocalAdmin implements AdminInterface {
     async fetchMemberDataByUuid(
@@ -286,7 +288,7 @@ class LocalAdmin implements AdminInterface {
                     redirectUrl: roomUrl.toString(),
                 });
             }
-            wamUrl = `${storageBase}/${storagePath}`;
+            wamUrl = `${storageBase(roomUrl)}/${storagePath}`;
             canEdit = ENABLE_MAP_EDITOR;
         } else {
             const match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
@@ -374,7 +376,7 @@ class LocalAdmin implements AdminInterface {
             const mapDescriptions: ShortMapDescription[] = [];
             for (const [path, value] of Object.entries(maps.maps)) {
                 const encoded = encodeMapPath(path);
-                const wamUrl = `${storageBase}/${encoded}`;
+                const wamUrl = `${storageBase(url)}/${encoded}`;
                 const name = value?.metadata?.name ?? path;
                 mapDescriptions.push({
                     name,

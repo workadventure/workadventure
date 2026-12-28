@@ -77,9 +77,9 @@ pub(super) async fn local_world_rooms(
     if !local_admin::is_storage_room(room) {
         return Err("No admin backoffice set!");
     }
-    let base = app.config.public_map_storage_base();
+    let base = local_admin::storage_base(&app.config, room);
     let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
-    let prefix = crate::map_storage::world_folder(&app.config, base);
+    let prefix = crate::map_storage::world_folder(&app.config, &base);
     if app.config.use_domain_name_in_path && prefix.is_empty() {
         return Err("Invalid map storage domain");
     }

@@ -210,6 +210,15 @@ pub fn can_record(config: &Config, is_logged: bool) -> bool {
     is_logged && recording_configured(config)
 }
 
+/// Without a storage override, the browser resolves files at the play origin.
+/// Never derive a tenant directory from an unconfigured client-provided origin.
+pub(crate) fn storage_base(config: &Config, play_uri: &str) -> String {
+    if config.public_map_storage_url.is_some() || config.use_domain_name_in_path {
+        return config.public_map_storage_base().to_owned();
+    }
+    world_of(play_uri).unwrap_or_default()
+}
+
 pub fn map_details(config: &Config, play_uri: &str) -> Value {
     let mut details = match build_base_details(config, play_uri) {
         Ok(details) => details,
@@ -230,7 +239,7 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
         if let Some(stem) = path.strip_suffix(".tmj") {
             return Err(room_redirect(play_uri, &format!("{stem}.wam")));
         }
-        let base = config.public_map_storage_base();
+        let base = storage_base(config, play_uri);
         (None, Some(format!("{base}/{}", encode_room_path(rest))), json!("default"))
     } else if let Some((instance, rest)) = path.split_once("/_/").and_then(|(_, route)| route.split_once('/'))
         && !instance.is_empty()
@@ -452,6 +461,9 @@ mod tests {
 
     #[test]
     fn map_urls_follow_the_local_admin_rules() {
+        let play = "https://play.test:8443/~/maps/Caf%C3%A9%20Hall.wam?mode=test#start";
+        assert_eq!(map_details(&config(&[]), play)["wamUrl"], "https://play.test:8443/maps/Caf%C3%A9%20Hall.wam");
+        assert!(storage_base(&config(&[("USE_DOMAIN_NAME_IN_PATH", "true")]), play).is_empty());
         let prefixed = config(&[("PUBLIC_MAP_STORAGE_URL", "https://maps.test/public maps/?version=2#fragment")]);
         assert_eq!(map_details(&prefixed, "/~/room.wam")["wamUrl"], "https://maps.test/public%20maps/room.wam");
         let c = config(&[("PUBLIC_MAP_STORAGE_URL", "http://map-storage.localhost")]);

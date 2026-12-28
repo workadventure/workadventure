@@ -2,13 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import axios from "axios";
 import { localAdmin } from "../../src/pusher/services/LocalAdmin";
 
+const storageBase = vi.hoisted(() => vi.fn(() => "https://storage.test/files/"));
+
 vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
     ...(await import("./mocks/pusherEnvironmentVariableMock")),
     DEFAULT_CAMERA_PRIVACY_SETTINGS: undefined,
     DEFAULT_MICROPHONE_PRIVACY_SETTINGS: undefined,
     ONBOARDING_URL: undefined,
     ENABLE_MAP_EDITOR: true,
-    PUBLIC_MAP_STORAGE_URL: "https://storage.test/files/",
+    get PUBLIC_MAP_STORAGE_URL() {
+        return storageBase();
+    },
     INTERNAL_MAP_STORAGE_URL: "http://storage.test",
 }));
 
@@ -18,6 +22,22 @@ describe("local map routing", () => {
         expect(await localAdmin.fetchMapDetails(room)).toEqual({
             redirectUrl: "https://play.test/~/v.tmj/Office%20A.wam?next=b.tmj#floor",
         });
+    });
+
+    it("uses the play origin for both map details and room listings without a storage override", async () => {
+        storageBase.mockReturnValue("");
+        const get = vi.spyOn(axios, "get").mockResolvedValue({
+            data: { version: "1", maps: { "maps/Café Hall.wam": { mapUrl: "./office.tmj" } } },
+        });
+        try {
+            const play = "https://play.test:8443/~/maps/Caf%C3%A9%20Hall.wam?mode=test#start";
+            const wamUrl = "https://play.test:8443/maps/Caf%C3%A9%20Hall.wam";
+            expect(await localAdmin.fetchMapDetails(play)).toMatchObject({ wamUrl });
+            expect(await localAdmin.getUrlRoomsFromSameWorld(play)).toMatchObject([{ wamUrl }]);
+        } finally {
+            storageBase.mockReset();
+            get.mockRestore();
+        }
     });
 
     it("encodes physical file names once for both the room and its WAM", async () => {
