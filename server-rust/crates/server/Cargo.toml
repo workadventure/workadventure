@@ -34,6 +34,7 @@ rustc-hash = "2"
 form_urlencoded = "1"
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hex = "0.4"
 hmac = "0.13"
 parking_lot.workspace = true
 prometheus.workspace = true

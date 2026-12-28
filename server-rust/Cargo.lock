@@ -3916,6 +3916,7 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "hex",
  "hmac 0.13.0",
  "jsonwebtoken",
  "livekit-api",

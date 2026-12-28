@@ -73,3 +73,39 @@ pub(super) fn unseal(secret: &str, sealed: &str) -> Option<String> {
 pub(super) fn random_token() -> String {
     URL_SAFE_NO_PAD.encode([uuid::Uuid::new_v4().as_bytes().as_slice(), uuid::Uuid::new_v4().as_bytes()].concat())
 }
+
+/// Only for the refresh claim of a verified JWT. The TypeScript pusher authenticated
+/// the legacy CBC envelope through the outer JWT signature. Cookies remain GCM-only.
+pub(super) fn refresh_token(secret: &str, sealed: &str) -> Option<String> {
+    use aws_lc_rs::cipher::{AES_256, DecryptionContext, PaddedBlockDecryptingKey, UnboundCipherKey};
+
+    let Some((iv, ciphertext)) = sealed.split_once("::") else {
+        return unseal(secret, sealed);
+    };
+    let mut nonce = [0u8; 16];
+    hex::decode_to_slice(iv, &mut nonce).ok()?;
+    let mut data = hex::decode(ciphertext).ok()?;
+    if data.is_empty() || !data.len().is_multiple_of(16) {
+        return None;
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(secret.as_bytes()));
+    let key = UnboundCipherKey::new(&AES_256, &encoded.as_bytes()[..32]).ok()?;
+    let cipher = PaddedBlockDecryptingKey::cbc_pkcs7(key).ok()?;
+    let plain = cipher.decrypt(&mut data, DecryptionContext::Iv128(nonce.into())).ok()?;
+    String::from_utf8(plain.to_vec()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_refresh_envelopes_are_never_accepted_as_login_cookies() {
+        let legacy = "000102030405060708090a0b0c0d0e0f::55bbaaef9a61ca15e11f47329452ae12";
+        assert_eq!(refresh_token("test", legacy).as_deref(), Some("r1"));
+        assert!(unseal("test", legacy).is_none());
+        for malformed in ["::", "01::1234", "000102030405060708090a0b0c0d0e0f::00", "bad::x::y"] {
+            assert!(refresh_token("test", malformed).is_none());
+        }
+    }
+}

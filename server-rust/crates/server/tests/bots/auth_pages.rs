@@ -342,6 +342,23 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
 
     // Refused access token, no refresh token: the auth token is no good.
     assert_eq!(me(local.clone(), token("stale", None)).await.status(), 401);
+    // Node OpenIDClient.encrypt("persistent") with the fixture secret and IV bytes 0..15.
+    let legacy = wa_server::jwt::create(
+        "test",
+        wa_server::jwt::Claims {
+            identifier: "a@b.c".into(),
+            access_token: Some("stale".into()),
+            encrypted_refresh_token: Some("000102030405060708090a0b0c0d0e0f::5e9858ad266488714fe54617abf80c2e".into()),
+            ..Default::default()
+        },
+    );
+    let migrated = me(local.clone(), legacy.clone()).await;
+    assert_eq!(migrated.status(), 200);
+    let info: serde_json::Value = migrated.json().await.unwrap();
+    let claims = wa_server::jwt::verify("test", info["authToken"].as_str().unwrap()).unwrap();
+    assert_eq!(claims.access_token.as_deref(), Some("fresh"));
+    assert!(!claims.encrypted_refresh_token.unwrap().contains("::"));
+
     // With one: renewed, and the new auth token carries the provider's current claims, not the old tags.
     let r: serde_json::Value = me(local.clone(), token("stale", Some("r1"))).await.json().await.unwrap();
     let renewed = wa_server::jwt::verify("test", r["authToken"].as_str().unwrap()).unwrap();
@@ -386,6 +403,18 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
         .unwrap();
     assert_eq!(out.status(), 302);
     assert_eq!(*revoked.lock(), ["token=fresh", "token=rotated.token&token_type_hint=refresh_token"]);
+
+    // Without provider rotation, both the previous JWT and the migrated JWT revoke the same token.
+    for (jwt, access) in [(legacy.as_str(), "stale"), (info["authToken"].as_str().unwrap(), "fresh")] {
+        revoked.lock().clear();
+        let out =
+            http.get(format!("{local}/logout")).query(&[("playUri", play_uri), ("token", jwt)]).send().await.unwrap();
+        assert_eq!(out.status(), 302);
+        assert_eq!(
+            *revoked.lock(),
+            [format!("token={access}"), "token=persistent&token_type_hint=refresh_token".into()]
+        );
+    }
 }
 
 #[tokio::test]

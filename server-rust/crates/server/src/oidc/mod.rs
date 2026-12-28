@@ -578,7 +578,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
         // Revoking the access token does not revoke the refresh token on a provider that follows the spec.
         let refresh = claims
             .and_then(|c| c.encrypted_refresh_token)
-            .and_then(|t| unseal(&state.config.secret_key, &t))
+            .and_then(|t| crypto::refresh_token(&state.config.secret_key, &t))
             .map(|t| (t, Some("refresh_token")));
         for (tok, hint) in std::iter::once((access_token, None)).chain(refresh) {
             let mut form = vec![("token", tok.as_str())];
@@ -707,7 +707,7 @@ pub async fn check_with_refresh(state: &AppState, claims: &Claims) -> Result<Che
     let refresh_token = claims
         .encrypted_refresh_token
         .as_deref()
-        .and_then(|t| unseal(secret, t))
+        .and_then(|t| crypto::refresh_token(secret, t))
         .ok_or("the provider refused the access token and there is no refresh token to renew it")?;
     let tokens =
         token_request(state, &p, &[("grant_type", "refresh_token"), ("refresh_token", &refresh_token)]).await?;
@@ -715,10 +715,8 @@ pub async fn check_with_refresh(state: &AppState, claims: &Claims) -> Result<Che
     let info = userinfo(state, &p, access_token, None).await.map_err(|e| e.to_string())?;
     let (username, locale, tags) = identity(oidc, &info);
     // A provider that rotates refresh tokens sends a new one; the others keep the current one valid.
-    let encrypted_refresh_token = match tokens["refresh_token"].as_str() {
-        Some(rotated) => Some(seal(secret, rotated)),
-        None => claims.encrypted_refresh_token.clone(),
-    };
+    let current = tokens["refresh_token"].as_str().filter(|t| !t.is_empty()).unwrap_or(&refresh_token);
+    let encrypted_refresh_token = Some(seal(secret, current));
     let renewed = Claims {
         access_token: Some(access_token.to_owned()),
         username,

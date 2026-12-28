@@ -420,6 +420,9 @@ pub(crate) async fn expiring_provider() -> (String, std::sync::Arc<parking_lot::
         .route(
             "/token",
             axum::routing::post(|body: String| async move {
+                if body == "grant_type=refresh_token&refresh_token=persistent" {
+                    return Ok(axum::Json(serde_json::json!({"access_token":"fresh", "token_type":"Bearer"})));
+                }
                 if body != "grant_type=refresh_token&refresh_token=r1" {
                     return Err(axum::http::StatusCode::BAD_REQUEST);
                 }
