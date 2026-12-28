@@ -127,15 +127,7 @@ class UIWebsiteMarginInternal {
 
     public set top(top: UIWebsiteCSSValue | undefined) {
         this._top = top;
-        sendToWorkadventure({
-            type: "modifyUIWebsite",
-            data: {
-                id: this.website.id,
-                margin: {
-                    top: this._top,
-                },
-            },
-        });
+        this.sendMargin();
     }
 
     public get bottom() {
@@ -144,15 +136,7 @@ class UIWebsiteMarginInternal {
 
     public set bottom(bottom: UIWebsiteCSSValue | undefined) {
         this._bottom = bottom;
-        sendToWorkadventure({
-            type: "modifyUIWebsite",
-            data: {
-                id: this.website.id,
-                margin: {
-                    bottom: this._bottom,
-                },
-            },
-        });
+        this.sendMargin();
     }
 
     public get left() {
@@ -161,15 +145,7 @@ class UIWebsiteMarginInternal {
 
     public set left(left: UIWebsiteCSSValue | undefined) {
         this._left = left;
-        sendToWorkadventure({
-            type: "modifyUIWebsite",
-            data: {
-                id: this.website.id,
-                margin: {
-                    left: this._left,
-                },
-            },
-        });
+        this.sendMargin();
     }
 
     public get right() {
@@ -178,11 +154,21 @@ class UIWebsiteMarginInternal {
 
     public set right(right: UIWebsiteCSSValue | undefined) {
         this._right = right;
+        this.sendMargin();
+    }
+
+    /**
+     * Sends the four sides together: the game replaces the whole margin with the one it receives.
+     */
+    private sendMargin(): void {
         sendToWorkadventure({
             type: "modifyUIWebsite",
             data: {
                 id: this.website.id,
                 margin: {
+                    top: this._top,
+                    bottom: this._bottom,
+                    left: this._left,
                     right: this._right,
                 },
             },
