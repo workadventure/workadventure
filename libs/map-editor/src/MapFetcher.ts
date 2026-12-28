@@ -1,7 +1,7 @@
 import dnsPromises from "dns/promises";
 import path from "path";
 import ipaddr from "ipaddr.js";
-import axios from "axios";
+import axios, { AxiosError } from "axios";
 import { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import { LocalUrlError } from "./LocalUrlError";
 import { WAMFileFormat } from "./types";
@@ -109,10 +109,76 @@ class MapFetcher {
     }
 
     // Preserve the original text so validation distinguishes malformed JSON from a valid JSON string.
-    public async fetchPublicMapText(url: string): Promise<string> {
-        await this.requirePublicUrl(url);
-        const response = await axios.get<string>(url, { ...downloadLimits, responseType: "text" });
-        return response.data;
+    public async fetchPublicMapText(url: string, signal: AbortSignal): Promise<string> {
+        return this.publicRequest(new URL(url), "GET", signal);
+    }
+
+    public async publicAssetExists(base: URL, path: string, signal: AbortSignal): Promise<boolean> {
+        signal.throwIfAborted();
+        const url = URL.parse(path, base);
+        if (!url) {
+            return false;
+        }
+        try {
+            await this.publicRequest(url, "HEAD", signal);
+            return true;
+        } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof LocalUrlError || isDownloadError(error)) {
+                return false;
+            }
+            throw error;
+        }
+    }
+
+    private async publicRequest(url: URL, method: "GET" | "HEAD", validation: AbortSignal): Promise<string> {
+        const signal = AbortSignal.any([validation, AbortSignal.timeout(downloadLimits.timeout)]);
+        return this.requestHop(url, method, signal, 0);
+    }
+
+    private async requestHop(url: URL, method: "GET" | "HEAD", signal: AbortSignal, attempt: number): Promise<string> {
+        // Match the Rust client's ten requests including the initial one.
+        if (attempt >= 10) {
+            throw new AxiosError("Too many map redirects");
+        }
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+            throw new AxiosError("Invalid map URL");
+        }
+        const host = url.hostname.replace(/^\[|\]$/g, "");
+        const addresses = await publicAddresses(host);
+        if (!addresses) {
+            if (attempt === 0) {
+                throw new LocalUrlError(`URL for map "${url.href}" targets a local map`);
+            }
+            throw new AxiosError("Invalid map redirect");
+        }
+        if (signal.aborted) {
+            throw new AxiosError("Map request timed out");
+        }
+        const response = await axios.request<string>({
+            ...downloadLimits,
+            url: url.href,
+            method,
+            signal,
+            responseType: "text",
+            maxRedirects: 0,
+            proxy: false,
+            // Connect only to the addresses checked for this specific hop.
+            lookup: (_host, _options, done) => done(null, addresses),
+            validateStatus: (status) => status >= 200 && status < 400,
+        });
+        if (response.status < 300) {
+            return response.data;
+        }
+        const location: unknown = response.headers.location;
+        if (![301, 302, 303, 307, 308].includes(response.status) || typeof location !== "string" || !location) {
+            throw new AxiosError("Invalid map redirect");
+        }
+        const next = URL.parse(location, url);
+        if (!next) {
+            throw new AxiosError("Invalid map redirect");
+        }
+        return this.requestHop(next, method, signal, attempt + 1);
     }
 
     private async requirePublicUrl(url: string): Promise<void> {
@@ -141,29 +207,26 @@ class MapFetcher {
             return false;
         }
 
-        const urlObj = new URL(url);
-        if (urlObj.hostname === "localhost" || urlObj.hostname.endsWith(".localhost")) {
-            return true;
-        }
-
-        let addresses = [];
-        if (urlObj.hostname.startsWith("[") && urlObj.hostname.endsWith("]")) {
-            addresses = [urlObj.hostname.slice(1, -1)];
-        } else if (!ipaddr.isValid(urlObj.hostname)) {
-            addresses = (await dnsPromises.lookup(urlObj.hostname, { all: true })).map((x) => x.address);
-        } else {
-            addresses = [urlObj.hostname];
-        }
-
-        for (const address of addresses) {
-            const addr = ipaddr.parse(address);
-            if (addr.range() !== "unicast") {
-                return true;
-            }
-        }
-
-        return false;
+        const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+        return !(await publicAddresses(host));
     }
+}
+
+async function publicAddresses(host: string): Promise<string[] | undefined> {
+    if (host === "localhost" || host.endsWith(".localhost")) {
+        return;
+    }
+    const addresses = await dnsPromises.lookup(host, { all: true });
+    if (addresses.length > 0 && addresses.every(({ address }) => ipaddr.parse(address).range() === "unicast")) {
+        return addresses.map(({ address }) => address);
+    }
+    return undefined;
+}
+
+export function isDownloadError(error: unknown): boolean {
+    return (
+        axios.isAxiosError(error) || (error instanceof Error && "syscall" in error && error.syscall === "getaddrinfo")
+    );
 }
 
 export const mapFetcher = new MapFetcher();

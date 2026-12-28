@@ -35,11 +35,33 @@ describe("GET /validate", () => {
         server.close();
     });
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
     it("authenticates before parsing the URL", async () => {
         expect((await fetch(endpoint)).status).toBe(401);
+    });
+
+    it("cancels outstanding work when the validation deadline expires", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const load = vi.spyOn(mapFetcher, "fetchPublicMapText").mockImplementation((_url, signal) => {
+            return new Promise((_resolve, reject) => {
+                signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+            });
+        });
+        const pending = fetch(`${endpoint}?mapUrl=https://maps.example.org/slow.tmj`, { headers });
+        await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+        const signal = load.mock.calls[0][1];
+        expect(signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(signal.aborted).toBe(true);
+        const response = await pending;
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+            ok: false,
+            error: { map: [{ type: "error", message: "Map validation timed out.", details: "" }] },
+        });
     });
 
     it.each(["relative.tmj", "file:///map.tmj", "https://user:example@localhost/map.tmj"])(

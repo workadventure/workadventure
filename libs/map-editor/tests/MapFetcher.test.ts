@@ -1,5 +1,6 @@
 import type { LookupAddress, LookupAllOptions } from "dns";
 import dnsPromises from "dns/promises";
+import axios, { AxiosHeaders } from "axios";
 import type { MockInstance } from "vitest";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -54,5 +55,62 @@ describe("MapFetcher", () => {
         await expect(
             mapFetcher.isLocalUrl("https://this.domain.name.doesnotexistfoobgjkgfdjkgldf.com"),
         ).rejects.toThrowError();
+    });
+});
+
+describe("public map requests", () => {
+    const base = new URL("https://maps.example.org/start.tmj");
+    const signal = new AbortController().signal;
+
+    function response(status: number, location?: string) {
+        return {
+            status,
+            statusText: "",
+            headers: location ? { location } : {},
+            config: { headers: new AxiosHeaders() },
+            data: "map text",
+        };
+    }
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("resolves relative redirects and checks each destination", async () => {
+        const lookup = mockLookup().mockResolvedValue([{ address: "51.12.42.42", family: 4 }]);
+        const send = vi
+            .spyOn(axios, "request")
+            .mockResolvedValueOnce(response(302, "./maps/main.tmj"))
+            .mockResolvedValueOnce(response(200));
+        expect(await mapFetcher.fetchPublicMapText(base.href, signal)).toBe("map text");
+        expect(lookup).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls[1][0]).toMatchObject({
+            url: "https://maps.example.org/maps/main.tmj",
+            method: "GET",
+            maxRedirects: 0,
+            timeout: 10_000,
+        });
+        expect(send.mock.calls[1][0].signal).toBe(send.mock.calls[0][0].signal);
+    });
+
+    it("stops after ten requests for a redirect loop", async () => {
+        mockLookup().mockResolvedValue([{ address: "51.12.42.42", family: 4 }]);
+        const send = vi.spyOn(axios, "request").mockResolvedValue(response(307, "/start.tmj"));
+        expect(await mapFetcher.publicAssetExists(base, "tile.png", signal)).toBe(false);
+        expect(send).toHaveBeenCalledTimes(10);
+    });
+
+    it.each([302, 304])("does not count a terminal %i as an available asset", async (status) => {
+        mockLookup().mockResolvedValue([{ address: "51.12.42.42", family: 4 }]);
+        const send = vi.spyOn(axios, "request").mockResolvedValue(response(status));
+        expect(await mapFetcher.publicAssetExists(base, "tile.png", signal)).toBe(false);
+        expect(send.mock.calls[0][0].method).toBe("HEAD");
+    });
+
+    it("does not request a local destination after a redirect", async () => {
+        mockLookup().mockResolvedValue([{ address: "51.12.42.42", family: 4 }]);
+        const send = vi.spyOn(axios, "request").mockResolvedValue(response(301, "https://localhost/file.png"));
+        expect(await mapFetcher.publicAssetExists(base, "tile.png", signal)).toBe(false);
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });

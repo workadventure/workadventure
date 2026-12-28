@@ -1,10 +1,8 @@
-import { isAxiosError } from "axios";
 import { z } from "zod";
 import type { Express } from "express";
 import type { MapValidation } from "@workadventure/map-editor/src/GameMap/MapValidator";
 import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
-import { HttpFileFetcher } from "@workadventure/map-editor/src/GameMap/Validator/HttpFileFetcher";
-import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
+import { isDownloadError, mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { passportAuthenticator } from "../Services/Authentication";
 import { validateQuery } from "./ValidateQuery";
@@ -14,6 +12,22 @@ function mapError(message: string, type: "error" | "warning" = "error", details 
 }
 
 async function validateMap(raw: string): Promise<MapValidation> {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<MapValidation>((resolve) => {
+        timer = setTimeout(() => {
+            resolve(mapError("Map validation timed out."));
+            controller.abort();
+        }, 30_000);
+    });
+    try {
+        return await Promise.race([deadline, inspectMap(raw, controller.signal)]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function inspectMap(raw: string, signal: AbortSignal): Promise<MapValidation> {
     const url = URL.parse(raw);
     if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
         return mapError("Invalid map URL.");
@@ -21,18 +35,20 @@ async function validateMap(raw: string): Promise<MapValidation> {
 
     let data: string;
     try {
-        data = await mapFetcher.fetchPublicMapText(url.href);
+        data = await mapFetcher.fetchPublicMapText(url.href, signal);
     } catch (error) {
         if (error instanceof LocalUrlError) {
             return mapError("Unable to validate map: Cannot access local URL.", "warning", error.message);
         }
-        if (isAxiosError(error) || (error instanceof Error && "syscall" in error && error.syscall === "getaddrinfo")) {
+        if (isDownloadError(error)) {
             return mapError("Unable to load the map.");
         }
         throw error;
     }
 
-    const validator = new MapValidator("info", new HttpFileFetcher(url.href));
+    const validator = new MapValidator("info", {
+        fileExists: (path) => mapFetcher.publicAssetExists(url, path, signal),
+    });
     return validator.validateStringMap(data);
 }
 
