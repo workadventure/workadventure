@@ -1008,6 +1008,10 @@ LiveKit errors reporting a terminal status, regardless of case, leave the record
 state until the end webhook arrives.
 The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure` uses a loopback
 LiveKit API that rejects the first room lookup and the subsequent recording request.
+Queued start and stop requests keep the space available for the recording task's reply
+even if the last member leaves. The actor tests queue a start alone and a start followed
+by a stop before leaving. Both cases verify delivery of the failed start result and
+termination of the actor.
 
 Run `livekit-server --dev --bind 127.0.0.1 --port 17880` under an init process in an isolated environment. From `server-rust`, run `WA_TEST_LIVEKIT_PORT=17880 cargo test --locked -p wa-server --test livekit_server -- --ignored`. With LiveKit 1.13.11 the test creates the same Unicode room twice, joins over WebSocket with a server-issued token, checks the participant metadata and deletes the room.
 

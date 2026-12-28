@@ -286,6 +286,7 @@ impl Logic {
                         id: user,
                         query_id: id,
                         cancelled: self.query_tasks.track_state(id),
+                        recording_guard: recording.then(|| space.clone()),
                         query: state.query.and_then(|q| q.query),
                     });
                     return;

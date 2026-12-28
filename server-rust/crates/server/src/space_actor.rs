@@ -110,6 +110,8 @@ pub enum SpaceCmd {
         id: String,
         query_id: i32,
         cancelled: tokio::sync::oneshot::Receiver<()>,
+        /// Keep the mailbox open until the recording task obtains its own reply sender.
+        recording_guard: Option<SpaceHandle>,
         query: Option<pb::space_state_query::Query>,
     },
     /// `moderator`: the sender moderates this space (an admin, or a holder of its meeting room's tag), as the
@@ -887,7 +889,7 @@ async fn run(
                 delta,
                 &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
-            SpaceCmd::StateQuery { session, id, query_id, query, mut cancelled } => {
+            SpaceCmd::StateQuery { session, id, query_id, query, mut cancelled, recording_guard: _guard } => {
                 use pb::space_state_query::Query as Q;
                 // The query can be cancelled while waiting for the join's credentials.
                 // Once it starts, recording and other state changes must finish.
@@ -1210,6 +1212,106 @@ fn rand_u64() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_queued_recording_start_receives_the_rpc_result_after_the_last_member_leaves() {
+        check_recording_on_leave(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_queued_during_start_receives_the_same_result_after_the_last_member_leaves() {
+        check_recording_on_leave(true).await;
+    }
+
+    async fn check_recording_on_leave(stop_during_start: bool) {
+        use crate::config::{Config, Env};
+        use crate::jwt::{Claims, create};
+        use pb::{answer_message::Answer, query_message::Query, space_state_query::Query as State};
+        use wa_bot::{Bot, Inbox, Incoming, Options, Top};
+
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("PLAY_URL", "http://play.test"),
+            ("LIVEKIT_HOST", "http://127.0.0.1:0"),
+            ("LIVEKIT_API_KEY", "test"),
+            ("LIVEKIT_API_SECRET", "fixture"),
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", "http://store.test"),
+            ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "key"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+        ];
+        let env = Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect());
+        let app = AppState::new(Config::load(env).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let router = crate::router(app.clone());
+        let web = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let token = create(
+            "test",
+            Claims { identifier: "alice".into(), access_token: Some("fixture".into()), ..Default::default() },
+        );
+        let (mut bot, stream) = Bot::connect(Options {
+            server,
+            room_url: "http://play.test/record".into(),
+            name: "Alice".into(),
+            x: 100,
+            y: 100,
+            viewport: (0, 0, 1000, 1000),
+            availability: 1,
+            token: Some(token),
+            tab_id: None,
+            connection_id: None,
+        })
+        .await
+        .unwrap();
+        let mut inbox = Inbox::spawn(stream);
+        let answer = |id| {
+            move |m: &Incoming| match m {
+                Incoming::Top(Top::AnswerMessage(a)) if a.id == id => a.answer.clone(),
+                _ => None,
+            }
+        };
+        let wait = Duration::from_secs(5);
+
+        // Hold the actor until the socket has queued every command and released its membership.
+        let key = "http://play.test.hall";
+        let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
+        let handle = app.spaces.get_or_spawn(key, || tx);
+        let join = bot.join_space("hall", &["cameraState", "microphoneState"]).await.unwrap();
+        let state = |q| {
+            Query::SpaceStateQuery(pb::SpaceStateQueryFrontToPusher {
+                space_name: "hall".into(),
+                query: Some(pb::SpaceStateQuery { query: Some(q) }),
+            })
+        };
+        let start = bot.query(state(State::StartRecording(Default::default()))).await.unwrap();
+        let mut pending = vec![start];
+        if stop_during_start {
+            pending.push(bot.query(state(State::StopRecording(Default::default()))).await.unwrap());
+        }
+        let leave = |name: &str| Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() });
+        let left = bot.query(leave("hall")).await.unwrap();
+        let barrier = bot.query(leave("other")).await.unwrap();
+        assert!(matches!(inbox.expect(wait, answer(barrier)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+        assert_eq!(rx.len(), pending.len() + 2);
+        let replies = handle.downgrade();
+        drop(handle);
+        let lease = app.livekit_rooms.claim(livekit::room_name(key));
+        tokio::time::timeout(wait, run(key.into(), "hall".into(), rx, replies, lease, app)).await.unwrap();
+        assert!(matches!(inbox.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+        assert!(matches!(inbox.expect(wait, answer(left)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+        for id in pending {
+            let result = inbox.expect(wait, answer(id)).await.unwrap();
+            assert!(
+                matches!(result, Answer::Error(ref e) if e.message.contains("Failed to start recording")),
+                "{result:?}"
+            );
+        }
+        bot.close().await;
+        web.abort();
+        let _ = web.await;
+    }
 
     #[test]
     fn the_initial_state_matches_empty_space_state() {
