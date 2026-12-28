@@ -372,30 +372,31 @@ pub async fn room_area_change(
         tracing::error!(error = %e, "/roomArea failed");
         (StatusCode::INTERNAL_SERVER_ERROR, None, "Internal Server Error")
     };
-    let Some(matrix) = state.matrix.clone() else { return failed("Matrix is not configured".into()) };
-    let room = property["serverData"]["matrixRoomId"].as_str().map(str::to_owned);
-    match *method {
-        Method::POST => match matrix.create_room_for_area().await {
+    if *method == Method::POST {
+        let Some(matrix) = &state.matrix else { return failed("Matrix is not configured".into()) };
+        return match matrix.create_room_for_area().await {
             Ok(id) => {
                 property["serverData"] = json!({"matrixRoomId": id});
                 (StatusCode::CREATED, Some(property), "")
             }
             Err(e) => failed(e),
-        },
-        Method::PATCH => match room {
-            Some(room) => match matrix.rename(&room, property["displayName"].as_str().unwrap_or_default()).await {
-                Ok(()) => (StatusCode::OK, None, "Room name updated successfully"),
-                Err(e) => failed(e),
-            },
-            None => (StatusCode::OK, None, "Room name updated successfully"),
-        },
-        _ => match room {
-            Some(room) => match matrix.delete_room(&room).await {
-                Ok(()) => (StatusCode::NO_CONTENT, None, ""),
-                Err(e) => failed(e),
-            },
-            None => (StatusCode::NO_CONTENT, None, ""),
-        },
+        };
+    }
+    if let Some(room) = property["serverData"]["matrixRoomId"].as_str().filter(|id| !id.is_empty()) {
+        let Some(matrix) = &state.matrix else { return failed("Matrix is not configured".into()) };
+        let result = if *method == Method::PATCH {
+            matrix.rename(room, property["displayName"].as_str().unwrap_or_default()).await
+        } else {
+            matrix.delete_room(room).await
+        };
+        if let Err(error) = result {
+            return failed(error);
+        }
+    }
+    if *method == Method::PATCH {
+        (StatusCode::OK, None, "Room name updated successfully")
+    } else {
+        (StatusCode::NO_CONTENT, None, "")
     }
 }
 

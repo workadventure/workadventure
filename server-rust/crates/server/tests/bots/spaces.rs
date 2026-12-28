@@ -551,6 +551,22 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
     assert!(kick.is_ok());
 }
 
+#[tokio::test]
+async fn unprovisioned_area_changes_need_authentication_but_no_matrix_connection() {
+    let (server, _) = start_with(&[("SECRET_KEY", "test"), ("MAP_STORAGE_API_TOKEN", "ms")]).await;
+    let http = reqwest::Client::new();
+    let url = format!("{server}/roomArea");
+    for data in [serde_json::json!({}), serde_json::json!({"matrixRoomId":""})] {
+        let property = serde_json::json!({"id":"p","type":"matrixRoomPropertyData","shouldOpenAutomatically":true,
+            "displayName":"Lobby","serverData":data});
+        for (method, status) in [(reqwest::Method::PATCH, 200), (reqwest::Method::DELETE, 204)] {
+            let request = || http.request(method.clone(), &url).json(&property);
+            assert_eq!(request().send().await.unwrap().status(), 401);
+            assert_eq!(request().header("authorization", "ms").send().await.unwrap().status(), status);
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     use pb::client_to_server_message::Message as M;
