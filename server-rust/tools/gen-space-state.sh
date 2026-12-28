@@ -20,5 +20,8 @@ cargo typify --no-builder --additional-derive PartialEq --map-type ::std::collec
     cat "$tmp/types.rs"
 } > "$tmp/generated.rs"
 rustfmt --edition 2024 --config-path "$here/../rustfmt.toml" "$tmp/generated.rs"
+# Typify counts Unicode scalars. Zod measures JavaScript string length in UTF-16 units.
+grep -Fq 'value.chars().count()' "$tmp/generated.rs"
+sed 's/value\.chars()\.count()/value.encode_utf16().count()/g' "$tmp/generated.rs" > "$tmp/utf16.rs"
 mv "$tmp/space-state.schema.json" "$here/"
-mv "$tmp/generated.rs" "$out"
+mv "$tmp/utf16.rs" "$out"

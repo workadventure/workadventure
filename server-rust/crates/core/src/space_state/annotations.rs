@@ -28,7 +28,8 @@ impl ScreenAnnotationElement {
             && matches!(self.tool.as_str(), "pen" | "line" | "arrow" | "rect")
             && (1..=32).contains(&self.color.encode_utf16().count())
             && self.width > 0.0
-            && self.width <= 0.05
+            // JSON patches widen protobuf floats to the browser's double precision.
+            && f64::from(self.width) <= 0.05
             && (1..=5000).contains(&self.points.len())
             && self.points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
     }

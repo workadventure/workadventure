@@ -31,7 +31,7 @@ impl ::std::convert::From<FloorHolderEntrySpaceUserId> for ::std::string::String
 impl ::std::str::FromStr for FloorHolderEntrySpaceUserId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -104,10 +104,10 @@ impl ::std::convert::From<ProximityPollAnswerId> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollAnswerId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
+        if value.encode_utf16().count() > 100usize {
             return Err("longer than 100 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -153,10 +153,10 @@ impl ::std::convert::From<ProximityPollAnswerText> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollAnswerText {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 240usize {
+        if value.encode_utf16().count() > 240usize {
             return Err("longer than 240 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -211,7 +211,7 @@ impl ::std::convert::From<ProximityPollEndClosingMessage> for ::std::string::Str
 impl ::std::str::FromStr for ProximityPollEndClosingMessage {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 500usize {
+        if value.encode_utf16().count() > 500usize {
             return Err("longer than 500 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -257,10 +257,10 @@ impl ::std::convert::From<ProximityPollId> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
+        if value.encode_utf16().count() > 100usize {
             return Err("longer than 100 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -344,10 +344,10 @@ impl ::std::convert::From<ProximityPollQuestion> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollQuestion {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 340usize {
+        if value.encode_utf16().count() > 340usize {
             return Err("longer than 340 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -393,7 +393,7 @@ impl ::std::convert::From<ProximityPollSenderId> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollSenderId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -439,7 +439,7 @@ impl ::std::convert::From<ProximityPollSenderName> for ::std::string::String {
 impl ::std::str::FromStr for ProximityPollSenderName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
+        if value.encode_utf16().count() > 256usize {
             return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -494,10 +494,10 @@ impl ::std::convert::From<ProximityPollVoteAnswerIdsItem> for ::std::string::Str
 impl ::std::str::FromStr for ProximityPollVoteAnswerIdsItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
+        if value.encode_utf16().count() > 100usize {
             return Err("longer than 100 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -568,7 +568,7 @@ impl ::std::convert::From<ProximityQuestionAnswerModeratorId> for ::std::string:
 impl ::std::str::FromStr for ProximityQuestionAnswerModeratorId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -614,10 +614,10 @@ impl ::std::convert::From<ProximityQuestionBody> for ::std::string::String {
 impl ::std::str::FromStr for ProximityQuestionBody {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 500usize {
+        if value.encode_utf16().count() > 500usize {
             return Err("longer than 500 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -663,10 +663,10 @@ impl ::std::convert::From<ProximityQuestionId> for ::std::string::String {
 impl ::std::str::FromStr for ProximityQuestionId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
+        if value.encode_utf16().count() > 100usize {
             return Err("longer than 100 characters".into());
         }
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -712,7 +712,7 @@ impl ::std::convert::From<ProximityQuestionSenderId> for ::std::string::String {
 impl ::std::str::FromStr for ProximityQuestionSenderId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -758,7 +758,7 @@ impl ::std::convert::From<ProximityQuestionSenderName> for ::std::string::String
 impl ::std::str::FromStr for ProximityQuestionSenderName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
+        if value.encode_utf16().count() > 256usize {
             return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
@@ -813,7 +813,7 @@ impl ::std::convert::From<RaisedHandEntrySpaceUserId> for ::std::string::String 
 impl ::std::str::FromStr for RaisedHandEntrySpaceUserId {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
+        if value.encode_utf16().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
         Ok(Self(value.to_string()))

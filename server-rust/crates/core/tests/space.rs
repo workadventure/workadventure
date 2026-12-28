@@ -163,6 +163,36 @@ fn in_a_proximity_space_anyone_moderates_and_nobody_holds_the_floor() {
 }
 
 #[test]
+fn shared_text_limits_count_utf16_units_and_do_not_split_emoji() {
+    let mut s = space(FilterType::AllUsers);
+    let mut r = Rec::default();
+    let mut author = user("a");
+    author.name = format!("{}😀", "a".repeat(255));
+    s.join(FilterType::AllUsers, author, &mut r).unwrap();
+    let poll = |question, answer| StateQuery::CreatePoll {
+        question: "😀".repeat(question),
+        kind: "open".into(),
+        answers: vec!["😀".repeat(answer), "no".into()],
+        max_selections: 1,
+    };
+    r.take();
+    for invalid in [poll(171, 1), poll(1, 121), StateQuery::AskQuestion("😀".repeat(251))] {
+        assert!(query(&mut s, &mut r, "a", invalid).is_err());
+    }
+    assert!(s.state().polls.is_empty() && s.state().questions.is_empty());
+    assert!(r.take().is_empty());
+    query(&mut s, &mut r, "a", poll(170, 120)).unwrap();
+    let created = s.state().polls.values().next().unwrap();
+    assert_eq!(created.sender_name.as_ref().unwrap().as_str(), "a".repeat(255));
+    let id = created.id.to_string();
+    let close = |length| StateQuery::ClosePoll { poll_id: id.clone(), closing_message: Some("😀".repeat(length)) };
+    assert!(query(&mut s, &mut r, "a", close(251)).is_err());
+    assert!(s.state().polls[&id].end.is_none());
+    query(&mut s, &mut r, "a", close(250)).unwrap();
+    query(&mut s, &mut r, "a", StateQuery::AskQuestion("😀".repeat(250))).unwrap();
+}
+
+#[test]
 fn polls_belong_to_their_creator_and_close_once() {
     let mut s = space(FilterType::AllUsers);
     let mut r = Rec::default();
@@ -886,7 +916,10 @@ mod annotations {
     #[test]
     fn drafts_and_out_of_schema_strokes_never_enter_the_state() {
         let (mut s, mut r) = setup();
+        let rounded = ScreenAnnotationElement { width: 0.05, ..stroke("x") };
+        assert!(serde_json::to_value(&rounded).unwrap()["width"].as_f64().unwrap() > 0.05);
         for invalid in [
+            rounded,
             ScreenAnnotationElement { tool: "pointer".into(), ..stroke("x") },
             ScreenAnnotationElement { tool: "highlight".into(), ..stroke("x") },
             ScreenAnnotationElement { tool: "text".into(), ..stroke("x") },
