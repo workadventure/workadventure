@@ -143,6 +143,11 @@ lookups remove the public prefix only on the configured origin and at a path bou
 `the_editor_files_of_a_world_stay_in_its_folder` checks a tenant's Tiled variable, uploaded
 files, edit history and deletion through a prefixed room.
 
+Bot previews use the Tiled structure check before reading a map's title and description.
+Malformed map data keeps the defaults. Explicit Admin metadata takes precedence.
+Page and manifest responses vary by user agent so a cache can distinguish bot previews
+from browser requests. See `page_and_manifest_only_publish_preview_metadata_from_valid_tiled_maps`.
+
 Chromium loaded a production frontend build from `dist/public` with Rust serving both the
 page and the map. The build and `/api-version` agreed on `ea1029f2`. With the camera screen
 skipped, the browser submitted a name and avatar, received room WebSocket frames and observed
@@ -623,6 +628,20 @@ Without a lifetime it checks each request, avoiding the implicit five-minute Axi
 Use `no-store` when revocation must take effect on the next request.
 
 The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each instance keeps up to 4,096 challenges for five minutes. Route the challenge and response to the same instance. Counts must increase, and clients omitting qop can use a challenge once. The signed request target includes any prefix and query received by the server.
+
+### Room aliases and private documents
+
+Each room URL holds its own WAM cache for the current physical path. A second URL
+can use the same file during an Admin refresh. Both rooms share edit history and
+revision checks. An edit made against an outdated revision requires a retry after
+reload. See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`
+and `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file`.
+
+Private document requests match the public mount and the WAM origin before applying
+area read tags. The physical key omits the mount. With tenant folders enabled the
+request domain must match the signed map's tenant. The HTTP test
+`private_documents_follow_the_public_mount_and_tenant_read_tags` exercises both
+forwarded and stripped mounts with a signed fixture token.
 
 ### Map storage routes
 
