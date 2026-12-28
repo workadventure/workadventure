@@ -1914,3 +1914,26 @@ async fn deleting_a_wam_waits_for_all_resource_hooks_even_when_one_fails() {
     assert!(!path.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn map_validation_distinguishes_missing_empty_and_repeated_urls_after_authentication() {
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test-token"),
+    ])
+    .await;
+    let client = reqwest::Client::new();
+    let endpoint = format!("{maps}/validate");
+    assert_eq!(client.get(&endpoint).send().await.unwrap().status(), 401);
+    for (query, reason) in [
+        ("", "Required"),
+        ("?mapUrl=", "String must contain at least 1 character(s)"),
+        ("?mapUrl=a&mapUrl=b", "Expected string, received array"),
+        ("?mapUrl=&mapUrl=b", "Expected string, received array"),
+    ] {
+        let response = client.get(format!("{endpoint}{query}")).bearer_auth("test-token").send().await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.text().await.unwrap(), format!(r#"For field "mapUrl": {reason}"#), "{query}");
+    }
+}

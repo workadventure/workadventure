@@ -23,8 +23,12 @@ pub(super) async fn handle(request: Request) -> Response {
     let Some(raw) = urls.next() else {
         return (StatusCode::BAD_REQUEST, r#"For field "mapUrl": Required"#).into_response();
     };
-    if raw.is_empty() || urls.next().is_some() {
-        return (StatusCode::BAD_REQUEST, r#"For field "mapUrl": Expected a single non-empty string"#).into_response();
+    if urls.next().is_some() {
+        return (StatusCode::BAD_REQUEST, r#"For field "mapUrl": Expected string, received array"#).into_response();
+    }
+    if raw.is_empty() {
+        return (StatusCode::BAD_REQUEST, r#"For field "mapUrl": String must contain at least 1 character(s)"#)
+            .into_response();
     }
     let Ok(url) = Url::parse(&raw) else {
         return invalid(validation_error("map", "Invalid map URL.", ""));
