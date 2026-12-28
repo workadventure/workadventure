@@ -11,6 +11,15 @@ use super::{query_get, query_pairs};
 
 pub(super) async fn map(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
+    for field in ["playUri", "authToken"] {
+        if pairs.iter().filter(|(key, _)| key == field).nth(1).is_some() {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!([format!("Parameter {field}: Expected string, received array")])),
+            )
+                .into_response();
+        }
+    }
     let Some(play_uri) = query_get(&pairs, "playUri") else {
         return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter playUri: Required"]))).into_response();
     };

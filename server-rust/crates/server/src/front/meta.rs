@@ -125,7 +125,7 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
         Some(admin) => Some(admin.map_details(&url, None, lang).await),
         None => None,
     };
-    if let Some(to) = details.as_ref().and_then(|d| d["redirectUrl"].as_str()) {
+    if let Some(to) = details.as_ref().and_then(|d| d["redirectUrl"].as_str()).filter(|to| !to.is_empty()) {
         return (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]).into_response();
     }
     if let Some(key) = query_pairs(parts.uri.query())

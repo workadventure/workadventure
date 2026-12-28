@@ -86,7 +86,8 @@ mod tests {
             "/api/map",
             get(|| async {
                 axum::Json(json!({
-                    "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": "Acme"}
+                    "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": "Acme"},
+                    "redirectUrl": "/wrong", "unexpected": "hidden"
                 }))
             }),
         );
@@ -114,6 +115,12 @@ mod tests {
             .json()
             .await
             .unwrap();
+        assert!(map.get("redirectUrl").is_none());
+        assert!(map.get("unexpected").is_none());
+        for duplicate in ["playUri=first&playUri=second", "playUri=first&authToken=a&authToken=b"] {
+            let response = client.get(format!("{server}/map?{duplicate}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             map["metatags"],
             json!({

@@ -23,6 +23,63 @@ pub fn fits<T: DeserializeOwned>(v: &Value) -> bool {
     T::deserialize(v).is_ok()
 }
 
+/// A2 chooses a single answer. Keep only fields of that variant so a map cannot
+/// simultaneously act as a redirect when rendered by the browser or the HTML handler.
+pub(crate) fn map_answer(raw: &Value) -> Option<Value> {
+    if let Some(details) = map_fields(raw) {
+        return Some(details);
+    }
+    if let Ok(redirect) = RoomRedirect::deserialize(raw) {
+        return serde_json::to_value(redirect).ok();
+    }
+    if raw["type"] == "error" && raw["status"] == "error" && fits_room_access(raw) {
+        return serde_json::to_value(ErrorApiData::deserialize(raw).ok()?).ok();
+    }
+    None
+}
+
+fn map_fields(raw: &Value) -> Option<Value> {
+    let map = MapDetailsData::deserialize(raw).ok()?;
+    if let Some(url) = raw.get("wamUrl") {
+        reqwest::Url::parse(url.as_str()?).ok()?;
+    }
+    let mut result = serde_json::to_value(map).ok()?;
+    // Generated Option and Vec fields can lose explicit nulls and empty arrays.
+    // Use the same checked-in Zod schema to distinguish omission from these values.
+    static SCHEMA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        let mut schema: Value = serde_json::from_str(include_str!("../../../../tools/admin-answers.schema.json"))
+            .expect("valid generated Admin schema");
+        schema["definitions"]["MapDetailsData"].take()
+    });
+    restore_explicit_fields(raw, &mut result, &SCHEMA)?;
+    Some(result)
+}
+
+fn restore_explicit_fields(raw: &Value, parsed: &mut Value, schema: &Value) -> Option<()> {
+    let variants = schema["anyOf"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if raw.is_null() {
+        let nullable = schema["type"].as_array().is_some_and(|types| types.iter().any(|t| t == "null"))
+            || variants.iter().any(|v| v["type"] == "null");
+        return nullable.then_some(());
+    }
+    let shape = variants.iter().find(|v| v["type"] != "null").unwrap_or(schema);
+    if raw.as_array().is_some_and(Vec::is_empty) && shape["type"] == "array" {
+        *parsed = Value::Array(vec![]);
+    }
+    if let (Some(fields), Some(properties)) = (raw.as_object(), shape["properties"].as_object()) {
+        for (key, value) in fields {
+            if let Some(field) = properties.get(key) {
+                if field.as_object().is_some_and(serde_json::Map::is_empty) {
+                    parsed[key] = value.clone();
+                } else {
+                    restore_explicit_fields(value, &mut parsed[key], field)?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 /// A3's generated union is untagged and its literal discriminators became strings.
 /// An error body must never authorize a join just because its status says "ok".
 pub(crate) fn fits_room_access(v: &Value) -> bool {
@@ -52,6 +109,29 @@ pub(crate) fn fits_room_access(v: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn map_answers_choose_a_single_variant_and_validate_urls() {
+        let mixed = json!({"group":null,"metadata":{"custom":true},"cameraBackgrounds":[],"loadingLogo":null,
+                          "redirectUrl":"/wrong","metatags":{"title":"Office","manifestIcons":[],"extra":"ignored"}});
+        let map = map_answer(&mixed).unwrap();
+        assert!(map.get("redirectUrl").is_none());
+        assert!(map["metatags"].get("extra").is_none());
+        assert_eq!(map["metadata"], mixed["metadata"]);
+        assert_eq!(map.get("loadingLogo"), Some(&Value::Null));
+        assert_eq!(map["metatags"]["manifestIcons"], json!([]));
+        assert_eq!(map["cameraBackgrounds"], json!([]));
+        for bad in [
+            json!({"group":"g","wamUrl":"./room.wam"}),
+            json!({"group":"g","mapUrl":null}),
+            json!({"group":"g","enableChat":null}),
+        ] {
+            assert!(map_answer(&bad).is_none());
+        }
+        let redirect = json!({"group":"g","wamUrl":"invalid","redirectUrl":"/correct","ignored":1});
+        assert_eq!(map_answer(&redirect), Some(json!({"redirectUrl":"/correct"})));
+        assert_eq!(map_answer(&json!({"redirectUrl":"","ignored":1})), Some(json!({"redirectUrl":""})));
+    }
 
     #[test]
     fn room_access_errors_require_their_own_fields() {
