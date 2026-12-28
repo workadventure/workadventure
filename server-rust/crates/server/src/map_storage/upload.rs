@@ -120,7 +120,7 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
             .bytes()
             .await
             .map_err(failed)?;
-        if !Wam::parse(&bytes).is_some_and(|wam| wam.check().is_ok()) {
+        if Wam::parse(&bytes).is_none_or(|wam| wam.check().is_err()) {
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".into()));
         }
         return Ok(Template::Admin(bytes.to_vec()));

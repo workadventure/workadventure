@@ -16,7 +16,7 @@ type Bucket = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 // AWS SDK uploads can carry a checksum trailer in aws-chunked framing.
 fn payload(headers: &HeaderMap, mut body: &[u8]) -> Vec<u8> {
-    if !headers.get(header::CONTENT_ENCODING).is_some_and(|v| v == "aws-chunked") {
+    if headers.get(header::CONTENT_ENCODING).is_none_or(|v| v != "aws-chunked") {
         return body.to_vec();
     }
     let mut data = Vec::new();

@@ -45,7 +45,7 @@ impl Fixture {
             .route(
                 "/hook",
                 post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
-                    if !headers.get("authorization").is_some_and(|h| h == "hook-token") {
+                    if headers.get("authorization").is_none_or(|h| h != "hook-token") {
                         return StatusCode::UNAUTHORIZED;
                     }
                     send.send(body).unwrap();
