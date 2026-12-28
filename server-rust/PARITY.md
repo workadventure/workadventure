@@ -689,6 +689,11 @@ in order through extraction, template lookup, writes and room notifications. The
 `uploads_wait_for_earlier_templates_only_in_the_same_directory` holds a template response
 open while a separate directory completes its upload. This ordering is local to one process.
 
+Map storage uses the same MIME lookup for local responses and S3 writes. Map formats
+retain their JSON type. Other assets fall back to the `mime_guess` database, including
+`application/wasm` for WebAssembly modules. Unknown extensions use the stored S3 type
+when available, otherwise `application/octet-stream`.
+
 ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full archive
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
@@ -870,6 +875,10 @@ Rust builds may already have sorted entity keys. Recovering their original order
 
 ### Runtime configuration and compatibility
 
+Both servers wait for both players to stop before opening a proximity conversation.
+A player stopping next to someone walking by no longer starts audio for either player.
+Existing groups apply the same rule when picking up a new participant.
+
 Both servers enforce `MAX_PER_GROUP` before creating the first proximity pair. Zero and one
 disable bubbles. Two allows a pair and excludes a third participant. See
 `the_first_pair_obeys_the_bubble_capacity`, `a_full_bubble_lets_nobody_in` and
@@ -907,6 +916,10 @@ Queue memory budgets must fit in bytes. Invalid forwarded boolean flags, avatar 
 The combined server ignores the separate TypeScript back service's `HTTP_PORT` and `GRPC_PORT`.
 Use `SERVER_HTTP_PORT` (or `PUSHER_HTTP_PORT`) and `ROOM_API_PORT` for the public HTTP and Room API listeners.
 Rust rejects `MAX_SIMULTANEOUS_FS_READS=0` at startup because no file read could acquire a permit.
+
+Public `PUSHER_URL`, `FRONT_URL`, `ADMIN_URL`, `ICON_URL` and `CONTACT_URL` settings
+accept absolute URLs and paths starting with `/`. A bare path such as `pusher/` would
+resolve against the current room URL and fails validation at startup.
 
 Setting either `OPENID_CLIENT_ID` or `OPID_CLIENT_ID` requires a nonempty `PUSHER_URL`.
 Both login and logout callbacks use that public base, including its port and prefix.
