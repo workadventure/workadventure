@@ -37,11 +37,38 @@ pub struct EgressFile {
     pub duration_ms: i64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MicrophoneOutput {
+    Pending,
+    Failed,
+    Finished(Option<EgressFile>),
+}
+
+// Older workers reported a single file in the result union.
+#[allow(deprecated)]
+fn microphone_files(info: &proto::EgressInfo) -> &[proto::FileInfo] {
+    match (info.file_results.as_slice(), &info.result) {
+        ([], Some(proto::egress_info::Result::File(file))) => std::slice::from_ref(file),
+        (files, _) => files,
+    }
+}
+
+impl MicrophoneOutput {
+    fn from_info(info: &proto::EgressInfo) -> Self {
+        use proto::EgressStatus::*;
+        match info.status() {
+            EgressStarting | EgressActive | EgressEnding => Self::Pending,
+            EgressFailed | EgressAborted if !microphone_files(info).iter().any(|f| f.size > 0) => Self::Failed,
+            _ => Self::Finished(EgressFile::from_info(info)),
+        }
+    }
+}
+
 impl EgressFile {
     fn from_info(info: &proto::EgressInfo) -> Option<Self> {
         // Track egress includes worker startup. Prefer the Ogg timeline when LiveKit
         // reports it, keeping the job clock as a fallback for older workers.
-        if let [file] = info.file_results.as_slice()
+        if let [file] = microphone_files(info)
             && let Some(timing) = Self::from_nanos(file.started_at, file.ended_at)
         {
             return Some(timing);
@@ -158,14 +185,18 @@ impl Livekit {
         Ok(info.egress_id)
     }
 
-    pub async fn get_egress_file(&self, egress_id: &str) -> Result<Option<EgressFile>, String> {
+    pub(crate) async fn microphone_output(&self, egress_id: &str) -> Result<MicrophoneOutput, String> {
         let options =
             EgressListOptions { filter: EgressListFilter::Egress(egress_id.to_owned()), ..Default::default() };
         let items = EgressClient::with_api_key(&self.host, &self.key, &self.secret)
             .list_egress(options)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(items.iter().find(|item| item.egress_id == egress_id).and_then(EgressFile::from_info))
+        items
+            .iter()
+            .find(|item| item.egress_id == egress_id)
+            .map(MicrophoneOutput::from_info)
+            .ok_or_else(|| "unknown microphone egress".into())
     }
 
     pub async fn stop_egress(&self, egress_id: &str) -> Result<(), String> {
@@ -314,6 +345,38 @@ mod tests {
         assert_eq!(output.filepath, path);
         assert!(output.disable_manifest);
         assert_eq!(output.output, Some(proto::direct_file_output::Output::S3(s3)));
+    }
+
+    #[test]
+    fn only_a_confirmed_failure_without_a_file_discards_a_microphone() {
+        use proto::EgressStatus::*;
+        let mut info = proto::EgressInfo::default();
+        for status in [EgressStarting, EgressActive, EgressEnding] {
+            info.set_status(status);
+            assert_eq!(MicrophoneOutput::from_info(&info), MicrophoneOutput::Pending);
+        }
+        for status in [EgressComplete, EgressLimitReached] {
+            info.set_status(status);
+            assert_eq!(MicrophoneOutput::from_info(&info), MicrophoneOutput::Finished(None));
+        }
+        info.file_results.push(proto::FileInfo::default());
+        for status in [EgressFailed, EgressAborted] {
+            info.set_status(status);
+            info.file_results[0].size = 0;
+            assert_eq!(MicrophoneOutput::from_info(&info), MicrophoneOutput::Failed);
+            info.file_results[0].size = 512;
+            assert_eq!(MicrophoneOutput::from_info(&info), MicrophoneOutput::Finished(None));
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn an_aborted_legacy_job_can_still_have_a_recorded_file() {
+        let file = proto::FileInfo { size: 512, started_at: 1_000_000, ended_at: 4_000_000, ..Default::default() };
+        let mut info = proto::EgressInfo { result: Some(proto::egress_info::Result::File(file)), ..Default::default() };
+        info.set_status(proto::EgressStatus::EgressAborted);
+        let timing = EgressFile { started_at_ms: 1, ended_at_ms: 4, duration_ms: 3 };
+        assert_eq!(MicrophoneOutput::from_info(&info), MicrophoneOutput::Finished(Some(timing)));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use wa_core::space::SpaceUser;
 use wa_proto::messages::MicrophoneTrackPublishedMessage;
 
 use crate::AppState;
-use crate::livekit::{self, EgressFile, Livekit};
+use crate::livekit::{self, EgressFile, Livekit, MicrophoneOutput};
 use crate::redis_store::now_ms;
 use crate::s3::Bucket;
 
@@ -210,16 +210,18 @@ impl Meeting {
                 if tokio::time::timeout_at(stop_deadline, stop).await.is_err() {
                     tracing::warn!(egress_id = %recording.egress_id, "Microphone stop still pending at manifest lookup");
                 }
-                let timing =
-                    match tokio::time::timeout(Duration::from_secs(10), livekit.get_egress_file(&recording.egress_id))
-                        .await
-                    {
-                        Ok(Ok(timing)) => timing,
-                        _ => {
-                            tracing::warn!("Could not read microphone file timing");
-                            None
-                        }
-                    };
+                let output = recording.output(&livekit, shutdown.clone());
+                let timing = match tokio::time::timeout(Duration::from_secs(10), output).await {
+                    Ok(Ok(MicrophoneOutput::Failed)) => {
+                        tracing::warn!(egress_id = %recording.egress_id, "Microphone egress failed without a file");
+                        return None;
+                    }
+                    Ok(Ok(MicrophoneOutput::Finished(timing))) => timing,
+                    _ => {
+                        tracing::warn!(egress_id = %recording.egress_id, "Could not confirm microphone file timing");
+                        None
+                    }
+                };
                 Some(recording.track(self.session.opened_at_ms, timing))
             };
             let tracks: Vec<_> =
@@ -240,6 +242,21 @@ impl Meeting {
 }
 
 impl Recording {
+    async fn output(&self, livekit: &Livekit, mut shutdown: watch::Receiver<bool>) -> Result<MicrophoneOutput, String> {
+        // A short bubble can close before the worker finds the microphone. Its
+        // track lookup timeout can coincide with our 30-second manifest delay.
+        loop {
+            let output = livekit.microphone_output(&self.egress_id).await?;
+            if output != MicrophoneOutput::Pending {
+                return Ok(output);
+            }
+            tokio::select! {
+                _ = shutdown.wait_for(|closing| *closing) => return Ok(output),
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+    }
+
     fn track(&self, opened_at_ms: u64, timing: Option<EgressFile>) -> Value {
         let started = timing.as_ref().map_or(self.requested_at_ms, |f| f.started_at_ms.max(0) as u64);
         let publication = &self.mic.publication;
@@ -379,6 +396,41 @@ mod tests {
         .await
         .expect("shutdown must skip the normal 30-second delay");
         finish_stop.send(()).expect("slow stop should still be running");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_short_bubble_can_lose_its_microphone_while_egress_is_starting() {
+        use axum::{Router, routing::post};
+        use livekit_protocol::{EgressInfo, EgressStatus, ListEgressResponse};
+        use prost::Message;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let first = std::sync::Arc::new(AtomicBool::new(true));
+        let api = Router::new().route(
+            "/twirp/livekit.Egress/ListEgress",
+            post(move || {
+                let starting = first.swap(false, Ordering::Relaxed);
+                async move {
+                    let mut item = EgressInfo { egress_id: "EG_a".into(), ..Default::default() };
+                    item.set_status(if starting { EgressStatus::EgressStarting } else { EgressStatus::EgressFailed });
+                    ListEgressResponse { items: vec![item], ..Default::default() }.encode_to_vec()
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let livekit = Livekit { host, key: "test".into(), secret: "fixture".into() };
+        let recording = Recording {
+            file: "a.ogg".into(),
+            mic: microphone("TR_a"),
+            requested_at_ms: 1200,
+            egress_id: "EG_a".into(),
+        };
+        let (_sender, shutdown) = watch::channel(false);
+        let output = tokio::time::timeout(Duration::from_secs(5), recording.output(&livekit, shutdown)).await.unwrap();
+        assert_eq!(output.unwrap(), MicrophoneOutput::Failed);
         server.abort();
     }
 
