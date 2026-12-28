@@ -39,13 +39,18 @@ struct Meeting {
     session: OpenedSession,
     folder: String,
     active: HashMap<String, Active>,
-    recordings: Vec<JoinHandle<Option<Recording>>>,
+    recordings: Vec<JoinHandle<Option<StartedTrack>>>,
 }
 
 struct Active {
     track_sid: String,
     // Dropping the sender stops the egress, even if LiveKit hasn't returned its ID yet.
     stop: oneshot::Sender<()>,
+}
+
+struct StartedTrack {
+    recording: Recording,
+    stop: JoinHandle<()>,
 }
 
 struct Recording {
@@ -163,11 +168,16 @@ impl Meeting {
                         return None;
                     }
                 };
-            let _ = stop.await;
-            if let Err(error) = livekit.stop_egress(&egress_id).await {
-                tracing::debug!(%error, "Microphone egress may have ended with the track");
-            }
-            Some(Recording { file, mic, requested_at_ms, egress_id })
+            // Stopping is independent of collecting metadata. Even a start that completes
+            // after the manifest deadline still needs to stop its egress.
+            let recording = Recording { file, mic, requested_at_ms, egress_id: egress_id.clone() };
+            let stop = tokio::spawn(async move {
+                let _ = stop.await;
+                if let Err(error) = livekit.stop_egress(&egress_id).await {
+                    tracing::debug!(%error, "Microphone egress may have ended with the track");
+                }
+            });
+            Some(StartedTrack { recording, stop })
         }));
     }
 
@@ -180,19 +190,26 @@ impl Meeting {
         tokio::spawn(async move {
             // Normal closes allow LiveKit time to report timings. Shutdown has a shorter shared deadline.
             let _ = tokio::time::timeout(Duration::from_secs(30), shutdown.wait_for(|closing| *closing)).await;
-            let lookup = |task: JoinHandle<Option<Recording>>| async {
+            let lookup = |task: JoinHandle<Option<StartedTrack>>| async {
                 // A timeout detaches the task so a late start can still be stopped.
-                let Ok(result) = tokio::time::timeout(Duration::from_secs(10), task).await else {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+                let Ok(result) = tokio::time::timeout_at(deadline, task).await else {
                     tracing::warn!("Microphone recording did not finish before the manifest deadline");
                     return None;
                 };
-                let recording = match result {
+                let StartedTrack { recording, stop } = match result {
                     Ok(recording) => recording?,
                     Err(error) => {
                         tracing::warn!(%error, "Microphone recording task failed");
                         return None;
                     }
                 };
+                // On shutdown give LiveKit a moment to finalize the file. A slow stop
+                // continues in the background and cannot erase an acknowledged track.
+                let stop_deadline = deadline.min(tokio::time::Instant::now() + Duration::from_secs(1));
+                if tokio::time::timeout_at(stop_deadline, stop).await.is_err() {
+                    tracing::warn!(egress_id = %recording.egress_id, "Microphone stop still pending at manifest lookup");
+                }
                 let timing =
                     match tokio::time::timeout(Duration::from_secs(10), livekit.get_egress_file(&recording.egress_id))
                         .await
@@ -286,7 +303,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shutdown_wakes_pending_manifests_and_waits_for_uploads_from_closing_spaces() {
+    async fn shutdown_keeps_tracks_with_slow_stops_and_waits_for_manifest_uploads() {
         use crate::config::{Config, Env};
         use axum::{Router, body::Bytes, routing::put};
 
@@ -317,21 +334,25 @@ mod tests {
         let app = AppState::new(config);
         let bucket = Bucket::for_manifest(&app.config).unwrap();
         let livekit = Livekit { host, key: "test".into(), secret: "fixture".into() };
-        let recording = |id: &str| {
+        let recording = |id: &str, stop: JoinHandle<()>| {
             let mut recorder = AutoRecorder::new(&app, "world".into(), "room".into(), livekit.clone(), bucket.clone());
             recorder.session_changed(Some(&OpenedSession { event_id: id.to_owned(), ..session() }));
-            recorder.meeting.as_mut().unwrap().recordings.push(tokio::spawn(async {
-                Some(Recording {
-                    file: "a.ogg".into(),
-                    mic: microphone("TR_a"),
-                    requested_at_ms: 1200,
-                    egress_id: "EG_a".into(),
+            recorder.meeting.as_mut().unwrap().recordings.push(tokio::spawn(async move {
+                Some(StartedTrack {
+                    stop,
+                    recording: Recording {
+                        file: "a.ogg".into(),
+                        mic: microphone("TR_a"),
+                        requested_at_ms: 1200,
+                        egress_id: "EG_a".into(),
+                    },
                 })
             }));
             recorder
         };
-        let mut active = Some(recording("active"));
-        recording("previous").session_changed(None);
+        let (finish_stop, pending_stop) = oneshot::channel();
+        let mut active = Some(recording("active", tokio::spawn(async {})));
+        recording("previous", tokio::spawn(async move { pending_stop.await.unwrap() })).session_changed(None);
         let mut drain = std::pin::pin!(app.drain_recordings());
         tokio::time::timeout(Duration::from_secs(5), async {
             for id in ["previous", "active"] {
@@ -341,7 +362,11 @@ mod tests {
                 };
                 let text = String::from_utf8(body.to_vec()).unwrap();
                 assert!(text.contains(&format!(r#""meetingId": "{id}""#)));
-                assert!(text.contains("a.ogg"));
+                let manifest: Value = serde_json::from_str(&text).unwrap();
+                let track = &manifest["tracks"][0];
+                assert_eq!(track["file"], "a.ogg");
+                assert_eq!(track["egressId"], "EG_a");
+                assert_eq!(track["timesFromEgress"], false);
                 if let Some(mut recorder) = active.take() {
                     recorder.session_changed(None);
                 }
@@ -353,6 +378,7 @@ mod tests {
         })
         .await
         .expect("shutdown must skip the normal 30-second delay");
+        finish_stop.send(()).expect("slow stop should still be running");
         server.abort();
     }
 
