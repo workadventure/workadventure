@@ -708,6 +708,11 @@ on the original transport with a bounded timeout. The three TypeScript clients i
 the invitation check each observed a clean close with code 1000 and the original
 reason. The Rust regression is `peer_close_is_acknowledged_with_the_original_code_and_reason`.
 
+A resume can pass the initial lookup just as the session writer stops. Rust
+sends close code 1008 to both queued upgrades and those arriving after shutdown.
+`a_resume_racing_writer_shutdown_always_receives_a_policy_close` checks both
+cases over WebSockets.
+
 Frames expire at the retention deadline. Both servers reject a resume with code 1008
 if the client reports a future nonce or needs an expired frame, even if the entire
 history has expired. A client that already received everything can still resume.

@@ -35,6 +35,7 @@ const WS_PING_EVERY: Duration = Duration::from_secs(25);
 const APP_PING_EVERY: Duration = Duration::from_secs(80);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const INBOX_CAPACITY: usize = 256;
+const NOT_RETAINED: &str = "Cannot replace socket: previous connection not retained";
 
 #[derive(Clone, Copy)]
 struct WriterTiming {
@@ -94,6 +95,15 @@ enum WriterCmd {
     MissingClientFrame { generation: u64 },
     Attach { sink: WsSink, last_received: u32, reply: oneshot::Sender<Option<u64>> },
     Detach { generation: u64, reason: Disconnect },
+}
+
+impl WriterCmd {
+    fn reject_after_shutdown(self, send_timeout: Duration) {
+        if let Self::Attach { sink, reply, .. } = self {
+            spawn_close(sink, 1008, NOT_RETAINED, send_timeout);
+            let _ = reply.send(None);
+        }
+    }
 }
 
 pub struct Session {
@@ -229,7 +239,8 @@ impl Session {
         let (sink, stream) = socket.split();
         let sink: WsSink = Box::new(sink.sink_map_err(std::io::Error::other));
         let (reply, answer) = oneshot::channel();
-        if self.writer.send(WriterCmd::Attach { sink, last_received, reply }).await.is_err() {
+        if let Err(err) = self.writer.send(WriterCmd::Attach { sink, last_received, reply }).await {
+            err.0.reject_after_shutdown(SEND_TIMEOUT);
             return false;
         }
         let Ok(Some(generation)) = answer.await else { return false };
@@ -330,7 +341,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                             let refusal = if displaced || session.outbox.is_closed()
                                 || retention_deadline.is_some_and(|deadline| deadline <= Instant::now())
                             {
-                                Some("Cannot replace socket: previous connection not retained")
+                                Some(NOT_RETAINED)
                             } else if !store.can_resume_after(last_received, std::time::Instant::now()) {
                                 Some("Cannot replace socket: server is missing messages to replay")
                             } else {
@@ -438,6 +449,11 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
         }
     };
 
+    // Upgrades can outlive the registry lookup. Refuse queued sockets before closing the old transport.
+    commands.close();
+    while let Some(command) = commands.recv().await {
+        command.reject_after_shutdown(timing.send_timeout);
+    }
     if closed == CloseReason::SlowConsumer {
         METRICS.slow_consumers.inc();
         tracing::warn!(user = %session.info.user_uuid, "closing a slow consumer");
@@ -1105,6 +1121,27 @@ mod tests {
         let Some(Ok(WsMsg::Close(Some(frame)))) = frame else { panic!("expected close frame") };
         assert_eq!(u16::from(frame.code), 4000);
         assert!(frame.reason.contains("same browser tab"));
+    }
+
+    #[tokio::test]
+    async fn a_resume_racing_writer_shutdown_always_receives_a_policy_close() {
+        let (session, commands, _ended) = test_session(BatchTiming::DEFAULT);
+        let (queued, mut queued_client) = pair().await;
+        let (late, mut late_client) = pair().await;
+        let pending = session.resume(queued, 0);
+        tokio::pin!(pending);
+        use futures_util::FutureExt;
+        assert!(pending.as_mut().now_or_never().is_none());
+        assert_eq!(commands.len(), 1);
+
+        session.end();
+        let (original, _messages) = recording_sink();
+        writer(session.clone(), original, commands, short_timing()).await;
+
+        assert!(!pending.await);
+        assert!(!session.resume(late, 0).await);
+        assert_eq!(close_code(&mut queued_client).await, Some(1008));
+        assert_eq!(close_code(&mut late_client).await, Some(1008));
     }
 
     #[tokio::test]
