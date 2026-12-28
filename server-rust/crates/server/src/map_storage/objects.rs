@@ -7,6 +7,7 @@ use std::{io, sync::Arc, time::Duration};
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{BehaviorVersion, Builder, Credentials, Region, timeout::TimeoutConfig};
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
+use aws_sdk_s3::operation::head_object::HeadObjectOutput;
 use axum::http::StatusCode;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
@@ -47,6 +48,13 @@ fn timeouts(connect: Duration, request: Duration) -> TimeoutConfig {
     TimeoutConfig::builder().connect_timeout(connect).operation_timeout(request).read_timeout(request).build()
 }
 
+fn read_status(code: Option<u16>) -> StatusCode {
+    match code {
+        Some(code @ (304 | 404 | 416 | 500..=599)) => StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY),
+        _ => StatusCode::BAD_GATEWAY,
+    }
+}
+
 impl Objects {
     pub(super) fn from_config(config: &Config) -> Option<Self> {
         let get = |name: &str| config.raw.get(name).map(String::as_str).filter(|v| !v.is_empty());
@@ -83,6 +91,26 @@ impl Objects {
         })
     }
 
+    async fn read_permit(&self, path: &str) -> Result<(String, OwnedSemaphorePermit), StatusCode> {
+        let key = key(path).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if key.is_empty() || key.ends_with('/') {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok((key, permit))
+    }
+
+    pub(super) async fn head(&self, path: &str) -> Result<HeadObjectOutput, StatusCode> {
+        let (key, _permit) = self.read_permit(path).await?;
+        self.client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| read_status(e.raw_response().map(|r| r.status().as_u16())))
+    }
+
     /// The HTTP response stream must hold the permit until the body is consumed or dropped.
     pub(super) async fn fetch(
         &self,
@@ -90,11 +118,7 @@ impl Objects {
         range: Option<&str>,
         if_none_match: Option<&str>,
     ) -> Result<(GetObjectOutput, OwnedSemaphorePermit), StatusCode> {
-        let key = key(path).map_err(|_| StatusCode::BAD_REQUEST)?;
-        if key.is_empty() || key.ends_with('/') {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let permit = self.requests.clone().acquire_owned().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let (key, permit) = self.read_permit(path).await?;
         let response = self
             .client
             .get_object()
@@ -104,12 +128,7 @@ impl Objects {
             .set_if_none_match(if_none_match.map(str::to_owned))
             .send()
             .await
-            .map_err(|e| match e.raw_response().map(|r| r.status().as_u16()) {
-                Some(code @ (304 | 404 | 416 | 500..=599)) => {
-                    StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY)
-                }
-                _ => StatusCode::BAD_GATEWAY,
-            })?;
+            .map_err(|e| read_status(e.raw_response().map(|r| r.status().as_u16())))?;
         Ok((response, permit))
     }
 

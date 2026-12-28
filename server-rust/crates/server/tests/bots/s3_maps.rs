@@ -68,14 +68,26 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
         Method::GET if key == "denied.wam" => {
             (StatusCode::FORBIDDEN, "<Error><Code>AccessDenied</Code></Error>").into_response()
         }
-        Method::GET => {
+        Method::HEAD | Method::GET => {
             let Some(bytes) = objects.get(key) else {
                 return (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response();
             };
+            if key == "head-only.mp4" && method == Method::GET {
+                return StatusCode::FORBIDDEN.into_response();
+            }
             if headers.get(header::IF_NONE_MATCH).is_some_and(|v| v == "\"fixture\"") {
                 return StatusCode::NOT_MODIFIED.into_response();
             }
-            ([(header::ETAG, "\"fixture\""), (header::CONTENT_TYPE, "application/json")], bytes.clone()).into_response()
+            let metadata = [
+                (header::ETAG, "\"fixture\""),
+                (header::LAST_MODIFIED, "Wed, 21 Oct 2015 07:28:00 GMT"),
+                (header::CONTENT_TYPE, "application/json"),
+            ];
+            if method == Method::GET && headers.get(header::RANGE).is_some_and(|v| v == "bytes=1-2") {
+                return (StatusCode::PARTIAL_CONTENT, metadata, [(header::CONTENT_RANGE, "bytes 1-2/4")], "bc")
+                    .into_response();
+            }
+            (metadata, bytes.clone()).into_response()
         }
         Method::DELETE if key == "partial/z.wam" => StatusCode::FORBIDDEN.into_response(),
         Method::DELETE => {
@@ -261,6 +273,84 @@ async fn s3_map_list_keeps_readable_maps_when_one_object_is_denied() {
     let list: Value = response.json().await.unwrap();
     assert_eq!(list["maps"].as_object().unwrap().len(), 1);
     assert_eq!(list["maps"]["office.wam"]["metadata"]["name"], "Office");
+}
+
+#[tokio::test]
+async fn s3_head_reads_only_metadata_and_applies_conditions_before_ranges() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("head-only.mp4".into(), b"abcd".to_vec());
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let url = format!("{maps}/head-only.mp4");
+    let head = http.head(&url).header(header::RANGE, "bytes=1-2").send().await.unwrap();
+    assert_eq!(head.status(), 206);
+    assert_eq!(head.headers()[header::CONTENT_RANGE], "bytes 1-2/4");
+    assert_eq!(head.headers()[header::CONTENT_LENGTH], "2");
+    assert_eq!(head.headers()[header::CONTENT_TYPE], "video/mp4");
+    let date = head.headers()[header::LAST_MODIFIED].clone();
+    assert!(head.bytes().await.unwrap().is_empty());
+    let stale = http.head(&url).header(header::RANGE, "bytes=10-").send().await.unwrap();
+    assert_eq!(stale.status(), 416);
+    assert_eq!(stale.headers()[header::CONTENT_RANGE], "bytes */4");
+    assert_eq!(stale.headers()[header::CACHE_CONTROL], "no-store");
+    let cached = http
+        .head(&url)
+        .header(header::RANGE, "bytes=10-")
+        .header(header::IF_MODIFIED_SINCE, date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cached.status(), 304);
+    assert_eq!(cached.headers()[header::ETAG], "\"fixture\"");
+}
+
+#[tokio::test]
+async fn s3_merges_adjacent_ranges_but_serves_disjoint_ranges_in_full() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("movie.mp4".into(), b"abcd".to_vec());
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let url = format!("{maps}/movie.mp4");
+    for method in [Method::HEAD, Method::GET] {
+        let response = http.request(method.clone(), &url).header(header::RANGE, "bytes=2-2,1-1").send().await.unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 1-2/4");
+        if method == Method::GET {
+            assert_eq!(response.bytes().await.unwrap(), "bc");
+        }
+    }
+    let response = http.get(&url).header(header::RANGE, "bytes=0-0,3-3").send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.bytes().await.unwrap(), "abcd");
+}
+
+#[tokio::test]
+async fn s3_resumes_only_the_matching_version_and_returns_the_whole_replacement() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("movie.mp4".into(), b"abcd".to_vec());
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let url = format!("{maps}/movie.mp4");
+    let date = "Wed, 21 Oct 2015 07:28:00 GMT";
+    for validator in ["\"fixture\"", date] {
+        let response =
+            http.get(&url).header(header::RANGE, "bytes=1-2").header(header::IF_RANGE, validator).send().await.unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.headers()[header::LAST_MODIFIED], date);
+        assert_eq!(response.bytes().await.unwrap(), "bc");
+    }
+    for validator in ["W/\"fixture\"", "\"old\"", "Wed, 21 Oct 2015 07:27:59 GMT"] {
+        let response =
+            http.get(&url).header(header::RANGE, "bytes=1-2").header(header::IF_RANGE, validator).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.bytes().await.unwrap(), "abcd");
+    }
+    assert_eq!(http.get(&url).header(header::IF_MODIFIED_SINCE, date).send().await.unwrap().status(), 304);
+    let response = http
+        .get(&url)
+        .header(header::IF_MODIFIED_SINCE, date)
+        .header(header::IF_NONE_MATCH, "\"old\"")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
 }
 
 #[tokio::test]

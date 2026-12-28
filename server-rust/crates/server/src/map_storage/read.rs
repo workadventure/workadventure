@@ -104,16 +104,15 @@ fn byte_span(spec: &str, len: usize) -> Option<(usize, usize)> {
     (start <= end).then_some((start, end))
 }
 
-/// Our disk ETag is weak, so only the exact Last-Modified date can validate If-Range.
-/// For S3 the object's validators are unknown until after the request.
-fn requested_range<'a>(headers: &'a HeaderMap, last_modified: Option<&HeaderValue>) -> Option<&'a str> {
+/// If-Range requires a strong ETag or the exact Last-Modified date.
+fn requested_range<'a>(headers: &'a HeaderMap, current: &HeaderMap) -> Option<&'a str> {
     let range = headers.get(header::RANGE)?.to_str().ok()?;
-    let values = headers.get_all(header::IF_RANGE);
-    let mut validators = values.iter();
-    if let Some(value) = validators.next()
-        && (Some(value) != last_modified || validators.next().is_some())
-    {
-        return None;
+    let mut validators = headers.get_all(header::IF_RANGE).iter();
+    if let Some(value) = validators.next() {
+        let strong = value.as_bytes().starts_with(b"\"") && Some(value) == current.get(header::ETAG);
+        if validators.next().is_some() || (!strong && Some(value) != current.get(header::LAST_MODIFIED)) {
+            return None;
+        }
     }
     Some(range)
 }
@@ -167,30 +166,51 @@ fn request_tags(headers: &HeaderMap) -> Option<String> {
     (!tags.is_empty()).then_some(tags)
 }
 
-fn object_response(path: &str, tags: Option<&str>, object: GetObjectOutput, permit: OwnedSemaphorePermit) -> Response {
-    let mut response = Response::new(Body::empty());
-    for (name, value) in [(header::ETAG, object.e_tag()), (header::EXPIRES, object.expires_string())] {
+fn object_headers(
+    path: &str,
+    etag: Option<&str>,
+    expires: Option<&str>,
+    modified: Option<&DateTime>,
+    mime: Option<&str>,
+) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    for (name, value) in [(header::ETAG, etag), (header::EXPIRES, expires)] {
         if let Some(value) = value.and_then(|v| HeaderValue::from_str(v).ok()) {
-            response.headers_mut().insert(name, value);
+            h.insert(name, value);
         }
     }
-    // Some providers ignore a list of ETags. Dropping the unread body also releases its permit.
-    if tags.is_some_and(|list| list.split(',').map(str::trim).any(|tag| tag == "*" || Some(tag) == object.e_tag())) {
+    if let Some(date) = modified.and_then(http_date) {
+        h.insert(header::LAST_MODIFIED, date);
+    }
+    let inferred = content_type(path);
+    let mime = if inferred == "application/octet-stream" { mime.unwrap_or(inferred) } else { inferred };
+    if let Ok(value) = HeaderValue::from_str(mime) {
+        h.insert(header::CONTENT_TYPE, value);
+    }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h
+}
+
+fn http_date(time: &DateTime) -> Option<HeaderValue> {
+    let date = DateTime::from_secs(time.secs()).fmt(DateTimeFormat::HttpDate).ok()?;
+    HeaderValue::from_str(&date).ok()
+}
+
+fn object_response(path: &str, headers: &HeaderMap, object: GetObjectOutput, permit: OwnedSemaphorePermit) -> Response {
+    let mut response = Response::new(Body::empty());
+    let h = response.headers_mut();
+    *h = object_headers(path, object.e_tag(), object.expires_string(), object.last_modified(), object.content_type());
+    // Some providers ignore lists of ETags. Check the returned version before streaming.
+    if not_modified(headers, h, object.last_modified()) {
         *response.status_mut() = StatusCode::NOT_MODIFIED;
         return response;
     }
-    let mime = content_type(path);
-    let mime = if mime == "application/octet-stream" { object.content_type().unwrap_or(mime) } else { mime };
-    if let Ok(value) = HeaderValue::from_str(mime) {
-        response.headers_mut().insert(header::CONTENT_TYPE, value);
-    }
     if let Some(len) = object.content_length().filter(|n| *n >= 0) {
-        response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(len as u64));
+        h.insert(header::CONTENT_LENGTH, HeaderValue::from(len as u64));
     }
-    response.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Some(range) = object.content_range().and_then(|v| HeaderValue::from_str(v).ok()) {
+        h.insert(header::CONTENT_RANGE, range);
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
-        response.headers_mut().insert(header::CONTENT_RANGE, range);
     }
     let chunks = stream::unfold((object.body, permit), |(mut body, permit)| async move {
         let chunk = body.next().await?;
@@ -202,9 +222,10 @@ fn object_response(path: &str, tags: Option<&str>, object: GetObjectOutput, perm
 
 /// If-None-Match takes precedence over If-Modified-Since, including when no tag matches.
 /// HTTP dates have second precision even when the filesystem records subsecond writes.
-fn disk_not_modified(headers: &HeaderMap, etag: Option<&HeaderValue>, modified: Option<std::time::SystemTime>) -> bool {
+fn not_modified(headers: &HeaderMap, metadata: &HeaderMap, modified: Option<&DateTime>) -> bool {
     if headers.contains_key(header::IF_NONE_MATCH) {
-        let current = etag.and_then(|v| v.to_str().ok()).map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
+        let current =
+            metadata.get(header::ETAG).and_then(|v| v.to_str().ok()).map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
         return request_tags(headers)
             .is_some_and(|tags| tags == "*" || tags.split(',').map(str::trim).any(|tag| Some(tag) == current));
     }
@@ -213,7 +234,95 @@ fn disk_not_modified(headers: &HeaderMap, etag: Option<&HeaderValue>, modified: 
     let Some(date) = values.next().and_then(|v| v.to_str().ok()) else { return false };
     values.next().is_none()
         && DateTime::from_str(date, DateTimeFormat::HttpDate)
-            .is_ok_and(|since| modified.is_some_and(|time| DateTime::from(time).secs() <= since.secs()))
+            .is_ok_and(|since| modified.is_some_and(|time| time.secs() <= since.secs()))
+}
+
+fn range_headers(h: &mut HeaderMap, range: Ranged, len: usize) -> (StatusCode, usize) {
+    let (status, size, content_range) = match range {
+        Ranged::Whole => (StatusCode::OK, len, None),
+        Ranged::Part(start, end) => {
+            (StatusCode::PARTIAL_CONTENT, end - start + 1, Some(format!("bytes {start}-{end}/{len}")))
+        }
+        Ranged::Unsatisfiable => {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            (StatusCode::RANGE_NOT_SATISFIABLE, 0, Some(format!("bytes */{len}")))
+        }
+    };
+    if let Some(value) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
+        h.insert(header::CONTENT_RANGE, value);
+    }
+    (status, size)
+}
+
+async fn select_object(
+    objects: &super::objects::Objects,
+    path: &str,
+    headers: &HeaderMap,
+) -> Result<(Response, Ranged), StatusCode> {
+    let object = objects.head(path).await?;
+    let mut h =
+        object_headers(path, object.e_tag(), object.expires_string(), object.last_modified(), object.content_type());
+    if not_modified(headers, &h, object.last_modified()) {
+        return Ok(((StatusCode::NOT_MODIFIED, h).into_response(), Ranged::Whole));
+    }
+    let len = object.content_length().and_then(|n| usize::try_from(n).ok()).ok_or(StatusCode::BAD_GATEWAY)?;
+    let range = requested_range(headers, &h).map_or(Ranged::Whole, |r| byte_range(r, len));
+    let (status, size) = range_headers(&mut h, range, len);
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size as u64));
+    Ok(((status, h).into_response(), range))
+}
+
+async fn serve_object(
+    objects: &super::objects::Objects,
+    path: &str,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<Response, StatusCode> {
+    let tags = request_tags(headers);
+    let raw = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).filter(|r| r.starts_with("bytes="));
+    // S3 only accepts one range. Merge adjacent spans using the object's actual size.
+    let mut expected_span = None;
+    let merged;
+    let range = if method == Method::HEAD || raw.is_some_and(|r| r.contains(',')) {
+        let (head, selected) = select_object(objects, path, headers).await?;
+        if method == Method::HEAD || !head.status().is_success() {
+            return Ok(head);
+        }
+        if let Ranged::Part(start, end) = selected {
+            expected_span = head.headers().get(header::CONTENT_RANGE).cloned();
+            merged = format!("bytes={start}-{end}");
+            Some(merged.as_str())
+        } else {
+            None
+        }
+    } else {
+        raw
+    };
+    if let Some(range) = range {
+        match objects.fetch(path, Some(range), tags.as_deref()).await {
+            Ok((object, permit)) => {
+                let response = object_response(path, headers, object, permit);
+                if response.status() != StatusCode::PARTIAL_CONTENT
+                    || (requested_range(headers, response.headers()).is_some()
+                        && expected_span
+                            .as_ref()
+                            .is_none_or(|span| Some(span) == response.headers().get(header::CONTENT_RANGE)))
+                {
+                    return Ok(response);
+                }
+                // Drop the stale slice and its permit before fetching the complete replacement.
+            }
+            Err(StatusCode::RANGE_NOT_SATISFIABLE) => {
+                let (head, _) = select_object(objects, path, headers).await?;
+                if matches!(head.status(), StatusCode::NOT_MODIFIED | StatusCode::RANGE_NOT_SATISFIABLE) {
+                    return Ok(head);
+                }
+            }
+            Err(status) => return Err(status),
+        }
+    }
+    let (object, permit) = objects.fetch(path, None, tags.as_deref()).await?;
+    Ok(object_response(path, headers, object, permit))
 }
 
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Method, headers: &HeaderMap) -> Response {
@@ -245,10 +354,9 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
             .unwrap_or_else(|| "public, s-max-age=10".into())
     };
     if let Some(objects) = &state.storage.objects {
-        let range = requested_range(headers, None).filter(|r| r.starts_with("bytes=") && !r.contains(','));
-        let tags = request_tags(headers);
-        let mut response = match objects.fetch(path, range, tags.as_deref()).await {
-            Ok((object, permit)) => object_response(path, tags.as_deref(), object, permit),
+        let mut response = match serve_object(objects, path, method, headers).await {
+            Ok(response) if response.status() == StatusCode::RANGE_NOT_SATISFIABLE => return response,
+            Ok(response) => response,
             Err(StatusCode::NOT_FOUND) => return not_found(),
             Err(StatusCode::NOT_MODIFIED) => StatusCode::NOT_MODIFIED.into_response(),
             Err(status) => return (status, [(header::CACHE_CONTROL, "no-store")]).into_response(),
@@ -270,10 +378,8 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
     let etag = modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|age| HeaderValue::from_str(&format!("W/\"{:x}-{:x}\"", meta.len(), age.as_millis())).ok());
-    let last_modified = modified
-        .map(|time| DateTime::from_secs(DateTime::from(time).secs()))
-        .and_then(|time| time.fmt(DateTimeFormat::HttpDate).ok())
-        .and_then(|date| HeaderValue::from_str(&date).ok());
+    let modified = modified.map(DateTime::from);
+    let last_modified = modified.as_ref().and_then(http_date);
     let mut response = Response::new(Body::empty());
     let h = response.headers_mut();
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
@@ -286,25 +392,13 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
     if let Some(value) = last_modified {
         h.insert(header::LAST_MODIFIED, value);
     }
-    if matches!(*method, Method::GET | Method::HEAD) && disk_not_modified(headers, h.get(header::ETAG), modified) {
+    if matches!(*method, Method::GET | Method::HEAD) && not_modified(headers, h, modified.as_ref()) {
         *response.status_mut() = StatusCode::NOT_MODIFIED;
         return response;
     }
-    let range = requested_range(headers, h.get(header::LAST_MODIFIED)).map_or(Ranged::Whole, |r| byte_range(r, len));
+    let range = requested_range(headers, h).map_or(Ranged::Whole, |r| byte_range(r, len));
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(path)));
-    let (status, size, content_range) = match range {
-        Ranged::Whole => (StatusCode::OK, len, None),
-        Ranged::Part(start, end) => {
-            (StatusCode::PARTIAL_CONTENT, end - start + 1, Some(format!("bytes {start}-{end}/{len}")))
-        }
-        Ranged::Unsatisfiable => {
-            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            (StatusCode::RANGE_NOT_SATISFIABLE, 0, Some(format!("bytes */{len}")))
-        }
-    };
-    if let Some(value) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
-        h.insert(header::CONTENT_RANGE, value);
-    }
+    let (status, size) = range_headers(h, range, len);
     if method == Method::HEAD {
         h.insert(header::CONTENT_LENGTH, HeaderValue::from(size as u64));
     } else if range != Ranged::Unsatisfiable {
@@ -472,7 +566,7 @@ mod tests {
                 .build()
         };
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/audio.custom", None, file(), permit);
+        let response = object_response("/audio.custom", &HeaderMap::new(), file(), permit);
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/example");
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
@@ -481,7 +575,7 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), 3).await.unwrap();
         assert_eq!(&bytes[..], &[1, 2, 3]);
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/scene.tmj", None, file(), permit);
+        let response = object_response("/scene.tmj", &HeaderMap::new(), file(), permit);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json; charset=utf-8");
         drop(response);
         assert_eq!(capacity.available_permits(), 1);
@@ -496,7 +590,7 @@ mod tests {
         let capacity = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
         let object = GetObjectOutput::builder().e_tag(r#""current""#).content_length(12).build();
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/scene.tmj", tags.as_deref(), object, permit);
+        let response = object_response("/scene.tmj", &headers, object, permit);
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(response.headers()[header::ETAG], r#""current""#);
         assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
@@ -600,9 +694,9 @@ mod tests {
         let current = response.headers()[header::LAST_MODIFIED].clone();
         let weak = response.headers()[header::ETAG].clone();
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=2-6"));
-        assert_eq!(requested_range(&headers, None), Some("bytes=2-6"));
+        assert_eq!(requested_range(&headers, &HeaderMap::new()), Some("bytes=2-6"));
         headers.insert(header::IF_RANGE, current);
-        assert_eq!(requested_range(&headers, None), None);
+        assert_eq!(requested_range(&headers, &HeaderMap::new()), None);
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=-4096"));
         let suffix = serve(&state, path, path, &Method::GET, &headers).await;
         assert_eq!(suffix.status(), StatusCode::PARTIAL_CONTENT);
