@@ -319,6 +319,9 @@ the remaining fields. The affected key needs to be repaired before its writes ca
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
 Redis and LiveKit services on random loopback ports and runs the opt-in tests. A raw empty room
 variable deletes the Redis field. The JSON string `""` remains a stored value.
+Room API reads and subscriptions return an empty protobuf Value for deletion, an explicit
+NullValue for JSON `null` and `DATA_LOSS` for malformed JSON. A client must resubscribe
+after a gRPC stream error.
 
 Run `npx playwright test variables.spec.ts --workers=1 --project=chromium` from `tests/` only on a
 dedicated Compose stack with the workflow's `OVERRIDE_DOCKER_COMPOSE` settings. The storage test
@@ -331,6 +334,9 @@ For WebSocket coverage, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa
 
 Room defaults follow the last declaration of each name, including its visibility and any omission
 of a previous default. Writing an integral Tiled float through the Room API leaves an equal value unchanged.
+A non-boolean `persist` or non-string `readableBy` or `writableBy` rejects the declarations.
+An initial failure skips Redis restoration. A failed refresh keeps the last valid permissions
+and values. Joining clients receive a map warning.
 
 A refresh keeps transient values only when the resolved map and the declaration are unchanged.
 Rust also preserves them when a refused write triggers a reload of the same map. A changed
@@ -340,6 +346,9 @@ queue during a variable reload. A cancelled refresh releases waiting requests.
 A logged-in player joins only after both configured player hashes have loaded. An unreadable room
 override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
 the reads. Cleanup removes an expired field only if its encoded value still matches the snapshot.
+`PLAYER_VARIABLES_MAX_TTL` accepts fractional seconds at millisecond precision for both scopes.
+A negative or omitted limit leaves the requested TTL unchanged. The Redis test
+`fractional_ttl_caps_both_scopes_on_a_fresh_login` verifies expiry across logins.
 The isolated Redis tests exercise a failed read of either hash, recovery and mixed deadlines.
 
 If a same-map refresh cannot read Redis, unchanged persisted declarations retain their last
