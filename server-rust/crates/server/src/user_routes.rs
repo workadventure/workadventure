@@ -9,6 +9,8 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::admin_api::SaveError;
+use crate::error::{ApiError, ErrorReport};
 use crate::jwt;
 
 pub fn routes() -> Router<AppState> {
@@ -32,59 +34,144 @@ fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<(String, bool)
     Ok((claims.identifier, claims.access_token.is_some_and(|token| !token.is_empty())))
 }
 
-/// Saved by the admin when it has the capability and the user is logged in; 204 otherwise too.
-async fn save(
-    state: &AppState,
-    headers: &HeaderMap,
-    body: &[u8],
-    capability: &str,
-    path: &str,
-    field: &str,
-    valid: fn(&Value) -> bool,
-) -> Response {
+#[derive(Clone, Copy)]
+enum Choice {
+    Name,
+    Textures,
+    Companion,
+}
+
+impl Choice {
+    fn field(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Textures => "textures",
+            Self::Companion => "texture",
+        }
+    }
+
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::Name => "/api/save-name",
+            Self::Textures => "/api/save-textures",
+            Self::Companion => "/api/save-companion-texture",
+        }
+    }
+
+    fn capability(self) -> &'static str {
+        match self {
+            Self::Name => "api/save-name",
+            Self::Textures | Self::Companion => "api/save-textures",
+        }
+    }
+
+    fn validate(self, body: &Value) -> Vec<String> {
+        let mut errors = Vec::new();
+        let field = self.field();
+        match (self, body.get(field)) {
+            (_, None) => errors.push(format!("Parameter {field}: Required")),
+            (Self::Companion, Some(Value::Null)) => {}
+            (Self::Textures, Some(Value::Array(items))) => {
+                for (i, item) in items.iter().enumerate() {
+                    if !item.is_string() {
+                        errors.push(type_error(&format!("{field},{i}"), "string", item));
+                    }
+                }
+            }
+            (Self::Textures, Some(item)) => errors.push(type_error(field, "array", item)),
+            (_, Some(item)) if !item.is_string() => errors.push(type_error(field, "string", item)),
+            _ => {}
+        }
+        match body.get("roomUrl") {
+            None => errors.push("Parameter roomUrl: Required".to_owned()),
+            Some(room) if !room.is_string() => errors.push(type_error("roomUrl", "string", room)),
+            _ => {}
+        }
+        errors
+    }
+}
+
+fn type_error(field: &str, expected: &str, value: &Value) -> String {
+    let received = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    format!("Parameter {field}: Expected {expected}, received {received}")
+}
+
+fn choice_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    let form = headers.get(header::CONTENT_TYPE).and_then(|h| h.to_str().ok()).is_some_and(|h| {
+        h.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/x-www-form-urlencoded")
+    });
+    if !form {
+        return serde_json::from_slice(bytes);
+    }
+    let mut body = json!({});
+    for (key, value) in form_urlencoded::parse(bytes) {
+        let field = &mut body[key.as_ref()];
+        let next = Value::String(value.into_owned());
+        match field {
+            Value::Null => *field = next,
+            Value::Array(items) => items.push(next),
+            _ => *field = Value::Array(vec![field.take(), next]),
+        }
+    }
+    Ok(body)
+}
+
+fn save_failure(path: &str, error: SaveError) -> Response {
+    let response = match error {
+        SaveError::Refused { status, public_error: Some(body) } => (status, axum::Json(body)).into_response(),
+        SaveError::Refused { status, public_error: None } => {
+            let code = status.as_u16();
+            (status, format!("An error occurred: {code} Request failed with status code {code}")).into_response()
+        }
+        SaveError::Request | SaveError::UnexpectedStatus => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let report = ErrorReport::new(
+        "ProfileSaveError",
+        format!("{path} failed with status {}", response.status().as_u16()),
+        "pusher.error",
+    );
+    ApiError::new(response, report).into_response()
+}
+
+async fn save(state: &AppState, headers: &HeaderMap, bytes: &[u8], choice: Choice) -> Response {
     let (identifier, logged) = match authenticated(state, headers) {
         Ok(who) => who,
         Err(refused) => return (StatusCode::UNAUTHORIZED, refused).into_response(),
     };
-    let Ok(body) = serde_json::from_slice::<Value>(body) else {
+    let Ok(body) = choice_body(headers, bytes) else {
         return (StatusCode::BAD_REQUEST, "Invalid body").into_response();
     };
-    let (Some(room), Some(value)) = (body["roomUrl"].as_str(), body.get(field)) else {
-        return (StatusCode::BAD_REQUEST, axum::Json(json!([format!("Parameter {field} or roomUrl: Required")])))
-            .into_response();
-    };
-    if !valid(value) {
-        return (StatusCode::BAD_REQUEST, axum::Json(json!([format!("Invalid parameter {field}")]))).into_response();
+    let errors = choice.validate(&body);
+    if !errors.is_empty() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
-    if let Some(admin) = state.admin.as_ref().filter(|a| a.capabilities.get(capability).is_some())
-        && logged
-    {
-        let sent = json!({"playUri": room, "userIdentifier": identifier, (field): value});
-        if let Err(e) = admin.save(path, sent).await {
-            tracing::error!(error = %e, path, "the admin did not save");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    if logged && let Some(admin) = state.admin.as_ref().filter(|a| a.capabilities.get(choice.capability()).is_some()) {
+        let field = choice.field();
+        let sent = json!({"playUri": body["roomUrl"], "userIdentifier": identifier, (field): body[field]});
+        if let Err(error) = admin.save(choice.endpoint(), sent).await {
+            return save_failure(choice.endpoint(), error);
         }
     }
     StatusCode::NO_CONTENT.into_response()
 }
 
 async fn save_name(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, "api/save-name", "/api/save-name", "name", Value::is_string).await
+    save(&state, &headers, &body, Choice::Name).await
 }
 
 async fn save_textures(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, "api/save-textures", "/api/save-textures", "textures", |v| {
-        v.as_array().is_some_and(|items| items.iter().all(Value::is_string))
-    })
-    .await
+    save(&state, &headers, &body, Choice::Textures).await
 }
 
-/// No capability of its own: the textures' one.
 async fn save_companion(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, "api/save-textures", "/api/save-companion-texture", "texture", |v| {
-        v.is_null() || v.is_string()
-    })
-    .await
+    save(&state, &headers, &body, Choice::Companion).await
 }
 
 /// A4 uses the pusher host, not the proxy headers used for map-storage uploads.

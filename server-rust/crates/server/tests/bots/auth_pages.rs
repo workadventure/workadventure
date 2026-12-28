@@ -313,8 +313,24 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
             move |axum::extract::Path(action): axum::extract::Path<String>,
                   headers: axum::http::HeaderMap,
                   axum::Json(body): axum::Json<Value>| async move {
-                tx.send((action, headers["authorization"].clone(), body)).unwrap();
-                axum::http::StatusCode::NO_CONTENT
+                use axum::http::StatusCode;
+                use axum::response::IntoResponse;
+                match body["name"].as_str() {
+                    Some("forbidden") => (
+                        StatusCode::FORBIDDEN,
+                        axum::Json(json!({
+                            "status":"error","type":"error","code":"NAME_DENIED","title":"Forbidden",
+                            "subtitle":"Choose another name","details":"Try again","private":"omit"
+                        })),
+                    )
+                        .into_response(),
+                    Some("missing") => (StatusCode::NOT_FOUND, "internal diagnostics").into_response(),
+                    Some("unexpected") => StatusCode::OK.into_response(),
+                    _ => {
+                        tx.send((action, headers["authorization"].clone(), body)).unwrap();
+                        StatusCode::NO_CONTENT.into_response()
+                    }
+                }
             },
         ),
     );
@@ -336,6 +352,42 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
         create("test", Claims { identifier: "alice".into(), access_token: Some(access.into()), ..Default::default() })
     };
     let room = "https://play.test/@/org/world/map";
+    let request = |route: &str| http.post(format!("{server}/{route}")).header("Authorization", token("logged"));
+    for (route, form, field, expected) in [
+        ("save-name", "name=Ana+%26+Bob", "name", json!("Ana & Bob")),
+        ("save-textures", "textures=blue&textures=green", "textures", json!(["blue", "green"])),
+        ("save-companion-texture", "texture=cat", "texture", json!("cat")),
+    ] {
+        let response = request(route)
+            .header("content-type", "application/x-www-form-urlencoded; charset=UTF-8")
+            .body(format!("roomUrl={room}&{form}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 204);
+        let (_, _, body) = calls.try_recv().unwrap();
+        assert_eq!(body, json!({"playUri":room,"userIdentifier":"alice",(field):expected}));
+    }
+    let bad = request("save-textures").json(&json!({"textures":["blue",false]})).send().await.unwrap();
+    assert_eq!(bad.status(), 400);
+    assert_eq!(
+        bad.json::<Value>().await.unwrap(),
+        json!(["Parameter textures,1: Expected string, received boolean", "Parameter roomUrl: Required"])
+    );
+    let save = |name: &str| request("save-name").json(&json!({"roomUrl":room,"name":name}));
+    let refused = save("forbidden").send().await.unwrap();
+    assert_eq!(refused.status(), 403);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap(),
+        json!({
+            "status":"error","type":"error","code":"NAME_DENIED","title":"Forbidden",
+            "subtitle":"Choose another name","details":"Try again"
+        })
+    );
+    let missing = save("missing").send().await.unwrap();
+    assert_eq!(missing.status(), 404);
+    assert_eq!(missing.text().await.unwrap(), "An error occurred: 404 Request failed with status code 404");
+    assert_eq!(save("unexpected").send().await.unwrap().status(), 500);
     for (action, field, valid, invalid) in [
         ("save-name", "name", json!("Alice"), json!(42)),
         ("save-textures", "textures", json!(["blue", "green"]), json!(["blue", false])),

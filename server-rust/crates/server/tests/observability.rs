@@ -94,12 +94,13 @@ fn raw(pairs: &[(&str, String)]) -> Env {
 }
 
 #[tokio::test]
-async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
+async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_details() {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sink_address = sink_listener.local_addr().unwrap();
     let sink = Router::new()
         .route("/api/42/envelope/", post(capture))
+        .route("/api/save-name", post(|| async { (StatusCode::FORBIDDEN, "private-diagnostic") }))
         .route("/api/woka/list", get(|| async { Json(json!({"unexpected":"private-data"})) }))
         .route("/api/companion/list", get(|| async { (StatusCode::BAD_GATEWAY, "private-data") }))
         .with_state(captures.clone());
@@ -114,7 +115,7 @@ async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
     state.admin = Some(wa_server::admin_api::AdminApi::with(
         &format!("http://{sink_address}"),
         "private-admin",
-        json!({"api/woka/list":"v1","api/companion/list":"v1"}),
+        json!({"api/woka/list":"v1","api/companion/list":"v1","api/save-name":"v1"}),
         state.http.clone(),
     ));
     let observability = state.observability.clone();
@@ -125,7 +126,11 @@ async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
     let client = reqwest::Client::new();
     let token = wa_server::jwt::create(
         "test-key",
-        wa_server::jwt::Claims { identifier: "private-user".into(), ..Default::default() },
+        wa_server::jwt::Claims {
+            identifier: "private-user".into(),
+            access_token: Some("private-access".into()),
+            ..Default::default()
+        },
     );
     let paths = ["woka/list", "companion/list"];
     for path in paths {
@@ -141,6 +146,15 @@ async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
         assert_eq!(failed.text().await.unwrap(), "Error on getting data");
     }
 
+    let refused = client
+        .post(format!("{server}/save-name"))
+        .header("Authorization", &token)
+        .json(&json!({"name":"private-name","roomUrl":"https://play.test/private-room"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(!refused.text().await.unwrap().contains("private-"));
     observability.flush().await;
     let received = captures.0.lock().unwrap();
     let mut reports = Vec::new();
@@ -160,6 +174,7 @@ async fn catalog_failures_reach_sentry_without_credentials_or_room_details() {
             ("CatalogAuthenticationError".into(), "Invalid token for api/woka/list".into()),
             ("CatalogRequestError".into(), "Failed to fetch api/companion/list".into()),
             ("CatalogSchemaError".into(), "Invalid catalog for api/woka/list".into()),
+            ("ProfileSaveError".into(), "/api/save-name failed with status 403".into()),
         ]
     );
 }

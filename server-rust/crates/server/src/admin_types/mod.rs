@@ -32,10 +32,7 @@ pub(crate) fn map_answer(raw: &Value) -> Option<Value> {
     if let Ok(redirect) = RoomRedirect::deserialize(raw) {
         return serde_json::to_value(redirect).ok();
     }
-    if raw["type"] == "error" && raw["status"] == "error" && fits_room_access(raw) {
-        return serde_json::to_value(ErrorApiData::deserialize(raw).ok()?).ok();
-    }
-    None
+    if raw["type"] == "error" { error_answer(raw) } else { None }
 }
 
 fn map_fields(raw: &Value) -> Option<Value> {
@@ -91,18 +88,41 @@ pub(crate) fn fits_room_access(v: &Value) -> bool {
                 .all(|key| !v.get(*key).is_some_and(Value::is_null))
                 && matches!(RoomAccess::deserialize(v), Ok(RoomAccess::Variant0 { .. }))
         }
-        Some("error") => match v["type"].as_str() {
-            Some("redirect") => v["urlToRedirect"].is_string(),
-            Some(kind @ ("error" | "unauthorized" | "retry")) => {
-                fits::<ErrorApiData>(v)
-                    && ["image", "imageLogo"].iter().all(|key| v.get(*key).is_none_or(Value::is_string))
-                    && (kind == "error" || v["buttonTitle"].is_null() || v["buttonTitle"].is_string())
-                    && (kind != "retry" || (v["timeToRetry"].is_number() && v["canRetryManual"].is_boolean()))
-            }
-            _ => false,
-        },
+        Some("error") => error_answer(v).is_some(),
         _ => false,
     }
+}
+
+/// Project only the fields declared by the corresponding ErrorApiData variant.
+pub(crate) fn error_answer(raw: &Value) -> Option<Value> {
+    if raw["status"] != "error" {
+        return None;
+    }
+    let kind = raw["type"].as_str()?;
+    if kind == "redirect" {
+        return Some(
+            serde_json::json!({"status":"error","type":"redirect","urlToRedirect":raw["urlToRedirect"].as_str()?}),
+        );
+    }
+    if !matches!(kind, "error" | "unauthorized" | "retry")
+        || ["image", "imageLogo"].iter().any(|key| raw.get(*key).is_some_and(|v| !v.is_string()))
+    {
+        return None;
+    }
+    let mut result = serde_json::to_value(ErrorApiData::deserialize(raw).ok()?).ok()?;
+    if kind != "error"
+        && let Some(button) = raw.get("buttonTitle")
+    {
+        if !button.is_null() && !button.is_string() {
+            return None;
+        }
+        result["buttonTitle"] = button.clone();
+    }
+    if kind == "retry" {
+        result["timeToRetry"] = raw["timeToRetry"].as_number()?.clone().into();
+        result["canRetryManual"] = raw["canRetryManual"].as_bool()?.into();
+    }
+    Some(result)
 }
 
 #[cfg(test)]

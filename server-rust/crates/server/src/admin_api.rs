@@ -78,6 +78,12 @@ fn redact(text: String, token: Option<&str>) -> String {
     text.replace(token, "[redacted]").replace(&encoded, "[redacted]")
 }
 
+pub(crate) enum SaveError {
+    Request,
+    UnexpectedStatus,
+    Refused { status: reqwest::StatusCode, public_error: Option<Value> },
+}
+
 /// Who asks A3 (fetchMemberDataByUuid).
 pub struct RoomAccess<'a> {
     pub user_identifier: &'a str,
@@ -318,9 +324,18 @@ impl AdminApi {
     }
 
     /// A9, A10, A11: saves of a logged user's choices; exactly 204 is a success.
-    pub async fn save(&self, path: &str, body: Value) -> Result<(), String> {
-        let r = self.api(reqwest::Method::POST, path).json(&body).send().await.map_err(|e| e.to_string())?;
-        if r.status().as_u16() == 204 { Ok(()) } else { Err(format!("{path}: {}", r.status())) }
+    pub(crate) async fn save(&self, path: &str, body: Value) -> Result<(), SaveError> {
+        let response =
+            self.api(reqwest::Method::POST, path).json(&body).send().await.map_err(|_| SaveError::Request)?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(());
+        }
+        if !status.is_client_error() && !status.is_server_error() {
+            return Err(SaveError::UnexpectedStatus);
+        }
+        let public_error = response.json::<Value>().await.ok().and_then(|body| crate::admin_types::error_answer(&body));
+        Err(SaveError::Refused { status, public_error })
     }
 
     /// A12, A13, A14: lists of the world for a search.
