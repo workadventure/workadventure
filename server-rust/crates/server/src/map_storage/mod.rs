@@ -10,6 +10,10 @@ mod mutate;
 mod objects;
 mod read;
 mod tiled;
+
+pub(crate) fn is_tiled_map(map: &serde_json::Value) -> bool {
+    tiled::errors(map).is_none()
+}
 mod upload;
 mod validate;
 mod versions;

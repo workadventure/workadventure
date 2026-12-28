@@ -51,6 +51,7 @@ async fn meta_tags(state: &AppState, url: &str, map_details: Option<&Value>, use
     if admin_meta.is_none()
         && ["bot", "facebook", "preview"].iter().any(|bot| user_agent.contains(bot))
         && let Some(map) = crate::room_map::tmj_of_page(state, url, map_details).await
+        && crate::map_storage::is_tiled_map(&map)
     {
         apply_map_preview(&mut meta, &map);
     }
@@ -65,6 +66,7 @@ async fn admin_details(state: &AppState, url: &str, headers: &HeaderMap) -> Opti
 
 fn localized_response(state: &AppState, body: impl IntoResponse) -> Response {
     let mut response = body.into_response();
+    response.headers_mut().append(header::VARY, HeaderValue::from_static("User-Agent"));
     if state.admin.is_some() {
         response.headers_mut().append(header::VARY, HeaderValue::from_static("Accept-Language"));
     }
@@ -241,7 +243,8 @@ mod tests {
         let app = AppState::new(config);
         let wam = wa_core::wam::Wam::fresh("hall.tmj", b"{}");
         app.storage.put_asset("maps/Main Hall.wam".into(), wam.to_json()).await.unwrap();
-        let map = json!({"properties":[{"name":"mapName", "value":"Main Hall"}]});
+        let map = json!({"type":"map","layers":[],"tilesets":[],"tiledversion":"1.11.0",
+            "properties":[{"name":"mapName","type":"string","value":"Main Hall"}]});
         app.storage.put_asset("maps/hall.tmj".into(), map.to_string().into_bytes()).await.unwrap();
         for room in [
             "https://play.test/~/maps/Main%20Hall.wam",
@@ -250,6 +253,49 @@ mod tests {
         ] {
             assert_eq!(meta_tags(&app, room, None, "Slackbot").await["title"], "WorkAdventure - Main Hall", "{room}");
             assert_eq!(meta_tags(&app, room, None, "Mozilla").await["title"], default_meta()["title"]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn page_and_manifest_only_publish_preview_metadata_from_valid_tiled_maps() {
+        let root = std::env::temp_dir().join(format!("wa-preview-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned())]
+                .into(),
+        ))
+        .unwrap();
+        let app = AppState::new(config);
+        *app.front.template.write() = Some(Template::parse("{{ title }}").unwrap());
+        let wam = wa_core::wam::Wam::fresh("./office.tmj", b"{}");
+        app.storage.put_asset("office.wam".into(), wam.to_json()).await.unwrap();
+        let properties = json!([{"type":"string","name":"mapName","value":"Office"}]);
+        for (map, expected) in [
+            (json!({"properties":properties}), "WorkAdventure"),
+            (
+                json!({"type":"map","layers":[],"tilesets":[],"tiledversion":"1.11.0","properties":properties}),
+                "WorkAdventure - Office",
+            ),
+        ] {
+            app.storage.put_asset("office.tmj".into(), map.to_string().into_bytes()).await.unwrap();
+            let request = Request::builder()
+                .uri("/~/office.wam")
+                .header(header::HOST, "play.test")
+                .header(header::USER_AGENT, "Slackbot")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let headers = request.headers().clone();
+            let html = page(State(app.clone()), request).await;
+            let manifest =
+                manifest(State(app.clone()), headers, RawQuery(Some("url=http://play.test/~/office.wam".into()))).await;
+            for response in [&html, &manifest] {
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(response.headers().get_all(header::VARY).iter().any(|v| v == "User-Agent"));
+            }
+            let title = axum::body::to_bytes(html.into_body(), 4096).await.unwrap();
+            assert_eq!(title.as_ref(), expected.as_bytes());
+            let body = axum::body::to_bytes(manifest.into_body(), 4096).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["name"], expected);
         }
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -272,9 +318,9 @@ mod tests {
         let details = json!({"group":"rooms", "wamUrl":"https://team.test/storage/office/Main%20Hall.wam"});
         let room = "https://play.test/@/team/office";
         let wam = wa_core::wam::Wam::fresh("../shared/Team%20Room.tmj?v=2#start", b"{}");
-        let map = json!({"properties":[
-            {"name":"mapName", "value":"Team Room"},
-            {"name":"mapDescription", "value":"Meet here"}
+        let map = json!({"type":"map","layers":[],"tilesets":[],"tiledversion":"1.11.0","properties":[
+            {"name":"mapName","type":"string","value":"Team Room"},
+            {"name":"mapDescription","type":"string","value":"Meet here"}
         ]});
         app.storage.put_asset("team.test/office/Main Hall.wam".into(), wam.to_json()).await.unwrap();
         app.storage.put_asset("team.test/shared/Team Room.tmj".into(), map.to_string().into_bytes()).await.unwrap();
