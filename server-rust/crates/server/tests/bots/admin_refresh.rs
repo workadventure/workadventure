@@ -1381,7 +1381,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
                 }
                 let tags = if id == "moderator" { vec!["admin"] } else { vec![] };
                 Json(json!({"status":"ok","email":null,"userUuid":id,"tags":tags,"visitCardUrl":null,
-                "isCharacterTexturesValid":true,"characterTextures":[],"isCompanionTextureValid":true,"world":"world"}))
+                "isCharacterTexturesValid":true,"characterTextures":[],"isCompanionTextureValid":true,"world":"http://play.test/@/org/world/"}))
             }),
         )
         .route(
@@ -1408,7 +1408,16 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     let mut state = AppState::new(config);
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "fixture", json!({}), reqwest::Client::new()));
-    let server = serve(router(state.clone())).await;
+    let proxy = |address: &'static str| {
+        router(state.clone()).layer(axum::middleware::map_request(
+            move |mut request: axum::extract::Request| async move {
+                request.headers_mut().insert("x-forwarded-for", address.parse().unwrap());
+                request
+            },
+        ))
+    };
+    let server = serve(proxy("192.0.2.1")).await;
+    let remote = serve(proxy("192.0.2.2, 192.0.2.3")).await;
     let room = "http://play.test/@/org/world/lobby";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
     let (mut moderator, _inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "mod", "mod").await;
@@ -1477,19 +1486,33 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         (state.rooms.get_or_spawn("http://other.test/lobby", || tx), rx)
     };
     for (uuid, expected) in [("delayed-empty", "banned"), ("delayed-unavailable", "kicked")] {
-        let (mut admin, _admin_inbox) =
+        let (mut admin, mut admin_inbox) =
             bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), uuid, "mod").await;
-        let (_target, mut inbox) = bot_with_ids(&server, room, "User", 100, 100, token(uuid), "target", uuid).await;
+        let shared = uuid == "delayed-unavailable";
+        let origin = if shared { &server } else { &remote };
+        let (_target, mut inbox) = bot_with_ids(origin, room, "User", 100, 100, token(uuid), "target", uuid).await;
+        let query = admin
+            .query(pb::query_message::Query::BanIpPreviewQuery(pb::BanIpPreviewQuery { ban_user_uuid: uuid.into() }))
+            .await
+            .unwrap();
+        let preview = admin_inbox.expect(WAIT, answer_to(query)).await.unwrap();
+        let pb::answer_message::Answer::BanIpPreviewAnswer(preview) = preview else {
+            panic!("unexpected preview: {preview:?}")
+        };
+        assert!(preview.ip_known);
+        assert_eq!(preview.includes_moderator, shared);
         admin
             .send(pb::client_to_server_message::Message::BanPlayerMessage(pb::BanPlayerMessage {
                 ban_user_uuid: uuid.into(),
                 reason: "spam".into(),
+                by_ip: true,
                 ..Default::default()
             }))
             .await
             .unwrap();
         let (_, body) = tokio::time::timeout(WAIT, posted.recv()).await.unwrap().unwrap();
         assert_eq!(body["uuidToBan"], uuid);
+        assert_eq!(body.get("ipAddress"), (!shared).then(|| json!("192.0.2.2")).as_ref());
         admin.close().await;
         tokio::time::timeout(WAIT, async {
             loop {
