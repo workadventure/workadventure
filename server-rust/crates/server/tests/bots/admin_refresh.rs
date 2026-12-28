@@ -597,6 +597,13 @@ async fn with_an_admin_the_room_access_decides_who_enters_and_as_whom() {
 
     // The admin's identity, textures, token and rights are those the room gets.
     let room = "http://play.test/@/acme/world/lobby";
+    let map = format!("{server}/map?playUri={room}");
+    let invalid = reqwest::get(format!("{map}&authToken=")).await.unwrap();
+    assert_eq!(invalid.status(), 401);
+    assert_eq!(invalid.text().await.unwrap(), "The Token is invalid");
+    let anonymous: serde_json::Value = reqwest::get(map).await.unwrap().json().await.unwrap();
+    assert_eq!(anonymous["group"], "acme");
+
     let (alice, _ia) = bot(&server, room, "Alice", 100, 100).await;
     assert_eq!(alice.joined.user_room_token, "urt-1");
     assert!(alice.joined.can_edit);

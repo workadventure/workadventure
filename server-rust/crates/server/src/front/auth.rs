@@ -21,7 +21,7 @@ pub(super) async fn map(State(state): State<AppState>, headers: HeaderMap, RawQu
         return axum::Json(local_admin::map_details(&state.config, play_uri)).into_response();
     };
     // MapController: the user, read from the token even when it expired; an invalid token stops here.
-    let claims = match auth_token.filter(|t| !t.is_empty()) {
+    let claims = match auth_token {
         Some(token) => match jwt::verify_ignoring_expiry(&state.config.secret_key, token) {
             Ok(c) => Some(c),
             Err(_) => return (StatusCode::UNAUTHORIZED, "The Token is invalid").into_response(),
