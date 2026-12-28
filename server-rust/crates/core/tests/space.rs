@@ -570,6 +570,30 @@ fn going_on_or_off_air_restarts_the_webrtc_fallback_delay() {
 }
 
 #[test]
+fn the_last_departure_during_fallback_closes_livekit_without_waiting_for_another_tick() {
+    let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
+    space.leave("e", &mut events);
+    clock.0.store(20_000, Ordering::SeqCst);
+    space.tick(&mut events);
+    assert_eq!(space.comm(), Comm::WebRtc);
+    events.take();
+
+    for id in ["a", "b", "c"] {
+        space.leave(id, &mut events);
+    }
+    assert!(!events.take().iter().any(|(_, event)| event == "room close"));
+    space.leave("d", &mut events);
+    assert_eq!(events.take().iter().filter(|(_, event)| event == "room close").count(), 1);
+    assert_eq!(space.next_deadline(), None);
+
+    enter(&mut space, &mut events, "f");
+    clock.0.store(25_000, Ordering::SeqCst);
+    space.tick(&mut events);
+    assert_eq!(space.comm(), Comm::WebRtc);
+    assert!(!events.take().iter().any(|(_, event)| event.starts_with("room ")));
+}
+
+#[test]
 fn a_rejoin_during_fallback_reuses_the_livekit_room() {
     let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
     space.leave("e", &mut events);

@@ -19,7 +19,8 @@ struct Room {
     rooms: Rooms,
     name: String,
     revision: AtomicU64,
-    operation: Mutex<()>,
+    // Revision of the most recent create request, held through the provider call.
+    operation: Mutex<u64>,
 }
 
 impl Drop for Room {
@@ -41,7 +42,7 @@ impl Rooms {
         let mut entry = self.0.entry(name.clone()).or_default();
         let room = entry.upgrade().unwrap_or_else(|| {
             let room =
-                Arc::new(Room { rooms: self.clone(), name, revision: AtomicU64::new(0), operation: Mutex::new(()) });
+                Arc::new(Room { rooms: self.clone(), name, revision: AtomicU64::new(0), operation: Mutex::new(0) });
             *entry = Arc::downgrade(&room);
             room
         });
@@ -67,8 +68,15 @@ impl Lease {
         }
         self.revision = revision;
         async move {
-            let _guard = room.operation.lock().await;
-            if room.revision.load(Ordering::Relaxed) != revision {
+            let mut last_open = room.operation.lock().await;
+            // A replacement using only WebRTC still needs the old room deleted. A newer
+            // LiveKit create owns the room and must never be followed by this stale delete.
+            if open {
+                if room.revision.load(Ordering::Relaxed) != revision {
+                    return Err("Room operation superseded".into());
+                }
+                *last_open = revision;
+            } else if *last_open > revision {
                 return Err("Room operation superseded".into());
             }
             let result = tokio::time::timeout(Duration::from_secs(30), async {
@@ -106,6 +114,43 @@ mod tests {
     use super::*;
     use axum::{Router, routing::post};
     use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn queued_deletion_survives_a_webrtc_claim_but_never_deletes_a_new_livekit_room() {
+        let (tx, mut deletes) = tokio::sync::mpsc::unbounded_channel();
+        let api = Router::new()
+            .route(
+                "/twirp/livekit.RoomService/DeleteRoom",
+                post(move || async move {
+                    tx.send(()).unwrap();
+                    Vec::<u8>::new()
+                }),
+            )
+            .route("/twirp/livekit.RoomService/ListRooms", post(|| async { Vec::<u8>::new() }))
+            .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let lk = Livekit {
+            host: format!("http://{}", listener.local_addr().unwrap()),
+            key: "devkey".into(),
+            secret: "secret".into(),
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let rooms = Rooms::default();
+        let mut old = rooms.claim("hall".into());
+        old.change(lk.clone(), true).await.unwrap();
+        let delete = old.change(lk.clone(), false);
+        let mut next = rooms.claim("hall".into());
+        assert!(delete.await.is_err());
+        deletes.try_recv().expect("the replacement has not requested LiveKit");
+
+        next.change(lk.clone(), true).await.unwrap();
+        let late_delete = next.change(lk.clone(), false);
+        let mut replacement = rooms.claim("hall".into());
+        replacement.change(lk, true).await.unwrap();
+        assert!(late_delete.await.is_err());
+        assert!(deletes.try_recv().is_err());
+        server.abort();
+    }
 
     #[tokio::test]
     async fn replacement_waits_for_deletion_and_ignores_stale_cleanup() {

@@ -226,6 +226,11 @@ impl Space {
     /// LivekitCommunicationStrategy: once a publisher is there the room opens, and every publisher and watcher
     /// holds an invitation; when the last publisher goes, everyone is disconnected and the room closes.
     pub(super) fn livekit_reconcile(&mut self, sink: &mut impl SpaceSink) {
+        // The last member can leave during fallback. The actor then exits before the grace timer fires.
+        if self.members.is_empty() && self.comm == Comm::WebRtc {
+            self.finish_switch(self.comm, sink);
+            return;
+        }
         if self.comm != Comm::Livekit {
             return;
         }
