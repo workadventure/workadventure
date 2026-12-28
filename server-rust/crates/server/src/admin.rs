@@ -192,8 +192,8 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
     let Some(rooms) = targets.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect targets parameter").into_response();
     };
-    for room in rooms {
-        let cmd = if kind == "message" {
+    crate::room_actor::announce_to_rooms(&state, &rooms, || {
+        if kind == "message" {
             // "message" is the only type the front displays. Not sent by a player: no sender, no place.
             RoomCmd::AdminMessage(pb::SendUserMessage {
                 r#type: kind.to_owned(),
@@ -202,9 +202,9 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
             })
         } else {
             RoomCmd::WorldFull
-        };
-        to_room(&state, room, cmd).await;
-    }
+        }
+    })
+    .await;
     "ok".into_response()
 }
 

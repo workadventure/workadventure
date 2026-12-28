@@ -1498,6 +1498,41 @@ async fn global_admin_events_preserve_null_and_report_invalid_names() {
 }
 
 #[tokio::test]
+async fn targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers() {
+    use wa_server::room_actor::RoomCmd;
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let (tx, mut busy) = tokio::sync::mpsc::channel(1);
+    let handle = state.rooms.get_or_spawn("busy", || tx);
+    let ready = "http://play.test/ready";
+    let (_alice, mut inbox) = bot(&server, ready, "Alice", 100, 100).await;
+    let http = reqwest::Client::new();
+    for kind in ["message", "capacity"] {
+        assert!(handle.try_send(RoomCmd::Refresh).is_ok());
+        let post = http
+            .post(format!("{server}/message"))
+            .header("Authorization", "t")
+            .json(&serde_json::json!({"text":"Notice", "type":kind, "targets":["busy","empty",ready]}));
+        let request = tokio::spawn(post.send());
+        inbox
+            .expect(WAIT, |message| match message {
+                Incoming::Top(Top::SendUserMessage(m)) if kind == "message" && m.message == "Notice" => Some(()),
+                Incoming::Top(Top::WorldFullWarningMessage(_)) if kind == "capacity" => Some(()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(busy.try_recv(), Ok(RoomCmd::Refresh)));
+        let response = tokio::time::timeout(WAIT, request).await.unwrap().unwrap().unwrap();
+        assert_eq!(response.status(), 200);
+        match busy.try_recv() {
+            Ok(RoomCmd::AdminMessage(m)) if kind == "message" => assert_eq!(m.message, "Notice"),
+            Ok(RoomCmd::WorldFull) if kind == "capacity" => {}
+            _ => panic!("missing queued {kind}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_legacy_token() {
     use serde_json::json;
     let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;

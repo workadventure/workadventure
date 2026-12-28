@@ -386,6 +386,12 @@ The test uses the production router, a loopback provider and a local Sentry rece
 For OpenID, an empty `matrix_url` in userinfo skips Matrix SSO. A missing or null claim
 inherits `MATRIX_PUBLIC_URI`. The loopback provider test covers all three and a tenant override.
 
+HTTP messages, capacity warnings and in-world announcements queue independently per room.
+A full mailbox delays the HTTP response until it accepts the command or closes, while
+other rooms can receive the announcement immediately. The bot tests
+`targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers` and
+`world_announcements_reach_the_hall_while_the_lobby_is_busy` verify both deliveries.
+
 Local world announcements (A6 fallback) match active rooms by origin and decoded WAM key.
 `world_announcements_reach_other_local_map_storage_rooms` covers both literal and
 percent-encoded parentheses and verifies isolation from a second origin.

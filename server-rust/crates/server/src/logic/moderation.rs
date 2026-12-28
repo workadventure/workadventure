@@ -83,11 +83,8 @@ impl Logic {
                     } else {
                         vec![sender.clone()]
                     };
-                    for url in rooms {
-                        if let Some(room) = app.rooms.get(&url) {
-                            let _ = room.send(RoomCmd::AdminMessage(announcement.clone())).await;
-                        }
-                    }
+                    crate::room_actor::announce_to_rooms(&app, &rooms, || RoomCmd::AdminMessage(announcement.clone()))
+                        .await;
                 });
             }
             M::ReportPlayerMessage(m) => {

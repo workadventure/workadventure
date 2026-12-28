@@ -117,11 +117,15 @@ async fn server() -> String {
 }
 
 async fn serve_with_admin(routes: Router) -> String {
+    serve(router(state_with_admin(routes).await)).await
+}
+
+async fn state_with_admin(routes: Router) -> AppState {
     let url = serve(routes.route("/{*path}", get(admin))).await;
     let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into_iter().collect())).unwrap();
     let mut state = AppState::new(config);
     state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", json!({}), reqwest::Client::new()));
-    serve(router(state)).await
+    state
 }
 
 #[tokio::test]
@@ -551,6 +555,28 @@ async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
     announce(&mut alice).await;
     expect_announcement(&mut lobby, STAGE).await;
     expect_announcement(&mut hall, STAGE).await;
+}
+
+#[tokio::test]
+async fn world_announcements_reach_the_hall_while_the_lobby_is_busy() {
+    use wa_server::room_actor::RoomCmd;
+    let state = state_with_admin(Router::new()).await;
+    let (tx, mut lobby) = tokio::sync::mpsc::channel(1);
+    let handle = state.rooms.get_or_spawn(LOBBY, || tx);
+    assert!(handle.try_send(RoomCmd::WorldFull).is_ok());
+    let endpoint = serve(router(state)).await;
+    let (mut alice, _inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+    let (_carol, mut hall) = bot(&endpoint, HALL, "Carol", 100, 100).await;
+
+    announce(&mut alice).await;
+    expect_announcement(&mut hall, STAGE).await;
+    assert!(matches!(lobby.try_recv(), Ok(RoomCmd::WorldFull)));
+    let Some(RoomCmd::AdminMessage(message)) = tokio::time::timeout(WAIT, lobby.recv()).await.unwrap() else {
+        panic!("missing queued world announcement");
+    };
+    assert_eq!(message.message, "Meet on stage");
+    assert_eq!(message.sender_name, "Alice");
+    assert!(message.broadcast_to_world);
 }
 
 #[tokio::test]
