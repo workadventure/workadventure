@@ -316,6 +316,9 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 
 ### Map storage routes
 
+Disk-backed GET and HEAD requests evaluate `If-None-Match` before `If-Modified-Since` and before byte ranges.
+Matching requests return 304 with cache validators. HEAD computes range headers without reading file contents.
+
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
 Once accepted, PUT, ZIP upload, move and copy finish even if the client disconnects. ZIP uploads
@@ -430,10 +433,20 @@ Rust builds may already have sorted entity keys. Recovering their original order
 
 ### Runtime configuration and compatibility
 
+Integer settings for analytics, room proximity, ports and queue limits require ASCII digits.
+Empty settings keep their defaults. A zero analytics flush interval disables the periodic timer.
+Queue memory budgets must fit in bytes. Invalid forwarded boolean flags, avatar policies and LiveKit pixel densities fail startup.
+
+The combined server ignores the separate TypeScript back service's `HTTP_PORT` and `GRPC_PORT`.
+Use `SERVER_HTTP_PORT` (or `PUSHER_HTTP_PORT`) and `ROOM_API_PORT` for the public HTTP and Room API listeners.
+Rust rejects `MAX_SIMULTANEOUS_FS_READS=0` at startup because no file read could acquire a permit.
+
 Desktop version settings accept exact stable releases in `X.Y.Z` format. The recommended
 version must be at least the minimum. Setting either requires `DESKTOP_APP_DOWNLOAD_URL`
 with HTTPS and no embedded credentials. Invalid settings stop startup.
 
+- An absent or empty access token means logged out in room access and space snapshots. Logout skips revocation for an empty token.
+  Local recording also requires a nonempty token, unlike the TypeScript presence check. Remote Admin decisions still use `canRecord`.
 - OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
   Desktop callbacks replace stale login, Matrix and logout parameters while preserving app state. A failed sign-in clears any previous code so Electron cannot mistake the error for success.
   Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
@@ -468,7 +481,8 @@ connection to the Room API port. No database migration or SaaS deployment was pe
 
 On Linux the server samples process CPU time every 100 ms across the available logical CPUs.
 Above `CPU_OVERHEAT_THRESHOLD` (default 80 percent), it suppresses intermediate positions while
-preserving viewport updates and stopped positions. Rate-limit denials are counted separately.
+preserving viewport updates and stopped positions. With a zero threshold, suppression starts at the first
+positive whole-percent sample and ends when usage rounds to zero. Rate-limit denials are counted separately.
 A one-CPU release container with a one-percent test threshold logged both suppression and recovery
 during a burst of 300 anonymous logins. Other operating systems retain the per-session limiter alone.
 Admin capacity errors keep the
