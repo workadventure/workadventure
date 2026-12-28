@@ -540,7 +540,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         ("MATRIX_DOMAIN", "d"),
         ("MAP_STORAGE_API_TOKEN", "ms"),
     ];
-    let (admin_url, _) = fake_admin().await;
+    let (admin_url, admin_calls) = fake_admin().await;
     let mut state = AppState::new(
         Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap(),
     );
@@ -570,6 +570,16 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     assert_eq!(seen.matches("/login").count(), 1, "one login for every call: {seen}");
 
     // An admin of the world walks in: invited and moderator; leaving and closing kick them.
+    let expect_chat_id = async |chat_id: &str| {
+        let update = serde_json::json!({"userIdentifier":"a@test","roomUrl":"http://play.test/_/global/maps.test/e2e.json","chatId":chat_id}).to_string();
+        tokio::time::timeout(WAIT, async {
+            while !admin_calls.lock().contains(&update) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
     let admin_token = wa_server::jwt::create(
         "test",
         wa_server::jwt::Claims { identifier: "a@test".into(), tags: Some(vec!["admin".into()]), ..Default::default() },
@@ -605,6 +615,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         .send(M::UpdateChatIdMessage(pb::UpdateChatIdMessage { email: "a@test".into(), chat_id: "@a:d".into() }))
         .await
         .unwrap();
+    expect_chat_id("@a:d").await;
     let q = alice
         .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {
             room_id: "!area:d".into(),
@@ -620,6 +631,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         .send(M::UpdateChatIdMessage(pb::UpdateChatIdMessage { email: "a@test".into(), chat_id: "@new:d".into() }))
         .await
         .unwrap();
+    expect_chat_id("@new:d").await;
     alice.send(M::LeaveChatRoomAreaMessage(pb::LeaveChatRoomAreaMessage { room_id: "!area:d".into() })).await.unwrap();
     let kicked = || calls.lock().iter().filter(|c| c.contains("/kick") && c.contains("@a:d")).count();
     let deadline = std::time::Instant::now() + WAIT;

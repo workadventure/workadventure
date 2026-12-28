@@ -292,7 +292,13 @@ pub(crate) async fn fake_admin() -> (String, std::sync::Arc<parking_lot::Mutex<V
     use axum::extract::RawQuery;
     let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
     let log = seen.clone();
+    let updates = seen.clone();
     let app = axum::Router::new()
+        .route("/api/members/a@test/chatId", axum::routing::put(move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| async move {
+            assert_eq!(headers["authorization"], "tok");
+            updates.lock().push(body.to_string());
+            axum::http::StatusCode::NO_CONTENT
+        }))
         .route(
             "/api/room/access",
             axum::routing::get(move |RawQuery(q): RawQuery| {
