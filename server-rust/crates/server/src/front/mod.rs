@@ -248,6 +248,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_script_requires_one_script_url() {
+        let query = "script=http://localhost/a.js&script=http://localhost/b.js";
+        let response = proxy::local_script(RawQuery(Some(query.into()))).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 256).await.unwrap();
+        assert_eq!(body, "Invalid query parameters");
+    }
+
+    #[tokio::test]
     async fn local_script_requires_http_or_https_scheme() {
         for bad in ["javascript://localhost/x", "ftp://localhost/x", "data://localhost/x"] {
             let q = format!("script={bad}");

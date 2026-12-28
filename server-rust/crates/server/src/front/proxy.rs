@@ -7,15 +7,17 @@ use crate::AppState;
 use crate::html::escape_html;
 use crate::url::http_host_of;
 
-use super::{query_get, query_pairs};
+use super::{ScalarQuery, query_pairs};
 
 /// `GET /local-script?script=<url>`: the page that runs a map script served from a *.localhost host (an
 /// iframe needs a real origin for it, see IframeListener).
 pub(super) async fn local_script(RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let Some(script) = query_get(&pairs, "script") else {
+    let mut query = ScalarQuery::new(&pairs);
+    let script = query.required("script");
+    if query.finish().is_err() {
         return (StatusCode::BAD_REQUEST, "Invalid query parameters").into_response();
-    };
+    }
     let Some((scheme, _)) = script.split_once("://") else {
         return (StatusCode::BAD_REQUEST, "Invalid query parameters").into_response();
     };
