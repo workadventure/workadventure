@@ -132,7 +132,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full and partial member cards, missing IDs and users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules) | — |
-| `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | If map access fails, Rust withholds moderator rights from non-admins, including on BBB. |
+| `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. If map access fails, Rust withholds moderator rights from non-admins, including on BBB. |
 | `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Unknown, shared and distinct addresses tested. Only rooms matching the world URL prefix participate. Confirm world URLs with the SaaS Admin. |
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
@@ -148,7 +148,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Admin distante (`ADMIN_API_URL`, `ADMIN_API_TOKEN`, `ADMIN_URL`) | les 31 appels de `dev/contracts/admin-api.md` (A1-A31) et les appels entrants | `partiel` | HTTP and WebSocket fixtures exercise map selection (A2), room access (A3), profile saves (A9–A11), member queries, the Admin socket, analytics, announcements and ban previews. The Laravel rehearsal remains outstanding. | parcours SaaS (`dev/saas`, branche à part) |
 | White label | domaine → monde via l'admin ; vérification du `playUri` (A21, sinon hôte de `PUSHER_URL`) ; méta-balises, palettes et manifest par domaine ; map-storage par domaine (`USE_DOMAIN_NAME_IN_PATH`, `X-Map-Storage-Host` > `X-Forwarded-Host` > `Host`) ; IP cliente de `X-Forwarded-For` | `partiel` (defaults et preview local validés) | `workadventure_brand_defaults_are_exact`, `map_preview_properties_override_only_title_and_description`, manifest complet ; `each_tenant_has_its_own_maps…` ; `partial_admin_metatags_share_defaults_across_map_page_and_manifest` checks partial Admin responses on a loopback server. The proxy chain still needs a deployed Admin. | parcours SaaS sur deux domaines |
 | LiveKit (`LIVEKIT_HOST`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MAX_USERS_FOR_WEBRTC`, `LIVEKIT_SWITCH_ON_CPU_LIMITATION`) | bascule WebRTC → LiveKit au-delà du seuil (immédiate), retour après 20 s (relancé à chaque changement), finalisation 5 s ; room name hashed above 250 UTF-16 code units or 256 UTF-8 bytes ; jeton (identité spaceUserId, métadonnées) ; invitations, `switchMessage`, `finalizeSwitchMessage`, `livekitDisconnectMessage` ; salle ouverte avec le premier publieur, fermée avec le dernier | `validé` | livekit 5/5, screensharing (reprise après coupure LiveKit), map_editor_livekit ; tests de scénario `a_fifth_user_moves…`, `a_recording_or_a_slow_computer…`, `a_livekit_room_opens…` | A24 tested with a loopback Admin in `spaces` ; écart : la salle de l'ancienne stratégie est supprimée à la finalisation (le back la laisse au délai de LiveKit) | parcours SaaS |
-| Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Pending sessions are in memory. | parcours SaaS |
+| Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Orphaned credentials expire after one hour in memory. | parcours SaaS |
 | Matrix (`MATRIX_*`) | session admin (jeton en Redis, verrou, renouvellement sur 401 / `M_UNKNOWN_TOKEN`, limite de débit levée), salles des zones, invitations, modérateurs, hooks `resourceUrl` de map-storage (`modifyServerData` dans l'écho), SSO | `validé` | specs Matrix ci-dessus | Setup honors `retry_after_ms`, then numeric `Retry-After` seconds, then linear backoff. A loopback Synapse test verifies the ten-attempt limit. Redis token invalidation uses atomic compare-and-delete. | — |
 | Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket client and simulated BBB server | Verify against real providers. |
 | Analytics admin (A22) | file bornée, lots, reprises, 422 découpé événement par événement, vidage à l'arrêt (`DRAIN_TIMEOUT_MS`) ; événements du front (catalogue de 180 noms, source vérifiée), intervalles (`timed_event.open/close`, `user.connected/disconnected`), `media.video_quality.sample`, réunions (`meeting.participation.ended`, `meeting.ended`) | `partiel` (contrat du batch vidéo validé) | `analytics_reach_the_admin…`, `a_bubble_opens_with_two…`, `a_megaphone_counts_speakers…` ; `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie l'enveloppe complète et les IDs ; schémas de propriétés non vérifiés par la vraie admin ; independent backend and pusher queues verified by `meeting_batches_drain_independently_of_the_pusher_capability`. Only the pusher requires the v1 capability. The backend uses `back:<host>` and its own limits. Both drains wait for in-flight requests under one shutdown deadline | parcours SaaS |
@@ -229,7 +229,18 @@ manifest. Missing egress timings use the request timestamp and a null duration.
 
 Automatic recording requires a bucket and explicit access and secret keys. Without a custom
 endpoint, the SDK resolves the regional AWS endpoint. Both the worker and manifest writer default
-to `us-east-1`. The recordings browser still requires an explicit endpoint and region.
+to `us-east-1`. Listing, thumbnail discovery and deletion require an explicit storage endpoint
+and region. Signed downloads can use `LIVEKIT_RECORDING_S3_CDN_ENDPOINT` alone with a region, bucket
+and credentials. Ownership checks apply to both paths.
+
+Room creation and deletion run serially per LiveKit room. Invitations and manual recording wait for
+the same creation result. A slow opening delays WebRTC finalization until five seconds after the
+invitations. If creation fails twice, the server makes one last attempt before restoring WebRTC.
+A publisher returning during the five-second fallback interval reuses the room.
+Duplicate starts share the same result. A signed start webhook takes precedence over a late RPC error.
+A failed stop restores the recording state for retry unless an end webhook already closed the session.
+The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure` uses a loopback
+LiveKit API that rejects the first room lookup and the subsequent recording request.
 
 Run `livekit-server --dev --bind 127.0.0.1 --port 17880` under an init process in an isolated environment. From `server-rust`, run `WA_TEST_LIVEKIT_PORT=17880 cargo test --locked -p wa-server --test livekit_server -- --ignored`. With LiveKit 1.13.11 the test creates the same Unicode room twice, joins over WebSocket with a server-issued token, checks the participant metadata and deletes the room.
 
@@ -255,6 +266,12 @@ In two runs the short manifest contained only the surviving track (2.290 and 0.5
 Missing status or timing alone still preserves a track. Shutdown skips polling.
 
 The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin` covers signed callbacks, including a start that arrives before the RPC response, mismatched room and egress IDs, and repeated completion.
+
+### Meeting moderator lookup
+
+Jitsi uses the last matching WAM entity and LiveKit uses the first. Numeric array indices precede
+other keys in insertion order, including after editor deletions and JSON Patch. Files saved by older
+Rust builds may already have sorted entity keys. Recovering their original order requires a prior copy.
 
 ## 8. Exploitation et déploiement
 
