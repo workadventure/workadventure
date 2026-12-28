@@ -598,6 +598,8 @@ pub enum MapChange {
     Archive(Arc<std::collections::HashSet<String>>),
     /// handleMapStorageDeleteMapDetected: tell the users, and close their connections.
     Deleted(String),
+    /// Exact files removed by a DELETE, including a partially completed batch.
+    DeletedFiles(Arc<std::collections::HashSet<String>>),
 }
 
 /// Whether `rel` is the file `prefix`, or under the directory `prefix` ("" is everything).
@@ -613,7 +615,7 @@ impl MapChange {
     pub fn concerns(&self, wam: &str) -> bool {
         match self {
             MapChange::Replaced(prefix) | MapChange::Deleted(prefix) => concerns(prefix, wam),
-            MapChange::Archive(paths) => paths.contains(wam),
+            MapChange::Archive(paths) | MapChange::DeletedFiles(paths) => paths.contains(wam),
         }
     }
 }

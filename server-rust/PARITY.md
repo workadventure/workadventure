@@ -823,10 +823,18 @@ singleton property before calling resource hooks. Adding a copied document or so
 area or entity gives it a separate file. The live map receives the rewritten link. Redo
 keeps the original source so it can request a new copy after undo deletes the previous one.
 
-Deleting a WAM takes the resource list from the version actually removed. The server releases
-the storage lock before notifying rooms and running up to ten cleanup requests concurrently.
-HTTP 204 waits for all attempts, including failed calls. A failed local WAM deletion preserves
-pending edits. Dropping the HTTP response does not cancel an accepted deletion.
+Rust records the exact WAM paths removed by a file, directory or root DELETE. If a later
+removal fails, the request reports the error and still notifies the rooms for completed
+removals. An ambiguous S3 write invalidates the attempted file without announcing its
+deletion. Untouched siblings keep their revisions.
+
+Cleanup uses area properties from the versions actually removed. For Matrix room IDs,
+the server checks surviving WAMs in the same tenant and queued editor snapshots to avoid
+removing rooms still used by copies. This can require reading every WAM in the tenant
+under the storage write lock. A read failure skips Matrix cleanup for that batch.
+The server releases the lock before notifying rooms and running up to ten cleanup requests
+concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the HTTP
+response does not cancel an accepted deletion.
 
 Multipart map uploads reject duplicate file or directory fields before replacing any files.
 The HTTP test checks that both the root and the requested subdirectory survive an ambiguous upload.

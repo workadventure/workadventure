@@ -687,6 +687,52 @@ async fn map_directories_reject_nested_destinations_before_writing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[tokio::test]
+async fn deleting_a_directory_notifies_nested_rooms_and_cleans_up_only_removed_resources() {
+    let (tx, mut rooms) = tokio::sync::mpsc::unbounded_channel();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::delete(move |axum::Json(p): axum::Json<serde_json::Value>| {
+            tx.send(p["serverData"]["matrixRoomId"].clone()).unwrap();
+            async { axum::http::StatusCode::NO_CONTENT }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
+    for (folder, room) in [("office/nested", "!gone:d"), ("office/other", "!shared:d"), ("office2", "!shared:d")] {
+        let mut wam = wa_core::wam::Wam::fresh("./a.tmj", b"{}").into_document();
+        wam["areas"] = serde_json::json!([{"id":"area","properties":[{
+            "id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+            "serverData":{"matrixRoomId":room}
+        }]}]);
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("a.wam"), wam.to_string()).unwrap();
+        std::fs::write(dir.join(folder).join("a.tmj"), r#"{"properties":[]}"#).unwrap();
+    }
+    let (server, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+        ("WHITELISTED_RESOURCE_URLS", &endpoint),
+    ])
+    .await;
+    let (_bot, mut inbox) = bot(&server, "http://play.test/~/office/nested/a.wam", "Alice", 100, 100).await;
+    let delete = |path: &str| reqwest::Client::new().delete(format!("{maps}/{path}")).bearer_auth("t");
+    assert_eq!(delete("office/").send().await.unwrap().status(), 204);
+    assert_eq!(rooms.try_recv().unwrap(), "!gone:d");
+    assert!(rooms.try_recv().is_err());
+    assert!(dir.join("office2/a.wam").exists());
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
+    assert_eq!(delete("").send().await.unwrap().status(), 204);
+    assert_eq!(rooms.try_recv().unwrap(), "!shared:d");
+    assert!(rooms.try_recv().is_err());
+    assert!(dir.is_dir());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn moving_a_wam_ends_source_rooms_and_refreshes_destination_rooms() {
     let dir = std::env::temp_dir().join(format!("wa-rust-move-wam-{}", std::process::id()));

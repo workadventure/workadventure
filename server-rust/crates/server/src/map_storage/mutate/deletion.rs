@@ -1,0 +1,245 @@
+//! Record only completed removals. A later failure must not hide them from live rooms.
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, stream};
+use serde_json::Value;
+use wa_core::wam::Wam;
+
+use super::{matching_keys, object_key};
+use crate::AppState;
+use crate::map_storage::{self, MapChange, Objects, notify};
+
+#[derive(Default)]
+struct Deletion {
+    maps: HashSet<String>,
+    // A dispatched S3 DELETE can lose its response after committing.
+    uncertain: Option<String>,
+    properties: Vec<Value>,
+    matrix: HashMap<String, Value>,
+}
+
+fn properties(wam: &Wam) -> impl Iterator<Item = &Value> {
+    wam.areas().iter().flat_map(|area| area["properties"].as_array().into_iter().flatten())
+}
+
+fn room_id(property: &Value) -> Option<&str> {
+    property["serverData"]["matrixRoomId"].as_str().filter(|id| !id.is_empty())
+}
+
+impl Deletion {
+    fn removed(&mut self, key: String, bytes: &[u8]) {
+        self.maps.insert(key);
+        let Some(wam) = Wam::parse(bytes) else { return };
+        for property in properties(&wam) {
+            if property["resourceUrl"].as_str().is_none_or(str::is_empty) {
+                continue;
+            }
+            if let Some(id) = room_id(property) {
+                self.matrix.insert(id.to_owned(), property.clone());
+            } else {
+                self.properties.push(property.clone());
+            }
+        }
+    }
+
+    fn preserve_shared_rooms(&mut self, bytes: &[u8]) {
+        let Some(wam) = Wam::parse(bytes) else { return };
+        for id in properties(&wam).filter_map(room_id) {
+            self.matrix.remove(id);
+        }
+    }
+
+    fn checked_references(&mut self, result: io::Result<()>) {
+        if let Err(error) = result {
+            tracing::warn!(%error, "Keeping Matrix rooms because surviving WAMs could not be checked");
+            self.matrix.clear();
+        }
+    }
+
+    async fn objects(&mut self, objects: &Objects, path: &str, tenant: &str) -> io::Result<()> {
+        let target = object_key(path);
+        let keys = if path.ends_with(".wam") {
+            vec![target]
+        } else {
+            matching_keys(objects.list(&target).await?, &target, path.ends_with('/'))
+        };
+        let result = self.remove_keys(objects, keys).await;
+        if !self.matrix.is_empty() {
+            let checked = self.check_objects(objects, tenant).await;
+            self.checked_references(checked);
+        }
+        result
+    }
+
+    async fn remove_keys(&mut self, objects: &Objects, keys: Vec<String>) -> io::Result<()> {
+        for key in keys {
+            if key.ends_with(".wam") {
+                let bytes = objects.get(&key).await?;
+                let before = objects.writes();
+                if let Err(error) = objects.delete(&key).await {
+                    if before != objects.writes() {
+                        self.uncertain = Some(key);
+                    }
+                    return Err(error);
+                }
+                self.removed(key, &bytes);
+            } else {
+                objects.delete(&key).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn check_objects(&mut self, objects: &Objects, tenant: &str) -> io::Result<()> {
+        let keys = objects.list(tenant).await?;
+        let mut reads = stream::iter(keys.into_iter().filter(|key| key.ends_with(".wam")))
+            .map(|key| async move { objects.get(&key).await })
+            .buffer_unordered(8);
+        while !self.matrix.is_empty() {
+            let Some(bytes) = reads.next().await else { break };
+            self.preserve_shared_rooms(&bytes?);
+        }
+        Ok(())
+    }
+
+    fn disk(&mut self, root: &Path, path: &str, tenant: &str) -> io::Result<()> {
+        // The configured storage mount may itself be a symlink. Links below it are not mounts.
+        let resolved = root.is_symlink().then(|| root.canonicalize()).transpose()?;
+        let root = resolved.as_deref().unwrap_or(root);
+        let target = map_storage::resolve(root, path.trim_end_matches('/')).ok_or(io::ErrorKind::InvalidInput)?;
+        if target.ancestors().skip(1).take_while(|parent| parent.starts_with(root)).any(Path::is_symlink) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let result = self.remove_disk(root, &target, path);
+        if !self.matrix.is_empty() && (result.is_err() || path != tenant) {
+            let checked = walk(&root.join(tenant), |file, kind| {
+                if !self.matrix.is_empty() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+                    self.preserve_shared_rooms(&std::fs::read(file)?);
+                }
+                Ok(())
+            });
+            self.checked_references(checked);
+        }
+        result
+    }
+
+    fn remove_disk(&mut self, root: &Path, target: &Path, path: &str) -> io::Result<()> {
+        match std::fs::symlink_metadata(target) {
+            Err(e) if !path.ends_with(".wam") && e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(m) if !m.is_dir() && target == root => return Err(io::ErrorKind::NotADirectory.into()),
+            Ok(m) if !m.is_dir() && path.ends_with('/') => return Ok(()),
+            Ok(m) if m.is_dir() && path.ends_with(".wam") => return Err(io::ErrorKind::IsADirectory.into()),
+            Ok(_) => {}
+        }
+        walk(target, |file, kind| {
+            if kind.is_dir() {
+                if file != root {
+                    std::fs::remove_dir(file)?;
+                }
+            } else if kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+                let bytes = std::fs::read(file)?;
+                std::fs::remove_file(file)?;
+                let rel = file.strip_prefix(root).expect("walk stays under storage root");
+                self.removed(rel.to_string_lossy().into_owned(), &bytes);
+            } else {
+                std::fs::remove_file(file)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Visit children before their directory, without following symlinks.
+fn walk(start: &Path, mut visit: impl FnMut(&Path, std::fs::FileType) -> io::Result<()>) -> io::Result<()> {
+    let mut stack = vec![(start.to_owned(), false)];
+    while let Some((path, visited)) = stack.pop() {
+        let kind = std::fs::symlink_metadata(&path)?.file_type();
+        if kind.is_dir() && !visited {
+            let children = std::fs::read_dir(&path)?;
+            stack.push((path, true));
+            for child in children {
+                stack.push((child?.path(), false));
+            }
+        } else {
+            visit(&path, kind)?;
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::map_storage) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
+    let domain = map_storage::request_domain(headers, false).to_owned();
+    let Some(tenant) = map_storage::domain_dir(&state, headers, true) else {
+        return map_storage::invalid_domain();
+    };
+    state.storage.clone().finish_mutation(apply_delete(state, path, domain, tenant)).await
+}
+
+async fn apply_delete(state: AppState, path: String, domain: String, tenant: String) -> Response {
+    let Some(reservation) = state.storage.reserve_paths([path.as_str()]) else {
+        return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
+    };
+    let guard = state.storage.write.lock().await;
+    let (mut deleted, result) = if let Some(objects) = &state.storage.objects {
+        let mut deleted = Deletion::default();
+        let result = deleted.objects(objects, &path, &tenant).await;
+        (deleted, result)
+    } else {
+        let root = state.storage.root.clone();
+        let rel = path.clone();
+        let tenant = tenant.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut deleted = Deletion::default();
+            let result = deleted.disk(&root, &rel, &tenant);
+            (deleted, result)
+        })
+        .await
+        .expect("storage task panicked")
+    };
+    state.storage.invalidate_matching(|key| deleted.maps.contains(key) || deleted.uncertain.as_deref() == Some(key));
+    // A surviving map can already reference the room while its save is queued.
+    if !deleted.matrix.is_empty() {
+        let pending: Vec<_> = state
+            .storage
+            .versions
+            .lock()
+            .revisions
+            .iter()
+            .filter(|(key, _)| key.starts_with(&tenant))
+            .filter_map(|(_, revision)| Some(revision.pending.as_ref()?.snapshot.bytes.clone()))
+            .collect();
+        for bytes in pending {
+            deleted.preserve_shared_rooms(&bytes);
+        }
+    }
+    drop(guard);
+    drop(reservation);
+
+    if result.is_ok() || !deleted.maps.is_empty() {
+        map_storage::web_hook(&state, &domain, None);
+    }
+    if !deleted.maps.is_empty() {
+        notify(&state, MapChange::DeletedFiles(Arc::new(deleted.maps))).await;
+    }
+    deleted.properties.extend(deleted.matrix.into_values());
+    let hooks = crate::room_actor::resource_url::ResourceUrl::new(state);
+    stream::iter(deleted.properties)
+        .for_each_concurrent(10, |property| {
+            let hooks = &hooks;
+            async move { hooks.removed(&property).await }
+        })
+        .await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) if path.ends_with(".wam") && e.kind() == io::ErrorKind::NotFound => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response()
+        }
+        Err(e) => super::io_failure(e).into_response(),
+    }
+}

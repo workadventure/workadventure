@@ -959,7 +959,7 @@ impl RoomActor {
                 self.deliver_map(outcomes);
             }
             // Like the back: deleteMapMessage, then the connection closes ("Map was deleted.").
-            MapChange::Deleted(_) => {
+            MapChange::Deleted(_) | MapChange::DeletedFiles(_) => {
                 m.wam = None;
                 m.queue.clear();
                 m.min_load_seq = m.load_seq;

@@ -74,6 +74,7 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             }
             ([(header::ETAG, "\"fixture\""), (header::CONTENT_TYPE, "application/json")], bytes.clone()).into_response()
         }
+        Method::DELETE if key == "partial/z.wam" => StatusCode::FORBIDDEN.into_response(),
         Method::DELETE => {
             objects.remove(key);
             StatusCode::NO_CONTENT.into_response()
@@ -159,6 +160,90 @@ async fn delete_with_trailing_slash_preserves_the_same_named_s3_object() {
     assert_eq!(delete("office").send().await.unwrap().status(), 204);
     assert!(!bucket.lock().contains_key("office"));
     assert!(bucket.lock().contains_key("office/a.wam"));
+}
+
+#[tokio::test]
+async fn s3_deletion_cleans_up_each_unreferenced_matrix_room_once_in_the_requested_tenant() {
+    let (endpoint, bucket) = serve_bucket().await;
+    let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::delete(move |axum::Json(property): axum::Json<Value>| {
+            tx.send(property["serverData"]["matrixRoomId"].clone()).unwrap();
+            async { StatusCode::NO_CONTENT }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+    let (_, maps, _) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+        ("USE_DOMAIN_NAME_IN_PATH", "true"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+        ("WHITELISTED_RESOURCE_URLS", &origin),
+    ])
+    .await;
+    let mut wam: Value = serde_json::from_str(WAM).unwrap();
+    for (key, id) in [
+        ("a.test/dir/a.wam", "!a:d"),
+        ("a.test/dir/b.wam", "!a:d"),
+        ("a.test/dir/c.wam", "!shared:d"),
+        ("a.test/copy.wam", "!shared:d"),
+        ("b.test/dir/a.wam", "!other:d"),
+    ] {
+        wam["areas"] = json!([{"id":"area","properties":[{
+            "type":"matrixRoomPropertyData","id":"chat","serverData":{"matrixRoomId":id},
+            "resourceUrl":format!("{origin}/hook")
+        }]}]);
+        bucket.lock().insert(key.into(), serde_json::to_vec(&wam).unwrap());
+    }
+    let delete = |path: &str| {
+        reqwest::Client::new()
+            .delete(format!("{maps}/{path}"))
+            .header("x-map-storage-host", "a.test")
+            .bearer_auth("token")
+    };
+    assert_eq!(delete("dir").send().await.unwrap().status(), 204);
+    assert_eq!(calls.try_recv().unwrap(), "!a:d");
+    assert!(calls.try_recv().is_err());
+    assert_eq!(delete("copy.wam").send().await.unwrap().status(), 204);
+    assert_eq!(calls.try_recv().unwrap(), "!shared:d");
+    assert!(calls.try_recv().is_err());
+    assert!(bucket.lock().contains_key("b.test/dir/a.wam"));
+}
+
+#[tokio::test]
+async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
+    use crate::harness::bot;
+    use wa_bot::{Incoming, Top};
+    let (endpoint, bucket) = serve_bucket().await;
+    let (server, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+    ])
+    .await;
+    for key in ["partial/a.wam", "partial/z.wam", "partial/zz.wam"] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+    }
+    bucket.lock().insert("partial/a.tmj".into(), TILED_MAP.as_bytes().to_vec());
+    let (_bot, mut inbox) = bot(&server, "http://play.test/~/partial/a.wam", "Alice", 100, 100).await;
+    let untouched = state.storage.generation("partial/zz.wam");
+    let result = reqwest::Client::new().delete(format!("{maps}/partial")).bearer_auth("token").send().await.unwrap();
+    assert_eq!(result.status(), 500);
+    assert!(!bucket.lock().contains_key("partial/a.wam"));
+    assert!(bucket.lock().contains_key("partial/z.wam"));
+    assert_eq!(state.storage.generation("partial/zz.wam"), untouched);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
 }
 
 #[tokio::test]

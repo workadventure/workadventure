@@ -3,13 +3,15 @@ use std::path::Path;
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use wa_core::wam::Wam;
 
 use super::{Objects, Refusal};
 use crate::map_storage::{MapChange, notify, validation_error};
 use crate::{AppState, json_patch, request_body::json_bytes};
+
+mod deletion;
+pub(super) use deletion::delete;
 
 /// BODY_PARSER_JSON_SIZE_LIMIT, as body-parser reads it ("100mb", "1gb", "500kb", or bytes); 100 MiB by default.
 fn json_limit(state: &AppState) -> usize {
@@ -213,104 +215,6 @@ fn matching_keys(mut keys: Vec<String>, path: &str, directory_only: bool) -> Vec
     let prefix = format!("{path}/");
     keys.retain(|key| key.starts_with(&prefix));
     keys
-}
-
-fn remove_disk(root: &Path, rel: &str, wam: bool) -> std::io::Result<Option<Vec<u8>>> {
-    let trimmed = rel.trim_matches('/').trim_start_matches("./");
-    if trimmed.is_empty() || trimmed == "." {
-        for e in std::fs::read_dir(root)?.flatten() {
-            let p = e.path();
-            if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
-        }
-        return Ok(None);
-    }
-    let full = crate::map_storage::resolve(root, trimmed).ok_or(std::io::ErrorKind::InvalidInput)?;
-    if wam {
-        let stored = std::fs::read(&full)?;
-        std::fs::remove_file(full)?;
-        return Ok(Some(stored));
-    }
-    match std::fs::metadata(&full) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(full)?,
-        Ok(_) if !rel.ends_with('/') => std::fs::remove_file(full)?,
-        Ok(_) | Err(_) => {}
-    }
-    Ok(None)
-}
-
-async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> Result<Option<Vec<u8>>, Refusal> {
-    if path.ends_with(".wam") && !directory_only {
-        let stored =
-            objects.get(path).await.map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "File not found".to_owned()))?;
-        objects.delete(path).await.map_err(io_failure)?;
-        return Ok(Some(stored));
-    }
-    let keys = objects.list(path).await.map_err(io_failure)?;
-    for key in matching_keys(keys, path, directory_only) {
-        objects.delete(&key).await.map_err(io_failure)?;
-    }
-    Ok(None)
-}
-
-/// `DELETE /<path>`: a file or a directory; the root is emptied, not removed. A deleted WAM's users are told.
-pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
-    let domain = super::request_domain(headers, false).to_owned();
-    // Finish invalidation, notifications and cleanup even if the client drops the response.
-    state.storage.clone().finish_mutation(apply_delete(state, path, domain)).await
-}
-
-async fn apply_delete(state: AppState, path: String, domain: String) -> Response {
-    let Some(reservation) = state.storage.reserve_paths([path.as_str()]) else {
-        return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
-    };
-    let wam = path.ends_with(".wam");
-    let stored = if let Some(objects) = &state.storage.objects {
-        let key = object_key(&path);
-        match state.storage.change_objects(&[&path], remove_objects(objects, &key, path.ends_with('/'))).await {
-            Ok(stored) => stored,
-            Err(refusal) => return refusal.into_response(),
-        }
-    } else {
-        let rel = path.clone();
-        // Read the exact revision being deleted under the same write lock as the removal.
-        let removed = state
-            .storage
-            .change_if(&[path.as_str()], move |root| remove_disk(root, &rel, wam), move |result| !wam || result.is_ok())
-            .await;
-        match removed {
-            Ok(stored) => stored,
-            Err(e) if wam && e.kind() == std::io::ErrorKind::NotFound => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response();
-            }
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-        }
-    };
-    drop(reservation);
-    // The resourceUrls of its area properties are told the properties are gone (UploadController).
-    let resources: Vec<Value> = stored
-        .and_then(|b| Wam::parse(&b))
-        .map(|w| {
-            w.areas()
-                .iter()
-                .flat_map(|a| a["properties"].as_array().cloned().unwrap_or_default())
-                .filter(|p| p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty()))
-                .collect()
-        })
-        .unwrap_or_default();
-    super::web_hook(&state, &domain, None);
-    if wam {
-        notify(&state, MapChange::Deleted(path)).await;
-    }
-    if !resources.is_empty() {
-        let hooks = crate::room_actor::resource_url::ResourceUrl::new(state.clone());
-        stream::iter(resources)
-            .for_each_concurrent(10, |property| {
-                let hooks = &hooks;
-                async move { hooks.removed(&property).await }
-            })
-            .await;
-    }
-    StatusCode::NO_CONTENT.into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -659,7 +563,44 @@ mod tests {
         assert!(!root.join(key).exists());
         assert_eq!(rooms.try_recv().unwrap(), "!new:d");
         assert!(rooms.try_recv().is_err());
+
+        // A copy may reference a room before its first save, even without its own cleanup URL.
+        storage.store(key, serde_json::to_vec(&map).unwrap()).await.unwrap();
+        let copy = "other/copy.wam";
+        map["areas"][0]["properties"][0]["resourceUrl"] = Value::Null;
+        let edit = storage.claim(copy, storage.generation(copy), 0).unwrap();
+        let snapshot = edit.publish(serde_json::to_vec(&map).unwrap(), 0, Default::default()).unwrap();
+        assert_eq!(delete(state.clone(), "office/".into(), &HeaderMap::new()).await.status(), StatusCode::NO_CONTENT);
+        assert!(rooms.try_recv().is_err());
+        storage.save(copy, snapshot.generation, snapshot.revision, snapshot.bytes).await;
+        assert!(root.join(copy).exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn deleting_a_linked_storage_root_empties_only_the_configured_directory() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("wa-linked-{}", uuid::Uuid::new_v4()));
+        let storage = dir.join("storage");
+        let link = dir.join("maps");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(storage.join("a.wam"), b"{}").unwrap();
+        std::fs::write(outside.join("keep.wam"), b"{}").unwrap();
+        symlink(&storage, &link).unwrap();
+        symlink(&outside, storage.join("nested")).unwrap();
+        let vars =
+            [("SECRET_KEY".into(), "test".into()), ("STORAGE_DIRECTORY".into(), link.to_string_lossy().into_owned())];
+        let state = AppState::new(Config::load(Env::new(vars.into_iter().collect())).unwrap());
+        assert!(!delete(state.clone(), "nested/keep.wam".into(), &HeaderMap::new()).await.status().is_success());
+        assert_eq!(delete(state, String::new(), &HeaderMap::new()).await.status(), StatusCode::NO_CONTENT);
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_dir(storage).unwrap().count(), 0);
+        assert!(outside.join("keep.wam").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
