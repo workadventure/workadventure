@@ -1,0 +1,104 @@
+//! Compensate failed ZIP uploads without buffering the previous maps in memory.
+use std::collections::HashSet;
+use std::io;
+
+use super::Objects;
+
+pub(super) const BACKUP_PREFIX: &str = ".wa-upload-backup-";
+
+struct Change {
+    key: String,
+    backup: Option<String>,
+    bytes: Option<Vec<u8>>,
+}
+
+// A transport timeout or gateway failure can leave the original operation running
+// after compensation. Only discard its backup after a terminal client error.
+fn rejected_by_bucket(error: &io::Error) -> bool {
+    use aws_sdk_s3::error::SdkError;
+    use aws_sdk_s3::operation::{delete_object::DeleteObjectError, put_object::PutObjectError};
+
+    let Some(source) = error.get_ref() else { return false };
+    let response = if let Some(put) = source.downcast_ref::<SdkError<PutObjectError>>() {
+        put.raw_response()
+    } else {
+        source.downcast_ref::<SdkError<DeleteObjectError>>().and_then(|delete| delete.raw_response())
+    };
+    response.is_some_and(|r| matches!(r.status().as_u16(), 400..=407 | 409..=499))
+}
+
+impl Objects {
+    pub(in crate::map_storage) async fn publish(
+        &self,
+        prefix: &str,
+        existing: HashSet<String>,
+        writes: Vec<(String, Vec<u8>)>,
+        deletes: Vec<String>,
+        changed: &mut HashSet<String>,
+    ) -> io::Result<()> {
+        let recovery = format!("{prefix}{BACKUP_PREFIX}{}/", uuid::Uuid::new_v4());
+        let writes = writes.into_iter().map(|(name, bytes)| (format!("{prefix}{name}"), Some(bytes)));
+        let deletes = deletes.into_iter().map(|key| (key, None));
+        let mut changes = Vec::new();
+        for (key, bytes) in writes.chain(deletes) {
+            let backup = existing.contains(&key).then(|| format!("{recovery}{}", &key[prefix.len()..]));
+            changes.push(Change { key, backup, bytes });
+        }
+
+        // A failed copy may have reached the bucket. Clean up that key too.
+        for (index, change) in changes.iter().enumerate() {
+            if let Some(backup) = &change.backup
+                && let Err(error) = self.copy_keys(&change.key, backup).await
+            {
+                self.discard_backups(&changes[..=index]).await;
+                return Err(error);
+            }
+        }
+
+        for (index, change) in changes.iter_mut().enumerate() {
+            let name = &change.key[prefix.len()..];
+            if name.ends_with(".wam") {
+                changed.insert(name.to_owned());
+            }
+            let result = match change.bytes.take() {
+                Some(bytes) => self.put(&change.key, bytes).await,
+                None => self.delete(&change.key).await,
+            };
+            if let Err(error) = result {
+                // Include the last dispatch because a lost reply does not imply a failed write.
+                if self.restore(&changes[..=index]).await && rejected_by_bucket(&error) {
+                    changed.clear();
+                    self.discard_backups(&changes).await;
+                } else {
+                    tracing::error!(%recovery, "S3 map upload needs recovery");
+                }
+                return Err(error);
+            }
+        }
+        self.discard_backups(&changes).await;
+        Ok(())
+    }
+
+    async fn restore(&self, dispatched: &[Change]) -> bool {
+        let mut restored = true;
+        for change in dispatched.iter().rev() {
+            let result = match &change.backup {
+                Some(backup) => self.copy_keys(backup, &change.key).await,
+                None => self.delete(&change.key).await,
+            };
+            if let Err(error) = result {
+                restored = false;
+                tracing::error!(%error, key = %change.key, "failed to undo S3 map change");
+            }
+        }
+        restored
+    }
+
+    async fn discard_backups(&self, changes: &[Change]) {
+        for key in changes.iter().filter_map(|change| change.backup.as_deref()) {
+            if let Err(error) = self.delete_key(key).await {
+                tracing::warn!(%error, %key, "failed to remove temporary S3 map copy");
+            }
+        }
+    }
+}

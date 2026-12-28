@@ -834,7 +834,23 @@ rollback preserves room revisions. If rollback fails, the server logs and keeps 
 backup, invalidates potentially affected WAMs and returns HTTP 409 on later ZIP uploads
 covering that backup. Inspect the logged directory and restore or archive the remaining
 files outside the map tree before retrying. Readers can observe intermediate changes.
-Recovery after process termination is manual. S3 writes can still leave a partial replacement.
+Recovery after process termination is manual.
+
+S3 ZIP uploads copy only the objects being replaced or deleted to a unique
+`.wa-upload-backup-<uuid>/` prefix inside the destination. This requires server-side
+copy permissions and adds temporary storage and requests. Map listing, download and
+direct HTTP reads exclude these copies. On a failed write, the server restores prior
+objects and deletes new keys in reverse order, including the last dispatched request.
+It removes the copies after success or a confirmed client error followed by successful
+recovery. A timeout, an uncertain response or a failed restore leaves the copies for
+manual recovery and invalidates affected room revisions. Inspect the logged prefix
+before restoring any objects. A delayed request can still change a restored key.
+The write lock is local to one server. This does not coordinate independent writers.
+
+A loopback MinIO test injected an HTTP error after a completed delete. The independent
+`mc` client verified the original object bytes and key list, then verified a successful
+retry with no remaining backup objects. The HTTP fixture also covers delayed deletion,
+failed copies and failed restores.
 
 Each storage instance admits up to four ZIP requests before buffering their bodies.
 Once the multipart destination is known, uploads to the same normalized directory wait

@@ -403,7 +403,7 @@ struct UploadPlan {
 /// files before changing storage, so a bad template leaves the directory intact.
 fn plan_upload(
     prefix: &str,
-    existing: Vec<String>,
+    existing: impl IntoIterator<Item = String>,
     mut files: Vec<(String, Vec<u8>)>,
     template: &Template,
 ) -> Result<UploadPlan, Refusal> {
@@ -455,26 +455,16 @@ async fn unpack_objects(
     let io = |error: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     let prefix = object_prefix(directory);
     let existing = objects.list(&prefix).await.map_err(io)?;
-    let plan = {
+    let (plan, existing) = {
         let prefix = prefix.clone();
-        tokio::task::spawn_blocking(move || plan_upload(&prefix, existing, files, &template))
-            .await
-            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??
+        tokio::task::spawn_blocking(move || {
+            let plan = plan_upload(&prefix, existing.iter().cloned(), files, &template)?;
+            Ok::<_, Refusal>((plan, existing.into_iter().collect()))
+        })
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??
     };
-    for (name, bytes) in plan.writes {
-        // The bucket can commit a write even if the reply is lost.
-        if name.ends_with(".wam") {
-            changed.insert(name.clone());
-        }
-        objects.put(&format!("{prefix}{name}"), bytes).await.map_err(io)?;
-    }
-    for key in plan.deletes {
-        if key.ends_with(".wam") {
-            changed.insert(key[prefix.len()..].to_owned());
-        }
-        objects.delete(&key).await.map_err(io)?;
-    }
-    Ok(())
+    objects.publish(&prefix, existing, plan.writes, plan.deletes, changed).await.map_err(io)
 }
 
 #[derive(serde::Deserialize)]

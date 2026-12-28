@@ -88,6 +88,11 @@ async fn setup() -> (String, wa_server::AppState, Bucket) {
 
 async fn setup_scoped(scoped: bool) -> (String, wa_server::AppState, Bucket) {
     let (endpoint, bucket) = serve_bucket().await;
+    let (maps, state) = map_server(&endpoint, scoped).await;
+    (maps, state, bucket)
+}
+
+async fn map_server(endpoint: &str, scoped: bool) -> (String, wa_server::AppState) {
     let (_, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
@@ -96,12 +101,12 @@ async fn setup_scoped(scoped: bool) -> (String, wa_server::AppState, Bucket) {
         ("AWS_BUCKET", "maps"),
         ("AWS_ACCESS_KEY_ID", "fixture"),
         ("AWS_SECRET_ACCESS_KEY", "fixture"),
-        ("AWS_URL", &endpoint),
+        ("AWS_URL", endpoint),
         ("S3_MAX_PARALLEL_REQUESTS", "1"),
         ("S3_REQUEST_TIMEOUT", "2000"),
     ])
     .await;
-    (maps, state, bucket)
+    (maps, state)
 }
 
 const WAM: &str = r#"{"version":"2.1.0","mapUrl":"./a.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"Office"}}"#;
@@ -231,6 +236,154 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
     assert!(!bucket.lock().contains_key("assets/image.png"));
 }
 
+async fn upload_world(maps: &str) -> reqwest::Response {
+    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    body.extend(zip_of(&[("scene.wam", WAM), ("new.png", "created")]));
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    reqwest::Client::new()
+        .post(format!("{maps}/upload"))
+        .bearer_auth("token")
+        .header("content-type", "multipart/form-data; boundary=XyZ")
+        .body(body)
+        .timeout(WAIT)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn failing_upload_server(fail: fn(&axum::extract::Request) -> bool) -> (String, wa_server::AppState, Bucket) {
+    let bucket = Bucket::default();
+    for name in ["world/scene.wam", "world/old.wam", "other/scene.wam"] {
+        bucket.lock().insert(name.into(), WAM.replace("Office", "Edits").into_bytes());
+    }
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone()).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            let lose_reply = fail(&request);
+            let response = next.run(request).await;
+            if lose_reply {
+                return (StatusCode::BAD_REQUEST, "<Error><Code>InvalidRequest</Code></Error>").into_response();
+            }
+            response
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (maps, state) = map_server(&endpoint, false).await;
+    (maps, state, bucket)
+}
+
+#[tokio::test]
+async fn s3_zip_replacement_undoes_committed_writes_and_deletes_after_an_error() {
+    for failure in ["creation", "deletion"] {
+        let (maps, state, bucket) = if failure == "creation" {
+            failing_upload_server(|r| r.method() == Method::PUT && r.uri().path() == "/maps/world/new.png").await
+        } else {
+            failing_upload_server(|r| r.method() == Method::DELETE && r.uri().path() == "/maps/world/old.wam").await
+        };
+        let before = bucket.lock().clone();
+        let scene = state.storage.generation("world/scene.wam");
+        let old = state.storage.generation("world/old.wam");
+        assert_eq!(upload_world(&maps).await.status(), 500);
+        assert_eq!(*bucket.lock(), before, "{failure}");
+        assert_eq!(state.storage.generation("world/scene.wam"), scene);
+        assert_eq!(state.storage.generation("world/old.wam"), old);
+    }
+}
+
+#[tokio::test]
+async fn a_late_s3_delete_cannot_destroy_the_only_recovery_copy() {
+    let bucket = Bucket::default();
+    bucket.lock().insert("world/old.wam".into(), WAM.as_bytes().to_vec());
+    let pending = Arc::new(tokio::sync::Notify::new());
+    let resume = pending.clone();
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone()).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let resume = resume.clone();
+            async move {
+                if request.method() == Method::DELETE && request.uri().path() == "/maps/world/old.wam" {
+                    // The bucket can finish the request after the client times out and rolls back.
+                    tokio::spawn(async move {
+                        resume.notified().await;
+                        next.run(request).await
+                    });
+                    return std::future::pending().await;
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (maps, state) = map_server(&endpoint, false).await;
+    let generation = state.storage.generation("world/old.wam");
+    assert_eq!(upload_world(&maps).await.status(), 500);
+    assert_eq!(bucket.lock()["world/old.wam"], WAM.as_bytes());
+    pending.notify_one();
+    tokio::time::timeout(WAIT, async {
+        while bucket.lock().contains_key("world/old.wam") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(bucket.lock().iter().any(|(key, bytes)| key.contains(".wa-upload-backup-") && bytes == WAM.as_bytes()));
+    assert_ne!(state.storage.generation("world/old.wam"), generation);
+}
+
+#[tokio::test]
+async fn s3_zip_replacement_stops_before_writes_when_a_backup_fails() {
+    let (maps, state, bucket) = failing_upload_server(|r| {
+        r.method() == Method::PUT
+            && r.uri().path().contains(".wa-upload-backup-")
+            && r.uri().path().ends_with("/old.wam")
+    })
+    .await;
+    let before = bucket.lock().clone();
+    let generation = state.storage.generation("world/scene.wam");
+    assert_eq!(upload_world(&maps).await.status(), 500);
+    assert_eq!(*bucket.lock(), before);
+    assert_eq!(state.storage.generation("world/scene.wam"), generation);
+}
+
+#[tokio::test]
+async fn s3_zip_replacement_keeps_recovery_copies_private_after_a_restore_error() {
+    let (maps, state, bucket) = failing_upload_server(|r| {
+        (r.method() == Method::DELETE && r.uri().path() == "/maps/world/old.wam")
+            || (r.method() == Method::PUT && r.uri().path() == "/maps/world/old.wam")
+    })
+    .await;
+    let generation = state.storage.generation("world/scene.wam");
+    assert_eq!(upload_world(&maps).await.status(), 500);
+    assert_ne!(state.storage.generation("world/scene.wam"), generation);
+    let backup = {
+        let objects = bucket.lock();
+        assert_eq!(objects["world/scene.wam"], WAM.replace("Office", "Edits").as_bytes());
+        assert!(!objects.contains_key("world/new.png"));
+        let key = objects.keys().find(|key| key.contains(".wa-upload-backup-") && key.ends_with("/old.wam")).unwrap();
+        assert_eq!(objects[key], WAM.replace("Office", "Edits").as_bytes());
+        key.clone()
+    };
+    assert_eq!(state.storage.wam_list("world/").await.unwrap().len(), 2);
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let response = http.get(format!("{maps}/{backup}")).bearer_auth("token").send().await.unwrap();
+    assert!(response.status().is_client_error());
+    let body = http
+        .get(format!("{maps}/download?directory=world"))
+        .bearer_auth("token")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let archive = zip::ZipArchive::new(Cursor::new(body)).unwrap();
+    assert_eq!(archive.len(), 2);
+}
+
 #[tokio::test]
 async fn s3_zip_replacement_rejects_file_directory_conflicts_before_writing() {
     let (maps, _, bucket) = setup().await;
@@ -275,6 +428,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    assert!(!bucket.lock().keys().any(|key| key.contains(".wa-upload-backup-")));
     assert_eq!(bucket.lock()["world/a.wam"], WAM.as_bytes());
     assert_eq!(bucket.lock()["world//a.tmj"], b"legacy");
     assert!(bucket.lock().contains_key("world/a.tmj"));

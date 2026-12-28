@@ -1,4 +1,6 @@
 //! Map storage uses its own S3 bucket and concurrency limits, independent of recordings.
+mod publish;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{io, sync::Arc, time::Duration};
 
@@ -27,6 +29,7 @@ pub(super) fn key(path: &str) -> io::Result<String> {
         match part {
             "" | "." => continue,
             ".." => return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid map path")),
+            name if name.starts_with(publish::BACKUP_PREFIX) => return Err(io::ErrorKind::InvalidInput.into()),
             _ => {}
         }
         if !key.is_empty() {
@@ -154,15 +157,21 @@ impl Objects {
     }
 
     pub(super) async fn delete(&self, path: &str) -> io::Result<()> {
-        let key = key(path)?;
+        self.delete_key(&key(path)?).await
+    }
+
+    async fn delete_key(&self, key: &str) -> io::Result<()> {
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
         self.client.delete_object().bucket(&self.bucket).key(key).send().await.map(drop).map_err(io::Error::other)
     }
 
     pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {
-        let destination = key(to)?;
-        let source = format!("{}/{}", self.bucket, super::encode_path(&key(from)?));
+        self.copy_keys(&key(from)?, &key(to)?).await
+    }
+
+    async fn copy_keys(&self, from: &str, destination: &str) -> io::Result<()> {
+        let source = format!("{}/{}", self.bucket, super::encode_path(from));
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
         self.client
