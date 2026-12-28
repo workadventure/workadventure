@@ -111,6 +111,12 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
     if wam && let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
         return invalid_wam(&details);
     }
+    tokio::spawn(apply_put(state, path, domain, bytes))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn apply_put(state: AppState, path: String, domain: String, bytes: Vec<u8>) -> Response {
     let key = object_key(&path);
     let written = state
         .storage
@@ -119,7 +125,7 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
     if let Err(refusal) = written {
         return refusal.into_response();
     }
-    if wam {
+    if path.ends_with(".wam") {
         super::web_hook(&state, &domain, Some(&path));
         notify(&state, MapChange::Replaced(path)).await;
     }
@@ -351,6 +357,19 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
     }
     let source = format!("{dir}{source}");
     let destination = format!("{dir}{destination}");
+    let domain = super::request_domain(&headers, false).to_owned();
+    tokio::spawn(apply_relocation(state, source, destination, domain, copy))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn apply_relocation(
+    state: AppState,
+    source: String,
+    destination: String,
+    domain: String,
+    copy: bool,
+) -> Response {
     let prefixes = if copy { vec![destination.clone()] } else { vec![source.clone(), destination.clone()] };
     let prefix_refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
     let done = if let Some(objects) = &state.storage.objects {
@@ -388,7 +407,7 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
             .await
     };
     if done.is_ok() {
-        super::web_hook(&state, super::request_domain(&headers, false), None);
+        super::web_hook(&state, &domain, None);
     }
     match done {
         Ok(has_wam) if copy => {
@@ -529,6 +548,60 @@ mod tests {
         .await
         .unwrap();
         assert!(!root.join(key).exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn accepted_relocations_finish_and_notify_after_the_client_disconnects() {
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let api = axum::Router::new().route(
+            "/hook",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+                tx.send(body).unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, api).await });
+        let root = std::env::temp_dir().join(format!("wa-relocate-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned()),
+                ("WEB_HOOK_URL".into(), url),
+            ]
+            .into_iter()
+            .collect(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let storage = &state.storage;
+        let source = "office.wam";
+        storage.store(source, b"source".to_vec()).await.unwrap();
+        let source_generation = storage.generation(source);
+        for (copy, destination) in [(true, "copy.wam"), (false, "moved.wam")] {
+            let generation = storage.generation(destination);
+            let guard = storage.hold_writes().await;
+            let body = json!({"source": source, "destination": destination}).to_string().into();
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, "maps.test".parse().unwrap());
+            let mut request = Box::pin(relocate(state.clone(), headers, body, copy));
+            tokio::select! {
+                biased;
+                _ = &mut request => panic!("relocation completed while writes were locked"),
+                () = tokio::task::yield_now() => {}
+            }
+            drop(request);
+            drop(guard);
+            let event = tokio::time::timeout(std::time::Duration::from_secs(3), events.recv()).await.unwrap().unwrap();
+            assert_eq!(event, json!({"domain":"maps.test", "action":"update"}));
+            assert_eq!(storage.load(destination).await.unwrap(), b"source");
+            assert_ne!(storage.generation(destination), generation);
+            assert_eq!(storage.generation(source) == source_generation, copy);
+            assert_eq!(root.join(source).exists(), copy);
+        }
+        server.abort();
         std::fs::remove_dir_all(root).unwrap();
     }
 
