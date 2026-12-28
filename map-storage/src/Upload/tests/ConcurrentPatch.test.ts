@@ -279,3 +279,25 @@ it.each(["copy", "move", "delete", "upload"])("keeps recovery files when %s targ
         ).rejects.toThrow();
     });
 });
+
+it("checks normalized relocation paths before copying or moving a tenant folder", async () => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        const post = async (action: string, source: string, destination: string) =>
+            (
+                await fetch(base + "/" + action, {
+                    method: "POST",
+                    headers: { ...headers, "content-type": "application/json" },
+                    body: JSON.stringify({ source, destination }),
+                })
+            ).status;
+        expect(await post("move", "/", "new")).toBe(400);
+        expect(await post("copy", "office", "./office//nested")).toBe(400);
+        expect(await post("move", "missing", "new")).toBe(404);
+        expect(await post("copy", "office/", "./new/")).toBe(201);
+        expect(await post("move", "office", "new")).toBe(409);
+        expect(await post("move", "new", "final")).toBe(200);
+        expect(await readFile(join(office, "../final/floor.wam"), "utf8")).toBe(wam);
+    });
+});

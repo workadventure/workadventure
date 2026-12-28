@@ -3,7 +3,6 @@ import path from "path";
 import { pipeline, type Readable } from "stream";
 import type { ListObjectsV2CommandInput, ListObjectsV2CommandOutput, S3 } from "@aws-sdk/client-s3";
 import {
-    CopyObjectCommand,
     DeleteObjectCommand,
     DeleteObjectsCommand,
     GetObjectCommand,
@@ -21,7 +20,8 @@ import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { S3Archive, assertPublicKey, isRecoveryKey } from "./S3Archive";
+import { finishWrites } from "./StorageWrites";
+import { S3Archive, assertPublicKey, isRecoveryKey, copyObject, rejectedByBucket } from "./S3Archive";
 import type { ArchiveWrites, FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
 
 /* eslint-disable no-await-in-loop */
@@ -97,7 +97,9 @@ export class S3FileSystem implements FileSystemInterface {
                 }),
             );
             const keys = (page.Contents ?? []).flatMap(({ Key }) =>
-                Key?.startsWith(prefix) && !isRecoveryKey(Key) ? [Key] : [],
+                Key?.startsWith(prefix) && !isRecoveryKey(Key) && path.posix.normalize("/" + Key) === "/" + Key
+                    ? [Key]
+                    : [],
             );
             yield keys;
             if (!page.IsTruncated) return;
@@ -134,73 +136,71 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async exist(virtualPath: string): Promise<boolean> {
-        return (await this.listFiles(virtualPath)).length > 0;
+        assertPublicKey(virtualPath);
+        const prefix = virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
+        for await (const keys of this.keyPages(virtualPath)) {
+            if (keys.some((key) => !virtualPath || key === virtualPath || key.startsWith(prefix))) return true;
+        }
+        return false;
     }
 
     async move(virtualPath: string, newVirtualPath: string): Promise<void> {
-        return await this.moveInternal(virtualPath, newVirtualPath, true);
+        await this.relocate(virtualPath, newVirtualPath, true);
     }
 
     async copy(virtualPath: string, newVirtualPath: string): Promise<void> {
-        return await this.moveInternal(virtualPath, newVirtualPath);
+        await this.relocate(virtualPath, newVirtualPath, false);
     }
 
-    private async moveInternal(virtualPath: string, newVirtualPath: string, deletePrevious = false) {
-        assertPublicKey(virtualPath);
-        assertPublicKey(newVirtualPath);
-        let isTruncated = true;
-        let continuationToken: string | undefined = undefined;
-        let result;
-        while (isTruncated) {
-            result = await this.s3.send(
-                new ListObjectsV2Command({
-                    Bucket: this.bucketName,
-                    Prefix: virtualPath,
-                    ContinuationToken: continuationToken,
-                }),
-            );
-
-            // Get the list of objects from the result
-            const objects = result.Contents;
-
-            const limit = pLimit(30);
-
-            // Use Promise.all to run the copy and delete operations in parallel
-            if (objects) {
-                const requests = objects.map(async (object) => {
-                    const objectKey = object.Key;
-
-                    if (!objectKey) {
-                        throw new Error("No key on object : " + JSON.stringify(object));
-                    }
-
-                    if (isRecoveryKey(objectKey)) return;
-                    const targetObjectKey = objectKey.replace(virtualPath, newVirtualPath);
-                    await limit(async () => {
-                        await this.s3.send(
-                            new CopyObjectCommand({
-                                Bucket: this.bucketName,
-                                CopySource: `${this.bucketName}/${objectKey}`,
-                                Key: targetObjectKey,
-                            }),
-                        );
-                        if (deletePrevious) {
-                            await this.s3.send(
-                                new DeleteObjectCommand({
-                                    Bucket: this.bucketName,
-                                    Key: objectKey,
-                                }),
-                            );
-                        }
-                    });
-                });
-
-                await Promise.all(requests);
+    private async relocationKeys(source: string): Promise<string[]> {
+        const result: string[] = [];
+        const prefix = source.endsWith("/") ? source : source + "/";
+        for await (const keys of this.keyPages(source)) {
+            for (const key of keys) {
+                if (key === source && !source.endsWith("/")) return [key];
+                if (key.startsWith(prefix)) result.push(key);
             }
+        }
+        return result;
+    }
 
-            // Check if there are more objects to list
-            isTruncated = result.IsTruncated ?? false;
-            continuationToken = result.NextContinuationToken;
+    private async relocate(source: string, destination: string, move: boolean) {
+        assertPublicKey(source);
+        assertPublicKey(destination);
+        const base = source.replace(/\/$/, "");
+        const keys = await this.relocationKeys(source);
+        if (!keys.length) throw Object.assign(new Error("Source not found"), { status: 404 });
+        const paths = keys.map((key) => ({ key, target: destination + key.slice(base.length) }));
+        const limit = pLimit(30);
+        const remove = (Key: string) => this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key }));
+        const deleted: typeof paths = [];
+        try {
+            // Drain every outstanding copy before deleting sources or undoing partial work.
+            await finishWrites(
+                paths.map(({ key, target }) => limit(() => copyObject(this.s3, this.bucketName, key, target))),
+            );
+            if (move) {
+                for (const item of paths) {
+                    deleted.push(item);
+                    await remove(item.key);
+                }
+            }
+        } catch (error) {
+            const failures: unknown[] = [];
+            for (const { key, target } of deleted.reverse()) {
+                await copyObject(this.s3, this.bucketName, target, key).catch((failure: unknown) =>
+                    failures.push(failure),
+                );
+            }
+            if (!failures.length && (!deleted.length || rejectedByBucket(error))) {
+                for (const { target } of paths) {
+                    await remove(target).catch((failure: unknown) => failures.push(failure));
+                }
+            } else {
+                console.error("Keeping S3 move destination for recovery", destination);
+            }
+            if (failures.length) throw new AggregateError(failures, "S3 relocation needs recovery", { cause: error });
+            throw error;
         }
     }
 

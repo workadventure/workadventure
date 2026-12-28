@@ -75,8 +75,8 @@ export class UploadController {
         this.postUpload();
         this.putUpload();
         this.getDownload();
-        this.move();
-        this.copy();
+        this.relocate("move");
+        this.relocate("copy");
         this.deleteFile();
         this.getMaps();
         this.patch();
@@ -691,12 +691,14 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(path.posix.normalize(filePath), req);
-                if (!(await deleteMaps(req, virtualPath, this.fileSystem, this.mapListService))) {
-                    res.status(409).send("Map change pending. Retry the deletion.");
-                    return;
-                }
+                await this.writes.run(virtualPath, async () => {
+                    if (!(await deleteMaps(req, virtualPath, this.fileSystem, this.mapListService))) {
+                        res.status(409).send("Map change pending. Retry the deletion.");
+                        return;
+                    }
 
-                res.sendStatus(204);
+                    res.sendStatus(204);
+                });
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);
@@ -709,8 +711,8 @@ export class UploadController {
         return `${req.protocol}://${req.hostname}${req.header("x-forwarded-prefix") || ""}${req.originalUrl}`;
     }
 
-    private move() {
-        this.app.post("/move", passportAuthenticator, (req, res, next) => {
+    private relocate(operation: "move" | "copy") {
+        this.app.post("/" + operation, passportAuthenticator, (req, res, next) => {
             (async () => {
                 const verifiedBody = z
                     .object({
@@ -724,67 +726,35 @@ export class UploadController {
                     return;
                 }
 
-                const { source, destination } = verifiedBody.data;
-
-                if (source.includes("..") || destination.includes("..")) {
-                    // Attempt to override filesystem. That' a hack!
+                const raw = verifiedBody.data;
+                const source = path.posix.resolve("/", raw.source);
+                const destination = path.posix.resolve("/", raw.destination);
+                if (
+                    [raw.source, raw.destination].some(
+                        (value) => value.includes("..") || value.includes("\\") || value.includes("\0"),
+                    ) ||
+                    source === "/" ||
+                    destination === "/" ||
+                    destination.startsWith(source + "/")
+                ) {
                     res.status(400).send("Invalid directory");
                     return;
                 }
-
-                const virtualPath = mapPath(source, req);
-                const newVirtualPath = mapPath(destination, req);
-
-                if (await this.fileSystem.exist(newVirtualPath)) {
-                    res.status(409).send("Destination already exist!");
-                    return;
-                }
-
-                await this.fileSystem.move(virtualPath, newVirtualPath);
-                await this.mapListService.generateCacheFile(req.hostname);
-                res.sendStatus(200);
-            })().catch((e) => {
-                console.error(`[${new Date().toISOString()}]`, e);
-                Sentry.captureException(e);
-                next(e);
-            });
-        });
-    }
-
-    private copy() {
-        this.app.post("/copy", passportAuthenticator, (req, res, next) => {
-            (async () => {
-                const verifiedBody = z
-                    .object({
-                        source: z.string(),
-                        destination: z.string(),
-                    })
-                    .safeParse(req.body);
-
-                if (!verifiedBody.success) {
-                    res.status(400).send("Invalid request :" + verifiedBody.error.message);
-                    return;
-                }
-
-                const { source, destination } = verifiedBody.data;
-
-                if (source.includes("..") || destination.includes("..")) {
-                    // Attempt to override filesystem. That' a hack!
-                    res.status(400).send("Invalid directory");
-                    return;
-                }
-
-                const virtualPath = mapPath(source, req);
-                const newVirtualPath = mapPath(destination, req);
-
-                if (await this.fileSystem.exist(newVirtualPath)) {
-                    res.status(409).send("Destination already exist!");
-                    return;
-                }
-
-                await this.fileSystem.copy(virtualPath, newVirtualPath);
-                await this.mapListService.generateCacheFile(req.hostname);
-                res.sendStatus(201);
+                const from = mapPath(source + (raw.source.endsWith("/") ? "/" : ""), req);
+                const to = mapPath(destination, req);
+                await this.writes.run([from, to], async () => {
+                    if (await this.fileSystem.exist(to)) {
+                        res.status(409).send("Destination already exists");
+                        return;
+                    }
+                    if (!(await this.fileSystem.exist(from))) {
+                        res.status(404).send("Source not found");
+                        return;
+                    }
+                    await this.fileSystem[operation](from, to);
+                    await this.mapListService.generateCacheFile(getRequestDomain(req));
+                    res.sendStatus(operation === "copy" ? 201 : 200);
+                });
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);

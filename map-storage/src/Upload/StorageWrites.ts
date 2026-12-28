@@ -2,25 +2,29 @@
 export class StorageWrites {
     private readonly pending = new Map<string, Promise<void>>();
 
-    async run(storageKey: string, write: () => Promise<void>): Promise<void> {
+    async run(storageKey: string | readonly string[], write: () => Promise<void>): Promise<void> {
         // Terminate every component so "office" never blocks "office-2". The root matches all keys.
-        const key = storageKey
-            .split("/")
-            .filter((part) => part && part !== ".")
-            .map((part) => part + "/")
-            .join("");
+        const keys = (typeof storageKey === "string" ? [storageKey] : storageKey).map((key) =>
+            key
+                .split("/")
+                .filter((part) => part && part !== ".")
+                .map((part) => part + "/")
+                .join(""),
+        );
         const blockers = new Set<Promise<void>>();
         for (const [other, pending] of this.pending) {
-            if (other.startsWith(key) || key.startsWith(other)) blockers.add(pending);
+            if (keys.some((key) => other.startsWith(key) || key.startsWith(other))) blockers.add(pending);
         }
 
         // Each caller receives its own error. A failed predecessor must not cancel later writes.
         const current = Promise.allSettled(blockers).then(write);
-        this.pending.set(key, current);
+        for (const key of keys) this.pending.set(key, current);
         try {
             await current;
         } finally {
-            if (this.pending.get(key) === current) this.pending.delete(key);
+            for (const key of keys) {
+                if (this.pending.get(key) === current) this.pending.delete(key);
+            }
         }
     }
 }

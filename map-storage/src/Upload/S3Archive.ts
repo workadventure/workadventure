@@ -19,9 +19,19 @@ export function assertPublicKey(key: string): void {
 }
 
 // A timeout or gateway failure can leave a write in flight even after rollback.
-function rejected(error: unknown): boolean {
+export function rejectedByBucket(error: unknown): boolean {
     const status = error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
     return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}
+
+export async function copyObject(s3: S3, bucket: string, source: string, key: string): Promise<void> {
+    await s3.send(
+        new CopyObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            CopySource: bucket + "/" + source.split("/").map(encodeURIComponent).join("/"),
+        }),
+    );
 }
 
 export class S3Archive {
@@ -29,16 +39,6 @@ export class S3Archive {
         private readonly s3: S3,
         private readonly bucket: string,
     ) {}
-
-    private async copy(source: string, key: string): Promise<void> {
-        await this.s3.send(
-            new CopyObjectCommand({
-                Bucket: this.bucket,
-                Key: key,
-                CopySource: this.bucket + "/" + source.split("/").map(encodeURIComponent).join("/"),
-            }),
-        );
-    }
 
     private async remove(keys: string[]) {
         if (!keys.length) return;
@@ -71,7 +71,7 @@ export class S3Archive {
                 const saved = backup + name;
                 copies.set(key, saved);
                 // eslint-disable-next-line no-await-in-loop
-                await this.copy(key, saved);
+                await copyObject(this.s3, this.bucket, key, saved);
             }
             for (const [name, write] of writes) {
                 const key = prefix + name;
@@ -92,14 +92,14 @@ export class S3Archive {
                 try {
                     const saved = copies.get(key);
                     // eslint-disable-next-line no-await-in-loop
-                    if (saved) await this.copy(saved, key);
+                    if (saved) await copyObject(this.s3, this.bucket, saved, key);
                     // eslint-disable-next-line no-await-in-loop
                     else await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
                 } catch (failure) {
                     failures.push(failure);
                 }
             }
-            preserve = failures.length > 0 || (attempted.length > 0 && !rejected(error));
+            preserve = failures.length > 0 || (attempted.length > 0 && !rejectedByBucket(error));
             if (preserve && copies.size) console.error("Map upload needs recovery review at " + backup);
             if (failures.length) throw new AggregateError(failures, "S3 map restoration failed", { cause: error });
             throw error;

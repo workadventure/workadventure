@@ -40,3 +40,20 @@ it("drains unfinished entries after a ZIP failure before releasing the root", as
     await Promise.all([rejection, later]);
     expect(next).toHaveBeenCalledOnce();
 });
+
+it("reserves both trees during a relocation", async () => {
+    const writes = new StorageWrites();
+    const events = new EventEmitter();
+    const release = once(events, "release");
+    const move = writes.run(["a", "b"], async () => {
+        await release;
+    });
+    const write = vi.fn().mockResolvedValue(undefined);
+    const source = writes.run("a/floor.wam", write);
+    const target = writes.run("b/", write);
+    await writes.run("ab", () => Promise.resolve());
+    expect(write).not.toHaveBeenCalled();
+    events.emit("release");
+    await Promise.all([move, source, target]);
+    expect(write).toHaveBeenCalledTimes(2);
+});
