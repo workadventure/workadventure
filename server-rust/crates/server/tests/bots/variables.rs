@@ -1041,8 +1041,8 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
     let (server, _) = start_with(&[("SECRET_KEY", "test")]).await;
     let room = "http://play.test/_/global/maps.test/invitations.json";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
-    let (mut sender, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
-    let (mut carol, _carol_inbox) = bot_with_ids(&server, room, "Carol", 150, 50, token("carol"), "d", "4").await;
+    let (mut sender, _sender_inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut carol, mut replies) = bot_with_ids(&server, room, "Carol", 150, 50, token("carol"), "d", "4").await;
     let (mut bob, _inbox) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "b", "2").await;
     let (_other, mut sibling) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
     let request = || {
@@ -1061,6 +1061,7 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
         M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
             request_sender_user_uuid: sender.into(),
             accept: true,
+            invitation_id: None,
         })
     };
     carol.send(request()).await.unwrap();
@@ -1100,6 +1101,74 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
 }
 
 #[tokio::test]
+async fn repeated_invitations_share_one_id_across_tabs_and_accept_only_one_reply() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::jwt::{Claims, create};
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/invitations.json";
+    let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
+    let (mut alice, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut bob, mut first) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "b", "2").await;
+    let (mut other, mut sibling) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
+    let received = |m: &Incoming| match m {
+        Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(r)) => r.invitation_id.clone(),
+        _ => None,
+    };
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        alice
+            .send(M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
+                receiver_user_uuid: "bob".into(),
+                receiver_user_id: None,
+            }))
+            .await
+            .unwrap();
+        let id = first.expect(WAIT, received).await.unwrap();
+        assert!(!id.is_empty());
+        assert_eq!(sibling.expect(WAIT, received).await.unwrap(), id);
+        ids.push(id);
+        first.clear();
+        sibling.clear();
+    }
+    assert_ne!(ids[0], ids[1]);
+    let reply = |index: usize, accept| {
+        M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
+            request_sender_user_uuid: "alice".into(),
+            invitation_id: Some(ids[index].clone()),
+            accept,
+        })
+    };
+    bob.send(reply(0, true)).await.unwrap();
+    bob.send(reply(1, false)).await.unwrap();
+    let closed = sibling
+        .expect(WAIT, |m| match m {
+            Incoming::Top(Top::MeetingInvitationRequestClosedMessage(r)) => Some(r.invitation_id.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(closed.as_ref(), Some(&ids[1]));
+    other.send(reply(1, true)).await.unwrap();
+    other
+        .send(M::ItemEventMessage(pb::ItemEventMessage { item_id: 8, state_json: "true".into(), ..Default::default() }))
+        .await
+        .unwrap();
+    replies
+        .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==8).then_some(()))
+        .await
+        .unwrap();
+    let answers: Vec<_> = replies
+        .seen()
+        .iter()
+        .filter_map(|m| match m {
+            Incoming::Top(Top::MeetingInvitationResponseReceivedMessage(r)) => Some(r.accepted),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, [false]);
+}
+
+#[tokio::test]
 async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
     use pb::client_to_server_message::Message as M;
     use wa_server::jwt::{Claims, create};
@@ -1130,6 +1199,7 @@ async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
     bob.send(M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
         request_sender_user_uuid: "alice".into(),
         accept: true,
+        invitation_id: None,
     }))
     .await
     .unwrap();

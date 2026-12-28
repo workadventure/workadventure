@@ -121,22 +121,28 @@ const INVITATIONS_IN_ALL: usize = 50;
 #[derive(Debug, Default)]
 pub struct Invitations {
     /// Each tab displays at most one invitation, from a specific room user.
-    visible: HashMap<UserId, UserId>,
+    visible: HashMap<UserId, (UserId, String)>,
     /// sender uuid -> (when, receiver uuid), oldest first.
     sent: HashMap<String, VecDeque<(u64, String)>>,
 }
 
 impl Invitations {
-    pub fn show(&mut self, recipient: UserId, sender: UserId) {
-        self.visible.insert(recipient, sender);
+    pub fn show(&mut self, recipient: UserId, sender: UserId, invitation_id: &str) {
+        self.visible.insert(recipient, (sender, invitation_id.to_owned()));
     }
 
-    pub fn dismiss_from(&mut self, recipient: UserId, senders: &[UserId]) -> bool {
-        if self.visible.get(&recipient).is_some_and(|sender| senders.contains(sender)) {
-            self.visible.remove(&recipient);
-            return true;
+    /// Older clients return only the sender. New clients also identify the exact invitation.
+    pub fn dismiss_from(
+        &mut self,
+        recipient: UserId,
+        senders: &[UserId],
+        invitation_id: Option<&str>,
+    ) -> Option<String> {
+        let (sender, current) = self.visible.get(&recipient)?;
+        if !senders.contains(sender) || invitation_id.is_some_and(|id| id != current) {
+            return None;
         }
-        false
+        self.visible.remove(&recipient).map(|(_, id)| id)
     }
 
     pub fn left(&mut self, recipient: UserId) {

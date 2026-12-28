@@ -65,22 +65,25 @@ impl RoomActor {
                     return;
                 }
                 let sender_name = self.room.user(me).map(|u| u.profile.name.clone()).unwrap_or_default();
+                let invitation_id = uuid::Uuid::new_v4().to_string();
                 for to in self.room.ids_of(&m.receiver_user_uuid).into_iter().filter(|u| *u != me) {
                     let received = pb::MeetingInvitationRequestReceivedMessage {
                         sender_user_uuid: session.info.user_uuid.clone(),
                         sender_play_uri: self.url.clone(),
                         sender_name: sender_name.clone(),
                         sender_user_id: Some(me),
+                        invitation_id: Some(invitation_id.clone()),
                     };
-                    self.invitations.show(to, me);
+                    self.invitations.show(to, me, &invitation_id);
                     direct(to, &self.sessions, Top::MeetingInvitationRequestReceivedMessage(received));
                 }
             }
             Social::InvitationResponse(m) => {
                 let requesters = self.room.ids_of(&m.request_sender_user_uuid);
-                if requesters.is_empty() {
+                let Some(invitation_id) = self.invitations.dismiss_from(me, &requesters, m.invitation_id.as_deref())
+                else {
                     return;
-                }
+                };
                 let responder_name = self.room.user(me).map(|u| u.profile.name.clone()).unwrap_or_default();
                 for &to in &requesters {
                     if to == me {
@@ -95,15 +98,16 @@ impl RoomActor {
                 if m.accept {
                     self.invitations.clear(&m.request_sender_user_uuid);
                 }
-                // The close message carries no sender, so never send it for a superseded popup.
-                for to in self.room.ids_of(&session.info.user_uuid) {
-                    if !self.invitations.dismiss_from(to, &requesters) || to == me {
+                for to in self.room.ids_of(&session.info.user_uuid).into_iter().filter(|u| *u != me) {
+                    if self.invitations.dismiss_from(to, &requesters, Some(&invitation_id)).is_none() {
                         continue;
                     }
                     direct(
                         to,
                         &self.sessions,
-                        Top::MeetingInvitationRequestClosedMessage(pb::MeetingInvitationRequestClosedMessage {}),
+                        Top::MeetingInvitationRequestClosedMessage(pb::MeetingInvitationRequestClosedMessage {
+                            invitation_id: Some(invitation_id.clone()),
+                        }),
                     );
                 }
             }
