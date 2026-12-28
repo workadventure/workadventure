@@ -28,7 +28,8 @@
     let playerName = gameManager.getPlayerName();
     let jwt: string | undefined = $derived(actualCowebsite.jwt);
     let jitsiApi: JitsiApi;
-    let screenWakeRelease: (() => Promise<void>) | undefined;
+    let cancelled = false;
+    let wakeLock: ReturnType<typeof screenWakeLock.requestWakeLock> | undefined;
     let jitsiMeetLoadedPromise: CancelablePromise<void> | undefined;
 
     // Event handlers as named functions to enable proper cleanup
@@ -39,10 +40,10 @@
             enabled: window.navigator.userAgent.toLowerCase().indexOf("firefox") === -1,
         });
 
-        screenWakeLock
-            .requestWakeLock()
-            .then((release) => (screenWakeRelease = release))
-            .catch((error) => console.error(error));
+        wakeLock ??= screenWakeLock.requestWakeLock().catch((error) => {
+            console.error(error);
+            return undefined;
+        });
 
         updateParticipantsCountStore();
     };
@@ -126,12 +127,14 @@
     }
 
     onMount(() => {
-        let cancelled = false;
         inExternalServiceStore.set(true);
 
         jitsiExternalApiFactory
             .loadJitsiScript(domain)
             .then(() => {
+                if (cancelled) {
+                    return;
+                }
                 const userConnectedTags = gameManager.getCurrentGameScene().connection?.getAllTags() ?? [];
 
                 const mergedConfig = mergeConfig(actualCowebsite.jitsiConfig);
@@ -203,6 +206,7 @@
     });
 
     onDestroy(() => {
+        cancelled = true;
         jitsiMeetLoadedPromise?.cancel();
 
         if (jitsiApi) {
@@ -219,9 +223,7 @@
             jitsiApi.dispose();
         }
 
-        if (screenWakeRelease) {
-            screenWakeRelease().catch((e) => console.error(e));
-        }
+        wakeLock?.then((release) => release?.()).catch((e) => console.error(e));
         inExternalServiceStore.set(false);
     });
 </script>

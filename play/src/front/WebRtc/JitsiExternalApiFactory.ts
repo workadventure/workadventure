@@ -5,7 +5,11 @@ class JitsiExternalApiFactory {
         if (!domain.startsWith("https://") && !domain.startsWith("http://")) {
             domain = "https://" + domain;
         }
-        return domain + "/external_api.js";
+        const url = new URL(domain);
+        url.pathname = url.pathname.replace(/\/$/, "") + "/external_api.js";
+        url.search = "";
+        url.hash = "";
+        return url.href;
     }
 
     public loadJitsiScript(domain: string): Promise<void> {
@@ -19,7 +23,9 @@ class JitsiExternalApiFactory {
             jitsiScript.onload = () => {
                 resolve();
             };
-            jitsiScript.onerror = (event) => {
+            jitsiScript.onerror = () => {
+                jitsiScript.remove();
+                this.loadingPromise = undefined;
                 reject(new Error("Unable to load Jitsi external_api.js script."));
             };
 
