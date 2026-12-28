@@ -57,24 +57,13 @@ async function expectStored(room: string, value: string) {
     }).toPass({ timeout: 60_000 });
 }
 
-function dumpHasRoom(dump: unknown, room: string) {
-    // Rust returns room records. The TypeScript pusher prints its object graph as text.
-    if (Array.isArray(dump)) {
-        return dump.some((entry) => entry.roomUrl === room);
-    }
-    if (typeof dump === "string") {
-        return dump.includes(room);
-    }
-    throw new Error("Unexpected pusher dump format");
-}
-
 async function expectRoom(request: APIRequestContext, room: string, present: boolean) {
     await expect(async () => {
         const response = await getPusherRooms(request);
         expect(response.ok()).toBe(true);
         const rooms: Record<string, number> = await response.json();
         expect(room in rooms).toBe(present);
-        expect(dumpHasRoom(await getPusherDump(), room)).toBe(present);
+        expect((await getPusherDump()).includes(room)).toBe(present);
     }).toPass({ timeout: 60_000 });
 }
 

@@ -5,53 +5,30 @@ import { play_url } from "./urls";
 
 const ADMIN_API_TOKEN = process.env.ADMIN_API_TOKEN;
 
-export async function getPusherDump(): Promise<Record<string, unknown>> {
-    let url = new URL("/dump?token=" + ADMIN_API_TOKEN, play_url).toString();
-    if (fs.existsSync("/project")) {
-        // We are inside a container. Let's use a direct route
-        url = "http://play:3000/dump?token=" + ADMIN_API_TOKEN;
-    }
+const inContainer = fs.existsSync("/project");
+const pusher = inContainer ? "http://play:3000" : play_url;
 
-    return (
-        await axios({
-            url,
-            method: "get",
-        })
-    ).data;
+async function getDump(origin: string): Promise<string> {
+    // Both servers return text/plain. Axios otherwise parses the Rust dump as JSON.
+    const response = await axios.get<string>(new URL("/dump", origin).href, {
+        params: { token: ADMIN_API_TOKEN },
+        responseType: "text",
+    });
+    return response.data;
 }
 
-export async function getBackDump(): Promise<Array<{ roomUrl: string }>> {
-    let url = "http://api.workadventure.localhost/dump?token=" + ADMIN_API_TOKEN;
-    if (fs.existsSync("/project")) {
-        // We are inside a container. Let's use a direct route
-        url = "http://back:8080/dump?token=" + ADMIN_API_TOKEN;
-    }
-
-    return (
-        await axios({
-            url,
-            method: "get",
-        })
-    ).data;
+export function getPusherDump(): Promise<string> {
+    return getDump(pusher);
 }
 
-export async function getPusherRooms(request: APIRequestContext): Promise<APIResponse> {
-    let url = new URL("/rooms", play_url).toString();
-    if (fs.existsSync("/project")) {
-        // We are inside a container. Let's use a direct route
-        url = "http://play:3000/rooms";
-    }
-    return request.get(url, {
+export function getBackDump(): Promise<string> {
+    return getDump(inContainer ? "http://back:8080" : "http://api.workadventure.localhost");
+}
+
+export function getPusherRooms(request: APIRequestContext): Promise<APIResponse> {
+    return request.get(new URL("/rooms", pusher).href, {
         headers: {
             Authorization: ADMIN_API_TOKEN,
         },
     });
-    /*
-    return (await axios({
-        url,
-        method: 'get',
-        headers: {
-            "Authorization": ADMIN_API_TOKEN
-        }
-    })).data;*/
 }
