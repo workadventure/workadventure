@@ -141,10 +141,11 @@ impl Logic {
             return;
         }
         let app = self.app.clone();
-        let room_id = self.parts_session.info.room_id.clone();
-        let user_uuid = self.parts_session.info.user_uuid.clone();
+        let info = &self.parts_session.info;
+        let room_id = info.room_id.clone();
+        let identifier = info.catalog_identifier.as_ref().unwrap_or(&info.user_uuid).clone();
         self.avatar
-            .start(request_id, async move { avatar::resolve_for(&app, &room_id, &user_uuid, &texture_ids).await });
+            .start(request_id, async move { avatar::resolve_for(&app, &room_id, &identifier, &texture_ids).await });
     }
 
     async fn finish_avatar(&mut self, result: AvatarResult) {

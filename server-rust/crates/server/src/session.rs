@@ -58,6 +58,8 @@ pub struct SessionInfo {
     pub world: String,
     /// The raw Sec-WebSocket-Protocol value (the JWT): a resume must present the same one.
     pub token: String,
+    /// Admin catalog identity from the verified JWT. Tokenless clients use the room UUID.
+    pub catalog_identifier: Option<String>,
     pub user_uuid: String,
     pub is_logged: bool,
     pub ip_address: String,

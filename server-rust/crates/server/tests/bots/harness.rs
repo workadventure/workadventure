@@ -92,12 +92,12 @@ pub(crate) async fn start_with_avatar_admin() -> (String, std::sync::Arc<parking
     let next_user = std::sync::Arc::new(AtomicUsize::new(0));
     let next_access = next_user.clone();
     let catalog = serde_json::json!({
-        "woka": {"collections": [{"textures": [{"id": "shared", "url": "/first-shared.png"}]}]},
-        "body": {"collections": [{"textures": [
-            {"id": "body", "url": "/body.png"},
-            {"id": "shared", "url": "/later-shared.png"}
+        "woka": {"collections": [{"name":"default", "textures": [{"id": "shared", "name": "shared", "url": "/first-shared.png"}]}]},
+        "body": {"collections": [{"name":"default", "textures": [
+            {"id": "body", "name": "body", "url": "/body.png"},
+            {"id": "shared", "name": "shared", "url": "/later-shared.png"}
         ]}]},
-        "eyes": {"collections": [{"textures": [{"id": "eyes", "url": "/eyes.png"}]}]}
+        "eyes": {"collections": [{"name":"default", "textures": [{"id": "eyes", "name": "eyes", "url": "/eyes.png"}]}]}
     });
     let app = axum::Router::new()
         .route(

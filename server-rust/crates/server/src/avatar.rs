@@ -93,11 +93,11 @@ pub fn resolve(texture_ids: &[String], catalog: &Value) -> Option<AvatarTextures
 pub async fn resolve_for(
     app: &AppState,
     room_id: &str,
-    user_uuid: &str,
+    identifier: &str,
     texture_ids: &[String],
 ) -> Result<AvatarTextures, String> {
     let catalog = match app.admin.as_ref().filter(|admin| admin.has("api/woka/list")) {
-        Some(admin) => admin.list("/api/woka/list", room_id, user_uuid).await?,
+        Some(admin) => admin.list("/api/woka/list", room_id, identifier).await?,
         None => local_admin::woka_catalog().clone(),
     };
     resolve(texture_ids, &catalog).ok_or_else(|| "requested avatar textures are unavailable".to_owned())

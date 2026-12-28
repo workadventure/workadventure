@@ -9,7 +9,19 @@ async fn avatar_resolution_updates_zone_and_space_snapshots_and_filters_client_m
 
     let (server, woka_queries) = start_with_avatar_admin().await;
     let room = "http://play.test/avatar-slice";
-    let (mut alice, mut alice_inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let guest: serde_json::Value = reqwest::Client::new()
+        .post(format!("{server}/anonymLogin"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let guest_id = guest["userUuid"].as_str().unwrap();
+    let token = guest["authToken"].as_str().unwrap().to_owned();
+    let (mut alice, mut alice_inbox) = bot_with_ids(&server, room, "Alice", 100, 100, token, "alice", "guest").await;
     let (mut bob, mut bob_inbox) = bot(&server, room, "Bob", 200, 100).await;
     let alice_id = alice.user_id;
     let alice_space_user_id = alice.space_user_id();
@@ -306,7 +318,8 @@ async fn avatar_resolution_updates_zone_and_space_snapshots_and_filters_client_m
         let queries = woka_queries.lock();
         assert_eq!(queries.len(), 2);
         assert!(queries[0].contains("roomUrl=http%3A%2F%2Fplay.test%2Favatar-slice"), "{}", queries[0]);
-        assert!(queries[0].contains("uuid=avatar-user-1"), "{}", queries[0]);
+        assert_ne!(guest_id, "avatar-user-1");
+        assert!(queries.iter().all(|query| query.contains(&format!("uuid={guest_id}"))));
     }
     assert!(
         bob_inbox.seen().iter().all(|message| player_details_variable(message, "workadventure.avatar.ack").is_none())
@@ -537,4 +550,48 @@ async fn prejoin_avatar_requests_are_rejected_before_catalog_lookup() {
     );
     assert!(woka_queries.lock().is_empty(), "prejoin requests must not query the catalog");
     socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn live_avatar_changes_use_the_same_account_as_the_catalog() {
+    use wa_server::jwt::{Claims, create};
+    let (server, queries) = start_with_avatar_admin().await;
+    let room = "http://play.test/avatar-account";
+    let token = create(
+        "test",
+        Claims { identifier: "alice@example.test".into(), access_token: Some("fixture".into()), ..Default::default() },
+    );
+    let list: serde_json::Value = reqwest::Client::new()
+        .get(format!("{server}/woka/list"))
+        .header("authorization", &token)
+        .query(&[("roomUrl", room)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["body"]["collections"][0]["textures"][0]["id"], "body");
+    let (mut alice, _inbox) = bot_with_ids(&server, room, "Alice", 100, 100, token, "tab", "conn").await;
+    let (_bob, mut observer) = bot(&server, room, "Bob", 200, 100).await;
+    alice
+        .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            set_variable: Some(pb::SetPlayerVariableMessage {
+                name: "workadventure.avatar".into(),
+                value: serde_json::json!({"requestId":"account", "textureIds":["body"]}).to_string(),
+                public: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let value = observer.expect(WAIT, |m| player_details_variable(m, "workadventure.avatar")).await.unwrap();
+    assert!(value.contains("/body.png"));
+    let queries = queries.lock();
+    assert_eq!(queries.len(), 2);
+    assert!(queries[0].contains("uuid=alice%40example.test"));
+    assert_eq!(queries[1], queries[0]);
 }
