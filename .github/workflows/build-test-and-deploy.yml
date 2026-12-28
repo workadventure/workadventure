@@ -655,7 +655,7 @@ jobs:
       - name: 'Generate values file'
         run: |
           cat > values-cd.yaml <<EOF
-          appVersion: "${DEPLOY_REF}"
+          appVersion: "sha-${GITHUB_SHA}"
           domainName: ${NAMESPACE}.test.workadventu.re
           forceRedeploy: true
           # The play Deployment hosts the pusher, back and map-storage.

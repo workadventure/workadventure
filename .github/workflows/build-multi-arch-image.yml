@@ -109,30 +109,33 @@ jobs:
 
       - uses: rlespinasse/github-slug-action@4.2.3
 
-      - name: Create and push manifest
+      - name: Create and push the multi-arch manifest for this commit
+        env:
+          SOURCE: ${{ inputs.ghcr-dev-build-image-name }}
         run: |
-          docker manifest create ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} \
-            ${{ inputs.ghcr-dev-build-image-name }}:amd64-${{ github.sha }} \
-            ${{ inputs.ghcr-dev-build-image-name }}:arm64-${{ github.sha }}
-          docker manifest push ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
+          docker manifest create "$SOURCE:sha-$GITHUB_SHA" \
+            "$SOURCE:amd64-$GITHUB_SHA" \
+            "$SOURCE:arm64-$GITHUB_SHA"
+          docker manifest push "$SOURCE:sha-$GITHUB_SHA"
 
       - name: Install regctl
         uses: regclient/actions/regctl-installer@main
         with:
           release: 'v0.8.1'
 
-      # Copy the image to GHCR
-      - name: Copy image to GHCR
+      - name: Publish the same manifest under commit and legacy tags
+        env:
+          SOURCE: ${{ inputs.ghcr-dev-build-image-name }}
+          GHCR: ${{ inputs.ghcr-image-name }}
+          DOCKERHUB: ${{ inputs.dockerio-image-name }}
+          REF_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
         run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.ghcr-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
-
-      # Copy the image to DockerHub
-      - name: Copy image to DockerHub
-        run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.dockerio-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
-
-      - name: Special tag for master branch
-        if: ${{ github.ref == 'refs/heads/master' }}
-        run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.dockerio-image-name }}:master-${{ github.sha }}
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.ghcr-image-name }}:master-${{ github.sha }}
+          manifest="$SOURCE:sha-$GITHUB_SHA"
+          regctl image copy "$manifest" "$SOURCE:$REF_TAG"
+          for image in "$GHCR" "$DOCKERHUB"; do
+            regctl image copy "$manifest" "$image:sha-$GITHUB_SHA"
+            regctl image copy "$manifest" "$image:$REF_TAG"
+            if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+              regctl image copy "$manifest" "$image:master-$GITHUB_SHA"
+            fi
+          done
