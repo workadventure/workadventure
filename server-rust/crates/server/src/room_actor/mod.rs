@@ -524,7 +524,7 @@ struct RoomActor {
     invitations: Invitations,
     items: std::collections::BTreeMap<i32, String>,
     sessions: Sessions,
-    /// Connected clients receive map changes before joining the simulation.
+    /// Connected clients receive map changes and public events before joining the simulation.
     loading: Vec<Arc<Session>>,
     owners: HashMap<UserId, Box<OwnerVariables>>,
     groups_seen: u64,
@@ -912,12 +912,12 @@ impl RoomActor {
         self.loading.push(session);
     }
 
-    fn map_listeners(&self) -> impl Iterator<Item = &Arc<Session>> {
+    fn room_listeners(&self) -> impl Iterator<Item = &Arc<Session>> {
         self.sessions.values().chain(&self.loading)
     }
 
-    fn broadcast_map(&self, frame: Frame) {
-        for listener in self.map_listeners() {
+    fn broadcast_to_room(&self, frame: Frame) {
+        for listener in self.room_listeners() {
             listener.push(frame.clone());
         }
     }
@@ -956,7 +956,7 @@ impl RoomActor {
                 self.finish_refresh();
                 let frame =
                     wire::direct(pb::server_to_client_message::Message::DeleteMapMessage(pb::DeleteMapMessage {}));
-                for s in self.map_listeners() {
+                for s in self.room_listeners() {
                     s.push(frame.clone());
                     s.end_after_queued();
                 }

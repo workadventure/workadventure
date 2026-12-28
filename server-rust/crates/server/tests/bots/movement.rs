@@ -829,6 +829,53 @@ fn resume_join() -> pb::client_to_server_message::Message {
 }
 
 #[tokio::test]
+async fn room_broadcasts_reach_loading_clients_but_targeted_events_require_a_joined_id() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+    use wa_server::room_actor::RoomCmd;
+
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let (mut player, mut replies) = bot(&server, RESUME_ROOM, "Sender", 400, 400).await;
+    let (socket, _) = tokio_tungstenite::connect_async(resume_request(&server)(None)).await.unwrap();
+    let (mut sink, stream) = socket.split();
+    let mut inbox = wa_bot::Inbox::spawn(stream);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomConnectedMessage(_))).then_some(())).await.unwrap();
+
+    let room = state.rooms.get(RESUME_ROOM).unwrap();
+    for (name, targets) in [("private", vec![player.user_id]), ("broadcast", vec![])] {
+        let q = player
+            .query(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+                name: name.into(),
+                target_user_ids: targets,
+                data: None,
+            }))
+            .await
+            .unwrap();
+        replies.expect(WAIT, answer_to(q)).await.unwrap();
+    }
+    let broadcast = |name: &str| RoomCmd::Event { sender: None, name: name.into(), data: None, targets: vec![] };
+    let received = |m: &Incoming| match m {
+        Incoming::Sub(Sub::ReceivedEventMessage(e)) => Some((e.name.clone(), e.sender_id)),
+        _ => None,
+    };
+    assert!(room.send(broadcast("loading")).await.is_ok());
+    inbox.expect(WAIT, |m| received(m).filter(|(name, _)| name == "loading")).await.unwrap();
+    let frame = pb::FrontToPusherWebSocketMessage {
+        nonce: 1,
+        message: Some(pb::ClientToServerMessage { message: Some(resume_join()) }),
+    };
+    sink.send(Ws::Binary(frame.encode_to_vec().into())).await.unwrap();
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomJoinedMessage(_))).then_some(())).await.unwrap();
+    assert!(room.send(broadcast("joined")).await.is_ok());
+    inbox.expect(WAIT, |m| received(m).filter(|(name, _)| name == "joined")).await.unwrap();
+    assert_eq!(
+        inbox.seen().iter().filter_map(received).collect::<Vec<_>>(),
+        [("broadcast".into(), Some(player.user_id)), ("loading".into(), None), ("joined".into(), None)]
+    );
+}
+
+#[tokio::test]
 async fn map_edits_continue_between_room_connected_and_join_without_duplicates() {
     use futures_util::{SinkExt, StreamExt};
     use prost::Message as _;

@@ -147,7 +147,7 @@ impl RoomActor {
             match outcome {
                 // Everyone gets it, the sender included: its pending command is acknowledged by the id.
                 Outcome::Edited { result: Ok(echo), .. } => {
-                    self.broadcast_map(wire::sub(Sub::EditMapCommandMessage(echo)));
+                    self.broadcast_to_room(wire::sub(Sub::EditMapCommandMessage(echo)));
                 }
                 Outcome::Edited { session, id, result: Err(reason) } => {
                     session.push(wire::sub(Sub::EditMapCommandMessage(pb::EditMapCommandMessage {
@@ -168,7 +168,7 @@ impl RoomActor {
                             time_to_refresh: Some(30),
                         },
                     ));
-                    self.broadcast_map(frame);
+                    self.broadcast_to_room(frame);
                 }
             }
         }

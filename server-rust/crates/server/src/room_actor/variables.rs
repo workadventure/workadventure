@@ -138,11 +138,10 @@ impl RoomActor {
             data,
             sender_id: sender,
         }));
-        let out = Fanout::new(&mut self.sessions);
         if targets.is_empty() {
-            out.each_all(&frame);
+            self.broadcast_to_room(frame);
         } else {
-            out.each(&targets, &frame);
+            Fanout::new(&mut self.sessions).each(&targets, &frame);
         }
     }
 

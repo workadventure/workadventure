@@ -250,6 +250,6 @@ impl RoomActor {
             version_number: self.version,
             time_to_refresh: None,
         }));
-        self.broadcast_map(frame);
+        self.broadcast_to_room(frame);
     }
 }
