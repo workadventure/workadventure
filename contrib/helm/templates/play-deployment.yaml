@@ -76,6 +76,15 @@ spec:
                 name: {{ .Values.play.externalSecretName }}
             {{- end }}
           env:
+            {{- if .Values.server.enabled }}
+            # Match the Service targets even when an inherited ConfigMap sets a different port.
+            - name: SERVER_HTTP_PORT
+              value: {{ .Values.play.service.port | quote }}
+            - name: PUSHER_WS_PORT
+              value: {{ .Values.play.service.wsPort | quote }}
+            - name: SERVER_MAP_STORAGE_PORT
+              value: {{ .Values.server.mapStoragePort | quote }}
+            {{- end }}
             - name: SECRET_KEY
               valueFrom:
                 secretKeyRef:

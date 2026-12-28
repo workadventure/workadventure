@@ -19,7 +19,7 @@ data:
   {{- end }}
   # The PUBLIC_MAP_STORAGE_URL is only used when no admin is connected
   PUBLIC_MAP_STORAGE_URL: {{ include "workadventure.mapStorageUrl" . | quote }}
-  INTERNAL_MAP_STORAGE_URL: "http://{{ include "workadventure.fullname" . }}-mapstorage:3000"
+  INTERNAL_MAP_STORAGE_URL: "http://{{ include "workadventure.fullname" . }}-mapstorage:{{ .Values.mapstorage.service.port }}"
   {{- if not $playRedisHostDefined }}
   REDIS_HOST: "{{ .Release.Name }}-redis-master"
   {{- end }}
