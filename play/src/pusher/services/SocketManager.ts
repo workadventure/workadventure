@@ -729,13 +729,15 @@ export class SocketManager implements ZoneEventListener {
         });
     }
 
-    // Useless now, will be useful again if we allow editing details in game
     async handleSetPlayerDetails(
         client: PusherWebSocket,
         playerDetailsMessage: SetPlayerDetailsMessage,
     ): Promise<void> {
         const socketData = client.getUserData();
-        // A space joined later (a bubble, for instance) takes its first status from here.
+        // The client sends transitions only. Later spaces need the current state on join.
+        if (playerDetailsMessage.showVoiceIndicator !== undefined) {
+            socketData.showVoiceIndicator = playerDetailsMessage.showVoiceIndicator;
+        }
         if (playerDetailsMessage.availabilityStatus !== AvailabilityStatus.UNCHANGED) {
             socketData.availabilityStatus = playerDetailsMessage.availabilityStatus;
         }

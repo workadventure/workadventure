@@ -84,6 +84,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 playUri: socketData.roomId,
                 roomName: socketData.roomName === "" ? undefined : socketData.roomName,
                 availabilityStatus: socketData.availabilityStatus,
+                showVoiceIndicator: this._space.carriesVoiceIndicator && socketData.showVoiceIndicator,
                 isLogged: socketData.isLogged,
                 color: Color.getColorByString(socketData.name),
                 tags: socketData.tags,

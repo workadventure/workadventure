@@ -81,4 +81,5 @@ export type SocketData = ConnectingSocketData & {
     name: string;
     viewport: ViewportInterface;
     availabilityStatus: AvailabilityStatus;
+    showVoiceIndicator?: boolean;
 };

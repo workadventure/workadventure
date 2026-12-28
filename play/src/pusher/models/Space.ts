@@ -294,6 +294,12 @@ export class Space implements SpaceForSpaceConnectionInterface {
         return this._filterType;
     }
 
+    get carriesVoiceIndicator(): boolean {
+        return this.propertiesToSync.some((property) =>
+            ["cameraState", "microphoneState", "screenSharingState", "showVoiceIndicator"].includes(property),
+        );
+    }
+
     public applyAndGetUpdatedFieldsForUserFromSetPlayerDetails(
         client: PusherWebSocket,
         playerDetails: SetPlayerDetailsMessage,
@@ -327,6 +333,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
         }
         if (
             playerDetails.showVoiceIndicator !== undefined &&
+            this.carriesVoiceIndicator &&
             spaceUser.showVoiceIndicator !== playerDetails.showVoiceIndicator
         ) {
             fieldMask.push("showVoiceIndicator");
@@ -337,7 +344,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
                 availabilityStatus: playerDetails.availabilityStatus,
                 spaceUserId: spaceUser.spaceUserId,
                 chatID: playerDetails.chatID,
-                showVoiceIndicator: playerDetails.showVoiceIndicator,
+                showVoiceIndicator: spaceUser.showVoiceIndicator,
             });
 
             return {
