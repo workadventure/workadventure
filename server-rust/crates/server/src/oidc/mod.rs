@@ -305,25 +305,37 @@ fn html(body: String, cookies: &[String]) -> Response {
     r
 }
 
+fn sign_in_recovery() -> Response {
+    let page = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>WorkAdventure sign-in</title></head>
+<body><h1>Sign-in failed</h1>
+<p>The sign-in session has expired or could not be found. Start signing in again from WorkAdventure.</p>
+</body></html>"#;
+    (StatusCode::BAD_REQUEST, [(header::CACHE_CONTROL, "no-store")], axum::response::Html(page)).into_response()
+}
+
 async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let fail =
         || (StatusCode::INTERNAL_SERVER_ERROR, "An error occurred while connecting to OpenID Provider").into_response();
-    let Some(play_uri) = cookie(&headers, "playUri") else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Missing playUri in cookies").into_response();
+    let Some(play_uri) = cookie(&headers, "playUri").filter(|s| !s.is_empty()) else {
+        return sign_in_recovery();
     };
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    if pairs.iter().filter(|(key, _)| key == "state").count() > 1 {
+        return sign_in_recovery();
+    }
     let desktop_cb = if let Some(transaction) = cookie(&headers, "desktopAuth") {
         let flow: Option<(String, String, String)> =
             unseal(&state.config.secret_key, &transaction).and_then(|s| serde_json::from_str(&s).ok());
         let Some((expected, world, callback)) = flow else {
-            return StatusCode::BAD_REQUEST.into_response();
+            return sign_in_recovery();
         };
         if world != play_uri
             || get("state").as_ref() != Some(&expected)
             || cookie(&headers, "oidc_state").as_ref() != Some(&expected)
         {
-            return StatusCode::BAD_REQUEST.into_response();
+            return sign_in_recovery();
         }
         Some(callback)
     } else {
@@ -348,21 +360,17 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     }
     let sealed = cookie(&headers, "code_verifier").and_then(|c| unseal(&state.config.secret_key, &c));
     let flow: Option<(String, String)> = sealed.and_then(|s| serde_json::from_str(&s).ok());
-    let (Some(oidc), Some((verifier, nonce))) = (state.oidc.as_ref(), flow) else {
-        tracing::error!("OpenID callback: no OpenID configuration or no readable code_verifier cookie");
-        return fail();
-    };
+    let Some(oidc) = state.oidc.as_ref() else { return fail() };
+    let Some((verifier, nonce)) = flow else { return sign_in_recovery() };
     // The state must come back, and be this browser's.
-    match (cookie(&headers, "oidc_state"), get("state")) {
-        (Some(expected), Some(got)) if expected == got => {}
-        (expected, got) => {
-            tracing::error!(cookie = expected.is_some(), param = got.is_some(), "OpenID callback: state mismatch");
-            return fail();
-        }
+    let Some(expected) = cookie(&headers, "oidc_state").filter(|s| !s.is_empty()) else {
+        return sign_in_recovery();
+    };
+    if get("state").as_ref() != Some(&expected) {
+        return sign_in_recovery();
     }
-    let Some(code) = get("code") else {
-        tracing::error!("OpenID callback: no code");
-        return fail();
+    let Some(code) = get("code").filter(|s| !s.is_empty()) else {
+        return sign_in_recovery();
     };
     let Ok(p) = provider(&state).await else {
         tracing::error!("OpenID callback: provider metadata unavailable");
@@ -910,6 +918,28 @@ mod tests {
         assert!(manual_loc.contains("prompt=none+login"), "{manual_loc}");
     }
 
+    async fn assert_sign_in_recovery(response: Response) {
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(response.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+        assert!(!response.headers().contains_key(header::LOCATION));
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let page = std::str::from_utf8(&body).unwrap();
+        assert!(page.contains("Sign-in failed"));
+        assert!(page.contains("Start signing in again from WorkAdventure"));
+    }
+
+    #[tokio::test]
+    async fn expired_callbacks_explain_how_to_restart_sign_in() {
+        let state = oidc_state(&[]);
+        for cookie in ["", "playUri=", "playUri=https%3A%2F%2Fplay.example.com; desktopAuth=invalid"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, cookie.parse().unwrap());
+            let callback =
+                openid_callback(State(state.clone()), headers, RawQuery(Some("error=access_denied".into()))).await;
+            assert_sign_in_recovery(callback).await;
+        }
+    }
+
     #[tokio::test]
     async fn openid_callback_returns_to_world_or_desktop_on_login_required_and_access_denied() {
         let state = oidc_state(&[]);
@@ -961,7 +991,14 @@ mod tests {
             RawQuery(Some("error=access_denied&state=wrong".into())),
         )
         .await;
-        assert_eq!(mismatch.status(), StatusCode::BAD_REQUEST);
+        assert_sign_in_recovery(mismatch).await;
+        let ambiguous = openid_callback(
+            State(state.clone()),
+            desktop_headers.clone(),
+            RawQuery(Some(format!("error=access_denied&state={oidc_state}&state=wrong"))),
+        )
+        .await;
+        assert_sign_in_recovery(ambiguous).await;
         let desktop_resp = openid_callback(
             State(state),
             desktop_headers,

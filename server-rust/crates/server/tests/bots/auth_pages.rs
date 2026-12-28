@@ -243,10 +243,10 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     assert_eq!(callback(st.clone(), cookies.clone()).await.status(), 500);
     let tampered = cookies.replacen("code_verifier=", "code_verifier=A", 1);
     nonce.lock().1 = false;
-    assert_eq!(callback(st.clone(), tampered).await.status(), 500);
+    assert_eq!(callback(st.clone(), tampered).await.status(), 400);
     // Without the state cookie: refused too.
     let no_state: Vec<&str> = cookies.split("; ").filter(|c| !c.starts_with("oidc_state=")).collect();
-    assert_eq!(callback(st, no_state.join("; ")).await.status(), 500);
+    assert_eq!(callback(st, no_state.join("; ")).await.status(), 400);
 }
 
 /// A provider whose access tokens expire: only `fresh` is accepted, and the refresh token `r1` gets it, rotated to
