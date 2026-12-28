@@ -5,6 +5,6 @@ export const isStopSoundEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to stop a sound.
  */
 export type StopSoundEvent = z.infer<typeof isStopSoundEvent>;

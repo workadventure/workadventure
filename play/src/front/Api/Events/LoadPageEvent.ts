@@ -5,6 +5,6 @@ export const isLoadPageEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to load another map.
  */
 export type LoadPageEvent = z.infer<typeof isLoadPageEvent>;

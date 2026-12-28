@@ -13,6 +13,6 @@ export const isOpenPopupEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to open a popup.
  */
 export type OpenPopupEvent = z.infer<typeof isOpenPopupEvent>;

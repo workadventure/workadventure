@@ -5,6 +5,6 @@ export const isCloseCoWebsite = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to close a co-website.
  */
 export type CloseCoWebsiteEvent = z.infer<typeof isCloseCoWebsite>;
