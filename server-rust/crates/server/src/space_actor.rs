@@ -656,6 +656,7 @@ async fn run(
                         if let Some(stop) = space.webhook_started(&session_id, &id, out) {
                             media.stop_egress(&stop);
                         }
+                        starts.finish(&session_id, None);
                     }
                     EgressChange::Ended => {
                         if let Some(recording) = space.webhook_ended(&session_id, out)
@@ -826,7 +827,7 @@ async fn run(
                                             pending.recording.egress_id.get_or_insert_with(|| id.clone());
                                         }
                                     } else {
-                                        webhooks.remove(&index);
+                                        webhooks.remove_if(&index, |_, pending| pending.recording.egress_id.is_none());
                                     }
                                     if let Some(me) = me {
                                         let _ = me
@@ -900,10 +901,10 @@ async fn run(
             }
             SpaceCmd::EgressAnswer { session_id, result } => {
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
-                if let Err(e) = &result {
-                    tracing::error!(error = %e, "could not start a recording");
-                }
                 let failed = result.is_err();
+                if failed && starts.0.contains_key(&session_id) {
+                    tracing::error!("could not start a recording");
+                }
                 space.egress_started(&session_id, result.map_err(drop), out);
                 starts.finish(&session_id, failed.then_some("Failed to start recording"));
             }

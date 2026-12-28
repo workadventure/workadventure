@@ -88,9 +88,13 @@ impl Space {
     /// The egress call answered: its id, or the failure.
     pub fn egress_started(&mut self, session_id: &str, egress_id: Result<String, ()>, sink: &mut impl SpaceSink) {
         let Some(r) = self.session.as_mut().filter(|r| r.session_id == session_id) else { return };
+        // A signed start webhook can beat the HTTP response, including a timeout.
+        if r.egress_id.is_some() {
+            return;
+        }
         match egress_id {
             Ok(id) => {
-                r.egress_id.get_or_insert(id);
+                r.egress_id = Some(id);
             }
             Err(()) => {
                 self.session = None;

@@ -718,6 +718,8 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     // A recording that ends by itself warns its recorder; one whose recorder leaves is stopped by the server.
     s.start_recording("a", "rec-3".into(), &mut r).unwrap();
     s.webhook_started("rec-3", "EG_3", &mut r);
+    s.egress_started("rec-3", Err(()), &mut r);
+    assert_eq!(status(&s), St::Recording);
     r.take();
     s.webhook_ended("rec-3", &mut r);
     assert!(r.take().contains(&(vec!["a".to_owned()], "RecordingUnexpectedlyStopped".to_owned())));
