@@ -7,43 +7,21 @@ use crate::AppState;
 use crate::jwt::{self, Claims};
 use crate::local_admin;
 
-use super::{query_get, query_pairs};
-
-/// Express turns repeated fields into arrays. Report every scalar violation in schema order.
-fn scalar_fields<'a, const N: usize>(
-    pairs: &'a [(String, String)],
-    required: [&str; N],
-    optional: &[&str],
-) -> Result<[&'a str; N], Vec<String>> {
-    let mut errors = Vec::new();
-    let mut read = |field: &str, required: bool| {
-        let mut values = pairs.iter().filter(|(key, _)| key == field);
-        let first = values.next();
-        if first.is_none() && required {
-            errors.push(format!("Parameter {field}: Required"));
-        } else if values.next().is_some() {
-            errors.push(format!("Parameter {field}: Expected string, received array"));
-        }
-        first.map_or("", |(_, value)| value.as_str())
-    };
-    let fields = required.map(|field| read(field, true));
-    for field in optional {
-        read(field, false);
-    }
-    if errors.is_empty() { Ok(fields) } else { Err(errors) }
-}
+use super::{ScalarQuery, query_get, query_pairs};
 
 pub(super) async fn map(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let [play_uri] = match scalar_fields(&pairs, ["playUri"], &["authToken"]) {
-        Ok(fields) => fields,
-        Err(errors) => return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response(),
-    };
+    let mut query = ScalarQuery::new(&pairs);
+    let play_uri = query.required("playUri");
+    let auth_token = query.optional("authToken");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
     let Some(admin) = &state.admin else {
         return axum::Json(local_admin::map_details(&state.config, play_uri)).into_response();
     };
     // MapController: the user, read from the token even when it expired; an invalid token stops here.
-    let claims = match query_get(&pairs, "authToken").filter(|t| !t.is_empty()) {
+    let claims = match auth_token.filter(|t| !t.is_empty()) {
         Some(token) => match jwt::verify_ignoring_expiry(&state.config.secret_key, token) {
             Ok(c) => Some(c),
             Err(_) => return (StatusCode::UNAUTHORIZED, "The Token is invalid").into_response(),
@@ -83,11 +61,14 @@ fn character_texture_ids(pairs: &[(String, String)]) -> Vec<String> {
 /// `GET /me` without OpenID: who the token is, and whether the stored wokas are still valid.
 pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let [token, play_uri] =
-        match scalar_fields(&pairs, ["token", "playUri"], &["localStorageCompanionTextureId", "chatID"]) {
-            Ok(fields) => fields,
-            Err(errors) => return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response(),
-        };
+    let mut query = ScalarQuery::new(&pairs);
+    let token = query.required("token");
+    let play_uri = query.required("playUri");
+    let companion_id = query.optional("localStorageCompanionTextureId").filter(|c| !c.is_empty());
+    query.optional("chatID");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
     let Ok(claims) = jwt::verify(&state.config.secret_key, token) else {
         return (StatusCode::UNAUTHORIZED, "Invalid token").into_response();
     };
@@ -117,7 +98,6 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
     }
     let ids = character_texture_ids(&pairs);
     let textures = local_admin::resolve_textures(&ids);
-    let companion_id = query_get(&pairs, "localStorageCompanionTextureId").filter(|c| !c.is_empty());
     let companion = companion_id.map(local_admin::resolve_companion);
     let tags = claims.tags.clone().unwrap_or_default();
     let mut body = json!({

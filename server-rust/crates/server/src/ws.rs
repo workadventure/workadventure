@@ -10,7 +10,7 @@ use axum::response::Response;
 use wa_proto::messages as pb;
 
 use crate::AppState;
-use crate::front::query_pairs;
+use crate::front::{ScalarQuery, query_pairs};
 use crate::jwt;
 use crate::local_admin;
 use crate::logic;
@@ -111,25 +111,28 @@ async fn prepare(state: &AppState, query: Option<&str>, token: &str, headers: &H
         _ => 1,
     };
 
-    let missing: Vec<String> = ["roomId", "version", "chatID", "roomName", "cameraState", "microphoneState", "tabId"]
-        .into_iter()
-        .filter(|k| get(k).is_none() || (*k == "tabId" && get(k).as_deref() == Some("")))
-        .map(|k| format!("Parameter {k}: Required"))
-        .collect();
-    if !missing.is_empty() {
+    let mut fields = ScalarQuery::new(&pairs);
+    let room_id = fields.required("roomId");
+    // characterTextureIds is intentionally repeatable for layered avatars.
+    fields.optional("companionTextureId");
+    fields.optional("lastCommandId");
+    for key in ["version", "chatID", "roomName", "cameraState", "microphoneState"] {
+        fields.required(key);
+    }
+    fields.nonempty("tabId");
+    let connection_id = fields.optional("connectionId").filter(|c| !c.is_empty());
+    if let Err(errors) = fields.finish() {
         return Upgrade::Reject(
             Box::new(error_screen(
                 "error",
                 "WS_BAD_REQUEST",
                 "400 Bad Request",
                 "Something wrong happened while connecting!",
-                missing.join("\n"),
+                errors.join("\n"),
             )),
             reject_nonce,
         );
     }
-    let room_id = get("roomId").unwrap_or_default();
-    let connection_id = get("connectionId").filter(|c| !c.is_empty());
 
     let resume_nonce = match parsed_resume_nonce {
         Some(Ok(last)) => Some(last),
@@ -145,9 +148,8 @@ async fn prepare(state: &AppState, query: Option<&str>, token: &str, headers: &H
         None => None,
     };
 
-    let retained = || {
-        connection_id.as_ref().and_then(|c| state.sessions.get(c).map(|s| s.clone())).filter(|s| !s.is_disconnecting())
-    };
+    let retained =
+        || connection_id.and_then(|c| state.sessions.get(c).map(|s| s.clone())).filter(|s| !s.is_disconnecting());
     // A transport resume without the checks: onto a retained session, for the same token and room.
     if let Some(last) = resume_nonce
         && let Some(s) = retained()
@@ -157,7 +159,7 @@ async fn prepare(state: &AppState, query: Option<&str>, token: &str, headers: &H
         return Upgrade::Resume(s, last as u32);
     }
 
-    match prepare_fresh(state, &pairs, &room_id, connection_id.as_deref(), token, headers).await {
+    match prepare_fresh(state, &pairs, room_id, connection_id, token, headers).await {
         Err(message) => Upgrade::Reject(message, reject_nonce),
         Ok(info) => match resume_nonce {
             None => Upgrade::Fresh(info),
@@ -523,6 +525,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn websocket_query_only_accepts_repeated_character_layers() {
+        let s = state(&[]);
+        let headers = HeaderMap::new();
+        let query = format!("{BASE}&characterTextureIds=male1&characterTextureIds=male2");
+        let Upgrade::Fresh(info) = prepare(&s, Some(&query), "", &headers).await else { panic!("layers refused") };
+        assert_eq!(info.initial_textures.len(), 2);
+        for key in [
+            "roomId",
+            "companionTextureId",
+            "lastCommandId",
+            "version",
+            "chatID",
+            "roomName",
+            "cameraState",
+            "microphoneState",
+            "tabId",
+            "connectionId",
+        ] {
+            let query = format!("{BASE}&{key}=one&{key}=two");
+            let (error, _) = screen(prepare(&s, Some(&query), "", &headers).await);
+            assert_eq!(error.code.as_deref(), Some("WS_BAD_REQUEST"));
+            assert_eq!(error.details, Some(format!("Parameter {key}: Expected string, received array")));
+        }
+        let query = format!("{}&companionTextureId=a&companionTextureId=b", BASE.trim_end_matches('t'));
+        let (error, _) = screen(prepare(&s, Some(&query), "", &headers).await);
+        assert_eq!(
+            error.details.as_deref(),
+            Some(
+                "Parameter companionTextureId: Expected string, received array\nParameter tabId: String must contain at least 1 character(s)"
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn an_upgrade_is_refused_for_each_reason_the_pusher_has() {
         let s = state(&[]);
         let h = HeaderMap::new();
@@ -614,6 +650,12 @@ mod tests {
             tokio::task::yield_now().await;
         };
         drop(first);
+
+        let ambiguous = format!("{BASE}&connectionId=c&connectionId=d&lastReceivedNonce=3");
+        let (error, nonce) = screen(prepare(&state, Some(&ambiguous), &token("alice", "old"), &HeaderMap::new()).await);
+        assert_eq!(nonce, 4);
+        assert_eq!(error.code.as_deref(), Some("WS_BAD_REQUEST"));
+        assert_eq!(error.details.as_deref(), Some("Parameter connectionId: Expected string, received array"));
 
         // Another user cannot take it over, even with a valid token.
         let (mut other, _) = connect("&lastReceivedNonce=0", token("bob", "bob")).await.unwrap();

@@ -29,6 +29,46 @@ pub(super) fn query_get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<
     pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
 
+/// Express and the WebSocket query validator treat repeated scalar fields as arrays.
+/// Read fields in schema order and report all errors before using the values.
+pub(crate) struct ScalarQuery<'a> {
+    pairs: &'a [(String, String)],
+    errors: Vec<String>,
+}
+
+impl<'a> ScalarQuery<'a> {
+    pub(crate) fn new(pairs: &'a [(String, String)]) -> Self {
+        Self { pairs, errors: Vec::new() }
+    }
+
+    pub(crate) fn optional(&mut self, key: &str) -> Option<&'a str> {
+        let mut values = self.pairs.iter().filter(|(name, _)| name == key);
+        let (_, first) = values.next()?;
+        if values.next().is_some() {
+            self.errors.push(format!("Parameter {key}: Expected string, received array"));
+        }
+        Some(first)
+    }
+
+    pub(crate) fn required(&mut self, key: &str) -> &'a str {
+        self.optional(key).unwrap_or_else(|| {
+            self.errors.push(format!("Parameter {key}: Required"));
+            ""
+        })
+    }
+
+    pub(crate) fn nonempty(&mut self, key: &str) {
+        let previous = self.errors.len();
+        if self.required(key).is_empty() && self.errors.len() == previous {
+            self.errors.push(format!("Parameter {key}: String must contain at least 1 character(s)"));
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<(), Vec<String>> {
+        if self.errors.is_empty() { Ok(()) } else { Err(self.errors) }
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     let mut router = Router::new()
         .route("/", get(meta::page))
