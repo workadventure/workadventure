@@ -1,4 +1,5 @@
 import path from "path";
+import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import type {
     CompanionDetail,
     ErrorApiData,
@@ -92,9 +93,8 @@ class LocalAdmin implements AdminInterface {
         let canEdit = false;
         let canRecord = false;
         const roomUrl = new URL(playUri);
-        const match = /\/~\/(.+)/.exec(roomUrl.pathname);
         if (
-            match &&
+            localStorageRoomPath(roomUrl) &&
             ENABLE_MAP_EDITOR &&
             (MAP_EDITOR_ALLOW_ALL_USERS ||
                 MAP_EDITOR_ALLOWED_USERS.includes(userIdentifier) ||
@@ -279,17 +279,17 @@ class LocalAdmin implements AdminInterface {
         let wamUrl = undefined;
         let canEdit = false;
 
-        let match = /\/~\/(.+)/.exec(roomUrl.pathname);
-        if (match) {
+        const storagePath = localStorageRoomPath(roomUrl);
+        if (storagePath) {
             if (path.extname(roomUrl.pathname) === ".tmj") {
                 return Promise.resolve({
                     redirectUrl: roomUrl.toString().replace(".tmj", ".wam"),
                 });
             }
-            wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+            wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
             canEdit = ENABLE_MAP_EDITOR;
         } else {
-            match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
+            const match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
             if (!match) {
                 return Promise.resolve({
                     status: "error",
@@ -367,9 +367,7 @@ class LocalAdmin implements AdminInterface {
 
     async getUrlRoomsFromSameWorld(roomUrl: string, locale?: string): Promise<ShortMapDescriptionList> {
         const url = new URL(roomUrl);
-        const match = /\/~\/(.+)/.exec(url.pathname);
-        if (match) {
-            //let wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+        if (localStorageRoomPath(url)) {
             const response = await axios.get(`${INTERNAL_MAP_STORAGE_URL}/maps`);
             const maps = MapsCacheFileFormat.parse(response.data);
 

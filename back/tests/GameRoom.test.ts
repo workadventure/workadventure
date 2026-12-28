@@ -17,6 +17,7 @@ import { Point } from "../src/Model/Websocket/MessageUserPosition";
 import { Group } from "../src/Model/Group";
 import type { User, UserSocket } from "../src/Model/User";
 import type { RoomSocket, VariableSocket } from "../src/RoomManager";
+import * as repositories from "../src/Services/PlayersRepository/PlayersVariablesRepository";
 import { socketManager } from "../src/Services/SocketManager";
 import type { EmoteCallback, ZonePosition } from "../src/Model/Zone";
 
@@ -94,9 +95,9 @@ function createMockVariableSocket(name: string) {
     };
 }
 
-function createWorld(): Promise<GameRoom> {
+function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
     return GameRoom.create(
-        ROOM_URL,
+        roomUrl,
         () => {},
         () => {},
         160,
@@ -112,6 +113,49 @@ function createWorld(): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    const worldKey = "pw_alice_|@|_https://play.test";
+    const external = "https://play.test/_/global/maps.test/~/a.wam";
+    it.each([
+        ["https://play.test:443/~/a.wam", worldKey],
+        ["https://play.test/base/~/maps/_/b.wam", worldKey],
+        ["https://play.test:8443/~/a.wam", "pw_alice_|@|_https://play.test:8443"],
+        [external, `pr_alice_|@|_${external}`],
+    ])("uses the Rust player variable key for %s", async (url, key) => {
+        const storage = vi.spyOn(environment, "PUBLIC_MAP_STORAGE_URL", "get").mockReturnValue("https://storage.test");
+        const fetchWam = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({
+            version: "1",
+            mapUrl: "map.tmj",
+            entities: {},
+            areas: [],
+            entityCollections: [],
+            settings: {},
+        });
+        const saveVariable = vi.fn();
+        const repository = vi.spyOn(repositories, "getPlayersVariablesRepository").mockResolvedValue({
+            loadVariables: (hash) =>
+                Promise.resolve({
+                    variables: new Map(hash === worldKey ? [["score", { value: "7", isPublic: false }]] : []),
+                    maxExpire: undefined,
+                }),
+            saveVariable,
+        });
+        try {
+            const room = await createWorld(url);
+            const message = createJoinRoomMessage("alice", 50, 50);
+            message.isLogged = true;
+            const user = await room.join(createMockUserSocket().socket, message);
+            const variables = user.getVariables();
+            expect(variables.getVariables().get("score")?.value).toBe(key === worldKey ? "7" : undefined);
+            await variables.saveWorldVariable("score", "8", true, undefined, true);
+            expect(saveVariable.mock.lastCall?.[0]).toBe(key);
+            expect(fetchWam).toHaveBeenCalledTimes(url === external ? 0 : 1);
+        } finally {
+            repository.mockRestore();
+            fetchWam.mockRestore();
+            storage.mockRestore();
+        }
+    });
+
     it.each([0, 1, 2])("respects MAX_PER_GROUP=%i when forming the first pair", async (capacity) => {
         const limit = vi.spyOn(environment, "MAX_PER_GROUP", "get").mockReturnValue(capacity);
         try {

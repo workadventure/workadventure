@@ -663,6 +663,12 @@ External rooms (`/_/`) remain room-scoped even when their map URL contains `/~/`
 Existing room hashes contain no scope marker. Their fields remain room overrides until
 deleted or expired and are never copied into the world hash.
 
+The TypeScript backend uses the same origin key for local WAMs. A cross-runtime check
+with an isolated Redis 7 verified a private Rust WebSocket write (`:0:7`), a TypeScript
+`GameRoom.join` on a sibling map that loaded it and saved a public update (`:1:8`),
+and a fresh Rust WebSocket login that received the updated value. The TypeScript check
+used a fixture WAM and the real player variable repository.
+
 Guests in grouped rooms use the same visibility rules as signed-in players without loading
 stored player data. A room value overrides a world value, including when only the world
 value is public. In ungrouped rooms both scopes still share the room value.

@@ -1,4 +1,5 @@
 import path from "path";
+import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import * as Sentry from "@sentry/node";
 import { Metadata } from "@grpc/grpc-js";
 import type { WAMFileFormat, AreaData, AreaDataProperty } from "@workadventure/map-editor";
@@ -1053,12 +1054,12 @@ export class GameRoom implements BrothersFinder {
             let mapUrl = undefined;
             let wamUrl = undefined;
             let canEdit = false;
-            const match = /\/~\/(.+)/.exec(roomUrlObj.pathname);
-            if (match && PUBLIC_MAP_STORAGE_URL) {
+            const storagePath = localStorageRoomPath(roomUrlObj);
+            if (storagePath && PUBLIC_MAP_STORAGE_URL) {
                 if (path.extname(roomUrlObj.pathname) === ".tmj") {
-                    mapUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+                    mapUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
                 } else {
-                    wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+                    wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
                 }
                 canEdit = true;
             } else {
@@ -1076,7 +1077,8 @@ export class GameRoom implements BrothersFinder {
                 wamUrl,
                 editable: canEdit,
                 authenticationMandatory: null,
-                group: null,
+                // Match the origin boundary of the browser's local "default" group and Rust's Redis keys.
+                group: wamUrl ? roomUrlObj.origin : null,
                 showPoweredBy: true,
                 enableChat: ENABLE_CHAT,
                 enableChatUpload: ENABLE_CHAT_UPLOAD,
