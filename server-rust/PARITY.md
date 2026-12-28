@@ -27,7 +27,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Spec(s) | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | J1 + J2 : AvailabilityStatus, camera_order, error_pages, meeting, oidc, reconnect, say_bubbles, scripting_moveto, userlist, webrtc_reconnection, raise-hand, raise-hand-megaphone, map_editor_megaphone_speaker_zone, chat/proximityChatPoll, scripting_spaces | connexion, déplacements, bulles, P2P, spaces, état de space, megaphone | `validé` | non-régression J3a : 68 réussis, 2 sautés, 0 échec (`userlist` « Send Message » passe, échoue en TS) | — | rejouer à chaque tranche |
-| Area and entity properties | WAM editor schema | `partiel` | `properties_follow_the_map_editor_schemas`, `optional_room_fields_can_be_missing_but_not_null`, `patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps` | PATCH resolves missing LiveKit flags before applying operations. Explicit nulls fail validation for optional Jitsi, LiveKit and Matrix fields. | Replay J3a. |
+| Area and entity properties | WAM editor schema | `partiel` | `properties_follow_the_map_editor_schemas`, `optional_room_fields_can_be_missing_but_not_null`, `patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps`, `patch_resolves_editor_defaults_before_testing_or_replacing_fields` | PATCH applies Zod 3 defaults to area and entity properties before resolving operation paths. Explicit nulls fail validation for optional Jitsi, LiveKit and Matrix fields. | Replay J3a. |
 | J3a : areas, map_editor_* (12 fichiers hors livekit/megaphone), map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | éditeur de carte, map-storage | `validé` sauf une ligne | 70/72 (1 sauté Klaxoon), réf. TS 67/72 | `map_editor_open_website:29` échoue (échoue aussi en TS) : cause à établir | rejouer avec la réf. TS, classer (défaut de test / environnement / défaut TS / régression) |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` sauf une ligne | 39 tests : 38 réussis (`metadata` rejouée après correction : 2/2) ; réf. TS 35 réussis, 7 échecs connus | `report_issue:7` : bouton conditionné à `SENTRY_DSN_FRONT`, absent de l'environnement de la stack (environnement, échoue aussi en TS) | — |
 | variables.spec | Persisted variables and changed maps | `validé` (Chromium, isolated Compose) | Alice and Bob saw the new variable after the map changed. Both server recreations loaded the value stored before restart. | The browser runner used a restricted command bridge to the isolated stack. | Run the GitHub Actions stack with its regular Compose overrides. |
@@ -173,7 +173,7 @@ The space tests cover both boundaries.
 | `roomTagsQuery`, `searchTagsQuery`, `chatMembersQuery` | `partiel` : vide sans admin, comme LocalAdmin ; Admin (A8, A14, A12) | `admin_queries` tests WebSocket queries with a loopback Admin, including malformed responses | parcours SaaS |
 | `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full and partial member cards, missing IDs and users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
-| `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules) | — |
+| `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules), `player_events_require_a_join_and_never_impersonate_the_room_api` | Events sent before joining fail. Events queued behind a join use the assigned player ID. |
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. If map access fails, Rust withholds moderator rights from non-admins, including on BBB. |
 | `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Unknown, shared and distinct addresses tested. Only rooms matching the world URL prefix participate. Confirm world URLs with the SaaS Admin. |
 
@@ -331,9 +331,9 @@ represent. The saved WAM retains their original values.
 
 ### Map validation
 
-The Rust validator follows the nested layers, objects, properties and tilesets of `@workadventure/tiled-map-type-guard` 2.1.2. The validation endpoint returns warnings and errors. Writes reject errors, including maps saved with a `.json` extension. ZIP uploads resolve images against the archive. Standalone PUT resolves relative images within the map's tenant.
+The Rust validator follows the nested layers, objects, properties and tilesets of `@workadventure/tiled-map-type-guard` 2.1.2. The validation endpoint returns warnings and errors. Writes reject errors, including maps saved with a `.json` extension. ZIP uploads use literal archive paths and reject file references ending in a slash. Standalone PUT resolves images within the map's tenant using the same public path and URL decoding rules as GET.
 
-The `map_storage::tiled` tests cover the schema and diagnostic paths. The `map_edits::tiled_validation_precedes_storage_and_scopes_images_to_the_tenant` test exercises HTTP rejection and tenant isolation.
+The `map_storage::tiled` tests cover the schema and diagnostic paths. The `map_edits::tiled_validation_precedes_storage_and_scopes_images_to_the_tenant` test exercises HTTP rejection and tenant isolation. `tiled_image_validation_matches_the_served_asset_url` compares validation with asset retrieval.
 
 ### S3 map storage
 
@@ -435,6 +435,7 @@ version must be at least the minimum. Setting either requires `DESKTOP_APP_DOWNL
 with HTTPS and no embedded credentials. Invalid settings stop startup.
 
 - OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
+  Desktop callbacks replace stale login, Matrix and logout parameters while preserving app state. A failed sign-in clears any previous code so Electron cannot mistake the error for success.
   Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
   With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
   `OPID_PROFILE_SCREEN_PROVIDER`, then `ADMIN_URL` with `/profile` appended. Local profiles use `/profile`.
