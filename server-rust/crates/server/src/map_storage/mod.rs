@@ -377,10 +377,6 @@ impl Storage {
     }
 
     /// Runs a change of the files under `prefixes` off the runtime: no room save from before it lands after it.
-    async fn change<T: Send + 'static>(&self, prefixes: &[&str], f: impl FnOnce(&Path) -> T + Send + 'static) -> T {
-        self.change_if(prefixes, f, |_| true).await
-    }
-
     async fn change_if<T: Send + 'static>(
         &self,
         prefixes: &[&str],
@@ -834,7 +830,7 @@ mod tests {
         assert_eq!(read(), "v12");
         assert_eq!(storage.revision(rel), revision_2);
         // Files replaced over HTTP: a save from before is dropped, whatever its revision.
-        storage.change(&["maps"], |_| ()).await;
+        storage.change_if(&["maps"], |_| (), |_| true).await;
         storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await;
         assert_eq!(read(), "v12");
         let new_generation = storage.generation(rel);

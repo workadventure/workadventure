@@ -1698,3 +1698,58 @@ async fn ambiguous_uploads_leave_the_root_and_target_directory_untouched() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn deleting_a_wam_waits_for_all_resource_hooks_even_when_one_fails() {
+    use serde_json::json;
+    let (tx, mut calls) = tokio::sync::mpsc::channel(2);
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = gate.clone();
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::delete(move |axum::Json(property): axum::Json<serde_json::Value>| {
+            let gate = gate.clone();
+            async move {
+                tx.send(property["id"].clone()).await.unwrap();
+                if property["id"] == "slow" {
+                    gate.notified().await;
+                    axum::http::StatusCode::NO_CONTENT
+                } else {
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resource = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("map.wam");
+    let chat = |id: &str| json!({"id":id,"type":"matrixRoomPropertyData","resourceUrl":format!("{resource}/hook")});
+    let mut wam: serde_json::Value =
+        serde_json::from_slice(&wa_core::wam::Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
+    wam["areas"] = json!([{"id":"area","properties":[chat("slow"),chat("failed")]}]);
+    std::fs::write(&path, wam.to_string()).unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test"),
+        ("WHITELISTED_RESOURCE_URLS", &resource),
+    ])
+    .await;
+    let mut deletion =
+        tokio::spawn(reqwest::Client::new().delete(format!("{maps}/map.wam")).bearer_auth("test").send());
+    let first = tokio::time::timeout(WAIT, calls.recv()).await.unwrap().unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut deletion).await.is_err(),
+        "DELETE completed before the resource was released"
+    );
+    let second = tokio::time::timeout(WAIT, calls.recv()).await.unwrap().unwrap();
+    assert_ne!(first, second);
+    release.notify_one();
+    assert_eq!(tokio::time::timeout(WAIT, deletion).await.unwrap().unwrap().unwrap().status(), 204);
+    assert!(!path.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

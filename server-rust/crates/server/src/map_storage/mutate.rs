@@ -3,6 +3,7 @@ use std::path::Path;
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use wa_core::wam::Wam;
 
@@ -203,6 +204,29 @@ fn matching_keys(mut keys: Vec<String>, path: &str, directory_only: bool) -> Vec
     keys
 }
 
+fn remove_disk(root: &Path, rel: &str, wam: bool) -> std::io::Result<Option<Vec<u8>>> {
+    let trimmed = rel.trim_matches('/').trim_start_matches("./");
+    if trimmed.is_empty() || trimmed == "." {
+        for e in std::fs::read_dir(root)?.flatten() {
+            let p = e.path();
+            if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
+        }
+        return Ok(None);
+    }
+    let full = crate::map_storage::resolve(root, trimmed).ok_or(std::io::ErrorKind::InvalidInput)?;
+    if wam {
+        let stored = std::fs::read(&full)?;
+        std::fs::remove_file(full)?;
+        return Ok(Some(stored));
+    }
+    match std::fs::metadata(&full) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(full)?,
+        Ok(_) => std::fs::remove_file(full)?,
+        Err(_) => {}
+    }
+    Ok(None)
+}
+
 async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> Result<Option<Vec<u8>>, Refusal> {
     if path.ends_with(".wam") && !directory_only {
         let stored =
@@ -219,6 +243,14 @@ async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> 
 
 /// `DELETE /<path>`: a file or a directory; the root is emptied, not removed. A deleted WAM's users are told.
 pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
+    let domain = super::request_domain(headers, false).to_owned();
+    // Finish invalidation, notifications and cleanup even if the client drops the response.
+    tokio::spawn(apply_delete(state, path, domain))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn apply_delete(state: AppState, path: String, domain: String) -> Response {
     let wam = path.ends_with(".wam");
     let stored = if let Some(objects) = &state.storage.objects {
         let key = object_key(&path);
@@ -227,37 +259,22 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
             Err(refusal) => return refusal.into_response(),
         }
     } else {
-        let stored = if wam { state.storage.read(&path).await } else { None };
-        if wam && stored.is_none() {
-            return (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response();
-        }
         let rel = path.clone();
+        // Read the exact revision being deleted under the same write lock as the removal.
         let removed = state
             .storage
-            .change(&[path.as_str()], move |root| -> std::io::Result<()> {
-                let trimmed = rel.trim_matches('/').trim_start_matches("./");
-                if trimmed.is_empty() || trimmed == "." {
-                    for e in std::fs::read_dir(root)?.flatten() {
-                        let p = e.path();
-                        if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
-                    }
-                    return Ok(());
-                }
-                let full = crate::map_storage::resolve(root, trimmed).ok_or(std::io::ErrorKind::InvalidInput)?;
-                match std::fs::metadata(&full) {
-                    Ok(m) if m.is_dir() => std::fs::remove_dir_all(full),
-                    Ok(_) => std::fs::remove_file(full),
-                    Err(_) => Ok(()),
-                }
-            })
+            .change_if(&[path.as_str()], move |root| remove_disk(root, &rel, wam), move |result| !wam || result.is_ok())
             .await;
-        if let Err(e) = removed {
-            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        match removed {
+            Ok(stored) => stored,
+            Err(e) if wam && e.kind() == std::io::ErrorKind::NotFound => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response();
+            }
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         }
-        stored
     };
     // The resourceUrls of its area properties are told the properties are gone (UploadController).
-    let told: Vec<Value> = stored
+    let resources: Vec<Value> = stored
         .and_then(|b| Wam::parse(&b))
         .map(|w| {
             w.areas()
@@ -267,17 +284,18 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
                 .collect()
         })
         .unwrap_or_default();
-    super::web_hook(&state, super::request_domain(headers, false), None);
+    super::web_hook(&state, &domain, None);
     if wam {
         notify(&state, MapChange::Deleted(path)).await;
     }
-    if !told.is_empty() {
+    if !resources.is_empty() {
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(state.clone());
-        tokio::spawn(async move {
-            for p in &told {
-                hooks.removed(p).await;
-            }
-        });
+        stream::iter(resources)
+            .for_each_concurrent(10, |property| {
+                let hooks = &hooks;
+                async move { hooks.removed(&property).await }
+            })
+            .await;
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -470,6 +488,48 @@ mod tests {
         assert_eq!(entity["disableChat"], true);
         assert_eq!(entity["raiseHandEnabled"], true);
         assert_eq!(patch_document(&output, &[]).unwrap(), output);
+    }
+
+    #[tokio::test]
+    async fn failed_wam_deletion_keeps_revisions_and_cancelled_requests_finish_accepted_writes() {
+        let root = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned())]
+                .into_iter()
+                .collect(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let storage = &state.storage;
+        let key = "office.wam";
+        let headers = HeaderMap::new();
+        let generation = storage.generation(key);
+        let edit = storage.claim(key, generation, 0).unwrap();
+        let revision = edit.revision();
+        edit.commit();
+        assert_eq!(delete(state.clone(), key.into(), &headers).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(storage.generation(key), generation);
+        assert_eq!(storage.latest_revision(key), revision);
+        storage.save(key, generation, revision, Wam::fresh("./map.tmj", b"{}").to_json()).await;
+        assert!(root.join(key).exists());
+        let guard = storage.hold_writes().await;
+        let mut request = Box::pin(delete(state.clone(), key.into(), &headers));
+        tokio::select! {
+            biased;
+            _ = &mut request => panic!("deletion completed while writes were locked"),
+            () = tokio::task::yield_now() => {}
+        }
+        drop(request);
+        drop(guard);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while storage.generation(key) == generation {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!root.join(key).exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
