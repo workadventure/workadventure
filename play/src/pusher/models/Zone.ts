@@ -7,7 +7,6 @@ import type {
     GroupUpdateMessage,
     GroupUpdateZoneMessage,
     GroupUsersUpdateMessage,
-    PlayerDetailsUpdatedMessage,
     PointMessage,
     PositionMessage,
     SayMessage,
@@ -18,7 +17,7 @@ import type {
     UserLeftZoneMessage,
     GroupLeftZoneMessage,
 } from "@workadventure/messages";
-import { AvailabilityStatus } from "@workadventure/messages";
+import { AvailabilityStatus, PlayerDetailsUpdatedMessage } from "@workadventure/messages";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
 import { EncodedBatchEntry } from "../services/BatchFrame";
 
@@ -40,6 +39,7 @@ export interface ZoneEventListener {
  * encoded once and handed to all of them (see EncodedBatchEntry). A descriptor keeps it until the state it is made of changes.
  */
 export class UserDescriptor {
+    public isSpeaking = false;
     private userJoinedBatchEntry: EncodedBatchEntry | undefined;
     private userMovedBatchEntry: EncodedBatchEntry | undefined;
 
@@ -94,6 +94,9 @@ export class UserDescriptor {
     }
 
     public updateDetails(playerDetails: SetPlayerDetailsMessage): void {
+        if (playerDetails.showVoiceIndicator !== undefined) {
+            this.isSpeaking = playerDetails.showVoiceIndicator;
+        }
         if (playerDetails.removeOutlineColor) {
             this.outlineColor = undefined;
         } else {
@@ -456,6 +459,12 @@ export class Zone {
         for (const [userId, user] of this.users.entries()) {
             if (userId !== userData.userId) {
                 this.socketListener.onUserEnters(user, listener);
+                if (user.isSpeaking) {
+                    this.socketListener.onPlayerDetailsUpdated(
+                        PlayerDetailsUpdatedMessage.fromPartial({ userId, details: { showVoiceIndicator: true } }),
+                        listener,
+                    );
+                }
             }
         }
 

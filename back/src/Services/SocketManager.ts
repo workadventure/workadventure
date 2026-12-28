@@ -22,7 +22,6 @@ import type {
     JoinRoomMessage,
     KickOffMessage,
     LockGroupPromptMessage,
-    PlayerDetailsUpdatedMessage,
     QueryMessage,
     RoomDescription,
     RoomsList,
@@ -55,6 +54,7 @@ import type {
 } from "@workadventure/messages";
 import {
     AnswerMessage,
+    PlayerDetailsUpdatedMessage,
     RoomJoinedMessage,
     UserJoinedZoneMessage,
     FilterType,
@@ -413,15 +413,30 @@ export class SocketManager {
 
     private onZoneEnter(thing: Movable, currentZone: ZonePosition, fromZone: Zone | null, listener: RoomSocket) {
         if (thing instanceof User) {
-            const subMessage = SocketManager.toUserJoinedZoneMessage(thing, currentZone, fromZone);
-            emitZoneMessage(subMessage, listener);
-            //listener.emitInBatch(subMessage);
+            listener.write({ payload: SocketManager.zoneEntry(thing, currentZone, fromZone) });
         } else if (thing instanceof Group) {
             this.emitCreateUpdateGroupEvent(listener, currentZone, fromZone, thing);
         } else {
             console.error("Unexpected type for Movable.");
             Sentry.captureException("Unexpected type for Movable.");
         }
+    }
+
+    private static zoneEntry(user: User, zone: ZonePosition, fromZone?: Zone | null): SubToPusherRoomMessage[] {
+        const payload = [SocketManager.toUserJoinedZoneMessage(user, zone, fromZone)];
+        // The join resets speech on the client. Restore it in the same batch.
+        if (user.isSpeaking) {
+            payload.push(
+                SocketManager.toZoneMessage(zone, {
+                    $case: "playerDetailsUpdatedMessage",
+                    playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage.fromPartial({
+                        userId: user.id,
+                        details: { showVoiceIndicator: true },
+                    }),
+                }),
+            );
+        }
+        return payload;
     }
 
     private static toUserJoinedZoneMessage(
@@ -921,8 +936,7 @@ export class SocketManager {
 
         for (const thing of things) {
             if (thing instanceof User) {
-                const subMessage = SocketManager.toUserJoinedZoneMessage(thing, { x, y });
-                batchMessage.payload.push(subMessage);
+                batchMessage.payload.push(...SocketManager.zoneEntry(thing, { x, y }));
             } else if (thing instanceof Group) {
                 const position = thing.getPosition();
                 batchMessage.payload.push(

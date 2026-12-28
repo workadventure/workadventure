@@ -310,6 +310,22 @@ describe("zone fan-out", () => {
         ]);
     });
 
+    it("restores active speech after the cached join until an explicit stop", () => {
+        const { zone } = zoneWithTwoWatchers();
+        zone.handleUserJoinedZone(userJoins(MOVER_ID, 10, 20));
+        const voice = (showVoiceIndicator: boolean) =>
+            PlayerDetailsUpdatedMessage.fromPartial({ userId: MOVER_ID, details: { showVoiceIndicator } });
+        zone.handlePlayerDetailsUpdated(voice(true));
+        zone.handlePlayerDetailsUpdated(detailsUpdate(MOVER_ID));
+        expect(toldToALateWatcher(zone)).toMatchObject([
+            { $case: "userJoinedMessage" },
+            { $case: "playerDetailsUpdatedMessage", playerDetailsUpdatedMessage: voice(true) },
+        ]);
+
+        zone.handlePlayerDetailsUpdated(voice(false));
+        expect(toldToALateWatcher(zone)).toMatchObject([{ $case: "userJoinedMessage" }]);
+    });
+
     it("tells a late watcher the position a group was moved to by the second update of it", () => {
         const { zone, first } = zoneWithTwoWatchers();
         zone.handleGroupUpdateZone(group(3, 100, [7, 8]));

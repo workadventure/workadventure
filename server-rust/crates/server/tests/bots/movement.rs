@@ -1147,6 +1147,20 @@ async fn reentering_the_viewport_restores_only_an_active_voice_indicator() {
     inbox.expect(WAIT, joined).await.unwrap();
     alice.send(speaking(true)).await.unwrap();
     assert!(inbox.expect(WAIT, voice).await.unwrap());
+    // An unrelated appearance update must not reset the last speaking transition.
+    alice
+        .send(M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage { outline_color: Some(42), ..Default::default() }))
+        .await
+        .unwrap();
+    inbox
+        .expect(WAIT, |message| match message {
+            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == id => {
+                (update.details.as_ref()?.outline_color == Some(42)).then_some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
     bob.send(view(4000)).await.unwrap();
     inbox.expect(WAIT, left).await.unwrap();
     inbox.clear();

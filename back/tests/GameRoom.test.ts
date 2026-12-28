@@ -18,7 +18,7 @@ import { Group } from "../src/Model/Group";
 import type { User, UserSocket } from "../src/Model/User";
 import type { RoomSocket, VariableSocket } from "../src/RoomManager";
 import * as repositories from "../src/Services/PlayersRepository/PlayersVariablesRepository";
-import { socketManager } from "../src/Services/SocketManager";
+import { SocketManager, socketManager } from "../src/Services/SocketManager";
 import type { EmoteCallback, ZonePosition } from "../src/Model/Zone";
 
 function createMockUser(userId: number): User {
@@ -113,6 +113,40 @@ function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    it("restores active speech when a zone is subscribed or entered", async () => {
+        const manager = new SocketManager();
+        const room = await manager.getOrCreateRoom(ROOM_URL);
+        const user = await room.join(createMockUserSocket().socket, createJoinRoomMessage("speaker", 50, 50));
+        room.updatePlayerDetails(user, SetPlayerDetailsMessage.fromPartial({ showVoiceIndicator: true }));
+        room.updatePlayerDetails(user, SetPlayerDetailsMessage.fromPartial({ outlineColor: 42 }));
+
+        const write = vi.fn();
+        const listener = { write } as unknown as RoomSocket;
+        const join = { message: { zoneMessage: { message: { $case: "userJoinedZoneMessage" } } } };
+        const speech = {
+            message: {
+                zoneMessage: {
+                    message: {
+                        $case: "playerDetailsUpdatedMessage",
+                        playerDetailsUpdatedMessage: { userId: user.id, details: { showVoiceIndicator: true } },
+                    },
+                },
+            },
+        };
+        await manager.addZoneListener(listener, ROOM_URL, 0, 0);
+        expect(write.mock.lastCall?.[0]).toMatchObject({ payload: [join, speech] });
+        room.updatePosition(user, new Point(5000, 50, "right"));
+        room.updatePosition(user, new Point(50, 50, "left"));
+        expect(write.mock.lastCall?.[0]).toMatchObject({ payload: [join, speech] });
+
+        await manager.removeZoneListener(listener, ROOM_URL, 0, 0);
+        room.updatePlayerDetails(user, SetPlayerDetailsMessage.fromPartial({ showVoiceIndicator: false }));
+        await manager.addZoneListener(listener, ROOM_URL, 0, 0);
+        expect(write.mock.lastCall?.[0]).toMatchObject({ payload: [join] });
+        await manager.removeZoneListener(listener, ROOM_URL, 0, 0);
+        room.leave(user);
+    });
+
     const worldKey = "pw_alice_|@|_https://play.test";
     const external = "https://play.test/_/global/maps.test/~/a.wam";
     it.each([

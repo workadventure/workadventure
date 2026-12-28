@@ -173,6 +173,10 @@ export class User implements Movable, CustomJsonReplacerInterface {
         return this.followedBy.size !== 0;
     }
 
+    public get isSpeaking(): boolean {
+        return this.voiceIndicatorShown === true;
+    }
+
     public getOutlineColor(): number | undefined {
         return this.outlineColor;
     }
@@ -241,7 +245,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
         } else if (details.outlineColor !== undefined) {
             this.outlineColor = details.outlineColor;
         }
-        this.voiceIndicatorShown = details.showVoiceIndicator;
+        if (details.showVoiceIndicator !== undefined) {
+            this.voiceIndicatorShown = details.showVoiceIndicator;
+        }
 
         const availabilityStatus = details.availabilityStatus;
         if (availabilityStatus && availabilityStatus !== this.availabilityStatus) {
