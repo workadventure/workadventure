@@ -365,10 +365,12 @@ fn apply_variable_reload(
     }
     *map_warning = reload.defs.as_ref().err().copied();
     if let Ok(defs) = reload.defs {
-        if *current_source == reload.source {
+        if *current_source != reload.source {
+            room_vars.reload(Some(defs), reload.saved);
+        } else if reload.redis_recovery.is_empty() {
             room_vars.refresh(defs, reload.saved);
         } else {
-            room_vars.reload(Some(defs), reload.saved);
+            room_vars.refresh_during_recovery(defs, reload.saved);
         }
         *current_source = reload.source;
         *redis_recovery = reload.redis_recovery;
@@ -597,12 +599,11 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
             Some(result) = a.redis_recovery.join_next(), if !a.redis_recovery.is_empty() => {
                 match result {
                     Ok(saved) => {
-                        for (name, value) in saved {
-                            if let Some(change) = a.room_vars.recover(&name, &value) {
-                                publish_variable(
-                                    &a.sessions, &mut a.var_listeners, change.readable_by.as_ref(), &name, &value,
-                                );
-                            }
+                        for (name, change) in a.room_vars.recover_snapshot(saved) {
+                            let value = a.room_vars.get(&name).unwrap_or_default();
+                            publish_variable(
+                                &a.sessions, &mut a.var_listeners, change.readable_by.as_ref(), &name, value,
+                            );
                         }
                     }
                     Err(error) => tracing::error!(%error, room = %a.url, "Redis recovery task failed"),
@@ -1029,6 +1030,44 @@ mod variable_reload_tests {
             readable_by: None,
             writable_by: None,
         }
+    }
+
+    #[tokio::test]
+    async fn same_map_refresh_keeps_restored_values_until_redis_recovers() {
+        let mut defs: Vec<_> = ["door", "cleared", "secret", "pending", "local"].into_iter().map(variable).collect();
+        for def in &mut defs {
+            def.persist = true;
+        }
+        defs[0].default = Some("false".into());
+        defs[2].readable_by = Some("vip".into());
+        let mut vars = RoomVariables::new(Some(defs.clone()));
+        vars.restore(defs.iter().map(|def| (def.name.clone(), "true".into())));
+        defs[2].readable_by = None;
+        let mut recovery = RedisRecovery::new();
+        recovery.spawn(async { HashMap::from([("pending".into(), "2".into()), ("local".into(), "1".into())]) });
+        let mut active = RedisRecovery::new();
+        let source = || Some(room_map::MapSource::Storage("hall.tmj".into()));
+        let reload = VariableReload {
+            source: source(),
+            epoch: MapEpoch(1),
+            defs: Ok(defs),
+            saved: HashMap::from([("pending".into(), "1".into())]),
+            redis_recovery: recovery,
+        };
+        assert!(apply_variable_reload(MapEpoch(1), &mut source(), &mut vars, &mut None, &mut active, reload));
+        assert_eq!(vars.get("door"), Some("true"));
+        assert_eq!(vars.get("cleared"), Some("true"));
+        assert_eq!(vars.get("secret"), None, "a changed ACL cannot carry the previous value forward");
+        assert_eq!(vars.get("pending"), Some("1"));
+        vars.set_during_recovery("local", "3", Writer::RoomApi).unwrap();
+
+        let saved = active.join_next().await.unwrap().unwrap();
+        let changes = vars.recover_snapshot(saved);
+        assert_eq!(changes.len(), 3);
+        assert_eq!(vars.get("door"), Some("false"));
+        assert_eq!(vars.get("cleared"), None);
+        assert_eq!(vars.get("pending"), Some("2"));
+        assert_eq!(vars.get("local"), Some("3"));
     }
 
     #[test]

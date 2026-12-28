@@ -119,6 +119,32 @@ impl RoomVariables {
         Some(Changed { readable_by: self.readable_by(name).map(str::to_owned), persist: true })
     }
 
+    /// A complete snapshot can also remove a provisional value. Missing fields
+    /// return to their map default, or to undefined when there is no default.
+    pub fn recover_snapshot(&mut self, saved: HashMap<String, String>) -> Vec<(String, Changed)> {
+        let mut changes = Vec::new();
+        for (name, def) in self.defs.iter().flatten() {
+            if !def.persist || self.written.contains(name) || saved.contains_key(name) {
+                continue;
+            }
+            if self.values.get(name) == def.default.as_ref() {
+                continue;
+            }
+            if let Some(default) = &def.default {
+                self.values.insert(name.clone(), default.clone());
+            } else {
+                self.values.remove(name);
+            }
+            changes.push((name.clone(), Changed { readable_by: def.readable_by.clone(), persist: true }));
+        }
+        for (name, value) in saved {
+            if let Some(change) = self.recover(&name, &value) {
+                changes.push((name, change));
+            }
+        }
+        changes
+    }
+
     /// What `roomJoinedMessage.variable` carries for these tags.
     pub fn readable(&self, tags: &[String]) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = self
@@ -139,16 +165,30 @@ impl RoomVariables {
     /// and saved data, preserving local persistent writes that may be newer than the snapshot.
     pub fn reload(&mut self, defs: Option<Vec<VariableDef>>, saved: impl IntoIterator<Item = (String, String)>) {
         let Some(defs) = defs else { return };
-        self.replace(defs, saved, false);
+        self.replace(Self::new(Some(defs)), saved, false);
     }
 
     /// On the same map only unchanged transient declarations keep their current values.
     pub fn refresh(&mut self, defs: Vec<VariableDef>, saved: impl IntoIterator<Item = (String, String)>) {
-        self.replace(defs, saved, true);
+        self.replace(Self::new(Some(defs)), saved, true);
     }
 
-    fn replace(&mut self, defs: Vec<VariableDef>, saved: impl IntoIterator<Item = (String, String)>, same_map: bool) {
+    /// An incomplete Redis read contains pending writes only. Fill the gaps
+    /// from identical declarations without marking those values as local writes.
+    pub fn refresh_during_recovery(&mut self, defs: Vec<VariableDef>, pending: HashMap<String, String>) {
         let mut fresh = Self::new(Some(defs));
+        for (name, def) in fresh.defs.iter().flatten() {
+            if def.persist
+                && self.defs.as_ref().and_then(|old| old.get(name)) == Some(def)
+                && let Some(value) = self.values.get(name)
+            {
+                fresh.values.insert(name.clone(), value.clone());
+            }
+        }
+        self.replace(fresh, pending, true);
+    }
+
+    fn replace(&mut self, mut fresh: Self, saved: impl IntoIterator<Item = (String, String)>, same_map: bool) {
         fresh.restore(saved);
         for (name, value) in self.values.drain() {
             let Some(def) = fresh.defs.as_ref().and_then(|defs| defs.get(&name)) else { continue };
