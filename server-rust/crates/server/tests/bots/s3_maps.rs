@@ -104,6 +104,56 @@ async fn setup_scoped(scoped: bool) -> (String, wa_server::AppState, Bucket) {
 const WAM: &str = r#"{"version":"2.1.0","mapUrl":"./a.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"Office"}}"#;
 
 #[tokio::test]
+async fn relocating_a_directory_never_moves_the_same_named_object() {
+    let (maps, state, bucket) = setup().await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for key in ["office", "office/a.wam", "office2/b.wam"] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+    }
+    let original = state.storage.generation("office");
+    for (operation, status) in [("copy", 201), ("move", 200)] {
+        let response = http
+            .post(format!("{maps}/{operation}"))
+            .bearer_auth("token")
+            .json(&serde_json::json!({"source": "/office/", "destination": operation}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let objects = bucket.lock();
+        assert!(objects.contains_key("office"));
+        assert!(objects.contains_key("office2/b.wam"));
+        assert!(objects.contains_key(&format!("{operation}/a.wam")));
+        assert!(!objects.contains_key(operation));
+        assert_eq!(objects.contains_key("office/a.wam"), operation == "copy");
+        assert_eq!(state.storage.generation("office"), original);
+    }
+}
+
+#[tokio::test]
+async fn delete_with_trailing_slash_preserves_the_same_named_s3_object() {
+    let (maps, state, bucket) = setup().await;
+    let file = state.storage.generation("office");
+    let child = state.storage.generation("office/a.wam");
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for key in ["office", "office/a.wam", "office2/b.wam"] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+    }
+    let delete = |name: &str| http.delete(format!("{maps}/{name}")).bearer_auth("token");
+    assert_eq!(delete("office/").send().await.unwrap().status(), 204);
+    assert!(bucket.lock().contains_key("office"));
+    assert_eq!(state.storage.generation("office"), file);
+    assert!(state.storage.generation("office/a.wam") > child);
+    assert!(!bucket.lock().contains_key("office/a.wam"));
+    assert!(bucket.lock().contains_key("office2/b.wam"));
+
+    bucket.lock().insert("office/a.wam".into(), WAM.as_bytes().to_vec());
+    assert_eq!(delete("office").send().await.unwrap().status(), 204);
+    assert!(!bucket.lock().contains_key("office"));
+    assert!(bucket.lock().contains_key("office/a.wam"));
+}
+
+#[tokio::test]
 async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
     let (maps, state, bucket) = setup().await;
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();

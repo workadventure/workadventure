@@ -100,7 +100,14 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
     match method {
         Method::PUT => mutate::put(state, scoped(&decoded), request).await,
         Method::PATCH => mutate::patch(state, scoped(&decoded), request).await,
-        Method::DELETE => mutate::delete(state, scoped(&decoded), request.headers()).await,
+        Method::DELETE => {
+            // An S3 object and a directory can have the same name.
+            let mut target = scoped(&decoded);
+            if raw.ends_with('/') && !target.is_empty() && !target.ends_with('/') {
+                target.push('/');
+            }
+            mutate::delete(state, target, request.headers()).await
+        }
         // `GET *.wam` has its own route, which keeps `+` (proxyFiles turns it into a space).
         Method::GET | Method::HEAD | Method::POST => {
             let response = read::serve(&state, &scoped(&decoded), &raw, request.headers()).await;

@@ -534,8 +534,11 @@ pub enum MapChange {
 
 /// Whether `rel` is the file `prefix`, or under the directory `prefix` ("" is everything).
 fn concerns(prefix: &str, rel: &str) -> bool {
-    let prefix = prefix.trim_matches('/');
-    prefix.is_empty() || rel == prefix || rel.starts_with(&format!("{prefix}/"))
+    let prefix = prefix.trim_start_matches('/');
+    if prefix.is_empty() || prefix.ends_with('/') {
+        return rel.starts_with(prefix);
+    }
+    rel == prefix || rel.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
 }
 
 impl MapChange {

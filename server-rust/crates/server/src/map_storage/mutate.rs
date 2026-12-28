@@ -227,8 +227,8 @@ fn remove_disk(root: &Path, rel: &str, wam: bool) -> std::io::Result<Option<Vec<
     }
     match std::fs::metadata(&full) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(full)?,
-        Ok(_) => std::fs::remove_file(full)?,
-        Err(_) => {}
+        Ok(_) if !rel.ends_with('/') => std::fs::remove_file(full)?,
+        Ok(_) | Err(_) => {}
     }
     Ok(None)
 }
@@ -260,7 +260,7 @@ async fn apply_delete(state: AppState, path: String, domain: String) -> Response
     let wam = path.ends_with(".wam");
     let stored = if let Some(objects) = &state.storage.objects {
         let key = object_key(&path);
-        match state.storage.change_objects(&[&key], remove_objects(objects, &key, path.ends_with('/'))).await {
+        match state.storage.change_objects(&[&path], remove_objects(objects, &key, path.ends_with('/'))).await {
             Ok(stored) => stored,
             Err(refusal) => return refusal.into_response(),
         }
@@ -317,7 +317,9 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
     if !matching_keys(existing, destination, false).is_empty() {
         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
     }
-    let keys = matching_keys(objects.list(source).await.map_err(io_failure)?, source, false);
+    let directory_only = source.ends_with('/');
+    let source = source.trim_end_matches('/');
+    let keys = matching_keys(objects.list(source).await.map_err(io_failure)?, source, directory_only);
     if keys.is_empty() {
         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
     }
@@ -347,6 +349,7 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
         Some(dir) => dir,
         None => return crate::map_storage::invalid_domain(),
     };
+    let directory_only = source.ends_with('/');
     let source = object_key(&source);
     let destination = object_key(&destination);
     if source.is_empty()
@@ -355,7 +358,10 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
     {
         return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
     }
-    let source = format!("{dir}{source}");
+    let mut source = format!("{dir}{source}");
+    if directory_only {
+        source.push('/');
+    }
     let destination = format!("{dir}{destination}");
     let domain = super::request_domain(&headers, false).to_owned();
     tokio::spawn(apply_relocation(state, source, destination, domain, copy))
@@ -387,7 +393,7 @@ async fn apply_relocation(
                     if to.exists() {
                         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
                     }
-                    if !from.try_exists().map_err(io_failure)? {
+                    if !from.try_exists().map_err(io_failure)? || (from_path.ends_with('/') && !from.is_dir()) {
                         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
                     }
                     let has_wam =

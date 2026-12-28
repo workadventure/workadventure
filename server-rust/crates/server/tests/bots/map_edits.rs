@@ -1550,6 +1550,11 @@ async fn file_writes_share_named_routes_and_decode_only_within_segments() {
             assert_eq!(http.get(&path).send().await.unwrap().text().await.unwrap(), "fixture");
         }
         assert_eq!(http.delete(&path).send().await.unwrap().status(), 401);
+        if url == "upload" {
+            let folder = http.delete(format!("{path}/")).bearer_auth("test-token").send().await.unwrap();
+            assert_eq!(folder.status(), 204);
+            assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"fixture");
+        }
         let deleted = http.delete(&path).bearer_auth("test-token").send().await.unwrap();
         assert_eq!(deleted.status(), 204, "{url}");
         assert!(!dir.join(key).exists());
