@@ -33,6 +33,7 @@ export class DiskFileSystem implements FileSystemInterface {
             throw error;
         });
         if (!stat || (key.endsWith("/") && !stat.isDirectory())) return;
+        if (key.endsWith(".wam") && stat.isDirectory()) throw new Error("Expected a WAM file");
         await this.removeEntry(absoluteRoot, file, prepare);
     }
 

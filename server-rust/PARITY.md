@@ -823,16 +823,19 @@ singleton property before calling resource hooks. Adding a copied document or so
 area or entity gives it a separate file. The live map receives the rewritten link. Redo
 keeps the original source so it can request a new copy after undo deletes the previous one.
 
-Rust records the exact WAM paths removed by a file, directory or root DELETE. If a later
+Both servers record the exact WAM paths removed by a file, directory or root DELETE. If a later
 removal fails, the request reports the error and still notifies the rooms for completed
-removals. An ambiguous S3 write invalidates the attempted file without announcing its
-deletion. Untouched siblings keep their revisions.
+removals. TypeScript uses the confirmed keys from the S3 batch response. Rust invalidates
+an attempted file after an ambiguous S3 write without announcing its deletion. Untouched
+siblings keep their revisions. The TypeScript editor returns a conflict for deletion while
+a command or autosave is pending and retries failed saves on the next 15-second interval.
 
 Cleanup uses area properties from the versions actually removed. For Matrix room IDs,
 the server checks surviving WAMs in the same tenant and queued editor snapshots to avoid
 removing rooms still used by copies. This can require reading every WAM in the tenant
-under the storage write lock. A read failure skips Matrix cleanup for that batch.
-The server releases the lock before notifying rooms and running up to ten cleanup requests
+under the Rust storage write lock or the TypeScript tenant deletion lock. A read failure
+skips Matrix cleanup for that batch. TypeScript also skips this cleanup if it cannot parse
+a surviving WAM. Both servers release the lock before notifying rooms and running up to ten cleanup requests
 concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the HTTP
 response does not cancel an accepted deletion.
 

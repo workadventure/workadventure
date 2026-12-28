@@ -26,6 +26,10 @@ describe("confirmed map removals", () => {
             });
             expect(deleted).toEqual(["office/floor/a.wam"]);
             expect(await readFile(join(root, "other/b.wam"), "utf8")).toBe("outside");
+            await mkdir(join(root, "folder.wam"));
+            await writeFile(join(root, "folder.wam/a.wam"), "nested");
+            await expect(storage.deleteFiles("folder.wam")).rejects.toThrow("Expected a WAM file");
+            expect(await readFile(join(root, "folder.wam/a.wam"), "utf8")).toBe("nested");
             await storage.deleteFiles("other/b.wam/");
             expect(await readFile(join(root, "other/b.wam"), "utf8")).toBe("outside");
         } finally {
@@ -47,6 +51,8 @@ describe("confirmed map removals", () => {
             throw new Error("Unexpected request");
         });
         const storage = new S3FileSystem({ send } as unknown as S3, "maps");
+        await expect(storage.deleteFiles("office.wam")).rejects.toThrow("File not found");
+        expect(send).toHaveBeenCalledOnce();
         const removed: string[] = [];
         await expect(storage.deleteFiles("office", (key) => Promise.resolve(() => removed.push(key)))).rejects.toThrow(
             "AccessDenied",

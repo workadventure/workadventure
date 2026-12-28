@@ -30,12 +30,9 @@ import {
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
-import { mapsManager } from "../MapsManager";
-import { _axios } from "../Services/axiosInstance";
+import { deleteMaps } from "./MapDeletion";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-
-const limit = pLimit(10);
 
 const upload = multer({
     storage: multer.diskStorage({}),
@@ -732,47 +729,10 @@ export class UploadController {
                     return;
                 }
 
-                const virtualPath = mapPath(filePath, req);
-
-                const isWamFile = filePath.endsWith(".wam");
-
-                if (isWamFile) {
-                    const wamFile = await mapsManager.getOrLoadWamFile(virtualPath);
-                    const areas = wamFile.getGameMapAreas().getAreas().values();
-
-                    if (areas) {
-                        const promises = Array.from(areas).reduce((acc, currArea) => {
-                            currArea.properties.forEach((property) => {
-                                const resourceUrl = property.resourceUrl;
-                                if (resourceUrl) {
-                                    acc.push(limit(() => _axios.delete(resourceUrl, { data: property })));
-                                }
-                            });
-                            return acc;
-                        }, [] as Promise<unknown>[]);
-
-                        try {
-                            await Promise.all(promises);
-                        } catch (error) {
-                            console.error(
-                                `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
-                                error,
-                            );
-                        }
-                    }
-
-                    mapsManager.clearAfterUpload(virtualPath);
-                }
-
-                await this.fileSystem.deleteFiles(virtualPath);
-
-                await this.mapListService.generateCacheFile(req.hostname);
-
-                if (isWamFile) {
-                    await uploadDetector.delete(this.getFullUrlFromRequest(req)).catch((err) => {
-                        console.error(`[${new Date().toISOString()}]`, err);
-                        Sentry.captureException(err);
-                    });
+                const virtualPath = mapPath(path.posix.normalize(filePath), req);
+                if (!(await deleteMaps(req, virtualPath, this.fileSystem, this.mapListService))) {
+                    res.status(409).send("Map change pending. Retry the deletion.");
+                    return;
                 }
 
                 res.sendStatus(204);

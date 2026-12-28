@@ -56,6 +56,7 @@ export class S3FileSystem implements FileSystemInterface {
             return;
         }
 
+        if (path.endsWith(".wam")) throw new Error("File not found");
         const prefix = path && !path.endsWith("/") ? path + "/" : path;
         const seen = new Set<string>();
         let token: string | undefined;
