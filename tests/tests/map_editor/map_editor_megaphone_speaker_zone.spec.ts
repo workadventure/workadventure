@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { playingVideoTracks } from "../utils/map-editor/cameraTracks";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
 import ConfigureMyRoom from "../utils/map-editor/configureMyRoom";
@@ -14,6 +15,12 @@ test.setTimeout(240_000); // Fix Webkit that can take more than 60s
 test.use({
     baseURL: map_storage_url,
 });
+
+async function expectPlayingCameras(page: Page, count: number) {
+    const cameras = page.locator("#cameras-container .video-media-box video:visible");
+    await expect(cameras).toHaveCount(count, { timeout: 20_000 });
+    await expect.poll(() => playingVideoTracks(cameras), { timeout: 20_000 }).toHaveLength(count);
+}
 
 test.describe("Map editor @oidc @nomobile @nowebkit", () => {
     test.beforeEach("Ignore tests on mobile because map editor not available for mobile devices", ({ page }) => {
@@ -288,7 +295,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // The user in the listener zone can see the speaker
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(1);
+        await expectPlayingCameras(page2, 1);
         // The speaker cannot see the listener
         await expect(page.locator("#cameras-container").getByText("Admin2")).toBeHidden({ timeout: 20_000 });
 
@@ -302,8 +309,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // And the opposite is still true (player 2 can see player 1)
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
 
-        await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(2);
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(2);
+        await expectPlayingCameras(page, 2);
+        await expectPlayingCameras(page2, 2);
     });
 
     // SCENARIO: Listener in audience zone with "See attendees" disabled must not see local camera feedback.
@@ -371,7 +378,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // The user in the listener zone can see the speaker
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(1);
+        await expectPlayingCameras(page2, 1);
         // The speaker cannot see the listener
         await expect(page.locator("#cameras-container").getByText("Admin2")).toBeHidden({ timeout: 20_000 });
 
@@ -396,8 +403,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // And the opposite is still true (player 2 can see player 1)
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
 
-        await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(2);
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(2);
+        await expectPlayingCameras(page, 2);
+        await expectPlayingCameras(page2, 2);
 
         await page2.getByTestId("chat-btn").click();
 
@@ -437,22 +444,22 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // The user in the listener zone can see the speaker
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(2);
+        await expectPlayingCameras(page2, 2);
 
         // The speaker can see the listener
         await expect(page.locator("#cameras-container").getByText("Admin2")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(2);
+        await expectPlayingCameras(page, 2);
 
         await using page3 = await getPage(browser, "John", Map.url("empty"));
         await Map.teleportToPosition(page3, 4 * 32, 7 * 32);
 
         // Admin2 can only see Admin1
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(2);
+        await expectPlayingCameras(page2, 2);
 
         //the speaker can see John and Admin2
         await expect(page.locator("#cameras-container").getByText("John")).toBeVisible({ timeout: 20_000 });
-        await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(3);
+        await expectPlayingCameras(page, 3);
 
         await page.getByTestId("chat-btn").click();
         await page2.getByTestId("chat-btn").click();
@@ -478,8 +485,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect(page2.locator("#cameras-container").getByText("Admin1")).toBeVisible({ timeout: 20_000 });
         await expect(page2.locator("#cameras-container").getByText("John")).toBeVisible({ timeout: 20_000 });
 
-        await expect.poll(async () => await page.getByTestId("webrtc-video").count()).toBe(3);
-        await expect.poll(async () => await page2.getByTestId("webrtc-video").count()).toBe(3);
+        await expectPlayingCameras(page, 3);
+        await expectPlayingCameras(page2, 3);
 
         await page2.getByTestId("chat-btn").click();
 

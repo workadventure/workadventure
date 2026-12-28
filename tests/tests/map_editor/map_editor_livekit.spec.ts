@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { slugifyJitsiRoomName } from "../../../libs/shared-utils/src/Jitsi/slugify";
+import { playingVideoTracks } from "../utils/map-editor/cameraTracks";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
 import { resetWamMaps } from "../utils/map-editor/uploader";
@@ -88,18 +89,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible({ timeout: 30_000 });
 
         const bobVideo = page.locator("#cameras-container .video-media-box", { hasText: "Bob" }).locator("video");
-        const playingTracks = () =>
-            bobVideo.evaluateAll((videos: HTMLVideoElement[]) =>
-                videos.flatMap((video) => {
-                    if (!(video.srcObject instanceof MediaStream) || video.paused || !video.videoWidth) {
-                        return [];
-                    }
-                    return video.srcObject
-                        .getVideoTracks()
-                        .filter((track) => track.readyState === "live" && !track.muted)
-                        .map((track) => track.id);
-                }),
-            );
+        const playingTracks = () => playingVideoTracks(bobVideo);
         await expect.poll(playingTracks, { timeout: 30_000 }).toHaveLength(1);
         const before = await playingTracks();
         expect(before).toHaveLength(1);
