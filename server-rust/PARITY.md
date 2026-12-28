@@ -409,6 +409,12 @@ The space tests cover both boundaries.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+With `PUBLIC_MAP_STORAGE_URL` configured and no Admin, the Room API reads the
+stored Tiled map for a direct `/~/maps/Office%20A.tmj` room. The browser still
+redirects to the matching WAM. `direct_tmj_rooms_use_stored_variable_declarations`
+checks the default score and the gRPC rejection of undeclared writes, with
+shared storage and with a separate directory per storage host.
+
 A JavaScript client using grpc-js 1.14.4 against the Rust server verified that saving
 a structured value returned by `readVariable` five times produces no notification.
 Changing it once produces one update. Object key order and equivalent numeric forms
@@ -930,6 +936,11 @@ request domain must match the signed map's tenant. The HTTP test
 forwarded and stripped mounts with a signed fixture token.
 
 ### Map storage routes
+
+ZIP downloads escape quoted directory names and supply a UTF-8 `filename*` for
+non-ASCII names and literal percent signs. The root download remains `map.zip`.
+`download_names_preserve_quoted_and_unicode_directories` checks the HTTP header
+and reads an entry from each returned archive.
 
 Disk-backed GET and HEAD requests evaluate `If-None-Match` before `If-Modified-Since` and before byte ranges.
 Matching requests return 304 with cache validators. HEAD computes range headers without reading file contents.
