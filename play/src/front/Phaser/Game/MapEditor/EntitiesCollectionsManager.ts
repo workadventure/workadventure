@@ -9,7 +9,11 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, writable } from "svelte/store";
 import { entitiesFileMigration } from "@workadventure/map-editor/src/Migrations/EntitiesFileMigration";
 import { asError } from "catch-unknown";
+import { RetryWithBackoff } from "../../../Utils/RetryWithBackoff";
 import { EntityVariant } from "./Entities/EntityVariant";
+
+// All collections wait for each other, so keep the retry budget short (500 ms, 1 s, 2 s).
+const collectionRetry = new RetryWithBackoff({ maxAttempts: 3, backoffMultiplier: 2 });
 
 export class EntitiesCollectionsManager {
     private entitiesPrefabsMapPromise!: Promise<Map<string, EntityPrefab>>;
@@ -199,12 +203,28 @@ export class EntitiesCollectionsManager {
         });
     }
 
-    private async fetchRawCollection(url: string): Promise<EntityCollectionRaw> {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`Failed to fetch ${url}: ${response.statusText}`);
+    private async fetchRawCollection(url: string, attempt = 0): Promise<EntityCollectionRaw> {
+        const canRetry = attempt < collectionRetry.getMaxAttempts();
+        try {
+            const response = await fetch(url);
+            if (response.ok) {
+                return await response.json();
+            }
+            const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+            if (!transient || !canRetry) {
+                throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`);
+            }
+        } catch (error) {
+            // Fetch rejects with TypeError on network failures, including interrupted body reads.
+            if (!(error instanceof TypeError) || !canRetry) {
+                throw error;
+            }
         }
-        return response.json();
+
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, collectionRetry.calculateDelay(attempt));
+        });
+        return this.fetchRawCollection(url, attempt + 1);
     }
 
     private parseRawCollection(
