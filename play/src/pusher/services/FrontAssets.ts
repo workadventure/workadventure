@@ -1,5 +1,6 @@
 import fs from "fs";
-import type { Application, RequestHandler } from "express";
+import type { ServerResponse } from "node:http";
+import type { Application } from "express";
 import express from "express";
 import Mustache from "mustache";
 import * as Sentry from "@sentry/node";
@@ -95,19 +96,18 @@ export class LocalFrontAssets implements FrontAssets {
                 ".odf",
             ],
             etag: true,
+            setHeaders(res: ServerResponse, _path: string, stat: fs.Stats) {
+                const headers = res.req.headers;
+                const validator = headers["if-range"];
+                if (headers.range && validator !== undefined && validator !== stat.mtime.toUTCString()) {
+                    // send accepts weak ETags and later dates. Mark a mismatch stale before it evaluates If-Range.
+                    headers["if-range"] = "invalid";
+                }
+            },
         };
 
-        const files = (mount: string, maxAge: string, immutable = false): RequestHandler => {
-            const root = this.publicPath + mount;
-            const options = { ...staticOptions, maxAge, immutable };
-            const serve = express.static(root, options);
-            const wholeFile = express.static(root, { ...options, acceptRanges: false });
-            // Express generates weak ETags for local files. They cannot validate a resumed download.
-            return (req, res, next) => {
-                const handler = req.headers["if-range"]?.includes('"') ? wholeFile : serve;
-                handler(req, res, next);
-            };
-        };
+        const files = (mount: string, maxAge: string, immutable = false) =>
+            express.static(this.publicPath + mount, { ...staticOptions, maxAge, immutable });
 
         // Vite hashes files under /assets, so the CDN can keep them for a year.
         app.use("/assets", files("/assets", "1y", true));

@@ -724,10 +724,13 @@ async fn local_front_serves_versioned_pages_and_cached_files_without_a_proxy() {
     assert_eq!(current.status(), 206);
     assert_eq!(current.headers()["content-range"], "bytes 1-3/7");
     assert_eq!(current.text().await.unwrap(), "ixt");
-    for validator in ["Thu, 01 Jan 1970 00:00:00 GMT", tag.to_str().unwrap(), "\"old\"", "invalid"] {
+    for validator in
+        ["Thu, 01 Jan 1970 00:00:00 GMT", "Fri, 31 Dec 9999 23:59:59 GMT", tag.to_str().unwrap(), "\"old\"", "invalid"]
+    {
         let full = range().header("if-range", validator).send().await.unwrap();
         assert_eq!(full.status(), 200, "{validator}");
         assert!(!full.headers().contains_key("content-range"));
+        assert_eq!(full.headers()["last-modified"], modified);
         assert_eq!(full.text().await.unwrap(), "fixture");
     }
     let unchanged = range().header("if-none-match", tag).header("if-range", "invalid").send().await.unwrap();

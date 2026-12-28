@@ -117,10 +117,17 @@ describe("LocalFrontAssets", () => {
             expect(partial.status).toBe(206);
             expect(await partial.arrayBuffer()).toEqual(original.slice(1, 4));
             expect(etag.startsWith("W/")).toBe(true);
-            const full = await resume(etag);
-            expect(full.status).toBe(200);
-            expect(full.headers.has("content-range")).toBe(false);
-            expect(await full.arrayBuffer()).toEqual(original);
+            const before = new Date(Date.parse(modified) - 1000).toUTCString();
+            const after = new Date(Date.parse(modified) + 1000).toUTCString();
+            await Promise.all(
+                [etag, before, after, "invalid"].map(async (validator) => {
+                    const full = await resume(validator);
+                    expect(full.status, validator).toBe(200);
+                    expect(full.headers.has("content-range")).toBe(false);
+                    expect(full.headers.get("last-modified")).toBe(modified);
+                    expect(await full.arrayBuffer()).toEqual(original);
+                }),
+            );
         } finally {
             server.close();
         }
