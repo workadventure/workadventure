@@ -38,6 +38,23 @@ fn an_old_file_is_migrated_like_map_storage_does() {
 }
 
 #[test]
+fn partially_migrated_areas_keep_their_lock_and_moderator_tag() {
+    for version in ["1.0.0", "2.0.0"] {
+        let properties = json!([
+            {"id":"j","type":"jitsiRoomProperty","roomName":"meeting","jitsiRoomConfig":{},"jitsiRoomAdminTag":"hosts"},
+            {"id":"custom-lock","type":"lockableAreaPropertyData","allowedTags":["staff"]}
+        ]);
+        let migrated = wam(json!({
+            "version":version, "mapUrl":"./room.tmj", "entities":{}, "entityCollections":[],
+            "areas":[{"id":"a","name":"A","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":properties}]
+        }));
+        migrated.check().unwrap();
+        assert_eq!(migrated.areas()[0]["properties"], properties);
+        assert_eq!(Wam::parse(&migrated.to_json()).unwrap().to_json(), migrated.to_json());
+    }
+}
+
+#[test]
 fn areas_are_created_once_and_modified_in_place() {
     let mut w = wam(
         json!({"version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entityCollections": [], "entities": {}, "custom": 1}),

@@ -53,19 +53,11 @@ class WamFileMigration {
             areas: fileContent?.areas?.map((area: any) => ({
                 ...area,
                 properties: area.properties?.map((property: any) => {
-                    if (property.type === "jitsiRoomProperty") {
-                        const jitsiRoomAdminTag = property.jitsiRoomConfig?.jitsiRoomAdminTag ?? undefined;
-
-                        delete property.jitsiRoomConfig.jitsiRoomAdminTag;
-
-                        return {
-                            ...property,
-                            jitsiRoomConfig: property.jitsiRoomConfig,
-                            jitsiRoomAdminTag,
-                        };
+                    if (property.type !== "jitsiRoomProperty" || property.jitsiRoomConfig?.jitsiRoomAdminTag == null) {
+                        return property;
                     }
-
-                    return property;
+                    const { jitsiRoomAdminTag, ...jitsiRoomConfig } = property.jitsiRoomConfig;
+                    return { ...property, jitsiRoomConfig, jitsiRoomAdminTag };
                 }),
             })),
         };
@@ -80,6 +72,9 @@ class WamFileMigration {
             ...fileContent,
             version: "2.1.0",
             areas: fileContent?.areas?.map((area: any) => {
+                if (area.properties?.some((property: any) => property.type === "lockableAreaPropertyData")) {
+                    return area;
+                }
                 const livekitRoomProperty = area.properties?.find(
                     (property: any) => property.type === "livekitRoomProperty",
                 );

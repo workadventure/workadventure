@@ -684,13 +684,13 @@ impl Wam {
                         .get_mut("jitsiRoomConfig")
                         .and_then(Value::as_object_mut)
                         .and_then(|c| c.remove("jitsiRoomAdminTag"));
-                    if let Some(fields) = p.as_object_mut() {
-                        fields.remove("jitsiRoomAdminTag");
-                        if let Some(tag) = tag.filter(|v| !v.is_null()) {
-                            fields.insert("jitsiRoomAdminTag".into(), tag);
-                        }
+                    if let Some(tag) = tag.filter(|v| !v.is_null()) {
+                        p["jitsiRoomAdminTag"] = tag;
                     }
                 }
+            }
+            if props.iter().any(|p| p["type"] == "lockableAreaPropertyData") {
+                continue;
             }
             // The migration chooses by property type, independently of document order.
             let parent = ["livekitRoomProperty", "jitsiRoomProperty", "speakerMegaphone"]
