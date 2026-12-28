@@ -15,13 +15,19 @@ use crate::AppState;
 use crate::map_storage::versions::DeferredCleanup;
 use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
+struct RemovedUpload {
+    map: String,
+    generation: u64,
+    editor: std::sync::Weak<crate::session::Session>,
+}
+
 #[derive(Default)]
 struct Deletion {
     maps: HashSet<String>,
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
     properties: Vec<Value>,
-    files: HashSet<String>,
+    files: HashMap<String, RemovedUpload>,
     matrix: HashMap<String, Value>,
 }
 
@@ -257,6 +263,7 @@ impl Storage {
             String::new()
         };
         let mut deleted = Deletion::default();
+        let mut added = Vec::new();
         {
             let mut versions = self.versions.lock();
             if versions.generations.get(key) != Some(&generation) {
@@ -266,9 +273,14 @@ impl Storage {
             if state.written != revision {
                 return listing;
             }
-            for (path, _) in state.removed_files.extract_if(|_, at| *at <= revision) {
-                if let Some(file) = path.strip_prefix(&tenant) {
-                    deleted.files.insert(file.to_owned());
+            for (path, change) in state.file_changes.extract_if(|_, change| change.revision <= revision) {
+                if !change.removed {
+                    added.push((path, change.editor));
+                } else if let Some(file) = path.strip_prefix(&tenant) {
+                    deleted.files.insert(
+                        file.to_owned(),
+                        RemovedUpload { map: key.to_owned(), generation, editor: change.editor },
+                    );
                 }
             }
             if let Some(deferred) = state.deferred.take() {
@@ -279,6 +291,9 @@ impl Storage {
                     deleted.matrix.insert(id.to_owned(), property);
                 }
             }
+        }
+        for (path, editor) in added {
+            self.restore_upload_locked(key, generation, &path, &editor).await;
         }
         if !deleted.has_candidates() {
             return listing;
@@ -308,8 +323,10 @@ impl Deletion {
             .expect("storage task panicked");
         }
         deleted.check_pending(app, &tenant);
-        for file in deleted.files {
-            app.storage.remove_asset_locked(&format!("{tenant}{file}")).await;
+        for (file, upload) in deleted.files {
+            app.storage
+                .retire_upload_locked(&upload.map, upload.generation, format!("{tenant}{file}"), upload.editor)
+                .await;
         }
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());

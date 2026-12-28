@@ -282,7 +282,10 @@ impl MapFile {
             });
         let mut claim = if changes_wam {
             match self.storage.claim(&self.rel, self.generation, self.revision) {
-                Some(claim) => Some(claim),
+                Some(mut claim) => {
+                    claim.editor = Arc::downgrade(&session);
+                    Some(claim)
+                }
                 None => {
                     self.queue.push_front(Pending::Load { refresh: None });
                     return Some(self.complete(
@@ -488,7 +491,7 @@ impl MapFile {
             self.queue.push_front(Pending::Load { refresh: None });
             return Err("The map changed while you were editing it. Try again.".into());
         }
-        let mut removed_files = Vec::new();
+        let mut files = wa_core::wam::Applied::default();
         let wam_changed = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
             // Done by the I/O: the custom entity collection and the private files are not in the WAM.
             Some(M::UploadEntityMessage(_) | M::ModifyCustomEntityMessage(_) | M::UploadFileMessage(_)) => false,
@@ -498,7 +501,7 @@ impl MapFile {
             }
             Some(other) => {
                 let edit = wire::edit_from(other).ok_or("This map edit is not supported by this server yet")?;
-                removed_files = wam.apply(&command.id, edit, editor)?.dropped_files;
+                files = wam.apply(&command.id, edit, editor)?;
                 true
             }
             None => return Err("Empty map edit".into()),
@@ -506,7 +509,9 @@ impl MapFile {
         let now = SystemClock.monotonic_ms();
         if wam_changed {
             let mut claim = claim.ok_or("WAM edit completed without a revision claim")?;
-            claim.removed_files = removed_files.into_iter().map(|file| format!("{}{file}", self.dir)).collect();
+            let in_world = |file: String| format!("{}{file}", self.dir);
+            claim.removed_files = files.dropped_files.into_iter().map(in_world).collect();
+            claim.added_files = files.added_files.into_iter().map(in_world).collect();
             if let Some(M::ModifyAreaMessage(update)) =
                 command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
             {

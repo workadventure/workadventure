@@ -59,10 +59,10 @@ pub struct Editor<'a> {
     pub can_edit: bool,
 }
 
-/// What a command did besides the WAM: the uploaded files it dropped (FileModule's hooks), as paths under the map's
-/// world folder.
+/// Upload references changed by an accepted edit, relative to the world folder.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
+    pub added_files: Vec<String>,
     pub dropped_files: Vec<String>,
 }
 
@@ -120,9 +120,8 @@ pub fn uploaded_file(p: &Value) -> Option<(&str, FileKind)> {
     Some((name.as_str().filter(|n| !n.is_empty())?, kind))
 }
 
-/// FileModule: the files the new property list no longer uses. A file goes once its property is gone, or its
-/// upload was removed, replaced by another file, or (for a sound) swapped for a URL.
-fn dropped(old: &[Value], new: &[Value]) -> Vec<String> {
+/// Uploads referenced by the first property list but absent from the second.
+fn file_difference(old: &[Value], new: &[Value]) -> Vec<String> {
     old.iter()
         .filter_map(|p| {
             let (id, (name, kind)) = (p["id"].as_str()?, uploaded_file(p)?);
@@ -516,7 +515,9 @@ impl Wam {
         match edit {
             Edit::CreateArea(mut area) => {
                 area.insert("visible".into(), true.into());
-                self.areas_mut().push(Value::Object(area));
+                let area = Value::Object(area);
+                applied.added_files = file_difference(props(&area), &[]);
+                self.areas_mut().push(area);
             }
             Edit::ModifyArea { id, fields, properties } => {
                 self.apply_modify_area(&id, fields, properties, &mut applied);
@@ -524,7 +525,11 @@ impl Wam {
             Edit::DeleteArea(id) => self.apply_delete_area(&id, &mut applied),
             Edit::CreateEntity { id, entity } => {
                 // An id that is already there is ignored (GameMapEntities.addEntity).
-                self.entities_mut().entry(id).or_insert(Value::Object(entity));
+                self.entities_mut().entry(id).or_insert_with(|| {
+                    let entity = Value::Object(entity);
+                    applied.added_files = file_difference(props(&entity), &[]);
+                    entity
+                });
             }
             Edit::ModifyEntity { id, fields, properties } => {
                 self.apply_modify_entity(&id, fields, properties, &mut applied);
@@ -568,7 +573,8 @@ impl Wam {
         if let Some(mut new) = properties {
             normalize_area_update(&mut new);
             let old = area.get("properties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-            applied.dropped_files = dropped(old, &new);
+            applied.added_files = file_difference(&new, old);
+            applied.dropped_files = file_difference(old, &new);
             for property in &mut new {
                 if needs_stored_data(property)
                     && let Some(previous) = old.iter().find(|p| p["id"] == property["id"])
@@ -585,7 +591,7 @@ impl Wam {
         let areas = self.areas_mut();
         if let Some(i) = areas.iter().position(|a| a["id"] == id) {
             let area = areas.remove(i);
-            applied.dropped_files = dropped(props(&area), &[]);
+            applied.dropped_files = file_difference(props(&area), &[]);
         }
     }
 
@@ -599,7 +605,8 @@ impl Wam {
         let Some(current) = self.doc["entities"].get(id).cloned() else { return };
         let Some(Value::Object(entity)) = self.entities_mut().get_mut(id) else { return };
         if let Some(new) = properties {
-            applied.dropped_files = dropped(props(&current), &new);
+            applied.added_files = file_difference(&new, props(&current));
+            applied.dropped_files = file_difference(props(&current), &new);
             fields.insert("properties".into(), Value::Array(new));
         }
         for (k, v) in fields {
@@ -615,7 +622,7 @@ impl Wam {
     fn apply_delete_entity(&mut self, id: &str, applied: &mut Applied) {
         let Some(current) = self.doc["entities"].get(id).cloned() else { return };
         self.entities_mut().shift_remove(id);
-        applied.dropped_files = dropped(props(&current), &[]);
+        applied.dropped_files = file_difference(props(&current), &[]);
     }
 
     fn apply_settings(&mut self, key: &str, value: Option<Value>) -> Result<(), String> {

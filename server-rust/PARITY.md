@@ -845,8 +845,13 @@ Rust queues document and sound removals with the WAM revision that dropped them.
 After a successful save, it checks saved and pending WAMs in the same tenant for
 references in both areas and entities. A replacement upload cancels a pending
 removal of the same path. If a surviving map cannot be read, Rust keeps the file.
-Undo after the last reference has already been saved and cleaned up can still
-restore a link without restoring the uploaded bytes.
+When the last reference is removed, Rust keeps up to 64 deleted uploads totaling
+32 MiB per storage instance in memory. After an undo is saved, only the deleting
+session can restore the bytes in the same WAM generation. A later upload takes
+precedence. Oversized or evicted uploads and files from a previous session or
+server process cannot be recovered this way. See
+`the_editor_files_of_a_world_stay_in_its_folder` and
+`undo_restores_an_entity_sound_after_s3_deletion`.
 
 The editor also checks references when an area or its Matrix property is removed.
 It defers the Matrix DELETE until the updated WAM has been written. Rust carries

@@ -1108,7 +1108,7 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
         "name":"tenantDoor", "class":"variable", "properties":[{"name":"default","value":false}]
     }]}]});
     std::fs::write(world.join("maps/t.tmj"), tiled.to_string()).unwrap();
-    let (server, _maps) = start_with(&[
+    let (server, _maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("USE_DOMAIN_NAME_IN_PATH", "true"),
@@ -1186,7 +1186,7 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
         properties: vec![wa_server::wire::json_to(&property)],
         ..Default::default()
     };
-    assert_eq!(send("cmd-area", E::CreateAreaMessage(area)).await, None);
+    assert_eq!(send("cmd-area", E::CreateAreaMessage(area.clone())).await, None);
     let delete = pb::DeleteAreaMessage { id: "library".into() };
     assert_eq!(send("cmd-delete", E::DeleteAreaMessage(delete)).await, None);
     let gone = async {
@@ -1195,6 +1195,59 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
         }
     };
     tokio::time::timeout(WAIT, gone).await.unwrap();
+
+    let saved = async |command: &str| {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let _guard = state.storage.hold_writes().await;
+                if std::fs::read_to_string(world.join("maps/t.wam")).unwrap().contains(command) {
+                    break;
+                }
+                drop(_guard);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    // Another connection submitting identical properties cannot retrieve Alice's deleted bytes.
+    let (mut bob, mut ib) = bot(&server, "http://play.test/~/maps/t.wam", "Bob", 100, 100).await;
+    for (id, message) in [
+        ("other-create", E::CreateAreaMessage(area.clone())),
+        ("other-delete", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "library".into() })),
+    ] {
+        bob.send(edit(id, message)).await.unwrap();
+        ib.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).map(|_| ())).await.unwrap();
+        saved(id).await;
+        assert!(!world.join("private/files/doc-p.pdf").exists());
+    }
+
+    // The original edit has already reached disk. Undo must restore the bytes as well as the URL.
+    assert_eq!(send("undo-delete", E::CreateAreaMessage(area.clone())).await, None);
+    let path = world.join("private/files/doc-p.pdf");
+    tokio::time::timeout(WAIT, async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("undo should restore the uploaded document");
+    assert_eq!(std::fs::read(&path).unwrap(), [1]);
+    let delete = pb::DeleteAreaMessage { id: "library".into() };
+    assert_eq!(send("redo-delete", E::DeleteAreaMessage(delete)).await, None);
+    tokio::time::timeout(WAIT, async {
+        while path.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut replacement = file("p");
+    replacement.file = vec![2].into();
+    assert_eq!(send("replace", E::UploadFileMessage(replacement)).await, None);
+    assert_eq!(send("undo-again", E::CreateAreaMessage(area)).await, None);
+    saved("undo-again").await;
+    assert_eq!(std::fs::read(&path).unwrap(), [2]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

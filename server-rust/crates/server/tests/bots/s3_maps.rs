@@ -332,6 +332,76 @@ async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
 }
 
 #[tokio::test]
+async fn undo_restores_an_entity_sound_after_s3_deletion() {
+    use crate::harness::{bot, edit, edit_echo};
+    use wa_proto::messages::{CreateEntityMessage, ModifyEntityMessage, edit_map_message::Message};
+
+    let (endpoint, bucket) = serve_bucket().await;
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+    ])
+    .await;
+    let path = "assets/sounds/bell-p.ogg";
+    bucket.lock().insert("a.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("a.tmj".into(), TILED_MAP.as_bytes().to_vec());
+    bucket.lock().insert(path.into(), b"bell".to_vec());
+    let (mut editor, mut inbox) = bot(&server, "http://play.test/~/a.wam", "Alice", 100, 100).await;
+    let sound = wa_server::wire::json_to(&json!({"id":"p","type":"playAudio","audioName":"bell.ogg",
+        "audioLink":format!("http://maps.test/{path}")}));
+    let entity = CreateEntityMessage {
+        id: "desk".into(),
+        prefab_id: "desk".into(),
+        collection_name: "office".into(),
+        properties: vec![sound.clone()],
+        ..Default::default()
+    };
+    let update = |properties| {
+        Message::ModifyEntityMessage(ModifyEntityMessage {
+            id: "desk".into(),
+            modify_properties: Some(true),
+            properties,
+            ..Default::default()
+        })
+    };
+    for (id, command) in
+        [("create", Message::CreateEntityMessage(entity)), ("remove", update(vec![])), ("restore", update(vec![sound]))]
+    {
+        editor.send(edit(id, command)).await.unwrap();
+        inbox
+            .expect(WAIT, |message| {
+                let echo = edit_echo(message).filter(|cmd| cmd.id == id)?;
+                assert!(!matches!(echo.edit_map_message.as_ref()?.message.as_ref()?, Message::ErrorCommandMessage(_)));
+                Some(())
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let guard = state.storage.hold_writes().await;
+                let wam: Value = serde_json::from_slice(&bucket.lock()["a.wam"]).unwrap();
+                if wam["lastCommandId"] == id {
+                    break;
+                }
+                drop(guard);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if id == "remove" {
+            assert!(!bucket.lock().contains_key(path));
+        } else {
+            assert_eq!(bucket.lock()[path], b"bell");
+        }
+    }
+}
+
+#[tokio::test]
 async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
     let (_, state, bucket) = setup().await;
     let storage = &state.storage;

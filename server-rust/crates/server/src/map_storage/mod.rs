@@ -14,6 +14,7 @@ mod tiled;
 pub(crate) fn is_tiled_map(map: &serde_json::Value) -> bool {
     tiled::errors(map).is_none()
 }
+mod attachments;
 mod upload;
 mod validate;
 mod versions;
@@ -244,6 +245,8 @@ impl Storage {
             base,
             revision,
             committed: false,
+            editor: Default::default(),
+            added_files: Vec::new(),
             removed_files: Vec::new(),
             removed_rooms: Vec::new(),
             guard,
@@ -329,8 +332,10 @@ impl Storage {
         let _guard = self.write.lock().await;
         self.store(&rel, bytes).await?;
         // A replacement upload can reuse a name while the previous edit is waiting for disk.
-        for state in self.versions.lock().revisions.values_mut() {
-            state.removed_files.remove(&rel);
+        let mut versions = self.versions.lock();
+        versions.undo.forget(&rel);
+        for state in versions.revisions.values_mut() {
+            state.file_changes.remove(&rel);
         }
         Ok(())
     }
