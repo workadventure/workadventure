@@ -1479,15 +1479,34 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
         .unwrap();
     let archive = zip_of(&[("a.txt", &"a".repeat(600)), ("b.txt", &"b".repeat(600))]);
     assert!(archive.len() < 1024);
+    // ZIP headers alone can put an archive over the limit even with tiny files.
+    let names = (0..12).map(|i| format!("tiny-{i}.txt")).collect::<Vec<_>>();
+    let files = names.iter().map(|name| (name.as_str(), "x")).collect::<Vec<_>>();
+    let oversized_zip = zip_of(&files);
+    assert!(oversized_zip.len() > 1024);
     for request in [
         http.put(&file).body(vec![8; 1025]),
         http.put(&file).header("content-type", mime).body(multipart(vec![9; 1025])),
         http.post(format!("{maps}/upload")).header("content-type", mime).body(multipart(archive)),
+        http.post(format!("{maps}/upload")).header("content-type", mime).body(multipart(oversized_zip)),
     ] {
         assert_eq!(request.bearer_auth("test").send().await.unwrap().status(), 413);
     }
     assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), vec![7; 1024]);
     assert!(!dir.join("a.txt").exists());
+    assert!(!dir.join("tiny-0.txt").exists());
+
+    let at_limit = zip_of(&[("exact.txt", &"x".repeat(1024))]);
+    http.post(format!("{maps}/upload"))
+        .bearer_auth("test")
+        .header("content-type", mime)
+        .body(multipart(at_limit))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(std::fs::read(dir.join("exact.txt")).unwrap(), vec![b'x'; 1024]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

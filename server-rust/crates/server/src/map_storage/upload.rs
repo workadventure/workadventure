@@ -15,7 +15,7 @@ use super::{MapChange, Refusal, Storage, notify, validation_error};
 use crate::AppState;
 
 /// A ZIP replaces a directory, so ambiguous destinations must fail before any writes.
-/// The request limit bounds the archive, while its size budget applies after decompression.
+/// Only the file counts toward this limit. The request also allows multipart framing.
 pub(super) async fn read_form(mut form: Multipart, file_limit: usize) -> Result<(Option<Vec<u8>>, String), Refusal> {
     let (mut file, mut directory) = (None, None);
     while let Some(field) = form.next_field().await.map_err(|e| (e.status(), e.body_text()))? {
@@ -33,7 +33,7 @@ pub(super) async fn read_form(mut form: Multipart, file_limit: usize) -> Result<
 
 pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, form: Multipart) -> Response {
     let limit = state.config.max_uncompressed_size;
-    let (zip, directory) = match read_form(form, usize::MAX).await {
+    let (zip, directory) = match read_form(form, limit).await {
         Ok(parts) => parts,
         Err(error) => return error.into_response(),
     };
