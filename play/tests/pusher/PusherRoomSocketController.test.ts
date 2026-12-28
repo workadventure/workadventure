@@ -316,6 +316,26 @@ describe("PusherRoomSocketController transport resume identity", () => {
         expect(canReplace(controller, { roomId: "room-id" }, undefined)).toBe(false);
     });
 
+    it("preserves the original room when a renewed token tries to resume in another room", async () => {
+        let handlers: RegisteredHandlers | undefined;
+        createController((h) => {
+            handlers = h;
+        });
+        const initial = createSocket({ connectionId: "current" });
+        await handlers?.open(initial);
+
+        const resume = { connectionId: "current", token: "renewed", clientLastReceivedNonce: 0 };
+        const other = createSocket({ ...resume, roomId: "another-room" });
+        await handlers?.open(other);
+        expect(getEndMock(other)).toHaveBeenCalledWith(1008, "Cannot replace socket: room mismatch");
+        expect(getEndMock(initial)).not.toHaveBeenCalled();
+
+        const original = createSocket(resume);
+        await handlers?.open(original);
+        expect(getEndMock(original)).not.toHaveBeenCalled();
+        expect(getEndMock(initial)).toHaveBeenCalledWith(1008, "Replaced by a reconnected socket");
+    });
+
     it("refuses a resume from a WorkAdventureWebSocket that never opened a connection here", async () => {
         let handlers: RegisteredHandlers | undefined;
         const controller = createController((h) => {

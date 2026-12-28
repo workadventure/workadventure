@@ -165,10 +165,13 @@ async fn prepare(state: &AppState, query: Option<&str>, token: &str, headers: &H
             None => Upgrade::Fresh(info),
             // Run version/auth/admin checks before refusing an unretained resume so a resumed client hits NEW_VERSION
             // or access errors rather than a silent 1008 close (PusherRoomSocketController #7169). As the pusher's
-            // open() and replaceSocket(), a renewed token takes over the transport of its own user.
-            Some(last) => match retained() {
-                Some(s) if s.info.user_uuid == info.user_uuid => Upgrade::Resume(s, last as u32),
-                _ => Upgrade::Refuse(1008, "Cannot replace socket: previous connection not retained"),
+            // open() and replaceSocket(), a renewed token may resume the same user in the same room.
+            Some(last) => match retained().filter(|s| s.info.user_uuid == info.user_uuid) {
+                None => Upgrade::Refuse(1008, "Cannot replace socket: previous connection not retained"),
+                Some(s) if s.info.room_id != info.room_id => {
+                    Upgrade::Refuse(1008, "Cannot replace socket: room mismatch")
+                }
+                Some(s) => Upgrade::Resume(s, last as u32),
             },
         },
     }
@@ -642,21 +645,19 @@ mod tests {
                 &serde_json::json!({"identifier": identifier, "username": username, "exp": 4_000_000_000u64}),
             )
         };
-        let connect = |query: &str, token: String| {
+        let connect = |base: &str, query: &str, token: String| {
             let mut request =
-                format!("ws://{address}/ws/room?{BASE}&connectionId=c{query}").into_client_request().unwrap();
+                format!("ws://{address}/ws/room?{base}&connectionId=c{query}").into_client_request().unwrap();
             request.headers_mut().insert("sec-websocket-protocol", token.parse().unwrap());
             tokio_tungstenite::connect_async(request)
         };
 
         // A first transport, dropped without a close frame: its session is retained.
-        let (first, _) = connect("", token("alice", "old")).await.unwrap();
-        let retained = loop {
-            if let Some(s) = state.sessions.get("c") {
-                break s.clone();
-            }
-            tokio::task::yield_now().await;
-        };
+        let wait = std::time::Duration::from_secs(5);
+        let (mut first, _) = connect(BASE, "", token("alice", "old")).await.unwrap();
+        let initial = tokio::time::timeout(wait, first.next()).await.unwrap().unwrap().unwrap();
+        assert!(matches!(initial, WsMsg::Binary(_)));
+        let retained = state.sessions.get("c").unwrap().clone();
         drop(first);
 
         let ambiguous = format!("{BASE}&connectionId=c&connectionId=d&lastReceivedNonce=3");
@@ -666,14 +667,23 @@ mod tests {
         assert_eq!(error.details.as_deref(), Some("Parameter connectionId: Expected string, received array"));
 
         // Another user cannot take it over, even with a valid token.
-        let (mut other, _) = connect("&lastReceivedNonce=0", token("bob", "bob")).await.unwrap();
-        let close = tokio::time::timeout(std::time::Duration::from_secs(5), other.next()).await.unwrap();
+        let (mut other, _) = connect(BASE, "&lastReceivedNonce=0", token("bob", "bob")).await.unwrap();
+        let close = tokio::time::timeout(wait, other.next()).await.unwrap();
         assert!(matches!(close, Some(Ok(WsMsg::Close(Some(ref c)))) if u16::from(c.code) == 1008), "{close:?}");
 
-        // A renewed token of the same user passes the checks and resumes the session: no 1008.
-        let (mut renewed, _) = connect("&lastReceivedNonce=0", token("alice", "renewed")).await.unwrap();
-        let next = tokio::time::timeout(std::time::Duration::from_millis(500), renewed.next()).await;
-        assert!(!matches!(next, Ok(Some(Ok(WsMsg::Close(_))))), "{next:?}");
+        // A fresh authorization for another room must not inherit the retained room's subscriptions.
+        let elsewhere = BASE.replace("m.json", "another.json");
+        let (mut wrong_room, _) = connect(&elsewhere, "&lastReceivedNonce=0", token("alice", "renewed")).await.unwrap();
+        let close = tokio::time::timeout(wait, wrong_room.next()).await.unwrap();
+        assert!(
+            matches!(close, Some(Ok(WsMsg::Close(Some(ref c)))) if u16::from(c.code) == 1008 && c.reason == "Cannot replace socket: room mismatch"),
+            "{close:?}"
+        );
+
+        // The original room still replays the first frame when the client resumes from nonce zero.
+        let (mut renewed, _) = connect(BASE, "&lastReceivedNonce=0", token("alice", "renewed")).await.unwrap();
+        let replay = tokio::time::timeout(wait, renewed.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(replay, initial);
         assert!(!retained.is_disconnecting());
         assert!(std::sync::Arc::ptr_eq(&retained, &state.sessions.get("c").unwrap()));
         server.abort();

@@ -232,6 +232,11 @@ export class PusherWebSocket {
             return false;
         }
 
+        if (previousSocketData.roomId !== newSocketData.roomId) {
+            newSocket.end(1008, "Cannot replace socket: room mismatch");
+            return false;
+        }
+
         // Keep logical connection state (room/back stream/subscriptions) while swapping only the transport.
         Object.assign(newSocketData, previousSocketData);
 

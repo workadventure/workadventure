@@ -593,6 +593,11 @@ object outside the schema produce `MAP_VALIDATION`. HTTP failures produce
 
 ### Connection lifetime and shutdown
 
+After token renewal, a transport can only resume the same user in the same room.
+Both servers close the attempted replacement with code 1008 on a room mismatch.
+The original session remains available for replay. See
+`a_renewed_token_resumes_its_own_users_connection` and `PusherRoomSocketController.test.ts`.
+
 A fresh connection that reuses a connection ID owns future resumes. A displaced
 transport stays usable until disconnect. Once disconnected it releases the session
 without waiting for the retention timer, even if displacement came after detach.
