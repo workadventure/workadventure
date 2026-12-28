@@ -340,7 +340,7 @@ pub(in crate::map_storage) async fn private_file(
     };
     let dir = crate::map_storage::world_folder(&state.config, wam_url);
     let raw = request.uri().path().to_owned();
-    let path = decode(&raw, false);
+    let Some(path) = decode(&raw) else { return refused(StatusCode::BAD_REQUEST, "Invalid path") };
     for _ in 0..32 {
         let wam: Value =
             state.storage.read(&wam_rel).await.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();

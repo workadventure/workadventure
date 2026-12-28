@@ -1294,3 +1294,39 @@ async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
     assert!(state.storage.generation(key) > original);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn file_writes_share_named_routes_and_decode_only_within_segments() {
+    let dir = std::env::temp_dir().join(format!("wa-map-routes-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test-token"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    for (url, key) in [
+        ("maps", "maps"),
+        ("upload", "upload"),
+        ("My%20maps/a+b", "My maps/a+b"),
+        ("private/files/doc.pdf", "private/files/doc.pdf"),
+    ] {
+        let path = format!("{maps}/{url}");
+        assert_eq!(http.put(&path).send().await.unwrap().status(), 401);
+        let put = http.put(&path).bearer_auth("test-token").body("fixture").send().await.unwrap();
+        assert_eq!(put.status(), 200, "{url}");
+        assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"fixture");
+        if url == "upload" {
+            assert_eq!(http.get(&path).send().await.unwrap().text().await.unwrap(), "fixture");
+        }
+        assert_eq!(http.delete(&path).send().await.unwrap().status(), 401);
+        let deleted = http.delete(&path).bearer_auth("test-token").send().await.unwrap();
+        assert_eq!(deleted.status(), 204, "{url}");
+        assert!(!dir.join(key).exists());
+    }
+    assert_eq!(http.patch(format!("{maps}/maps")).send().await.unwrap().status(), 404);
+    assert_eq!(http.patch(format!("{maps}/dir%2Fmap.wam")).send().await.unwrap().status(), 400);
+    std::fs::remove_dir_all(dir).unwrap();
+}

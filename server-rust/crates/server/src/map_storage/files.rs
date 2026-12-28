@@ -13,14 +13,28 @@ use crate::AppState;
 /// WAMVersionHash (sha256 of libs/map-editor/src/types.ts): only map-storage compares it, to rebuild its cache.
 pub(super) const WAM_VERSION_HASH: &str = "47df966dbd0340e41f4c0de7a41e81c4ed42aea4335850a85fa5038051a92cb1";
 
-/// A URL path, decoded. `+` is a space when serving (proxyFiles), not in the paths PathMapper decodes.
-pub(super) fn decode(raw: &str, plus_is_space: bool) -> String {
-    let raw = if plus_is_space { raw.replace('+', " ") } else { raw.to_owned() };
-    percent_encoding::percent_decode_str(&raw).decode_utf8_lossy().into_owned()
+/// PathMapper decodes each segment separately. A literal percent in a file name
+/// makes the entire segment literal, while other segments still decode normally.
+pub(super) fn decode(raw: &str) -> Option<String> {
+    let mut path = String::with_capacity(raw.len());
+    for (i, segment) in raw.split('/').enumerate() {
+        if i > 0 {
+            path.push('/');
+        }
+        let mut escapes = segment.split('%').skip(1);
+        let valid =
+            escapes.all(|suffix| suffix.as_bytes().get(..2).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)));
+        let decoded = if valid { percent_encoding::percent_decode_str(segment).decode_utf8().ok() } else { None };
+        let value = decoded.as_deref().unwrap_or(segment);
+        if value == ".." || value.contains(['/', '\\', '\0']) {
+            return None;
+        }
+        path.push_str(value);
+    }
+    Some(path)
 }
 
-/// Collapses empty (`//`) and current-directory (`.`) segments while keeping `..` intact
-/// so callers' existing traversal rejection still triggers.
+/// Collapse empty and current-directory segments after decoding.
 fn normalize_path(path: &str) -> String {
     let mut parts = Vec::new();
     for segment in path.split('/') {
@@ -37,9 +51,27 @@ fn normalize_path(path: &str) -> String {
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {
     let raw = request.uri().path().to_owned();
     let method = request.method().clone();
-    let decoded = normalize_path(&decode(&raw, false));
-    if decoded == "/private/files" || decoded.starts_with("/private/files/") {
+    let proxy_file = matches!(method, Method::GET | Method::HEAD | Method::POST) && !raw.ends_with(".wam");
+    let path = if proxy_file && raw.contains('+') { raw.replace('+', " ") } else { raw.clone() };
+    let Some(decoded) = decode(&path) else {
+        return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
+    };
+    let decoded = normalize_path(&decoded);
+    if method == Method::POST && (decoded == "/private/files" || decoded.starts_with("/private/files/")) {
         return private_file_method(State(state), request).await;
+    }
+    if matches!(method, Method::GET | Method::HEAD | Method::POST)
+        && decoded.split('/').nth(1).is_some_and(|part| part.eq_ignore_ascii_case("private"))
+    {
+        return (StatusCode::NOT_FOUND, [(axum::http::header::CACHE_CONTROL, "no-store")]).into_response();
+    }
+    if method == Method::PATCH && !raw.ends_with(".wam") {
+        return (
+            StatusCode::NOT_FOUND,
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            format!("Cannot PATCH {decoded}"),
+        )
+            .into_response();
     }
     let root = raw == "/" && matches!(method, Method::GET | Method::HEAD);
     if (root || matches!(method, Method::PUT | Method::PATCH | Method::DELETE))
@@ -51,7 +83,7 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         let location = format!("{}/ui/", state.config.map_storage_prefix);
         return (StatusCode::FOUND, [(axum::http::header::LOCATION, location)]).into_response();
     }
-    if matches!(method, Method::PUT | Method::DELETE) && decoded.contains("..") {
+    if matches!(method, Method::PUT | Method::DELETE | Method::PATCH) && decoded.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
     let rest = !matches!(method, Method::GET | Method::HEAD | Method::POST);
@@ -66,18 +98,18 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         Method::PATCH => mutate::patch(state, scoped(&decoded), request).await,
         Method::DELETE => mutate::delete(state, scoped(&decoded), request.headers()).await,
         // `GET *.wam` has its own route, which keeps `+` (proxyFiles turns it into a space).
-        _ => {
-            let serve_path = normalize_path(&decode(&raw, !raw.ends_with(".wam")));
-            let response = read::serve(&state, &scoped(&serve_path), &raw, request.headers()).await;
+        Method::GET | Method::HEAD | Method::POST => {
+            let response = read::serve(&state, &scoped(&decoded), &raw, request.headers()).await;
             if response.status() == StatusCode::NOT_FOUND
                 && matches!(method, Method::GET | Method::HEAD)
-                && let Some(asset) = serve_path.strip_prefix("/ui/")
+                && let Some(asset) = decoded.strip_prefix("/ui/")
                 && let Some(ui) = read::ui(asset).await
             {
                 return ui;
             }
             response
         }
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     }
 }
 
@@ -87,6 +119,15 @@ mod tests {
     use crate::config::{Config, Env};
     use axum::body::Body;
     use axum::http::header;
+
+    #[test]
+    fn decode_storage_keys_one_segment_at_a_time() {
+        assert_eq!(decode("/My%20maps/100%done%20now/%FF.wam").as_deref(), Some("/My maps/100%done%20now/%FF.wam"));
+        assert_eq!(decode("/a%2Bb+%25.wam").as_deref(), Some("/a+b+%.wam"));
+        for invalid in ["/a%2Fb", "/a%5Cb", "/%2E%2E/file"] {
+            assert!(decode(invalid).is_none());
+        }
+    }
 
     #[test]
     fn map_index_version_matches_the_shared_wam_descriptor() {
@@ -163,14 +204,12 @@ mod tests {
             "/./private/files/secret.pdf",
             "/private/%2e/files/secret.pdf",
             "/%70rivate//files/secret.pdf",
+            "/PRIVATE/secret.pdf",
         ] {
             let request = Request::builder().method(Method::GET).uri(path).body(Body::empty()).unwrap();
             let response = any(State(state.clone()), request).await;
-            assert!(
-                matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
-                "expected 401/403 for {path}, got {}",
-                response.status()
-            );
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         }
 
         // Existing `..` rejection and public file serving continue to work.
@@ -211,11 +250,8 @@ mod tests {
                 .body(Body::empty())
                 .unwrap();
             let response = any(State(state.clone()), request).await;
-            assert!(
-                matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
-                "expected 401/403 for {path} with USE_DOMAIN_NAME_IN_PATH=true, got {}",
-                response.status()
-            );
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         }
 
         let public_req = Request::builder()

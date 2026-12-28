@@ -462,8 +462,12 @@ pub fn world_folder(config: &crate::config::Config, wam_url: &str) -> String {
 /// without PATH_PREFIX, under the folder of its host with USE_DOMAIN_NAME_IN_PATH.
 pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
-    let path = percent_encoding::percent_decode_str(parsed.path()).decode_utf8().ok()?;
-    let path = path.strip_prefix(config.map_storage_prefix.as_str()).unwrap_or(&path).trim_start_matches('/');
+    let path = files::decode(parsed.path())?;
+    let path = path
+        .strip_prefix(config.map_storage_prefix.as_str())
+        .filter(|rest| rest.starts_with('/') || rest.is_empty())
+        .unwrap_or(&path)
+        .trim_start_matches('/');
     let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
     Some(format!("{dir}{path}"))
 }
@@ -583,7 +587,8 @@ pub fn router(state: AppState) -> Router {
         .route("/health/live", get(live))
         .route("/upload-endpoint", get(files::upload_endpoint))
         .route("/maps", get(files::maps))
-        .route("/private/files/{*path}", get(files::private_file).fallback(files::private_file_method))
+        .route("/private/files/{*path}", get(files::private_file))
+        .method_not_allowed_fallback(files::any)
         .fallback(files::any)
         // Allow form headers and the directory field in addition to the file itself.
         .layer(DefaultBodyLimit::max(state.config.max_uncompressed_size.saturating_add(1024 * 1024)))

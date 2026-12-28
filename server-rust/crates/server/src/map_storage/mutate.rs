@@ -151,14 +151,6 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
 
 /// `PATCH <path>.wam`: a JSON Patch applied to the (migrated) WAM, which must stay valid.
 pub(super) async fn patch(state: AppState, path: String, request: Request) -> Response {
-    if !path.ends_with(".wam") || path.contains("..") {
-        return (
-            StatusCode::NOT_FOUND,
-            [(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"))],
-            format!("Cannot PATCH {path}"),
-        )
-            .into_response();
-    }
     let domain = super::request_domain(request.headers(), false).to_owned();
     let body = match json_body(&state, request).await {
         Ok(body) => body,
