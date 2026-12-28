@@ -65,7 +65,7 @@ pub fn front_env(c: &Config) -> Value {
         "SENTRY_DSN_PUSHER": raw("SENTRY_DSN_PUSHER"),
         "SENTRY_ENVIRONMENT": raw("SENTRY_ENVIRONMENT"),
         "SENTRY_RELEASE": raw("SENTRY_RELEASE"),
-        "SENTRY_TRACES_SAMPLE_RATE": n("SENTRY_TRACES_SAMPLE_RATE", 0.1),
+        "SENTRY_TRACES_SAMPLE_RATE": crate::config::sentry_traces_sample_rate(&c.raw),
         "WOKA_SPEED": n("WOKA_SPEED", 9.0),
         "KLAXOON_ENABLED": b("KLAXOON_ENABLED", false),
         "KLAXOON_CLIENT_ID": raw("KLAXOON_CLIENT_ID"),

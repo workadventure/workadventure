@@ -418,6 +418,15 @@ pub(crate) fn js_number(value: &str) -> f64 {
     value.parse::<f64>().unwrap_or(f64::NAN)
 }
 
+/// Keep browser and map-storage sampling in sync. An invalid rate disables traces.
+pub(crate) fn sentry_traces_sample_rate(raw: &HashMap<String, String>) -> f64 {
+    let Some(value) = raw.get("SENTRY_TRACES_SAMPLE_RATE").filter(|value| !value.is_empty()) else {
+        return 0.1;
+    };
+    let rate = js_number(value);
+    if (0.0..=1.0).contains(&rate) { rate } else { 0.0 }
+}
+
 #[derive(Clone)]
 pub struct MapAuth {
     pub(crate) basic: Option<Vec<u8>>,

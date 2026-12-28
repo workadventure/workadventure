@@ -88,9 +88,7 @@ impl Observability {
         }
         let sentry = SentryConfig::from_raw(raw, "SENTRY_DSN_PUSHER", "pusher");
         let map_sentry = SentryConfig::from_raw(raw, "SENTRY_DSN", "map-storage");
-        let map_trace_rate =
-            nonempty(raw, "SENTRY_TRACES_SAMPLE_RATE").as_deref().map(crate::config::js_number).unwrap_or(0.1);
-        let map_trace_rate = if (0.0..=1.0).contains(&map_trace_rate) { map_trace_rate } else { 0.0 };
+        let map_trace_rate = crate::config::sentry_traces_sample_rate(raw);
         let otlp = OtlpTarget::from_raw(raw, posthog.as_ref());
         if raw.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT") && otlp.is_none() {
             tracing::warn!("OTLP export target disabled because its configuration is invalid");
@@ -455,6 +453,34 @@ mod tests {
 
     fn raw(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
+    }
+
+    #[test]
+    fn page_and_map_storage_use_the_same_sentry_sampling_rate() {
+        use crate::config::{Config, Env};
+
+        for (value, expected) in [
+            ("", 0.1),
+            (" 0.25 ", 0.25),
+            ("0x1", 1.0),
+            ("   ", 0.0),
+            ("1e-2", 0.01),
+            ("invalid", 0.0),
+            ("NaN", 0.0),
+            ("Infinity", 0.0),
+            ("-1", 0.0),
+            ("2", 0.0),
+        ] {
+            let vars = raw(&[("SECRET_KEY", "test"), ("SENTRY_TRACES_SAMPLE_RATE", value)]);
+            let telemetry = Observability::new(&vars, reqwest::Client::new());
+            let config = Config::load(Env::new(vars)).unwrap();
+            assert_eq!(telemetry.map_trace_rate, expected, "{value}");
+            assert_eq!(
+                crate::front::front_env(&config)["SENTRY_TRACES_SAMPLE_RATE"].as_f64(),
+                Some(expected),
+                "{value}"
+            );
+        }
     }
 
     #[test]
