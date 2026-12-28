@@ -116,6 +116,22 @@ fn a_fresh_file_takes_its_metadata_from_the_map() {
 }
 
 #[test]
+fn redo_reuses_the_cursor_without_hiding_intervening_edits() {
+    let mut h = History::default();
+    h.push(0, "a".into(), "create");
+    h.push(1, "undo".into(), "delete");
+    h.push(2, "b".into(), "another author");
+    h.push(3, "a".into(), "redo");
+    assert!(h.after(3, Some("a")).is_empty());
+
+    h.push(4, "asset".into(), "upload");
+    assert_eq!(h.after(4, Some("a")), [&"delete", &"another author", &"redo", &"upload"]);
+    assert!(h.after(4, Some("asset")).is_empty());
+    // Once the original cursor expires, the redo is the earliest remaining match.
+    assert_eq!(h.after(30_000, Some("a")), [&"upload"]);
+}
+
+#[test]
 fn a_late_client_gets_the_commands_its_file_misses() {
     let mut h = History::default();
     for (i, id) in ["a", "b", "c"].into_iter().enumerate() {

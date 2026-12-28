@@ -741,7 +741,12 @@ impl<T> History<T> {
     /// Replay everything still retained when the client's cursor has expired.
     pub fn after(&mut self, now_ms: u64, known: Option<&str>) -> Vec<&T> {
         self.expire(now_ms);
-        let start = known.and_then(|k| self.items.iter().rposition(|(_, id, _)| id == k)).map_or(0, |i| i + 1);
+        // Redo reuses the original command id. Unless the cursor is already current,
+        // start at the first match so intervening edits from other authors are replayed.
+        if self.items.back().is_some_and(|(_, id, _)| Some(id.as_str()) == known) {
+            return Vec::new();
+        }
+        let start = known.and_then(|k| self.items.iter().position(|(_, id, _)| id == k)).map_or(0, |i| i + 1);
         self.items.iter().skip(start).map(|(_, _, t)| t).collect()
     }
 }

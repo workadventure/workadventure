@@ -180,6 +180,50 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
 }
 
 #[tokio::test]
+async fn redo_replays_another_editors_entity_before_its_move() {
+    use pb::edit_map_message::Message as E;
+
+    let dir = std::env::temp_dir().join(format!("wa-redo-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(dir.join("maps/t.wam"), wa_core::wam::Wam::fresh("./t.tmj", b"{}").to_json()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
+    let area =
+        E::CreateAreaMessage(pb::CreateAreaMessage { id: "lobby".into(), width: 32, height: 32, ..Default::default() });
+    alice.send(edit("area", area.clone())).await.unwrap();
+    alice.send(edit("undo", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "lobby".into() }))).await.unwrap();
+    b.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "undo").map(|_| ())).await.unwrap();
+
+    let desk = E::CreateEntityMessage(pb::CreateEntityMessage {
+        id: "desk".into(),
+        prefab_id: "desk".into(),
+        collection_name: "office".into(),
+        ..Default::default()
+    });
+    bob.send(edit("desk", desk)).await.unwrap();
+    a.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "desk").map(|_| ())).await.unwrap();
+
+    // Redo resends the original command, including its id.
+    alice.send(edit("area", area)).await.unwrap();
+    let moved = E::ModifyEntityMessage(pb::ModifyEntityMessage { id: "desk".into(), x: 64, ..Default::default() });
+    alice.send(edit("move", moved)).await.unwrap();
+    b.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "move").map(|_| ())).await.unwrap();
+    let replay = replay_edits(&server, room, Some("area")).await;
+    assert_eq!(replay.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["undo", "desk", "area", "move"]);
+    alice.close().await;
+    bob.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn post_to_a_private_file_requires_authentication() {
     let dir = std::env::temp_dir().join(format!("wa-rust-private-post-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
