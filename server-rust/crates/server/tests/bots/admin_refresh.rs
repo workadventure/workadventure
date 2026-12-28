@@ -885,6 +885,8 @@ async fn analytics_reach_the_admin_signed_checked_and_with_the_connection_sessio
             "o",
             serde_json::json!({"handle": "h1", "eventName": "cowebsite.closed", "properties": {"kind": "website"}}),
         ),
+        // A client interval cannot end the server-owned connection session.
+        event("timed_event.close", "front", "early", serde_json::json!({"handle":"connection"})),
         event("timed_event.close", "front", "c", serde_json::json!({"handle": "h1", "endReason": "left_area"})),
     ];
     alice.send(M::AnalyticsEventReportMessage(pb::AnalyticsEventReportMessage { events })).await.unwrap();

@@ -90,7 +90,7 @@ async fn video_quality_analytics_reaches_admin_with_full_batch_and_deterministic
     assert_eq!(event["source"], "pusher");
     assert_eq!(event["clientEventTime"], "1970-01-01T00:00:01.000Z");
     assert!(event["pusherReceivedAt"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(event["eventId"], "uuid:stream::1000");
+    assert_eq!(event["eventId"], "uuid:stream:1000");
     assert_eq!(event["userUuid"], "uuid");
     assert_eq!(event["userId"], 7);
     assert_eq!(event["spaceUserId"], "space-user-1");
@@ -100,7 +100,7 @@ async fn video_quality_analytics_reaches_admin_with_full_batch_and_deterministic
     assert_eq!(event["tabId"], "tab-1");
     assert_eq!(event["tags"], serde_json::json!(["member"]));
     assert_eq!(event["properties"]["sampleSeq"], Value::Null);
-    assert_eq!(events[1]["eventId"], "uuid:stream:0:1001");
+    assert_eq!(events[1]["eventId"], "uuid:stream:0");
     assert_eq!(events[1]["properties"]["sampleSeq"], 0);
     let hashed_id = events[2]["eventId"].as_str().unwrap();
     assert_eq!(hashed_id.len(), 64);

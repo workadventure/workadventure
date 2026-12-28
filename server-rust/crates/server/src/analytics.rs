@@ -23,6 +23,7 @@ const MAX_ATTEMPTS: u32 = 4;
 const MAX_EVENTS_PER_REPORT: usize = 100;
 const MAX_PROPERTIES_BYTES: usize = 8 * 1024;
 const MAX_OPEN_HANDLES: usize = 32;
+const CONNECTION_HANDLE: &str = "connection";
 const MAX_TIMESTAMP_MS: f64 = 8.64e15;
 const MAX_EVENT_ID_LENGTH_UTF16: usize = 255;
 const END_REASONS: [&str; 5] =
@@ -340,8 +341,8 @@ fn bounded_event_id(readable: String) -> String {
 }
 
 fn video_quality_event_id(user_uuid: &str, stream_id: &str, sample_seq: Option<u64>, client_ms: u64) -> String {
-    let sequence = sample_seq.map_or_else(String::new, |sequence| sequence.to_string());
-    bounded_event_id(format!("{user_uuid}:{stream_id}:{sequence}:{client_ms}"))
+    let sample = sample_seq.unwrap_or(client_ms);
+    bounded_event_id(format!("{user_uuid}:{stream_id}:{sample}"))
 }
 
 /// A time a client sent as a number, if a Date can hold it.
@@ -390,9 +391,9 @@ impl Timed {
 
     /// Opens the connection's session (on roomJoined), once.
     pub fn connected(&mut self, a: &Analytics, ctx: &Context, at_ms: u64) {
-        if !self.open.iter().any(|o| o.handle == "connection") {
+        if !self.open.iter().any(|o| o.handle == CONNECTION_HANDLE) {
             let p = Map::from_iter([("connectionId".to_owned(), Value::from(ctx.info.tab_id.clone()))]);
-            self.open(a, ctx, "connection", "user.disconnected", p, at_ms);
+            self.open(a, ctx, CONNECTION_HANDLE, "user.disconnected", p, at_ms);
         }
     }
 
@@ -401,9 +402,10 @@ impl Timed {
         let o = self.open.remove(i);
         let Some(def) = CATALOG.get(&o.event_name) else { return };
         let now = now_ms();
-        let ended_ms = if reason == "socket_closed" { now.min(self.last_activity_ms).max(o.started_ms) } else { now };
+        // A wall clock correction must not wrap the duration or put the end before the start.
+        let ended_ms = if reason == "socket_closed" { now.min(self.last_activity_ms) } else { now }.max(o.started_ms);
         let elapsed = ended_ms - o.started_ms;
-        if elapsed < def.min_duration_ms.unwrap_or(1_000) {
+        if elapsed < def.min_duration_ms.unwrap_or_default() {
             return;
         }
         let (start, end, why) = def
@@ -426,8 +428,9 @@ impl Timed {
 
     /// Ends every interval, the session last so that the others end within it.
     pub fn close_all(&mut self, a: &Analytics, ctx: &Context, reason: &str) {
-        let handles: Vec<String> = self.open.iter().map(|o| o.handle.clone()).filter(|h| h != "connection").collect();
-        for h in handles.iter().map(String::as_str).chain(["connection"]) {
+        let handles: Vec<String> =
+            self.open.iter().map(|o| o.handle.clone()).filter(|h| h != CONNECTION_HANDLE).collect();
+        for h in handles.iter().map(String::as_str).chain([CONNECTION_HANDLE]) {
             self.close(a, ctx, h, reason);
         }
     }
@@ -449,6 +452,9 @@ impl Timed {
                     else {
                         continue;
                     };
+                    if handle == CONNECTION_HANDLE {
+                        continue;
+                    }
                     let client_openable = CATALOG.get(name).is_some_and(|d| d.openable_by.as_deref() == Some("client"));
                     let inner = properties.get("properties").cloned().unwrap_or(Value::Object(Map::new()));
                     let fits = serde_json::to_string(&inner).is_ok_and(|s| s.len() <= MAX_PROPERTIES_BYTES);
@@ -463,6 +469,9 @@ impl Timed {
                 }
                 "timed_event.close" => {
                     let Some(handle) = properties["handle"].as_str() else { continue };
+                    if handle == CONNECTION_HANDLE {
+                        continue;
+                    }
                     let reason = properties["endReason"]
                         .as_str()
                         .filter(|r| END_REASONS.contains(r))
@@ -775,23 +784,20 @@ mod tests {
     }
 
     #[test]
-    fn video_quality_ids_preserve_empty_sequences_and_hash_after_255_utf16_units() {
-        assert_eq!(video_quality_event_id("uuid", "stream", None, 12345), "uuid:stream::12345");
-        assert_eq!(video_quality_event_id("uuid", "stream", Some(0), 12345), "uuid:stream:0:12345");
-
-        let at_limit = video_quality_event_id(&"u".repeat(250), "s", None, 1);
+    fn video_quality_ids_use_sequence_or_timestamp_and_hash_after_255_utf16_units() {
+        assert_eq!(video_quality_event_id("uuid", "stream", None, 12345), "uuid:stream:12345");
+        for time in [12345, 12346] {
+            assert_eq!(video_quality_event_id("uuid", "stream", Some(0), time), "uuid:stream:0");
+        }
+        let at_limit = video_quality_event_id(&"u".repeat(251), "s", None, 1);
         assert_eq!(at_limit.encode_utf16().count(), 255);
-        assert_eq!(at_limit, format!("{}:s::1", "u".repeat(250)));
-
-        let over_limit = video_quality_event_id(&"u".repeat(251), "s", None, 1);
-        assert_eq!(over_limit, "22a200107db468233519c037b29c523eb266061a501e0eaa71705107d4e4fd17");
-        assert!(over_limit.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
-
-        let unicode_uuid = "😀".repeat(124);
+        assert_eq!(at_limit, format!("{}:s:1", "u".repeat(251)));
+        let over_limit = video_quality_event_id(&"u".repeat(252), "s", None, 1);
+        assert_eq!(over_limit, "1ba5d2022c90e36cda55fa68ca44620740d689d077606e0cefc93560cf283425");
+        let unicode_uuid = "😀".repeat(125);
         let unicode_readable = video_quality_event_id(&unicode_uuid, "s", None, 12);
-        assert_eq!(unicode_readable.encode_utf16().count(), 254);
-        assert!(unicode_readable.len() > 255);
-        assert_eq!(unicode_readable, format!("{unicode_uuid}:s::12"));
+        assert_eq!(unicode_readable.encode_utf16().count(), 255);
+        assert_eq!(unicode_readable, format!("{unicode_uuid}:s:12"));
     }
 
     fn analytics_context(info: &SessionInfo) -> Context<'_> {
@@ -807,6 +813,20 @@ mod tests {
             analytics_enabled: true,
             ..SessionInfo::default()
         }
+    }
+
+    #[test]
+    fn a_backward_clock_adjustment_cannot_wrap_the_session_duration() {
+        let analytics = analytics_for(&[]);
+        let info = analytics_session("tab");
+        let ctx = analytics_context(&info);
+        let mut timed = Timed::default();
+        timed.connected(&analytics, &ctx, now_ms() + 60_000);
+        timed.close_all(&analytics, &ctx, "pusher_shutdown");
+        let queue = analytics.pusher.as_ref().unwrap().queue.lock();
+        let properties = &queue.back().unwrap()["properties"];
+        assert_eq!(properties["durationSeconds"], 0);
+        assert_eq!(properties["disconnectedAt"], properties["connectedAt"]);
     }
 
     #[test]
