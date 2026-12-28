@@ -237,7 +237,16 @@ impl Storage {
             }
             state.claimed = revision;
         }
-        Some(RevisionClaim { storage: self.clone(), rel: key, generation, base, revision, committed: false, guard })
+        Some(RevisionClaim {
+            storage: self.clone(),
+            rel: key,
+            generation,
+            base,
+            revision,
+            committed: false,
+            removed_rooms: Vec::new(),
+            guard,
+        })
     }
 
     /// Rooms may use an acknowledged edit while disk or S3 is still saving it.
@@ -267,6 +276,10 @@ impl Storage {
     /// Returns true when this write made an editor change to the map list visible.
     pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: impl Into<Bytes>) -> bool {
         let _guard = self.write.lock().await;
+        self.save_locked(rel, generation, revision, bytes.into()).await
+    }
+
+    async fn save_locked(&self, rel: &str, generation: u64, revision: u64, bytes: Bytes) -> bool {
         let key = rel.trim_start_matches('/');
         let accepted = {
             let versions = self.versions.lock();

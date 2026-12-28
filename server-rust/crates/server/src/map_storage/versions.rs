@@ -29,6 +29,8 @@ pub(super) struct RevisionState {
     pub(super) failed_revision: Option<u64>,
     /// Newest edit affecting the map list. A later save may include several edits.
     pub(super) listing_revision: Option<u64>,
+    // A watch channel can skip intermediate saves. Keep removals until a covering write succeeds.
+    pub(super) removed_rooms: Vec<(u64, serde_json::Value)>,
 }
 
 /// Room URL locks are independent, but all aliases of a physical WAM share a replay cursor.
@@ -105,6 +107,7 @@ impl Versions {
             state.pending = None;
             state.failed_revision = None;
             state.listing_revision = None;
+            state.removed_rooms.clear();
         }
         if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
             let mut history = history.lock();
@@ -136,6 +139,7 @@ pub(crate) struct RevisionClaim {
     pub(super) base: u64,
     pub(super) revision: u64,
     pub(super) committed: bool,
+    pub(crate) removed_rooms: Vec<serde_json::Value>,
     pub(super) guard: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -154,7 +158,7 @@ impl RevisionClaim {
     }
 
     /// Record replay before exposing the revision to the next writer.
-    pub(crate) fn publish(self, bytes: Vec<u8>, now: u64, command: EditMapCommandMessage) -> Option<WamSnapshot> {
+    pub(crate) fn publish(mut self, bytes: Vec<u8>, now: u64, command: EditMapCommandMessage) -> Option<WamSnapshot> {
         let snapshot = WamSnapshot { generation: self.generation, revision: self.revision, bytes: bytes.into() };
         {
             let mut versions = self.storage.versions.lock();
@@ -165,6 +169,7 @@ impl RevisionClaim {
                 history.lock().record(self.generation, now, command);
             }
             let state = versions.revisions.get_mut(&self.rel)?;
+            state.removed_rooms.extend(self.removed_rooms.drain(..).map(|p| (self.revision, p)));
             state.pending = Some(PendingSave { snapshot: snapshot.clone(), _guard: self.guard.clone() });
         }
         self.commit();

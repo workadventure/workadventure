@@ -839,6 +839,14 @@ They release the lock before notifying rooms and running up to ten cleanup reque
 concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the
 HTTP response does not cancel an accepted deletion.
 
+The editor also checks references when an area or its Matrix property is removed.
+It defers the Matrix DELETE until the updated WAM has been written. Rust carries
+pending removals across coalesced revisions and discards them on rollback.
+TypeScript keeps them through autosave retries. An undo before the write or a
+remaining reference in a loaded copy preserves the room. Storage locks coordinate
+writers in one process. They cannot exclude a new reference created by another
+process between the scan and the external hook.
+
 Multipart map uploads reject duplicate file or directory fields before replacing any files.
 The HTTP test checks that both the root and the requested subdirectory survive an ambiguous upload.
 

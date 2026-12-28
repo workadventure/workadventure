@@ -517,11 +517,11 @@ mod tests {
         assert_eq!(requests.try_recv().unwrap(), Method::DELETE);
     }
 
-    #[tokio::test]
-    async fn disk_delete_waits_for_an_accepted_map_edit_and_cleans_up_the_saved_room_once() {
+    async fn room_cleanup_fixture()
+    -> (AppState, std::path::PathBuf, String, tokio::sync::mpsc::UnboundedReceiver<Value>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let (tx, mut rooms) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, rooms) = tokio::sync::mpsc::unbounded_channel();
         let hook = axum::Router::new().route(
             "/hook",
             axum::routing::delete(move |axum::Json(property): axum::Json<Value>| {
@@ -540,6 +540,54 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         let state = AppState::new(Config::load(Env::new(vars)).unwrap());
+        (state, root, endpoint, rooms)
+    }
+
+    #[tokio::test]
+    async fn editor_coalesces_cleanup_and_discards_rolled_back_removals() {
+        let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let property = json!({"id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+            "serverData":{"matrixRoomId":"!editor:d"}});
+        let empty = Wam::fresh("./map.tmj", b"{}").to_json();
+        let mut restored = Wam::fresh("./map.tmj", b"{}").into_document();
+        restored["areas"] = json!([{"id":"area","properties":[property]}]);
+        let restored = serde_json::to_vec(&restored).unwrap();
+        let edit = |base, remove, bytes: Vec<u8>| {
+            let mut claim = storage.claim(key, storage.generation(key), base).unwrap();
+            if remove {
+                claim.removed_rooms.push(property.clone());
+            }
+            claim.publish(bytes, 0, Default::default()).unwrap()
+        };
+
+        // A failed write rolls back the generation. A later successful write must not inherit its cleanup.
+        std::fs::create_dir_all(root.join(key)).unwrap();
+        let failed = edit(0, true, empty.clone());
+        storage.save_edit(&state, key, failed).await;
+        assert_eq!(storage.revision(key), 0);
+        std::fs::remove_dir(root.join(key)).unwrap();
+        storage.save_edit(&state, key, edit(0, false, empty.clone())).await;
+        assert!(rooms.try_recv().is_err());
+
+        // The watch receiver can skip a removal which is undone before it reaches disk.
+        edit(1, true, empty.clone());
+        storage.save_edit(&state, key, edit(2, false, restored)).await;
+        assert!(rooms.try_recv().is_err());
+
+        // An unrelated superseding edit still owns the deferred cleanup exactly once.
+        let skipped = edit(3, true, empty.clone());
+        storage.save_edit(&state, key, edit(4, false, empty)).await;
+        assert_eq!(rooms.try_recv().unwrap(), "!editor:d");
+        storage.save_edit(&state, key, skipped).await;
+        assert!(rooms.try_recv().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn disk_delete_waits_for_an_accepted_map_edit_and_cleans_up_the_saved_room_once() {
+        let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;
         let key = "office/floor.wam";
         let mut map = Wam::fresh("./map.tmj", b"{}").into_document();

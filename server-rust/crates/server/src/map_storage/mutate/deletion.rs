@@ -12,7 +12,7 @@ use wa_core::wam::Wam;
 
 use super::{matching_keys, object_key};
 use crate::AppState;
-use crate::map_storage::{self, MapChange, Objects, notify};
+use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
 #[derive(Default)]
 struct Deletion {
@@ -121,15 +121,36 @@ impl Deletion {
         }
         let result = self.remove_disk(root, &target, path);
         if !self.matrix.is_empty() && (result.is_err() || path != tenant) {
-            let checked = walk(&root.join(tenant), |file, kind| {
-                if !self.matrix.is_empty() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
-                    self.preserve_shared_rooms(&std::fs::read(file)?);
-                }
-                Ok(())
-            });
-            self.checked_references(checked);
+            self.check_disk(root, tenant);
         }
         result
+    }
+
+    fn check_disk(&mut self, root: &Path, tenant: &str) {
+        let checked = walk(&root.join(tenant), |file, kind| {
+            if !self.matrix.is_empty() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+                self.preserve_shared_rooms(&std::fs::read(file)?);
+            }
+            Ok(())
+        });
+        self.checked_references(checked);
+    }
+
+    fn check_pending(&mut self, storage: &Storage, tenant: &str) {
+        // A surviving map can already reference the room while its save is queued.
+        if !self.matrix.is_empty() {
+            let pending: Vec<_> = storage
+                .versions
+                .lock()
+                .revisions
+                .iter()
+                .filter(|(key, _)| key.starts_with(tenant))
+                .filter_map(|(_, revision)| Some(revision.pending.as_ref()?.snapshot.bytes.clone()))
+                .collect();
+            for bytes in pending {
+                self.preserve_shared_rooms(&bytes);
+            }
+        }
     }
 
     fn remove_disk(&mut self, root: &Path, target: &Path, path: &str) -> io::Result<()> {
@@ -156,6 +177,63 @@ impl Deletion {
             }
             Ok(())
         })
+    }
+}
+
+impl Storage {
+    pub(crate) async fn save_edit(&self, app: &AppState, path: &str, snapshot: WamSnapshot) -> bool {
+        let WamSnapshot { generation, revision, bytes } = snapshot;
+        let guard = self.write.lock().await;
+        let listing = self.save_locked(path, generation, revision, bytes).await;
+        let key = path.trim_start_matches('/');
+        let mut deleted = Deletion::default();
+        {
+            let mut versions = self.versions.lock();
+            if versions.generations.get(key) != Some(&generation) {
+                return listing;
+            }
+            let Some(state) = versions.revisions.get_mut(key) else { return listing };
+            if state.written != revision || state.removed_rooms.is_empty() {
+                return listing;
+            }
+            for (_, property) in state.removed_rooms.extract_if(.., |(at, _)| *at <= revision) {
+                if let Some(id) = room_id(&property) {
+                    deleted.matrix.insert(id.to_owned(), property);
+                }
+            }
+        }
+        if deleted.matrix.is_empty() {
+            return listing;
+        }
+        let tenant = if app.config.use_domain_name_in_path {
+            let Some((domain, _)) = key.split_once('/') else { return listing };
+            format!("{domain}/")
+        } else {
+            String::new()
+        };
+        if let Some(objects) = &self.objects {
+            let checked = deleted.check_objects(objects, &tenant).await;
+            deleted.checked_references(checked);
+        } else {
+            let root = self.root.clone();
+            let tenant = tenant.clone();
+            deleted = tokio::task::spawn_blocking(move || {
+                match root.canonicalize() {
+                    Ok(root) => deleted.check_disk(&root, &tenant),
+                    Err(error) => deleted.checked_references(Err(error)),
+                }
+                deleted
+            })
+            .await
+            .expect("storage task panicked");
+        }
+        deleted.check_pending(self, &tenant);
+        drop(guard);
+        let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());
+        for property in deleted.matrix.into_values() {
+            hooks.removed(&property).await;
+        }
+        listing
     }
 }
 
@@ -207,21 +285,7 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         .expect("storage task panicked")
     };
     state.storage.invalidate_matching(|key| deleted.maps.contains(key) || deleted.uncertain.as_deref() == Some(key));
-    // A surviving map can already reference the room while its save is queued.
-    if !deleted.matrix.is_empty() {
-        let pending: Vec<_> = state
-            .storage
-            .versions
-            .lock()
-            .revisions
-            .iter()
-            .filter(|(key, _)| key.starts_with(&tenant))
-            .filter_map(|(_, revision)| Some(revision.pending.as_ref()?.snapshot.bytes.clone()))
-            .collect();
-        for bytes in pending {
-            deleted.preserve_shared_rooms(&bytes);
-        }
-    }
+    deleted.check_pending(&state.storage, &tenant);
     drop(guard);
     drop(reservation);
 

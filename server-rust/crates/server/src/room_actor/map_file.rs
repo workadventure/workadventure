@@ -135,12 +135,12 @@ impl MapFile {
         // Writes the newest version only; ends after the last one once the room is gone.
         tokio::spawn(async move {
             while pending.changed().await.is_ok() {
-                let Some(WamSnapshot { generation, revision, bytes }) = pending.borrow_and_update().clone() else {
+                let Some(snapshot) = pending.borrow_and_update().clone() else {
                     continue;
                 };
                 // Keep the save registered until any resulting webhook has its own guard.
                 let _write = app.storage.track_write();
-                if app.storage.save(&path, generation, revision, bytes).await
+                if app.storage.save_edit(&app, &path, snapshot).await
                     && let Some(domain) = &domain
                 {
                     crate::map_storage::web_hook(&app, domain, Some(&path));
@@ -293,7 +293,7 @@ impl MapFile {
                     M::UploadEntityMessage(_) | M::ModifyCustomEntityMessage(_) | M::UploadFileMessage(_)
                 )
             });
-        let claim = if changes_wam {
+        let mut claim = if changes_wam {
             match self.storage.claim(&self.rel, self.generation, self.revision) {
                 Some(claim) => Some(claim),
                 None => {
@@ -411,8 +411,14 @@ impl MapFile {
                 for i in changed {
                     new[i] = hooks.changed(new[i].clone()).await;
                 }
-                for p in &removed {
-                    hooks.removed(p).await;
+                for property in removed {
+                    if let Some(claim) = &mut claim
+                        && property["serverData"]["matrixRoomId"].as_str().is_some_and(|id| !id.is_empty())
+                    {
+                        claim.removed_rooms.push(property);
+                    } else {
+                        hooks.removed(&property).await;
+                    }
                 }
                 for i in copies {
                     if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, &new[i]).await {

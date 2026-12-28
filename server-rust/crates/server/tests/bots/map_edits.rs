@@ -2531,3 +2531,75 @@ async fn download_names_preserve_quoted_and_unicode_directories() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    let (tx, mut rooms) = tokio::sync::mpsc::unbounded_channel();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::delete(move |axum::Json(p): axum::Json<serde_json::Value>| {
+            tx.send(p["serverData"]["matrixRoomId"].clone()).unwrap();
+            async { axum::http::StatusCode::NO_CONTENT }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-editor-copy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut wam = wa_core::wam::Wam::fresh("./t.tmj", b"{}").into_document();
+    wam["areas"] = json!([{"id":"area","name":"Lobby","x":1,"y":2,"width":32,"height":32,"visible":true,"properties":[{
+        "id":"chat","type":"matrixRoomPropertyData","displayName":"Chat","shouldOpenAutomatically":true,
+        "resourceUrl":format!("{endpoint}/hook"),"serverData":{"matrixRoomId":"!shared:d"}
+    }]}]);
+    std::fs::write(dir.join("original.wam"), wam.to_string()).unwrap();
+    std::fs::copy(dir.join("original.wam"), dir.join("copy.wam")).unwrap();
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ("WHITELISTED_RESOURCE_URLS", &endpoint),
+    ])
+    .await;
+    for (key, message) in [
+        (
+            "copy",
+            E::ModifyAreaMessage(pb::ModifyAreaMessage {
+                id: "area".into(),
+                modify_properties: Some(true),
+                ..Default::default()
+            }),
+        ),
+        ("original", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "area".into() })),
+    ] {
+        let url = format!("http://play.test/~/{key}.wam");
+        let (mut alice, mut inbox) = bot(&server, &url, "Alice", 100, 100).await;
+        let guard = state.storage.hold_writes().await;
+        alice.send(edit(key, message)).await.unwrap();
+        inbox.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == key).map(|_| ())).await.unwrap();
+        assert!(rooms.try_recv().is_err(), "released a room before persistence");
+        drop(guard);
+        if key == "original" {
+            tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+        } else {
+            tokio::time::timeout(WAIT, async {
+                while state.storage.revision("copy.wam") == 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(format!("{key}.wam"))).unwrap()).unwrap();
+        assert_eq!(saved["lastCommandId"], key);
+        if key == "original" {
+            assert_eq!(rooms.try_recv().unwrap(), "!shared:d");
+        }
+        assert!(rooms.try_recv().is_err());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
