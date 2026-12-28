@@ -154,6 +154,67 @@ async fn busy_spaces_do_not_delay_room_details_or_receive_empty_updates() {
     }
 }
 
+#[tokio::test]
+async fn space_metadata_reaches_members_and_each_new_watch_gets_one_current_snapshot() {
+    use pb::client_to_server_message::Message as M;
+    use serde_json::{Value, json};
+
+    let server = start().await;
+    let room = "http://play.test/metadata";
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room, "Bob", 400, 100).await;
+    let name = "hall";
+    let update = |delta: Value| {
+        M::UpdateSpaceMetadataMessage(pb::UpdateSpaceMetadataMessage {
+            space_name: name.into(),
+            metadata: delta.to_string(),
+        })
+    };
+    let metadata = |message: &Incoming| match message {
+        Incoming::Sub(Sub::UpdateSpaceMetadataMessage(m)) if m.space_name == name => {
+            Some(serde_json::from_str::<Value>(&m.metadata).unwrap())
+        }
+        _ => None,
+    };
+    let snapshot = |message: &Incoming| match message {
+        Incoming::Sub(Sub::InitSpaceUsersMessage(m)) if m.space_name == name => {
+            Some(serde_json::from_str::<Value>(&m.metadata).unwrap())
+        }
+        _ => None,
+    };
+    let join = alice.join_space(name, &[]).await.unwrap();
+    ia.expect(WAIT, answer_to(join)).await.unwrap();
+    let initial = json!({"topic":"maps","open":false});
+    alice.send(update(initial.clone())).await.unwrap();
+    assert_eq!(ia.expect(WAIT, metadata).await.unwrap(), initial);
+
+    let join = bob.join_space(name, &[]).await.unwrap();
+    ib.expect(WAIT, answer_to(join)).await.unwrap();
+    alice.send(update(json!({"open":true}))).await.unwrap();
+    assert_eq!(ib.expect(WAIT, metadata).await.unwrap(), json!({"open":true}));
+    assert!(ib.seen().iter().all(|event| snapshot(event).is_none()));
+
+    for round in 1..=2 {
+        ib.clear();
+        bob.watch_space(name).await.unwrap();
+        bob.watch_space(name).await.unwrap();
+        // The following write bounds delivery of both watch requests on the same socket.
+        bob.send(update(json!({"round":round}))).await.unwrap();
+        assert_eq!(ib.expect(WAIT, metadata).await.unwrap(), json!({"round":round}));
+        let snapshots: Vec<_> = ib.seen().iter().filter_map(snapshot).collect();
+        let mut expected = json!({"topic":"maps","open":true});
+        if round == 2 {
+            expected["round"] = json!(1);
+        }
+        assert_eq!(snapshots, [expected]);
+        bob.send(M::RemoveSpaceFilterMessage(pb::RemoveSpaceFilterMessage {
+            space_filter_message: Some(pb::SpaceFilterMessage { space_name: name.into() }),
+        }))
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn later_spaces_receive_the_current_voice_indicator_only_when_requested() {
     use pb::client_to_server_message::Message as M;
