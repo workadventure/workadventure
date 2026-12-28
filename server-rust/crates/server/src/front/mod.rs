@@ -386,6 +386,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn logrocket_requires_an_explicit_request_and_generates_a_fresh_identifier() {
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("LOGROCKET_ID".into(), "app/site".into())].into(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        *state.front.template.write() =
+            Some(Template::parse("page{{#logRocketId}}|{{logRocketId}}|{{userId}}{{/logRocketId}}").unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/_/global/maps.test/room.json", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let read = async |suffix: &str| reqwest::get(format!("{url}{suffix}")).await.unwrap().text().await.unwrap();
+        assert_eq!(read("").await, "page");
+        assert_eq!(read("?logrocket=false").await, "page");
+        assert_eq!(read("?logrocket=true&token=private").await, "page");
+        let first = read("?logrocket=true").await;
+        let id = first.strip_prefix("page|app&#x2F;site|").unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert_ne!(first, read("?logrocket=true").await);
+    }
+
+    #[tokio::test]
     async fn page_compresses_only_without_auth_token_and_keeps_direct_access_key_branch() {
         use std::io::Read;
 

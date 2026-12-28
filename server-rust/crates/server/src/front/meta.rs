@@ -128,12 +128,8 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
     if let Some(to) = details.as_ref().and_then(|d| d["redirectUrl"].as_str()).filter(|to| !to.is_empty()) {
         return (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]).into_response();
     }
-    if let Some(key) = query_pairs(parts.uri.query())
-        .into_iter()
-        .find(|(k, _)| k == "access_key")
-        .map(|(_, v)| v)
-        .filter(|k| !k.is_empty())
-    {
+    let query = query_pairs(parts.uri.query());
+    if let Some(key) = query.iter().find(|(k, _)| k == "access_key").map(|(_, v)| v.clone()).filter(|k| !k.is_empty()) {
         let Some(autologin) = state.config.raw.get("AUTOLOGIN_URL").filter(|v| !v.is_empty()) else {
             return (StatusCode::BAD_REQUEST, "AUTOLOGIN_URL is not configured.").into_response();
         };
@@ -165,6 +161,14 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
     insert_page_urls(&mut ctx, url);
     ctx.insert("script", V::Str(state.page_script.to_string()));
     let env = |k: &str| state.config.raw.get(k).cloned().unwrap_or_default();
+    if auth_token.is_none()
+        && !query.iter().any(|(k, _)| matches!(k.as_str(), "token" | "matrixLoginToken"))
+        && query.iter().any(|(k, v)| k == "logrocket" && v == "true")
+        && let Some(id) = state.config.raw.get("LOGROCKET_ID").filter(|s| !s.is_empty())
+    {
+        ctx.insert("logRocketId", V::Str(id.clone()));
+        ctx.insert("userId", V::Str(uuid::Uuid::new_v4().to_string()));
+    }
     ctx.insert("posthogApiKey", V::Str(env("POSTHOG_API_KEY")));
     ctx.insert("posthogUrl", V::Str(env("POSTHOG_URL")));
     ctx.insert("posthogReplayDisabled", V::Bool(!state.config.posthog_replay_enabled));
