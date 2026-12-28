@@ -41,22 +41,6 @@ async fn public(url: &Url) -> bool {
         && !is_local(url.as_str()).await
 }
 
-async fn load(url: &Url) -> Option<Vec<u8>> {
-    const MAX_MAP: usize = 50 * 1024 * 1024;
-    let mut response = PUBLIC_HTTP.get(url.clone()).timeout(Duration::from_secs(10)).send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_MAP {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Some(bytes)
-}
-
 async fn validate(url: Url) -> Response {
     if !public(&url).await {
         return invalid(
@@ -64,7 +48,7 @@ async fn validate(url: Url) -> Response {
             "details": format!(r#"URL for map "{url}" targets a local map"#)}]}),
         );
     }
-    let Some(bytes) = load(&url).await else {
+    let Some(bytes) = crate::room_map::fetch(&PUBLIC_HTTP, &url).await else {
         return invalid(validation_error("map", "Unable to load the map.", ""));
     };
     let Ok(map) = serde_json::from_slice::<Value>(&bytes) else {

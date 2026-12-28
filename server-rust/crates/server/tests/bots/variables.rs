@@ -3,6 +3,48 @@ use wa_bot::{Incoming, Sub, Top};
 use wa_proto::messages as pb;
 
 #[tokio::test]
+async fn an_external_tiled_map_supplies_variables_only_when_the_network_policy_allows_it() {
+    use axum::{Json, Router, extract::OriginalUri, routing::get};
+    use serde_json::json;
+
+    let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let routes = Router::new().fallback(get(move |OriginalUri(uri): OriginalUri| {
+        requests.send(uri.to_string()).unwrap();
+        async {
+            Json(json!({"layers":[{"type":"objectgroup","objects":[{
+                "name":"door", "class":"variable", "properties":[{"name":"default","value":false}]
+            }]}]}))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/Team%20Room.tmj?v=2#start", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, routes).await });
+    let dir = std::env::temp_dir().join(format!("wa-external-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(dir.join("maps/main.wam"), wa_core::wam::Wam::fresh(&url, b"{}").to_json()).unwrap();
+    for allowed in [false, true] {
+        let (server, _) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+            ("PUBLIC_MAP_STORAGE_URL", "https://maps.test"),
+            ("STORE_VARIABLES_FOR_LOCAL_MAPS", if allowed { "true" } else { "false" }),
+        ])
+        .await;
+        let (client, _) = bot(&server, "https://play.test/~/maps/main.wam", "Alice", 100, 100).await;
+        if allowed {
+            let [variable] = client.joined.variable.as_slice() else { panic!("expected the external map default") };
+            assert_eq!((variable.name.as_str(), variable.value.as_str()), ("door", "false"));
+            assert_eq!(received.try_recv().unwrap(), "/Team%20Room.tmj?v=2");
+        } else {
+            assert!(client.joined.variable.is_empty());
+            assert!(received.try_recv().is_err());
+        }
+    }
+    provider.abort();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn room_variables_follow_the_map_rights_and_reach_who_may_read_them() {
     use pb::client_to_server_message::Message as M;
     let dir = std::env::temp_dir().join(format!("wa-rust-vars-{}", std::process::id()));

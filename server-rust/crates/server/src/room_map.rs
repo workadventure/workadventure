@@ -1,6 +1,6 @@
 //! The Tiled map of a room, read on the server as the back does (MapFetcher), for the variables it declares.
-//! A map-storage room reads its TMJ from the storage; another room fetches its map URL, unless it is on a
-//! private network (then, as on the back, no checks and no persistence, unless STORE_VARIABLES_FOR_LOCAL_MAPS).
+//! Same-origin WAM references use storage. External references and standalone maps use HTTP.
+//! Private addresses require STORE_VARIABLES_FOR_LOCAL_MAPS.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -50,7 +50,7 @@ pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &W
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MapSource {
     Storage(String),
-    Remote(String),
+    Remote(reqwest::Url),
 }
 
 pub(crate) fn source(
@@ -59,13 +59,50 @@ pub(crate) fn source(
     wam: Option<(&str, &Wam)>,
 ) -> Option<MapSource> {
     match wam {
-        Some((rel, wam)) => crate::map_storage::tiled_key(config, rel, details["wamUrl"].as_str(), wam.map_url()?)
-            .map(MapSource::Storage),
-        None => Some(MapSource::Remote(details["mapUrl"].as_str()?.to_owned())),
+        Some((rel, wam)) => stored_source(config, rel, details["wamUrl"].as_str(), wam.map_url()?),
+        None => remote_source(reqwest::Url::parse(details["mapUrl"].as_str()?).ok()?),
     }
 }
 
-/// The room's Tiled map: from the storage for a map-storage room (its WAM given), else from its map URL.
+fn remote_source(mut url: reqwest::Url) -> Option<MapSource> {
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    url.set_fragment(None);
+    Some(MapSource::Remote(url))
+}
+
+/// Resolve a stored WAM's mapUrl as a URL. The tenant directory is outside the URL root,
+/// so even a root-relative reference or excess parent segments stay in the same tenant.
+fn stored_source(
+    config: &crate::config::Config,
+    wam: &str,
+    wam_url: Option<&str>,
+    reference: &str,
+) -> Option<MapSource> {
+    let (tenant, path) = if config.use_domain_name_in_path {
+        let (host, path) = wam.split_once('/')?;
+        (crate::map_storage::domain_folder(host)?, path)
+    } else {
+        (String::new(), wam)
+    };
+    let mut base = match wam_url.and_then(|url| reqwest::Url::parse(url).ok()) {
+        Some(url) => url.join("/").ok()?,
+        None => reqwest::Url::parse("https://storage.invalid/").ok()?,
+    };
+    // The physical key is already decoded. Escape its segments before joining the raw reference.
+    base.path_segments_mut()
+        .ok()?
+        .extend(config.map_storage_prefix.split('/').filter(|part| !part.is_empty()))
+        .extend(path.split('/'));
+    let target = base.join(reference).ok()?;
+    if target.origin() != base.origin() {
+        return remote_source(target);
+    }
+    crate::map_storage::storage_key(config, &tenant, target.path()).map(MapSource::Storage)
+}
+
+/// Load the room's Tiled map from its WAM reference or direct map URL.
 pub async fn tmj(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Result<serde_json::Value, &'static str> {
     let details = if wam.is_none() { Some(details(app, room_url).await) } else { None };
     let empty_details = serde_json::Value::Null;
@@ -84,10 +121,15 @@ pub(crate) async fn load_tmj(app: &AppState, source: Option<&MapSource>) -> Resu
     let map = match source.ok_or(UNREACHABLE_MAP)? {
         MapSource::Storage(path) => app.storage.read(path).await.ok_or(UNREACHABLE_MAP)?,
         MapSource::Remote(url) => {
-            if !app.config.store_variables_for_local_maps && is_local(url).await {
-                return Err(LOCAL_MAP);
-            }
-            fetch(app, url).await.ok_or(UNREACHABLE_MAP)?
+            let http = if app.config.store_variables_for_local_maps {
+                &app.http
+            } else {
+                if is_local(url.as_str()).await {
+                    return Err(LOCAL_MAP);
+                }
+                &crate::embed::PUBLIC_HTTP
+            };
+            fetch(http, url).await.ok_or(UNREACHABLE_MAP)?
         }
     };
     serde_json::from_slice(&map).map_err(|_| UNREACHABLE_MAP)
@@ -118,26 +160,38 @@ pub async fn tmj_of_page(
     tmj_from_details(app, details, Some((&path, &wam))).await.ok()
 }
 
-async fn fetch(app: &AppState, url: &str) -> Option<Vec<u8>> {
-    let response = match app.http.get(url).timeout(Duration::from_secs(10)).send().await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(%url, error = %e, "could not fetch the map");
+/// Use the same size limit for map validation and room loads, including chunked transfers.
+pub(crate) async fn fetch(http: &reqwest::Client, url: &reqwest::Url) -> Option<Vec<u8>> {
+    let response = match http.get(url.clone()).timeout(Duration::from_secs(10)).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(error = %error.without_url(), "could not fetch the map");
             return None;
         }
     };
-    if !response.status().is_success() || response.content_length().is_some_and(|l| l as usize > MAX_MAP) {
-        tracing::warn!(%url, status = %response.status(), "the map was refused or is too big");
+    read_map(response, MAX_MAP).await
+}
+
+async fn read_map(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
+    if !response.status().is_success() || response.content_length().is_some_and(|len| len > limit as u64) {
+        tracing::warn!(status = %response.status(), "the map was refused or is too big");
         return None;
     }
-    let bytes = match response.bytes().await {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!(%url, error = %e, "the map could not be read to the end");
-            return None;
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if chunk.len() <= limit - bytes.len() => bytes.extend_from_slice(&chunk),
+            Ok(Some(_)) => {
+                tracing::warn!("the streamed map is too big");
+                return None;
+            }
+            Ok(None) => return Some(bytes),
+            Err(error) => {
+                tracing::warn!(error = %error.without_url(), "the map could not be read to the end");
+                return None;
+            }
         }
-    };
-    (bytes.len() <= MAX_MAP).then(|| bytes.to_vec())
+    }
 }
 
 /// MapFetcher.isLocalUrl: `localhost`, `*.localhost`, or a name with an address that is not public unicast.
@@ -224,20 +278,34 @@ mod tests {
         ))
         .unwrap();
         let resolve = |reference| {
-            crate::map_storage::tiled_key(
+            stored_source(
                 &config,
                 "team.test/maps/main.wam",
                 Some("https://team.test/storage/maps/main.wam"),
                 reference,
             )
         };
-        assert_eq!(resolve("https://team.test/storage/shared.tmj?v=4").as_deref(), Some("team.test/shared.tmj"));
-        assert_eq!(resolve("../shared.tmj").as_deref(), Some("team.test/shared.tmj"));
-        assert_eq!(resolve("/storage/shared.tmj").as_deref(), Some("team.test/shared.tmj"));
-        assert_eq!(resolve("../../../other.test/a.tmj").as_deref(), Some("team.test/other.test/a.tmj"));
-        for reference in ["https://other.test/a.tmj", "//other.test/a.tmj", "a%2Fb.tmj", "a%5Cb.tmj"] {
+        for reference in ["https://team.test/storage/shared.tmj?v=4", "../shared.tmj", "/storage/shared.tmj"] {
+            assert_eq!(resolve(reference), Some(MapSource::Storage("team.test/shared.tmj".into())));
+        }
+        assert_eq!(resolve("../../../other.test/a.tmj"), Some(MapSource::Storage("team.test/other.test/a.tmj".into())));
+        for reference in ["https://other.test/a.tmj?v=1", "//other.test/a.tmj?v=1#start"] {
+            assert_eq!(resolve(reference), Some(MapSource::Remote("https://other.test/a.tmj?v=1".parse().unwrap())));
+        }
+        for reference in ["file:///a.tmj", "https://user@other.test/a.tmj", "a%2Fb.tmj", "a%5Cb.tmj"] {
             assert_eq!(resolve(reference), None, "{reference}");
         }
+    }
+
+    #[tokio::test]
+    async fn streamed_maps_stop_at_the_limit_without_waiting_for_the_response_to_end() {
+        use futures_util::{StreamExt, stream};
+        let chunks = || stream::iter(["ab", "cd"].map(Ok::<_, std::io::Error>));
+        let response = |body| axum::http::Response::new(body).into();
+        assert_eq!(read_map(response(reqwest::Body::wrap_stream(chunks())), 4).await.unwrap(), b"abcd");
+        let endless = reqwest::Body::wrap_stream(chunks().chain(stream::pending()));
+        let result = tokio::time::timeout(Duration::from_secs(1), read_map(response(endless), 3)).await;
+        assert_eq!(result.unwrap(), None);
     }
 
     #[tokio::test]

@@ -483,37 +483,7 @@ pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<Strin
     storage_key(config, &dir, parsed.path())
 }
 
-/// Resolve a stored WAM's mapUrl as a URL. The tenant directory is outside the URL root,
-/// so even a root-relative reference or excess parent segments stay in the same tenant.
-pub(crate) fn tiled_key(
-    config: &crate::config::Config,
-    wam: &str,
-    wam_url: Option<&str>,
-    reference: &str,
-) -> Option<String> {
-    let (tenant, path) = if config.use_domain_name_in_path {
-        let (host, path) = wam.split_once('/')?;
-        (domain_folder(host)?, path)
-    } else {
-        (String::new(), wam)
-    };
-    let mut base = match wam_url.and_then(|url| reqwest::Url::parse(url).ok()) {
-        Some(url) => url.join("/").ok()?,
-        None => reqwest::Url::parse("https://storage.invalid/").ok()?,
-    };
-    // The physical key is already decoded. Escape its segments before joining the raw reference.
-    base.path_segments_mut()
-        .ok()?
-        .extend(config.map_storage_prefix.split('/').filter(|part| !part.is_empty()))
-        .extend(path.split('/'));
-    let target = base.join(reference).ok()?;
-    if target.origin() != base.origin() {
-        return None;
-    }
-    storage_key(config, &tenant, target.path())
-}
-
-fn storage_key(config: &crate::config::Config, dir: &str, path: &str) -> Option<String> {
+pub(crate) fn storage_key(config: &crate::config::Config, dir: &str, path: &str) -> Option<String> {
     let path = files::decode(path)?;
     let path = path
         .strip_prefix(config.map_storage_prefix.as_str())
