@@ -306,11 +306,15 @@ Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty 
 The page and installation manifest forward the same `Accept-Language` value to A2, defaulting
 to English. Both responses vary by language when an Admin provides branding.
 
-A single nonempty `access_key` (A31) uses `AUTOLOGIN_URL` or the public `ADMIN_URL` plus
-`/workadventure/login`. Without either setting it returns 400. Repeated keys render the
+A single nonempty `access_key` (A31) uses `AUTOLOGIN_URL` (HTTP, HTTPS or a path starting with `/`).
+Only an omitted setting falls back to the public `ADMIN_URL` plus `/workadventure/login`.
+An explicitly empty setting or no available destination returns 400. Repeated keys render the
 ordinary page. Chromium checked both destinations with an encoded key, a language, an
 entry parameter and a fragment. The return URL excludes the key. The browser test
 intercepted the destination before leaving the test environment.
+
+For OpenID, an empty `matrix_url` in userinfo skips Matrix SSO. A missing or null claim
+inherits `MATRIX_PUBLIC_URI`. The loopback provider test covers all three and a tenant override.
 
 Local world announcements (A6 fallback) match active rooms by origin and decoded WAM key.
 `world_announcements_reach_other_local_map_storage_rooms` covers both literal and
@@ -597,6 +601,12 @@ returns 403 and that removing the player followed by the admin clears both joine
 
 Enable `ENABLE_DIGEST_AUTHENTICATION` with `AUTHENTICATION_USER` and `AUTHENTICATION_PASSWORD`. The legacy `AUTHENTICATION_STRATEGY=Digest` also works. Basic, Bearer and Digest can coexist. Each enabled scheme requires its own credentials or, for Bearer, a validator URL.
 
+In production (`NODE_ENV=production`), a map validator can allow reuse of a 200 or 203
+response with an explicit `Cache-Control: max-age`. The cache holds up to 1,024 grants per
+instance, keyed by domain and token. The server subtracts `Age` and caps reuse at five minutes.
+Without a lifetime it checks each request, avoiding the implicit five-minute Axios default.
+Use `no-store` when revocation must take effect on the next request.
+
 The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each instance keeps up to 4,096 challenges for five minutes. Route the challenge and response to the same instance. Counts must increase, and clients omitting qop can use a challenge once. The signed request target includes any prefix and query received by the server.
 
 ### Map storage routes
@@ -694,9 +704,17 @@ The Rust Compose overlays allow 30 seconds before a forced stop. If the deadline
 can still be lost. Once LiveKit acknowledges a track, a slow stop can no longer remove it from the
 manifest. Missing egress timings use the request timestamp and a null duration.
 
-Automatic recording requires a bucket and explicit access and secret keys. Without a custom
-endpoint, the SDK resolves the regional AWS endpoint. Both the worker and manifest writer default
-to `us-east-1`. Listing, thumbnail discovery and deletion require an explicit storage endpoint
+Automatic recording requires world opt-in and a recording bucket. A dedicated key pair
+takes precedence. If both keys are absent, the shared manifest client uses the AWS SDK
+credential chain and LiveKit egress needs its own storage access. A partial pair disables
+automatic recording. The isolated `ambient_credentials_sign_only_the_automatic_manifest`
+test uses synthetic environment credentials. The shutdown test also passed against the
+loopback upload handler with the two dedicated keys removed from its fixture and synthetic
+AWS credentials supplied to the process. Live IAM roles remain unverified.
+
+Without a custom endpoint, the SDK resolves the regional AWS endpoint. Both the worker and
+manifest writer default to `us-east-1`. Nonempty storage and CDN endpoints must use HTTP or
+HTTPS. Listing, thumbnail discovery and deletion require dedicated keys, a storage endpoint
 and region. Signed downloads can use `LIVEKIT_RECORDING_S3_CDN_ENDPOINT` alone with a region, bucket
 and credentials. Ownership checks apply to both paths.
 
