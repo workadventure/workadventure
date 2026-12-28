@@ -664,6 +664,19 @@ Joining the simulation transfers the connection to the active players in the sam
 The WebSocket test `map_edits_continue_between_room_connected_and_join_without_duplicates`
 checks the edit sequence across this transition.
 
+The browser subscribes to edits, refreshes and deletions before replaying the history.
+It applies live edits in order behind that history and waits for edits received during
+replay before choosing the spawn position. Closing the scene skips queued commands.
+`MapEditorModeManager.test.ts` covers both the wait and scene cleanup.
+
+A Chromium 153 check used two WebSockets against the Rust server, generated protobuf
+messages and the browser's `MapEditorModeManager` with a test area tool. The tool paused
+the first of two historical commands while another client created a third area.
+After resuming, the manager applied all three before joining and a fourth after joining.
+A second run sent 20 edits during the pause. Both runs preserved the full sequence
+in the browser and the stored WAM, including the last command ID (4 and 23 areas).
+This check used a socket adapter and did not render the Phaser scene.
+
 Each room URL holds its own WAM cache for the current physical path. A second URL
 can use the same file during an Admin refresh. Both rooms share edit history and
 revision checks. Live edit messages stay in the originating room. A stale editor
