@@ -29,7 +29,7 @@ pub struct Livekit {
     pub secret: String,
 }
 
-/// Egress times bracket the audio samples. File timestamps can start several seconds later.
+/// Timing of a single microphone track, in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EgressFile {
     pub started_at_ms: i64,
@@ -39,11 +39,22 @@ pub struct EgressFile {
 
 impl EgressFile {
     fn from_info(info: &proto::EgressInfo) -> Option<Self> {
-        if info.started_at == 0 || info.ended_at == 0 {
+        // Track egress includes worker startup. Prefer the Ogg timeline when LiveKit
+        // reports it, keeping the job clock as a fallback for older workers.
+        if let [file] = info.file_results.as_slice()
+            && let Some(timing) = Self::from_nanos(file.started_at, file.ended_at)
+        {
+            return Some(timing);
+        }
+        Self::from_nanos(info.started_at, info.ended_at)
+    }
+
+    fn from_nanos(start: i64, end: i64) -> Option<Self> {
+        if start <= 0 || end <= start {
             return None;
         }
-        let started_at_ms = info.started_at / 1_000_000;
-        let ended_at_ms = info.ended_at / 1_000_000;
+        let started_at_ms = start / 1_000_000;
+        let ended_at_ms = end / 1_000_000;
         Some(Self { started_at_ms, ended_at_ms, duration_ms: ended_at_ms - started_at_ms })
     }
 }
@@ -303,6 +314,27 @@ mod tests {
         assert_eq!(output.filepath, path);
         assert!(output.disable_manifest);
         assert_eq!(output.output, Some(proto::direct_file_output::Output::S3(s3)));
+    }
+
+    #[test]
+    fn microphone_timing_excludes_worker_startup_and_never_mixes_clocks() {
+        let mut info = proto::EgressInfo {
+            started_at: 1_000_000_000,
+            ended_at: 10_501_000_000,
+            file_results: vec![proto::FileInfo {
+                started_at: 1_560_000_000,
+                ended_at: 10_720_000_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let file = EgressFile { started_at_ms: 1560, ended_at_ms: 10720, duration_ms: 9160 };
+        assert_eq!(EgressFile::from_info(&info), Some(file));
+        info.file_results[0].ended_at = 0;
+        let job = EgressFile { started_at_ms: 1000, ended_at_ms: 10501, duration_ms: 9501 };
+        assert_eq!(EgressFile::from_info(&info), Some(job));
+        info.ended_at = 500_000_000;
+        assert_eq!(EgressFile::from_info(&info), None);
     }
 
     #[test]
