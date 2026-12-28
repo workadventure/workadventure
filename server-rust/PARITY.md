@@ -346,7 +346,18 @@ manager. Removing a limit drops its full flag from subsequent join snapshots.
 Guests resolve room overrides before replaying public world variables from
 browser storage. Changes to persistence, visibility, scope or TTL reach the server
 even when the JSON value stays equal. Only effective value changes notify other
-iframes. The focused browser tests use jsdom and a mocked connection.
+iframes. A guest script that optimistically sets a hidden world value or deletes
+a room override receives the effective value directly. Other guest tabs apply
+incoming persisted updates to their own room and world values before notifying
+scripts. The focused browser tests use jsdom and a mocked connection.
+
+For authenticated players, the room actor queues each persisted write to Redis
+once, in the same order it processes live updates. Each tab in that room keeps
+its own transient overrides. A room value takes precedence over a world value,
+even when private. Removing it reveals the latest world value. The server sends
+private corrections directly to the owner's session. The Redis-backed
+`world_variables` tests check both tabs, live observers, late arrivals and the
+stored fields after a write in one tab and a deletion in another.
 
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
