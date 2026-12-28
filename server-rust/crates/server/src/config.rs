@@ -258,7 +258,7 @@ impl Env {
         if v.starts_with('/') || reqwest::Url::parse(&v).is_ok() {
             return Some(v);
         }
-        self.errors.push(format!("{name}: expected a URL or a path, got {v:?}"));
+        self.errors.push(format!("{name}: expected a URL or a path starting with /"));
         None
     }
 
@@ -279,6 +279,9 @@ impl Env {
 /// Validate settings consumed from Config::raw without changing which keys are present.
 /// The browser, local Admin and storage adapters apply their own defaults.
 fn validate_forwarded_settings(env: &mut Env) {
+    for name in ["ICON_URL", "CONTACT_URL"] {
+        env.url_or_path(name);
+    }
     for name in [
         "CARDS_ENABLED",
         "DEBUG_MODE",
@@ -541,11 +544,11 @@ impl Config {
             None => env.number("PUSHER_HTTP_PORT", 3000),
         };
         let prometheus_port = env.number("PROMETHEUS_PORT", 0);
-        let pusher_url = if env.str("OPENID_CLIENT_ID").is_some() || env.str("OPID_CLIENT_ID").is_some() {
-            env.required("PUSHER_URL")
-        } else {
-            env.str("PUSHER_URL").unwrap_or_default()
-        };
+        let openid = env.str("OPENID_CLIENT_ID").is_some() || env.str("OPID_CLIENT_ID").is_some();
+        if openid && env.str("PUSHER_URL").is_none() {
+            env.errors.push("PUSHER_URL: required".into());
+        }
+        let pusher_url = env.url_or_path("PUSHER_URL").unwrap_or_default();
         let assets_url = env.asset_base("ASSETS_URL");
         let (bypass_app, bypass_pwa) = (env.optional_bool("BYPASS_APP"), env.optional_bool("BYPASS_PWA"));
         let viewer_budget_enabled = env.bool("PUSHER_VIEWER_BUDGET_ENABLED", false);
@@ -589,7 +592,7 @@ impl Config {
         if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&max_simultaneous_fs_reads) {
             env.errors.push("MAX_SIMULTANEOUS_FS_READS: invalid read limit".into());
         }
-        let admin_url = env.str("ADMIN_URL");
+        let admin_url = env.url_or_path("ADMIN_URL");
         let autologin_url = match env.vars.get("AUTOLOGIN_URL") {
             None => admin_url.as_ref().map(|base| format!("{}/workadventure/login", base.trim_end_matches('/'))),
             Some(url) if url.starts_with('/') => Some(url.clone()),
@@ -650,7 +653,7 @@ impl Config {
             redis_port: env.number("REDIS_PORT", 6379),
             redis_password: env.str("REDIS_PASSWORD"),
             store_variables_for_local_maps: env.bool("STORE_VARIABLES_FOR_LOCAL_MAPS", false),
-            front_url: env.str("FRONT_URL").unwrap_or_default(),
+            front_url: env.url_or_path("FRONT_URL").unwrap_or_default(),
             assets_internal_url: env.asset_base("ASSETS_INTERNAL_URL").or_else(|| assets_url.clone()),
             assets_url,
             pusher_url,
@@ -827,6 +830,19 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains("private-"));
         assert!(debug.contains("MapAuth { basic: true, digest: true, bearer: true }"));
+    }
+
+    #[test]
+    fn public_urls_cannot_resolve_relative_to_the_current_room() {
+        for name in ["PUSHER_URL", "FRONT_URL", "ADMIN_URL", "ICON_URL", "CONTACT_URL"] {
+            for value in ["", "/service/", "https://play.test:8443/service/"] {
+                Config::load(env(&[("SECRET_KEY", "test"), (name, value)])).unwrap();
+            }
+            for value in ["service/", "https://play.test:bad"] {
+                let errors = Config::load(env(&[("SECRET_KEY", "test"), (name, value)])).unwrap_err();
+                assert_eq!(errors, [format!("{name}: expected a URL or a path starting with /")]);
+            }
+        }
     }
 
     #[test]
