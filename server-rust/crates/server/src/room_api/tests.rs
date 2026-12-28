@@ -181,3 +181,67 @@ async fn standalone_save_survives_the_rpc_and_releases_the_idle_room() {
     .await
     .expect("an idle RPC-only room must be released");
 }
+
+fn limited_server(limit: usize) -> AppState {
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("ROOM_API_SECRET_KEY".into(), "fixture".into()),
+            ("GRPC_MAX_MESSAGE_SIZE".into(), limit.to_string()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    AppState::new(config)
+}
+
+// Exercise the generated gRPC codec too. Direct calls to Api skip the wire limit.
+async fn rpc_status(state: AppState, method: &str, message: impl prost::Message) -> tonic::Code {
+    use tonic::codegen::{Body, Service};
+    let mut frame = vec![0];
+    frame.extend_from_slice(&(message.encoded_len() as u32).to_be_bytes());
+    message.encode(&mut frame).unwrap();
+    let request = axum::http::Request::post(format!("/roomApi.RoomApi/{method}"))
+        .header("content-type", "application/grpc")
+        .header("x-api-key", "fixture")
+        .body(axum::body::Body::from(frame))
+        .unwrap();
+    let response = service(state).call(request).await.unwrap();
+    if let Some(status) = Status::from_header_map(response.headers()) {
+        return status.code();
+    }
+    let mut body = response.into_body();
+    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+        if let Some(status) = frame.unwrap().trailers_ref().and_then(Status::from_header_map) {
+            return status.code();
+        }
+    }
+    panic!("missing gRPC status")
+}
+
+#[tokio::test]
+async fn grpc_request_limit_counts_only_the_protobuf_payload() {
+    use prost::Message;
+    let event = api::DispatchEventRequest { room: ROOM.into(), name: "notice".into(), ..Default::default() };
+    let size = event.encoded_len();
+    assert_eq!(rpc_status(limited_server(size), "broadcastEvent", event.clone()).await, tonic::Code::Ok);
+    let state = limited_server(size - 1);
+    let (tx, mut mailbox) = mpsc::channel(1);
+    let _room = state.rooms.get_or_spawn(ROOM, || tx);
+    assert_eq!(rpc_status(state, "broadcastEvent", event).await, tonic::Code::OutOfRange);
+    assert!(matches!(mailbox.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+}
+
+#[tokio::test]
+async fn grpc_response_limit_applies_to_room_variable_values() {
+    let state = limited_server(128);
+    let (tx, mut mailbox) = mpsc::channel(1);
+    let _room = state.rooms.get_or_spawn(ROOM, || tx);
+    let read = api::VariableRequest { room: ROOM.into(), name: "description".into() };
+    let task = tokio::spawn(rpc_status(state, "readVariable", read));
+    let Some(RoomCmd::Api(RoomApiCmd::Read { reply, .. })) = timeout(WAIT, mailbox.recv()).await.unwrap() else {
+        panic!("expected variable read");
+    };
+    reply.send(Some(json!("x".repeat(128)).to_string())).unwrap();
+    assert_eq!(task.await.unwrap(), tonic::Code::OutOfRange);
+}

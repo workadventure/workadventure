@@ -94,7 +94,7 @@ pub fn front_env(c: &Config) -> Value {
         "ENABLE_SAY": b("ENABLE_SAY", true),
         "ENABLE_ISSUE_REPORT": b("ENABLE_ISSUE_REPORT", true),
         "PROXIMITY_FILE_TRANSFER_MAX_USERS": n("PROXIMITY_FILE_TRANSFER_MAX_USERS", 10.0),
-        "GRPC_MAX_MESSAGE_SIZE": n("GRPC_MAX_MESSAGE_SIZE", 20.0 * 1024.0 * 1024.0),
+        "GRPC_MAX_MESSAGE_SIZE": c.grpc_max_message_size,
         "TURN_CREDENTIALS_RENEWAL_TIME": n("TURN_CREDENTIALS_RENEWAL_TIME", 3_600_000.0),
         "DEFAULT_WOKA_NAME": raw("DEFAULT_WOKA_NAME").unwrap_or_default(),
         "DEFAULT_WOKA_TEXTURE": raw("DEFAULT_WOKA_TEXTURE").unwrap_or_default(),

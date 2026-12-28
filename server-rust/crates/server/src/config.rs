@@ -43,6 +43,8 @@ pub struct Config {
     pub prometheus_port: u16,
     pub prometheus_token: Option<String>,
     pub room_api_port: u16,
+    /// Maximum encoded protobuf payload per Room API message, in either direction.
+    pub grpc_max_message_size: usize,
     /// GRPC_BIND_HOST: bind host for the Room API gRPC server (default `[::]`, dual-stack).
     pub grpc_bind_host: std::net::IpAddr,
     pub drain_timeout_ms: u64,
@@ -259,7 +261,6 @@ fn validate_forwarded_settings(env: &mut Env) {
         env.optional_bool(name);
     }
     for name in [
-        "GRPC_MAX_MESSAGE_SIZE",
         "MAX_DISPLAYED_VIDEOS",
         "MAX_USERNAME_LENGTH",
         "MAX_USERS_FOR_WEBRTC",
@@ -519,6 +520,7 @@ impl Config {
             prometheus_port: if prometheus_port == http_port { 0 } else { prometheus_port },
             prometheus_token: env.str("PROMETHEUS_AUTHORIZATION_TOKEN"),
             room_api_port: env.number("ROOM_API_PORT", 50051),
+            grpc_max_message_size: env.number("GRPC_MAX_MESSAGE_SIZE", 20 * 1024 * 1024),
             grpc_bind_host,
             analytics: AnalyticsSettings::load(&mut env),
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
@@ -754,6 +756,16 @@ mod tests {
         for value in ["-1", "1.5", "invalid"] {
             assert!(load(value).unwrap_err().iter().any(|error| error.contains("CPU_OVERHEAT_THRESHOLD")));
         }
+    }
+
+    #[test]
+    fn grpc_message_limit_is_shared_with_the_browser() {
+        for (raw, expected) in [("", 20 * 1024 * 1024), ("0", 0), ("00128", 128)] {
+            let config = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_MAX_MESSAGE_SIZE", raw)])).unwrap();
+            assert_eq!(config.grpc_max_message_size, expected);
+            assert_eq!(crate::front::front_env(&config)["GRPC_MAX_MESSAGE_SIZE"], expected);
+        }
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_MAX_MESSAGE_SIZE", "-1")])).is_err());
     }
 
     #[test]

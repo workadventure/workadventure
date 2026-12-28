@@ -23,7 +23,8 @@ pub fn enabled(state: &AppState) -> bool {
 }
 
 pub fn service(state: AppState) -> RoomApiServer<Api> {
-    RoomApiServer::new(Api { state })
+    let limit = state.config.grpc_max_message_size;
+    RoomApiServer::new(Api { state }).max_decoding_message_size(limit).max_encoding_message_size(limit)
 }
 
 pub struct Api {
