@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wa_core::space::{
-    ClientPatch, DetailsUpdate, FilterType, JoinError, MediaConfig, Space, SpaceEvent, SpaceSink, SpaceUser,
+    ClientField, ClientPatch, DetailsUpdate, FilterType, JoinError, MediaConfig, Space, SpaceEvent, SpaceSink,
+    SpaceUser,
 };
 use wa_proto::messages as pb;
 
@@ -156,10 +157,9 @@ struct AwaitingCredentials {
 }
 
 impl AwaitingCredentials {
-    fn spawn(admin: Arc<crate::admin_api::AdminApi>, play_uri: String, first_cmd: SpaceCmd) -> Self {
+    fn spawn(admin: Arc<crate::admin_api::AdminApi>, play_uri: String, first_cmd: Option<SpaceCmd>) -> Self {
         let task = tokio::spawn(async move { admin.livekit_credentials(&play_uri).await });
-        let mut queued = VecDeque::new();
-        queued.push_back(first_cmd);
+        let queued = first_cmd.into_iter().collect();
         Self { task, queued }
     }
 
@@ -588,19 +588,17 @@ async fn run(
     app: AppState,
 ) {
     let registry = app.spaces.clone();
+    let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media = Media {
         lease,
         opening: None,
         ready: false,
         replies,
-        livekit: Livekit::from_config(&app.config),
+        livekit: if admin_livekit.is_none() { Livekit::from_config(&app.config) } else { None },
         room: livekit::room_name(&key),
         http: app.http.clone(),
     };
     let raw = |k: &str| app.config.raw.get(k).filter(|v| !v.is_empty()).cloned();
-    // A24: the admin may give the LiveKit credentials (per world) and the world's own WebRTC threshold; they are
-    // asked when the space starts, before its first join is handled.
-    let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media_config = MediaConfig {
         auto_recording: false,
         max_webrtc: raw("MAX_USERS_FOR_WEBRTC").and_then(|v| v.parse().ok()).unwrap_or(4),
@@ -609,7 +607,7 @@ async fn run(
     };
     let mut space: Option<Space> = None;
     let mut awaiting_credentials: Option<AwaitingCredentials> = None;
-    let mut credentials_loaded = false;
+    let mut initial_lookup_done = false;
     let mut world_records = false;
     let mut recorder: Option<AutoRecorder> = None;
     let mut backlog: VecDeque<SpaceCmd> = VecDeque::new();
@@ -663,9 +661,19 @@ async fn run(
                 result = async {
                     (&mut awaiting_credentials.as_mut().expect("credential fetch is pending").task).await
                 }, if credentials_pending => {
-                    credentials_loaded = true;
+                    initial_lookup_done = true;
                     let awaiting = awaiting_credentials.take().expect("credential fetch completed");
-                    (backlog, world_records) = awaiting.finish(result, &mut media_config, &mut media);
+                    let (queued, records) = awaiting.finish(result, &mut media_config, &mut media);
+                    if let Some(active) = space.as_mut() {
+                        // Recovery can switch transport but never start recording an ongoing conversation.
+                        if media_config.livekit {
+                            active.configure_media(media_config, Box::new(SystemClock));
+                            active.evaluate(&mut Out { name: &local_name, sessions: &sessions, media: &mut media });
+                        }
+                    } else {
+                        backlog = queued;
+                        world_records = records;
+                    }
                     continue;
                 }
                 cmd = mailbox.recv(), if can_receive => match cmd {
@@ -687,10 +695,11 @@ async fn run(
             continue;
         }
         if space.is_none()
-            && !credentials_loaded
-            && let (Some(admin), SpaceCmd::Join { user, .. }) = (admin_livekit.as_ref(), &cmd)
+            && !initial_lookup_done
+            && let (Some(admin), SpaceCmd::Join { user, properties_to_sync, .. }) = (admin_livekit.as_ref(), &cmd)
+            && Space::has_media_properties(properties_to_sync)
         {
-            awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), cmd));
+            awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), Some(cmd)));
             continue;
         }
         if let SpaceCmd::Egress { session_id, auth, body, reply } = cmd {
@@ -754,6 +763,7 @@ async fn run(
             }
             (None, _) => continue,
         };
+        let mut retry_for = None;
         match cmd {
             SpaceCmd::Join { session, user, filter, query_id, attempts, .. } => {
                 let id = user.space_user_id.clone();
@@ -786,6 +796,7 @@ async fn run(
                             Answer::JoinSpaceAnswer(pb::JoinSpaceAnswer { space_user_id: id.clone() }),
                         ));
                         space.after_join(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
+                        retry_for = Some(id);
                     }
                     Err(e) => {
                         let message = match e {
@@ -812,11 +823,20 @@ async fn run(
             SpaceCmd::Unwatch { id } => {
                 space.unwatch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media })
             }
-            SpaceCmd::Update { id, patch } => space.update_from_client(
-                &id,
-                &patch,
-                &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
-            ),
+            SpaceCmd::Update { id, patch } => {
+                let newly_limited = media.livekit.is_none()
+                    && admin_livekit.is_some()
+                    && patch.iter().any(|entry| entry == (ClientField::CpuLimited, true))
+                    && space.member(&id).is_some_and(|user| !user.cpu_limited);
+                space.update_from_client(
+                    &id,
+                    &patch,
+                    &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
+                );
+                if newly_limited {
+                    retry_for = Some(id);
+                }
+            }
             SpaceCmd::Details { id, update } => space.update_from_details(
                 &id,
                 &update,
@@ -1057,6 +1077,17 @@ async fn run(
                 connection_id.as_deref(),
                 &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
+        }
+        // A join or new CPU limitation can require LiveKit after an Admin outage.
+        // WebRTC stays active while one lookup serves the whole space.
+        if let Some(id) = retry_for
+            && media.livekit.is_none()
+            && awaiting_credentials.is_none()
+            && let Some(admin) = &admin_livekit
+            && space.needs_livekit()
+            && let Some(user) = space.member(&id)
+        {
+            awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), None));
         }
     }
     if let Some(awaiting) = awaiting_credentials {

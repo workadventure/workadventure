@@ -1175,6 +1175,113 @@ async fn a_chat_id_transport_error_omits_the_destination_and_member_identifier()
 }
 
 #[tokio::test]
+async fn livekit_recovers_world_credentials_when_a_later_join_needs_media() {
+    check_livekit_recovery(mock_livekit().await, false).await;
+}
+
+#[tokio::test]
+async fn livekit_recovers_world_credentials_on_cpu_limitation() {
+    check_livekit_recovery(mock_livekit().await, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable LiveKit dev server on WA_TEST_LIVEKIT_PORT"]
+async fn livekit_recovers_world_credentials_with_a_real_room() {
+    let port: u16 = std::env::var("WA_TEST_LIVEKIT_PORT").unwrap().parse().unwrap();
+    check_livekit_recovery(format!("http://127.0.0.1:{port}"), false).await;
+}
+
+async fn mock_livekit() -> String {
+    use axum::routing::post;
+    serve(
+        Router::new()
+            .route("/twirp/livekit.RoomService/ListRooms", post(|| async { StatusCode::OK }))
+            .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() })),
+    )
+    .await
+}
+
+async fn check_livekit_recovery(host: String, cpu_limited: bool) {
+    use crate::harness::{MEDIA, private_event};
+    use pb::private_space_event::Event;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let threshold = if cpu_limited { 4 } else { 1 };
+    let expected = host.replacen("http", "ws", 1);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let credentials = get(move || {
+        let first = counter.fetch_add(1, Ordering::SeqCst) == 0;
+        let host = host.clone();
+        async move {
+            if first {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            Ok(Json(json!({
+                "livekitHost":host, "livekitApiKey":"devkey", "livekitApiSecret":"secret",
+                "maxUsersForWebrtc":threshold
+            })))
+        }
+    });
+    let url = serve(Router::new().route("/api/livekit/credentials", credentials).route("/{*path}", get(admin))).await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("MAX_USERS_FOR_WEBRTC".into(), threshold.to_string()),
+            ("LIVEKIT_HOST".into(), "http://127.0.0.1:1".into()),
+            ("LIVEKIT_API_KEY".into(), "global".into()),
+            ("LIVEKIT_API_SECRET".into(), "fixture".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(
+        &url,
+        "admin-test",
+        json!({"api/livekit/credentials":"v1"}),
+        state.http.clone(),
+    ));
+    let endpoint = serve(router(state)).await;
+    let alice = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
+    let bob = bot(&endpoint, HALL, "Bob", 100, 50).await;
+    let name = format!("board-{}", uuid::Uuid::new_v4());
+    let mut participants = vec![alice, bob];
+    if cpu_limited {
+        participants.push(bot(&endpoint, STAGE, "Claire", 200, 50).await);
+    }
+    for (bot, inbox) in &mut participants {
+        let id = bot.join_space(&name, &MEDIA).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    }
+    if cpu_limited {
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        participants[0]
+            .0
+            .send(pb::client_to_server_message::Message::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+                space_name: name,
+                user: Some(pb::SpaceUser { cpu_limited: true, ..Default::default() }),
+                update_mask: Some(prost_types::FieldMask { paths: vec!["cpuLimited".into()] }),
+            }))
+            .await
+            .unwrap();
+    }
+    for (_, inbox) in &mut participants {
+        let invited = inbox
+            .expect(WAIT, |m| match private_event(m) {
+                Some((_, Event::LivekitInvitationMessage(invite))) => Some(invite.server_url.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(invited, expected);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn missing_room_bbb_secret_never_uses_global_settings() {
     let (sent, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let base = serve(Router::new().route(

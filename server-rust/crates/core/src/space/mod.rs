@@ -53,9 +53,13 @@ pub struct Space {
 }
 
 impl Space {
+    pub fn has_media_properties(properties: &[String]) -> bool {
+        properties.iter().any(|p| MEDIA_PROPERTIES.contains(&p.as_str()))
+    }
+
     /// `id_prefix` must be unique per space instance (connection ids are derived from it).
     pub fn new(local_name: String, filter: FilterType, properties_to_sync: Vec<String>, id_prefix: String) -> Self {
-        let media = properties_to_sync.iter().any(|p| MEDIA_PROPERTIES.contains(&p.as_str()));
+        let media = Self::has_media_properties(&properties_to_sync);
         Self {
             local_name,
             filter,

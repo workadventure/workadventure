@@ -220,6 +220,11 @@ async fn a_slow_first_join_livekit_fetch_keeps_details_and_does_not_block_a_spac
     });
 
     let (mut alice, mut inbox) = bot(&server, "http://play.test/@/acme/world/lobby", "Alice", 100, 100).await;
+    let plain = alice.join_space("plain", &["showVoiceIndicator"]).await.unwrap();
+    tokio::select! {
+        _ = credentials_requested.notified() => panic!("plain spaces must not request LiveKit credentials"),
+        answer = inbox.expect(WAIT, answer_to(plain)) => assert!(matches!(answer.unwrap(), pb::answer_message::Answer::JoinSpaceAnswer(_))),
+    }
     let space_name = "slow-credentials-space";
     let alice_join_id = alice.join_space(space_name, &MEDIA).await.unwrap();
     tokio::time::timeout(WAIT, credentials_requested.notified()).await.unwrap();

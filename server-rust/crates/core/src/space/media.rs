@@ -69,13 +69,26 @@ impl crate::room::Clock for NoClock {
 }
 
 impl Space {
-    pub(super) fn wanted(&self) -> Option<Comm> {
+    /// A WebRTC space can reach the switching threshold before credentials are available.
+    pub fn needs_livekit(&self) -> bool {
         let n = self.members.len();
-        let cpu = self.media.switch_on_cpu && self.members.iter().any(|m| m.cpu_limited);
-        let needs_livekit = (self.media.auto_recording && n > 0) || n > self.media.max_webrtc || (cpu && n > 2);
+        self.comm == Comm::WebRtc
+            && ((self.media.auto_recording && n > 0) || n > self.media.max_webrtc || (n > 2 && self.cpu_limited()))
+    }
+
+    fn cpu_limited(&self) -> bool {
+        self.media.switch_on_cpu && self.members.iter().any(|m| m.cpu_limited)
+    }
+
+    pub(super) fn wanted(&self) -> Option<Comm> {
         match self.comm {
-            Comm::WebRtc if self.media.livekit && needs_livekit => Some(Comm::Livekit),
-            Comm::Livekit if n <= self.media.max_webrtc && !self.recording && !cpu && !self.media.auto_recording => {
+            Comm::WebRtc if self.media.livekit && self.needs_livekit() => Some(Comm::Livekit),
+            Comm::Livekit
+                if self.members.len() <= self.media.max_webrtc
+                    && !self.recording
+                    && !self.cpu_limited()
+                    && !self.media.auto_recording =>
+            {
                 Some(Comm::WebRtc)
             }
             _ => None,
