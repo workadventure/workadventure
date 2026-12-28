@@ -278,7 +278,10 @@ impl Wam {
     /// JSON Patch resolves paths against the parsed map, including defaults from the editor schema.
     pub fn into_patch_document(mut self) -> Value {
         for key in ["vendor", "metadata"] {
-            self.doc.entry(key).or_insert_with(|| json!({}));
+            let value = self.doc.entry(key).or_insert(Value::Null);
+            if value.is_null() || value == false || value.as_f64() == Some(0.0) || value == "" {
+                *value = json!({});
+            }
         }
         fn fill_room_defaults(item: &mut Value) {
             let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) else { return };

@@ -946,6 +946,38 @@ async fn a_wam_patch_is_read_like_body_parser_reads_json() {
     assert_eq!(invalid.text().await.unwrap(), "Invalid JSON body");
 }
 
+#[tokio::test]
+async fn patch_initializes_empty_vendor_data_and_keeps_existing_fields() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("wa-vendor-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let client = reqwest::Client::new();
+    for (i, vendor) in [json!(null), json!(false), json!(0), json!(""), json!({"other":17})].into_iter().enumerate() {
+        let file = dir.join(format!("{i}.wam"));
+        let map = json!({"version":"2.1.0","mapUrl":"./m.tmj","areas":[],"entities":{},"entityCollections":[],"vendor":vendor});
+        std::fs::write(&file, map.to_string()).unwrap();
+        let response = client
+            .patch(format!("{maps}/{i}.wam"))
+            .bearer_auth("t")
+            .json(&json!([{"op":"add","path":"/vendor/tags","value":["office"]}]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "vendor={vendor}");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(saved["vendor"]["tags"], json!(["office"]));
+        assert_eq!(saved["vendor"].get("other"), vendor.get("other"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn zip_validation_finishes_while_storage_writes_are_held() {
     let dir = std::env::temp_dir().join(format!("wa-rust-zip-lock-{}", std::process::id()));
