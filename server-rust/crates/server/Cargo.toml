@@ -23,6 +23,7 @@ livekit-protocol = "0.8"
 aws-credential-types = { version = "1", features = ["hardcoded-credentials"] }
 wa-proto.workspace = true
 axum.workspace = true
+tower-http = { version = "0.6", features = ["fs"] }
 base64 = "0.22"
 bytes.workspace = true
 brotli = "8.0.2"

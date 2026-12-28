@@ -80,7 +80,14 @@ fn api_version_of(html: &str) -> Option<&str> {
 /// Keeps the template up to date. Runs for the life of the process.
 pub async fn poll_template(state: AppState) {
     let Some(internal) = state.config.assets_internal_url.clone() else {
-        tracing::warn!("ASSETS_URL is not set: no front container to serve the page from");
+        if let Some(root) = &state.config.front_assets_directory {
+            match tokio::fs::read_to_string(root.join("index.html")).await {
+                Ok(html) => {
+                    state.front.install_template(&html, "");
+                }
+                Err(error) => tracing::error!(%error, "could not load local front template"),
+            }
+        }
         return;
     };
     // Without ASSETS_URL (ASSETS_INTERNAL_URL only), the assets stay on this origin and go through the proxy.

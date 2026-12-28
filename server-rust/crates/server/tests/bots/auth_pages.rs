@@ -469,3 +469,82 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
         assert_eq!(payload, json!({"playUri":room,"userIdentifier":"alice",(field):valid}));
     }
 }
+
+#[tokio::test]
+async fn local_front_serves_versioned_pages_and_cached_files_without_a_proxy() {
+    let dir = std::env::temp_dir().join(format!("wa-front-{}", uuid::Uuid::new_v4()));
+    let root = dir.join("dist/public");
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    std::fs::create_dir_all(root.join("static")).unwrap();
+    std::fs::write(
+        root.join("index.html"),
+        r#"<meta name="wa-api-version" content="test"><title>{{title}}</title><script src="./assets/app.js"></script>"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("assets/app.js"), "fixture").unwrap();
+    std::fs::write(root.join("static/icon.svg"), "<svg/>").unwrap();
+    std::fs::write(root.join("iframe_api.js"), "api").unwrap();
+    std::fs::write(root.join("robots.txt"), "robots").unwrap();
+    std::fs::write(root.join("ready"), "static file").unwrap();
+    std::fs::write(dir.join("outside.txt"), "outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("outside.txt"), root.join("static/link.txt")).unwrap();
+    for maps in [dir.clone(), root.clone(), root.join("uploads")] {
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("FRONT_ASSETS_DIRECTORY", root.to_str().unwrap()),
+            ("STORAGE_DIRECTORY", maps.to_str().unwrap()),
+        ];
+        let errors =
+            Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap_err();
+        assert!(errors.iter().any(|e| e.contains("directories overlap")));
+    }
+    let (bad_server, _, incompatible) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("FRONT_ASSETS_DIRECTORY", root.to_str().unwrap()),
+        ("API_VERSION_HASH", "other"),
+    ])
+    .await;
+    wa_server::front::poll_template(incompatible.clone()).await;
+    assert!(!incompatible.is_ready());
+    assert_eq!(reqwest::get(format!("{bad_server}/ready")).await.unwrap().status(), 503);
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("FRONT_ASSETS_DIRECTORY", root.to_str().unwrap()),
+        ("ASSETS_INTERNAL_URL", "http://127.0.0.1:1"),
+        ("API_VERSION_HASH", "test"),
+    ])
+    .await;
+    assert!(state.config.assets_internal_url.is_none());
+    assert!(!state.is_ready());
+    wa_server::front::poll_template(state.clone()).await;
+    assert!(state.is_ready());
+    assert_eq!(reqwest::get(format!("{server}/ready")).await.unwrap().text().await.unwrap(), "ready");
+    let client = reqwest::Client::new();
+    let page = client.get(format!("{server}/_/global/maps.test/map.json")).send().await.unwrap().text().await.unwrap();
+    assert!(page.contains("<title>WorkAdventure</title>") && page.contains(r#"src="/assets/app.js""#), "{page}");
+    for (path, lifetime, body) in [
+        ("assets/app.js?v=1", "public, max-age=31536000, immutable", "fixture"),
+        ("static/icon.svg", "public, max-age=86400", "<svg/>"),
+        ("iframe_api.js", "public, max-age=3600", "api"),
+        ("robots.txt", "public, max-age=3600", "robots"),
+    ] {
+        let url = format!("{server}/{path}");
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        assert_eq!(response.headers()["cache-control"], lifetime);
+        let tag = response.headers()["etag"].clone();
+        assert_eq!(response.text().await.unwrap(), body);
+        assert_eq!(client.get(&url).header("if-none-match", tag).send().await.unwrap().status(), 304);
+        let head = client.head(&url).send().await.unwrap();
+        assert_eq!(head.content_length().unwrap_or(0), 0);
+        assert_eq!(head.headers()["content-length"], body.len().to_string());
+    }
+    let partial = client.get(format!("{server}/assets/app.js")).header("range", "bytes=1-3").send().await.unwrap();
+    assert_eq!(partial.status(), 206);
+    assert_eq!(partial.text().await.unwrap(), "ixt");
+    for path in ["static/link.txt", "static/missing", "static/..%2f..%2foutside.txt", "%69ndex.html"] {
+        assert_eq!(client.get(format!("{server}/{path}")).send().await.unwrap().status(), 404, "{path}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

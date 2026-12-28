@@ -46,7 +46,7 @@ pub(super) async fn proxy(State(state): State<AppState>, request: Request) -> Re
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(internal) = &state.config.assets_internal_url else {
-        return StatusCode::NOT_FOUND.into_response();
+        return super::local::serve(State(state), request).await.into_response();
     };
     let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
     let mut upstream = state.http.request(request.method().clone(), format!("{internal}{path}"));

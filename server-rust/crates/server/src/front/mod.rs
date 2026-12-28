@@ -1,13 +1,14 @@
 //! What the browser asks before the WebSocket: the HTML page (FrontController), its assets (proxied to the
 //! `front` container), the map details, the anonymous login and the woka lists.
 //!
-//! The page template is the front container's index.html (RemoteFrontAssets): polled with its ETag every 2 s
+//! Read a local build once or poll the front container with its ETag every 2 s
 //! until loaded, then every 30 s.
 
 mod assets;
 mod auth;
 mod catalog;
 mod env;
+mod local;
 mod meta;
 mod proxy;
 
@@ -53,7 +54,7 @@ pub fn routes() -> Router<AppState> {
     for file in ["/iframe_api.js", "/iframe_api.js.map", "/service-worker-prod.js"] {
         router = router.route(file, any(proxy::proxy));
     }
-    router
+    router.fallback(local::serve)
 }
 
 #[cfg(test)]

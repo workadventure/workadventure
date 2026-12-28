@@ -161,9 +161,10 @@ impl AppState {
         self.recording_shutdown.closed().await;
     }
 
-    /// Ready once the page can be served (when a front container is configured).
+    /// A configured frontend must have a compatible template before the server is ready.
     pub fn is_ready(&self) -> bool {
-        self.config.assets_internal_url.is_none() || self.front.is_ready()
+        (self.config.assets_internal_url.is_none() && self.config.front_assets_directory.is_none())
+            || self.front.is_ready()
     }
 }
 

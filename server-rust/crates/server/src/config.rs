@@ -3,6 +3,7 @@
 //! services (API_URL, GRPC_PORT...) are accepted and ignored.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wa_core::viewer_budget::ViewerLimits;
@@ -79,6 +80,7 @@ pub struct Config {
     pub pusher_url: String,
     pub assets_url: Option<String>,
     pub assets_internal_url: Option<String>,
+    pub front_assets_directory: Option<PathBuf>,
     pub start_room_url: String,
     /// BYPASS_APP, or BYPASS_PWA when BYPASS_APP is unset, or false.
     pub bypass_app: bool,
@@ -267,7 +269,48 @@ impl MapAuth {
     }
 }
 
+/// Map storage creates missing directories on upload. Resolve existing ancestors before
+/// comparing the paths so a symlink or a missing child cannot hide overlapping roots.
+fn storage_path(storage: &Path) -> std::io::Result<PathBuf> {
+    let path = std::path::absolute(storage)?;
+    for ancestor in path.ancestors() {
+        match ancestor.canonicalize() {
+            Ok(parent) => {
+                let suffix = path.strip_prefix(ancestor).expect("ancestor");
+                if suffix.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+                    return Err(std::io::Error::other("ambiguous storage path"));
+                }
+                return Ok(parent.join(suffix));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::other("cannot resolve storage path"))
+}
+
 impl Config {
+    fn local_front(&self) -> std::io::Result<Option<PathBuf>> {
+        if self.assets_url.is_some() {
+            return Ok(None);
+        }
+        let root = match self.raw.get("FRONT_ASSETS_DIRECTORY").filter(|s| !s.is_empty()) {
+            Some(path) => Path::new(path),
+            None if Path::new("dist/public/index.html").is_file() => Path::new("dist/public"),
+            None => return Ok(None),
+        }
+        .canonicalize()?;
+        let index = root.join("index.html");
+        if !index.is_file() || index.canonicalize()? != index {
+            return Err(std::io::Error::other("expected a regular index.html"));
+        }
+        let maps = storage_path(self.storage_directory.as_ref())?;
+        if maps.starts_with(&root) || root.starts_with(&maps) {
+            return Err(std::io::Error::other("frontend and writable map directories overlap"));
+        }
+        Ok(Some(root))
+    }
+
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
         let http_port = match env.str("SERVER_HTTP_PORT") {
@@ -323,7 +366,8 @@ impl Config {
         if cpu_overheat_threshold == 0 {
             env.errors.push("CPU_OVERHEAT_THRESHOLD: expected a positive integer".into());
         }
-        let config = Config {
+        let mut config = Config {
+            front_assets_directory: None,
             http_port,
             prometheus_port: if prometheus_port == http_port { 0 } else { prometheus_port },
             prometheus_token: env.str("PROMETHEUS_AUTHORIZATION_TOKEN"),
@@ -385,6 +429,14 @@ impl Config {
             posthog_replay_sample_rate,
             raw: env.vars.clone(),
         };
+        match config.local_front() {
+            Ok(Some(root)) => {
+                config.front_assets_directory = Some(root);
+                config.assets_internal_url = None;
+            }
+            Ok(None) => {}
+            Err(error) => env.errors.push(format!("FRONT_ASSETS_DIRECTORY: {error}")),
+        }
         if env.errors.is_empty() { Ok(config) } else { Err(env.errors) }
     }
 }
