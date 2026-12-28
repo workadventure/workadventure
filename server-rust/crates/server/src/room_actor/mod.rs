@@ -1007,9 +1007,10 @@ impl RoomActor {
         let at = (f64::from(request.position.x), f64::from(request.position.y));
         let from =
             request.profile.tab_id.as_deref().and_then(|tab| self.room.position_of_tab(&request.profile.uuid, tab));
-        let changes = self.variables.moved(from, Some(at));
-        let current = self
-            .variables
+        // Stage occupancy too: crossing a boundary can unlock an area or change its capacity flag.
+        let mut areas = self.variables.clone();
+        let changes = areas.moved(from, Some(at));
+        let current = areas
             .all()
             .map(|((area, property, key), value)| pb::AreaPropertyVariableMessage {
                 area_id: area.clone(),
@@ -1025,31 +1026,42 @@ impl RoomActor {
             .map(|(name, value)| pb::VariableMessage { name, value })
             .collect();
         self.loading.retain(|s| !Arc::ptr_eq(s, &session));
-        let joining = session.clone();
-        let joined = self.room.join(
-            request,
-            &mut Fanout {
-                sessions: &mut self.sessions,
-                joining: Some(session.clone()),
-                variables: current,
-                room_variables: readable,
-                items: self
-                    .items
-                    .iter()
-                    .map(|(id, state)| pb::ItemStateMessage { item_id: *id, state_json: state.clone() })
-                    .collect(),
-                player_variables: snapshot,
-            },
-        );
-        // A cancelled join or a rejected snapshot never hands the saved state to a player.
-        if joining.joined_at().is_some() {
-            self.api_hold = None;
-        }
+        let mut fanout = Fanout { sessions: &mut self.sessions, joining: Some(session.clone()) };
+        let Some(joined) = self.room.try_join(request, &mut fanout, |id, req| {
+            session.complete_join(
+                id,
+                wire::direct(pb::server_to_client_message::Message::RoomJoinedMessage(pb::RoomJoinedMessage {
+                    current_user_id: id,
+                    character_textures: wire::textures_to(&req.profile.textures),
+                    companion_texture: req
+                        .profile
+                        .companion
+                        .as_ref()
+                        .map(|c| pb::CompanionTextureMessage { url: c.url.clone(), id: c.id.clone() }),
+                    can_edit: req.profile.can_edit,
+                    activated_invite_user: session.info.activated_invite_user,
+                    user_room_token: session.info.user_room_token.clone(),
+                    area_property_variable: current,
+                    variable: readable,
+                    item: self
+                        .items
+                        .iter()
+                        .map(|(id, state)| pb::ItemStateMessage { item_id: *id, state_json: state.clone() })
+                        .collect(),
+                    player_variable: snapshot,
+                    applications: session.info.applications.clone(),
+                })),
+            )
+        }) else {
+            return;
+        };
+        self.variables = areas;
+        self.api_hold = None;
         if let Some(owner) = player_variables {
             self.owners.insert(joined.user_id, owner);
         }
         if let Some(warning) = self.map_warning {
-            joining.push(wire::sub(pb::sub_message::Message::ErrorMessage(pb::ErrorMessage {
+            session.push(wire::sub(pb::sub_message::Message::ErrorMessage(pb::ErrorMessage {
                 message: warning.to_owned(),
             })));
         }

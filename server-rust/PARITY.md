@@ -495,6 +495,10 @@ drops both reply channels and disconnects the last player with retention disable
 
 The room releases its API hold when a joining session accepts the initial snapshot.
 A cancelled join or a full outgoing queue leaves the original deadline intact.
+The room also keeps the active tab and its area occupancy until the replacement
+queues its snapshot. A rejected attempt emits no presence events and claims no
+user ID. `a_rejected_reconnection_keeps_the_active_tab` exercises a failed
+replacement followed by a successful retry.
 `only_a_completed_join_takes_over_a_room_api_save` covers both failures and checks
 that a successful join followed by departure still releases the room.
 

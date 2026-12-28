@@ -658,6 +658,12 @@ fn a_new_connection_from_the_same_tab_replaces_the_old_one() {
     assert!(!first.duplicate);
     let other_tab = room.join(req("t2"), &mut log);
     assert!(other_tab.duplicate);
+    log.take();
+    assert!(room.try_join(req("t1"), &mut log, |_, _| false).is_none());
+    assert!(log.take().is_empty());
+    assert!(room.user(first.user_id).is_some());
+    assert_eq!(room.user_count(), 2);
+
     let again = room.join(req("t1"), &mut log);
     assert_eq!(again.replaced, Some(first.user_id));
     assert_eq!(room.user_count(), 2);

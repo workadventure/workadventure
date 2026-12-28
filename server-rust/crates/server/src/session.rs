@@ -167,12 +167,14 @@ impl Session {
     }
 
     /// Publish the room snapshot before the logic task can answer the next client frame.
-    pub(crate) fn complete_join(&self, id: UserId, snapshot: Frame) {
-        let _ = self.user_id.set(id);
-        if self.outbox.push(snapshot).is_ok() {
-            let _ = self.joined_at.set(crate::redis_store::now_ms());
-            self.joined.notify_one();
+    pub(crate) fn complete_join(&self, id: UserId, snapshot: Frame) -> bool {
+        if self.outbox.push(snapshot).is_err() {
+            return false;
         }
+        let _ = self.user_id.set(id);
+        let _ = self.joined_at.set(crate::redis_store::now_ms());
+        self.joined.notify_one();
+        true
     }
 
     pub fn joined_at(&self) -> Option<u64> {
@@ -671,22 +673,73 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_room_snapshot_preserves_the_leave_id_without_completing_the_join() {
+    fn a_rejected_room_snapshot_never_claims_a_user_id() {
         use futures_util::FutureExt;
 
         let (session, _commands, _ended) = test_session(BatchTiming::DEFAULT);
         session.end();
-        session.complete_join(42, Frame::RoomSnapshot(Bytes::new()));
-        assert_eq!(session.user_id(), Some(42));
+        assert!(!session.complete_join(42, Frame::RoomSnapshot(Bytes::new())));
+        assert!(session.user_id().is_none());
         assert!(session.joined_at().is_none());
         assert!(session.joined.notified().now_or_never().is_none());
+    }
+
+    fn join_tab(session: &Arc<Session>) -> crate::room_actor::RoomCmd {
+        use crate::room_actor::RoomCmd;
+        use wa_core::{geometry::Viewport, room::JoinRequest};
+        RoomCmd::Join {
+            session: session.clone(),
+            request: JoinRequest {
+                profile: wa_core::user::Profile { tab_id: Some("tab".into()), ..Default::default() },
+                position: Default::default(),
+                availability: Default::default(),
+                viewport: Viewport { left: 0, top: 0, right: 640, bottom: 480 },
+                chat_id: None,
+                variables: Default::default(),
+            },
+            player_variables: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_reconnection_keeps_the_active_tab() {
+        use crate::config::{Config, Env};
+        use crate::room_actor::{RoomApiCmd, RoomCmd, get_or_spawn};
+
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let state = crate::AppState::new(config);
+        let room = get_or_spawn(&state, "http://play.test/~/maps/tab.wam");
+        let (active, _commands, _ended) = test_session(BatchTiming::DEFAULT);
+        let (failed, _commands2, _ended2) = test_session(BatchTiming::DEFAULT);
+        for _ in 0..Limits::default().max_frames {
+            failed.outbox.push(Frame::Direct(Bytes::new())).unwrap();
+        }
+        room.send(join_tab(&active)).await.unwrap();
+        room.send(join_tab(&failed)).await.unwrap();
+        let fence = async || {
+            let (reply, read) = oneshot::channel();
+            room.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
+            read.await.unwrap();
+        };
+        fence().await;
+        assert!(active.joined_at().is_some());
+        assert!(!active.is_disconnecting());
+        assert!(failed.user_id().is_none());
+
+        let (retry, _commands3, _ended3) = test_session(BatchTiming::DEFAULT);
+        room.send(join_tab(&retry)).await.unwrap();
+        room.send(RoomCmd::Leave { session: failed }).await.unwrap();
+        fence().await;
+        assert!(active.is_disconnecting());
+        assert!(retry.joined_at().is_some());
+        assert!(!retry.is_disconnecting());
+        room.send(RoomCmd::Leave { session: retry }).await.unwrap();
     }
 
     #[tokio::test]
     async fn only_a_completed_join_takes_over_a_room_api_save() {
         use crate::config::{Config, Env};
         use crate::room_actor::{RoomApiCmd, RoomCmd, get_or_spawn};
-        use wa_core::{geometry::Viewport, room::JoinRequest};
 
         let url = "http://play.test/~/maps/room-api.wam";
         enum Join {
@@ -720,26 +773,13 @@ mod tests {
                 }
                 Join::Completed => {}
             }
-            room.send(RoomCmd::Join {
-                session: session.clone(),
-                request: JoinRequest {
-                    profile: Default::default(),
-                    position: Default::default(),
-                    availability: Default::default(),
-                    viewport: Viewport { left: 0, top: 0, right: 640, bottom: 480 },
-                    chat_id: None,
-                    variables: Default::default(),
-                },
-                player_variables: None,
-            })
-            .await
-            .unwrap();
+            room.send(join_tab(&session)).await.unwrap();
             room.send(RoomCmd::Leave { session: session.clone() }).await.unwrap();
             // Wait for the actor to process both commands before releasing the test handle.
             let (reply, read) = oneshot::channel();
             room.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
             assert_eq!(read.await.unwrap().as_deref(), Some("7"));
-            assert_eq!(session.user_id().is_none(), matches!(outcome, Join::Cancelled));
+            assert_eq!(session.user_id().is_some(), matches!(outcome, Join::Completed));
             let completed = matches!(outcome, Join::Completed);
             assert_eq!(session.joined_at().is_some(), completed);
             drop(room);

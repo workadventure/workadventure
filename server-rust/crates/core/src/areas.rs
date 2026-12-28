@@ -25,7 +25,7 @@ impl Tracked {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct AreaVariables {
     values: BTreeMap<VarKey, String>,
     tracked: Vec<Tracked>,

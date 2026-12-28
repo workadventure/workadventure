@@ -22,26 +22,11 @@ fn details_frame(user_id: UserId, change: &DetailsChange) -> Frame {
 pub(super) struct Fanout<'a> {
     pub(super) sessions: &'a mut Sessions,
     pub(super) joining: Option<Arc<Session>>,
-    /// The area variables a joining user gets in roomJoinedMessage.
-    pub(super) variables: Vec<pb::AreaPropertyVariableMessage>,
-    /// The room variables it may read.
-    pub(super) room_variables: Vec<pb::VariableMessage>,
-    /// The items' last states.
-    pub(super) items: Vec<pb::ItemStateMessage>,
-    /// The joining player's own variables.
-    pub(super) player_variables: Vec<pb::VariableMessage>,
 }
 
 impl<'a> Fanout<'a> {
     pub(super) fn new(sessions: &'a mut Sessions) -> Self {
-        Self {
-            sessions,
-            joining: None,
-            variables: Vec::new(),
-            room_variables: Vec::new(),
-            items: Vec::new(),
-            player_variables: Vec::new(),
-        }
+        Self { sessions, joining: None }
     }
 
     pub(super) fn variables(&self, changes: Vec<(VarKey, String)>) {
@@ -72,26 +57,6 @@ impl Sink for Fanout<'_> {
         let frame = match event {
             Event::RoomJoined(user) => {
                 if let Some(session) = self.joining.take() {
-                    session.complete_join(
-                        user.id,
-                        wire::direct(Top::RoomJoinedMessage(pb::RoomJoinedMessage {
-                            current_user_id: user.id,
-                            character_textures: wire::textures_to(&user.profile.textures),
-                            companion_texture: user
-                                .profile
-                                .companion
-                                .as_ref()
-                                .map(|c| pb::CompanionTextureMessage { url: c.url.clone(), id: c.id.clone() }),
-                            can_edit: user.profile.can_edit,
-                            activated_invite_user: session.info.activated_invite_user,
-                            user_room_token: session.info.user_room_token.clone(),
-                            area_property_variable: std::mem::take(&mut self.variables),
-                            variable: std::mem::take(&mut self.room_variables),
-                            item: std::mem::take(&mut self.items),
-                            player_variable: std::mem::take(&mut self.player_variables),
-                            applications: session.info.applications.clone(),
-                        })),
-                    );
                     self.sessions.insert(user.id, session);
                 }
                 return;

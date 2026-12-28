@@ -218,6 +218,22 @@ impl Room {
 
     /// A player enters the room. They get `RoomJoined`, then what their viewport shows, then their bubble.
     pub fn join(&mut self, req: JoinRequest, sink: &mut impl Sink) -> Joined {
+        self.try_join(req, sink, |_, _| true).expect("unconditional admission")
+    }
+
+    /// Admit the snapshot before replacing a tab or notifying any observers.
+    pub fn try_join(
+        &mut self,
+        req: JoinRequest,
+        sink: &mut impl Sink,
+        admit: impl FnOnce(UserId, &JoinRequest) -> bool,
+    ) -> Option<Joined> {
+        // Ids start at 2, like the back.
+        let id = self.next_user_id + 1;
+        if !admit(id, &req) {
+            return None;
+        }
+        self.next_user_id = id;
         let tab_key = req.profile.tab_id.clone().map(|tab| (req.profile.uuid.clone(), tab));
         let replaced = tab_key.as_ref().and_then(|k| self.users_by_tab.get(k).copied());
         if let Some(old) = replaced {
@@ -225,9 +241,6 @@ impl Room {
         }
         let duplicate = self.users_by_uuid.get(&req.profile.uuid).is_some_and(|s| !s.is_empty());
 
-        // Ids start at 2, like the back.
-        self.next_user_id += 1;
-        let id = self.next_user_id;
         let zone = zone_of(f64::from(req.position.x), f64::from(req.position.y));
         let user = User {
             id,
@@ -259,7 +272,7 @@ impl Room {
         self.notify_user_entered(id, None, sink);
         self.set_viewport(id, req.viewport, sink);
         self.update_user_group(id, sink);
-        Joined { user_id: id, replaced, duplicate }
+        Some(Joined { user_id: id, replaced, duplicate })
     }
 
     pub fn confirm_follow(&mut self, follower: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
