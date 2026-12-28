@@ -1679,6 +1679,69 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+async fn upload_map_archive(http: &reqwest::Client, maps: &str, name: &str, content: &str) -> reqwest::Response {
+    let zip = zip_of(&[(name, content)]);
+    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&zip);
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    http.post(format!("{maps}/upload"))
+        .bearer_auth("t")
+        .header("content-type", "multipart/form-data; boundary=XyZ")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn invalid_wam_reports_all_fields_in_schema_order_without_overwriting_the_map() {
+    let dir = std::env::temp_dir().join(format!("wa-wam-errors-{}", uuid::Uuid::new_v4()));
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    use serde_json::json;
+    let url = format!("{maps}/scene.wam");
+    let original = json!({"version":"2.1.0","mapUrl":"./scene.tmj","areas":[],"entities":{},"entityCollections":[]});
+    http.put(&url).bearer_auth("t").json(&original).send().await.unwrap().error_for_status().unwrap();
+    let before = state.storage.generation("scene.wam");
+    let mut invalid = original.clone();
+    invalid["mapUrl"] = json!(2);
+    invalid["entities"] = json!({"desk":{"x":1,"y":false,"prefabRef":{"id":1}}});
+    invalid["areas"] = json!([{"x":0,"y":0,"width":32,"height":32,"id":"a","visible":true,"name":"A",
+        "properties":[{"id":"s","type":"highlight","opacity":2}]}]);
+    invalid["settings"] = json!({"megaphone":{"rights":[42]}});
+    invalid["metadata"] = json!({"name":false});
+    let details = concat!(
+        "Code: invalid_type ~ Path: mapUrl ~ Message: Expected string, received number | ",
+        "Code: invalid_type ~ Path: entities.desk.y ~ Message: Expected number, received boolean | ",
+        "Code: invalid_type ~ Path: entities.desk.prefabRef.collectionName ~ Message: Required | ",
+        "Code: invalid_type ~ Path: entities.desk.prefabRef.id ~ Message: Expected string, received number | ",
+        "Code: too_big ~ Path: areas[0].properties[0].opacity ~ Message: Number must be less than or equal to 1 | ",
+        "Code: invalid_type ~ Path: settings.megaphone.enabled ~ Message: Required | ",
+        "Code: invalid_type ~ Path: settings.megaphone.rights[0] ~ Message: Expected string, received number | ",
+        "Code: invalid_type ~ Path: metadata.name ~ Message: Expected string, received boolean"
+    );
+    let expected = json!({"map":[{"type":"error","message":"Invalid WAM file format.","details":details}]});
+    let patch = json!([{"op":"replace","path":"","value":invalid}]);
+    for request in [http.put(&url).json(&invalid), http.patch(&url).json(&patch)] {
+        let response = request.bearer_auth("t").send().await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.json::<serde_json::Value>().await.unwrap(), expected);
+    }
+    let upload = upload_map_archive(&http, &maps, "scene.wam", &invalid.to_string()).await;
+    assert_eq!(upload.status(), 400);
+    assert_eq!(upload.json::<serde_json::Value>().await.unwrap()["scene.wam"], expected);
+    assert_eq!(state.storage.generation("scene.wam"), before);
+    let saved = std::fs::read(dir.join("scene.wam")).unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors() {
     let dir = std::env::temp_dir().join(format!("wa-map-entities-{}", uuid::Uuid::new_v4()));
@@ -1723,18 +1786,7 @@ async fn invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors() {
         )
     );
 
-    let zip = zip_of(&[("scene.tmj", &map.to_string())]);
-    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
-    body.extend_from_slice(&zip);
-    body.extend_from_slice(b"\r\n--XyZ--\r\n");
-    let upload = http
-        .post(format!("{maps}/upload"))
-        .bearer_auth("t")
-        .header("content-type", "multipart/form-data; boundary=XyZ")
-        .body(body)
-        .send()
-        .await
-        .unwrap();
+    let upload = upload_map_archive(&http, &maps, "scene.tmj", &map.to_string()).await;
     assert_eq!(upload.status(), 400);
     assert_eq!(upload.json::<serde_json::Value>().await.unwrap()["scene.tmj"], errors);
     assert_eq!(state.storage.generation("scene.tmj"), before);

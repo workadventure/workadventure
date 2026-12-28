@@ -364,7 +364,7 @@ fn a_command_that_breaks_the_file_is_refused_and_changes_nothing() {
     let before = doc(&w);
     let broken = Edit::ModifyArea { id: "workshop".into(), fields: obj(json!({"width": "wide"})), properties: None };
     let refused = w.apply("c1", broken, ADMIN).unwrap_err();
-    assert!(refused.contains("must be a number"), "{refused}");
+    assert_eq!(refused, "Code: invalid_type ~ Path: areas[0].width ~ Message: Expected number, received string");
     assert_eq!(doc(&w), before);
     assert_eq!(w.last_command_id(), None);
 }

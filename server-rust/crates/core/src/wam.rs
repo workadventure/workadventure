@@ -253,6 +253,14 @@ pub struct Wam {
     doc: Map<String, Value>,
 }
 
+/// Object.entries visits array indices first and other keys in insertion order.
+pub(super) fn entity_entries(entities: &Map<String, Value>) -> impl DoubleEndedIterator<Item = (&String, &Value)> {
+    let mut entries: Vec<_> = entities.iter().collect();
+    entries
+        .sort_by_key(|(key, _)| key.parse::<u32>().ok().filter(|index| index.to_string() == **key).unwrap_or(u32::MAX));
+    entries.into_iter()
+}
+
 impl Wam {
     /// Reads a file as map-storage loads it: migrated to the latest version.
     pub fn parse(bytes: &[u8]) -> Option<Wam> {
@@ -375,13 +383,13 @@ impl Wam {
         self.doc.get("settings")
     }
 
-    // Object.values visits array indices first and all other keys in insertion order.
     fn meeting_entities(&self) -> impl DoubleEndedIterator<Item = &Value> {
-        let mut entities: Vec<_> = self.doc.get("entities").and_then(Value::as_object).into_iter().flatten().collect();
-        entities.sort_by_key(|(key, _)| {
-            key.parse::<u32>().ok().filter(|index| index.to_string() == **key).unwrap_or(u32::MAX)
-        });
-        entities.into_iter().map(|(_, entity)| entity)
+        self.doc
+            .get("entities")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(entity_entries)
+            .map(|(_, entity)| entity)
     }
 
     /// WAM registrations override Tiled ones. The last matching area or entity wins.
@@ -641,51 +649,7 @@ impl Wam {
     /// fields pass, as zod strips them rather than refuses them.
     /// Properties are checked against their schemas (wam_properties).
     pub fn check(&self) -> Result<(), String> {
-        let d = &self.doc;
-        let text = |v: &Value, what: &str| if v.is_string() { Ok(()) } else { Err(format!("{what} must be a string")) };
-        let number =
-            |v: &Value, what: &str| if v.is_number() { Ok(()) } else { Err(format!("{what} must be a number")) };
-        let property_list = |v: &Value, what: &str| -> Result<(), String> {
-            for (i, p) in v.as_array().ok_or(format!("{what}.properties must be an array"))?.iter().enumerate() {
-                crate::wam_properties::check(p, false, &format!("{what}.properties[{i}]"))?;
-            }
-            Ok(())
-        };
-        text(d.get("version").unwrap_or(&Value::Null), "version")?;
-        text(d.get("mapUrl").unwrap_or(&Value::Null), "mapUrl")?;
-        for (i, a) in d.get("areas").and_then(Value::as_array).ok_or("areas must be an array")?.iter().enumerate() {
-            let what = format!("areas[{i}]");
-            text(&a["id"], &format!("{what}.id"))?;
-            text(&a["name"], &format!("{what}.name"))?;
-            for k in ["x", "y", "width", "height"] {
-                number(&a[k], &format!("{what}.{k}"))?;
-            }
-            if !a["visible"].is_boolean() {
-                return Err(format!("{what}.visible must be a boolean"));
-            }
-            property_list(&a["properties"], &what)?;
-        }
-        for (id, e) in d.get("entities").and_then(Value::as_object).ok_or("entities must be an object")? {
-            crate::wam_properties::check_entity(e, &format!("entities.{id}"))?;
-        }
-        let collections =
-            d.get("entityCollections").and_then(Value::as_array).ok_or("entityCollections must be an array")?;
-        for (i, c) in collections.iter().enumerate() {
-            text(&c["url"], &format!("entityCollections[{i}].url"))?;
-            if !matches!(c["type"].as_str(), Some("file" | "marketplace")) {
-                return Err(format!("entityCollections[{i}].type is invalid"));
-            }
-        }
-        if let Some(id) = d.get("lastCommandId") {
-            text(id, "lastCommandId")?;
-        }
-        if let Some(settings) = d.get("settings") {
-            crate::wam_properties::check_settings(settings)?;
-        }
-        if let Some(metadata) = d.get("metadata") {
-            crate::wam_properties::check_metadata(metadata)?;
-        }
-        Ok(())
+        crate::wam_properties::check_wam(&self.doc)
     }
 
     fn entities_mut(&mut self) -> &mut Map<String, Value> {

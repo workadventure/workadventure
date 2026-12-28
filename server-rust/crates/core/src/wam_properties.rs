@@ -111,49 +111,62 @@ const ENTITY_PROPERTIES: &[(&str, Fields)] = &[
     ("livekitRoomProperty", LIVEKIT),
 ];
 
-/// Every entity property except its description is also available on areas.
-fn fields(kind: &str, entity: bool) -> Option<Fields> {
-    if let Some((_, schema)) = ENTITY_PROPERTIES.iter().find(|(name, _)| *name == kind) {
-        return (entity || kind != "entityDescriptionProperties").then_some(*schema);
-    }
-    if entity {
-        return None;
-    }
-    Some(match kind {
-        "start" => &[("isDefault", Bool, false)],
-        "exit" => &[("url", Str, true), ("areaName", Str, true)],
-        "focusable" => &[("zoom_margin", Num, false)],
-        "highlight" => &[
+const AREA_PROPERTIES: &[(&str, Fields)] = &[
+    ("start", &[("isDefault", Bool, false)]),
+    ("exit", &[("url", Str, true), ("areaName", Str, true)]),
+    ("focusable", &[("zoom_margin", Num, false)]),
+    (
+        "highlight",
+        &[
             ("opacity", Range(0.0, 1.0), false),
             ("gradientWidth", Range(0.0, INF), false),
             ("duration", Num, false),
             ("color", Str, false),
         ],
-        "silent" => &[],
-        "speakerMegaphone" => &[("name", Str, true), ("chatEnabled", Bool, false), ("seeAttendees", Bool, false)],
-        "listenerMegaphone" => &[
+    ),
+    ("silent", &[]),
+    ("jitsiRoomProperty", JITSI),
+    ("playAudio", PLAY_AUDIO),
+    ("openWebsite", OPEN_WEBSITE),
+    ("openFile", OPEN_FILE),
+    ("speakerMegaphone", &[("name", Str, true), ("chatEnabled", Bool, false), ("seeAttendees", Bool, false)]),
+    (
+        "listenerMegaphone",
+        &[
             ("speakerZoneName", Str, true),
             ("chatEnabled", Bool, false),
             ("allowTalking", Bool, false),
             ("raiseHandEnabled", Bool, false),
             ("waitingLink", Str, false),
         ],
-        "areaDescriptionProperties" => DESCRIPTION,
-        "restrictedRightsPropertyData" => &[("writeTags", Strs, false), ("readTags", Strs, false)],
-        "personalAreaPropertyData" => {
-            &[("accessClaimMode", ClaimMode, true), ("allowedTags", Strs, false), ("ownerId", StrOrNull, true)]
-        }
-        "extensionModule" => &[("subtype", Str, true), ("data", Any, false)],
-        "matrixRoomPropertyData" => &[
+    ),
+    ("areaDescriptionProperties", DESCRIPTION),
+    ("restrictedRightsPropertyData", &[("writeTags", Strs, false), ("readTags", Strs, false)]),
+    (
+        "personalAreaPropertyData",
+        &[("accessClaimMode", ClaimMode, true), ("allowedTags", Strs, false), ("ownerId", StrOrNull, true)],
+    ),
+    ("extensionModule", &[("subtype", Str, true), ("data", Any, false)]),
+    (
+        "matrixRoomPropertyData",
+        &[
+            ("serverData", MATRIX_SERVER_DATA, false),
             ("shouldOpenAutomatically", Bool, true),
             ("displayName", Str, true),
-            ("serverData", MATRIX_SERVER_DATA, false),
         ],
-        "tooltipPropertyData" => &[("content", Str, true), ("duration", Num, false)],
-        "maxUsersInAreaPropertyData" => &[("maxUsers", RangeOrNull(0.0, INF), false)],
-        "lockableAreaPropertyData" => &[("allowedTags", Strs, false)],
-        _ => return None,
-    })
+    ),
+    ("tooltipPropertyData", &[("content", Str, true), ("duration", Num, false)]),
+    ("livekitRoomProperty", LIVEKIT),
+    ("maxUsersInAreaPropertyData", &[("maxUsers", RangeOrNull(0.0, INF), false)]),
+    ("lockableAreaPropertyData", &[("allowedTags", Strs, false)]),
+];
+
+fn properties(entity: bool) -> &'static [(&'static str, Fields)] {
+    if entity { ENTITY_PROPERTIES } else { AREA_PROPERTIES }
+}
+
+fn fields(kind: &str, entity: bool) -> Option<Fields> {
+    properties(entity).iter().find(|(name, _)| *name == kind).map(|(_, schema)| *schema)
 }
 
 fn fits(v: &Value, kind: Kind) -> bool {
@@ -264,27 +277,37 @@ fn check_fields(p: &Value, what: &str, fields: Fields) -> Result<(), String> {
 const ENTITY_POSITION: Fields = &[("x", Num, true), ("y", Num, true), ("name", Str, false)];
 const PREFAB_REF: Fields = &[("collectionName", Str, true), ("id", Str, true)];
 
-/// Fields shared by WAMEntityData and the full Tiled EntityData.
-pub(crate) fn check_entity(entity: &Value, path: &str) -> Result<(), String> {
-    check_fields(entity, path, ENTITY_POSITION)?;
-    check_fields(&entity["prefabRef"], &format!("{path}.prefabRef"), PREFAB_REF)?;
-    if let Some(properties) = entity.get("properties") {
-        for (i, p) in
-            properties.as_array().ok_or_else(|| format!("{path}.properties must be an array"))?.iter().enumerate()
-        {
-            check(p, true, &format!("{path}.properties[{i}]"))?;
-        }
-    }
-    Ok(())
+enum Format {
+    Tiled,
+    Wam,
 }
 
-/// MapValidator groups all field errors by entity index.
-#[derive(Default)]
-struct EntityIssues(Vec<String>);
+struct Issues {
+    format: Format,
+    errors: Vec<String>,
+}
 
-impl EntityIssues {
+impl Issues {
+    fn issue(&mut self, path: &str, code: &str, reason: &str) {
+        self.errors.push(match self.format {
+            Format::Tiled => format!(r#"For field "{path}": {reason}"#),
+            Format::Wam => format!("Code: {code} ~ Path: {path} ~ Message: {reason}"),
+        });
+    }
+
     fn report(&mut self, path: &str, reason: &str) {
-        self.0.push(format!(r#"For field "{path}": {reason}"#));
+        self.issue(path, "invalid_type", reason);
+    }
+
+    fn finish(self) -> Result<(), String> {
+        if self.errors.is_empty() {
+            return Ok(());
+        }
+        let separator = match self.format {
+            Format::Tiled => ",",
+            Format::Wam => " | ",
+        };
+        Err(self.errors.join(separator))
     }
 
     fn object(&mut self, path: &str, value: Option<&Value>, validate: impl FnOnce(&mut Self, &Value)) {
@@ -301,7 +324,11 @@ impl EntityIssues {
             return;
         };
         for (i, item) in items.iter().enumerate() {
-            validate(self, &format!("{path}.{i}"), item);
+            let key = match self.format {
+                Format::Tiled => format!("{path}.{i}"),
+                Format::Wam => format!("{path}[{i}]"),
+            };
+            validate(self, &key, item);
         }
     }
 
@@ -324,9 +351,9 @@ impl EntityIssues {
                 Range(min, max) | RangeOrNull(min, max) => match value.as_f64() {
                     None => self.report(&field, &expected("number", value)),
                     Some(n) if n < min => {
-                        self.report(&field, &format!("Number must be greater than or equal to {min}"))
+                        self.issue(&field, "too_small", &format!("Number must be greater than or equal to {min}"))
                     }
-                    Some(_) => self.report(&field, &format!("Number must be less than or equal to {max}")),
+                    Some(_) => self.issue(&field, "too_big", &format!("Number must be less than or equal to {max}")),
                 },
                 Object(nested) => self.object(&field, Some(value), |issues, v| issues.fields(&field, v, nested)),
                 Strs => self.items(&field, value, |issues, key, tag| {
@@ -334,7 +361,15 @@ impl EntityIssues {
                         issues.report(key, &expected("string", tag));
                     }
                 }),
-                _ => self.report(&field, "Invalid input"),
+                ClaimMode => match value.as_str() {
+                    Some(v) => self.issue(
+                        &field,
+                        "invalid_enum_value",
+                        &format!("Invalid enum value. Expected 'dynamic' | 'static', received '{v}'"),
+                    ),
+                    None => self.report(&field, &expected("'dynamic' | 'static'", value)),
+                },
+                _ => self.issue(&field, "invalid_union", "Invalid input"),
             }
         }
     }
@@ -368,10 +403,14 @@ impl EntityIssues {
         self.fields(path, prefab, &[("depthOffset", Num, false), ("ownerId", Str, false)]);
     }
 
-    fn property(&mut self, path: &str, property: &Value) {
-        let Some(schema) = property["type"].as_str().and_then(|kind| fields(kind, true)) else {
-            let choices = ENTITY_PROPERTIES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("' | '");
-            self.report(&format!("{path}.type"), &format!("Invalid discriminator value. Expected '{choices}'"));
+    fn property(&mut self, path: &str, property: &Value, entity: bool) {
+        let Some(schema) = property["type"].as_str().and_then(|kind| fields(kind, entity)) else {
+            let choices = properties(entity).iter().map(|(name, _)| *name).collect::<Vec<_>>().join("' | '");
+            self.issue(
+                &format!("{path}.type"),
+                "invalid_union_discriminator",
+                &format!("Invalid discriminator value. Expected '{choices}'"),
+            );
             return;
         };
         self.fields(path, property, &[("id", Str, true)]);
@@ -380,25 +419,29 @@ impl EntityIssues {
     }
 
     fn entity(&mut self, path: &str, entity: &Value) {
-        self.fields(path, entity, &[("id", Str, true)]);
+        if matches!(self.format, Format::Tiled) {
+            self.fields(path, entity, &[("id", Str, true)]);
+        }
         self.fields(path, entity, ENTITY_POSITION);
         if let Some(properties) = entity.get("properties") {
             self.items(&format!("{path}.properties"), properties, |issues, key, property| {
-                issues.object(key, Some(property), |issues, p| issues.property(key, p));
+                issues.object(key, Some(property), |issues, p| issues.property(key, p, true));
             });
         }
-        let prefab = format!("{path}.prefab");
-        self.object(&prefab, entity.get("prefab"), |issues, v| issues.prefab(&prefab, v));
+        if matches!(self.format, Format::Tiled) {
+            let prefab = format!("{path}.prefab");
+            self.object(&prefab, entity.get("prefab"), |issues, v| issues.prefab(&prefab, v));
+        }
         let reference = format!("{path}.prefabRef");
         self.object(&reference, entity.get("prefabRef"), |issues, v| issues.fields(&reference, v, PREFAB_REF));
     }
 }
 
 pub fn check_tiled_entity_at(entity: &Value, index: usize) -> Result<(), String> {
-    let mut issues = EntityIssues::default();
+    let mut issues = Issues { format: Format::Tiled, errors: Vec::new() };
     let path = index.to_string();
     issues.object(&path, Some(entity), |issues, v| issues.entity(&path, v));
-    if issues.0.is_empty() { Ok(()) } else { Err(issues.0.join(",")) }
+    issues.finish()
 }
 
 fn expected(kind: &str, value: &Value) -> String {
@@ -427,49 +470,94 @@ pub fn check_collision_grid(grid: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn check_settings(settings: &Value) -> Result<(), String> {
-    check_fields(settings, "settings", &[])?;
-    if let Some(m) = settings.get("megaphone") {
-        check_fields(
-            m,
-            "settings.megaphone",
-            &[
-                ("enabled", Bool, true),
-                ("title", Str, false),
-                ("scope", Str, false),
-                ("rights", Strs, false),
-                ("audienceVideoFeedbackActivated", Bool, false),
-                ("notificationSoundUrl", Str, false),
-                ("enableSoundNotifications", Bool, false),
-            ],
-        )?;
-        if let Some(recording) = m.get("recording") {
-            check_fields(
-                recording,
-                "settings.megaphone.recording",
-                &[("enabled", Bool, true), ("rights", Strs, false)],
-            )?;
+const AREA: Fields = &[
+    ("x", Num, true),
+    ("y", Num, true),
+    ("width", Num, true),
+    ("height", Num, true),
+    ("id", Str, true),
+    ("visible", Bool, true),
+    ("name", Str, true),
+];
+const MEGAPHONE: Fields = &[
+    ("enabled", Bool, true),
+    ("title", Str, false),
+    ("scope", Str, false),
+    ("rights", Strs, false),
+    ("audienceVideoFeedbackActivated", Bool, false),
+    ("notificationSoundUrl", Str, false),
+    ("enableSoundNotifications", Bool, false),
+    ("recording", Object(&[("enabled", Bool, true), ("rights", Strs, false)]), false),
+];
+const SETTINGS: Fields = &[
+    ("megaphone", Object(MEGAPHONE), false),
+    ("recording", Object(&[("rights", Strs, false), ("enableSounds", Bool, false)]), false),
+];
+const METADATA: Fields = &[
+    ("name", StrOrNull, false),
+    ("description", StrOrNull, false),
+    ("copyright", StrOrNull, false),
+    ("thumbnail", StrOrNull, false),
+    ("areasSearchable", RangeOrNull(-INF, INF), false),
+    ("entitiesSearchable", RangeOrNull(-INF, INF), false),
+];
+
+impl Issues {
+    fn required_items(&mut self, path: &str, value: Option<&Value>, validate: impl FnMut(&mut Self, &str, &Value)) {
+        match value {
+            Some(value) => self.items(path, value, validate),
+            None => self.report(path, "Required"),
         }
     }
-    if let Some(recording) = settings.get("recording") {
-        check_fields(recording, "settings.recording", &[("enableSounds", Bool, false), ("rights", Strs, false)])?;
+
+    fn area(&mut self, path: &str, area: &Value) {
+        self.fields(path, area, AREA);
+        self.required_items(&format!("{path}.properties"), area.get("properties"), |issues, key, property| {
+            issues.object(key, Some(property), |issues, p| issues.property(key, p, false));
+        });
     }
-    Ok(())
 }
 
-pub(crate) fn check_metadata(metadata: &Value) -> Result<(), String> {
-    check_fields(
-        metadata,
-        "metadata",
-        &[
-            ("name", StrOrNull, false),
-            ("description", StrOrNull, false),
-            ("copyright", StrOrNull, false),
-            ("thumbnail", StrOrNull, false),
-            ("areasSearchable", RangeOrNull(-INF, INF), false),
-            ("entitiesSearchable", RangeOrNull(-INF, INF), false),
-        ],
-    )
+/// Visit WAMFileFormat in schema order so uploads and patches report the same issues.
+pub(crate) fn check_wam(doc: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let mut issues = Issues { format: Format::Wam, errors: Vec::new() };
+    for name in ["version", "mapUrl"] {
+        match doc.get(name) {
+            None => issues.report(name, "Required"),
+            Some(v) if !v.is_string() => issues.report(name, &expected("string", v)),
+            _ => {}
+        }
+    }
+    match doc.get("entities") {
+        None => issues.report("entities", "Required"),
+        Some(Value::Object(entities)) => {
+            for (id, entity) in crate::wam::entity_entries(entities) {
+                let path = format!("entities.{id}");
+                issues.object(&path, Some(entity), |issues, e| issues.entity(&path, e));
+            }
+        }
+        Some(v) => issues.report("entities", &expected("object", v)),
+    }
+    issues.required_items("areas", doc.get("areas"), |issues, path, v| {
+        issues.object(path, Some(v), |issues, area| issues.area(path, area));
+    });
+    issues.required_items("entityCollections", doc.get("entityCollections"), |issues, path, v| {
+        issues.object(path, Some(v), |issues, c| {
+            issues.fields(path, c, &[("url", Str, true)]);
+            if !matches!(c["type"].as_str(), Some("file" | "marketplace")) {
+                issues.issue(&format!("{path}.type"), "invalid_union", "Invalid input");
+            }
+        });
+    });
+    if let Some(id) = doc.get("lastCommandId").filter(|id| !id.is_string()) {
+        issues.report("lastCommandId", &expected("string", id));
+    }
+    for (name, fields) in [("settings", SETTINGS), ("metadata", METADATA)] {
+        if let Some(value) = doc.get(name) {
+            issues.object(name, Some(value), |issues, v| issues.fields(name, v, fields));
+        }
+    }
+    issues.finish()
 }
 
 #[cfg(test)]
