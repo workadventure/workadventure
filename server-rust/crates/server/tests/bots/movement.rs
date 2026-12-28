@@ -1006,6 +1006,55 @@ async fn losing_the_room_after_join_invalidates_a_retained_session() {
 }
 
 #[tokio::test]
+async fn a_gap_in_the_clients_replay_requires_a_fresh_session() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("CLIENT_DISCONNECTION_RETENTION_MS", "10000")]).await;
+    let request = resume_request(&server);
+    let (mut original, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
+    let last = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Ws::Binary(bytes) = original.next().await.unwrap().unwrap() {
+                break pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap().nonce;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let session = state.sessions.get(RESUME_ID).unwrap().clone();
+    drop(original);
+
+    let (mut resumed, _) = tokio_tungstenite::connect_async(request(Some(last))).await.unwrap();
+    // The first client command expired offline. The next one must not join the room on its own.
+    let frame = pb::FrontToPusherWebSocketMessage {
+        nonce: 2,
+        message: Some(pb::ClientToServerMessage { message: Some(resume_join()) }),
+    };
+    resumed.send(Ws::Binary(frame.encode_to_vec().into())).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match resumed.next().await.unwrap().unwrap() {
+                Ws::Close(Some(close)) => {
+                    assert_eq!(u16::from(close.code), 4000);
+                    break;
+                }
+                Ws::Binary(bytes) => {
+                    let env = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
+                    assert!(!matches!(env.message.and_then(|m| m.message), Some(Top::RoomJoinedMessage(_))));
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(session.is_disconnecting());
+}
+
+#[tokio::test]
 async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
     use futures_util::{SinkExt, StreamExt};
     use pb::client_to_server_message::Message as M;

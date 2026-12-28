@@ -91,6 +91,7 @@ enum Disconnect {
 
 enum WriterCmd {
     Displaced,
+    MissingClientFrame { generation: u64 },
     Attach { sink: WsSink, last_received: u32, reply: oneshot::Sender<Option<u64>> },
     Detach { generation: u64, reason: Disconnect },
 }
@@ -311,6 +312,11 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                 biased;
                 Some(cmd) = commands.recv() => {
                     match cmd {
+                        WriterCmd::MissingClientFrame { generation } => {
+                            if *session.generation.borrow() == generation {
+                                session.end();
+                            }
+                        }
                         WriterCmd::Displaced => {
                             displaced = true;
                             if retention_deadline.is_some() {
@@ -489,8 +495,14 @@ async fn read_transport(
                     break Disconnect::InvalidPayload;
                 };
                 // A resumed transport re-sends its last frames: drop what was already handled.
-                if session.last_client_nonce.load(Ordering::SeqCst) >= nonce {
+                let last = session.last_client_nonce.load(Ordering::SeqCst);
+                if nonce <= last {
                     continue;
+                }
+                // A replay that lost an earlier action cannot restore the logical session.
+                if nonce != last + 1 {
+                    let _ = session.writer.send(WriterCmd::MissingClientFrame { generation }).await;
+                    return;
                 }
                 let Ok(permit) = session.inbox.reserve().await else { return };
                 // Replacement cancels a waiting reservation. Commit the nonce and message

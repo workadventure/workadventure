@@ -115,6 +115,10 @@ export class PusherWebSocket {
         if (frame.nonce <= this.lastReceivedNonce) {
             return undefined;
         }
+        if (frame.nonce !== this.lastReceivedNonce + 1) {
+            this.end(WS_CLOSE_CODE_SESSION_DESTROYED, "Missing client message");
+            return undefined;
+        }
         this.lastReceivedNonce = frame.nonce;
         return frame.message;
     }

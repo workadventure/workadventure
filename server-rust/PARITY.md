@@ -550,6 +550,13 @@ the session with 4000 before sending later frames. The browser stops transport
 retries for both codes. See `resume::tests::evicts_by_age`,
 `PusherRoomSocketController.test.ts` and `WorkAdventureWebSocket.test.ts`.
 
+Client actions are numbered consecutively from one. The browser flushes actions
+queued during the first handshake and replays retained actions after a drop.
+Both servers ignore duplicates and close the session with 4000 if a later action
+arrives without its predecessor. Only the active transport can advance the
+sequence. See `a_gap_in_the_clients_replay_requires_a_fresh_session` and
+`replacement_releases_a_blocked_reader_without_losing_the_replayed_message`.
+
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
 expiry and socket replacement. A successful resume cancels the old deadline. A failed replay
