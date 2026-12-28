@@ -15,7 +15,7 @@ Un paramètre lu ou un test sans assertion ne vaut pas `validé`. « Spec » = P
 `dev/dev stack up rust --variant server`, comptes préchauffés (`dev/warm-auth.mjs`). « Réf. TS » = même spec sur la
 stack `ts` du socle.
 
-**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-27. Remote checks used isolated services in Colab and Docker on a Linux server. Production integrations remain a separate gate.
+**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-28. Remote checks used isolated services in Colab and Docker on a Linux server. Production integrations remain a separate gate.
 
 **Verrou :** remplacement de production interdit tant que les lignes Admin SaaS, white label, LiveKit,
 enregistrement, persistance Redis et Room API ne sont pas `validé`.
@@ -232,6 +232,14 @@ From `server-rust`, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-ser
 
 For WebSocket coverage, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-server --test bots -- variables:: world_variables:: --include-ignored` with the same isolated server.
 
+Room defaults follow the last declaration of each name, including its visibility and any omission
+of a previous default. Writing an integral Tiled float through the Room API leaves an equal value unchanged.
+
+A logged-in player joins only after both configured player hashes have loaded. An unreadable room
+override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
+the reads. Cleanup removes an expired field only if its encoded value still matches the snapshot.
+The isolated Redis tests exercise a failed read of either hash, recovery and mixed deadlines.
+
 During an incomplete Redis snapshot, the first authorized write to a persisted field takes precedence
 even when it equals the provisional map default. The recovery test also opens the room on a fresh server
 and checks the restored values. In the same room, a persisted player update refreshes every tab of the
@@ -241,6 +249,10 @@ only the current public values. Other public fields in the same update still rea
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Editor reconnects and property hooks
+
+Personal area claims treat missing allowed tags as an empty list. Update commands keep the first
+singleton property before calling resource hooks. Adding a copied document or sound to an existing
+area or entity gives it a separate file. The editor and command history receive the rewritten link.
 
 Deleting a WAM takes the resource list from the version actually removed. The server releases
 the storage lock before notifying rooms and running up to ten cleanup requests concurrently.
