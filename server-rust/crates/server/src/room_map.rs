@@ -44,7 +44,7 @@ pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> O
 }
 
 pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Defs {
-    Ok(variables::from_tmj(&tmj(app, room_url, wam).await?))
+    variables::from_tmj(&tmj(app, room_url, wam).await?)
 }
 
 #[derive(Debug, PartialEq, Eq)]

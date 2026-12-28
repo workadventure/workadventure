@@ -17,39 +17,55 @@ pub struct VariableDef {
 
 /// The `variable` objects of a Tiled map: in object layers, group layers searched too. Objects made from a
 /// template are skipped, as on the back.
-pub fn from_tmj(map: &Value) -> Vec<VariableDef> {
-    fn walk(layers: &Value, out: &mut Vec<VariableDef>) {
+pub fn from_tmj(map: &Value) -> Result<Vec<VariableDef>, &'static str> {
+    fn walk(layers: &Value, out: &mut Vec<VariableDef>) -> Result<(), &'static str> {
         for layer in layers.as_array().into_iter().flatten() {
             match layer["type"].as_str() {
-                Some("group") => walk(&layer["layers"], out),
+                Some("group") => walk(&layer["layers"], out)?,
                 Some("objectgroup") => {
                     for o in layer["objects"].as_array().into_iter().flatten() {
                         let is_variable = o["class"] == "variable" || o["type"] == "variable";
                         if !is_variable || o.get("template").is_some() {
                             continue;
                         }
-                        let prop = |name: &str| {
-                            o["properties"].as_array()?.iter().find(|p| p["name"] == name).map(|p| p["value"].clone())
-                        };
-                        let text = |name: &str| {
-                            prop(name).and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
-                        };
-                        out.push(VariableDef {
-                            name: o["name"].as_str().unwrap_or_default().to_owned(),
-                            default: prop("default").map(|v| default_json(&v)),
-                            persist: prop("persist").and_then(|v| v.as_bool()).unwrap_or(false),
-                            readable_by: text("readableBy"),
-                            writable_by: text("writableBy"),
-                        });
+                        out.push(declaration(o)?);
                     }
                 }
                 _ => {}
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    walk(&map["layers"], &mut out);
-    out
+    walk(&map["layers"], &mut out)?;
+    Ok(out)
+}
+
+fn declaration(object: &Value) -> Result<VariableDef, &'static str> {
+    let mut def = VariableDef {
+        name: object["name"].as_str().unwrap_or_default().to_owned(),
+        default: None,
+        persist: false,
+        readable_by: None,
+        writable_by: None,
+    };
+    let Some(properties) = object.get("properties") else { return Ok(def) };
+    for property in properties.as_array().ok_or("Variable properties must be an array")? {
+        let value = &property["value"];
+        match property["name"].as_str() {
+            Some("default") => def.default = Some(default_json(value)),
+            Some("persist") => def.persist = value.as_bool().ok_or("Variable persist must be a boolean")?,
+            Some(name @ ("readableBy" | "writableBy")) => {
+                let tag = value.as_str().ok_or("Variable permissions must be strings")?;
+                if !tag.is_empty() {
+                    let permission = if name == "readableBy" { &mut def.readable_by } else { &mut def.writable_by };
+                    *permission = Some(tag.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(def)
 }
 
 /// Match the Room API's integer spelling so writing a Tiled float like 1.0 is a no-op.
@@ -287,6 +303,15 @@ mod tests {
     }
 
     #[test]
+    fn invalid_access_or_persistence_rejects_the_whole_map() {
+        for (name, value) in [("persist", json!("true")), ("readableBy", json!(42)), ("writableBy", json!(false))] {
+            let mut map = map();
+            map["layers"][0]["layers"][0]["objects"][1]["properties"][0] = json!({"name":name,"value":value});
+            assert!(from_tmj(&map).is_err(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_later_declaration_without_a_default_clears_the_previous_default() {
         let map = json!({"layers": [{"type": "objectgroup", "objects": [
             {"name": "score", "class": "variable", "properties": [
@@ -294,7 +319,7 @@ mod tests {
             ]},
             {"name": "score", "class": "variable"}
         ]}]});
-        let vars = RoomVariables::new(Some(from_tmj(&map)));
+        let vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
         assert_eq!(vars.get("score"), None);
         assert!(vars.readable(&[]).is_empty());
     }
@@ -306,14 +331,14 @@ mod tests {
                 {"name": "default", "type": "float", "value": 1.0}, {"name": "persist", "value": true}
             ]}
         ]}]});
-        let mut vars = RoomVariables::new(Some(from_tmj(&map)));
+        let mut vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
         assert_eq!(vars.set("score", "1", Writer::RoomApi), Ok(None));
         assert_eq!(vars.set("score", "2", Writer::RoomApi), Ok(Some(Changed { readable_by: None, persist: true })));
     }
 
     #[test]
     fn a_default_is_provisional_only_until_the_first_authorized_write_during_recovery() {
-        let mut vars = RoomVariables::new(Some(from_tmj(&map())));
+        let mut vars = RoomVariables::new(Some(from_tmj(&map()).unwrap()));
         assert_eq!(vars.set("doorOpen", "true", Writer::RoomApi).unwrap(), None);
         assert!(vars.set_during_recovery("doorOpen", "true", Writer::User { name: "Alice", tags: &[] }).is_err());
         assert!(vars.set_during_recovery("doorOpen", "true", Writer::RoomApi).unwrap().unwrap().persist);
@@ -324,7 +349,7 @@ mod tests {
 
     #[test]
     fn delayed_snapshot_skips_local_writes_and_obeys_current_definitions() {
-        let mut defs = from_tmj(&map());
+        let mut defs = from_tmj(&map()).unwrap();
         defs[0].readable_by = Some("vip".into());
         let mut vars = RoomVariables::new(Some(defs));
         assert_eq!(vars.recover("removed", "1"), None);
@@ -339,7 +364,7 @@ mod tests {
 
     #[test]
     fn variables_come_from_the_map_with_their_rights() {
-        let defs = from_tmj(&map());
+        let defs = from_tmj(&map()).unwrap();
         assert_eq!(defs.len(), 2);
         assert_eq!(defs[0].default.as_deref(), Some("true"));
         assert!(defs[0].persist && defs[0].readable_by.is_none());
@@ -358,7 +383,7 @@ mod tests {
         assert_eq!(v.readable(&[]).len(), 1);
         assert_eq!(v.readable(&["vip".into()]).len(), 2);
         // Saved values come back only for variables that still persist.
-        let mut fresh = RoomVariables::new(Some(from_tmj(&map())));
+        let mut fresh = RoomVariables::new(Some(from_tmj(&map()).unwrap()));
         fresh.restore([("doorOpen".into(), "false".into()), ("secret".into(), "\"x\"".into())]);
         assert_eq!(fresh.readable(&["vip".into()]), vec![("doorOpen".into(), "false".into())]);
     }
@@ -374,7 +399,7 @@ mod tests {
 
     #[test]
     fn failed_reload_keeps_variable_values_and_access_restrictions() {
-        let mut v = RoomVariables::new(Some(from_tmj(&map())));
+        let mut v = RoomVariables::new(Some(from_tmj(&map()).unwrap()));
         v.set("secret", "\"private\"", Writer::RoomApi).unwrap();
         v.reload(None, []);
 
@@ -390,9 +415,9 @@ mod tests {
         let mut v = RoomVariables::new(Some(vec![]));
         let alice = Writer::User { name: "Alice", tags: &[] };
         assert!(v.set("doorOpen", "false", alice).is_err());
-        v.reload(Some(from_tmj(&map())), []);
+        v.reload(Some(from_tmj(&map()).unwrap()), []);
         assert_eq!(v.set("doorOpen", "false", Writer::RoomApi).unwrap().map(|c| c.persist), Some(true));
-        v.reload(Some(from_tmj(&map())), []);
+        v.reload(Some(from_tmj(&map()).unwrap()), []);
         assert_eq!(v.readable(&[]), vec![("doorOpen".into(), "false".into())]);
         v.reload(Some(vec![]), []);
         assert!(v.readable(&[]).is_empty());
@@ -400,7 +425,7 @@ mod tests {
 
     #[test]
     fn transient_values_do_not_survive_a_change_of_permissions_or_map() {
-        let mut defs = from_tmj(&map());
+        let mut defs = from_tmj(&map()).unwrap();
         let mut vars = RoomVariables::new(Some(defs.clone()));
         vars.set("secret", "123", Writer::RoomApi).unwrap();
         vars.refresh(defs.clone(), []);
@@ -415,7 +440,7 @@ mod tests {
 
     #[test]
     fn reload_restores_new_persistent_variables_and_replaces_transient_values() {
-        let mut defs = from_tmj(&map());
+        let mut defs = from_tmj(&map()).unwrap();
         let mut vars = RoomVariables::new(Some(defs.clone()));
         vars.set("secret", "1", Writer::RoomApi).unwrap();
         vars.set("doorOpen", "false", Writer::RoomApi).unwrap();

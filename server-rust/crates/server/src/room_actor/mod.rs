@@ -337,7 +337,7 @@ struct VariableReload {
 
 impl VariableReload {
     async fn load(app: &AppState, url: &str, epoch: MapEpoch, source: Option<room_map::MapSource>) -> Self {
-        let defs = room_map::load_tmj(app, source.as_ref()).await.map(|map| wa_core::variables::from_tmj(&map));
+        let defs = room_map::load_tmj(app, source.as_ref()).await.and_then(|map| wa_core::variables::from_tmj(&map));
         let snapshot = if defs.as_ref().is_ok_and(|vars| vars.iter().any(|v| v.persist)) {
             app.redis.room_snapshot(url).await
         } else {
@@ -1086,6 +1086,39 @@ mod variable_reload_tests {
         assert_eq!(vars.get("cleared"), None);
         assert_eq!(vars.get("pending"), Some("2"));
         assert_eq!(vars.get("local"), Some("3"));
+    }
+
+    #[test]
+    fn malformed_map_permissions_keep_existing_values_restricted() {
+        let mut secret = variable("secret");
+        secret.persist = true;
+        secret.readable_by = Some("vip".into());
+        let mut vars = RoomVariables::new(Some(vec![secret]));
+        vars.restore([("secret".into(), "42".into())]);
+        let map = serde_json::json!({"layers":[{"type":"objectgroup", "objects":[
+            {"class":"variable", "name":"secret", "properties":[
+                {"name":"persist", "value":true}, {"name":"readableBy", "value":42}
+            ]}
+        ]}]});
+        let reload = VariableReload {
+            source: None,
+            epoch: MapEpoch(1),
+            defs: wa_core::variables::from_tmj(&map),
+            saved: HashMap::from([("secret".into(), "42".into())]),
+            redis_recovery: RedisRecovery::new(),
+        };
+        let mut warning = None;
+        assert!(apply_variable_reload(
+            MapEpoch(1),
+            &mut None,
+            &mut vars,
+            &mut warning,
+            &mut RedisRecovery::new(),
+            reload
+        ));
+        assert!(vars.readable(&[]).is_empty());
+        assert_eq!(vars.readable(&["vip".into()]).len(), 1);
+        assert!(warning.is_some());
     }
 
     #[test]
