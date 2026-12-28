@@ -711,6 +711,56 @@ async fn local_wam_world_variables_follow_the_player_only_within_the_storage_ori
     persisted(&mut redis, &external_key, "shared", "3").await;
     persisted(&mut redis, &world_key, "shared", "1").await;
     let _: usize = redis.del(&[room_key, world_key, external_key]).await.unwrap();
+    if let Ok(peer) = std::env::var("WA_TEST_PLAYER_PEER") {
+        check_typescript_player_session(&mut redis, &peer).await;
+    }
+}
+
+async fn check_typescript_player_session(redis: &mut redis::aio::ConnectionManager, id: &str) {
+    let room = "http://play.test/~/mixed.wam";
+    let key = format!("pr_{id}_|@|_{room}");
+    let world = format!("pw_{id}_|@|_http://play.test");
+    let token =
+        create("test", Claims { identifier: id.into(), access_token: Some("fixture".into()), ..Default::default() });
+    let login = |tab: &'static str| {
+        let token = token.clone();
+        async move {
+            let server = serve(router(AppState::new(config()))).await;
+            bot_with_ids(&server, room, "Alice", 50, 50, token, tab, tab).await
+        }
+    };
+
+    // Each marker is written last so neither peer depends on startup order or fixed sleeps.
+    wait_for_peer_field(redis, &world, "badge", ":1:\"café:7\"").await;
+    let (mut first, _) = login("first").await;
+    assert_eq!(value(&first, "badge"), Some("3"));
+    save(&mut first, Scope::Room, "permanent", "\"Rust:✓\"").await;
+    persisted(redis, &key, "permanent", "\"Rust:✓\"").await;
+    first.close().await;
+    redis.rpush::<_, _, ()>(id, "permanent").await.unwrap();
+
+    wait_for_peer_field(redis, &world, "badge", ":1:8").await;
+    let (mut returning, _) = login("returning").await;
+    assert_eq!(value(&returning, "badge"), Some("8"));
+    assert_eq!(value(&returning, "permanent"), Some("\"Rust:✓\""));
+    assert_eq!(redis.pttl::<_, i64>(&key).await.unwrap(), -1);
+    save(&mut returning, Scope::World, "receipt", "9").await;
+    persisted(redis, &world, "receipt", "9").await;
+    returning.close().await;
+    redis.rpush::<_, _, ()>(id, "receipt").await.unwrap();
+}
+
+async fn wait_for_peer_field(redis: &mut redis::aio::ConnectionManager, key: &str, field: &str, expected: &str) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if redis.hget::<_, _, Option<String>>(key, field).await.unwrap().as_deref() == Some(expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("TypeScript player write timed out");
 }
 
 #[tokio::test]

@@ -3,9 +3,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project="wa-rust-test-$$"
-unset WA_TEST_MATRIX_PEER
+unset WA_TEST_MATRIX_PEER WA_TEST_PLAYER_PEER
 compose() { docker compose -p "$project" -f compose.integration.yaml "$@"; }
 trap 'compose down --volumes' EXIT
+if [[ ${1:-} == --mixed-players ]]; then
+    cargo test --locked -p wa-server --test bots --no-run
+    compose up -d --wait --wait-timeout 60 redis
+    redis=$(compose port redis 6379)
+    export WA_TEST_REDIS_PORT="${redis##*:}" WA_TEST_PLAYER_PEER="$project:players"
+    (cd ../back && npm test -- --run tests/RedisPlayersVariablesRepository.test.ts) &
+    peer=$!
+    status=0
+    cargo test --locked -p wa-server --test bots -- --ignored --exact \
+        world_variables::local_wam_world_variables_follow_the_player_only_within_the_storage_origin || status=$?
+    wait "$peer" || status=$?
+    exit "$status"
+fi
+
 compose up -d --wait --wait-timeout 60
 redis=$(compose port redis 6379)
 livekit=$(compose port livekit 7880)

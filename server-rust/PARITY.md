@@ -915,6 +915,16 @@ with an isolated Redis 7 verified a private Rust WebSocket write (`:0:7`), a Typ
 and a fresh Rust WebSocket login that received the updated value. The TypeScript check
 used a fixture WAM and the real player variable repository.
 
+Run `./tools/check-services.sh --mixed-players` from `server-rust/` with the backend
+dependencies installed. This starts only a disposable Redis and pairs TypeScript
+`PlayerVariables` with an authenticated Rust WebSocket. The TypeScript session
+loads a room before Rust adds a permanent field. Its subsequent write with a
+fractional TTL must leave that field intact. After the room override is deleted,
+a fresh Rust server reads the updated world value and writes a private receipt
+that a fresh TypeScript session reads back. The paired tests passed on Redis
+6.2.24 and 7.4.12. This checks storage across reconnects. It does not check
+live notifications between separate server processes.
+
 Guests in grouped rooms use the same visibility rules as signed-in players without loading
 stored player data. A room value overrides a world value, including when only the world
 value is public. In ungrouped rooms both scopes still share the room value.

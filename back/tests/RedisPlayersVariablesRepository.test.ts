@@ -5,6 +5,7 @@ import { PlayerVariables } from "../src/Services/PlayersRepository/PlayerVariabl
 import { RedisPlayersVariablesRepository } from "../src/Services/PlayersRepository/RedisPlayersVariablesRepository";
 
 const port = process.env.WA_TEST_REDIS_PORT;
+const peer = process.env.WA_TEST_PLAYER_PEER;
 
 describe.runIf(port)("player expiry with a disposable Redis", () => {
     const client = createClient({ socket: { host: "127.0.0.1", port: Number(port), reconnectStrategy: false } });
@@ -25,6 +26,43 @@ describe.runIf(port)("player expiry with a disposable Redis", () => {
             await client.close();
         }
     });
+
+    it.runIf(peer)(
+        "exchanges room overrides and permanent world state with Rust WebSockets",
+        async () => {
+            if (!peer) throw new Error("Missing Rust peer");
+            const origin = "http://play.test";
+            const url = origin + "/~/mixed.wam";
+            const hash = `pr_${peer}_|@|_${url}`;
+            const login = async () => {
+                const player = new PlayerVariables(peer, url, origin, repository, true);
+                await player.load();
+                return player;
+            };
+            try {
+                const tab = await login();
+                await tab.saveRoomVariable("badge", "3", false, 120.125, true);
+                await tab.saveWorldVariable("badge", '"café:7"', true, undefined, true);
+                expect((await client.blPop(peer, 30))?.element).toBe("permanent");
+
+                // This tab predates the Rust write and must not expire the whole room hash.
+                await tab.saveRoomVariable("badge", "4", false, 60.5, true);
+                expect(await client.pTTL(hash)).toBe(-1);
+                const returning = await login();
+                expect(returning.getVariable("permanent")).toEqual({ value: '"Rust:✓"', isPublic: false });
+                expect(returning.getVariable("badge")?.value).toBe("4");
+                await tab.saveRoomVariable("badge", "", false, undefined, true);
+                await tab.saveWorldVariable("badge", "8", true, undefined, true);
+                expect((await client.blPop(peer, 30))?.element).toBe("receipt");
+                const final = await login();
+                expect(final.getVariable("badge")).toEqual({ value: "8", isPublic: true });
+                expect(final.getVariable("receipt")).toEqual({ value: "9", isPublic: false });
+            } finally {
+                await client.del([hash, `pw_${peer}_|@|_${origin}`, peer]);
+            }
+        },
+        70000,
+    );
 
     it.each([
         [roomKey, "saveRoomVariable"],
