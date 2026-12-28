@@ -57,8 +57,16 @@ describe("meeting invitation identity", () => {
         manager.respond(current, true);
         manager.respond(current, false);
         expect(connection.emitMeetingInvitationResponse.mock.calls).toEqual([[true, "alice", "current"]]);
-        expect(connection.emitAskPosition).toHaveBeenCalledOnce();
+        expect(connection.emitAskPosition).not.toHaveBeenCalled();
         expect(get(meetingInvitationRequestStore)).toBeNull();
+        manager.close();
+    });
+
+    it("requests movement separately only when a legacy server sends no ID", () => {
+        const { received, connection, manager } = setup();
+        received.next(request);
+        manager.respond(request, true);
+        expect(connection.emitAskPosition).toHaveBeenCalledWith("alice", "office", 0, 7);
         manager.close();
     });
 

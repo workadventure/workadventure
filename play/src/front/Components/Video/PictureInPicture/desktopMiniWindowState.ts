@@ -7,7 +7,7 @@ import { isInActiveConversationStore } from "../../../Stores/StreamableCollectio
 import { idleStore } from "../../../Stores/IdleStore";
 import { requestedScreenSharingState } from "../../../Stores/ScreenSharingStore";
 import { gameSceneIsLoadedStore } from "../../../Stores/GameSceneStore";
-import { meetingInvitationRequestStore } from "../../../Stores/MeetingInvitationStore";
+import type { MeetingInvitationRequestReceivedMessage } from "@workadventure/messages";
 import { calendarEventsStore, isActivatedStore as isCalendarActivatedStore } from "../../../Stores/CalendarStore";
 import { isActivatedStore as isTodoListActivatedStore, todoListsStore } from "../../../Stores/TodoListStore";
 import { playersStore } from "../../../Stores/PlayersStore";
@@ -242,9 +242,8 @@ export function inviteUser(userId: string): void {
     }
 }
 
-export function respondToInvitation(accept: boolean): void {
-    const request = get(meetingInvitationRequestStore);
-    if (request) gameManager.getCurrentGameScene().inviteManager?.respond(request, accept);
+export function respondToInvitation(request: MeetingInvitationRequestReceivedMessage, accept: boolean): void {
+    gameManager.getCurrentGameScene().inviteManager?.respond(request, accept);
 }
 
 function sortConversations(list: MiniWindowConversation[]): MiniWindowConversation[] {

@@ -440,7 +440,9 @@
                         <ActionsMenu />
                     {/if}
                     {#if $meetingInvitationRequestStore}
-                        <MeetingInvitationPopup />
+                        {#key $meetingInvitationRequestStore}
+                            <MeetingInvitationPopup request={$meetingInvitationRequestStore} />
+                        {/key}
                     {/if}
                 </div>
             {/if}

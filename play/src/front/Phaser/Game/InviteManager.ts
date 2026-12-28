@@ -101,14 +101,15 @@ export class InviteManager {
         this.connection.emitMeetingInvitationResponse(accept, request.senderUserUuid, request.invitationId);
         if (!accept) return;
         analyticsClient.trackAdminEvent("invite.accepted", { inviteType: "meeting" });
-        // TODO: Change emitAskPosition to a server query to allow for error handling
-        // NOTE: For now, if the user leaves while their position is being requested, nothing happens
-        this.connection.emitAskPosition(
-            request.senderUserUuid,
-            request.senderPlayUri,
-            AskPositionMessage_AskType.MOVE,
-            request.senderUserId,
-        );
+        // Servers that issue invitation IDs move only the tab whose acceptance won.
+        if (request.invitationId === undefined) {
+            this.connection.emitAskPosition(
+                request.senderUserUuid,
+                request.senderPlayUri,
+                AskPositionMessage_AskType.MOVE,
+                request.senderUserId,
+            );
+        }
     }
 
     /**
