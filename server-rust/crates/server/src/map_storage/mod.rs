@@ -68,6 +68,7 @@ pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
     challenges: digest::Challenges,
+    listing_reads: Arc<tokio::sync::Semaphore>,
     root: PathBuf,
     objects: Option<Objects>,
     /// Changes to the stored files and room saves never overlap.
@@ -95,8 +96,13 @@ impl Drop for BucketChange<'_> {
 
 impl Storage {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self::with_read_limit(root.into(), crate::config::DEFAULT_FS_READS)
+    }
+
+    fn with_read_limit(root: PathBuf, limit: usize) -> Self {
         Self {
-            root: root.into(),
+            root,
+            listing_reads: Arc::new(tokio::sync::Semaphore::new(limit)),
             challenges: digest::Challenges::default(),
             objects: None,
             write: tokio::sync::Mutex::new(()),
@@ -106,7 +112,10 @@ impl Storage {
     }
 
     pub fn from_config(config: &crate::config::Config) -> Self {
-        Self { objects: Objects::from_config(config), ..Self::new(&config.storage_directory) }
+        Self {
+            objects: Objects::from_config(config),
+            ..Self::with_read_limit((&config.storage_directory).into(), config.max_simultaneous_fs_reads)
+        }
     }
 
     pub fn generation(&self, rel: &str) -> u64 {
@@ -316,6 +325,7 @@ impl Storage {
             let keys = objects.list(prefix).await?;
             let maps = stream::iter(keys.into_iter().filter(|k| k.ends_with(".wam")))
                 .map(|key| async move {
+                    let _permit = self.listing_reads.acquire().await.expect("listing semaphore stays open");
                     let bytes = match objects.get(&key).await {
                         Ok(bytes) => bytes,
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -330,7 +340,10 @@ impl Storage {
         }
         let root = self.root.clone();
         let start = self.path(prefix).ok_or(std::io::ErrorKind::InvalidInput)?;
+        // A disk walk reads one file at a time. Keep its slot even if the HTTP caller disconnects.
+        let permit = self.listing_reads.clone().acquire_owned().await.expect("listing semaphore stays open");
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let mut maps = Vec::new();
             let mut stack = vec![start];
             while let Some(d) = stack.pop() {
@@ -698,6 +711,28 @@ fn validation_error(category: &str, message: &str, details: &str) -> serde_json:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn concurrent_map_lists_share_the_configured_read_limit() {
+        use crate::config::{Config, Env};
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("MAX_SIMULTANEOUS_FS_READS".into(), "1".into())].into(),
+        ))
+        .unwrap();
+        let storage = Storage::from_config(&config);
+        let slot = storage.listing_reads.acquire().await.unwrap();
+        let list = storage.wam_list("missing");
+        tokio::pin!(list);
+        std::future::poll_fn(|cx| {
+            assert!(list.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert_eq!(storage.listing_reads.available_permits(), 0);
+        drop(slot);
+        assert!(list.await.unwrap().is_empty());
+        assert_eq!(storage.listing_reads.available_permits(), 1);
+    }
 
     #[tokio::test]
     async fn a_corrupt_json_file_is_never_written_over() {

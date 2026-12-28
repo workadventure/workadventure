@@ -10,6 +10,8 @@ use wa_core::viewer_budget::ViewerLimits;
 use crate::local_admin::LocalAdminRoomMetadata;
 use crate::outbox::BatchTiming;
 
+pub(crate) const DEFAULT_FS_READS: usize = 100;
+
 #[derive(Clone)]
 pub struct Config {
     // --- HTTP ---
@@ -62,6 +64,7 @@ pub struct Config {
     pub ws_port: u16,
     /// STORAGE_DIRECTORY: where the maps live.
     pub storage_directory: String,
+    pub max_simultaneous_fs_reads: usize,
     pub max_uncompressed_size: usize,
 
     // --- Variables (back) ---
@@ -312,6 +315,10 @@ impl Config {
                 })
             }
         };
+        let max_simultaneous_fs_reads = env.number("MAX_SIMULTANEOUS_FS_READS", DEFAULT_FS_READS);
+        if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&max_simultaneous_fs_reads) {
+            env.errors.push("MAX_SIMULTANEOUS_FS_READS: invalid read limit".into());
+        }
         let cpu_overheat_threshold = env.number("CPU_OVERHEAT_THRESHOLD", 80);
         if cpu_overheat_threshold == 0 {
             env.errors.push("CPU_OVERHEAT_THRESHOLD: expected a positive integer".into());
@@ -354,6 +361,7 @@ impl Config {
                 .saturating_digits("MAX_UNCOMPRESSED_SIZE", 1024 * 1024 * 1024)
                 .try_into()
                 .unwrap_or(usize::MAX),
+            max_simultaneous_fs_reads,
             storage_directory: env.str("STORAGE_DIRECTORY").unwrap_or_else(|| "./public".into()),
             redis_host: env.str("REDIS_HOST"),
             redis_port: env.number("REDIS_PORT", 6379),
@@ -464,6 +472,16 @@ mod tests {
         assert_eq!(c.batch, BatchTiming::DEFAULT);
         assert_eq!(c.viewer_budget, None);
         assert_eq!(c.grpc_bind_host, std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED));
+    }
+
+    #[test]
+    fn directory_read_limit_must_fit_a_nonempty_semaphore() {
+        let load = |value: &str| Config::load(env(&[("SECRET_KEY", "s"), ("MAX_SIMULTANEOUS_FS_READS", value)]));
+        assert_eq!(load("").unwrap().max_simultaneous_fs_reads, 100);
+        assert_eq!(load("3").unwrap().max_simultaneous_fs_reads, 3);
+        for value in ["0", "-1", "1.5", &usize::MAX.to_string()] {
+            assert!(load(value).unwrap_err().iter().any(|error| error.contains("MAX_SIMULTANEOUS_FS_READS")));
+        }
     }
 
     #[test]
