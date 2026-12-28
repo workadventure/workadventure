@@ -69,6 +69,9 @@ services:
   # The test maps (maps.workadventure.localhost/tests/...), from the published image of the same commit.
   maps:
     image: ghcr.io/workadventure/maps:${WA_TAG}
+    # Playwright replaces variables_tmp.json in place while two clients share the same map URL.
+    volumes:
+      - ../maps/tests/Variables/Cache:/var/www/html/tests/Variables/Cache:ro
     environment:
       # The test pages (e.g. Variables/shared_variables.php) load iframe_api.js from FRONT_URL; the socle's front
       # serves it for every stack.

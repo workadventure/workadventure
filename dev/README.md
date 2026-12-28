@@ -65,6 +65,11 @@ npx playwright test tests/meeting.spec.ts --project=chromium
 `warm-auth.mjs` works around a race in the test helper: `createUser` clicks "Save" on the camera screen before
 `getUserMedia` resolves, so `EnableCameraScene.submit()` saves no device and users arrive with camera and microphone
 off (`bg-danger`). It saves `tests/.auth/<name>.json` the way `createUser` does, which then reuses it for an hour.
+
+The map cache scenario in `variables.spec.ts` replaces a JSON file while a player stays connected.
+Run it from the checkout that started the socle. Its maps container mounts only
+`maps/tests/Variables/Cache` from that checkout read-only. The other maps still come from the published image.
+
 Specs that reboot the back or the pusher (`variables`) restart the stack's own containers instead: `dev/dev env`
 exports `DEV_REBOOT_BACK` and `DEV_REBOOT_PLAY` (the candidate's `server` for both). `docker-compose.yaml` is never
 touched. The socle's Traefik serves every stack: the helpers that stop it refuse unless `DEV_TRAEFIK=wa-socle-traefik-1`
