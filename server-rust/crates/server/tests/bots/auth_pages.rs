@@ -270,3 +270,60 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     assert_eq!(out.status(), 302);
     assert_eq!(*revoked.lock(), ["token=fresh", "token=r2&token_type_hint=refresh_token"]);
 }
+
+#[tokio::test]
+async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin() {
+    use serde_json::{Value, json};
+    use wa_server::jwt::{Claims, create};
+
+    let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let admin = axum::Router::new().route(
+        "/api/{action}",
+        axum::routing::post(
+            move |axum::extract::Path(action): axum::extract::Path<String>,
+                  headers: axum::http::HeaderMap,
+                  axum::Json(body): axum::Json<Value>| async move {
+                tx.send((action, headers["authorization"].clone(), body)).unwrap();
+                axum::http::StatusCode::NO_CONTENT
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, admin).await });
+    let mut state = AppState::new(Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap());
+    let http = reqwest::Client::new();
+    state.admin = Some(wa_server::admin_api::AdminApi::with(
+        &url,
+        "test-admin",
+        json!({"api/save-name":"v1", "api/save-textures":"v1"}),
+        http.clone(),
+    ));
+    let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", play.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(play, router(state)).await });
+    let token = |access: &str| {
+        create("test", Claims { identifier: "alice".into(), access_token: Some(access.into()), ..Default::default() })
+    };
+    let room = "https://play.test/@/org/world/map";
+    for (action, field, valid, invalid) in [
+        ("save-name", "name", json!("Alice"), json!(42)),
+        ("save-textures", "textures", json!(["blue", "green"]), json!(["blue", false])),
+        ("save-companion-texture", "texture", json!(null), json!([])),
+        ("save-companion-texture", "texture", json!("cat"), json!(false)),
+    ] {
+        let post = |access: &str, value: &Value| {
+            http.post(format!("{server}/{action}"))
+                .header("Authorization", token(access))
+                .json(&json!({"roomUrl":room,(field):value,"userIdentifier":"other"}))
+        };
+        assert_eq!(post("logged", &invalid).send().await.unwrap().status(), 400);
+        assert_eq!(post("", &valid).send().await.unwrap().status(), 204);
+        assert!(calls.try_recv().is_err());
+        assert_eq!(post("logged", &valid).send().await.unwrap().status(), 204);
+        let (endpoint, auth, payload) = calls.try_recv().unwrap();
+        assert_eq!(endpoint, action);
+        assert_eq!(auth, "test-admin");
+        assert_eq!(payload, json!({"playUri":room,"userIdentifier":"alice",(field):valid}));
+    }
+}
