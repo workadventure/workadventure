@@ -234,40 +234,11 @@ struct EgressQuery {
     recording_session_id: Option<String>,
 }
 
-/// A webhook may arrive after the space actor stopped. Its start-time snapshot keeps both the event metadata and
-/// the credentials that signed it until the end event consumes it.
+/// Verify delayed webhooks against the credentials retained when the recording started.
 fn egress_after_space_teardown(state: &AppState, space: &str, session_id: &str, auth: &str, body: &[u8]) -> StatusCode {
-    let key = (space.to_owned(), session_id.to_owned());
-    let Some(pending) = state.recording_webhooks.get(&key).map(|p| p.value().clone()) else {
-        return StatusCode::NO_CONTENT;
-    };
-    let event = match crate::livekit::verify_webhook(&pending.livekit, auth, body) {
-        Ok(event) => event,
-        Err(error) => {
-            tracing::warn!(error, "egress webhook refused after its space stopped");
-            return if error == "invalid body" { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED };
-        }
-    };
-    if event["event"].as_str() != Some("egress_ended") {
-        return StatusCode::NO_CONTENT;
-    }
-    let info = crate::livekit::field(&event, "egressInfo", "egress_info").clone();
-    let Some(egress_id) = crate::livekit::field(&info, "egressId", "egress_id").as_str().map(str::to_owned) else {
-        return StatusCode::BAD_REQUEST;
-    };
-    if let Some((_, pending)) = state.recording_webhooks.remove(&key)
-        && let Some(admin) = state.admin.clone().filter(|a| a.has("api/recordings/events"))
-    {
-        tokio::spawn(async move {
-            admin.recording_ended(crate::space_actor::recording_event(&pending.recording, &egress_id, &info)).await;
-        });
-    }
-    StatusCode::NO_CONTENT
+    crate::space_actor::recording_webhook(state, space, session_id, auth, body).err().unwrap_or(StatusCode::NO_CONTENT)
 }
 
-/// `POST /livekit/egress/webhook?space=&recordingSessionId=`: LiveKit's egress events for a recording, signed
-/// with our key. Only the start and the end of an egress matter; a recording of a space no longer here is
-/// ignored (204), as an unknown session is.
 async fn egress_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -361,8 +332,6 @@ mod tests {
         space.join(FilterType::AllUsers, recorder, &mut sink).unwrap();
         space.after_join("space-user", &mut sink);
         space.start_recording("space-user", "session-1".into(), &mut sink).unwrap();
-        space.egress_started("session-1", Ok("EG_1".into()), &mut sink);
-        space.webhook_started("session-1", "EG_1", &mut sink);
         space.stop_recording("space-user", &mut sink).unwrap();
         space
     }
@@ -370,7 +339,7 @@ mod tests {
     #[tokio::test]
     async fn recording_ended_after_space_teardown_reaches_admin() {
         const SECRET: &str = "test-livekit-secret-32-bytes-long";
-        const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"}]}}"#;
+        const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":"space-1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"}]}}"#;
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(1);
         let admin_app = axum::Router::new().route(
@@ -414,16 +383,31 @@ mod tests {
         drop(active_space);
         let state_after_webhook = state.clone();
 
-        let sha = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(BODY));
-        let authorization = crate::jwt::sign(
-            SECRET,
-            &serde_json::json!({
-                "iss": "devkey",
-                "sha256": sha,
-                "exp": crate::jwt::now_secs() + 60,
-                "nbf": crate::jwt::now_secs(),
-            }),
-        );
+        let sign = |body: &[u8]| {
+            let sha = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body));
+            crate::jwt::sign(
+                SECRET,
+                &serde_json::json!({
+                    "iss":"devkey", "sha256":sha, "exp":crate::jwt::now_secs()+60, "nbf":crate::jwt::now_secs(),
+                }),
+            )
+        };
+        // The space closed before the start RPC returned. Only its signed event can bind the ID.
+        use crate::space_actor::{EgressChange, recording_webhook};
+        let text = std::str::from_utf8(BODY).unwrap();
+        let started = text.replace("egress_ended", "egress_started");
+        let send = |body: &[u8]| recording_webhook(&state, "space-1", "session-1", &sign(body), body);
+        assert!(matches!(send(started.as_bytes()), Ok(EgressChange::Started(id)) if id == "EG_1"));
+        assert!(matches!(send(started.replace("EG_1", "EG_2").as_bytes()), Ok(EgressChange::Ignored)));
+        for wrong in [text.replace("space-1", "space-2"), text.replace("EG_1", "EG_2")] {
+            let bytes = wrong.as_bytes();
+            assert_eq!(
+                egress_after_space_teardown(&state, "space-1", "session-1", &sign(bytes), bytes),
+                StatusCode::NO_CONTENT
+            );
+            assert_eq!(state.recording_webhooks.len(), 1);
+        }
+        let authorization = sign(BODY);
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {authorization}")).unwrap());
         let response = egress_webhook(
@@ -447,6 +431,10 @@ mod tests {
         assert_eq!(event["playUri"], "http://play.test/@/world/room");
         assert_eq!(event["recorder"], serde_json::json!({"uuid": "recorder-uuid", "spaceUserId": "space-user"}));
         assert!(state_after_webhook.recording_webhooks.is_empty());
+        assert!(matches!(
+            recording_webhook(&state_after_webhook, "space-1", "session-1", &authorization, BODY),
+            Ok(EgressChange::Ignored)
+        ));
 
         let _ = shutdown.send(());
         admin_server.await.unwrap();

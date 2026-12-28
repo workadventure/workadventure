@@ -86,7 +86,6 @@ pub enum SpaceCmd {
         session_id: String,
         result: Result<String, String>,
     },
-    /// An egress webhook for one of this space's recordings: started (false) or ended (true).
     /// An egress webhook for one of this space's recordings, as received (checked here).
     Egress {
         session_id: String,
@@ -189,6 +188,69 @@ pub(crate) fn retain_pending_recording(
         app.recording_webhooks
             .insert((key.to_owned(), recording.session_id.clone()), PendingRecording { recording, livekit });
     }
+}
+
+/// Only the matching recording may change a space. A delayed completion can still
+/// notify Admin after the space has gone away.
+pub(crate) enum EgressChange {
+    Started(String),
+    Ended,
+    Ignored,
+}
+
+pub(crate) fn recording_webhook(
+    app: &AppState,
+    key: &str,
+    session_id: &str,
+    auth: &str,
+    body: &[u8],
+) -> Result<EgressChange, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    use dashmap::mapref::entry::Entry;
+
+    let index = (key.to_owned(), session_id.to_owned());
+    let Some(lk) = app.recording_webhooks.get(&index).map(|entry| entry.livekit.clone()) else {
+        return Ok(EgressChange::Ignored);
+    };
+    let event = livekit::verify_webhook(&lk, auth, body).map_err(|error| {
+        tracing::warn!(error, "egress webhook refused");
+        if error == "invalid body" { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }
+    })?;
+    let ended = match event["event"].as_str() {
+        Some("egress_started") => false,
+        Some("egress_ended") => true,
+        _ => return Ok(EgressChange::Ignored),
+    };
+    let info = livekit::field(&event, "egressInfo", "egress_info");
+    let id = livekit::field(info, "egressId", "egress_id")
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    if livekit::field(info, "roomName", "room_name").as_str() != Some(livekit::room_name(key).as_str()) {
+        return Ok(EgressChange::Ignored);
+    }
+
+    // The webhook and the start RPC can arrive in either order. Bind the first ID
+    // and consume the entry exactly once, even if the actor is shutting down.
+    let Entry::Occupied(mut pending) = app.recording_webhooks.entry(index) else {
+        return Ok(EgressChange::Ignored);
+    };
+    let expected = &mut pending.get_mut().recording.egress_id;
+    if expected.as_deref().is_some_and(|known| known != id) {
+        return Ok(EgressChange::Ignored);
+    }
+    if !ended {
+        *expected = Some(id.to_owned());
+        return Ok(EgressChange::Started(id.to_owned()));
+    }
+    let recording = pending.remove().recording;
+    if let Some(admin) = app.admin.clone().filter(|a| a.has("api/recordings/events")) {
+        let event = recording_event(&recording, id, info);
+        tokio::spawn(async move {
+            admin.recording_ended(event).await;
+        });
+    }
+    Ok(EgressChange::Ended)
 }
 
 pub fn get_or_spawn(app: &AppState, key: &str, local_name: &str) -> SpaceHandle {
@@ -479,68 +541,21 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
         }
         if let SpaceCmd::Egress { session_id, auth, body, reply } = cmd {
             use axum::http::StatusCode;
-            let entry_key = (key.clone(), session_id.clone());
-            let pending = app.recording_webhooks.get(&entry_key).map(|entry| entry.value().clone());
-            let Some(lk) = pending.as_ref().map(|p| &p.livekit).or(media.livekit.as_ref()) else {
-                let _ = reply.send(if space.is_none() {
-                    StatusCode::NO_CONTENT
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                });
-                continue;
-            };
-            let event = match livekit::verify_webhook(lk, &auth, &body) {
-                Ok(event) => event,
-                Err(e) => {
-                    tracing::warn!(error = e, "egress webhook refused");
-                    let _ = reply.send(if e == "invalid body" {
-                        StatusCode::BAD_REQUEST
-                    } else {
-                        StatusCode::UNAUTHORIZED
-                    });
-                    continue;
-                }
-            };
-            let ended = match event["event"].as_str() {
-                Some("egress_started") => false,
-                Some("egress_ended") => true,
-                _ => {
-                    let _ = reply.send(StatusCode::NO_CONTENT);
-                    continue;
-                }
-            };
-            let info = livekit::field(&event, "egressInfo", "egress_info").clone();
-            let Some(egress_id) = livekit::field(&info, "egressId", "egress_id").as_str().map(str::to_owned) else {
-                let _ = reply.send(StatusCode::BAD_REQUEST);
-                continue;
-            };
-            let _ = reply.send(StatusCode::NO_CONTENT);
-            if ended {
-                // A23: the admin turns it into its customers' recording.completed webhook.
-                let recording = match space.as_mut() {
-                    Some(space) => {
-                        let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
-                        match space.webhook_ended(&session_id, out) {
-                            Some(recording) => {
-                                app.recording_webhooks.remove(&entry_key);
-                                Some(recording)
-                            }
-                            None => app.recording_webhooks.remove(&entry_key).map(|(_, pending)| pending.recording),
+            let change = recording_webhook(&app, &key, &session_id, &auth, &body);
+            let status = change.as_ref().err().copied().unwrap_or(StatusCode::NO_CONTENT);
+            let _ = reply.send(status);
+            if let (Ok(change), Some(space)) = (change, space.as_mut()) {
+                let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
+                match change {
+                    EgressChange::Started(id) => {
+                        if let Some(stop) = space.webhook_started(&session_id, &id, out) {
+                            media.stop_egress(&stop);
                         }
                     }
-                    None => app.recording_webhooks.remove(&entry_key).map(|(_, pending)| pending.recording),
-                };
-                if let (Some(recording), Some(admin)) = (recording, app.admin.clone())
-                    && admin.has("api/recordings/events")
-                {
-                    tokio::spawn(async move {
-                        admin.recording_ended(recording_event(&recording, &egress_id, &info)).await;
-                    });
-                }
-            } else if let Some(space) = space.as_mut() {
-                let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
-                if let Some(stop) = space.webhook_started(&session_id, &egress_id, out) {
-                    media.stop_egress(&stop);
+                    EgressChange::Ended => {
+                        space.webhook_ended(&session_id, out);
+                    }
+                    EgressChange::Ignored => {}
                 }
             }
             continue;
@@ -654,6 +669,7 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                                 retain_pending_recording(&app, &key, space, media.livekit.as_ref());
                                 let (lk, me) = (media.livekit.clone(), app.spaces.get(&key));
                                 let (http, room, key) = (media.http.clone(), media.room.clone(), key.clone());
+                                let webhooks = app.recording_webhooks.clone();
                                 let s3 = livekit::s3_upload(&app.config);
                                 let play_url = app.config.raw.get("PLAY_URL").cloned().unwrap_or_default();
                                 tokio::spawn(async move {
@@ -680,6 +696,14 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                                         }
                                         _ => Err("PLAY_URL and LiveKit are needed to record".to_owned()),
                                     };
+                                    let index = (key, plan.session_id.clone());
+                                    if let Ok(id) = &result {
+                                        if let Some(mut pending) = webhooks.get_mut(&index) {
+                                            pending.recording.egress_id.get_or_insert_with(|| id.clone());
+                                        }
+                                    } else {
+                                        webhooks.remove(&index);
+                                    }
                                     if let Some(me) = me {
                                         let _ = me
                                             .send(SpaceCmd::EgressAnswer {
@@ -737,9 +761,6 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                     tracing::error!(error = %e, "could not start a recording");
                 }
                 let failed = result.is_err();
-                if failed {
-                    app.recording_webhooks.remove(&(key.clone(), session_id.clone()));
-                }
                 space.egress_started(&session_id, result.map_err(drop), out);
                 session.push(if failed {
                     wire::answer_error(
