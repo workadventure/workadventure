@@ -80,10 +80,10 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `GET /index.html` | redirection vers `/` avec statut 303 | `validé` | `manifest_and_server_json_expose_the_workadventure_response_shapes` | — | — |
 | lien canonique de la page de salle | `canonicalUrl` : l'adresse sans chaîne de requête ni fragment (master 0694ac8557) | `validé` | test `the_canonical_link_drops_the_query_string` | — | — |
 | `GET /jwt`, `/manifest.json`, `/server.json` | alias page déprécié ; manifest PWA WorkAdventure ; JSON serveur limité à `version` | `validé` (sans admin distante) | `manifest_and_server_json_expose_the_workadventure_response_shapes` vérifie le manifest complet, `/server.json` exact et le 303 ; `the_manifest_uses_workadventure_brand_and_server_json_contains_only_version` vérifie l'intégration HTTP | The build supplies the release tag or `dev`. The production image returned the fixture tag with `NODE_ENV=production`. | Both installation menu paths passed in Chromium. |
-| `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` vérifie 200 via l'admin et 526 sans résultat | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
+| `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` covers DNS and IPv6 hosts, JSON strings, numeric text challenges, invalid payloads and upstream failures | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
 | Statique local / proxy (`ASSETS_URL` + `ASSETS_INTERNAL_URL`) | assets du front | `validé` (mode proxy) | stacks du socle | mode fichiers locaux non testé | — |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` vérifie l'override local et la priorité de l'admin | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
-| `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1 and `me_forwards_the_optional_chat_id_to_room_access` | A3 preserves an encoded Matrix ID, an empty ID and an omitted ID. | Verify the SaaS login flow. |
+| `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1 and `me_forwards_the_optional_chat_id_to_room_access` | A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | vérification du domaine A21 codée, non vérifiée | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
@@ -241,12 +241,34 @@ This exercise bypassed world opt-in and the browser. The signaling test runs wit
 
 | Sujet | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
-| Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | Verify ARM64 in CI. |
+| Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | The ARM64 release binary passed under QEMU. Verify native ARM64 on the next multi-arch build. |
 | Mêmes noms de variables que TS | `partiel` | `config.rs` | variables des fonctions absentes non lues |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
-| SaaS | `absent` | — | pipeline GitLab + charts à adapter avec l'admin |
-| Saturation (files bornées, budgets) | `partiel` | budgets outbox/reprise (J1) | politique d'admission à écrire (§5.4) |
+| SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
+| Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. | Review admission under sustained saturation. |
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
+
+### Runtime checks
+
+`tools/check-image.sh IMAGE ARCHITECTURE` runs before the multi-architecture manifest is assembled.
+It checks the Docker architecture, verifies that a frontend without the pinned protocol metadata
+keeps readiness at 503, installs a matching template, signs in anonymously and loads the map UI
+JavaScript. The native AMD64 run used the production Dockerfile. The ARM64 run used a cross-compiled
+release binary with an ARM64 Debian filesystem and an explicit QEMU entrypoint.
+
+With a stand-in Compose base, the Go model was unchanged. The Rust project selected its own
+Traefik constraint, images and volume. The ARM64 server ran with the rendered Rust environment,
+Redis, a compiled Vite index and HTTP fixtures for Admin capabilities and room access. The check
+covered readiness, the protocol hash, `/me`, the WebSocket port's HTTP ping, map health and a TCP
+connection to the Room API port. No database migration or SaaS deployment was performed.
+
+On Linux the server samples process CPU time every 100 ms across the available logical CPUs.
+Above `CPU_OVERHEAT_THRESHOLD` (default 80 percent), it suppresses intermediate positions while
+preserving viewport updates and stopped positions. Rate-limit denials are counted separately.
+A one-CPU release container with a one-percent test threshold logged both suppression and recovery
+during a burst of 300 anonymous logins. Other operating systems retain the per-session limiter alone.
+Admin capacity errors keep the
+retry delay and button. Invalid access variants produce `ROOM_ACCESS_VALIDATION` before a join.
 
 ## 9. Écarts volontaires (gardés)
 
@@ -265,7 +287,7 @@ This exercise bypassed world opt-in and the browser. The signaling test runs wit
 | `/ping` liveness, `/ready` readiness (503 avant le gabarit), `PROMETHEUS_PORT` | `validé` | — |
 | `workadventure-server healthcheck` | `validé` | The production image passed the command in Docker and Compose. A debug build failed on port zero as expected. |
 | gabarit et fichiers du front depuis `ASSETS_INTERNAL_URL` | `validé` (stacks du socle) | — |
-| `apiVersionHash` exposé pour le contrôle du pipeline SaaS | `validé` | `GET /api-version` (texte ; 503 tant que le gabarit du front n'est pas lu), test `…the_protocol_hash_is_exposed` |
+| `apiVersionHash` exposé pour le contrôle du pipeline SaaS | `validé` | `GET /api-version` (texte ; 503 until a hash is pinned or learned from the frontend), test `…the_protocol_hash_is_exposed` |
 | Build contexts `protos`, `pusherdata` and `mapui` | `validé` | Build `ui-export` first as shown in `server-rust/Dockerfile`. CI and rehearsals pass its output to the production target. |
 
 ### Listener verification
