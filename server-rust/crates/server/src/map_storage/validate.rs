@@ -202,7 +202,8 @@ async fn stored_image(state: &AppState, map_path: &str, image: &str) -> bool {
         return false;
     }
     // Match proxyFiles: a raw plus is a space, while %2B names a literal plus.
-    let Some(relative) = super::storage_key(&state.config.map_storage_prefix, "", &url.path().replace('+', " ")) else {
+    let Some(prefix) = super::files::decode(&state.config.map_storage_prefix) else { return false };
+    let Some(relative) = super::storage_key(&prefix, "", &url.path().replace('+', " ")) else {
         return false;
     };
     if relative.contains("..") || super::files::is_private_path(&relative) {

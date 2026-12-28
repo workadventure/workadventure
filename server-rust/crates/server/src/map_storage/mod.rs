@@ -582,7 +582,7 @@ pub(crate) fn url_prefix(config: &crate::config::Config, url: &reqwest::Url) -> 
     {
         return files::decode(public.path().trim_end_matches('/'));
     }
-    Some(config.map_storage_prefix.clone())
+    files::decode(&config.map_storage_prefix)
 }
 
 pub(crate) fn storage_key(prefix: &str, dir: &str, path: &str) -> Option<String> {

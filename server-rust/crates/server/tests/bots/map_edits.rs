@@ -484,7 +484,7 @@ async fn private_documents_follow_the_public_mount_and_tenant_read_tags() {
     ]}]});
     std::fs::write(team.join("main.wam"), wam.to_string()).unwrap();
     let client = reqwest::Client::builder().timeout(WAIT).build().unwrap();
-    for prefix in ["/storage", ""] {
+    for prefix in ["/storage", "/%73torage", ""] {
         let (_, maps) = start_with(&[
             ("SECRET_KEY", "test"),
             ("STORAGE_DIRECTORY", root.to_str().unwrap()),
@@ -2546,14 +2546,14 @@ async fn tiled_image_validation_matches_the_served_asset_url() {
     let (_, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("USE_DOMAIN_NAME_IN_PATH", "true"),
-        ("PATH_PREFIX", "/storage"),
+        ("PATH_PREFIX", "/my%20storage"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
         ("AUTHENTICATION_TOKEN", "test"),
     ])
     .await;
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
-    let url = reqwest::Url::parse(&format!("{maps}/storage/maps/100%2520/main.tmj")).unwrap();
+    let url = reqwest::Url::parse(&format!("{maps}/my%20storage/maps/100%2520/main.tmj")).unwrap();
     for key in ["maps/100%20/Floor Tile.png", "maps/100%20/A+B.png", "tiles/base.png", "private/hidden.png"] {
         state.storage.put_asset(format!("a.test/{key}"), vec![1]).await.unwrap();
     }
@@ -2564,9 +2564,9 @@ async fn tiled_image_validation_matches_the_served_asset_url() {
         ("A%2BB.png", 200),
         ("A+B.png", 404),
         ("../../tiles/base.png", 200),
-        ("/storage/tiles/base.png", 200),
-        ("/storage/tiles%2Fbase.png", 400),
-        ("/storage/private/hidden.png", 404),
+        ("/my%20storage/tiles/base.png", 200),
+        ("/my%20storage/tiles%2Fbase.png", 400),
+        ("/my%20storage/private/hidden.png", 404),
     ] {
         let asset = http.get(url.join(image).unwrap()).header("host", "a.test").send().await.unwrap();
         assert_eq!(asset.status(), expected, "{image}");
