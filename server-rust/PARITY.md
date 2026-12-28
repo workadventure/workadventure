@@ -15,7 +15,7 @@ Un paramètre lu ou un test sans assertion ne vaut pas `validé`. « Spec » = P
 `dev/dev stack up rust --variant server`, comptes préchauffés (`dev/warm-auth.mjs`). « Réf. TS » = même spec sur la
 stack `ts` du socle.
 
-**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-27. Les essais Rust ciblés ne remplacent pas les parcours de production.
+**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-27. Rust tests and the Chromium runs below use isolated services in Colab. Production integrations remain a separate gate.
 
 **Verrou :** remplacement de production interdit tant que les lignes Admin SaaS, white label, LiveKit,
 enregistrement, persistance Redis et Room API ne sont pas `validé`.
@@ -30,12 +30,44 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Schémas des propriétés WAM (AreaDataProperty, EntityDataProperty) | une propriété acceptée doit passer `WAMFileFormat` au prochain chargement TS | `partiel` | Rust tests `properties_follow_the_map_editor_schemas`, `wam_collections_settings_and_metadata_match_the_editor_contract` | — | rejouer J3a |
 | J3a : areas, map_editor_* (12 fichiers hors livekit/megaphone), map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | éditeur de carte, map-storage | `validé` sauf une ligne | 70/72 (1 sauté Klaxoon), réf. TS 67/72 | `map_editor_open_website:29` échoue (échoue aussi en TS) : cause à établir | rejouer avec la réf. TS, classer (défaut de test / environnement / défaut TS / régression) |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` sauf une ligne | 39 tests : 38 réussis (`metadata` rejouée après correction : 2/2) ; réf. TS 35 réussis, 7 échecs connus | `report_issue:7` : bouton conditionné à `SENTRY_DSN_FRONT`, absent de l'environnement de la stack (environnement, échoue aussi en TS) | — |
-| variables.spec | variables de room persistantes, carte modifiée | `partiel` | `:188` échoue : la carte que le test écrit dans `maps/` n'est pas servie par le socle (404 sur `variables_tmp.json`), comme en TS ; `:61` est joué par le socle (redémarrages) | Redis non prouvé de bout en bout | demander au socle de jouer `:61` sur la stack rust ; signaler le 404 de `:188` |
+| variables.spec | variables de room persistantes, carte modifiée | `partiel` | Chromium `:188` passed with a writable maps directory shared by Playwright and the map server. After the map changed, Bob saved the new variable and `/rooms` reported both players. | The shared dev stack now mounts `maps/tests/Variables/Cache` read-only from the checkout that starts it. The mount was checked statically only. | Run the restart scenario `:61` on the full stack. |
 | J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | `validé` sauf deux lignes | Chromium : livekit 5/5, map_editor_livekit 2/3, screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 1/2 ; réf. TS 19/20 | `map_editor_livekit:62` : POST en dur sur `api.workadventure.localhost:80` (environnement) ; `scripting_audio_stream:101` : échec connu TS (@scripting) ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
-| Médias côté front : adaptive_streaming, background_effects, media_devices, instant_unmute, noise_suppression, p2p_mute_keeps_sender, picture_in_picture, video_layout, webrtc_codecs, webrtc_cpu_limitation | P2P et réglages locaux | `implémenté non vérifié` | le relais P2P est validé par J1/J2 ; ces specs n'ont jamais été jouées sur Rust | `webrtc_cpu_limitation` dépend du passage LiveKit sur `cpuLimited` | jouer en lot après J3b |
-| Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `implémenté non vérifié` | non jouées | `pwa_install_menu` lit `/manifest.json` (absent, §2) | jouer en lot |
+| Médias côté front : adaptive_streaming, background_effects, media_devices, instant_unmute, noise_suppression, p2p_mute_keeps_sender, picture_in_picture, video_layout, webrtc_codecs, webrtc_cpu_limitation | P2P et réglages locaux | `partiel` | Chromium passed adaptive streaming, both blur cases, the six-video layout limit, CPU-triggered LiveKit switching, all four media device cases, noise suppression, unmute on P2P and LiveKit, sender retention, VP9 negotiation between Chromium peers and picture-in-picture. | Fake cameras and microphones. | Check other browsers. |
+| Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `validé` (Chromium) | Chromium passed Japanese IME composition, unsupported browser, French settings, action bar resizing with OpenID enabled, cowebsite resizing and the desktop installation menu. Mobile Chromium passed the simulated install prompt. The manifest from the compiled HTML preserved the port, encoded slash and nested query parameters. | Mobile and desktop use different installation flows. | Check installation on a physical device. |
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
-| mobile/* (3 fichiers) | parcours mobiles | `implémenté non vérifié` | projet mobile non joué | — | jouer avec le projet mobile |
+| mobile/* (4 files) | parcours mobiles | `partiel` | Both touch navigation cases, three iframe controls and a three-person conversation passed on emulated Pixel 5. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Check mobile OIDC and Jitsi. |
+
+### Chromium checks against the compiled frontend (2026-12-27)
+
+Across the focused runs, 34 distinct Playwright cases passed, including seven on mobile Chromium.
+The Colab run used the Rust binary, the compiled upstream frontend, repository maps, fake media
+devices and local services. Earlier stack results above have their own prerequisites. To replay the
+Room API and navigation cases, run these commands from `tests/` against a configured Rust test stack.
+Serve maps from the same checkout and seed map storage with `map-storage/tests/assets`.
+
+```sh
+npx playwright test --workers=1 --project=chromium room-api.spec.ts variables.spec.ts:188
+npx playwright test --workers=1 --project=chromium browser_not_supported.spec.ts translate.spec.ts pwa_install_menu.spec.ts:9 cowebsite_resize.spec.ts chat/chatIme.spec.ts
+npx playwright test --workers=1 --project=mobilechromium mobile/touch_navigation.spec.ts pwa_install_menu.spec.ts:25 mobile/iframe_script.spec.ts mobile/mobile.spec.ts:18
+```
+
+With LiveKit 1.13.11, `MAX_USERS_FOR_WEBRTC=3` and `LIVEKIT_SWITCH_ON_CPU_LIMITATION=true`,
+`RUN_CPU_LIMITATION_E2E=1 npx playwright test --project=chromium webrtc_cpu_limitation.spec.ts:102`
+confirmed the switch with three participants. The group stayed on LiveKit after one participant
+left and the simulated CPU-limited participant republished in VP8.
+
+For the media and layout checks, set `MAX_DISPLAYED_VIDEOS=6` and configure an OpenID client
+on the server. The action bar spec assumes a visible Login button. These checks do not exercise
+the identity provider.
+
+```sh
+npx playwright test --workers=1 --project=chromium adaptive_streaming.spec.ts background_effects.spec.ts responsive_actionbar.spec.ts video_layout.spec.ts
+npx playwright test --workers=1 --project=chromium media_devices.spec.ts noise_suppression.spec.ts instant_unmute.spec.ts p2p_mute_keeps_sender.spec.ts picture_in_picture.spec.ts:7 webrtc_codecs.spec.ts
+```
+
+The separate manifest check followed the link in the compiled page and compared the relative
+`start_url` with the requested path and query, including `?sample=a%2Fb&lang=fr`. The mobile
+test simulates the install prompt. It does not install an app on a physical device.
 
 ## 2. Routes HTTP
 
@@ -46,7 +78,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `GET /`, `/login`, `/_/*`, `/@/*`, `/~/*` | page, méta-balises (`mapName`, `mapDescription`), contexte PostHog/replay et compression `br`/`gzip` | `validé` | specs J1, `metadata` 2/2 ; tests `page_compresses_only_without_auth_token_and_keeps_direct_access_key_branch` et `posthog_browser_context_preserves_field_order_and_escapes_less_than` ; QA navigateur sur gabarit local synthétique | `authToken` non vide désactive la compression (BREACH) ; `/@/*` sans admin distante répond en local ; carte d'un réseau privé lue si `STORE_VARIABLES_FOR_LOCAL_MAPS` (TS : liste d'URL de test codée en dur) | — |
 | `GET /index.html` | redirection vers `/` avec statut 303 | `validé` | `manifest_and_server_json_expose_the_workadventure_response_shapes` | — | — |
 | lien canonique de la page de salle | `canonicalUrl` : l'adresse sans chaîne de requête ni fragment (master 0694ac8557) | `validé` | test `the_canonical_link_drops_the_query_string` | — | — |
-| `GET /jwt`, `/manifest.json`, `/server.json` | alias page déprécié ; manifest PWA WorkAdventure ; JSON serveur limité à `version` | `validé` (sans admin distante) | `manifest_and_server_json_expose_the_workadventure_response_shapes` vérifie le manifest complet, `/server.json` exact et le 303 ; `the_manifest_uses_workadventure_brand_and_server_json_contains_only_version` vérifie l'intégration HTTP | `version` reste `1.0.0` en production et `1.0.0-dev` sinon ; métadonnées distantes restent dans le parcours SaaS | rejouer `pwa_install_menu` sur stack |
+| `GET /jwt`, `/manifest.json`, `/server.json` | alias page déprécié ; manifest PWA WorkAdventure ; JSON serveur limité à `version` | `validé` (sans admin distante) | `manifest_and_server_json_expose_the_workadventure_response_shapes` vérifie le manifest complet, `/server.json` exact et le 303 ; `the_manifest_uses_workadventure_brand_and_server_json_contains_only_version` vérifie l'intégration HTTP | `version` reste `1.0.0` en production et `1.0.0-dev` sinon ; métadonnées distantes restent dans le parcours SaaS | Both installation menu paths passed in Chromium. |
 | `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` vérifie 200 via l'admin et 526 sans résultat | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
 | Statique local / proxy (`ASSETS_URL` + `ASSETS_INTERNAL_URL`) | assets du front | `validé` (mode proxy) | stacks du socle | mode fichiers locaux non testé | — |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` vérifie l'override local et la priorité de l'admin | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
@@ -56,7 +88,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
 | `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | Invalid values return 400. Anonymous sessions with valid input return 204 without forwarding. | parcours SaaS |
 | `GET /local-script` | script localhost | `implémenté non vérifié` | — | — | — |
-| `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `implémenté non vérifié` | — | une room qui ne répond pas en 1 s est omise, comme un back muet | `variables.spec:192` |
+| `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `validé` | `variables.spec:188` queries the endpoint with Authorization after the map changes. | A room that does not answer within one second is omitted. | — |
 | `POST /global/event` | événement à toutes les rooms, sans émetteur | `validé` | `scripting_events` | — | — |
 | `POST /room/refresh`, `POST /message`, `POST /external-module/event` | appels entrants de l'admin | `partiel` | `admin_refresh` covers the first refresh version, multi-room capacity warnings, target validation and recipient isolation across tabs. | An invalid target rejects the whole message before dispatch. | parcours SaaS |
 | `WS /ws/admin/rooms` (`ADMIN_SOCKETS_TOKEN`) | écoute admin : `listen` (présents puis arrivées et départs), `banned` par monde, refus 1008 | `implémenté non vérifié` | test `the_admin_socket_watches_rooms…` | — | parcours SaaS |
@@ -78,7 +110,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | contrôle admin de `muteAudioForEverybody` / `muteVideoForEverybody` / `kickOffUser` à vérifier (moderation.spec, J3b) |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
 | `queryMessage`, `abortQueryMessage` | `partiel` | voir §4 | — |
-| `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; `variables.spec:192` à jouer | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
+| `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec:188` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `partiel` | `core/tests/room.rs` covers distant followers, audio and bubble splitting | Replay silent-zone transitions with several clients. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `social.rs` (5ᵉ invitation refusée) | — | — |
@@ -106,7 +138,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 
 | RPC | État | Écart / prochaine action |
 |---|---|---|
-| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` | `room-api` 5/5 ; tonic sur `ROOM_API_PORT` (50051), activé par `ROOM_API_SECRET_KEY` ou `ADMIN_API_URL` ; clé locale + `FRONT_URL`, ou A25 avec l'admin (codé, non prouvé) ; un refus de variable par la Room API n'entraîne pas la relecture de la carte (le back la fait) |
+| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
 ## 6. Intégrations SaaS
 
@@ -202,7 +234,7 @@ The signaling test does not send media or run an egress worker. `recording_ended
 | `PATH_PREFIX` de map-storage (`/map-storage` en single-domain) | `validé` | test `map_storage_lives_under_path_prefix…` |
 | Room API gRPC sur 50051 (`ROOM_API_PORT`) ; pas d'uploader (3003 retiré) | `validé` (room-api 5/5) | room-api |
 | `/ping` liveness, `/ready` readiness (503 avant le gabarit), `PROMETHEUS_PORT` | `validé` | — |
-| sous-commande `healthcheck` du binaire (GET 127.0.0.1:<port>/ping, code 0/1) | `implémenté non vérifié` | essayer dans l'image prod |
+| sous-commande `healthcheck` du binaire (GET 127.0.0.1:<port>/ping, code 0/1) | `partiel` | The debug binary exited successfully against the running server and failed on port zero. Verify the production image. |
 | gabarit et fichiers du front depuis `ASSETS_INTERNAL_URL` | `validé` (stacks du socle) | — |
 | `apiVersionHash` exposé pour le contrôle du pipeline SaaS | `validé` | `GET /api-version` (texte ; 503 tant que le gabarit du front n'est pas lu), test `…the_protocol_hash_is_exposed` |
 | contextes `protos` et `pusherdata` passés par la CI | `validé` (en tête du Dockerfile) | — |
@@ -235,7 +267,7 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `db5dcf99b`, `408b4367d` | `/openid-callback` handles `error=login_required` / `error=access_denied` by clearing auth cookies and returning to `playUri` or the validated `desktopAuth` loopback callback (`?error=...`); no `desktop=true` flag on the authorize URL | `validé` (unit) | test `openid_callback_returns_to_world_or_desktop_on_login_required_and_access_denied` (`oidc/mod.rs`) | — |
 | `2682fbd0f`, `e75313907` | opt-in `OPENID_RP_INITIATED_LOGOUT` (default `false`): stores `oidc_id_token` (`HttpOnly`, `SameSite=Lax`, `Path=<pusher>/logout`, max 3000 bytes, 30d), `/logout` ignores JWT expiry and redirects to `end_session_endpoint` with `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state` (plus desktop callback handling); `/logout-callback` verifies `logoutState` and `playUri` domain | `validé` (unit) | test `rp_initiated_logout_redirects_and_checks_state_when_enabled` (`oidc/mod.rs`) | — |
 | `857d2152b` | `matrix_local_part` claim from verified OIDC `id_token` passed as `localpart` on `/matrix-callback`, forwarded as `matrixLocalPart` on the room URL | `validé` (unit) | test `matrix_callback_forwards_localpart_as_matrix_local_part` (`oidc/mod.rs`) | — |
-| `ec864ed41` (#5218) | `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts bracketed IPv6 or IPv4) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
+| `ec864ed41` (#5218) | `ROOM_API_BIND_HOST` with fallback to `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts bracketed IPv6 or IPv4) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
 | `f1d775ce4` | map-storage 404 responses (`serve` and `PATCH`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
 
 ## Screen annotations (`efb70df99d`)
