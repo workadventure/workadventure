@@ -374,9 +374,7 @@ impl Logic {
                     && v.persist
                     && session.info.is_logged
                 {
-                    let max =
-                        self.app.config.raw.get("PLAYER_VARIABLES_MAX_TTL").and_then(|t| t.parse().ok()).unwrap_or(-1);
-                    let ttl = crate::player_variables::ttl(v.ttl, max);
+                    let ttl = crate::player_variables::ttl(v.ttl, self.app.config.player_variables_max_ttl);
                     let world = Scope::World as i32;
                     let store = match &mut self.saved_world {
                         Some(w) if v.scope == world => w,

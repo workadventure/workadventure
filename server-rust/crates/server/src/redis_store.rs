@@ -400,7 +400,7 @@ mod tests {
         let mut other_session = Mine::load_scopes(&reader, player.key.clone(), None).await.unwrap().0;
         writer.save_room_variable(&room, "value", "1");
         writer.save_room_variable(&room, "value", "2");
-        player.save(&writer, "value", "3", true, Some(60));
+        player.save(&writer, "value", "3", true, Some(Duration::from_secs(60)));
         world.save(&writer, "value", "4", false, None);
         drain(&writer).await;
         assert_eq!(reader.room_variables(&room).await, vec![("value".to_owned(), "2".to_owned())]);
@@ -416,21 +416,21 @@ mod tests {
         assert!(reader.hash(&world.key).await.is_empty());
         let ttl: i64 = connection.ttl(&player.key).await.unwrap();
         // Both operations can be queued before the writer takes its snapshot.
-        player.save(&writer, "value", "6", false, Some(60));
+        player.save(&writer, "value", "6", false, Some(Duration::from_secs(60)));
         player.save(&writer, "value", "7", true, None);
         drain(&writer).await;
         assert_eq!(connection.ttl::<_, i64>(&player.key).await.unwrap(), -1);
         assert_eq!(reader.hash(&player.key).await["value"], ":1:7");
         // Other rooms may have loaded this world hash before the permanent value existed.
-        other_session.save(&reader, "temporary", "8", false, Some(60));
+        other_session.save(&reader, "temporary", "8", false, Some(Duration::from_secs(60)));
         drain(&reader).await;
         assert_eq!(connection.ttl::<_, i64>(&player.key).await.unwrap(), -1);
         player.save(&writer, "value", "", false, None);
         drain(&writer).await;
         assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 0);
-        player.save(&writer, "long", "9", true, Some(3600));
+        player.save(&writer, "long", "9", true, Some(Duration::from_secs(3600)));
         drain(&writer).await;
-        other_session.save(&reader, "temporary", "10", false, Some(10));
+        other_session.save(&reader, "temporary", "10", false, Some(Duration::from_secs(10)));
         drain(&reader).await;
         assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 3500);
         let _: usize = connection.del(&[room, player.key, world.key]).await.unwrap();

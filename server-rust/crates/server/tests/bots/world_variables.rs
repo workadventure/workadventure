@@ -26,11 +26,16 @@ async fn serve(app: Router) -> String {
 }
 
 fn config() -> Config {
+    config_with_ttl("-1")
+}
+
+fn config_with_ttl(cap: &str) -> Config {
     let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
     Config::load(Env::new(HashMap::from([
         ("SECRET_KEY".into(), "test".into()),
         ("REDIS_HOST".into(), "127.0.0.1".into()),
         ("REDIS_PORT".into(), port.to_string()),
+        ("PLAYER_VARIABLES_MAX_TTL".into(), cap.into()),
     ])))
     .unwrap()
 }
@@ -305,6 +310,10 @@ struct PlayerFixture {
 }
 
 async fn player_fixture() -> PlayerFixture {
+    player_fixture_with_config(config()).await
+}
+
+async fn player_fixture_with_config(settings: Config) -> PlayerFixture {
     let id = uuid::Uuid::new_v4().to_string();
     let changed = Arc::new(AtomicBool::new(false));
     let next = changed.clone();
@@ -317,7 +326,7 @@ async fn player_fixture() -> PlayerFixture {
             Json(json!({"group":group, "mapUrl":"http://127.0.0.1/office.tmj"}))
         }),
     );
-    let mut state = AppState::new(config());
+    let mut state = AppState::new(settings);
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
     let redis = redis_store::connect(&state.config, None).unwrap();
@@ -447,4 +456,29 @@ async fn local_wam_world_variables_fall_back_to_the_room() {
         bot_with_ids(&server, "http://play.test/~/maps/next.wam", "Alice", 50, 50, token, "two", "second").await;
     assert_eq!(value(&other, "shared"), None);
     let _: usize = redis.del(&room_key).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn fractional_ttl_caps_both_scopes_on_a_fresh_login() {
+    let PlayerFixture { mut redis, server, token, world_key, room_key, .. } =
+        player_fixture_with_config(config_with_ttl("1.5")).await;
+    let (mut author, _inbox) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token.clone(), "one", "first").await;
+    save(&mut author, Scope::World, "shared", "1").await;
+    save(&mut author, Scope::Room, "local", "2").await;
+    for key in [&world_key, &room_key] {
+        tokio::time::timeout(WAIT, async {
+            while redis.pttl::<_, i64>(key).await.unwrap() == -2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let remaining: i64 = redis.pttl(key).await.unwrap();
+            assert!((0..=1500).contains(&remaining), "unexpected TTL {remaining}");
+        })
+        .await
+        .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(1550)).await;
+    let (peer, _) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token, "two", "second").await;
+    assert_eq!(value(&peer, "shared"), None);
+    assert_eq!(value(&peer, "local"), None);
 }

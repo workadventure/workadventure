@@ -93,6 +93,7 @@ pub struct Config {
     pub max_uncompressed_size: usize,
 
     // --- Variables (back) ---
+    pub player_variables_max_ttl: Option<Duration>,
     pub redis_host: Option<String>,
     pub redis_port: u16,
     pub redis_password: Option<String>,
@@ -557,6 +558,11 @@ impl Config {
                 .unwrap_or(usize::MAX),
             max_simultaneous_fs_reads,
             storage_directory: env.str("STORAGE_DIRECTORY").unwrap_or_else(|| "./public".into()),
+            player_variables_max_ttl: env
+                .str("PLAYER_VARIABLES_MAX_TTL")
+                .map(|s| js_number(&s))
+                .filter(|seconds| *seconds >= 0.0)
+                .map(|seconds| Duration::from_millis((seconds * 1000.0) as u64)),
             redis_host: env.str("REDIS_HOST"),
             redis_port: env.number("REDIS_PORT", 6379),
             redis_password: env.str("REDIS_PASSWORD"),

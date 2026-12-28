@@ -5,6 +5,8 @@
 //! The world scope is `pw_<uuid>_|@|_<group>`, the group of the map details (the admin's world): without one,
 //! world variables fall back to the room, as in the back.
 
+use std::time::Duration;
+
 use crate::redis_store::{RedisStore, now_ms};
 
 pub fn key(uuid: &str, room_url: &str) -> String {
@@ -45,13 +47,17 @@ fn parse_saved(raw: &str) -> Option<Saved> {
     Some(Saved { value: value.to_owned(), public, expires })
 }
 
-/// PlayerVariables caps the requested TTL in seconds (-1 disables the cap).
-pub fn ttl(asked: Option<i32>, max: i64) -> Option<i64> {
-    match (asked.map(i64::from), max) {
-        (asked, max) if max < 0 => asked,
-        (None, max) => Some(max),
-        (Some(asked), max) => Some(asked.min(max)),
+pub fn ttl(asked: Option<i32>, max: Option<Duration>) -> Option<Duration> {
+    let requested = asked.map(|seconds| Duration::from_secs(seconds.max(0) as u64));
+    match (requested, max) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        _ => requested.or(max),
     }
+}
+
+// Keep Unix milliseconds exactly representable by Redis Lua numbers.
+fn deadline(now: u64, ttl: Duration) -> u64 {
+    (u128::from(now) + ttl.as_millis()).min((1 << 53) - 1) as u64
 }
 
 /// What a player has saved in a room, and when the whole hash may go.
@@ -93,13 +99,12 @@ impl Mine {
     }
 
     /// Saves one (an empty value removes it); the hash expires with its last variable when they all have one.
-    pub fn save(&mut self, redis: &RedisStore, name: &str, value: &str, public: bool, ttl: Option<i64>) {
+    pub fn save(&mut self, redis: &RedisStore, name: &str, value: &str, public: bool, ttl: Option<Duration>) {
         self.saved.retain(|(n, _)| n != name);
         if value.is_empty() {
             redis.save_player_variable(&self.key, name, None);
         } else {
-            let saved =
-                Saved { value: value.to_owned(), public, expires: ttl.map(|t| now_ms() + t.max(0) as u64 * 1000) };
+            let saved = Saved { value: value.to_owned(), public, expires: ttl.map(|t| deadline(now_ms(), t)) };
             redis.save_player_variable(&self.key, name, Some(encode(&saved)));
             self.saved.push((name.to_owned(), saved));
         }
@@ -119,11 +124,15 @@ mod tests {
         assert_eq!(decode(":0:\"x:y\"", 0).unwrap().value, "\"x:y\"");
         assert_eq!(decode("abc:1:1", 0), None);
         assert_eq!(decode("1:2:1", 0), None);
-        assert_eq!(ttl(None, -1), None);
-        assert_eq!(ttl(Some(10), -1), Some(10));
-        assert_eq!(ttl(None, 60), Some(60));
-        assert_eq!(ttl(Some(10), 60), Some(10));
-        assert_eq!(ttl(Some(3600), 60), Some(60));
+        let cap = Some(Duration::from_secs(60));
+        let short = Some(Duration::from_secs(10));
+        assert_eq!(ttl(None, None), None);
+        assert_eq!(ttl(Some(10), None), short);
+        assert_eq!(ttl(None, cap), cap);
+        assert_eq!(ttl(Some(10), cap), short);
+        assert_eq!(ttl(Some(3600), cap), cap);
+        assert_eq!(ttl(Some(-1), cap), Some(Duration::ZERO));
+        assert_eq!(deadline(100, Duration::MAX), (1 << 53) - 1);
         assert_eq!(key("u", "http://r"), "pr_u_|@|_http://r");
         assert_eq!(world_key("u", "acme"), "pw_u_|@|_acme");
     }
