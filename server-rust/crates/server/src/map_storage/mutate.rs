@@ -238,18 +238,15 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
     if keys.is_empty() {
         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
     }
-    let mut has_wam = false;
-    // Finish every server-side copy before deleting any of the source keys.
-    for key in &keys {
-        let target = format!("{destination}{}", &key[source.len()..]);
-        has_wam |= key.ends_with(".wam") || target.ends_with(".wam");
-        objects.copy(key, &target).await.map_err(io_failure)?;
-    }
-    if !copy {
-        for key in &keys {
-            objects.delete(key).await.map_err(io_failure)?;
-        }
-    }
+    let paths: Vec<_> = keys
+        .into_iter()
+        .map(|key| {
+            let target = format!("{destination}{}", &key[source.len()..]);
+            (key, target)
+        })
+        .collect();
+    let has_wam = paths.iter().any(|(from, to)| from.ends_with(".wam") || to.ends_with(".wam"));
+    objects.relocate_keys(&paths, copy).await.map_err(io_failure)?;
     Ok(has_wam)
 }
 

@@ -556,6 +556,31 @@ async fn failing_upload_server(fail: fn(&axum::extract::Request) -> bool) -> (St
 }
 
 #[tokio::test]
+async fn failed_s3_relocations_restore_the_original_keys_and_leave_the_destination_reusable() {
+    for operation in ["copy", "move"] {
+        let (maps, _, bucket) = if operation == "copy" {
+            failing_upload_server(|r| r.method() == Method::PUT && r.uri().path() == "/maps/new/scene.wam").await
+        } else {
+            failing_upload_server(|r| r.method() == Method::DELETE && r.uri().path() == "/maps/world/scene.wam").await
+        };
+        bucket.lock().insert("world2/other.wam".into(), b"unrelated".to_vec());
+        let original = bucket.lock().clone();
+        let client = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+        let request = |op: &str| {
+            client
+                .post(format!("{maps}/{op}"))
+                .bearer_auth("token")
+                .json(&json!({"source":"world", "destination":"new"}))
+        };
+        assert_eq!(request(operation).send().await.unwrap().status(), 500);
+        assert_eq!(*bucket.lock(), original, "{operation}");
+        if operation == "move" {
+            assert_eq!(request("copy").send().await.unwrap().status(), 201);
+        }
+    }
+}
+
+#[tokio::test]
 async fn s3_zip_replacement_undoes_committed_writes_and_deletes_after_an_error() {
     for failure in ["creation", "deletion"] {
         let (maps, state, bucket) = if failure == "creation" {

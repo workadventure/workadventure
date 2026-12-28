@@ -28,6 +28,48 @@ fn rejected_by_bucket(error: &io::Error) -> bool {
 }
 
 impl Objects {
+    /// The destination was empty when the write lock was acquired. Finish every copy
+    /// before removing sources so each deletion has a recovery copy.
+    pub(in crate::map_storage) async fn relocate_keys(&self, paths: &[(String, String)], copy: bool) -> io::Result<()> {
+        for (index, (source, target)) in paths.iter().enumerate() {
+            if let Err(error) = self.copy(source, target).await {
+                self.remove_copies(&paths[..=index]).await;
+                return Err(error);
+            }
+        }
+        if copy {
+            return Ok(());
+        }
+
+        for (index, (source, _)) in paths.iter().enumerate() {
+            if let Err(error) = self.delete(source).await {
+                // A failed response may arrive after the bucket applied the deletion.
+                let mut restored = true;
+                for (original, saved) in paths[..=index].iter().rev() {
+                    if let Err(failure) = self.copy(saved, original).await {
+                        restored = false;
+                        tracing::error!(%failure, %original, %saved, "S3 move needs recovery");
+                    }
+                }
+                if restored && rejected_by_bucket(&error) {
+                    self.remove_copies(paths).await;
+                } else {
+                    tracing::warn!(%source, "keeping S3 move destination after uncertain deletion");
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_copies(&self, paths: &[(String, String)]) {
+        for (_, target) in paths.iter().rev() {
+            if let Err(error) = self.delete(target).await {
+                tracing::warn!(%error, %target, "failed to remove partial S3 copy");
+            }
+        }
+    }
+
     pub(in crate::map_storage) async fn publish(
         &self,
         prefix: &str,
