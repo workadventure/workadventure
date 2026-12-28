@@ -228,6 +228,10 @@ export async function getPage(
     // Noise suppression is on by default: turn it off so that each page does not load the noise suppression models.
     // Only when unset, so a test that turns it on keeps its choice across reloads.
     await newBrowser.addInitScript(() => {
+        // Initial blank pages and sandboxed frames can have opaque origins without localStorage.
+        if (window.origin === "null") {
+            return;
+        }
         if (localStorage.getItem("noiseSuppressionEnabled") === null) {
             localStorage.setItem("noiseSuppressionEnabled", "false");
         }
