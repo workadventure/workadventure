@@ -149,6 +149,10 @@ room access supplies these values. See `local_profile_and_room_share_the_ordered
 WebSocket joins validate scalar parameters before resuming a session. Character layers can
 repeat, but a companion ID cannot. See `websocket_query_only_accepts_repeated_character_layers`.
 
+Local `/map` encodes spaces and Unicode in stored and external map paths once. Local
+link previews follow both the start-room redirect and the final `.tmj` to `.wam` redirect.
+The browser keeps its original shared URL. See `local_preview_follows_start_room_and_tmj_redirects`.
+
 Local `/map` redirects preserve the query and fragment when applying `START_ROOM_URL` or
 changing the final `.tmj` extension to `.wam`. Profiles use the browser origin, while storage
 validates the original path segments. See
@@ -186,7 +190,7 @@ viewport re-entry. The movement test clears the first message before checking th
 | `entityMessage` | `validé` (WebSocket) | `entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room` | The sender and other players in the same room receive the sound. Clients determine volume and audible radius. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
-| `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `social.rs` (5ᵉ invitation refusée) | — | — |
+| `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `invitation_quota_is_shared_by_tabs_and_resets_on_acceptance`, `stale_invitation_responses_leave_the_other_tab_open` | Rust follows the browser limit of three invitations per recipient and fifty total per sender in a rolling ten-minute window per room. The TypeScript server allows one extra. Acceptance resets the sender’s count. Responses to absent senders leave other tabs untouched. | — |
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
@@ -392,6 +396,8 @@ They never select a different tenant's storage directory. Private networks requi
 `STORE_VARIABLES_FOR_LOCAL_MAPS`. The 50 MiB limit applies while streaming, even without
 a content length. Admin metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
 links encode physical names such as `Café + #1%20.tmj` so the browser opens the original file.
+A valid local storage alias such as `/~/lobby.json` can request the room list. External rooms
+and malformed storage paths cannot. Local WAM file operations still require the `.wam` suffix.
 
 A localized personal desk label is discarded on release. Each overlapping area independently
 checks its first write restriction and its first personal owner. Changing the effective rights
