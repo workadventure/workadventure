@@ -9,19 +9,35 @@ use crate::local_admin;
 
 use super::{query_get, query_pairs};
 
+/// Express turns repeated fields into arrays. Report every scalar violation in schema order.
+fn scalar_fields<'a, const N: usize>(
+    pairs: &'a [(String, String)],
+    required: [&str; N],
+    optional: &[&str],
+) -> Result<[&'a str; N], Vec<String>> {
+    let mut errors = Vec::new();
+    let mut read = |field: &str, required: bool| {
+        let mut values = pairs.iter().filter(|(key, _)| key == field);
+        let first = values.next();
+        if first.is_none() && required {
+            errors.push(format!("Parameter {field}: Required"));
+        } else if values.next().is_some() {
+            errors.push(format!("Parameter {field}: Expected string, received array"));
+        }
+        first.map_or("", |(_, value)| value.as_str())
+    };
+    let fields = required.map(|field| read(field, true));
+    for field in optional {
+        read(field, false);
+    }
+    if errors.is_empty() { Ok(fields) } else { Err(errors) }
+}
+
 pub(super) async fn map(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    for field in ["playUri", "authToken"] {
-        if pairs.iter().filter(|(key, _)| key == field).nth(1).is_some() {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(json!([format!("Parameter {field}: Expected string, received array")])),
-            )
-                .into_response();
-        }
-    }
-    let Some(play_uri) = query_get(&pairs, "playUri") else {
-        return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter playUri: Required"]))).into_response();
+    let [play_uri] = match scalar_fields(&pairs, ["playUri"], &["authToken"]) {
+        Ok(fields) => fields,
+        Err(errors) => return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response(),
     };
     let Some(admin) = &state.admin else {
         return axum::Json(local_admin::map_details(&state.config, play_uri)).into_response();
@@ -56,12 +72,22 @@ pub(super) async fn anonym_login(State(state): State<AppState>) -> Response {
     axum::Json(json!({ "authToken": token, "userUuid": uuid })).into_response()
 }
 
+fn character_texture_ids(pairs: &[(String, String)]) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(key, _)| key == "localStorageCharacterTextureIds[]" || key == "localStorageCharacterTextureIds")
+        .map(|(_, id)| id.clone())
+        .collect()
+}
+
 /// `GET /me` without OpenID: who the token is, and whether the stored wokas are still valid.
 pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let (Some(token), Some(play_uri)) = (query_get(&pairs, "token"), query_get(&pairs, "playUri")) else {
-        return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter token or playUri: Required"]))).into_response();
-    };
+    let [token, play_uri] =
+        match scalar_fields(&pairs, ["token", "playUri"], &["localStorageCompanionTextureId", "chatID"]) {
+            Ok(fields) => fields,
+            Err(errors) => return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response(),
+        };
     let Ok(claims) = jwt::verify(&state.config.secret_key, token) else {
         return (StatusCode::UNAUTHORIZED, "Invalid token").into_response();
     };
@@ -89,11 +115,7 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
         }
         return axum::Json(body).into_response();
     }
-    let ids: Vec<String> = pairs
-        .iter()
-        .filter(|(k, _)| k == "localStorageCharacterTextureIds[]" || k == "localStorageCharacterTextureIds")
-        .map(|(_, v)| v.clone())
-        .collect();
+    let ids = character_texture_ids(&pairs);
     let textures = local_admin::resolve_textures(&ids);
     let companion_id = query_get(&pairs, "localStorageCompanionTextureId").filter(|c| !c.is_empty());
     let companion = companion_id.map(local_admin::resolve_companion);
@@ -150,11 +172,7 @@ async fn me_from_admin(
     play_uri: &str,
     claims: &Claims,
 ) -> Value {
-    let ids: Vec<String> = pairs
-        .iter()
-        .filter(|(k, _)| k == "localStorageCharacterTextureIds[]" || k == "localStorageCharacterTextureIds")
-        .map(|(_, v)| v.clone())
-        .collect();
+    let ids = character_texture_ids(pairs);
     let ip = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())

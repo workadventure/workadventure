@@ -559,3 +559,50 @@ async fn local_front_serves_versioned_pages_and_cached_files_without_a_proxy() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn me_and_map_report_missing_and_repeated_scalar_parameters_before_login() {
+    use reqwest::StatusCode;
+    use serde_json::json;
+    let server = start().await;
+    let http = reqwest::Client::new();
+    for (path, errors) in [
+        ("me", json!(["Parameter token: Required", "Parameter playUri: Required"])),
+        (
+            "map?authToken=a&authToken=b",
+            json!(["Parameter playUri: Required", "Parameter authToken: Expected string, received array"]),
+        ),
+        (
+            "me?token=a&token=b&playUri=c&playUri=d",
+            json!([
+                "Parameter token: Expected string, received array",
+                "Parameter playUri: Expected string, received array"
+            ]),
+        ),
+        (
+            "me?token=a&playUri=b&localStorageCompanionTextureId=c&localStorageCompanionTextureId=d&chatID=e&chatID=f",
+            json!([
+                "Parameter localStorageCompanionTextureId: Expected string, received array",
+                "Parameter chatID: Expected string, received array"
+            ]),
+        ),
+    ] {
+        let response = http.get(format!("{server}/{path}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<serde_json::Value>().await.unwrap(), errors);
+    }
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let response = http
+        .get(format!("{server}/me"))
+        .query(&[
+            ("token", token.as_str()),
+            ("playUri", "http://play.test/_/global/example.test/map.json"),
+            ("localStorageCharacterTextureIds[]", "a"),
+            ("localStorageCharacterTextureIds[]", "b"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
