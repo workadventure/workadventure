@@ -1289,6 +1289,12 @@ same request unsaved. Moving a key to itself preserves its position. See
 `invalid_patch_paths_leave_the_entire_wam_unchanged` and
 `map-storage/src/Upload/tests/PatchValidation.test.ts`.
 
+Within one TypeScript server, PUT and PATCH use the same queue for a resolved
+storage key, including tenant prefixes and percent-decoded filenames. Concurrent
+patches read the latest saved document. See `ConcurrentPatch.test.ts` and the Rust
+test `concurrent_wam_patches_apply_to_the_latest_file`. This queue does not
+coordinate separate server processes or lock every file under a ZIP destination.
+
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
 For an existing area, the sender, peers and reconnecting clients receive the stored properties, including
 server-managed Matrix room IDs. An area rename uses the saved room ID before calling Matrix, even

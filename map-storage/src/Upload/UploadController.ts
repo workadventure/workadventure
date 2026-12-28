@@ -42,19 +42,29 @@ const upload = multer({
 });
 
 export class UploadController {
-    /**
-     * A map containing a limiter. For a given directory, one cannot upload if another upload is in process.
-     * This is not perfect (because we should actually forbid an upload on "/" if "/foo" is being uploaded), but it's
-     * already a start of a check.
-     */
-    private uploadLimiter: Map<string, LimitFunction>;
+    private readonly uploadLimiter = new Map<string, LimitFunction>();
+
+    // PUT and PATCH must share a queue even when URLs spell the same storage key differently.
+    private async serializeWrite(storageKey: string, write: () => Promise<void>): Promise<void> {
+        let limiter = this.uploadLimiter.get(storageKey);
+        if (!limiter) {
+            limiter = pLimit(1);
+            this.uploadLimiter.set(storageKey, limiter);
+        }
+        try {
+            await limiter(write);
+        } finally {
+            if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
+                this.uploadLimiter.delete(storageKey);
+            }
+        }
+    }
 
     constructor(
         private app: Express,
         private fileSystem: FileSystemInterface,
         private mapListService: MapListService,
     ) {
-        this.uploadLimiter = new Map<string, LimitFunction>();
         this.index();
         this.getUploadEndpoint();
         this.postUpload();
@@ -115,16 +125,8 @@ export class UploadController {
                     return;
                 }
 
-                // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
-                // Uploads will be serialized.
                 const virtualDirectory = mapPath(directory, req);
-                let limiter = this.uploadLimiter.get(virtualDirectory);
-                if (limiter === undefined) {
-                    limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualDirectory, limiter);
-                }
-
-                await limiter(async () => {
+                await this.serializeWrite(virtualDirectory, async () => {
                     // Read the contents of the ZIP archive
                     const zipDirectory = await UnzipperOpen.file(zipFile.path);
                     const zipEntries = zipDirectory.files.filter(
@@ -268,10 +270,6 @@ export class UploadController {
 
                     res.send("File successfully uploaded.");
                 });
-
-                if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualDirectory);
-                }
             })().catch((e) => next(e));
         });
     }
@@ -325,16 +323,8 @@ export class UploadController {
                         return;
                     }
 
-                    // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
-                    // Uploads will be serialized.
                     const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
-                    if (limiter === undefined) {
-                        limiter = pLimit(1);
-                        this.uploadLimiter.set(virtualPath, limiter);
-                    }
-
-                    await limiter(async () => {
+                    await this.serializeWrite(virtualPath, async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`,
@@ -423,10 +413,6 @@ export class UploadController {
 
                         res.send("File successfully uploaded.");
                     });
-
-                    if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                        this.uploadLimiter.delete(virtualPath);
-                    }
                 })().catch((e) => {
                     console.error(`[${new Date().toISOString()}]`, e);
                     Sentry.captureException(e);
@@ -458,16 +444,8 @@ export class UploadController {
                     return;
                 }
 
-                // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
-                // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
-                if (limiter === undefined) {
-                    limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualPath, limiter);
-                }
-
-                await limiter(async () => {
+                await this.serializeWrite(virtualPath, async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};
@@ -530,10 +508,6 @@ export class UploadController {
 
                     res.json({ success: true });
                 });
-
-                if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualPath);
-                }
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);
