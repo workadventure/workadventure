@@ -529,6 +529,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn posted_room_tokens_disable_compression_and_logrocket_for_json_and_forms() {
+        use std::io::Read;
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("LOGROCKET_ID".into(), "app/site".into())].into(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let source = format!("{{{{authToken}}}}|{{{{logRocketId}}}}|{}", "room ".repeat(600));
+        *state.front.template.write() = Some(Template::parse(&source).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/@/org/world/room?logrocket=true", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let client = reqwest::Client::new();
+        let post = |kind, encoding, body| {
+            client
+                .post(&url)
+                .header(header::CONTENT_TYPE, kind)
+                .header(header::CONTENT_ENCODING, encoding)
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(body)
+                .send()
+        };
+        let gzip = |input: &[u8]| {
+            let mut bytes = Vec::new();
+            flate2::read::GzEncoder::new(input, flate2::Compression::fast()).read_to_end(&mut bytes).unwrap();
+            bytes
+        };
+        let json = "application/json; charset=utf-8";
+        let token = "\u{feff}{\"authToken\":\"test+token\"}";
+        for (kind, encoding, body) in [
+            (json, "identity", token.as_bytes().to_vec()),
+            (json, "gzip", gzip(token.as_bytes())),
+            ("application/x-www-form-urlencoded", "gzip", gzip(b"authToken=test%2Btoken")),
+        ] {
+            let response = post(kind, encoding, body).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+            assert!(response.text().await.unwrap().starts_with("test+token||"));
+        }
+        let mut padded = token.as_bytes().to_vec();
+        padded.resize(102400, b' ');
+        assert_eq!(post(json, "identity", padded.clone()).await.unwrap().status(), 200);
+        padded.push(b' ');
+        assert_eq!(post(json, "identity", padded).await.unwrap().status(), 413);
+        assert_eq!(post(json, "gzip", gzip(&vec![b' '; 102401])).await.unwrap().status(), 413);
+        assert_eq!(post(json, "gzip", vec![1, 2, 3]).await.unwrap().status(), 400);
+        assert_eq!(post(json, "unknown", b"{}".to_vec()).await.unwrap().status(), 415);
+        assert_eq!(post(json, "identity", b"null".to_vec()).await.unwrap().status(), 400);
+        let too_many = format!("{}a=b", "a=b&".repeat(1000));
+        assert_eq!(
+            post("application/x-www-form-urlencoded", "identity", too_many.into_bytes()).await.unwrap().status(),
+            413
+        );
+    }
+
+    #[tokio::test]
     async fn empty_autologin_disables_the_public_admin_fallback() {
         let config = Config::load(Env::new(
             [

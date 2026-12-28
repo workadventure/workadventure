@@ -121,8 +121,10 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
     let (parts, body) = request.into_parts();
     let url = full_url(&parts.headers, &parts.uri);
     let auth_token = if parts.method == Method::POST {
-        let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
-        query_pairs(std::str::from_utf8(&bytes).ok()).into_iter().find(|(k, _)| k == "authToken").map(|(_, v)| v)
+        match crate::request_body::read(&parts.headers, body).await {
+            Ok(data) => data["authToken"].as_str().map(str::to_owned),
+            Err(response) => return response,
+        }
     } else {
         None
     };

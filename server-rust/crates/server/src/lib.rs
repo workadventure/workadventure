@@ -39,6 +39,7 @@ pub mod player_variables;
 pub mod recordings;
 pub mod redis_store;
 pub mod registry;
+mod request_body;
 pub mod resume;
 pub mod room_actor;
 pub mod room_api;

@@ -8,8 +8,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
-use crate::AppState;
 use crate::room_actor::RoomCmd;
+use crate::{AppState, request_body::Posted};
 use wa_proto::messages as pb;
 
 pub fn routes() -> Router<AppState> {
@@ -116,11 +116,11 @@ struct GlobalEvent {
 }
 
 /// `POST /global/event` `{name, data?}`: the event to every room, as if from the Room API (no sender).
-async fn global_event(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+async fn global_event(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let Ok(event) = serde_json::from_slice::<GlobalEvent>(&body) else {
+    let Ok(event) = serde_json::from_value::<GlobalEvent>(body) else {
         return (StatusCode::BAD_REQUEST, "Invalid body: {name: string, data?: unknown}").into_response();
     };
     let data = event.data.as_ref().map(crate::wire::json_to);
@@ -138,16 +138,12 @@ async fn to_room(state: &AppState, room: &str, cmd: RoomCmd) {
     }
 }
 
-fn json_body(body: &[u8]) -> Option<serde_json::Value> {
-    serde_json::from_slice(body).ok()
-}
-
 /// `POST /room/refresh {roomId}`: the users of the room reload it.
-async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let Some(body) = json_body(&body) else {
+    if body.is_null() {
         return (StatusCode::BAD_REQUEST, "Invalid JSON body").into_response();
     };
     let Some(room) = body["roomId"].as_str() else {
@@ -158,11 +154,11 @@ async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, body: a
 }
 
 /// `POST /message {text, type: message | capacity, targets}`: an admin message, or the world-full warning.
-async fn message(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let Some(body) = json_body(&body) else {
+    if body.is_null() {
         return (StatusCode::BAD_REQUEST, "Invalid JSON body").into_response();
     };
     let (Some(text), Some(kind), Some(targets)) =
@@ -194,11 +190,11 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, body: axum::
 }
 
 /// `POST /external-module/event {data: {roomId, moduleId, recipientUuid, message}}`: to one user of a room.
-async fn external_module_event(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+async fn external_module_event(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let Some(body) = json_body(&body) else {
+    if body.is_null() {
         return (StatusCode::BAD_REQUEST, "Invalid JSON body").into_response();
     };
     let d = &body["data"];

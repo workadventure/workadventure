@@ -470,13 +470,12 @@ async fn room_area(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     method: axum::http::Method,
     headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
+    crate::request_body::Posted(body): crate::request_body::Posted,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let body = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
     match room_area_change(&state, &method, &body).await {
         (status, Some(property), _) => (status, axum::Json(property)).into_response(),
         (status, None, text) => (status, text).into_response(),

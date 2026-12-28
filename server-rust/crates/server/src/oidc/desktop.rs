@@ -4,14 +4,16 @@ use std::time::{Duration, Instant};
 
 use axum::{
     Json,
-    extract::{State, rejection::JsonRejection},
+    extract::State,
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 
-use crate::{AppState, config::Config};
+use crate::{AppState, config::Config, request_body::Posted};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,9 +68,13 @@ impl Codes {
     }
 }
 
-pub(super) async fn exchange(State(state): State<AppState>, body: Result<Json<Value>, JsonRejection>) -> Response {
+pub(super) async fn exchange(State(state): State<AppState>, body: Result<Posted, Response>) -> Response {
     let no_store = [(header::CACHE_CONTROL, "no-store")];
-    let code = body.as_ref().ok().and_then(|Json(value)| value["code"].as_str()).filter(|s| !s.is_empty());
+    let Posted(body) = match body {
+        Ok(body) => body,
+        Err(response) => return (no_store, response).into_response(),
+    };
+    let code = body["code"].as_str().filter(|s| !s.is_empty());
     let Some(code) = code else {
         return (
             StatusCode::BAD_REQUEST,
@@ -119,7 +125,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), json!({"token":"test","targetUrl":target}));
         assert!((1..=300).contains(&conn.ttl::<_, i64>(&key).await.unwrap()));
 
-        let redeem = |state: AppState| exchange(State(state), Ok(Json(json!({"code":code}))));
+        let redeem = |state: AppState| exchange(State(state), Ok(Posted(json!({"code":code}))));
         let (a, b) = tokio::join!(redeem(issuer), redeem(other.clone()));
         let mut statuses = [a.status(), b.status()];
         statuses.sort();
@@ -141,6 +147,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn form_exchange_accepts_a_single_code_and_never_caches_parser_errors() {
+        let state = super::super::tests::oidc_state(&[]);
+        let code = state
+            .desktop_codes
+            .issue(Payload { token: "token".into(), target_url: "https://play.example.com/room".into() })
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/desktop-auth/exchange", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let client = reqwest::Client::new();
+        let form = "application/x-www-form-urlencoded";
+        for (kind, body, status) in [
+            ("application/json", "{".to_owned(), 400),
+            (form, format!("code={code}&code=other"), 400),
+            (form, format!("code={code}"), 200),
+            (form, format!("code={code}"), 410),
+        ] {
+            let response = client.post(&url).header(header::CONTENT_TYPE, kind).body(body).send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
+    }
+
+    #[tokio::test]
     async fn exchange_returns_the_target_once_and_never_caches() {
         let state = super::super::tests::oidc_state(&[]);
         let codes = &state.desktop_codes;
@@ -148,7 +179,7 @@ mod tests {
             .issue(Payload { token: "token".into(), target_url: "https://play.example.com/room".into() })
             .await
             .unwrap();
-        let request = || exchange(State(state.clone()), Ok(Json(json!({"code":code}))));
+        let request = || exchange(State(state.clone()), Ok(Posted(json!({"code":code}))));
         let response = request().await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -159,7 +190,7 @@ mod tests {
         );
         assert_eq!(request().await.status(), StatusCode::GONE);
         assert_eq!(
-            exchange(State(state.clone()), Ok(Json(json!({"code":""})))).await.status(),
+            exchange(State(state.clone()), Ok(Posted(json!({"code":""})))).await.status(),
             StatusCode::BAD_REQUEST
         );
     }

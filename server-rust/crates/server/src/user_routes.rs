@@ -8,10 +8,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 
-use crate::AppState;
 use crate::admin_api::SaveError;
 use crate::error::{ApiError, ErrorReport};
 use crate::jwt;
+use crate::{AppState, request_body::Posted};
 
 pub fn routes() -> Router<AppState> {
     let ok = || async { "" };
@@ -106,27 +106,6 @@ fn type_error(field: &str, expected: &str, value: &Value) -> String {
     format!("Parameter {field}: Expected {expected}, received {received}")
 }
 
-fn choice_body(headers: &HeaderMap, bytes: &[u8]) -> Option<Value> {
-    let media_type = headers.get(header::CONTENT_TYPE)?.to_str().ok()?.split(';').next()?.trim();
-    if media_type.eq_ignore_ascii_case("application/json") {
-        return serde_json::from_slice(bytes).ok();
-    }
-    if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-        return None;
-    }
-    let mut body = json!({});
-    for (key, value) in form_urlencoded::parse(bytes) {
-        let field = &mut body[key.as_ref()];
-        let next = Value::String(value.into_owned());
-        match field {
-            Value::Null => *field = next,
-            Value::Array(items) => items.push(next),
-            _ => *field = Value::Array(vec![field.take(), next]),
-        }
-    }
-    Some(body)
-}
-
 fn save_failure(path: &str, error: SaveError) -> Response {
     let response = match error {
         SaveError::Refused { status, public_error: Some(body) } => (status, axum::Json(body)).into_response(),
@@ -145,12 +124,12 @@ fn save_failure(path: &str, error: SaveError) -> Response {
     ApiError::new(response, report).into_response()
 }
 
-async fn save(state: &AppState, headers: &HeaderMap, bytes: &[u8], choice: Choice) -> Response {
+async fn save(state: &AppState, headers: &HeaderMap, body: Value, choice: Choice) -> Response {
     let (identifier, logged) = match authenticated(state, headers) {
         Ok(who) => who,
         Err(refused) => return (StatusCode::UNAUTHORIZED, refused).into_response(),
     };
-    let Some(body) = choice_body(headers, bytes) else {
+    if body.is_null() {
         return (StatusCode::BAD_REQUEST, "Invalid body").into_response();
     };
     let errors = choice.validate(&body);
@@ -167,16 +146,16 @@ async fn save(state: &AppState, headers: &HeaderMap, bytes: &[u8], choice: Choic
     StatusCode::NO_CONTENT.into_response()
 }
 
-async fn save_name(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, Choice::Name).await
+async fn save_name(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
+    save(&state, &headers, body, Choice::Name).await
 }
 
-async fn save_textures(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, Choice::Textures).await
+async fn save_textures(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
+    save(&state, &headers, body, Choice::Textures).await
 }
 
-async fn save_companion(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    save(&state, &headers, &body, Choice::Companion).await
+async fn save_companion(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
+    save(&state, &headers, body, Choice::Companion).await
 }
 
 /// A4 uses the pusher host, not the proxy headers used for map-storage uploads.

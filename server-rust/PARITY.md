@@ -171,6 +171,15 @@ changing the final `.tmj` extension to `.wam`. Profiles use the browser origin, 
 validates the original path segments. See
 `local_room_redirects_keep_entry_parameters_and_replace_only_the_map_extension`.
 
+Room pages accept a posted `authToken` from JSON or a URL-encoded form. A nonempty
+token disables response compression and LogRocket. The desktop exchange accepts a
+single form code and keeps `Cache-Control: no-store` on malformed requests.
+The pusher body reader limits decoded input to 100 KiB and forms to 1,000 fields.
+It shares gzip, deflate, Brotli and UTF-8 BOM handling with map storage. The LiveKit
+webhook still uses the original signed bytes. See
+`posted_room_tokens_disable_compression_and_logrocket_for_json_and_forms` and
+`form_exchange_accepts_a_single_code_and_never_caches_parser_errors`.
+
 The OIDC userinfo endpoint can refuse a token with HTTP 401 or an OAuth `invalid_token` or
 `invalid_grant` error. A session with a refresh token retries once. Empty legacy settings
 leave the provider's automatic login prompt unchanged.
