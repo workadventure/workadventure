@@ -264,3 +264,23 @@ fn migration_preserves_unknown_versions_and_refuses_malformed_documents() {
     ]}]})));
     assert_eq!(migrated["areas"][0]["properties"][3]["id"], "live-lock");
 }
+
+#[test]
+fn entity_moderators_follow_javascript_order_after_edit_and_reload() {
+    use wa_core::wam::{meeting_tag, slugify_jitsi_room_name};
+    let meeting = slugify_jitsi_room_name("Board", "room");
+    for (keys, first, last) in [(["z", "a"], "z", "a"), (["10", "2"], "2", "10"), (["01", "3"], "3", "01")] {
+        let mut file = doc(&Wam::fresh("./a.tmj", b"{}"));
+        for id in ["drop", keys[0], keys[1]] {
+            file["entities"][id] = json!({"x":0,"y":0,"prefabRef":{"id":"t","collectionName":"c"},"properties":[
+                {"id":"l","type":"livekitRoomProperty","roomName":"Board","livekitRoomAdminTag":id},
+                {"id":"j","type":"jitsiRoomProperty","roomName":"Board","jitsiRoomAdminTag":id,"jitsiRoomConfig":{}}
+            ]});
+        }
+        let mut w = wam(file);
+        w.apply("delete", Edit::DeleteEntity("drop".into()), ADMIN).unwrap();
+        let saved = Wam::parse(&w.to_json()).unwrap();
+        assert_eq!(saved.livekit_room_admin_tag("room", &meeting).as_deref(), Some(first));
+        assert_eq!(meeting_tag(&json!({}), Some(&saved), "room", &meeting, true).as_deref(), Some(last));
+    }
+}

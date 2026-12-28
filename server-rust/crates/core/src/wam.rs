@@ -311,10 +311,19 @@ impl Wam {
         self.doc.get("settings")
     }
 
+    // Object.values visits array indices first and all other keys in insertion order.
+    fn meeting_entities(&self) -> impl DoubleEndedIterator<Item = &Value> {
+        let mut entities: Vec<_> = self.doc.get("entities").and_then(Value::as_object).into_iter().flatten().collect();
+        entities.sort_by_key(|(key, _)| {
+            key.parse::<u32>().ok().filter(|index| index.to_string() == **key).unwrap_or(u32::MAX)
+        });
+        entities.into_iter().map(|(_, entity)| entity)
+    }
+
     /// findLivekitRoomAdminTag: the tag that grants moderation rights in the meeting room (LiveKit area or entity)
     /// whose space is `space_name`, the slug the front joins. A meeting room only exists in the WAM.
     pub fn livekit_room_admin_tag(&self, room_url: &str, space_name: &str) -> Option<String> {
-        let entities = self.doc.get("entities").and_then(Value::as_object).into_iter().flat_map(|e| e.values());
+        let entities = self.meeting_entities();
         let properties = self.areas().iter().chain(entities).filter_map(|i| i.get("properties")?.as_array()).flatten();
         properties
             .filter(|p| p["type"] == "livekitRoomProperty")
@@ -504,7 +513,7 @@ impl Wam {
 
     fn apply_delete_entity(&mut self, id: &str, applied: &mut Applied) {
         let Some(current) = self.doc["entities"].get(id).cloned() else { return };
-        self.entities_mut().remove(id);
+        self.entities_mut().shift_remove(id);
         applied.dropped_files = dropped(props(&current), &[]);
     }
 
@@ -760,7 +769,7 @@ pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, ji
         if no_prefix { slugify(name) == meeting } else { slugify_jitsi_room_name(name, room) == meeting }
     };
     if jitsi && let Some(wam) = wam {
-        let entities = wam.doc.get("entities").and_then(Value::as_object).into_iter().flat_map(|e| e.values());
+        let entities = wam.meeting_entities();
         let tag = wam.areas().iter().chain(entities).rev().find_map(|item| {
             let p = items(&item["properties"]).iter().find(|p| p["type"] == "jitsiRoomProperty")?;
             let tag = p["jitsiRoomAdminTag"].as_str()?;

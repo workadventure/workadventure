@@ -96,7 +96,7 @@ fn remove(doc: &mut Value, path: &str) -> Result<Value, String> {
     }
     let (parent, last) = split(path)?;
     match doc.pointer_mut(parent) {
-        Some(Value::Object(m)) => m.remove(&last).ok_or_else(|| format!("No value at {path}")),
+        Some(Value::Object(m)) => m.shift_remove(&last).ok_or_else(|| format!("No value at {path}")),
         Some(Value::Array(a)) => {
             let i = index(&last, a.len(), false)?;
             Ok(a.remove(i))
@@ -180,6 +180,13 @@ pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_an_entity_preserves_the_remaining_moderator_order() {
+        let mut doc = json!({"entities":{"drop":{}, "z":{}, "a":{}}});
+        apply(&mut doc, &[json!({"op":"remove","path":"/entities/drop"})]).unwrap();
+        assert_eq!(doc["entities"].as_object().unwrap().keys().collect::<Vec<_>>(), ["z", "a"]);
+    }
 
     #[test]
     fn a_diff_takes_the_old_document_to_the_new_one() {

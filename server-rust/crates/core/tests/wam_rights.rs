@@ -88,7 +88,7 @@ fn a_member_with_the_write_tag_builds_inside_the_restricted_area_only() {
     // An editor places anything anywhere.
     w.apply("c5", place("anywhere", 300.0, 300.0), ADMIN).unwrap();
     let entities = doc(&w)["entities"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(entities, ["anywhere", "edge", "in"]);
+    assert_eq!(entities, ["in", "edge", "anywhere"]);
     assert_eq!(w.last_command_id(), Some("c5"));
 
     // Moving it out of the area is refused; within, it moves.
