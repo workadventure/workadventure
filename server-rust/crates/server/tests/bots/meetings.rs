@@ -132,3 +132,123 @@ async fn a_joined_room_keeps_its_conference_settings_during_an_admin_outage() {
     server.abort();
     admin_task.abort();
 }
+
+#[tokio::test]
+async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
+    use axum::{Json, Router, routing::get};
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use wa_server::{
+        AppState,
+        admin_api::AdminApi,
+        config::{Config, Env},
+    };
+
+    async fn moderator(client: &mut wa_bot::Bot, inbox: &mut wa_bot::Inbox) -> bool {
+        let id = client.query(Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })).await.unwrap();
+        let Answer::JitsiJwtAnswer(reply) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+            panic!("expected Jitsi token")
+        };
+        wa_server::jwt::open("tenant-key", &reply.jwt).unwrap()["moderator"].as_bool().unwrap()
+    }
+
+    let dir = std::env::temp_dir().join(format!("wa-jitsi-live-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let property = |tag: &str| {
+        json!({
+            "id":"jitsi","type":"jitsiRoomProperty","roomName":"Board","noPrefix":true,
+            "jitsiRoomAdminTag":tag,"jitsiRoomConfig":{}
+        })
+    };
+    let wam = json!({
+        "version":"2.1.0","mapUrl":"./board.tmj","entities":{},"entityCollections":[],
+        "areas":[{"id":"meeting","name":"Board","x":0,"y":0,"width":32,"height":32,
+            "visible":true,"properties":[property("hosts")]}]
+    });
+    std::fs::write(dir.join("maps/board.wam"), wam.to_string()).unwrap();
+    std::fs::write(dir.join("maps/board.tmj"), TILED_MAP).unwrap();
+
+    let next = Arc::new(AtomicUsize::new(0));
+    let admin = Router::new()
+        .route(
+            "/api/room/access",
+            get(move || {
+                let tag = if next.fetch_add(1, Ordering::SeqCst) == 0 { "hosts" } else { "teachers" };
+                async move {
+                    Json(json!({
+                        "status":"ok","email":null,"userUuid":tag,"tags":[tag],"visitCardUrl":null,
+                        "isCharacterTexturesValid":true,"characterTextures":[],"isCompanionTextureValid":true,
+                        "world":"tenant","userRoomToken":"","canEdit":tag=="hosts"
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/api/map",
+            get(|| async {
+                Json(json!({
+                    "group":"tenant","wamUrl":"http://maps.test/maps/board.wam",
+                    "thirdParty":{"jitsi":{"url":"meet.test","secret":"tenant-key"}}
+                }))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let admin_task = tokio::spawn(async move { axum::serve(listener, admin).await });
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("STORAGE_DIRECTORY".into(), dir.to_str().unwrap().into()),
+            ("ENABLE_MAP_EDITOR".into(), "true".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin = Some(AdminApi::with(&base, "fixture", json!({}), state.http.clone()));
+    let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", play.local_addr().unwrap());
+    let storage = state.storage.clone();
+    let server = tokio::spawn(async move { axum::serve(play, wa_server::router(state)).await });
+    let room = "http://play.test/@/org/world/room";
+    let (mut host, mut host_inbox) = bot(&endpoint, room, "Host", 100, 100).await;
+    let (mut teacher, mut teacher_inbox) = bot(&endpoint, room, "Teacher", 500, 500).await;
+    assert!(moderator(&mut host, &mut host_inbox).await);
+    assert!(!moderator(&mut teacher, &mut teacher_inbox).await);
+
+    let held = storage.hold_writes().await;
+    let change = pb::ModifyAreaMessage {
+        id: "meeting".into(),
+        modify_properties: Some(true),
+        properties: vec![wa_server::wire::json_to(&property("teachers"))],
+        ..Default::default()
+    };
+    host.send(edit("change-role", E::ModifyAreaMessage(change))).await.unwrap();
+    host_inbox
+        .expect(WAIT, |message| {
+            let echo = edit_echo(message).filter(|command| command.id == "change-role")?;
+            assert!(matches!(echo.edit_map_message.as_ref()?.message.as_ref()?, E::ModifyAreaMessage(_)));
+            Some(())
+        })
+        .await
+        .unwrap();
+    assert!(!moderator(&mut host, &mut host_inbox).await);
+    assert!(moderator(&mut teacher, &mut teacher_inbox).await);
+    drop(held);
+    tokio::time::timeout(WAIT, async {
+        while storage.revision("maps/board.wam") == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    host.close().await;
+    teacher.close().await;
+    server.abort();
+    admin_task.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,6 +1,6 @@
 //! Room-specific conference credentials stay on the server.
 use super::{AppState, bbb, pb};
-use crate::{room_map, session::SessionInfo};
+use crate::{room_actor::MeetingDetails, room_map, session::SessionInfo};
 use pb::{answer_message::Answer, query_message::Query};
 use serde_json::{Value, json};
 use wa_core::wam::{Wam, meeting_tag};
@@ -28,20 +28,36 @@ fn settings<'a>(
     })
 }
 
-async fn moderator(app: &AppState, info: &SessionInfo, details: &Value, meeting: &str, jitsi: bool) -> bool {
+async fn moderator(app: &AppState, info: &SessionInfo, details: &MeetingDetails, meeting: &str, jitsi: bool) -> bool {
     if info.tags.iter().any(|t| t == "admin") {
         return true;
     }
     let room = &info.room_id;
-    let path = room_map::map_ref(app, room, details).map(|m| m.path);
-    let wam = match &path {
-        Some(path) => app.storage.read(path).await.and_then(|data| Wam::parse(&data)),
-        None => None,
+    let tag = if let Some(current) = &details.current {
+        let Ok(map) = room_map::load_tmj(app, current.source.as_ref()).await else {
+            return false;
+        };
+        current.jitsi_tag.clone().or_else(|| meeting_tag(&map, None, room, meeting, jitsi))
+    } else {
+        let path = room_map::map_ref(app, room, &details.settings).map(|m| m.path);
+        let wam = match &path {
+            Some(path) => {
+                // An alias can lag behind another room's acknowledged, still pending edit.
+                let (generation, revision, bytes) = app.storage.read_versioned(path).await;
+                if generation != app.storage.generation(path) || revision != app.storage.latest_revision(path) {
+                    return false;
+                }
+                bytes.and_then(|data| Wam::parse(&data))
+            }
+            None => None,
+        };
+        let Ok(map) = room_map::tmj_from_details(app, &details.settings, path.as_deref().zip(wam.as_ref())).await
+        else {
+            return false;
+        };
+        meeting_tag(&map, wam.as_ref(), room, meeting, jitsi)
     };
-    let Ok(map) = room_map::tmj_from_details(app, details, path.as_deref().zip(wam.as_ref())).await else {
-        return false;
-    };
-    match meeting_tag(&map, wam.as_ref(), room, meeting, jitsi) {
+    match tag {
         Some(tag) => !tag.is_empty() && info.tags.contains(&tag),
         None => !jitsi,
     }
@@ -80,20 +96,24 @@ pub(super) async fn answer(
     query: Query,
 ) -> Result<Answer, &'static str> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    room.send(super::RoomCmd::MeetingDetails(tx)).await.map_err(|_| "Room closed")?;
+    let jitsi_room = match &query {
+        Query::JitsiJwtQuery(q) if !info.tags.iter().any(|t| t == "admin") => Some(q.jitsi_room.clone()),
+        _ => None,
+    };
+    room.send(super::RoomCmd::MeetingDetails { jitsi_room, reply: tx }).await.map_err(|_| "Room closed")?;
     let details = rx.await.map_err(|_| "Room closed")?;
-    if app.admin.is_some() && details.get("group").is_none() {
+    if app.admin.is_some() && details.settings.get("group").is_none() {
         return Err("Could not load meeting settings");
     }
     match query {
         Query::JitsiJwtQuery(q) => {
-            let settings = settings(&details, &app.config.raw, true)
+            let settings = settings(&details.settings, &app.config.raw, true)
                 .ok_or("You must set the SECRET_JITSI_KEY key to the secret to generate JWT tokens for Jitsi.")?;
             let admin = moderator(app, info, &details, &q.jitsi_room, true).await;
             jitsi_token(&settings, &q.jitsi_room, user, name, admin).map(Answer::JitsiJwtAnswer)
         }
         Query::JoinBbbMeetingQuery(q) => {
-            let settings = settings(&details,&app.config.raw,false).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
+            let settings = settings(&details.settings, &app.config.raw, false).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
             let admin = moderator(app, info, &details, &q.local_meeting_id, false).await;
             bbb::join(app, &settings, &q, user, name, &info.room_id, admin).await.map(Answer::JoinBbbMeetingAnswer)
         }

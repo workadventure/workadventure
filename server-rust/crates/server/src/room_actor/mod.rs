@@ -68,6 +68,17 @@ impl PlayerVariableScope {
     }
 }
 
+/// Settings and the requested meeting's WAM override from the same room snapshot.
+pub struct MeetingDetails {
+    pub(crate) settings: serde_json::Value,
+    pub(crate) current: Option<MeetingMap>,
+}
+
+pub(crate) struct MeetingMap {
+    pub(crate) source: Option<room_map::MapSource>,
+    pub(crate) jitsi_tag: Option<String>,
+}
+
 pub enum RoomCmd {
     /// The connection is up: roomConnectedMessage, with the map edits the client's copy of the WAM misses.
     Connect {
@@ -158,8 +169,11 @@ pub enum RoomCmd {
     /// sendAdminMessageToRoom: a text to everyone in the room. The admin's /message has no sender and no place;
     /// a player's announcement has both.
     AdminMessage(pb::SendUserMessage),
+    MeetingDetails {
+        jitsi_room: Option<String>,
+        reply: tokio::sync::oneshot::Sender<MeetingDetails>,
+    },
     /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
-    MeetingDetails(tokio::sync::oneshot::Sender<serde_json::Value>),
     PlayerVariableGroup(tokio::sync::oneshot::Sender<PlayerVariableScope>),
     /// The latest group from the admin's map details, including any refresh.
     Group(tokio::sync::oneshot::Sender<Option<String>>),
@@ -757,7 +771,7 @@ impl RoomActor {
             | RoomCmd::Kick { .. }
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
-            | RoomCmd::MeetingDetails(_)
+            | RoomCmd::MeetingDetails { .. }
             | RoomCmd::PlayerVariableGroup(_)
             | RoomCmd::Group(_)
             | RoomCmd::Users(_)

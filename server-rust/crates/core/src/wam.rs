@@ -356,6 +356,15 @@ impl Wam {
         entities.into_iter().map(|(_, entity)| entity)
     }
 
+    /// WAM registrations override Tiled ones. The last matching area or entity wins.
+    pub fn jitsi_room_admin_tag(&self, room: &str, meeting: &str) -> Option<String> {
+        self.areas().iter().chain(self.meeting_entities()).rev().find_map(|item| {
+            let p = props(item).iter().find(|p| p["type"] == "jitsiRoomProperty")?;
+            let tag = p["jitsiRoomAdminTag"].as_str()?;
+            matches_jitsi(p["roomName"].as_str()?, p["noPrefix"] == true, room, meeting).then(|| tag.to_owned())
+        })
+    }
+
     /// findLivekitRoomAdminTag: the tag that grants moderation rights in the meeting room (LiveKit area or entity)
     /// whose space is `space_name`, the slug the front joins. A meeting room only exists in the WAM.
     pub fn livekit_room_admin_tag(&self, room_url: &str, space_name: &str) -> Option<String> {
@@ -785,6 +794,10 @@ pub fn short_hash(s: &str) -> String {
     digits.iter().rev().collect()
 }
 
+fn matches_jitsi(name: &str, no_prefix: bool, room: &str, meeting: &str) -> bool {
+    if no_prefix { slugify(name) == meeting } else { slugify_jitsi_room_name(name, room) == meeting }
+}
+
 /// ModeratorTagFinder registers layers, tiles, then WAM items. Search backwards because the last match wins.
 pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, jitsi: bool) -> Option<String> {
     fn items(value: &Value) -> &[Value] {
@@ -804,19 +817,8 @@ pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, ji
         })
     }
 
-    let matches_jitsi = |name: &str, no_prefix: bool| {
-        if no_prefix { slugify(name) == meeting } else { slugify_jitsi_room_name(name, room) == meeting }
-    };
-    if jitsi && let Some(wam) = wam {
-        let entities = wam.meeting_entities();
-        let tag = wam.areas().iter().chain(entities).rev().find_map(|item| {
-            let p = items(&item["properties"]).iter().find(|p| p["type"] == "jitsiRoomProperty")?;
-            let tag = p["jitsiRoomAdminTag"].as_str()?;
-            matches_jitsi(p["roomName"].as_str()?, p["noPrefix"] == true).then(|| tag.to_owned())
-        });
-        if tag.is_some() {
-            return tag;
-        }
+    if jitsi && let Some(tag) = wam.and_then(|w| w.jitsi_room_admin_tag(room, meeting)) {
+        return Some(tag);
     }
 
     let lookup = |item: &Value| {
@@ -826,7 +828,7 @@ pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, ji
         if jitsi {
             // In Tiled, even false counts as present. WAM uses the boolean value.
             let no_prefix = props.iter().any(|p| p["name"] == "jitsiNoPrefix" && p.get("value").is_some());
-            if matches_jitsi(string("jitsiRoom")?, no_prefix) {
+            if matches_jitsi(string("jitsiRoom")?, no_prefix, room, meeting) {
                 return string("jitsiRoomAdminTag").map(str::to_owned);
             }
         } else if string("bbbMeeting")? == meeting {

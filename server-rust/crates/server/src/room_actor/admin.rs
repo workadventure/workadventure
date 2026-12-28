@@ -9,6 +9,22 @@ pub(super) enum RefreshStep {
 }
 
 impl RoomActor {
+    fn meeting_map(&self, jitsi_room: Option<&str>) -> Option<MeetingMap> {
+        let map = self.map.as_ref()?;
+        let wam = map.wam.as_ref()?;
+        // During refresh the actor may have opened a new map before publishing its settings.
+        if room_map::map_ref(&self.app, &self.url, &self.details)?.path != map.rel
+            || self.app.storage.generation(&map.rel) != map.generation
+            || self.app.storage.latest_revision(&map.rel) != map.revision
+        {
+            return None;
+        }
+        Some(MeetingMap {
+            source: room_map::source(&self.app.config, &self.details, Some((&map.rel, wam))),
+            jitsi_tag: jitsi_room.and_then(|room| wam.jitsi_room_admin_tag(&self.url, room)),
+        })
+    }
+
     pub(super) async fn admin(&mut self, cmd: RoomCmd) {
         use pb::server_to_client_message::Message as Top;
         match cmd {
@@ -47,8 +63,9 @@ impl RoomActor {
                 let frame = wire::direct(Top::SendUserMessage(message));
                 Fanout::new(&mut self.sessions).each_all(&frame);
             }
-            RoomCmd::MeetingDetails(reply) => {
-                let _ = reply.send(self.details.clone());
+            RoomCmd::MeetingDetails { jitsi_room, reply } => {
+                let current = self.meeting_map(jitsi_room.as_deref());
+                let _ = reply.send(MeetingDetails { settings: self.details.clone(), current });
             }
             RoomCmd::PlayerVariableGroup(reply) => {
                 let _ = reply.send(self.player_variable_scope.clone());
