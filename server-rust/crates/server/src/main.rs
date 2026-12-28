@@ -119,7 +119,7 @@ async fn serve(config: Config) {
     tokio::spawn(wa_server::front::poll_template(state.clone()));
     let addr = SocketAddr::from(([0, 0, 0, 0], state.config.http_port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind HTTP port");
-    tracing::info!(%addr, "HTTP and WebSocket server listening");
+    tracing::info!(addr = %listener.local_addr().expect("HTTP listener address"), "HTTP and WebSocket server listening");
 
     let mut servers = tokio::task::JoinSet::new();
     if state.config.prometheus_port != 0 {
@@ -131,14 +131,14 @@ async fn serve(config: Config) {
 
     let addr = SocketAddr::from(([0, 0, 0, 0], state.config.map_storage_port));
     let maps = tokio::net::TcpListener::bind(addr).await.expect("bind SERVER_MAP_STORAGE_PORT");
-    tracing::info!(%addr, dir = %state.config.storage_directory, "map-storage listening");
+    tracing::info!(addr = %maps.local_addr().expect("map-storage listener address"), dir = %state.config.storage_directory, "map-storage listening");
     let app = wa_server::map_storage::router(state.clone());
     listen(&mut servers, &state, maps, app);
 
     if wa_server::room_api::enabled(&state) {
         let addr = SocketAddr::new(state.config.grpc_bind_host, state.config.room_api_port);
         let grpc = tokio::net::TcpListener::bind(addr).await.expect("bind ROOM_API_PORT");
-        tracing::info!(%addr, "Room API listening");
+        tracing::info!(addr = %grpc.local_addr().expect("Room API listener address"), "Room API listening");
         let app = tonic::service::Routes::new(wa_server::room_api::service(state.clone())).into_axum_router();
         listen(&mut servers, &state, grpc, app);
     }

@@ -896,11 +896,13 @@ async fn sigterm_drains_pending_wam_writes() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let backend = tokio::spawn(async move { axum::serve(listener, app).await });
-    let addr = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // Let the child bind its own ephemeral port. A probe listener would race other tests.
+    let log = tempfile::NamedTempFile::new().unwrap();
     let mut server = Server(
         Command::new(env!("CARGO_BIN_EXE_workadventure-server"))
             .env_clear()
-            .env("SERVER_HTTP_PORT", addr.port().to_string())
+            .stdout(log.reopen().unwrap())
+            .env("SERVER_HTTP_PORT", "0")
             .env("PUSHER_WS_PORT", "0")
             .env("SERVER_MAP_STORAGE_PORT", "0")
             .env("SECRET_KEY", "test")
@@ -914,6 +916,26 @@ async fn sigterm_drains_pending_wam_writes() {
             .spawn()
             .unwrap(),
     );
+    let port = timeout(WAIT, async {
+        loop {
+            let output = std::fs::read_to_string(log.path()).unwrap();
+            if let Some(port) = output
+                .lines()
+                .find(|line| line.contains("HTTP and WebSocket server listening"))
+                .and_then(|line| line.split_once("0.0.0.0:"))
+                .and_then(|(_, tail)| tail.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse::<u16>().ok())
+            {
+                assert_ne!(port, 0);
+                break port;
+            }
+            assert!(server.0.try_wait().unwrap().is_none(), "{output}");
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("server did not report its HTTP address");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let url = format!("http://{addr}");
     timeout(WAIT, async {
         while reqwest::get(format!("{url}/ping")).await.is_err() {
