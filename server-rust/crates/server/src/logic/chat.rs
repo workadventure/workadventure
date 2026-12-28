@@ -5,34 +5,46 @@ use crate::matrix::Matrix;
 use crate::session::Session;
 use pb::answer_message::Answer;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 const ENTRY_ERROR: &str = "Error entering chat room area, try again later 🙏";
 
 enum AreaAction {
-    Enter { id: i32, room: String, chat_id: String },
+    Enter { id: i32, room: String, chat_id: String, rejected: oneshot::Sender<()> },
     Leave(String),
+}
+
+struct LeaveSlot {
+    permit: mpsc::OwnedPermit<AreaAction>,
+    rejected: oneshot::Receiver<()>,
 }
 
 /// Reserve a leave before admitting an entry. A slow Synapse must never block the game loop.
 pub(super) struct AreaQueue {
     tx: mpsc::Sender<AreaAction>,
-    leaves: HashMap<String, mpsc::OwnedPermit<AreaAction>>,
+    leaves: HashMap<String, LeaveSlot>,
 }
 
 impl AreaQueue {
     fn enter(&mut self, id: i32, room: String, chat_id: String) -> Result<(), ()> {
+        // Only the most recent attempt for a room can release its reserved leave.
+        self.leaves.retain(|_, slot| slot.rejected.try_recv().is_err());
         let entry = self.tx.try_reserve().map_err(|_| ())?;
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.leaves.entry(room.clone()) {
-            slot.insert(self.tx.clone().try_reserve_owned().map_err(|_| ())?);
+        let (rejected, outcome) = oneshot::channel();
+        match self.leaves.entry(room.clone()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let permit = self.tx.clone().try_reserve_owned().map_err(|_| ())?;
+                slot.insert(LeaveSlot { permit, rejected: outcome });
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => slot.get_mut().rejected = outcome,
         }
-        entry.send(AreaAction::Enter { id, room, chat_id });
+        entry.send(AreaAction::Enter { id, room, chat_id, rejected });
         Ok(())
     }
 
     fn leave(&mut self, room: String) {
-        if let Some(permit) = self.leaves.remove(&room) {
-            permit.send(AreaAction::Leave(room));
+        if let Some(slot) = self.leaves.remove(&room) {
+            slot.permit.send(AreaAction::Leave(room));
         }
     }
 }
@@ -69,13 +81,14 @@ async fn track_memberships(matrix: Arc<Matrix>, session: Arc<Session>, mut actio
             break;
         }
         match action {
-            AreaAction::Enter { id, room, chat_id } => {
+            AreaAction::Enter { id, room, chat_id, rejected } => {
                 if invited.get(&room) != Some(&chat_id) {
                     if let Some(previous) = invited.remove(&room) {
                         leave(&matrix, &room, &previous).await;
                     }
                     if let Err(error) = matrix.invite(&chat_id, &room).await {
                         tracing::warn!(%room, %error, "could not invite a player into an area's chat room");
+                        let _ = rejected.send(());
                         session.push(wire::answer_error(id, ENTRY_ERROR));
                         continue;
                     }
@@ -107,6 +120,25 @@ async fn leave(matrix: &Matrix, room: &str, chat_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rejected_entries_release_only_their_own_leave_slots() {
+        let (tx, mut rx) = mpsc::channel(3);
+        let mut queue = AreaQueue { tx, leaves: HashMap::new() };
+        for id in 0..64 {
+            queue.enter(id, format!("!room{id}:d"), "@user:d".into()).unwrap();
+            let Some(AreaAction::Enter { rejected, .. }) = rx.recv().await else { panic!() };
+            rejected.send(()).unwrap();
+        }
+        queue.enter(64, "room".into(), "@user:d".into()).unwrap();
+        queue.enter(65, "room".into(), "@user:d".into()).unwrap();
+        let Some(AreaAction::Enter { rejected, .. }) = rx.recv().await else { panic!() };
+        assert!(rejected.send(()).is_err());
+        assert!(queue.enter(66, "other".into(), "@user:d".into()).is_err());
+        queue.leave("room".into());
+        assert!(matches!(rx.recv().await, Some(AreaAction::Enter { id: 65, .. })));
+        assert!(matches!(rx.recv().await, Some(AreaAction::Leave(_))));
+    }
 
     #[tokio::test]
     async fn full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect() {
