@@ -15,7 +15,8 @@ use wa_core::user::{Availability, AvatarTextures, Texture};
 struct Rec {
     /// (recipients, event) in order.
     events: Vec<(Vec<String>, String)>,
-    /// The last state patched.
+    /// The two most recent state patches, in delivery order.
+    previous_state: Option<SpaceState>,
     state: Option<SpaceState>,
     user_updates: Vec<(Vec<String>, SpaceUser)>,
 }
@@ -36,7 +37,7 @@ impl SpaceSink for Rec {
                 format!("init {}", ids.join(","))
             }
             SpaceEvent::StatePatch { after, .. } => {
-                self.state = Some(after.clone());
+                self.previous_state = self.state.replace(after.clone());
                 "patch".to_owned()
             }
             SpaceEvent::Switch(_, c) => format!("switch {}", c.name()),
@@ -149,6 +150,47 @@ fn only_speakers_and_admins_manage_the_floor_of_a_broadcast() {
     // Leaving the stage ends the floor.
     s.update_from_client("guest", &client_patch(&[(ClientField::MegaphoneState, false)]), &mut r);
     assert!(s.state().floor_holders.is_empty());
+}
+
+#[test]
+fn broadcast_cleanup_patches_reach_every_member_before_watchers_lose_the_speaker() {
+    for leave in [false, true] {
+        let filter = FilterType::LiveStreamingUsers;
+        let mut s = space(filter);
+        let mut r = Rec::default();
+        let host = SpaceUser { megaphone_state: true, ..user("host") };
+        let guest = SpaceUser { megaphone_state: true, screen_sharing_state: true, ..user("guest") };
+        for member in [host, guest, user("audience")] {
+            s.join(filter, member, &mut r).unwrap();
+        }
+        s.watch("host", &mut r);
+        query(&mut s, &mut r, "host", StateQuery::GiveFloor("guest".into())).unwrap();
+        query(&mut s, &mut r, "guest", StateQuery::SetScreenAnnotationOthersAllowed(true)).unwrap();
+        r.take();
+
+        let recipients = if leave {
+            s.leave("guest", &mut r);
+            to(&["audience", "host"])
+        } else {
+            let patch = client_patch(&[(ClientField::MegaphoneState, false), (ClientField::ScreenSharingState, false)]);
+            s.update_from_client("guest", &patch, &mut r);
+            to(&["audience", "guest", "host"])
+        };
+        assert_eq!(
+            r.take(),
+            vec![
+                (recipients.clone(), "patch".to_owned()),
+                (recipients, "patch".to_owned()),
+                (to(&["host"]), "remove guest".to_owned()),
+            ]
+        );
+        let first = r.previous_state.unwrap();
+        assert!(first.floor_holders.is_empty());
+        assert!(first.annotations.contains_key("guest"));
+        let state = r.state.unwrap();
+        assert!(state.floor_holders.is_empty());
+        assert!(state.annotations.is_empty());
+    }
 }
 
 #[test]

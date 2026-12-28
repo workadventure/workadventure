@@ -321,8 +321,7 @@ fn question<'a>(state: &'a mut SpaceState, id: &str) -> Result<&'a mut Proximity
 }
 
 /// A member left: no ghost entry in the queue, nor in the host's "take back" panel.
-pub(crate) fn forget(state: &mut SpaceState, id: &str) {
-    state.annotations.remove(id);
+pub(crate) fn forget_hand_and_floor(state: &mut SpaceState, id: &str) {
     state.raised_hands.retain(|e| *e.space_user_id != id);
     state.floor_holders.retain(|e| *e.space_user_id != id);
 }

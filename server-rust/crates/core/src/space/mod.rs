@@ -203,6 +203,9 @@ impl Space {
         let Some(pos) = self.members.iter().position(|m| m.space_user_id == id) else { return };
         let user = self.members.remove(pos);
         self.publishers -= usize::from(self.publishing(&user));
+        // The back's userRemoved subscribers run before the filtered user list changes.
+        self.update_state(sink, |s| space_state::forget_hand_and_floor(s, id));
+        self.forget_annotations(id, sink);
         emit(sink, &self.watchers_seeing(&user), SpaceEvent::UserRemoved(id));
         if let Some(c) = &mut self.connections {
             c.retain(|(a, b), _| a != id && b != id);
@@ -213,7 +216,14 @@ impl Space {
         }
         self.livekit_reconcile(sink);
         self.evaluate(sink);
-        self.update_state(sink, |s| space_state::forget(s, id));
+    }
+
+    fn forget_annotations(&mut self, id: &str, sink: &mut impl SpaceSink) {
+        if self.state.annotations.contains_key(id) {
+            self.update_state(sink, |s| {
+                s.annotations.remove(id);
+            });
+        }
     }
 
     pub fn update_from_client(&mut self, id: &str, patch: &ClientPatch, sink: &mut impl SpaceSink) {
@@ -228,6 +238,14 @@ impl Space {
         let active_changed = self.active(after) != self.active(&before);
         let stopped_streaming = before.megaphone_state && !after.megaphone_state;
         let stopped_sharing = before.screen_sharing_state && !after.screen_sharing_state;
+        // RaiseHandManager and ScreenAnnotationManager publish their patches synchronously,
+        // in that order, before a watcher sees a role change or removal.
+        if stopped_streaming {
+            self.update_state(sink, |s| space_state::stopped_streaming(s, id));
+        }
+        if stopped_sharing {
+            self.forget_annotations(id, sink);
+        }
         let changes = self.notify_updated(&before, &applied, sink);
         self.follow_lists(changes, sink);
         if active_changed {
@@ -236,14 +254,6 @@ impl Space {
         }
         if applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
             self.evaluate(sink);
-        }
-        if stopped_sharing && self.state.annotations.contains_key(id) {
-            self.update_state(sink, |s| {
-                s.annotations.remove(id);
-            });
-        }
-        if stopped_streaming {
-            self.update_state(sink, |s| space_state::stopped_streaming(s, id));
         }
     }
 
