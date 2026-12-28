@@ -86,8 +86,8 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1, `me_forwards_the_optional_chat_id_to_room_access` and `me_and_map_report_missing_and_repeated_scalar_parameters_before_login` | Both `/me` and `/map` report missing and repeated scalar parameters in schema order. The profile accepts repeated character texture IDs. A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
-| `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
-| `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | JSON and URL-encoded forms support repeated texture fields. Invalid input returns field-specific errors. Anonymous sessions with valid input return 204 without forwarding. Admin refusals retain their status and public error fields. The Sentry fixture checks that private values are omitted. | parcours SaaS |
+| `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, pre-encoded room slugs, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
+| `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | JSON and URL-encoded forms support repeated texture fields. A non-object JSON body returns one root error. Invalid fields return individual errors. Anonymous sessions with valid input return 204 without forwarding. Admin refusals retain their status and public error fields. The Sentry fixture checks that private values are omitted. | parcours SaaS |
 | `GET /local-script` | script localhost | `validé` | `local_script_requires_http_or_https_scheme` and production HTTP requests with localhost, subdomains, remote, empty and file URLs | Local scripts require HTTP or HTTPS. | — |
 | `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `validé` | `variables.spec.ts` queries the endpoint with Authorization after the map changes. | A room that does not answer within one second is omitted. | — |
 | `POST /global/event` | événement à toutes les rooms, sans émetteur | `validé` | `scripting_events` | — | — |
@@ -115,6 +115,17 @@ Chromium loaded a production frontend build from `dist/public` with Rust serving
 page and the map. The build and `/api-version` agreed on `ea1029f2`. With the camera screen
 skipped, the browser submitted a name and avatar, received room WebSocket frames and observed
 `Scripting API initialized` from `maps/tests/E2E/empty.js`.
+
+In local mode, `/me` and room joins share the ordered application list and recording policy.
+Recording requires a logged-in user and a configured recording service. With an Admin,
+room access supplies these values. See `local_profile_and_room_share_the_ordered_editor_applications`.
+WebSocket joins validate scalar parameters before resuming a session. Character layers can
+repeat, but a companion ID cannot. See `websocket_query_only_accepts_repeated_character_layers`.
+
+Local `/map` redirects preserve the query and fragment when applying `START_ROOM_URL` or
+changing the final `.tmj` extension to `.wam`. Profiles use the browser origin, while storage
+validates the original path segments. See
+`local_room_redirects_keep_entry_parameters_and_replace_only_the_map_extension`.
 
 The OIDC userinfo endpoint can refuse a token with HTTP 401 or an OAuth `invalid_token` or
 `invalid_grant` error. A session with a refresh token retries once. Empty legacy settings
