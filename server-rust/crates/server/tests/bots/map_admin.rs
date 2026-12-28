@@ -23,6 +23,7 @@ struct Fixture {
     dir: std::path::PathBuf,
     events: mpsc::UnboundedReceiver<Value>,
     templates: Arc<AtomicUsize>,
+    template_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Fixture {
@@ -34,6 +35,8 @@ impl Fixture {
         let (send, events) = mpsc::unbounded_channel();
         let templates = Arc::new(AtomicUsize::new(0));
         let calls = templates.clone();
+        let template_gate = Arc::new(tokio::sync::Mutex::new(()));
+        let gate = template_gate.clone();
         let admin = Router::new()
             .route(
                 "/authorize",
@@ -61,7 +64,11 @@ impl Fixture {
                 "/template",
                 get(move || {
                     let body = responses.get(calls.fetch_add(1, Ordering::SeqCst)).cloned();
-                    async move { body.ok_or(StatusCode::SERVICE_UNAVAILABLE) }
+                    let gate = gate.clone();
+                    async move {
+                        let _guard = gate.lock().await;
+                        body.ok_or(StatusCode::SERVICE_UNAVAILABLE)
+                    }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -81,7 +88,7 @@ impl Fixture {
             ("WAM_TEMPLATE_URL", &format!("{base}/template")),
         ])
         .await;
-        Self { play, maps, dir, events, templates }
+        Self { play, maps, dir, events, templates, template_gate }
     }
 
     async fn list(&self) -> Value {
@@ -108,7 +115,13 @@ impl Fixture {
     }
 
     async fn upload(&self, files: &[(&str, &str)]) -> StatusCode {
-        let mut data = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+        self.upload_to("", files).await
+    }
+
+    async fn upload_to(&self, directory: &str, files: &[(&str, &str)]) -> StatusCode {
+        let mut data =
+            format!("--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\n{directory}\r\n").into_bytes();
+        data.extend_from_slice(b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n");
         data.extend(zip_of(files));
         data.extend_from_slice(b"\r\n--XyZ--\r\n");
         reqwest::Client::new()
@@ -174,6 +187,34 @@ async fn direct_upload_targets_the_authorized_world_for_a_single_cache_update() 
     assert_eq!(fixture.templates.load(Ordering::SeqCst), 0);
     assert!(fixture.list().await["maps"]["map.wam"].is_object());
     fixture.expect_no_webhook().await;
+}
+
+#[tokio::test]
+async fn uploads_wait_for_earlier_templates_only_in_the_same_directory() {
+    let fixture = Fixture::start().await;
+    let gate = fixture.template_gate.lock().await;
+    let first = fixture.upload_to("maps", &[("scene.tmj", TILED_MAP)]);
+    tokio::pin!(first);
+    tokio::select! {
+        result = &mut first => panic!("unexpected upload result: {result}"),
+        _ = tokio::time::sleep(WAIT) => panic!("template not requested"),
+        _ = async {
+            while fixture.templates.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let second = fixture.upload_to("./maps/", &[("new.txt", "new")]);
+    tokio::pin!(second);
+    let other = fixture.upload_to("other", &[("other.txt", "independent")]);
+    assert_eq!(tokio::time::timeout(WAIT, other).await.unwrap(), 200);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), &mut second).await.is_err());
+    drop(gate);
+    let (a, b) = tokio::time::timeout(WAIT, async { tokio::join!(first, second) }).await.unwrap();
+    assert_eq!(a, 200);
+    assert_eq!(b, 200);
+    assert_eq!(std::fs::read_to_string(fixture.dir.join("maps/new.txt")).unwrap(), "new");
+    assert!(fixture.dir.join("other/other.txt").exists());
 }
 
 #[tokio::test]

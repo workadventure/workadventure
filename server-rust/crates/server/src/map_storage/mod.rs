@@ -68,6 +68,7 @@ pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
     challenges: digest::Challenges,
+    uploads: upload::UploadQueue,
     // One initial notification per physical map directory, shared by reads and writes.
     announced_lists: dashmap::DashSet<String>,
     listing_reads: Arc<tokio::sync::Semaphore>,
@@ -106,6 +107,7 @@ impl Storage {
             root,
             listing_reads: Arc::new(tokio::sync::Semaphore::new(limit)),
             challenges: digest::Challenges::default(),
+            uploads: upload::UploadQueue::new(),
             announced_lists: dashmap::DashSet::new(),
             objects: None,
             write: tokio::sync::Mutex::new(()),

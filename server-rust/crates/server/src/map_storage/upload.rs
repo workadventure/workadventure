@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, Semaphore};
 
 use axum::body::Bytes;
 use axum::extract::{Multipart, Query, State};
@@ -13,6 +15,30 @@ use wa_core::wam::Wam;
 
 use super::{MapChange, Refusal, Storage, notify, validation_error};
 use crate::AppState;
+
+/// Bound buffered archives before reading multipart bodies. Once the destination is
+/// known, serialize preparation and commit in arrival order for that directory.
+pub(super) struct UploadQueue {
+    slots: Arc<Semaphore>,
+    directories: parking_lot::Mutex<HashMap<String, Weak<Mutex<()>>>>,
+}
+
+impl UploadQueue {
+    pub(super) fn new() -> Self {
+        Self { slots: Arc::new(Semaphore::new(4)), directories: Default::default() }
+    }
+
+    fn directory(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut directories = self.directories.lock();
+        directories.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = directories.get(name).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        directories.insert(name.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+}
 
 /// A ZIP replaces a directory, so ambiguous destinations must fail before any writes.
 /// Only the file counts toward this limit. The request also allows multipart framing.
@@ -32,6 +58,8 @@ pub(super) async fn read_form(mut form: Multipart, file_limit: usize) -> Result<
 }
 
 pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, form: Multipart) -> Response {
+    let uploads = &state.storage.uploads;
+    let slot = uploads.slots.clone().acquire_owned().await.expect("upload queue stays open");
     let limit = state.config.max_uncompressed_size;
     let (zip, directory) = match read_form(form, limit).await {
         Ok(parts) => parts,
@@ -47,10 +75,12 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, fo
         Some(dir) => normalize(&dir, &directory),
         None => return super::invalid_domain(),
     };
-    let prepared = tokio::task::spawn_blocking(move || prepare(&zip, limit)).await;
-    let PreparedUpload { files, errors } = match prepared {
-        Ok(Ok(prepared)) => prepared,
-        Ok(Err((status, message))) => return (status, message).into_response(),
+    let guard = uploads.directory(&directory).lock_owned().await;
+    // A blocking task can outlive the request. Keep both permits with the work.
+    let prepared = tokio::task::spawn_blocking(move || (prepare(&zip, limit), (slot, guard))).await;
+    let (PreparedUpload { files, errors }, permits) = match prepared {
+        Ok((Ok(prepared), permits)) => (prepared, permits),
+        Ok((Err((status, message)), _)) => return (status, message).into_response(),
         Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     };
     if !errors.is_empty() {
@@ -62,9 +92,12 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, fo
     };
     let domain = super::request_domain(&headers, true).to_owned();
     // Once accepted, finish the writes, invalidations and notifications even on disconnect.
-    tokio::spawn(apply_upload(state, domain, directory, files, template))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    tokio::spawn(async move {
+        let _permits = permits;
+        apply_upload(state, domain, directory, files, template).await
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn apply_upload(
