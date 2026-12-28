@@ -232,6 +232,30 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
 }
 
 #[tokio::test]
+async fn s3_zip_replacement_rejects_file_directory_conflicts_before_writing() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("a.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("old.png".into(), vec![1]);
+    let before = bucket.lock().clone();
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for conflict in ["a.wam/image.png", "b.wam/image.png", "a.tmj/image.png"] {
+        let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+        body.extend(zip_of(&[("a.tmj", TILED_MAP), ("b.tmj", TILED_MAP), (conflict, "image")]));
+        body.extend_from_slice(b"\r\n--XyZ--\r\n");
+        let response = http
+            .post(format!("{maps}/upload"))
+            .bearer_auth("token")
+            .header("content-type", "multipart/form-data; boundary=XyZ")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{conflict}");
+        assert_eq!(*bucket.lock(), before);
+    }
+}
+
+#[tokio::test]
 async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     let (maps, _, bucket) = setup().await;
     bucket.lock().insert("world/a.wam".into(), WAM.as_bytes().to_vec());

@@ -820,6 +820,13 @@ An empty archive, an archive with only ignored entries or a collision between no
 paths returns HTTP 400 before replacing any files. Oversized archives return HTTP 413
 before replacing any stored files. The test also extracts a file exactly at the limit.
 
+Disk uploads stage every file under a temporary `.wa-upload-` directory on the destination
+filesystem. This requires space for the new files alongside the old ones. A failure during
+staging leaves existing files and room revisions intact. Staged maps are excluded from
+listings, direct reads and downloads. Disk and S3 both reject a file used as a directory,
+including a retained or generated WAM. Publication still proceeds file by file. A failure
+during final renames or S3 writes can leave a partial replacement.
+
 Each storage instance admits up to four ZIP requests before buffering their bodies.
 Once the multipart destination is known, uploads to the same normalized directory wait
 in order through extraction, template lookup, writes and room notifications. The test

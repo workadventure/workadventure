@@ -356,8 +356,16 @@ fn unpack(
             targets.insert(dir.join(format!("{base}.wam")));
         }
     }
-    if targets.iter().any(|target| target.ancestors().skip(1).any(|p| targets.contains(p))) {
-        return Err((StatusCode::BAD_REQUEST, "A file cannot also be a directory".into()));
+    // Stage on the destination filesystem before deleting or replacing anything.
+    // The temporary tree is discarded on write errors, including out-of-space failures.
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let staged = tempfile::Builder::new().prefix(STAGING_PREFIX).tempdir_in(dir).map_err(io)?;
+    let mut names = Vec::with_capacity(plan.writes.len());
+    for (name, bytes) in plan.writes {
+        let path = staged.path().join(&name);
+        std::fs::create_dir_all(path.parent().expect("file inside staging directory")).map_err(io)?;
+        std::fs::write(path, bytes).map_err(io)?;
+        names.push(name);
     }
     for name in plan.deletes {
         std::fs::remove_file(dir.join(&name)).map_err(io)?;
@@ -370,8 +378,16 @@ fn unpack(
             std::fs::remove_dir(path).map_err(io)?;
         }
     }
-    for (name, bytes) in plan.writes {
-        super::write_atomic(&dir.join(&name), &bytes).map_err(io)?;
+    publish_files(dir, staged.path(), names, changed).map_err(io)
+}
+
+pub(super) const STAGING_PREFIX: &str = ".wa-upload-";
+
+fn publish_files(dir: &Path, staged: &Path, names: Vec<String>, changed: &mut HashSet<String>) -> std::io::Result<()> {
+    for name in names {
+        let target = dir.join(&name);
+        std::fs::create_dir_all(target.parent().expect("file inside upload directory"))?;
+        std::fs::rename(staged.join(&name), target)?;
         if name.ends_with(".wam") {
             changed.insert(name);
         }
@@ -432,6 +448,16 @@ fn plan_upload(
         let wam = format!("{base}.wam");
         if !incoming.contains(wam.as_str()) && kept.insert(wam.clone()) {
             generated.push((wam, fresh_wam(name, tmj, template)?.to_json()));
+        }
+    }
+    // Every TMJ has the same parents as its retained or generated WAM.
+    // Neither disk nor object storage should accept a file as a parent directory.
+    for name in &incoming {
+        for (index, _) in name.match_indices('/') {
+            let parent = &name[..index];
+            if incoming.contains(parent) || kept.contains(parent) {
+                return Err((StatusCode::BAD_REQUEST, "A file cannot also be a directory".into()));
+            }
         }
     }
     files.extend(generated);
@@ -679,18 +705,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_partial_disk_write_invalidates_older_room_revisions() {
+    async fn a_failed_upload_write_preserves_edits_and_files_missing_from_the_archive() {
         let root = temp_dir();
         let storage = Storage::new(&root);
+        std::fs::write(root.join("scene.wam"), b"edits").unwrap();
+        std::fs::write(root.join("old.png"), b"image").unwrap();
         let generation = storage.generation("scene.wam");
-        // The directory blocks the second atomic write after the first file is replaced.
-        std::fs::create_dir(root.join("blocked.tmp")).unwrap();
-        let files = vec![("scene.wam".into(), b"new".to_vec()), ("blocked".into(), vec![])];
-        let (result, changed) = unpack_files(&storage, "", files, Template::Admin(HashMap::new())).await;
+        // A component too long for the filesystem fails after a valid first file.
+        let files = vec![("scene.wam".into(), b"replacement".to_vec()), ("x".repeat(512), vec![])];
+        let (result, changed) = unpack_files(&storage, "", files, Template::Default(vec![])).await;
         assert!(result.is_err());
-        assert_eq!(changed, ["scene.wam"]);
+        assert!(changed.is_empty());
+        assert_eq!(storage.generation("scene.wam"), generation);
+        assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"edits");
+        assert_eq!(std::fs::read(root.join("old.png")).unwrap(), b"image");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_partial_publish_reports_only_replaced_wams_for_invalidation() {
+        let root = temp_dir();
+        let staged = tempfile::tempdir_in(&root).unwrap();
+        std::fs::write(staged.path().join("scene.wam"), b"new").unwrap();
+        let mut changed = HashSet::new();
+        let names = vec!["scene.wam".into(), "missing.wam".into()];
+        let result = publish_files(&root, staged.path(), names, &mut changed);
+        assert!(result.is_err());
+        assert_eq!(changed, HashSet::from(["scene.wam".to_owned()]));
         assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"new");
-        assert_ne!(storage.generation("scene.wam"), generation);
+        drop(staged);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn staged_maps_are_not_listed_downloaded_or_addressable() {
+        let root = temp_dir();
+        let storage = Storage::new(&root);
+        let name = format!("{STAGING_PREFIX}test");
+        let staged = root.join(&name);
+        std::fs::create_dir(&staged).unwrap();
+        let wam = Wam::fresh("./scene.tmj", b"{}").to_json();
+        std::fs::write(staged.join("scene.wam"), &wam).unwrap();
+        std::fs::write(root.join("live.wam"), &wam).unwrap();
+        assert!(storage.path(&format!("{name}/scene.wam")).is_none());
+        let maps = storage.wam_list("").await.unwrap();
+        assert_eq!(maps.len(), 1);
+        assert_eq!(maps[0].0, "live.wam");
+        assert_eq!(entries(&zip_dir(&root).unwrap(), usize::MAX).unwrap(), vec![("live.wam".to_owned(), wam)]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

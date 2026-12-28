@@ -416,6 +416,9 @@ impl Storage {
                 for e in read.flatten() {
                     let path = e.path();
                     if path.is_dir() {
+                        if e.file_name().to_string_lossy().starts_with(upload::STAGING_PREFIX) {
+                            continue;
+                        }
                         stack.push(path);
                         continue;
                     }
@@ -570,7 +573,9 @@ pub(crate) fn local_wam_key(path: &str) -> Option<String> {
 
 pub(crate) fn resolve(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = Path::new(rel.trim_start_matches('/'));
-    rel.components().all(|c| matches!(c, Component::Normal(_))).then(|| root.join(rel))
+    rel.components()
+        .all(|c| matches!(c, Component::Normal(name) if !name.to_string_lossy().starts_with(upload::STAGING_PREFIX)))
+        .then(|| root.join(rel))
 }
 
 /// Through a temporary file, so a reader never sees half a file.
