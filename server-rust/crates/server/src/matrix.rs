@@ -8,6 +8,9 @@
 //! one of them logs in; a 401 or `M_UNKNOWN_TOKEN` drops it and the request is tried once more with a new one.
 //! When `MATRIX_ADMIN_ACCESS_TOKEN` is set, it is sent as-is without logging in or retrying on 401.
 
+mod membership;
+pub(crate) use membership::Membership;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -52,6 +55,7 @@ fn retry_delay(body: &Value, header: Option<&str>) -> Option<Duration> {
 type SetupAttempt = Arc<tokio::sync::OnceCell<Result<(), String>>>;
 
 pub struct Matrix {
+    rooms: membership::Rooms,
     cleanup_slots: tokio::sync::Semaphore,
     /// MATRIX_API_URI, ending with exactly one `/`.
     api: String,
@@ -91,6 +95,7 @@ impl Matrix {
             redis: crate::redis_store::connect(config, None),
             token: Default::default(),
             setup: Default::default(),
+            rooms: Default::default(),
             cleanup_slots: tokio::sync::Semaphore::new(10),
             folder: Default::default(),
         }))
@@ -314,6 +319,7 @@ impl Matrix {
         };
         if error.status == Some(403) {
             // Another tab may have joined before this invitation.
+            let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
             let member = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
             if let Ok(state) = self.admin_call(reqwest::Method::GET, &member, None).await
                 && state["membership"] == "join"
@@ -322,17 +328,6 @@ impl Matrix {
             }
         }
         Err(error.message)
-    }
-
-    /// Power level 50 (moderator), the others' levels kept.
-    pub async fn promote(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
-        let mut levels = self.admin_call(reqwest::Method::GET, &path, None).await?;
-        if !levels["users"].is_object() {
-            levels["users"] = json!({});
-        }
-        levels["users"][user] = json!(50);
-        self.admin_call(reqwest::Method::PUT, &path, Some(&levels)).await.map(drop)
     }
 
     pub async fn kick(&self, user: &str, room: &str) -> Result<(), String> {
@@ -346,7 +341,7 @@ impl Matrix {
     }
 
     /// Keep the admin in the room until cleanup succeeds so a failed deletion can be retried.
-    pub async fn delete_room(&self, room: &str) -> Result<(), String> {
+    async fn remove_all_members(&self, room: &str) -> Result<(), String> {
         let members =
             self.admin_call(reqwest::Method::GET, &format!("_matrix/client/r0/rooms/{room}/members"), None).await?;
         let admin = self.admin_id();

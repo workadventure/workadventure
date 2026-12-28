@@ -478,7 +478,7 @@ pub(crate) async fn fake_synapse_with_pending_invite(
                     (200, serde_json::json!({"room_id": "!folder:d"}))
                 }
                 ("POST", "/_matrix/client/r0/createRoom") => (200, serde_json::json!({"room_id": "!area:d"})),
-                ("GET", "/_matrix/client/r0/rooms/!second:d/state/m.room.member/@new:d") => {
+                ("GET", "/_matrix/client/r0/rooms/!second:d/state/m.room.member/%40new%3Ad") => {
                     (200, serde_json::json!({"membership":"join"}))
                 }
                 ("POST", "/_matrix/client/r0/rooms/!broken:d/kick")

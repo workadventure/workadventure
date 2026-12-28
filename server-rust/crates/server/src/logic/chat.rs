@@ -1,7 +1,7 @@
 //! Serialize Matrix area membership changes per session so a late invite cannot outlive a leave.
 
 use super::*;
-use crate::matrix::Matrix;
+use crate::matrix::{Matrix, Membership};
 use crate::session::Session;
 use pb::answer_message::Answer;
 use std::sync::Arc;
@@ -75,52 +75,43 @@ impl Logic {
 }
 
 async fn track_memberships(matrix: Arc<Matrix>, session: Arc<Session>, mut actions: mpsc::Receiver<AreaAction>) {
-    let admin = session.info.tags.iter().any(|t| t == "admin");
-    let mut invited = HashMap::<String, String>::new();
+    let mut invited = HashMap::<String, Membership>::new();
     while let Some(action) = actions.recv().await {
         if actions.is_closed() {
             break;
         }
         match action {
             AreaAction::Enter { id, room, chat_id, rejected } => {
-                if invited.get(&room) != Some(&chat_id) {
+                if invited.get(&room).map(|member| &member.user) != Some(&chat_id) {
                     if let Some(previous) = invited.remove(&room) {
-                        leave(&matrix, &room, &previous).await;
+                        matrix.leave_area(&room, previous).await;
                     }
                     if session.is_disconnecting() {
                         break;
                     }
-                    if let Err(error) = matrix.invite(&chat_id, &room).await {
-                        tracing::warn!(%room, %error, "could not invite a player into an area's chat room");
-                        let _ = rejected.send(());
-                        session.push(wire::answer_error(id, ENTRY_ERROR));
-                        continue;
+                    match matrix.enter_area(&room, chat_id, &session).await {
+                        Ok(member) => {
+                            invited.insert(room, member);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%room, %error, "could not enter the chat area");
+                            let _ = rejected.send(());
+                            session.push(wire::answer_error(id, ENTRY_ERROR));
+                            continue;
+                        }
                     }
-                    if admin
-                        && !session.is_disconnecting()
-                        && let Err(error) = matrix.promote(&chat_id, &room).await
-                    {
-                        tracing::warn!(%room, %error, "could not make an admin moderator of an area's chat room");
-                    }
-                    invited.insert(room, chat_id);
                 }
                 session.push(wire::answer(id, Answer::EnterChatRoomAreaAnswer(pb::EnterChatRoomAreaAnswer {})));
             }
             AreaAction::Leave(room) => {
-                if let Some(chat_id) = invited.remove(&room) {
-                    leave(&matrix, &room, &chat_id).await;
+                if let Some(member) = invited.remove(&room) {
+                    matrix.leave_area(&room, member).await;
                 }
             }
         }
     }
-    for (room, chat_id) in invited {
-        leave(&matrix, &room, &chat_id).await;
-    }
-}
-
-async fn leave(matrix: &Matrix, room: &str, chat_id: &str) {
-    if let Err(error) = matrix.kick(chat_id, room).await {
-        tracing::warn!(%room, %error, "could not kick a player out of an area's chat room");
+    for (room, member) in invited {
+        matrix.leave_area(&room, member).await;
     }
 }
 

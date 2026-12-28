@@ -1222,7 +1222,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), pb::answer_message::Answer::Error(_)));
     let seen = calls.lock().join("\n");
     assert!(seen.contains("!refused:d/invite {\"user_id\":\"@new:d\"}"), "{seen}");
-    assert!(seen.contains("!refused:d/state/m.room.member/@new:d"), "{seen}");
+    assert!(seen.contains("!refused:d/state/m.room.member/%40new%3Ad"), "{seen}");
     assert!(!seen.contains("!refused:d/state/m.room.power_levels") && !seen.contains("@stale:d"), "{seen}");
 
     // Disconnect without an explicit leave. Only successful invitations need cleanup.
