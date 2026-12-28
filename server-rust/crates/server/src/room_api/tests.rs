@@ -245,3 +245,25 @@ async fn grpc_response_limit_applies_to_room_variable_values() {
     reply.send(Some(json!("x".repeat(128)).to_string())).unwrap();
     assert_eq!(task.await.unwrap(), tonic::Code::OutOfRange);
 }
+
+#[tokio::test]
+async fn invalid_variable_json_is_distinct_from_unset_and_null() {
+    let server = server();
+    let score = || request(api::VariableRequest { room: ROOM.into(), name: "score".into() });
+    let mut stream = server.listen_variable(score()).await.unwrap().into_inner();
+    for (raw, expected) in [("{", None), ("null", Some(wire::json_to(&json!(null)))), ("", Some(Default::default()))] {
+        server
+            .ask(ROOM, |reply| RoomApiCmd::Save { name: "score".into(), value: raw.into(), reply })
+            .await
+            .unwrap()
+            .unwrap();
+        let read = server.read_variable(score()).await.map(Response::into_inner);
+        let update = timeout(WAIT, stream.next()).await.unwrap().unwrap();
+        for result in [read, update] {
+            match &expected {
+                None => assert_eq!(result.unwrap_err().code(), tonic::Code::DataLoss),
+                Some(value) => assert_eq!(&result.unwrap(), value),
+            }
+        }
+    }
+}

@@ -116,6 +116,15 @@ impl<T> Drop for Subscription<T> {
 
 type Streamed<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
+fn variable_value(raw: &str) -> Result<prost_types::Value, Status> {
+    // Deletion uses an empty string. JSON null has its own protobuf kind.
+    if raw.is_empty() {
+        return Ok(Default::default());
+    }
+    let json = serde_json::from_str(raw).map_err(|_| Status::data_loss("Invalid room variable JSON"))?;
+    Ok(wire::json_to(&json))
+}
+
 #[tonic::async_trait]
 impl RoomApi for Api {
     async fn read_variable(
@@ -125,9 +134,7 @@ impl RoomApi for Api {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
         let value = self.ask(&r.room, |reply| RoomApiCmd::Read { name: r.name.clone(), reply }).await?;
-        // A variable never set, with no default: an empty Value.
-        let value = value.and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok());
-        Ok(Response::new(value.as_ref().map(wire::json_to).unwrap_or_default()))
+        Ok(Response::new(variable_value(value.as_deref().unwrap_or_default())?))
     }
 
     type listenVariableStream = Streamed<prost_types::Value>;
@@ -139,12 +146,7 @@ impl RoomApi for Api {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
         let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenVariable { name, tx }).await?;
-        let stream = subscription.map(|item| {
-            item.map(|value| {
-                let json = serde_json::from_str::<serde_json::Value>(&value).unwrap_or(serde_json::Value::Null);
-                wire::json_to(&json)
-            })
-        });
+        let stream = subscription.map(|item| item.and_then(|value| variable_value(&value)));
         Ok(Response::new(Box::pin(stream)))
     }
 
