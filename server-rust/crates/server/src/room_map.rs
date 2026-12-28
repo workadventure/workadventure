@@ -47,12 +47,20 @@ pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &W
     Ok(variables::from_tmj(&tmj(app, room_url, wam).await?))
 }
 
-pub(crate) async fn variable_defs_from_details(
-    app: &AppState,
-    details: &serde_json::Value,
-    wam: Option<(&str, &Wam)>,
-) -> Defs {
-    Ok(variables::from_tmj(&tmj_from_details(app, details, wam).await?))
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MapSource {
+    Storage(String),
+    Remote(String),
+}
+
+pub(crate) fn source(details: &serde_json::Value, wam: Option<(&str, &Wam)>) -> Option<MapSource> {
+    match wam {
+        Some((rel, wam)) => {
+            let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+            Some(MapSource::Storage(normalize(dir, wam.map_url()?)))
+        }
+        None => Some(MapSource::Remote(details["mapUrl"].as_str()?.to_owned())),
+    }
 }
 
 /// The room's Tiled map: from the storage for a map-storage room (its WAM given), else from its map URL.
@@ -67,14 +75,13 @@ pub(crate) async fn tmj_from_details(
     details: &serde_json::Value,
     wam: Option<(&str, &Wam)>,
 ) -> Result<serde_json::Value, &'static str> {
-    let map = match wam {
-        Some((rel, wam)) => {
-            let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-            let path = normalize(dir, wam.map_url().ok_or(UNREACHABLE_MAP)?);
-            app.storage.read(&path).await.ok_or(UNREACHABLE_MAP)?
-        }
-        None => {
-            let url = details["mapUrl"].as_str().ok_or(UNREACHABLE_MAP)?;
+    load_tmj(app, source(details, wam).as_ref()).await
+}
+
+pub(crate) async fn load_tmj(app: &AppState, source: Option<&MapSource>) -> Result<serde_json::Value, &'static str> {
+    let map = match source.ok_or(UNREACHABLE_MAP)? {
+        MapSource::Storage(path) => app.storage.read(path).await.ok_or(UNREACHABLE_MAP)?,
+        MapSource::Remote(url) => {
             if !app.config.store_variables_for_local_maps && is_local(url).await {
                 return Err(LOCAL_MAP);
             }

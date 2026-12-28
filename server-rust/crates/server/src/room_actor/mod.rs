@@ -296,6 +296,7 @@ struct MapEpoch(u64);
 type RedisRecovery = JoinSet<HashMap<String, String>>;
 
 struct VariableReload {
+    source: Option<room_map::MapSource>,
     epoch: MapEpoch,
     defs: room_map::Defs,
     saved: HashMap<String, String>,
@@ -303,7 +304,8 @@ struct VariableReload {
 }
 
 impl VariableReload {
-    async fn load(app: &AppState, url: &str, epoch: MapEpoch, defs: room_map::Defs) -> Self {
+    async fn load(app: &AppState, url: &str, epoch: MapEpoch, source: Option<room_map::MapSource>) -> Self {
+        let defs = room_map::load_tmj(app, source.as_ref()).await.map(|map| wa_core::variables::from_tmj(&map));
         let snapshot = if defs.as_ref().is_ok_and(|vars| vars.iter().any(|v| v.persist)) {
             app.redis.room_snapshot(url).await
         } else {
@@ -325,12 +327,13 @@ impl VariableReload {
                 }
             });
         }
-        Self { epoch, defs, saved: snapshot.values, redis_recovery }
+        Self { source, epoch, defs, saved: snapshot.values, redis_recovery }
     }
 }
 
 fn apply_variable_reload(
     current_epoch: MapEpoch,
+    current_source: &mut Option<room_map::MapSource>,
     room_vars: &mut RoomVariables,
     map_warning: &mut Option<&'static str>,
     redis_recovery: &mut RedisRecovery,
@@ -340,10 +343,15 @@ fn apply_variable_reload(
         return false;
     }
     *map_warning = reload.defs.as_ref().err().copied();
-    if reload.defs.is_ok() {
+    if let Ok(defs) = reload.defs {
+        if *current_source == reload.source {
+            room_vars.refresh(defs, reload.saved);
+        } else {
+            room_vars.reload(Some(defs), reload.saved);
+        }
+        *current_source = reload.source;
         *redis_recovery = reload.redis_recovery;
     }
-    room_vars.reload(reload.defs.ok(), reload.saved);
     true
 }
 
@@ -437,12 +445,13 @@ struct RoomActor {
     url: String,
     map: Option<MapFile>,
     map_epoch: MapEpoch,
+    variable_source: Option<room_map::MapSource>,
     room_vars: RoomVariables,
     map_warning: Option<&'static str>,
     vars_loaded: std::time::Instant,
     map_reload: JoinSet<VariableReload>,
     redis_recovery: RedisRecovery,
-    retries: Vec<(variables::VariableSource, String, String)>,
+    retries: Vec<variables::PendingVariable>,
     // A standalone save would otherwise drop the last strong handle before a follow-up read.
     api_hold: Option<(RoomHandle, tokio::time::Instant)>,
     var_listeners: Listeners<String>,
@@ -477,13 +486,9 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         None => None,
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
-    let defs = room_map::variable_defs_from_details(
-        &app,
-        &details,
-        map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))),
-    )
-    .await;
-    let VariableReload { defs, saved, redis_recovery, .. } = VariableReload::load(&app, &url, MapEpoch(0), defs).await;
+    let source = room_map::source(&details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
+    let VariableReload { source, defs, saved, redis_recovery, .. } =
+        VariableReload::load(&app, &url, MapEpoch(0), source).await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
     room_vars.restore(saved);
     let map_warning = defs.err();
@@ -491,7 +496,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     // A refused write may come from a map changed since: it is read again (at most every 10 s) and the writes
     // waiting for it are tried again.
     let map_reload: JoinSet<VariableReload> = JoinSet::new();
-    let retries: Vec<(variables::VariableSource, String, String)> = Vec::new();
+    let retries: Vec<variables::PendingVariable> = Vec::new();
     let var_listeners: Listeners<String> = Listeners::default();
     let event_listeners: Listeners<EventData> = Listeners::default();
     let mut variables = AreaVariables::default();
@@ -515,6 +520,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         url,
         map,
         map_epoch: MapEpoch(0),
+        variable_source: source,
         room_vars,
         map_warning,
         vars_loaded,
@@ -586,7 +592,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 match result {
                     Ok(reload) => {
                         if apply_variable_reload(
-                            a.map_epoch, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
+                            a.map_epoch, &mut a.variable_source, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
                         ) {
                             a.vars_loaded = std::time::Instant::now();
                             a.flush_retries();
@@ -701,9 +707,7 @@ impl RoomActor {
                     && self.map.as_ref().is_none_or(|m| !m.has_refresh_load(epoch))
                 {
                     self.pending_refresh_load = None;
-                    if std::mem::take(&mut self.refresh_again) {
-                        self.request_refresh();
-                    }
+                    self.finish_refresh();
                 }
             }
         }
@@ -715,8 +719,9 @@ impl RoomActor {
         let wam = self.map.as_ref().and_then(|m| Some((m.rel.clone(), m.wam.clone()?)));
         let epoch = self.map_epoch;
         self.map_reload.spawn(async move {
-            let defs = room_map::variable_defs(&app2, &url2, wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam))).await;
-            VariableReload::load(&app2, &url2, epoch, defs).await
+            let details = if wam.is_none() { room_map::details(&app2, &url2).await } else { serde_json::Value::Null };
+            let source = room_map::source(&details, wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam)));
+            VariableReload::load(&app2, &url2, epoch, source).await
         });
     }
 
@@ -746,7 +751,12 @@ impl RoomActor {
             }
             RoomCmd::MapFiles(change) => self.handle_map_files(change),
             RoomCmd::Join { session, request, player_variables } => {
-                self.handle_join(session, request, player_variables)
+                if self.retries.is_empty() {
+                    self.handle_join(session, request, player_variables);
+                } else {
+                    // The initial snapshot must observe the same declarations and writes as a Room API read.
+                    self.retries.push(variables::PendingVariable::Join(session, Box::new(request), player_variables));
+                }
             }
             RoomCmd::Leave { session } => self.handle_leave(session),
             RoomCmd::Move { user, position, viewport } => {
@@ -828,10 +838,15 @@ impl RoomActor {
                 m.wam = None;
                 m.queue.clear();
                 m.min_load_seq = m.load_seq;
+                self.retries.retain(|request| {
+                    if let variables::PendingVariable::Join(session, ..) = request {
+                        session.end_after_queued();
+                        return false;
+                    }
+                    true
+                });
                 self.pending_refresh_load = None;
-                if std::mem::take(&mut self.refresh_again) {
-                    self.request_refresh();
-                }
+                self.finish_refresh();
                 let frame =
                     wire::direct(pb::server_to_client_message::Message::DeleteMapMessage(pb::DeleteMapMessage {}));
                 for s in self.sessions.values() {
@@ -911,6 +926,8 @@ impl RoomActor {
     fn handle_leave(&mut self, session: Arc<Session>) {
         if let Some(user) = session.user_id() {
             self.leave_session(user);
+        } else {
+            self.retries.retain(|request| !matches!(request, variables::PendingVariable::Join(waiting, ..) if Arc::ptr_eq(waiting, &session)));
         }
     }
 
@@ -989,10 +1006,12 @@ mod variable_reload_tests {
 
         let applied = apply_variable_reload(
             MapEpoch(2),
+            &mut None,
             &mut room_vars,
             &mut map_warning,
             &mut RedisRecovery::new(),
             VariableReload {
+                source: None,
                 epoch: MapEpoch(1),
                 defs: Ok(vec![variable("staleMapOnly")]),
                 saved: HashMap::new(),
@@ -1045,6 +1064,7 @@ mod refresh_load_tests {
             url,
             map: Some(map),
             map_epoch: MapEpoch(1),
+            variable_source: None,
             room_vars: RoomVariables::new(None),
             map_warning: None,
             vars_loaded: std::time::Instant::now(),
@@ -1068,6 +1088,19 @@ mod refresh_load_tests {
             pending_refresh_load: None,
             refresh_again: false,
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_map_during_refresh_releases_waiting_variable_requests() {
+        let dir = std::env::temp_dir().join(format!("wa-deleted-refresh-{}", std::process::id()));
+        let mut actor = test_actor(&dir).await;
+        actor.pending_refresh_load = Some((MapEpoch(1), serde_json::json!({})));
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        actor.retries.push(variables::PendingVariable::Read("score".into(), reply));
+        actor.handle_map_files(MapChange::Deleted("maps/a.wam".into()));
+        assert_eq!(answer.try_recv(), Ok(None));
+        assert!(actor.retries.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

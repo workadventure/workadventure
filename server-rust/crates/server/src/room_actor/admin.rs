@@ -13,9 +13,7 @@ impl RoomActor {
         use pb::server_to_client_message::Message as Top;
         match cmd {
             RoomCmd::Api(cmd) => match cmd {
-                RoomApiCmd::Read { name, reply } => {
-                    let _ = reply.send(self.room_vars.get(&name).map(str::to_owned));
-                }
+                RoomApiCmd::Read { name, reply } => self.read_variable(name, reply),
                 RoomApiCmd::Save { name, value, reply } => {
                     self.write_variable(variables::VariableSource::Api(reply), name, value);
                 }
@@ -127,6 +125,7 @@ impl RoomActor {
             Ok(RefreshStep::Metadata { details, reload }) => {
                 if apply_variable_reload(
                     self.map_epoch,
+                    &mut self.variable_source,
                     &mut self.room_vars,
                     &mut self.map_warning,
                     &mut self.redis_recovery,
@@ -144,6 +143,14 @@ impl RoomActor {
                 }
             }
             Err(error) => tracing::error!(%error, room = %self.url, "the Admin map refresh task failed"),
+        }
+        self.finish_refresh();
+    }
+
+    pub(super) fn finish_refresh(&mut self) {
+        // A cancelled map load may be the last task a stale variable reload was waiting for.
+        if self.map_reload.is_empty() && self.refresh_task.is_none() && self.pending_refresh_load.is_none() {
+            self.flush_retries();
         }
         if std::mem::take(&mut self.refresh_again) {
             self.request_refresh();
@@ -198,15 +205,10 @@ impl RoomActor {
     pub(super) fn spawn_reload_metadata(&mut self, epoch: MapEpoch, details: serde_json::Value) {
         let app = self.app.clone();
         let url = self.url.clone();
-        let wam = self.map.as_ref().and_then(|map| Some((map.rel.clone(), map.wam.clone()?)));
+        let source =
+            room_map::source(&details, self.map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
         self.refresh_task = Some(tokio::spawn(async move {
-            let defs = room_map::variable_defs_from_details(
-                &app,
-                &details,
-                wam.as_ref().map(|(rel, wam)| (rel.as_str(), wam)),
-            )
-            .await;
-            RefreshStep::Metadata { details, reload: VariableReload::load(&app, &url, epoch, defs).await }
+            RefreshStep::Metadata { details, reload: VariableReload::load(&app, &url, epoch, source).await }
         }));
         let areas = self.map.as_ref().and_then(|map| map.wam.as_ref()).map(Wam::areas).unwrap_or(&[]);
         let changes = self.variables.track(areas, self.room.positions());

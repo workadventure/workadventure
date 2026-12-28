@@ -139,15 +139,28 @@ impl RoomVariables {
     /// and saved data, preserving local persistent writes that may be newer than the snapshot.
     pub fn reload(&mut self, defs: Option<Vec<VariableDef>>, saved: impl IntoIterator<Item = (String, String)>) {
         let Some(defs) = defs else { return };
+        self.replace(defs, saved, false);
+    }
+
+    /// On the same map only unchanged transient declarations keep their current values.
+    pub fn refresh(&mut self, defs: Vec<VariableDef>, saved: impl IntoIterator<Item = (String, String)>) {
+        self.replace(defs, saved, true);
+    }
+
+    fn replace(&mut self, defs: Vec<VariableDef>, saved: impl IntoIterator<Item = (String, String)>, same_map: bool) {
         let mut fresh = Self::new(Some(defs));
         fresh.restore(saved);
-        for name in self.written.drain() {
-            if fresh.persists(&name)
-                && let Some(value) = self.values.remove(&name)
-            {
+        for (name, value) in self.values.drain() {
+            let Some(def) = fresh.defs.as_ref().and_then(|defs| defs.get(&name)) else { continue };
+            if def.persist {
+                if !self.written.contains(&name) {
+                    continue;
+                }
                 fresh.written.insert(name.clone());
-                fresh.values.insert(name, value);
+            } else if !same_map || self.defs.as_ref().and_then(|defs| defs.get(&name)) != Some(def) {
+                continue;
             }
+            fresh.values.insert(name, value);
         }
         *self = fresh;
     }
@@ -343,6 +356,21 @@ mod tests {
         assert_eq!(v.readable(&[]), vec![("doorOpen".into(), "false".into())]);
         v.reload(Some(vec![]), []);
         assert!(v.readable(&[]).is_empty());
+    }
+
+    #[test]
+    fn transient_values_do_not_survive_a_change_of_permissions_or_map() {
+        let mut defs = from_tmj(&map());
+        let mut vars = RoomVariables::new(Some(defs.clone()));
+        vars.set("secret", "123", Writer::RoomApi).unwrap();
+        vars.refresh(defs.clone(), []);
+        assert_eq!(vars.get("secret"), Some("123"));
+        defs[1].readable_by = None;
+        vars.refresh(defs.clone(), []);
+        assert_eq!(vars.get("secret"), None);
+        vars.set("secret", "456", Writer::RoomApi).unwrap();
+        vars.reload(Some(defs), []);
+        assert_eq!(vars.get("secret"), None);
     }
 
     #[test]

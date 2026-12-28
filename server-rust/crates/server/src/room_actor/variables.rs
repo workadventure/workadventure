@@ -2,7 +2,21 @@
 
 use super::*;
 
+pub(super) enum PendingVariable {
+    Join(Arc<Session>, Box<JoinRequest>, Vec<pb::VariableMessage>),
+    Read(String, tokio::sync::oneshot::Sender<Option<String>>),
+    Write(VariableSource, String, String),
+}
+
 impl RoomActor {
+    pub(super) fn read_variable(&mut self, name: String, reply: tokio::sync::oneshot::Sender<Option<String>>) {
+        if !self.retries.is_empty() {
+            self.retries.push(PendingVariable::Read(name, reply));
+        } else {
+            let _ = reply.send(self.room_vars.get(&name).map(str::to_owned));
+        }
+    }
+
     pub(super) async fn variables(&mut self, cmd: RoomCmd) {
         match cmd {
             RoomCmd::SetAreaVariable { session, variable: v } => {
@@ -39,14 +53,14 @@ impl RoomActor {
     }
 
     pub(super) fn write_variable(&mut self, source: VariableSource, name: String, value: String) {
-        if !self.map_reload.is_empty() {
-            self.retries.push((source, name, value));
+        if !self.retries.is_empty() {
+            self.retries.push(PendingVariable::Write(source, name, value));
             return;
         }
         let result = self.try_write_variable(&source, &name, &value);
         if result.is_err() && self.vars_loaded.elapsed() >= std::time::Duration::from_secs(10) {
             tracing::warn!(%self.url, %name, "a variable was refused: reading the map again");
-            self.retries.push((source, name, value));
+            self.retries.push(PendingVariable::Write(source, name, value));
             self.spawn_variable_reload();
         } else {
             source.finish(result);
@@ -54,9 +68,18 @@ impl RoomActor {
     }
 
     pub(super) fn flush_retries(&mut self) {
-        for (source, name, value) in std::mem::take(&mut self.retries) {
-            let result = self.try_write_variable(&source, &name, &value);
-            source.finish(result);
+        // Preserve mailbox order, including reads between writes and after a stale reload.
+        for request in std::mem::take(&mut self.retries) {
+            match request {
+                PendingVariable::Join(session, request, player_variables) => {
+                    self.handle_join(session, *request, player_variables);
+                }
+                PendingVariable::Read(name, reply) => self.read_variable(name, reply),
+                PendingVariable::Write(source, name, value) => {
+                    let result = self.try_write_variable(&source, &name, &value);
+                    source.finish(result);
+                }
+            }
         }
     }
 
