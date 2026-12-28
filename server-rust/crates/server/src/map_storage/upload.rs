@@ -337,7 +337,7 @@ fn unpack(
 }
 
 fn fresh_wam(name: &str, tmj: &[u8], template: &Template) -> Result<Wam, Refusal> {
-    let map_url = format!("./{}", name.rsplit('/').next().unwrap_or(name));
+    let map_url = format!("./{}", super::encode_path(name.rsplit('/').next().unwrap_or(name)));
     match template {
         Template::Admin(t) => Wam::fresh_from_template(t, &map_url, tmj)
             .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".to_owned())),

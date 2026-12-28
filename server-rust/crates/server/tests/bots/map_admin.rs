@@ -178,3 +178,29 @@ async fn an_editor_rename_notifies_the_admin_after_the_new_listing_is_readable()
     let listing: Value = reqwest::get(format!("{}/maps", fixture.maps)).await.unwrap().json().await.unwrap();
     assert_eq!(listing["maps"]["maps/main.wam"]["metadata"]["name"], "Library");
 }
+
+#[tokio::test]
+async fn generated_map_links_round_trip_reserved_characters_in_the_room_picker() {
+    use super::harness::{answer_to, bot};
+    use wa_proto::messages::{RoomsFromSameWorldQuery, answer_message::Answer, query_message::Query};
+
+    let mut fixture = Fixture::start().await;
+    let name = "maps/Café + #1%20.tmj";
+    assert_eq!(fixture.upload(&[(name, TILED_MAP)]).await, 200);
+    fixture.event().await;
+    let encoded = "Caf%C3%A9%20%2B%20%231%2520";
+    let room = format!("/~/maps/{encoded}.wam");
+    let (mut client, mut inbox) = bot(&fixture.play, &format!("https://play.test{room}"), "Alice", 100, 100).await;
+    let id = client.query(Query::RoomsFromSameWorldQuery(RoomsFromSameWorldQuery {})).await.unwrap();
+    let Answer::RoomsFromSameWorldAnswer(answer) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+        panic!("expected local room list")
+    };
+    let [entry] = answer.room_descriptions.as_slice() else { panic!("expected one room") };
+    assert_eq!(entry.room_url, room);
+    assert_eq!(entry.wam_url.as_ref().unwrap(), &format!("https://tenant.test:8443/maps/{encoded}.wam"));
+    let wam: Value = reqwest::get(format!("{}/maps/{encoded}.wam", fixture.maps)).await.unwrap().json().await.unwrap();
+    assert_eq!(wam["mapUrl"], format!("./{encoded}.tmj"));
+    let url = reqwest::Url::parse(&format!("{}/maps/{encoded}.wam", fixture.maps)).unwrap();
+    let tmj = reqwest::get(url.join(wam["mapUrl"].as_str().unwrap()).unwrap()).await.unwrap();
+    assert_eq!(tmj.text().await.unwrap(), TILED_MAP);
+}

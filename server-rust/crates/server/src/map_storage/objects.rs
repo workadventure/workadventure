@@ -6,7 +6,6 @@ use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{BehaviorVersion, Builder, Credentials, Region, timeout::TimeoutConfig};
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
 use axum::http::StatusCode;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
@@ -162,9 +161,8 @@ impl Objects {
     }
 
     pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {
-        const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
         let destination = key(to)?;
-        let source = format!("{}/{}", self.bucket, utf8_percent_encode(&key(from)?, ESCAPE));
+        let source = format!("{}/{}", self.bucket, super::encode_path(&key(from)?));
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
         self.client

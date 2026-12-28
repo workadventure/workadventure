@@ -523,6 +523,13 @@ fn storage_key(config: &crate::config::Config, dir: &str, path: &str) -> Option<
     objects::key(&format!("{dir}{path}")).ok()
 }
 
+/// Convert a physical key to a URL path without escaping its directory separators.
+pub(crate) fn encode_path(key: &str) -> percent_encoding::PercentEncode<'_> {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    utf8_percent_encode(key, ESCAPE)
+}
+
 pub(crate) fn local_wam_key(path: &str) -> Option<String> {
     let key = objects::key(&files::decode(path)?).ok()?;
     key.ends_with(".wam").then_some(key)

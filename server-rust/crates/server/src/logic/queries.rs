@@ -78,11 +78,12 @@ pub(super) async fn local_world_rooms(
     };
     let rooms = maps.into_iter().map(|(key, entry)| {
         let path = key.strip_prefix(&prefix).unwrap_or(&key).to_owned();
+        let encoded = crate::map_storage::encode_path(&path);
         let m = &entry["metadata"];
         pb::RoomShortDescription {
             name: text(&m["name"]).unwrap_or_else(|| path.clone()),
-            room_url: format!("/~/{path}"),
-            wam_url: Some(format!("{base}/{path}")),
+            room_url: format!("/~/{encoded}"),
+            wam_url: Some(format!("{base}/{encoded}")),
             description: text(&m["description"]),
             copyright: text(&m["copyright"]),
             thumbnail: text(&m["thumbnail"]),
