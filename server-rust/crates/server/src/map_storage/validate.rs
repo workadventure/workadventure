@@ -166,15 +166,21 @@ async fn stored_image(state: &AppState, map_path: &str, image: &str) -> bool {
         (String::new(), map_path)
     };
     let mut base = Url::parse("https://storage.invalid/").expect("valid static base URL");
-    base.set_path(path);
+    // The incoming TMJ path is already decoded. Escape it before resolving the image URL
+    // so a literal percent escape in a directory name survives the subsequent decode.
+    base.set_path(&format!("{}/{}", state.config.map_storage_prefix, super::encode_path(path)));
     let Ok(url) = base.join(image) else { return false };
     if url.origin() != base.origin() {
         return false;
     }
-    let Ok(relative) = percent_encoding::percent_decode_str(url.path()).decode_utf8() else {
+    // Match proxyFiles: a raw plus is a space, while %2B names a literal plus.
+    let Some(relative) = super::storage_key(&state.config, "", &url.path().replace('+', " ")) else {
         return false;
     };
-    let key = format!("{tenant}{}", relative.trim_start_matches('/'));
+    if relative.contains("..") || super::files::is_private_path(&relative) {
+        return false;
+    }
+    let key = format!("{tenant}{relative}");
     let Some(full) = state.storage.path(&key) else {
         return false;
     };

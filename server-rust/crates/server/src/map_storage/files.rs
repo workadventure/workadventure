@@ -46,6 +46,10 @@ fn normalize_path(path: &str) -> String {
     if parts.is_empty() { "/".to_owned() } else { format!("/{}", parts.join("/")) }
 }
 
+pub(super) fn is_private_path(path: &str) -> bool {
+    path.trim_start_matches('/').split('/').next().is_some_and(|part| part.eq_ignore_ascii_case("private"))
+}
+
 /// Everything that is not a named route: serving for reads (and for a POST, as Express falls through to the
 /// static files), writes by method.
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {
@@ -60,9 +64,7 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
     if method == Method::POST && (decoded == "/private/files" || decoded.starts_with("/private/files/")) {
         return private_file_method(State(state), request).await;
     }
-    if matches!(method, Method::GET | Method::HEAD | Method::POST)
-        && decoded.split('/').nth(1).is_some_and(|part| part.eq_ignore_ascii_case("private"))
-    {
+    if matches!(method, Method::GET | Method::HEAD | Method::POST) && is_private_path(&decoded) {
         return (StatusCode::NOT_FOUND, [(axum::http::header::CACHE_CONTROL, "no-store")]).into_response();
     }
     if method == Method::PATCH && !raw.ends_with(".wam") {

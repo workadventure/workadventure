@@ -208,8 +208,8 @@ fn validate(files: &[(String, Vec<u8>)]) -> Map<String, Value> {
             let result = match super::validate::parse_map(bytes) {
                 Err(error) => error,
                 Ok(map) => super::validate::rules(&map, false, |image| {
-                    let path = normalize(dir, image);
-                    available.contains(path.as_str())
+                    // ZipFileFetcher uses path.normalize, which preserves a trailing slash.
+                    !image.ends_with('/') && available.contains(normalize(dir, image).as_str())
                 }),
             };
             if result != serde_json::json!({}) {
@@ -732,12 +732,16 @@ mod tests {
             ("maps/ok.tmj".to_owned(), map("../assets/t.png")),
             ("assets/t.png".to_owned(), vec![1]),
             ("maps/outside.tmj".to_owned(), map("../../assets/t.png")),
+            ("maps/directory.tmj".to_owned(), map("../assets/t.png/")),
+            ("maps/literal.tmj".to_owned(), map("../assets/Floor + 10%.png")),
+            ("assets/Floor + 10%.png".to_owned(), vec![2]),
             ("maps/missing.tmj".to_owned(), map("nope.png")),
             ("maps/map.json".to_owned(), map("../assets/t.png")),
             ("maps/bad.wam".to_owned(), b"[]".to_vec()),
         ];
         let errors = validate(&files);
-        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(errors["maps/directory.tmj"]["tilesets"][0]["type"], "error");
         assert_eq!(errors["maps/outside.tmj"]["tilesets"][0]["type"], "error");
         assert_eq!(errors["maps/missing.tmj"]["tilesets"][0]["type"], "error");
         assert_eq!(

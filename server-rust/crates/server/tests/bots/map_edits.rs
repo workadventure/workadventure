@@ -1480,6 +1480,50 @@ async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
 }
 
 #[tokio::test]
+async fn tiled_image_validation_matches_the_served_asset_url() {
+    let dir = std::env::temp_dir().join(format!("wa-map-images-{}", uuid::Uuid::new_v4()));
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("USE_DOMAIN_NAME_IN_PATH", "true"),
+        ("PATH_PREFIX", "/storage"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let url = reqwest::Url::parse(&format!("{maps}/storage/maps/100%2520/main.tmj")).unwrap();
+    for key in ["maps/100%20/Floor Tile.png", "maps/100%20/A+B.png", "tiles/base.png", "private/hidden.png"] {
+        state.storage.put_asset(format!("a.test/{key}"), vec![1]).await.unwrap();
+    }
+    let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
+    for (image, expected) in [
+        ("./Floor+Tile.png?v=1#layer", 200u16),
+        ("Floor%20Tile.png", 200),
+        ("A%2BB.png", 200),
+        ("A+B.png", 404),
+        ("../../tiles/base.png", 200),
+        ("/storage/tiles/base.png", 200),
+        ("/storage/tiles%2Fbase.png", 400),
+        ("/storage/private/hidden.png", 404),
+    ] {
+        let asset = http.get(url.join(image).unwrap()).header("host", "a.test").send().await.unwrap();
+        assert_eq!(asset.status(), expected, "{image}");
+        map["tilesets"] = serde_json::json!([{"name":"background","image":image}]);
+        let result = http
+            .put(url.clone())
+            .bearer_auth("test")
+            .header("x-map-storage-host", "a.test")
+            .json(&map)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), if expected == 200 { 200 } else { 400 }, "{image}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn file_writes_share_named_routes_and_decode_only_within_segments() {
     let dir = std::env::temp_dir().join(format!("wa-map-routes-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
