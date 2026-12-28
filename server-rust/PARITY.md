@@ -325,6 +325,17 @@ Zero disables idle expiry. Disconnect retention still applies when the socket cl
 
 A connection shares a queue across all watched rooms. The queue allows 1,000 messages and defaults to 1 MiB. Set `PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES` to change the byte limit. One frame can go straight to the writer. Rust counts queued payloads in UTF-8 bytes. Blocked writes and full room mailboxes time out after 10 seconds. Reconnect and request a fresh snapshot after a 1011 or 1013 close.
 
+### Connection lifetime and shutdown
+
+A fresh connection that reuses a connection ID owns future resumes. A displaced
+transport stays usable until disconnect. Once disconnected it releases the session
+without waiting for the retention timer, even if displacement came after detach.
+
+On shutdown, readiness and new WebSocket upgrades return 503 while reachable.
+All listeners stop accepting connections together. Outstanding HTTP requests share
+the drain deadline with recording, analytics, telemetry and Redis. A handler that
+outlives that deadline can be interrupted.
+
 ### Redis persistence
 
 The Redis client receives the host and password as separate settings. IPv6 addresses and
@@ -475,7 +486,10 @@ The `map_edits` HTTP tests cover authenticated writes and deletes on named route
 
 Once accepted, PUT, ZIP upload, move and copy finish even if the client disconnects. ZIP uploads
 refresh rooms whose WAMs changed, including replacements before a partial failure. Equivalent
-storage paths share a revision history. Replacing only the TMJ preserves pending WAM edits.
+storage paths share a revision history. The storage index periodically releases
+idle version records. Live aliases, unsettled revisions, PATCH and relocation
+operations keep their records. Reopening an evicted path assigns a generation
+above all discarded generations, so an old save cannot overwrite the new file. Replacing only the TMJ preserves pending WAM edits.
 
 `MAX_UNCOMPRESSED_SIZE` bounds both the uploaded ZIP and the sum of extracted files.
 Multipart framing does not count toward the file size. Oversized archives return HTTP 413
@@ -630,7 +644,7 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Mêmes noms de variables que TS | `partiel` | `config.rs` | variables des fonctions absentes non lues |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
-| Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. Sustained multi-room load remains unmeasured. |
+| Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. The opt-in test `sustained_room_joins_release_session_and_resume_budgets` also passed 64 cycles in each of four rooms. Each observer received movement and departure events. Both queue budgets returned to zero after all 260 players left. |
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
 
 ### Runtime configuration and compatibility
