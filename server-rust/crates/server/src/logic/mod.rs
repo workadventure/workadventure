@@ -42,10 +42,6 @@ struct Logic {
     spaces: HashMap<String, JoinAttempts>,
     query_tasks: queries::QueryTasks,
     moves: MoveState,
-    /// A logged player's saved variables in this room.
-    saved: crate::player_variables::Mine,
-    /// The same in the room's world, when the room has one.
-    saved_world: Option<crate::player_variables::Mine>,
     /// Open analytics intervals; None once the server stopped (they were ended then).
     timed: Option<crate::analytics::Timed>,
 }
@@ -81,8 +77,6 @@ pub async fn run(parts: SessionParts, app: AppState) {
         spaces: HashMap::new(),
         query_tasks: queries::QueryTasks::default(),
         moves: MoveState::new(),
-        saved: Default::default(),
-        saved_world: None,
         timed: Some(Default::default()),
     };
     loop {
@@ -253,7 +247,7 @@ impl Logic {
                 self.name = join.name;
                 self.availability = Availability(join.availability_status);
                 // The back loads them when the user is created, before roomJoinedMessage.
-                if session.info.is_logged {
+                let player_variables = if session.info.is_logged {
                     use crate::player_variables::{Mine, key, world_key};
                     let uuid = &session.info.user_uuid;
                     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -272,27 +266,10 @@ impl Logic {
                         session.end_after_queued();
                         return;
                     };
-                    (self.saved, self.saved_world) = scopes;
-                }
-                // A room override hides the world value even when the override is private.
-                let room: std::collections::BTreeMap<_, _> = self
-                    .saved
-                    .saved
-                    .iter()
-                    .map(|(name, s)| (name.clone(), s.public.then(|| s.value.clone())))
-                    .collect();
-                let world = self.saved_world.as_ref().map(|w| {
-                    w.saved.iter().filter(|(_, s)| s.public).map(|(name, s)| (name.clone(), s.value.clone())).collect()
-                });
-                let player_variables = self
-                    .saved_world
-                    .iter()
-                    .flat_map(|w| &w.saved)
-                    .filter(|(name, _)| !room.contains_key(name))
-                    .chain(&self.saved.saved)
-                    .map(|(name, s)| pb::VariableMessage { name: name.clone(), value: s.value.clone() })
-                    .collect();
-                let public = wa_core::user::VisibleVariables::new(room, world);
+                    Some(Box::new(crate::player_variables::OwnerVariables::new(scopes)))
+                } else {
+                    None
+                };
                 let info = &session.info;
                 let request = JoinRequest {
                     profile: Profile {
@@ -311,7 +288,7 @@ impl Logic {
                     availability: self.availability,
                     viewport: wire::viewport_from(&viewport),
                     chat_id: self.chat_id.clone(),
-                    variables: public,
+                    variables: Default::default(),
                 };
                 self.joined = true;
                 self.to_room(RoomCmd::Join { session: session.clone(), request, player_variables }).await;
@@ -384,18 +361,6 @@ impl Logic {
                 }
                 if let Some(chat_id) = &change.chat_id {
                     self.chat_id = Some(chat_id.clone());
-                }
-                if let Some(v) = &change.variable
-                    && v.persist
-                    && session.info.is_logged
-                {
-                    let ttl = crate::player_variables::ttl(v.ttl, self.app.config.player_variables_max_ttl);
-                    let world = Scope::World as i32;
-                    let store = match &mut self.saved_world {
-                        Some(w) if v.scope == world => w,
-                        _ => &mut self.saved,
-                    };
-                    store.save(&self.app.redis, &v.name, &v.value, v.public, ttl);
                 }
                 if let Some(id) = &space_user_id {
                     let update = DetailsUpdate::from(&change);

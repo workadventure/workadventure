@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) enum PendingVariable {
-    Join(Arc<Session>, Box<JoinRequest>, Vec<pb::VariableMessage>),
+    Join(Arc<Session>, Box<JoinRequest>, Option<Box<OwnerVariables>>),
     PlayerEvent(Arc<Session>, i32, pb::SendEventQuery),
     Read(String, tokio::sync::oneshot::Sender<Option<String>>),
     Write(VariableSource, String, String),
@@ -51,6 +51,39 @@ impl RoomActor {
             }
         }
         true
+    }
+
+    pub(super) fn player_variable(&mut self, user: UserId, variable: &wa_core::user::PlayerVariable) {
+        let Some(author) = self.sessions.get(&user) else { return };
+        let logged = author.info.is_logged;
+        let siblings: Vec<_> = if variable.persist {
+            self.room
+                .ids_of(&author.info.user_uuid)
+                .into_iter()
+                .filter(|id| *id != user && self.sessions.get(id).is_some_and(|s| s.info.is_logged == logged))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Commit in room mailbox order, before publishing to any owner or watcher.
+        if let Some(owner) = self.owners.get_mut(&user)
+            && let Some(resolved) =
+                owner.apply(variable, Some((&self.app.redis, self.app.config.player_variables_max_ttl)))
+            && (resolved.value != variable.value || !siblings.is_empty())
+        {
+            send_owner_variable(author, user, resolved);
+        }
+        for id in siblings {
+            let resolved = match self.owners.get_mut(&id) {
+                Some(owner) => owner.apply(variable, None),
+                None => Some(variable.clone()),
+            };
+            let change = wa_core::user::DetailsChange { variable: Some(variable.clone()), ..Default::default() };
+            self.room.update_details(id, change, &mut Fanout::new(&mut self.sessions));
+            if let (Some(session), Some(value)) = (self.sessions.get(&id), resolved) {
+                send_owner_variable(session, id, value);
+            }
+        }
     }
 
     pub(super) fn read_variable(&mut self, name: String, reply: tokio::sync::oneshot::Sender<Option<String>>) {
@@ -173,6 +206,14 @@ impl RoomActor {
         }
         Ok(())
     }
+}
+
+fn send_owner_variable(session: &Session, id: UserId, variable: wa_core::user::PlayerVariable) {
+    let details = wa_core::user::DetailsChange { variable: Some(variable), ..Default::default() };
+    session.push(wire::sub(pb::sub_message::Message::PlayerDetailsUpdatedMessage(pb::PlayerDetailsUpdatedMessage {
+        user_id: id,
+        details: Some(wire::details_to(&details)),
+    })));
 }
 
 pub(super) enum VariableSource {

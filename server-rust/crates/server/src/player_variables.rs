@@ -5,7 +5,10 @@
 //! The world scope is `pw_<uuid>_|@|_<group>`, the group of the map details (the admin's world): without one,
 //! world variables fall back to the room, as in the back.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
+use wa_core::user::{PlayerVariable, VisibleVariables};
+use wa_proto::messages::{VariableMessage, set_player_variable_message::Scope};
 
 use crate::redis_store::{RedisStore, now_ms};
 
@@ -64,7 +67,7 @@ fn deadline(now: u64, ttl: Duration) -> u64 {
 #[derive(Debug, Default)]
 pub struct Mine {
     pub key: String,
-    pub saved: Vec<(String, Saved)>,
+    pub saved: BTreeMap<String, Saved>,
 }
 
 impl Mine {
@@ -82,17 +85,16 @@ impl Mine {
         let now = now_ms();
         let parse = |key: String, snapshot: crate::redis_store::HashSnapshot| {
             let mut expired = Vec::new();
-            let mut saved = Vec::new();
+            let mut saved = BTreeMap::new();
             for (name, raw) in snapshot.values {
                 let Some(value) = parse_saved(&raw) else { continue };
                 if value.expires.is_some_and(|t| t <= now) {
                     expired.push((name, raw));
                 } else {
-                    saved.push((name, value));
+                    saved.insert(name, value);
                 }
             }
             redis.remove_expired(&key, expired);
-            saved.sort_by(|a, b| a.0.cmp(&b.0));
             Self { key, saved }
         };
         Some((parse(room, local), world.map(|key| parse(key, shared))))
@@ -100,14 +102,84 @@ impl Mine {
 
     /// Saves one (an empty value removes it); the hash expires with its last variable when they all have one.
     pub fn save(&mut self, redis: &RedisStore, name: &str, value: &str, public: bool, ttl: Option<Duration>) {
-        self.saved.retain(|(n, _)| n != name);
         if value.is_empty() {
+            self.saved.remove(name);
             redis.save_player_variable(&self.key, name, None);
         } else {
             let saved = Saved { value: value.to_owned(), public, expires: ttl.map(|t| deadline(now_ms(), t)) };
             redis.save_player_variable(&self.key, name, Some(encode(&saved)));
-            self.saved.push((name.to_owned(), saved));
+            self.saved.insert(name.to_owned(), saved);
         }
+    }
+}
+
+/// Both scopes for one authenticated tab. Private data never enters the observer view.
+pub struct OwnerVariables {
+    room: Mine,
+    world: Option<Mine>,
+}
+
+impl OwnerVariables {
+    pub(crate) fn new((room, world): (Mine, Option<Mine>)) -> Self {
+        Self { room, world }
+    }
+
+    pub(crate) fn join(&self) -> (VisibleVariables, Vec<VariableMessage>) {
+        let room = self.room.saved.iter().map(|(name, s)| (name.clone(), s.public.then(|| s.value.clone()))).collect();
+        let world = self.world.as_ref().map(|w| {
+            w.saved.iter().filter(|(_, s)| s.public).map(|(name, s)| (name.clone(), s.value.clone())).collect()
+        });
+        let owner = self
+            .world
+            .iter()
+            .flat_map(|w| &w.saved)
+            .filter(|(name, _)| !self.room.saved.contains_key(*name))
+            .chain(&self.room.saved)
+            .map(|(name, s)| VariableMessage { name: name.clone(), value: s.value.clone() })
+            .collect();
+        (VisibleVariables::new(room, world), owner)
+    }
+
+    /// Only the author persists the write. Siblings retain their own transient overrides.
+    pub(crate) fn apply(
+        &mut self,
+        update: &PlayerVariable,
+        writer: Option<(&RedisStore, Option<Duration>)>,
+    ) -> Option<PlayerVariable> {
+        let name = &update.name;
+        let in_world = update.scope == Scope::World as i32 && self.world.is_some();
+        let target = if in_world { self.world.as_mut()? } else { &mut self.room };
+        if let Some((redis, cap)) = writer
+            && update.persist
+        {
+            target.save(redis, name, &update.value, update.public, ttl(update.ttl, cap));
+        } else if update.value.is_empty() {
+            target.saved.remove(name);
+        } else {
+            target
+                .saved
+                .insert(name.clone(), Saved { value: update.value.clone(), public: update.public, expires: None });
+        }
+
+        let replacement = if in_world {
+            self.room.saved.get(name).map(|v| (Scope::Room, v))
+        } else if update.value.is_empty() {
+            self.world.as_ref().and_then(|w| w.saved.get(name)).map(|v| (Scope::World, v))
+        } else {
+            None
+        };
+        let Some((scope, value)) = replacement else { return Some(update.clone()) };
+        if in_world && writer.is_none() {
+            return None;
+        }
+        Some(PlayerVariable {
+            name: name.clone(),
+            value: value.value.clone(),
+            public: value.public,
+            scope: scope as i32,
+            persist: false,
+            ttl: None,
+        })
     }
 }
 

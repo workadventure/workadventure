@@ -23,6 +23,7 @@ use crate::custom_entities;
 use crate::map_storage::{CachedMap, MapChange, MapSlot, Storage};
 use crate::metrics::METRICS;
 use crate::outbox::Frame;
+use crate::player_variables::OwnerVariables;
 use crate::registry::ActorRegistry;
 use crate::room_map;
 use crate::session::Session;
@@ -96,7 +97,7 @@ pub enum RoomCmd {
         session: Arc<Session>,
         request: JoinRequest,
         /// All its saved variables, for roomJoinedMessage.playerVariable.
-        player_variables: Vec<pb::VariableMessage>,
+        player_variables: Option<Box<OwnerVariables>>,
     },
     Move {
         user: UserId,
@@ -523,6 +524,7 @@ struct RoomActor {
     invitations: Invitations,
     items: std::collections::BTreeMap<i32, String>,
     sessions: Sessions,
+    owners: HashMap<UserId, Box<OwnerVariables>>,
     groups_seen: u64,
     group_gauge: i64,
     registry: Arc<ActorRegistry<RoomCmd>>,
@@ -599,6 +601,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         invitations,
         items,
         sessions,
+        owners: HashMap::new(),
         groups_seen,
         group_gauge,
         registry,
@@ -707,6 +710,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
 impl RoomActor {
     fn remove_session(&mut self, user: UserId) -> Option<Arc<Session>> {
         let session = self.sessions.remove(&user)?;
+        self.owners.remove(&user);
         METRICS.room_client_left(&self.url);
         tell_admins(
             &mut self.admins,
@@ -930,15 +934,21 @@ impl RoomActor {
         &mut self,
         session: Arc<Session>,
         mut request: wa_core::room::JoinRequest,
-        player_variables: Vec<pb::VariableMessage>,
+        player_variables: Option<Box<OwnerVariables>>,
     ) {
         if session.is_disconnecting() || self.player_variable_scope == PlayerVariableScope::Unresolved {
             return;
         }
-        // Guests skip Redis, but room overrides still take precedence over world variables.
-        if !session.info.is_logged && matches!(self.player_variable_scope, PlayerVariableScope::World(_)) {
-            request.variables = wa_core::user::VisibleVariables::new(Default::default(), Some(Default::default()));
-        }
+        let snapshot = if let Some(owner) = &player_variables {
+            let (visible, snapshot) = owner.join();
+            request.variables = visible;
+            snapshot
+        } else {
+            if matches!(self.player_variable_scope, PlayerVariableScope::World(_)) {
+                request.variables = wa_core::user::VisibleVariables::new(Default::default(), Some(Default::default()));
+            }
+            Vec::new()
+        };
         let at = (f64::from(request.position.x), f64::from(request.position.y));
         let from =
             request.profile.tab_id.as_deref().and_then(|tab| self.room.position_of_tab(&request.profile.uuid, tab));
@@ -972,9 +982,12 @@ impl RoomActor {
                     .iter()
                     .map(|(id, state)| pb::ItemStateMessage { item_id: *id, state_json: state.clone() })
                     .collect(),
-                player_variables,
+                player_variables: snapshot,
             },
         );
+        if let Some(owner) = player_variables {
+            self.owners.insert(joined.user_id, owner);
+        }
         if let Some(warning) = self.map_warning {
             joining.push(wire::sub(pb::sub_message::Message::ErrorMessage(pb::ErrorMessage {
                 message: warning.to_owned(),
@@ -1008,20 +1021,8 @@ impl RoomActor {
     }
 
     fn handle_details(&mut self, user: UserId, change: wa_core::user::DetailsChange) {
-        // A persisted variable reaches the player's other tabs, as their own (updateDataUserSameUUID).
-        if change.variable.as_ref().is_some_and(|v| v.persist)
-            && let Some(uuid) = self.room.user(user).map(|u| u.profile.uuid.clone())
-        {
-            let shared = wa_core::user::DetailsChange { variable: change.variable.clone(), ..Default::default() };
-            let update = wire::details_to(&shared);
-            for brother in self.room.ids_of(&uuid).into_iter().filter(|b| *b != user) {
-                self.room.update_details(brother, shared.clone(), &mut Fanout::new(&mut self.sessions));
-                if let Some(s) = self.sessions.get(&brother) {
-                    s.push(wire::sub(pb::sub_message::Message::PlayerDetailsUpdatedMessage(
-                        pb::PlayerDetailsUpdatedMessage { user_id: brother, details: Some(update.clone()) },
-                    )));
-                }
-            }
+        if let Some(variable) = &change.variable {
+            self.player_variable(user, variable);
         }
         self.room.update_details(user, change, &mut Fanout::new(&mut self.sessions));
     }
@@ -1241,6 +1242,7 @@ mod refresh_load_tests {
             invitations: Invitations::default(),
             items: std::collections::BTreeMap::new(),
             sessions: Sessions::default(),
+            owners: HashMap::new(),
             groups_seen: 0,
             group_gauge: 0,
             details: serde_json::json!({}),

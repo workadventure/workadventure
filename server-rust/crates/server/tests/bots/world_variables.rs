@@ -318,14 +318,24 @@ async fn player_fixture_with_config(settings: Config) -> PlayerFixture {
     let changed = Arc::new(AtomicBool::new(false));
     let next = changed.clone();
     let access = access_for(&id);
-    let admin = Router::new().route("/api/room/access", get(move || async move { Json(access) })).route(
-        "/api/map",
-        get(move |Query(query): Query<HashMap<String, String>>| async move {
-            let group =
-                if query["playUri"].ends_with("/other") || next.load(Ordering::SeqCst) { "other" } else { "office" };
-            Json(json!({"group":group, "mapUrl":"http://127.0.0.1/office.tmj"}))
-        }),
-    );
+    let admin = Router::new()
+        .route(
+            "/api/room/access",
+            get(move |Query(query): Query<HashMap<String, String>>| async move {
+                if query["userIdentifier"] == "observer" { Json(access_for("observer")) } else { Json(access) }
+            }),
+        )
+        .route(
+            "/api/map",
+            get(move |Query(query): Query<HashMap<String, String>>| async move {
+                let group = if query["playUri"].ends_with("/other") || next.load(Ordering::SeqCst) {
+                    "other"
+                } else {
+                    "office"
+                };
+                Json(json!({"group":group, "mapUrl":"http://127.0.0.1/office.tmj"}))
+            }),
+        );
     let mut state = AppState::new(settings);
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
@@ -338,6 +348,106 @@ async fn player_fixture_with_config(settings: Config) -> PlayerFixture {
     let world_key = format!("pw_{id}_|@|_office");
     let room_key = format!("pr_{id}_|@|_{LOBBY}");
     PlayerFixture { redis, state, server, token, world_key, room_key, changed }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn authenticated_tabs_receive_their_effective_variables_without_leaking_private_values() {
+    let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } = player_fixture().await;
+    redis.hset::<_, _, _, ()>(&world_key, "badge", ":1:7").await.unwrap();
+    redis.hset::<_, _, _, ()>(&room_key, "badge", ":0:3").await.unwrap();
+    let (mut a, mut first) = bot_with_ids(&server, LOBBY, "A", 50, 50, token.clone(), "a", "first").await;
+    let (mut b, mut second) = bot_with_ids(&server, LOBBY, "B", 180, 50, token.clone(), "b", "second").await;
+    let observer = create("test", Claims { identifier: "observer".into(), ..Default::default() });
+    let (_viewer, mut live) = bot_with_ids(&server, LOBBY, "Watcher", 280, 50, observer.clone(), "c", "watch").await;
+    let update = |id| {
+        move |m: &Incoming| match m {
+            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == id => {
+                let variable = d.details.as_ref()?.set_variable.as_ref()?;
+                (variable.name == "badge").then_some((variable.value.clone(), variable.public))
+            }
+            _ => None,
+        }
+    };
+    assert_eq!(value(&a, "badge"), Some("3"));
+    assert_eq!(value(&b, "badge"), Some("3"));
+    save(&mut a, Scope::Room, "badge", "").await;
+    for (id, inbox) in [(b.user_id, &mut second), (a.user_id, &mut first)] {
+        assert_eq!(inbox.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true));
+        assert_eq!(live.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true));
+        inbox.clear();
+    }
+    live.clear();
+    b.send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+        set_variable: Some(pb::SetPlayerVariableMessage {
+            name: "badge".into(),
+            value: "5".into(),
+            scope: Scope::Room as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    assert_eq!(live.expect(WAIT, update(b.user_id)).await.unwrap(), (String::new(), true));
+    live.clear();
+    save(&mut a, Scope::World, "badge", "9").await;
+    assert_eq!(live.expect(WAIT, update(a.user_id)).await.unwrap(), (String::new(), true));
+    // A barrier in the same mailbox makes any incorrect preceding update observable.
+    save(&mut a, Scope::Room, "barrier", "1").await;
+    second.expect(WAIT,|m| matches!(m,Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id==b.user_id && d.details.as_ref()?.set_variable.as_ref()?.name=="barrier").then_some(())).await.unwrap();
+    assert!(second.seen().iter().all(|m| update(b.user_id)(m).is_none()));
+    second.clear();
+    save(&mut b, Scope::Room, "badge", "").await;
+    assert_eq!(second.expect(WAIT, update(b.user_id)).await.unwrap(), ("9".into(), false));
+    tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
+    let (fresh, _) = bot_with_ids(&server, LOBBY, "Fresh", 400, 50, token, "d", "new").await;
+    assert_eq!(value(&fresh, "badge"), Some("9"));
+    let (_late, mut late) = bot_with_ids(&server, LOBBY, "Late", 500, 50, observer, "e", "late").await;
+    for id in [a.user_id, b.user_id, fresh.user_id] {
+        late.expect(WAIT, |m| {
+            matches!(m, Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id==id && !u.variables.contains_key("badge"))
+                .then_some(())
+        })
+        .await
+        .unwrap();
+    }
+    live.expect(WAIT, |m| {
+        matches!(m,Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id==fresh.user_id).then_some(())
+    })
+    .await
+    .unwrap();
+    assert!(live.seen().iter().all(|m| !matches!(m,Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.details.as_ref().and_then(|d| d.set_variable.as_ref()).is_some_and(|v| !v.public || v.value=="9" || v.value=="5"))));
+    assert!(!redis.hexists::<_, _, bool>(&room_key, "badge").await.unwrap());
+    assert_eq!(redis.hget::<_, _, String>(&world_key, "badge").await.unwrap(), ":0:9");
+    redis.del::<_, ()>(&[room_key, world_key]).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn a_world_write_under_a_shared_room_override_corrects_the_author_and_survives_deletion_from_another_tab() {
+    let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } = player_fixture().await;
+    redis.hset::<_, _, _, ()>(&room_key, "badge", ":0:3").await.unwrap();
+    let (mut a, mut first) = bot_with_ids(&server, LOBBY, "A", 50, 50, token.clone(), "a", "first").await;
+    let (mut b, mut second) = bot_with_ids(&server, LOBBY, "B", 180, 50, token, "b", "second").await;
+    let badge = |id| {
+        move |m: &Incoming| {
+            let Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) = m else { return None };
+            let variable = d.details.as_ref()?.set_variable.as_ref()?;
+            (d.user_id == id && variable.name == "badge").then(|| (variable.value.clone(), variable.scope))
+        }
+    };
+    save(&mut a, Scope::World, "badge", "11").await;
+    assert_eq!(first.expect(WAIT, badge(a.user_id)).await.unwrap(), ("3".into(), Scope::Room as i32));
+    first.clear();
+    save(&mut b, Scope::Room, "badge", "").await;
+    for (id, inbox) in [(a.user_id, &mut first), (b.user_id, &mut second)] {
+        assert_eq!(inbox.expect(WAIT, badge(id)).await.unwrap(), ("11".into(), Scope::World as i32));
+    }
+    tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
+    assert!(!redis.hexists::<_, _, bool>(&room_key, "badge").await.unwrap());
+    assert_eq!(redis.hget::<_, _, String>(&world_key, "badge").await.unwrap(), ":0:11");
+    redis.del::<_, ()>(&[room_key, world_key]).await.unwrap();
 }
 
 #[tokio::test]
