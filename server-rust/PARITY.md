@@ -81,7 +81,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | lien canonique de la page de salle | `canonicalUrl` : l'adresse sans chaîne de requête ni fragment (master 0694ac8557) | `validé` | test `the_canonical_link_drops_the_query_string` | — | — |
 | `GET /jwt`, `/manifest.json`, `/server.json` | alias page déprécié ; manifest PWA WorkAdventure ; JSON serveur limité à `version` | `validé` (sans admin distante) | `manifest_and_server_json_expose_the_workadventure_response_shapes` vérifie le manifest complet, `/server.json` exact et le 303 ; `the_manifest_uses_workadventure_brand_and_server_json_contains_only_version` vérifie l'intégration HTTP | The build supplies the release tag or `dev`. The production image returned the fixture tag with `NODE_ENV=production`. | Both installation menu paths passed in Chromium. |
 | `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` covers DNS and IPv6 hosts, JSON strings, numeric text challenges, invalid payloads and upstream failures | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
-| Statique local / proxy (`ASSETS_URL` + `ASSETS_INTERNAL_URL`) | assets du front | `validé` (mode proxy) | stacks du socle | mode fichiers locaux non testé | — |
+| Local frontend and remote asset proxy | HTML and static files | `validé` | `local_front_serves_versioned_pages_and_cached_files_without_a_proxy` and `only_the_page_service_worker_comes_from_the_front_container` | Local mode requires a built directory. | — |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` checks local overrides and Admin precedence. `map_answers_choose_a_single_variant_and_validate_urls` and `partial_admin_metatags_share_defaults_across_map_page_and_manifest` cover A2 response selection, duplicate parameters, metadata defaults and HTML rendering. | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
 | `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1 and `me_forwards_the_optional_chat_id_to_room_access` | A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
@@ -102,7 +102,28 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | A code issued by `DesktopAuthService.ts` through Redis 7.0.15 was redeemed once over Rust HTTP. Both servers rejected reuse. The OIDC callback was tested with a loopback provider. Live redirects remain unverified. |
 | uploader retiré (port 3003 et ses routes `/upload-audio-message`, `/download-audio-message/:id`, `/upload-file`, `/upload-file/:id`, `/ping`) : messages audio globaux et fichiers du chat supprimés côté TS (master `b6ada89c9f`, #7002) | `uploader.rs` supprimé ; `iso_now`/`iso_at` déplacés dans `clock.rs` | retiré | `front.rs` : `window_env_has_real_types_and_no_undefined_keys` (pas de `UPLOADER_URL` côté front) | `SERVER_UPLOADER_PORT`, `UPLOADER_URL`, `UPLOAD_MAX_FILESIZE` ne sont plus lus ; `REDIS_DB_NUMBER` n'est plus lu | — |
 
+### Frontend and login
+
+With `ASSETS_URL`, Rust polls the remote template. Otherwise it loads `dist/public/index.html`
+once at startup if present. Set `FRONT_ASSETS_DIRECTORY` to the root of a different read-only build.
+Keep the build separate from `STORAGE_DIRECTORY`. Overlapping paths fail configuration before
+either listener starts. With no local build, an internal-only asset URL still works as a proxy.
+API routes take precedence over files. A mismatched `API_VERSION_HASH` keeps `/ready` at 503.
+The browser receives only the normalized pathname of `PUBLIC_MAP_STORAGE_URL`.
+
+Chromium loaded a production frontend build from `dist/public` with Rust serving both the
+page and the map. The build and `/api-version` agreed on `ea1029f2`. With the camera screen
+skipped, the browser submitted a name and avatar, received room WebSocket frames and observed
+`Scripting API initialized` from `maps/tests/E2E/empty.js`.
+
+The OIDC userinfo endpoint can refuse a token with HTTP 401 or an OAuth `invalid_token` or
+`invalid_grant` error. A session with a refresh token retries once. Empty legacy settings
+leave the provider's automatic login prompt unchanged.
+
 ## 3. Messages WebSocket client → serveur
+
+Room snapshots include the Matrix ID from the WebSocket handshake on first sight and on
+viewport re-entry. The movement test clears the first message before checking the second.
 
 | Message | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
@@ -211,6 +232,9 @@ only the current public values. Other public fields in the same update still rea
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Editor reconnects and property hooks
+
+Multipart map uploads reject duplicate file or directory fields before replacing any files.
+The HTTP test checks that both the root and the requested subdirectory survive an ambiguous upload.
 
 Custom entity uploads and edits validate collision grids before writing assets or broadcasting
 commands. When another map has already removed a shared prefab, only an editor may remove the
