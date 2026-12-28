@@ -922,15 +922,21 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
     std::fs::create_dir_all(world.join("maps")).unwrap();
     let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(world.join("maps/t.wam"), wam).unwrap();
+    let tiled = serde_json::json!({"layers":[{"type":"objectgroup","objects":[{
+        "name":"tenantDoor", "class":"variable", "properties":[{"name":"default","value":false}]
+    }]}]});
+    std::fs::write(world.join("maps/t.tmj"), tiled.to_string()).unwrap();
     let (server, _maps) = start_with(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("USE_DOMAIN_NAME_IN_PATH", "true"),
-        ("PUBLIC_MAP_STORAGE_URL", "http://acme.maps.test"),
+        ("PUBLIC_MAP_STORAGE_URL", "http://acme.maps.test/public/maps/"),
         ("ENABLE_MAP_EDITOR", "true"),
     ])
     .await;
     let (mut alice, mut ia) = bot(&server, "http://play.test/~/maps/t.wam", "Alice", 100, 100).await;
+    let [variable] = alice.joined.variable.as_slice() else { panic!("expected the tenant map default") };
+    assert_eq!((variable.name.as_str(), variable.value.as_str()), ("tenantDoor", "false"));
     let mut send = async |id: &'static str, message: E| {
         alice.send(edit(id, message)).await.unwrap();
         ia.expect(WAIT, |m| {

@@ -487,17 +487,28 @@ pub fn world_folder(config: &crate::config::Config, wam_url: &str) -> String {
 }
 
 /// The storage key of a WAM URL, as the rooms and the private files find it (mapPathUsingUrl): its path
-/// without PATH_PREFIX, under the folder of its host with USE_DOMAIN_NAME_IN_PATH.
+/// without its public mount, under the folder of its host with USE_DOMAIN_NAME_IN_PATH.
 pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
     let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
-    storage_key(config, &dir, parsed.path())
+    storage_key(&url_prefix(config, &parsed)?, &dir, parsed.path())
 }
 
-pub(crate) fn storage_key(config: &crate::config::Config, dir: &str, path: &str) -> Option<String> {
+/// A proxy may strip the public mount before forwarding to an unprefixed storage service.
+pub(crate) fn url_prefix(config: &crate::config::Config, url: &reqwest::Url) -> Option<String> {
+    if config.map_storage_prefix.is_empty()
+        && let Some(public) = &config.public_map_storage_url
+        && public.origin() == url.origin()
+    {
+        return files::decode(public.path().trim_end_matches('/'));
+    }
+    Some(config.map_storage_prefix.clone())
+}
+
+pub(crate) fn storage_key(prefix: &str, dir: &str, path: &str) -> Option<String> {
     let path = files::decode(path)?;
     let path = path
-        .strip_prefix(config.map_storage_prefix.as_str())
+        .strip_prefix(prefix)
         .filter(|rest| rest.starts_with('/') || rest.is_empty())
         .unwrap_or(&path)
         .trim_start_matches('/');

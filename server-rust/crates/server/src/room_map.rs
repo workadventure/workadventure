@@ -90,16 +90,14 @@ fn stored_source(
         Some(url) => url.join("/").ok()?,
         None => reqwest::Url::parse("https://storage.invalid/").ok()?,
     };
+    let prefix = crate::map_storage::url_prefix(config, &base)?;
     // The physical key is already decoded. Escape its segments before joining the raw reference.
-    base.path_segments_mut()
-        .ok()?
-        .extend(config.map_storage_prefix.split('/').filter(|part| !part.is_empty()))
-        .extend(path.split('/'));
+    base.path_segments_mut().ok()?.extend(prefix.split('/').filter(|part| !part.is_empty())).extend(path.split('/'));
     let target = base.join(reference).ok()?;
     if target.origin() != base.origin() {
         return remote_source(target);
     }
-    crate::map_storage::storage_key(config, &tenant, target.path()).map(MapSource::Storage)
+    crate::map_storage::storage_key(&prefix, &tenant, target.path()).map(MapSource::Storage)
 }
 
 /// Load the room's Tiled map from its WAM reference or direct map URL.
@@ -274,6 +272,31 @@ mod tests {
             ("/shared/Team%20Room.tmj", "shared/Team Room.tmj"),
         ] {
             assert_eq!(resolve(reference), Some(MapSource::Storage(key.into())), "{reference}");
+        }
+    }
+
+    #[test]
+    fn public_storage_prefix_is_scoped_to_the_configured_origin_and_path_segments() {
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("USE_DOMAIN_NAME_IN_PATH".into(), "true".into()),
+                ("PUBLIC_MAP_STORAGE_URL".into(), "https://team.test/my%20maps/".into()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let key = |url| crate::map_storage::wam_key_of_url(&config, url).unwrap();
+        let url = "https://team.test/my%20maps/maps/main.wam";
+        assert_eq!(key(url), "team.test/maps/main.wam");
+        assert_eq!(key("https://team.test/my%20maps2/a.wam"), "team.test/my maps2/a.wam");
+        assert_eq!(key("https://other.test/my%20maps/a.wam"), "other.test/my maps/a.wam");
+        assert_eq!(key("https://team.test:8443/my%20maps/a.wam"), "team.test/my maps/a.wam");
+        for reference in ["./a.tmj", "/my%20maps/maps/a.tmj", "https://team.test/my%20maps/maps/a.tmj"] {
+            assert_eq!(
+                stored_source(&config, &key(url), Some(url), reference),
+                Some(MapSource::Storage("team.test/maps/a.tmj".into()))
+            );
         }
     }
 
