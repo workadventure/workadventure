@@ -42,7 +42,7 @@ struct Logic {
     chat_id: Option<String>,
     textures: Vec<Texture>,
     avatar: AvatarSlot,
-    chat_areas: Option<tokio::sync::mpsc::Sender<chat::AreaAction>>,
+    chat_areas: Option<chat::AreaQueue>,
     /// Joined spaces, by the name the front uses.
     spaces: HashMap<String, SpaceHandle>,
     recent_joins: HashMap<i32, (String, Instant)>,
@@ -394,7 +394,7 @@ impl Logic {
                 self.to_room(RoomCmd::Details { user, change }).await;
             }
             M::QueryMessage(query) => self.query(query).await,
-            M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id).await,
+            M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
             M::AbortQueryMessage(abort) => {
                 if let Some((local, at)) = self.recent_joins.remove(&abort.id)
                     && at.elapsed() < ABORT_WINDOW
