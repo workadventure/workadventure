@@ -106,6 +106,69 @@ async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() 
 }
 
 #[tokio::test]
+async fn deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_stale_lock() {
+    use pb::edit_map_message::Message as E;
+    let dir = std::env::temp_dir().join(format!("wa-lock-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let map = wa_core::wam::Wam::fresh("./t.tmj", b"{}");
+    std::fs::write(dir.join("maps/t.wam"), map.to_json()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut editor, _) = bot(&server, room, "Editor", 50, 50).await;
+    let (_observer, mut inbox) = bot(&server, room, "Observer", 400, 400).await;
+    let area = pb::CreateAreaMessage {
+        id: "office".into(),
+        width: 100,
+        height: 100,
+        properties: vec![wa_server::wire::json_to(&serde_json::json!({"id":"door","type":"lockableAreaPropertyData"}))],
+        ..Default::default()
+    };
+    let created = |id: &'static str| {
+        move |m: &Incoming| {
+            let echo = edit_echo(m)?;
+            (echo.id == id && matches!(echo.edit_map_message.as_ref()?.message.as_ref()?, E::CreateAreaMessage(_)))
+                .then_some(())
+        }
+    };
+    let lock = |m: &Incoming| match m {
+        Incoming::Sub(Sub::AreaPropertyVariableMessage(v))
+            if v.area_id == "office" && v.property_id == "door" && v.key == "lock" =>
+        {
+            Some(v.value.clone())
+        }
+        _ => None,
+    };
+    editor.send(edit("create", E::CreateAreaMessage(area.clone()))).await.unwrap();
+    inbox.expect(WAIT, created("create")).await.unwrap();
+    editor
+        .send(pb::client_to_server_message::Message::SetAreaPropertyVariableMessage(
+            pb::SetAreaPropertyVariableMessage {
+                area_id: "office".into(),
+                property_id: "door".into(),
+                key: "lock".into(),
+                value: "true".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(inbox.expect(WAIT, lock).await.unwrap(), "true");
+    inbox.clear();
+    editor.send(edit("delete", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "office".into() }))).await.unwrap();
+    assert_eq!(inbox.expect(WAIT, lock).await.unwrap(), "false");
+    editor.move_to(300, 300, false, (0, 0, 640, 480)).await.unwrap();
+    editor.send(edit("undo", E::CreateAreaMessage(area))).await.unwrap();
+    inbox.expect(WAIT, created("undo")).await.unwrap();
+    let (late, _) = bot(&server, room, "Late", 500, 500).await;
+    assert!(late.joined.area_property_variable.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() {
     use pb::edit_map_message::Message as E;
     let dir = std::env::temp_dir().join(format!("wa-rust-slow-{}", std::process::id()));

@@ -38,8 +38,7 @@ impl AreaVariables {
     /// (AreaZoneTracker.emitEventsForUpdatedArea). Returns the variables that changed.
     pub fn track(&mut self, areas: &[Value], positions: impl Iterator<Item = (f64, f64)>) -> Vec<(VarKey, String)> {
         let num = |v: &Value| v.as_f64().unwrap_or(0.0);
-        let mut previous_limits: HashMap<_, _> =
-            self.tracked.drain(..).filter_map(|area| Some((area.id, area.max?))).collect();
+        let mut removed: HashMap<_, _> = self.tracked.drain(..).map(|area| (area.id, (area.lock, area.max))).collect();
         self.tracked = areas
             .iter()
             .filter_map(|a| {
@@ -66,11 +65,15 @@ impl AreaVariables {
         let mut changes = Vec::new();
         for t in self.tracked.clone() {
             let (before, now) = (previous.get(&t.id).copied().unwrap_or(0), self.inside[&t.id]);
-            let changed = previous_limits.get(&t.id) != t.max.as_ref();
-            if let Some((prop, _)) = &t.max
-                && previous_limits.get(&t.id).is_some_and(|(old, _)| old == prop)
-            {
-                previous_limits.remove(&t.id);
+            let changed = removed.get(&t.id).and_then(|(_, limit)| limit.as_ref()) != t.max.as_ref();
+            // Keep the same property across edits, even when its capacity or geometry changes.
+            if let Some((lock, limit)) = removed.get_mut(&t.id) {
+                if *lock == t.lock {
+                    *lock = None;
+                }
+                if limit.as_ref().map(|(id, _)| id) == t.max.as_ref().map(|(id, _)| id) {
+                    *limit = None;
+                }
             }
             let was_full = changed
                 && t.max.as_ref().is_some_and(|(prop, _)| self.get(&t.id, prop, "maxUsersReached") == Some("true"));
@@ -94,10 +97,13 @@ impl AreaVariables {
                 }
             }
         }
-        for (area, (prop, _)) in previous_limits {
-            let key = (area, prop, "maxUsersReached".to_owned());
-            if self.values.remove(&key).as_deref() == Some("true") {
-                changes.push((key, "false".to_owned()));
+        for (area, (lock, limit)) in removed {
+            for (property, flag) in [(lock, "lock"), (limit.map(|(id, _)| id), "maxUsersReached")] {
+                let Some(property) = property else { continue };
+                let key = (area.clone(), property, flag.to_owned());
+                if self.values.remove(&key).as_deref() == Some("true") {
+                    changes.push((key, "false".to_owned()));
+                }
             }
         }
         changes
@@ -176,6 +182,27 @@ pub fn may_set(areas: &[Value], area: &str, property: &str, tags: &[String]) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn removing_or_replacing_a_lock_does_not_relock_the_area_on_undo() {
+        let mut v = AreaVariables::default();
+        let area = json!({"id":"a","width":20,"height":20,"properties":[{"id":"l","type":"lockableAreaPropertyData"}]});
+        let occupied = || [(5.0, 5.0)].into_iter();
+        let unlocked = |id: &str| vec![(("a".into(), id.to_owned(), "lock".into()), "false".to_owned())];
+        v.track(std::slice::from_ref(&area), occupied());
+        v.set("a", "l", "lock", "true");
+        let mut edited = area.clone();
+        edited["name"] = "Office".into();
+        assert!(v.track(std::slice::from_ref(&edited), occupied()).is_empty());
+        assert_eq!(v.get("a", "l", "lock"), Some("true"));
+        edited["properties"][0]["id"] = "next".into();
+        assert_eq!(v.track(&[edited], occupied()), unlocked("l"));
+        v.set("a", "next", "lock", "true");
+        assert_eq!(v.track(&[], occupied()), unlocked("next"));
+        v.moved(Some((5.0, 5.0)), Some((30.0, 30.0)));
+        assert!(v.track(&[area], [(30.0, 30.0)].into_iter()).is_empty());
+        assert_eq!(v.all().count(), 0);
+    }
 
     #[test]
     fn capacity_edits_recalculate_fullness_without_moving_the_occupant() {
