@@ -244,6 +244,7 @@ impl Storage {
             base,
             revision,
             committed: false,
+            removed_files: Vec::new(),
             removed_rooms: Vec::new(),
             guard,
         })
@@ -326,7 +327,12 @@ impl Storage {
     /// A file the map editor stores (custom entity images, private files), outside the WAM.
     pub async fn put_asset(&self, rel: String, bytes: Vec<u8>) -> std::io::Result<()> {
         let _guard = self.write.lock().await;
-        self.store(&rel, bytes).await
+        self.store(&rel, bytes).await?;
+        // A replacement upload can reuse a name while the previous edit is waiting for disk.
+        for state in self.versions.lock().revisions.values_mut() {
+            state.removed_files.remove(&rel);
+        }
+        Ok(())
     }
 
     /// Read, change and write back a JSON file under the write lock (`default` when it does not exist yet). A file
@@ -355,8 +361,12 @@ impl Storage {
     }
 
     pub async fn remove_asset(&self, rel: &str) {
+        let _guard = self.write.lock().await;
+        self.remove_asset_locked(rel).await;
+    }
+
+    async fn remove_asset_locked(&self, rel: &str) {
         if let Some(path) = self.path(rel) {
-            let _guard = self.write.lock().await;
             let removed = match &self.objects {
                 Some(objects) => objects.delete(rel).await,
                 None => tokio::fs::remove_file(path).await,

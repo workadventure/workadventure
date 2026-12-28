@@ -39,6 +39,7 @@ pub(super) struct RevisionState {
     /// Newest edit affecting the map list. A later save may include several edits.
     pub(super) listing_revision: Option<u64>,
     // A watch channel can skip intermediate saves. Keep removals until a covering write succeeds.
+    pub(super) removed_files: HashMap<String, u64>,
     pub(super) removed_rooms: Vec<(u64, serde_json::Value)>,
 }
 
@@ -116,6 +117,7 @@ impl Versions {
             state.pending = None;
             state.failed_revision = None;
             state.listing_revision = None;
+            state.removed_files.clear();
             state.removed_rooms.clear();
             if let Some(deferred) = state.deferred.take() {
                 let _ = deferred.rollback.send(deferred.rooms);
@@ -151,6 +153,7 @@ pub(crate) struct RevisionClaim {
     pub(super) base: u64,
     pub(super) revision: u64,
     pub(super) committed: bool,
+    pub(crate) removed_files: Vec<String>,
     pub(crate) removed_rooms: Vec<serde_json::Value>,
     pub(super) guard: tokio::sync::watch::Receiver<bool>,
 }
@@ -181,6 +184,7 @@ impl RevisionClaim {
                 history.lock().record(self.generation, now, command);
             }
             let state = versions.revisions.get_mut(&self.rel)?;
+            state.removed_files.extend(self.removed_files.drain(..).map(|path| (path, self.revision)));
             state.removed_rooms.extend(self.removed_rooms.drain(..).map(|p| (self.revision, p)));
             state.pending = Some(PendingSave { snapshot: snapshot.clone(), _guard: self.guard.clone() });
         }

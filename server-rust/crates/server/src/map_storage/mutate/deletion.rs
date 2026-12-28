@@ -21,6 +21,7 @@ struct Deletion {
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
     properties: Vec<Value>,
+    files: HashSet<String>,
     matrix: HashMap<String, Value>,
 }
 
@@ -48,12 +49,44 @@ impl Deletion {
         }
     }
 
-    fn preserve_shared_rooms(&mut self, bytes: &[u8]) {
+    fn has_candidates(&self) -> bool {
+        !self.files.is_empty() || !self.matrix.is_empty()
+    }
+
+    fn preserve_files(&mut self, wam: &Wam) {
+        for property in wam.area_and_entity_properties() {
+            if self.files.is_empty() {
+                break;
+            }
+            if let Some((name, kind)) = wa_core::wam::uploaded_file(property)
+                && let Some(id) = property["id"].as_str()
+                && let Ok(path) = wa_core::wam::uploaded_file_path(name, id, kind)
+            {
+                self.files.remove(&path);
+            }
+            // Older copies may have a new property ID but still point at the original upload.
+            let (field, folder) = match property["type"].as_str() {
+                Some("openFile") => ("link", "/private/files/"),
+                Some("playAudio") => ("audioLink", "/assets/sounds/"),
+                _ => continue,
+            };
+            if let Some(url) = property[field].as_str() {
+                let path = crate::custom_entities::link_path(url);
+                if let Some(start) = path.rfind(folder) {
+                    self.files.remove(&path[start + 1..]);
+                }
+            }
+        }
+    }
+
+    fn preserve_shared_resources(&mut self, bytes: &[u8]) {
         let Some(wam) = Wam::parse(bytes) else {
-            tracing::warn!("Keeping Matrix rooms because a surviving WAM could not be parsed");
+            tracing::warn!("Keeping shared resources because a surviving WAM could not be parsed");
+            self.files.clear();
             self.matrix.clear();
             return;
         };
+        self.preserve_files(&wam);
         for id in properties(&wam).filter_map(room_id) {
             self.matrix.remove(id);
         }
@@ -61,7 +94,8 @@ impl Deletion {
 
     fn checked_references(&mut self, result: io::Result<()>) {
         if let Err(error) = result {
-            tracing::warn!(%error, "Keeping Matrix rooms because surviving WAMs could not be checked");
+            tracing::warn!(%error, "Keeping shared resources because surviving WAMs could not be checked");
+            self.files.clear();
             self.matrix.clear();
         }
     }
@@ -74,7 +108,7 @@ impl Deletion {
             matching_keys(objects.list(&target).await?, &target, path.ends_with('/'))
         };
         let result = self.remove_keys(objects, keys).await;
-        if !self.matrix.is_empty() {
+        if self.has_candidates() {
             let checked = self.check_objects(objects, tenant).await;
             self.checked_references(checked);
         }
@@ -105,9 +139,9 @@ impl Deletion {
         let mut reads = stream::iter(keys.into_iter().filter(|key| key.ends_with(".wam")))
             .map(|key| async move { objects.get(&key).await })
             .buffer_unordered(8);
-        while !self.matrix.is_empty() {
+        while self.has_candidates() {
             let Some(bytes) = reads.next().await else { break };
-            self.preserve_shared_rooms(&bytes?);
+            self.preserve_shared_resources(&bytes?);
         }
         Ok(())
     }
@@ -121,7 +155,7 @@ impl Deletion {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let result = self.remove_disk(root, &target, path);
-        if !self.matrix.is_empty() && (result.is_err() || path != tenant) {
+        if self.has_candidates() && (result.is_err() || path != tenant) {
             self.check_disk(root, tenant);
         }
         result
@@ -129,8 +163,8 @@ impl Deletion {
 
     fn check_disk(&mut self, root: &Path, tenant: &str) {
         let checked = walk(&root.join(tenant), |file, kind| {
-            if !self.matrix.is_empty() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
-                self.preserve_shared_rooms(&std::fs::read(file)?);
+            if self.has_candidates() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+                self.preserve_shared_resources(&std::fs::read(file)?);
             }
             Ok(())
         });
@@ -138,7 +172,7 @@ impl Deletion {
     }
 
     fn check_pending(&mut self, app: &AppState, tenant: &str) {
-        if self.matrix.is_empty() {
+        if !self.has_candidates() {
             return;
         }
         let storage = &app.storage;
@@ -152,9 +186,11 @@ impl Deletion {
             .collect();
         for (key, bytes) in pending {
             let Some(wam) = Wam::parse(&bytes) else {
+                self.files.clear();
                 self.matrix.clear();
                 return;
             };
+            self.preserve_files(&wam);
             for id in properties(&wam).filter_map(room_id) {
                 let Some(property) = self.matrix.remove(id) else { continue };
                 let mut versions = storage.versions.lock();
@@ -214,6 +250,12 @@ impl Storage {
         let guard = self.write.lock().await;
         let listing = self.save_locked(path, generation, revision, bytes).await;
         let key = path.trim_start_matches('/');
+        let tenant = if app.config.use_domain_name_in_path {
+            let Some((domain, _)) = key.split_once('/') else { return listing };
+            format!("{domain}/")
+        } else {
+            String::new()
+        };
         let mut deleted = Deletion::default();
         {
             let mut versions = self.versions.lock();
@@ -224,6 +266,11 @@ impl Storage {
             if state.written != revision {
                 return listing;
             }
+            for (path, _) in state.removed_files.extract_if(|_, at| *at <= revision) {
+                if let Some(file) = path.strip_prefix(&tenant) {
+                    deleted.files.insert(file.to_owned());
+                }
+            }
             if let Some(deferred) = state.deferred.take() {
                 deleted.matrix = deferred.rooms;
             }
@@ -233,15 +280,9 @@ impl Storage {
                 }
             }
         }
-        if deleted.matrix.is_empty() {
+        if !deleted.has_candidates() {
             return listing;
         }
-        let tenant = if app.config.use_domain_name_in_path {
-            let Some((domain, _)) = key.split_once('/') else { return listing };
-            format!("{domain}/")
-        } else {
-            String::new()
-        };
         deleted.release_unreferenced(app, tenant, guard).await;
         listing
     }
@@ -267,6 +308,9 @@ impl Deletion {
             .expect("storage task panicked");
         }
         deleted.check_pending(app, &tenant);
+        for file in deleted.files {
+            app.storage.remove_asset_locked(&format!("{tenant}{file}")).await;
+        }
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());
         for property in deleted.matrix.into_values() {

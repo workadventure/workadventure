@@ -841,6 +841,13 @@ They release the lock before notifying rooms and running up to ten cleanup reque
 concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the
 HTTP response does not cancel an accepted deletion.
 
+Rust queues document and sound removals with the WAM revision that dropped them.
+After a successful save, it checks saved and pending WAMs in the same tenant for
+references in both areas and entities. A replacement upload cancels a pending
+removal of the same path. If a surviving map cannot be read, Rust keeps the file.
+Undo after the last reference has already been saved and cleaned up can still
+restore a link without restoring the uploaded bytes.
+
 The editor also checks references when an area or its Matrix property is removed.
 It defers the Matrix DELETE until the updated WAM has been written. Rust carries
 pending removals across coalesced revisions and discards uncommitted removals

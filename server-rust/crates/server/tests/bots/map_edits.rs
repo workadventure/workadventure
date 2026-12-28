@@ -1267,8 +1267,10 @@ async fn an_uploaded_sound_is_a_public_map_asset_that_firefox_can_play() {
 
     // Swapped for a URL, the uploaded sound goes.
     let property = |name: Option<&str>| {
-        let mut p = serde_json::json!({"id": id, "type": "playAudio", "audioLink": format!("{maps}/{sound}")});
+        let mut p =
+            serde_json::json!({"id": id, "type": "playAudio", "audioLink": "https://audio.example.org/other.mp3"});
         if let Some(name) = name {
+            p["audioLink"] = format!("{maps}/{sound}").into();
             p["audioName"] = name.into();
         }
         wa_server::wire::json_to(&p)
@@ -1622,6 +1624,56 @@ async fn concurrent_wam_patches_apply_to_the_latest_file() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_an_area_keeps_attachments_referenced_by_a_copy_or_a_failed_save() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    for fail_save in [false, true] {
+        let dir = std::env::temp_dir().join(format!("wa-shared-doc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("private/files")).unwrap();
+        let path = dir.join("private/files/agenda-p.pdf");
+        std::fs::write(&path, b"agenda").unwrap();
+        let property = json!({"type":"openFile","id":"p","name":"agenda.pdf","link":"http://maps.test/private/files/agenda-p.pdf"});
+        let mut doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","entities":{},"entityCollections":[],
+            "areas":[{"id":"desk","name":"Desk","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[property]}]});
+        let source = dir.join("source.wam");
+        std::fs::write(&source, doc.to_string()).unwrap();
+        if fail_save {
+            std::fs::create_dir(dir.join("source.wam.tmp")).unwrap();
+        } else {
+            doc["areas"] = json!([]);
+            let mut property = property;
+            property["id"] = json!("copy");
+            doc["entities"] = json!({"chair":{"x":32,"y":32,"prefabRef":{"id":"chair","collectionName":"office"},"properties":[property]}});
+            std::fs::write(dir.join("copy.wam"), doc.to_string()).unwrap();
+        }
+        let (server, _, state) = start_state(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+            ("ENABLE_MAP_EDITOR", "true"),
+            ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ])
+        .await;
+        let (mut editor, mut inbox) = bot(&server, "http://play.test/~/source.wam", "Alice", 100, 100).await;
+        editor.send(edit("remove", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "desk".into() }))).await.unwrap();
+        inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "remove").map(|_| ())).await.unwrap();
+        // A later upload waits for all earlier file operations in this room.
+        let upload = pb::UploadFileMessage {
+            property_id: "barrier".into(),
+            name: "other.pdf".into(),
+            file: vec![1].into(),
+            ..Default::default()
+        };
+        editor.send(edit("upload", E::UploadFileMessage(upload))).await.unwrap();
+        inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "upload").map(|_| ())).await.unwrap();
+        tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
+        assert_eq!(saved["areas"].as_array().unwrap().len(), usize::from(fail_save));
+        assert_eq!(std::fs::read(path).unwrap(), b"agenda");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_copied_area_gets_its_own_uploaded_file() {
     use pb::edit_map_message::Message as E;
     let dir = std::env::temp_dir().join(format!("wa-rust-copy-{}", std::process::id()));

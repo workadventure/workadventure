@@ -396,7 +396,11 @@ impl Wam {
         self.doc.get("settings")
     }
 
-    fn meeting_entities(&self) -> impl DoubleEndedIterator<Item = &Value> {
+    pub fn area_and_entity_properties(&self) -> impl Iterator<Item = &Value> {
+        self.areas().iter().chain(self.entity_values()).flat_map(props)
+    }
+
+    fn entity_values(&self) -> impl DoubleEndedIterator<Item = &Value> {
         self.doc
             .get("entities")
             .and_then(Value::as_object)
@@ -407,7 +411,7 @@ impl Wam {
 
     /// WAM registrations override Tiled ones. The last matching area or entity wins.
     pub fn jitsi_room_admin_tag(&self, room: &str, meeting: &str) -> Option<String> {
-        self.areas().iter().chain(self.meeting_entities()).rev().find_map(|item| {
+        self.areas().iter().chain(self.entity_values()).rev().find_map(|item| {
             let p = props(item).iter().find(|p| p["type"] == "jitsiRoomProperty")?;
             let tag = p["jitsiRoomAdminTag"].as_str()?;
             matches_jitsi(p["roomName"].as_str()?, p["noPrefix"] == true, room, meeting).then(|| tag.to_owned())
@@ -417,7 +421,7 @@ impl Wam {
     /// findLivekitRoomAdminTag: the tag that grants moderation rights in the meeting room (LiveKit area or entity)
     /// whose space is `space_name`, the slug the front joins. A meeting room only exists in the WAM.
     pub fn livekit_room_admin_tag(&self, room_url: &str, space_name: &str) -> Option<String> {
-        let entities = self.meeting_entities();
+        let entities = self.entity_values();
         let properties = self.areas().iter().chain(entities).filter_map(|i| i.get("properties")?.as_array()).flatten();
         properties
             .filter(|p| p["type"] == "livekitRoomProperty")

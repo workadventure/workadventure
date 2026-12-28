@@ -41,8 +41,6 @@ pub(super) enum Pending {
         session: Arc<Session>,
         command: pb::EditMapCommandMessage,
     },
-    /// Files that properties no longer use, under the world folder.
-    Remove(Vec<String>),
     /// The files changed over HTTP (or admin refresh): read the WAM again.
     Load {
         refresh: Option<MapEpoch>,
@@ -57,7 +55,6 @@ pub(super) enum Done {
         result: Result<(), String>,
         claim: Option<crate::map_storage::RevisionClaim>,
     },
-    Removed,
     Loaded {
         seq: u64,
         refresh: Option<MapEpoch>,
@@ -204,7 +201,6 @@ impl MapFile {
         let mut out = Vec::new();
         match done {
             Done::Edit { session, command, result, claim } => out.push(self.complete(session, command, result, claim)),
-            Done::Removed => {}
             Done::Loaded { seq, refresh: _, generation, revision, wam } => {
                 if seq >= self.min_load_seq {
                     self.loaded(generation, revision, wam);
@@ -243,15 +239,6 @@ impl MapFile {
                         let (generation, revision, bytes) = storage.read_versioned(&rel).await;
                         let wam = bytes.and_then(|bytes| Wam::parse(&bytes));
                         Done::Loaded { seq, refresh, generation, revision, wam }
-                    });
-                }
-                Pending::Remove(paths) => {
-                    let dir = self.dir.clone();
-                    self.io.spawn(async move {
-                        for path in paths {
-                            storage.remove_asset(&format!("{dir}{path}")).await;
-                        }
-                        Done::Removed
                     });
                 }
                 Pending::Edit { session, command } => {
@@ -501,6 +488,7 @@ impl MapFile {
             self.queue.push_front(Pending::Load { refresh: None });
             return Err("The map changed while you were editing it. Try again.".into());
         }
+        let mut removed_files = Vec::new();
         let wam_changed = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
             // Done by the I/O: the custom entity collection and the private files are not in the WAM.
             Some(M::UploadEntityMessage(_) | M::ModifyCustomEntityMessage(_) | M::UploadFileMessage(_)) => false,
@@ -510,18 +498,15 @@ impl MapFile {
             }
             Some(other) => {
                 let edit = wire::edit_from(other).ok_or("This map edit is not supported by this server yet")?;
-                let dropped = wam.apply(&command.id, edit, editor)?.dropped_files;
-                if !dropped.is_empty() {
-                    // Before the commands after this one: one of them may upload a file of the same name.
-                    self.queue.push_front(Pending::Remove(dropped));
-                }
+                removed_files = wam.apply(&command.id, edit, editor)?.dropped_files;
                 true
             }
             None => return Err("Empty map edit".into()),
         };
         let now = SystemClock.monotonic_ms();
         if wam_changed {
-            let claim = claim.ok_or("WAM edit completed without a revision claim")?;
+            let mut claim = claim.ok_or("WAM edit completed without a revision claim")?;
+            claim.removed_files = removed_files.into_iter().map(|file| format!("{}{file}", self.dir)).collect();
             if let Some(M::ModifyAreaMessage(update)) =
                 command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
             {

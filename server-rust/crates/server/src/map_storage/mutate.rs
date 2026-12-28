@@ -541,6 +541,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pending_undo_preserves_the_uploaded_sound() {
+        let (state, root, _, _rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let path = "assets/sounds/bell-p.ogg";
+        storage.put_asset(path.into(), b"sound".to_vec()).await.unwrap();
+        let generation = storage.generation(key);
+        let mut removal = storage.claim(key, generation, 0).unwrap();
+        removal.removed_files.push(path.into());
+        let first = removal.publish(Wam::fresh("./t.tmj", b"{}").to_json(), 0, Default::default()).unwrap();
+        let mut restored = Wam::fresh("./t.tmj", b"{}").into_document();
+        restored["areas"] = json!([{"id":"desk","properties":[{"id":"p","type":"playAudio","audioName":"bell.ogg"}]}]);
+        let undo = storage
+            .claim(key, generation, 1)
+            .unwrap()
+            .publish(serde_json::to_vec(&restored).unwrap(), 1, Default::default())
+            .unwrap();
+        storage.save_edit(&state, key, first).await;
+        storage.save_edit(&state, key, undo).await;
+        assert_eq!(storage.revision(key), 2);
+        assert_eq!(storage.read(path).await.unwrap(), b"sound");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_replacement_upload_survives_a_delayed_save() {
+        let (state, root, _, _rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let path = "private/files/report-p.pdf";
+        let mut removal = storage.claim(key, storage.generation(key), 0).unwrap();
+        removal.removed_files.push(path.into());
+        let snapshot = removal.publish(Wam::fresh("./t.tmj", b"{}").to_json(), 0, Default::default()).unwrap();
+        storage.put_asset(path.into(), b"replacement".to_vec()).await.unwrap();
+        storage.save_edit(&state, key, snapshot).await;
+        assert_eq!(storage.revision(key), 1);
+        assert_eq!(storage.read(path).await.unwrap(), b"replacement");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_failed_undo_rechecks_the_room_removed_by_the_previous_save() {
         let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;
