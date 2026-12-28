@@ -50,3 +50,27 @@ export function emptyStringToDefault(defaultValue: string): (value: string | und
         return value;
     };
 }
+
+export const SentryTracesSampleRate = z
+    .string()
+    .optional()
+    .transform((value) => {
+        const rate = toNumber(value, 0.1);
+        return rate >= 0 && rate <= 1 ? rate : 0;
+    });
+
+export const PublicMapStorageUrl = z
+    .string()
+    .optional()
+    .transform((value, context) => {
+        if (!value) return undefined;
+        const url = URL.parse(value);
+        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+            context.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Expected an HTTP or HTTPS URL without credentials",
+            });
+            return z.NEVER;
+        }
+        return url.origin + url.pathname;
+    });

@@ -235,7 +235,9 @@ describe("GameRoom", () => {
         ["https://play.test:8443/~/a.wam", "pw_alice_|@|_https://play.test:8443"],
         [external, `pr_alice_|@|_${external}`],
     ])("uses the Rust player variable key for %s", async (url, key) => {
-        const storage = vi.spyOn(environment, "PUBLIC_MAP_STORAGE_URL", "get").mockReturnValue("https://storage.test");
+        const storage = vi
+            .spyOn(environment, "PUBLIC_MAP_STORAGE_URL", "get")
+            .mockReturnValue("https://storage.test/base/");
         const fetchWam = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({
             version: "1",
             mapUrl: "map.tmj",
@@ -263,6 +265,9 @@ describe("GameRoom", () => {
             await variables.saveWorldVariable("score", "8", true, undefined, true);
             expect(saveVariable.mock.lastCall?.[0]).toBe(key);
             expect(fetchWam).toHaveBeenCalledTimes(url === external ? 0 : 1);
+            if (url !== external) {
+                expect(fetchWam.mock.calls[0][0]).toBe("https://storage.test/base/" + url.split("/~/")[1]);
+            }
         } finally {
             repository.mockRestore();
             fetchWam.mockRestore();

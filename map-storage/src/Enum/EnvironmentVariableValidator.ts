@@ -5,6 +5,7 @@ import {
     emptyStringToDefault,
     emptyStringToUndefined,
     PositiveIntAsString,
+    SentryTracesSampleRate,
     toBool,
     toNumber,
 } from "@workadventure/shared-utils/src/EnvironmentVariables/EnvironmentVariableUtils";
@@ -122,11 +123,9 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("The Sentry environment we target. Only used if SENTRY_DSN is configured."),
-    SENTRY_TRACES_SAMPLE_RATE: z
-        .string()
-        .optional()
-        .transform((val) => toNumber(val, 0.1))
-        .describe("The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1"),
+    SENTRY_TRACES_SAMPLE_RATE: SentryTracesSampleRate.describe(
+        "The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1",
+    ),
     AUTHENTICATION_STRATEGY: z
         .union([z.literal("Bearer"), z.literal("Basic"), z.literal("Digest"), z.literal("")])
         .optional()

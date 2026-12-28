@@ -4,6 +4,8 @@ import {
     BoolAsString,
     emptyStringToUndefined,
     PositiveIntAsString,
+    PublicMapStorageUrl,
+    SentryTracesSampleRate,
     toBool,
     toNumber,
 } from "@workadventure/shared-utils/src/EnvironmentVariables/EnvironmentVariableUtils";
@@ -95,12 +97,9 @@ export const EnvironmentVariables = z.object({
         .describe(
             'The URL to the gRPC endpoint of the map-storage server (for instance: "map-storage.example.com:50053")',
         ),
-    PUBLIC_MAP_STORAGE_URL: z
-        .string()
-        .url()
-        .optional()
-        .transform(emptyStringToUndefined)
-        .describe('The public URL to the map-storage server (for instance: "https://map-storage.example.com")'),
+    PUBLIC_MAP_STORAGE_URL: PublicMapStorageUrl.describe(
+        'The public URL to the map-storage server (for instance: "https://map-storage.example.com")',
+    ),
     INTERNAL_MAP_STORAGE_URL: AbsoluteOrRelativeUrl.optional()
         .transform(emptyStringToUndefined)
         .describe('The internal URL to the map-storage server (for instance: "https://map-storage:3000")'),
@@ -140,11 +139,9 @@ Note that anonymous players don't have any TTL limit because their data is store
         .string()
         .optional()
         .describe("The Sentry release we target. Only used if SENTRY_DSN is configured."),
-    SENTRY_TRACES_SAMPLE_RATE: z
-        .string()
-        .optional()
-        .transform((val) => toNumber(val, 0.1))
-        .describe("The Sentry traces sample rate. Only used if SENTRY_DSN is configured. Defaults to 0.1"),
+    SENTRY_TRACES_SAMPLE_RATE: SentryTracesSampleRate.describe(
+        "The Sentry traces sample rate. Only used if SENTRY_DSN is configured. Defaults to 0.1",
+    ),
     SENTRY_ENVIRONMENT: z
         .string()
         .optional()

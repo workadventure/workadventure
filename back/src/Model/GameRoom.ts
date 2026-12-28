@@ -1062,10 +1062,11 @@ export class GameRoom implements BrothersFinder {
             let canEdit = false;
             const storagePath = localStorageRoomPath(roomUrlObj);
             if (storagePath && PUBLIC_MAP_STORAGE_URL) {
+                const storageUrl = PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "") + "/" + storagePath;
                 if (path.extname(roomUrlObj.pathname) === ".tmj") {
-                    mapUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
+                    mapUrl = storageUrl;
                 } else {
-                    wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
+                    wamUrl = storageUrl;
                 }
                 canEdit = true;
             } else {
