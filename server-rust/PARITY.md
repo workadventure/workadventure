@@ -821,11 +821,20 @@ paths returns HTTP 400 before replacing any files. Oversized archives return HTT
 before replacing any stored files. The test also extracts a file exactly at the limit.
 
 Disk uploads stage every file under a temporary `.wa-upload-` directory on the destination
-filesystem. This requires space for the new files alongside the old ones. A failure during
+filesystem. Exclusive file creation also rejects ZIP entries that resolve to the
+same file on that volume. This requires space for the new files alongside the old ones. A failure during
 staging leaves existing files and room revisions intact. Staged maps are excluded from
 listings, direct reads and downloads. Disk and S3 both reject a file used as a directory,
-including a retained or generated WAM. Publication still proceeds file by file. A failure
-during final renames or S3 writes can leave a partial replacement.
+including a retained or generated WAM.
+
+On disk, publication saves the previous files under `.wa-upload-backup-` in the
+destination. Replaced files use hard links where available and copies otherwise.
+An I/O error reverses completed operations, including file/directory swaps. A successful
+rollback preserves room revisions. If rollback fails, the server logs and keeps the
+backup, invalidates potentially affected WAMs and returns HTTP 409 on later ZIP uploads
+covering that backup. Inspect the logged directory and restore or archive the remaining
+files outside the map tree before retrying. Readers can observe intermediate changes.
+Recovery after process termination is manual. S3 writes can still leave a partial replacement.
 
 Each storage instance admits up to four ZIP requests before buffering their bodies.
 Once the multipart destination is known, uploads to the same normalized directory wait

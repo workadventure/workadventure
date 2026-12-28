@@ -1,5 +1,8 @@
 //! `POST /upload` of a zip and `GET /download` of a directory (UploadController).
 
+mod publish;
+
+use publish::publish_files;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -323,7 +326,6 @@ fn unpack(
 ) -> Result<(), Refusal> {
     let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let mut existing = Vec::new();
-    let mut directories = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let read = match std::fs::read_dir(&d) {
@@ -336,7 +338,9 @@ fn unpack(
             let path = entry.path();
             let kind = entry.file_type().map_err(io)?;
             if kind.is_dir() {
-                directories.push(path.clone());
+                if entry.file_name().to_string_lossy().starts_with(publish::BACKUP_PREFIX) {
+                    return Err((StatusCode::CONFLICT, "A previous upload needs recovery".into()));
+                }
                 stack.push(path);
             } else if kind.is_file() {
                 let rel = path.strip_prefix(dir).expect("entry below upload directory");
@@ -348,14 +352,6 @@ fn unpack(
         }
     }
     let plan = plan_upload("", existing, files, template)?;
-    let mut targets = HashSet::new();
-    for (name, _) in &plan.writes {
-        targets.insert(dir.join(name));
-        // A matching WAM may be retained rather than written.
-        if let Some(base) = name.strip_suffix(".tmj") {
-            targets.insert(dir.join(format!("{base}.wam")));
-        }
-    }
     // Stage on the destination filesystem before deleting or replacing anything.
     // The temporary tree is discarded on write errors, including out-of-space failures.
     std::fs::create_dir_all(dir).map_err(io)?;
@@ -364,36 +360,21 @@ fn unpack(
     for (name, bytes) in plan.writes {
         let path = staged.path().join(&name);
         std::fs::create_dir_all(path.parent().expect("file inside staging directory")).map_err(io)?;
-        std::fs::write(path, bytes).map_err(io)?;
+        // Distinct ZIP names can alias on a case-insensitive or normalizing volume.
+        let mut file = std::fs::File::create_new(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                (StatusCode::BAD_REQUEST, "Duplicate file path in zip archive".into())
+            } else {
+                io(error)
+            }
+        })?;
+        file.write_all(&bytes).map_err(io)?;
         names.push(name);
     }
-    for name in plan.deletes {
-        std::fs::remove_file(dir.join(&name)).map_err(io)?;
-        if name.ends_with(".wam") {
-            changed.insert(name);
-        }
-    }
-    for path in directories.into_iter().rev() {
-        if path.ancestors().any(|parent| targets.contains(parent)) {
-            std::fs::remove_dir(path).map_err(io)?;
-        }
-    }
-    publish_files(dir, staged.path(), names, changed).map_err(io)
+    publish_files(dir, staged.path(), names, plan.deletes, changed).map_err(io)
 }
 
 pub(super) const STAGING_PREFIX: &str = ".wa-upload-";
-
-fn publish_files(dir: &Path, staged: &Path, names: Vec<String>, changed: &mut HashSet<String>) -> std::io::Result<()> {
-    for name in names {
-        let target = dir.join(&name);
-        std::fs::create_dir_all(target.parent().expect("file inside upload directory"))?;
-        std::fs::rename(staged.join(&name), target)?;
-        if name.ends_with(".wam") {
-            changed.insert(name);
-        }
-    }
-    Ok(())
-}
 
 fn fresh_wam(name: &str, tmj: &[u8], template: &Template) -> Result<Wam, Refusal> {
     let map_url = format!("./{}", super::encode_path(name.rsplit('/').next().unwrap_or(name)));
@@ -723,18 +704,78 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[tokio::test]
+    async fn colliding_staged_files_are_rejected_before_publication() {
+        let root = temp_dir();
+        let storage = Storage::new(&root);
+        std::fs::write(root.join("office.wam"), b"edits").unwrap();
+        // Use two spellings on case-insensitive volumes. On case-sensitive volumes
+        // inject a duplicate past ZIP validation to exercise the same filesystem error.
+        let alias = if root.join("Office.wam").exists() { "Office.wam" } else { "office.wam" };
+        let files = vec![("office.wam".into(), b"first".to_vec()), (alias.into(), b"second".to_vec())];
+        let (result, changed) = unpack_files(&storage, "", files, Template::Default(vec![])).await;
+        assert!(matches!(result, Err((StatusCode::BAD_REQUEST, _))));
+        assert_eq!(std::fs::read(root.join("office.wam")).unwrap(), b"edits");
+        assert!(changed.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
-    fn a_partial_publish_reports_only_replaced_wams_for_invalidation() {
+    fn failed_disk_publication_restores_old_edits_and_removes_new_maps() {
         let root = temp_dir();
         let staged = tempfile::tempdir_in(&root).unwrap();
+        std::fs::write(root.join("scene.wam"), b"edits").unwrap();
         std::fs::write(staged.path().join("scene.wam"), b"new").unwrap();
+        std::fs::create_dir(staged.path().join("new")).unwrap();
+        std::fs::write(staged.path().join("new/map.wam"), b"created").unwrap();
         let mut changed = HashSet::new();
-        let names = vec!["scene.wam".into(), "missing.wam".into()];
-        let result = publish_files(&root, staged.path(), names, &mut changed);
+        let names = vec!["scene.wam".into(), "new/map.wam".into(), "missing.wam".into()];
+        // Simulate loss of the last staged file after the earlier renames succeeded.
+        let result = publish_files(&root, staged.path(), names, vec![], &mut changed);
         assert!(result.is_err());
-        assert_eq!(changed, HashSet::from(["scene.wam".to_owned()]));
-        assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"new");
+        assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"edits");
+        assert!(!root.join("new").exists());
+        assert!(changed.is_empty());
         drop(staged);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_disk_publication_reverses_file_directory_swaps_and_deletions() {
+        let root = temp_dir();
+        let staged = tempfile::tempdir_in(&root).unwrap();
+        std::fs::create_dir(root.join("scene.wam")).unwrap();
+        std::fs::write(root.join("scene.wam/image.png"), b"image").unwrap();
+        std::fs::write(root.join("maps"), b"old file").unwrap();
+        std::fs::write(root.join("removed.wam"), b"saved").unwrap();
+        std::fs::create_dir(staged.path().join("maps")).unwrap();
+        std::fs::write(staged.path().join("maps/new.wam"), b"new").unwrap();
+        std::fs::write(staged.path().join("scene.wam"), b"replacement").unwrap();
+        let mut changed = HashSet::new();
+        let names = vec!["maps/new.wam".into(), "scene.wam".into(), "missing".into()];
+        let deletes = vec!["scene.wam/image.png".into(), "maps".into(), "removed.wam".into()];
+        assert!(publish_files(&root, staged.path(), names, deletes, &mut changed).is_err());
+        assert_eq!(std::fs::read(root.join("scene.wam/image.png")).unwrap(), b"image");
+        assert_eq!(std::fs::read(root.join("maps")).unwrap(), b"old file");
+        assert_eq!(std::fs::read(root.join("removed.wam")).unwrap(), b"saved");
+        assert!(changed.is_empty());
+        drop(staged);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_later_upload_does_not_discard_an_unrecovered_backup() {
+        let root = temp_dir();
+        let backup = root.join(format!("{}test", publish::BACKUP_PREFIX));
+        std::fs::create_dir(&backup).unwrap();
+        std::fs::write(backup.join("scene.wam"), b"edits").unwrap();
+        let files = vec![("scene.wam".into(), b"new".to_vec())];
+        let (result, changed) = unpack_files(&Storage::new(&root), "", files, Template::Default(vec![])).await;
+        assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
+        assert!(changed.is_empty());
+        assert_eq!(std::fs::read(backup.join("scene.wam")).unwrap(), b"edits");
+        assert!(!root.join("scene.wam").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
