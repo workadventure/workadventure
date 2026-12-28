@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "util";
 import type { WamFile, WAMEntityData, WAMFileFormat } from "@workadventure/map-editor";
-import { EntityDataProperty, UpdateEntityCommand } from "@workadventure/map-editor";
+import { EntityDataProperties, UpdateEntityCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
 
@@ -20,10 +20,10 @@ export class UpdateEntityMapStorageCommand extends UpdateEntityCommand {
     }
 
     public async execute(): Promise<WAMFileFormat | undefined> {
-        const newProperties = this.newConfig.properties;
-        if (newProperties === undefined) {
+        if (this.newConfig.properties === undefined) {
             return super.execute();
         }
+        const newProperties = EntityDataProperties.parse(this.newConfig.properties);
         const oldProperties = this.oldConfig.properties ?? [];
 
         const oldById = new Map(oldProperties.map((property) => [property.id, property]));
@@ -35,15 +35,9 @@ export class UpdateEntityMapStorageCommand extends UpdateEntityCommand {
             const oldProperty = oldById.get(newProperty.id);
 
             if (!oldProperty) {
-                const value = EntityDataProperty.safeParse(newProperty);
-
-                if (!value.success) {
-                    continue;
-                }
-
                 promises.push(
                     limit(async () => {
-                        await this.hookManager.fireEntityPropertyAdd(this.newConfig, value.data, this.hostname);
+                        await this.hookManager.fireEntityPropertyAdd(this.newConfig, newProperty, this.hostname);
                     }),
                 );
 

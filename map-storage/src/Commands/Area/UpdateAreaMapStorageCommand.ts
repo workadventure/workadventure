@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "util";
 import type { AreaData, AtLeast, WamFile } from "@workadventure/map-editor";
-import { AreaDataProperty, UpdateAreaCommand } from "@workadventure/map-editor";
+import { AreaDataProperties, UpdateAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
 
@@ -19,10 +19,10 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
     }
 
     public async execute(): Promise<void> {
-        const newProperties = this.newConfig.properties;
-        if (newProperties === undefined) {
+        if (this.newConfig.properties === undefined) {
             return super.execute();
         }
+        const newProperties = AreaDataProperties.parse(this.newConfig.properties);
         const oldProperties = this.oldConfig.properties ?? [];
 
         const oldById = new Map(oldProperties.map((property) => [property.id, property]));
@@ -34,15 +34,9 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
             const oldProperty = oldById.get(newProperty.id);
 
             if (!oldProperty) {
-                const value = AreaDataProperty.safeParse(newProperty);
-
-                if (!value.success) {
-                    continue;
-                }
-
                 promises.push(
                     limit(async () => {
-                        await this.hookManager.fireAreaPropertyAdd(this.newConfig, value.data, this.hostname);
+                        await this.hookManager.fireAreaPropertyAdd(this.newConfig, newProperty, this.hostname);
                     }),
                 );
 

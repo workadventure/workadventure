@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "util";
-import type { AreaData, AreaDataProperties, WamFile } from "@workadventure/map-editor";
-import { AreaDataProperty, CreateAreaCommand } from "@workadventure/map-editor";
+import type { AreaDataProperty, AreaData, WamFile } from "@workadventure/map-editor";
+import { AreaDataProperties, CreateAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
 
@@ -26,9 +26,11 @@ export class CreateAreaMapStorageCommand extends CreateAreaCommand {
     }
 
     public async execute(): Promise<void> {
-        const changed = await Promise.all(
-            this.areaConfig.properties.map((property) => limit(() => this.fireAddHooks(property))),
-        );
+        if (this.wamFile.getGameMapAreas().getArea(this.areaConfig.id)) {
+            return super.execute();
+        }
+        const properties = AreaDataProperties.parse(this.areaConfig.properties);
+        const changed = await Promise.all(properties.map((property) => limit(() => this.fireAddHooks(property))));
         this.propertiesChangedByHooks = changed.includes(true);
         await super.execute();
     }
@@ -39,13 +41,9 @@ export class CreateAreaMapStorageCommand extends CreateAreaCommand {
 
     /** Returns whether the hooks changed the property. */
     private async fireAddHooks(property: AreaDataProperty): Promise<boolean> {
-        const value = AreaDataProperty.safeParse(property);
-        if (!value.success) {
-            return false;
-        }
-        const before = structuredClone(value.data);
+        const before = structuredClone(property);
         try {
-            await this.hookManager.fireAreaPropertyAdd(this.areaConfig, value.data, this.hostname);
+            await this.hookManager.fireAreaPropertyAdd(this.areaConfig, property, this.hostname);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to run the hooks of a new area property`, error);
         }

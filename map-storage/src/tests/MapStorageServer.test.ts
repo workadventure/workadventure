@@ -173,6 +173,49 @@ describe("MapStorageServer entity edit permissions", () => {
         vi.restoreAllMocks();
     });
 
+    describe("invalid property batches", () => {
+        const properties = [document, { id: "invalid", type: "unknownProperty" }];
+        const bounds = { x: 32, y: 32, width: 32, height: 32, properties };
+        const commands: EditMapMessage[] = [
+            { $case: "createAreaMessage", createAreaMessage: { ...bounds, id: "new", name: "Library" } },
+            { $case: "modifyAreaMessage", modifyAreaMessage: { ...bounds, id: "zone", modifyProperties: true } },
+            {
+                $case: "createEntityMessage",
+                createEntityMessage: { ...bounds, id: "new", prefabId: "chair", collectionName: "basic" },
+            },
+            { $case: "modifyEntityMessage", modifyEntityMessage: { ...bounds, id: "inside", modifyProperties: true } },
+        ];
+        it.each(commands)("rejects $case before changing attachments or the map", async (command) => {
+            const copy = vi.spyOn(fileSystem, "copy").mockResolvedValue();
+            const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
+            const before = structuredClone(wamFile.getWam());
+
+            const result = await send({ ...VISITOR, userCanEdit: true }, command);
+            expect(copy).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+            expect(result.editMapMessage?.message?.$case).toBe("errorCommandMessage");
+            expect(wamFile.getWam()).toEqual(before);
+            expect(addCommandToQueue).not.toHaveBeenCalled();
+        });
+    });
+
+    it("does not copy attachments for duplicate area or entity IDs", async () => {
+        const copy = vi.spyOn(fileSystem, "copy").mockResolvedValue();
+        const bounds = { x: 32, y: 32, width: 32, height: 32, properties: [document] };
+        const editor = { ...VISITOR, userCanEdit: true };
+        const area = await send(editor, {
+            $case: "createAreaMessage",
+            createAreaMessage: { ...bounds, id: "zone", name: "Library" },
+        });
+        expect(area.editMapMessage?.message?.$case).toBe("errorCommandMessage");
+        await expectAccepted(editor, {
+            $case: "createEntityMessage",
+            createEntityMessage: { ...bounds, id: "inside", prefabId: "chair", collectionName: "basic" },
+        });
+        expect(copy).not.toHaveBeenCalled();
+        expect(wamFile.getWam().entities.inside.properties).toEqual([]);
+    });
+
     describe("delete", () => {
         it("refuses a visitor deleting an entity", async () => {
             await expectRefused(VISITOR, deleteEntity("inside"));

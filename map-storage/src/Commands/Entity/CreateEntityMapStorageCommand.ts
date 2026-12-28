@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "util";
-import type { EntityDataProperties, WamFile, WAMEntityData } from "@workadventure/map-editor";
-import { CreateEntityCommand, EntityDataProperty } from "@workadventure/map-editor";
+import type { EntityDataProperty, WamFile, WAMEntityData } from "@workadventure/map-editor";
+import { CreateEntityCommand, EntityDataProperties } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
 
@@ -23,9 +23,11 @@ export class CreateEntityMapStorageCommand extends CreateEntityCommand {
     }
 
     public async execute(): Promise<void> {
-        const changed = await Promise.all(
-            (this.entityData.properties ?? []).map((property) => limit(() => this.fireAddHooks(property))),
-        );
+        if (this.wamFile.getGameMapEntities().getEntity(this.entityId)) {
+            return super.execute();
+        }
+        const properties = EntityDataProperties.parse(this.entityData.properties ?? []);
+        const changed = await Promise.all(properties.map((property) => limit(() => this.fireAddHooks(property))));
         this.propertiesChangedByHooks = changed.includes(true);
         await super.execute();
     }
@@ -36,13 +38,9 @@ export class CreateEntityMapStorageCommand extends CreateEntityCommand {
 
     /** Returns whether the hooks changed the property. */
     private async fireAddHooks(property: EntityDataProperty): Promise<boolean> {
-        const value = EntityDataProperty.safeParse(property);
-        if (!value.success) {
-            return false;
-        }
-        const before = structuredClone(value.data);
+        const before = structuredClone(property);
         try {
-            await this.hookManager.fireEntityPropertyAdd(this.entityData, value.data, this.hostname);
+            await this.hookManager.fireEntityPropertyAdd(this.entityData, property, this.hostname);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to run the hooks of a new entity property`, error);
         }
