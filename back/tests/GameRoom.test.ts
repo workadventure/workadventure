@@ -113,6 +113,24 @@ function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    it("cancels a follow request once per confirmed and pending player", async () => {
+        const world = await createWorld();
+        const leader = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));
+        const confirmed = createMockUserSocket();
+        const pending = createMockUserSocket();
+        const follower = await world.join(confirmed.socket, createJoinRoomMessage("2", 110, 100));
+        const other = await world.join(pending.socket, createJoinRoomMessage("3", 120, 100));
+        for (const user of [leader, follower, other]) flushPendingMessages(user);
+        leader.addFollower(follower);
+
+        socketManager.handleFollowAbortMessage(world, leader, { leader: leader.id, follower: 0 });
+
+        for (const socket of [confirmed, pending]) {
+            expect(getWrittenMessageCases(socket).filter((kind) => kind === "followAbortMessage")).toHaveLength(1);
+        }
+        expect(follower.following).toBeUndefined();
+    });
+
     it("restores active speech when a zone is subscribed or entered", async () => {
         const manager = new SocketManager();
         const room = await manager.getOrCreateRoom(ROOM_URL);

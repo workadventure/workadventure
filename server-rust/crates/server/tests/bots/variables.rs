@@ -240,10 +240,11 @@ async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes
     let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
     let (mut bob, mut ib) = bot(&server, room, "Bob", 130, 100).await;
     let (_carol, mut ic) = bot(&server, room, "Carol", 3000, 3000).await;
+    let (eve, mut pending) = bot(&server, room, "Eve", 110, 120).await;
     let (a, b) = (alice.user_id, bob.user_id);
-    // Alice and Bob form a bubble.
+    // Wait for the full bubble before sending Alice's request.
     ia.expect(WAIT, |m| {
-        matches!(m, Incoming::Sub(Sub::GroupUpdateMessage(g)) if g.user_ids.contains(&b)).then_some(())
+        matches!(m, Incoming::Sub(Sub::GroupUpdateMessage(g)) if g.user_ids.contains(&b) && g.user_ids.contains(&eve.user_id)).then_some(())
     })
     .await
     .unwrap();
@@ -283,9 +284,18 @@ async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes
         .await
         .unwrap();
     alice.send(M::FollowAbortMessage(pb::FollowAbortMessage { leader: a, follower: 0 })).await.unwrap();
-    ib.expect(WAIT, |m| matches!(m, Incoming::Top(Top::FollowAbortMessage(c)) if c.follower == b).then_some(()))
-        .await
-        .unwrap();
+    // Bob accepted and Eve did not. Each receives just the cancellation for their state.
+    let abort = |m: &Incoming| match m {
+        Incoming::Top(Top::FollowAbortMessage(c)) => Some((c.leader, c.follower)),
+        _ => None,
+    };
+    assert_eq!(ib.expect(WAIT, abort).await.unwrap(), (a, b));
+    assert_eq!(pending.expect(WAIT, abort).await.unwrap(), (a, 0));
+    alice.query(event("after-abort", vec![])).await.unwrap();
+    for (inbox, count) in [(&mut ib, 1), (&mut pending, 1), (&mut ic, 0)] {
+        inbox.expect(WAIT, got("after-abort")).await.unwrap();
+        assert_eq!(inbox.seen().iter().filter_map(abort).count(), count);
+    }
 
     // Items: everyone, the sender included.
     let item = pb::ItemEventMessage {

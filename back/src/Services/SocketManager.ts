@@ -1256,16 +1256,12 @@ export class SocketManager {
     handleFollowAbortMessage(room: GameRoom, user: User, message: FollowAbortMessage) {
         const leader = room.getUserById(message.leader);
         if (user.id === message.leader) {
-            // Leader is aborting: notify confirmed followers
+            // stopLeading clears following and sends a personal abort to each confirmed follower.
+            const pending = user.group?.getUsers().filter((member) => member !== user && !member.following) ?? [];
             leader?.stopLeading();
-
-            // Also broadcast to the group to notify users who received the request but haven't accepted yet
-            room.sendToOthersInGroupIncludingUser(user, {
-                message: {
-                    $case: "followAbortMessage",
-                    followAbortMessage: message,
-                },
-            });
+            for (const member of pending) {
+                member.write({ $case: "followAbortMessage", followAbortMessage: message });
+            }
         } else {
             // Follower is aborting: forward message to leader
             leader?.delFollower(user);

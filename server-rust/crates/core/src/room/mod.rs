@@ -268,6 +268,14 @@ impl Room {
         messages
     }
 
+    /// Snapshot before aborting. Confirmed followers receive individual cancellations,
+    /// and a player already following someone else must keep that relationship.
+    pub fn pending_follow_recipients(&self, leader: UserId) -> Vec<UserId> {
+        let mut members = self.group_members(leader);
+        members.retain(|&id| id != leader && !self.follows.is_following(id));
+        members
+    }
+
     pub fn abort_follow(&mut self, sender: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
         let messages = self.follows.abort(sender, leader);
         self.recheck_former_followers(&messages, sink);
