@@ -4,7 +4,7 @@
 //! The document stays JSON: every field the editor writes is kept, including those this server knows nothing
 //! about. Only the area and settings commands the editor's zones need are applied (J2); the others are refused.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
@@ -709,7 +709,15 @@ impl Wam {
                 .into_iter()
                 .find_map(|kind| props.iter().find(|p| p["type"] == kind));
             if let Some(id) = parent.and_then(|p| p["id"].as_str()) {
-                props.push(json!({"id": format!("{id}-lock"), "type": "lockableAreaPropertyData"}));
+                let used: HashSet<_> = props.iter().filter_map(|p| p["id"].as_str()).collect();
+                let base = format!("{id}-lock");
+                let mut lock_id = base.clone();
+                let mut suffix = 2;
+                while used.contains(lock_id.as_str()) {
+                    lock_id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                props.push(json!({"id": lock_id, "type": "lockableAreaPropertyData"}));
             }
         }
         self.doc.insert("version".into(), LATEST_VERSION.into());

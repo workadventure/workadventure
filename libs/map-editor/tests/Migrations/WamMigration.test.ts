@@ -67,6 +67,25 @@ describe("wamMigration", () => {
         ]);
     });
 
+    it("uses the first free lock ID without renaming other properties", () => {
+        const properties = [
+            { id: "call-lock-2", type: "silent" },
+            { id: "call", type: "livekitRoomProperty", roomName: "meeting" },
+            { id: "call-lock", type: "start" },
+        ];
+        const migrated = wamFileMigration.migrate({
+            version: "2.0.0",
+            mapUrl: "./room.tmj",
+            entities: {},
+            entityCollections: [],
+            areas: [{ id: "a", name: "A", x: 0, y: 0, width: 32, height: 32, visible: true, properties }],
+        });
+        expect(migrated.areas[0].properties).toEqual([
+            ...properties,
+            { id: "call-lock-3", type: "lockableAreaPropertyData" },
+        ]);
+    });
+
     it("should not modify the wam file if it is already up to date", () => {
         const wamFileContent: WAMFileFormat = {
             version: "2.1.0",

@@ -112,6 +112,87 @@ async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() 
 }
 
 #[tokio::test]
+async fn migrated_lock_ids_survive_an_edit_and_address_the_same_lock_for_late_joiners() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("wa-legacy-lock-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let properties = json!([
+        {"id":"call-lock-2","type":"silent"},
+        {"id":"call","type":"livekitRoomProperty","roomName":"meeting"},
+        {"id":"call-lock","type":"start"}
+    ]);
+    let map = json!({
+        "version":"2.0.0","mapUrl":"./room.tmj","entities":{},"entityCollections":[],
+        "areas":[{"id":"a","x":0,"y":0,"width":100,"height":100,"visible":true,"name":"A","properties":properties}]
+    });
+    std::fs::write(dir.join("maps/room.wam"), map.to_string()).unwrap();
+    let (server, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/room.wam";
+    let (mut editor, mut inbox) = bot(&server, room, "Editor", 50, 50).await;
+    let rename = pb::ModifyAreaMessage { id: "a".into(), name: Some("Office".into()), ..Default::default() };
+    editor.send(edit("rename", E::ModifyAreaMessage(rename))).await.unwrap();
+    inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "rename").map(|_| ())).await.unwrap();
+    let http = reqwest::Client::new();
+    let saved = tokio::time::timeout(WAIT, async {
+        loop {
+            let doc = http
+                .get(format!("{maps}/maps/room.wam"))
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap();
+            if doc["lastCommandId"] == "rename" {
+                break doc;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut expected = properties;
+    expected.as_array_mut().unwrap().push(json!({"id":"call-lock-3","type":"lockableAreaPropertyData"}));
+    assert_eq!(saved["areas"][0]["properties"], expected);
+    editor
+        .send(pb::client_to_server_message::Message::SetAreaPropertyVariableMessage(
+            pb::SetAreaPropertyVariableMessage {
+                area_id: "a".into(),
+                property_id: "call-lock-3".into(),
+                key: "lock".into(),
+                value: "true".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::AreaPropertyVariableMessage(v))
+                if v.property_id == "call-lock-3" && v.value == "true" =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    let (late, _) = bot(&server, room, "Late", 400, 400).await;
+    assert!(
+        late.joined
+            .area_property_variable
+            .iter()
+            .any(|v| v.area_id == "a" && v.property_id == "call-lock-3" && v.key == "lock" && v.value == "true")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_stale_lock() {
     use pb::edit_map_message::Message as E;
     let dir = std::env::temp_dir().join(format!("wa-lock-{}", uuid::Uuid::new_v4()));

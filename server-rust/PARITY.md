@@ -817,6 +817,13 @@ when present. Otherwise the top-level tag survives. The TypeScript migration lea
 the source configuration intact when the same document is loaded again. A separate
 comparison covered 288 meeting configurations and nine invalid documents.
 
+New meeting locks use the first available property ID within the area, starting
+with `<parent>-lock` and then trying `<parent>-lock-2`, `<parent>-lock-3` and so on.
+The two migrations matched across 672 combinations of legacy versions, meeting
+types, property order and occupied IDs. The WebSocket regression test
+`migrated_lock_ids_survive_an_edit_and_address_the_same_lock_for_late_joiners`
+checks the saved WAM after an edit and the lock observed by a new player.
+
 Both validators reject malformed JSON, an array root and a version 1 map with a null
 area. Diagnostics intentionally differ here. Rust reports the JSON line and column,
 the expected root object or the invalid area path. The TypeScript migration can throw

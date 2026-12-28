@@ -72,28 +72,29 @@ class WamFileMigration {
             ...fileContent,
             version: "2.1.0",
             areas: fileContent?.areas?.map((area: any) => {
-                if (area.properties?.some((property: any) => property.type === "lockableAreaPropertyData")) {
+                const properties: { id: string; type: string }[] | undefined = area.properties;
+                if (!properties || properties.some((property) => property.type === "lockableAreaPropertyData")) {
                     return area;
                 }
-                const livekitRoomProperty = area.properties?.find(
-                    (property: any) => property.type === "livekitRoomProperty",
-                );
-                const jitsiRoomProperty = area.properties?.find(
-                    (property: any) => property.type === "jitsiRoomProperty",
-                );
-                const speakerMegaphoneProperty = area.properties?.find(
-                    (property: any) => property.type === "speakerMegaphone",
-                );
 
-                const parentProperty = livekitRoomProperty || jitsiRoomProperty || speakerMegaphoneProperty;
+                const parentProperty =
+                    properties.find((property) => property.type === "livekitRoomProperty") ??
+                    properties.find((property) => property.type === "jitsiRoomProperty") ??
+                    properties.find((property) => property.type === "speakerMegaphone");
 
                 if (parentProperty) {
+                    const usedIds = new Set(properties.map((property) => property.id));
+                    const base = `${parentProperty.id}-lock`;
+                    let lockId = base;
+                    for (let suffix = 2; usedIds.has(lockId); suffix++) {
+                        lockId = `${base}-${suffix}`;
+                    }
                     return {
                         ...area,
                         properties: [
-                            ...area.properties,
+                            ...properties,
                             {
-                                id: `${parentProperty.id}-lock`,
+                                id: lockId,
                                 type: "lockableAreaPropertyData",
                             },
                         ],
