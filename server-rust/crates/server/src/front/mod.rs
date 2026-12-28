@@ -252,6 +252,17 @@ mod tests {
     }
 
     #[test]
+    fn brand_palettes_validate_alpha_but_use_only_rgb_channels() {
+        let red = string_palette(Some("#ff0000"), "secondary");
+        for color in ["#f008", "F00F", "#ff000000", "ff000080", "#FF0000FF"] {
+            assert_eq!(string_palette(Some(color), "secondary"), red, "{color}");
+        }
+        for invalid in ["#fffg", "#ff0000zz", "##ff0000", "#ff0é"] {
+            assert_eq!(string_palette(Some(invalid), "secondary"), "", "{invalid}");
+        }
+    }
+
+    #[test]
     fn workadventure_brand_defaults_are_exact() {
         assert_eq!(
             default_meta(),

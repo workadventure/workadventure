@@ -173,14 +173,22 @@ pub fn string_palette(hex: Option<&str>, prefix: &str) -> String {
 }
 
 fn parse_hex(s: &str) -> Option<[f64; 3]> {
-    let h = s.trim().trim_start_matches('#');
-    let h: String = match h.len() {
-        3 => h.chars().flat_map(|c| [c, c]).collect(),
-        6 => h.to_owned(),
+    let s = s.trim();
+    let hex = s.strip_prefix('#').unwrap_or(s);
+    // Chroma validates alpha but getHslColor emits only RGB-derived channels.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let width = match hex.len() {
+        3 | 4 => 1,
+        6 | 8 => 2,
         _ => return None,
     };
-    let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok().map(f64::from);
-    Some([byte(0)?, byte(2)?, byte(4)?])
+    let channel = |i: usize| {
+        let byte = u8::from_str_radix(&hex[i * width..(i + 1) * width], 16).ok()?;
+        Some(f64::from(if width == 1 { byte * 17 } else { byte }))
+    };
+    Some([channel(0)?, channel(1)?, channel(2)?])
 }
 
 /// chroma's hsl(), as getHslColor prints it: `H S% L%`, a grey's hue 0.
