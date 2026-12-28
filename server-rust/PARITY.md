@@ -427,6 +427,9 @@ Rust checks both client messages and query variants exhaustively at compile time
 Without an Admin, member search reports the missing backoffice and OAuth refresh returns the
 same generic failure as an unsuccessful provider request. The error omits the submitted token.
 
+When a Tiled map omits the optional `meetingName`, Rust uses the meeting ID as its
+display name, as specified in the [map guide](../docs/map-building/tiled-editor/meeting-rooms.md).
+The local `bbbMeeting` value still selects the moderator rule.
 BigBlueButton can report failure with HTTP 200. Rust issues a join link only after a successful
 HTTP response with a single XML `response/returncode` of `SUCCESS`. It rejects create responses
 larger than 256 KiB. The meeting tests use a local provider. A room-specific BBB override
@@ -447,8 +450,19 @@ tokens for a different room. This check used the official Linux amd64 image
 and exercised authentication and room admission only.
 
 A nonempty `BBB_URL` must be an HTTP or HTTPS URL. The browser clears BBB presence
-on failure or exit and ignores late join responses after the meeting changes.
-The focused client tests are in `play/tests/front/WebRtc/BBBFactory.test.ts`.
+on failure, area exit or manual tab closure. A previous meeting cannot clear a
+replacement's presence. The focused client tests are in
+`play/tests/front/WebRtc/BBBFactory.test.ts` and `play/tests/front/Stores/CoWebsiteStore.test.ts`.
+
+Four Chromium checks used the Rust server at `4ff99741f`, the compiled client at
+`163cff639` and a local HTTP fixture that verified create and join checksums.
+With local map reads enabled for the test, `maps/tests/BBB/bbb.json` and a copy
+without `meetingName` both admitted a moderator. Adding `bbbMeetingAdminTag=speaker`
+admitted the untagged visitor as an attendee. In each case closing the iframe
+restored Online while the visitor stayed in the area and released a wake lock
+granted after closure. A fourth map received HTTP 200 with a failed create
+response. The browser stayed online and the fixture received no join request.
+A live BigBlueButton conference remains unverified.
 
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
 complete Unicode scalar. Stroke widths must fit the schema after conversion from protobuf to JSON.
