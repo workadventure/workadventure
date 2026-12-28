@@ -97,13 +97,8 @@ pub(super) async fn manifest(State(state): State<AppState>, headers: HeaderMap, 
 }
 
 /// `/server.json`: who this server is.
-pub(super) async fn server_json(State(state): State<AppState>) -> Response {
-    let production = state.config.raw.get("NODE_ENV").is_some_and(|value| value == "production");
-    axum::Json(json!({
-        // The pusher's package version.
-        "version": if production { "1.0.0" } else { "1.0.0-dev" },
-    }))
-    .into_response()
+pub(super) async fn server_json() -> axum::Json<Value> {
+    axum::Json(json!({"version": option_env!("WA_RELEASE_VERSION").unwrap_or("dev")}))
 }
 
 pub(super) async fn page(State(state): State<AppState>, request: Request) -> Response {

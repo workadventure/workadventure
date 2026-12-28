@@ -24,9 +24,10 @@ WORKDIR /usr/src/workadventure/server-rust
 COPY --from=protos . /usr/src/workadventure/messages/protos
 COPY --from=pusherdata . /usr/src/workadventure/play/src/pusher/data
 COPY . .
+ARG VERSION=dev
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/src/workadventure/server-rust/target \
-    cargo build --release --locked --bin workadventure-server \
+    WA_RELEASE_VERSION="$VERSION" cargo build --release --locked --bin workadventure-server \
     && cp target/release/workadventure-server /usr/local/bin/
 
 FROM debian:bookworm-slim AS prod

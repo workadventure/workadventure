@@ -91,7 +91,7 @@ async fn the_manifest_uses_workadventure_brand_and_server_json_contains_only_ver
     assert_eq!(m["icons"][0]["src"], "/static/images/favicons/icon-512x512.png");
     assert_eq!(m["related_applications"][0]["url"], "https://workadventu.re");
     let card: serde_json::Value = http.get(format!("{server}/server.json")).send().await.unwrap().json().await.unwrap();
-    assert_eq!(card, serde_json::json!({"version": "1.0.0-dev"}));
+    assert_eq!(card, serde_json::json!({"version": option_env!("WA_RELEASE_VERSION").unwrap_or("dev")}));
 }
 
 #[tokio::test]

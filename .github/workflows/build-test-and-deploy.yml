@@ -31,7 +31,7 @@ jobs:
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./
 
-  # The Rust server reads the apiVersionHash from the front it serves (GET /api-version): no build argument.
+  # The release tag identifies /server.json. The protocol hash comes from the running frontend.
   build-server:
     uses: ./.github/workflows/build-multi-arch-image.yml
     secrets: inherit
@@ -41,6 +41,8 @@ jobs:
       dockerio-image-name: 'thecodingmachine/workadventure-server-rust'
       final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
       dockerfile: server-rust/Dockerfile
+      build-args: |
+        VERSION=${{ github.event_name == 'release' && github.ref_type == 'tag' && github.ref_name || 'dev' }}
       target: prod
       # The .proto files and the pusher's data files are named build contexts (server-rust/Dockerfile).
       build-contexts: |

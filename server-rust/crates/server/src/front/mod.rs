@@ -325,7 +325,7 @@ mod tests {
         let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
 
         let server: Value = client.get(format!("{server_url}/server.json")).send().await.unwrap().json().await.unwrap();
-        assert_eq!(server, json!({"version": "1.0.0-dev"}));
+        assert_eq!(server, json!({"version": option_env!("WA_RELEASE_VERSION").unwrap_or("dev")}));
 
         let room_url = format!("{server_url}/_/global/maps.test/room.json");
         let manifest_response =
