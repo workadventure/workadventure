@@ -501,10 +501,17 @@ pub struct WorldUser {
     pub ip: String,
 }
 
-/// Every user in a room of the world (a room whose URL starts with it). None when a room does not answer
-/// within a second: a partial list would hide users.
+/// Match the complete world URL or a child room. A sibling host, port or path
+/// must never contribute users or delay the one-second moderation snapshot.
 pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> {
-    let asks = app.rooms.live_with_prefix(world).into_iter().map(|room| async move {
+    if reqwest::Url::parse(world).is_err() {
+        return Some(Vec::new());
+    }
+    let rooms = app.rooms.live_matching(|url| {
+        url.strip_prefix(world)
+            .is_some_and(|suffix| suffix.is_empty() || world.ends_with('/') || suffix.starts_with('/'))
+    });
+    let asks = rooms.into_iter().map(|room| async move {
         let (tx, rx) = tokio::sync::oneshot::channel();
         room.send(RoomCmd::Users(tx)).await.ok()?;
         let (_, users) = rx.await.ok()?;

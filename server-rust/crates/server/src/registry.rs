@@ -62,11 +62,11 @@ impl<C> ActorRegistry<C> {
     }
 
     pub fn live_with_prefix(&self, prefix: &str) -> Vec<mpsc::Sender<C>> {
-        self.map
-            .iter()
-            .filter(|entry| entry.key().starts_with(prefix))
-            .filter_map(|e| Self::live_sender(e.value()))
-            .collect()
+        self.live_matching(|key| key.starts_with(prefix))
+    }
+
+    pub(crate) fn live_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<mpsc::Sender<C>> {
+        self.map.iter().filter(|entry| matches(entry.key())).filter_map(|e| Self::live_sender(e.value())).collect()
     }
 
     pub(crate) fn live_keys(&self) -> Vec<String> {

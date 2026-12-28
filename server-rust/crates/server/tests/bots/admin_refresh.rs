@@ -1899,3 +1899,35 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     assert_eq!(body["uuidToBan"], "multi");
     assert!(body.get("ipAddress").is_none());
 }
+
+#[tokio::test]
+async fn world_user_queries_stop_at_host_and_path_boundaries() {
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let mut sessions = Vec::new();
+    for (host, path, name) in [
+        ("play.test", "team", "Alice"),
+        ("play.test", "team-2", "Bob"),
+        ("play.test.extra", "team", "Carol"),
+        ("play.test:8443", "team", "Dan"),
+    ] {
+        let room = format!("http://{host}/_/{path}/maps.test/office.json");
+        sessions.push(bot(&server, &room, name, 100, 100).await);
+    }
+    // A stalled sibling must not consume the moderation deadline.
+    let (tx, _stalled) = tokio::sync::mpsc::channel(1);
+    let _handle = state.rooms.get_or_spawn("http://play.test.other/lobby", || tx);
+    for (world, expected) in [
+        ("http://play.test", vec!["Alice", "Bob"]),
+        ("http://play.test/_/team/maps.test/office.json", vec!["Alice"]),
+        ("http://play.test/_/team", vec!["Alice"]),
+        ("http://play.test/_/team/", vec!["Alice"]),
+        ("http://play.test:8443", vec!["Dan"]),
+        ("", vec![]),
+        ("http://", vec![]),
+    ] {
+        let users = wa_server::room_actor::world_users(&state, world).await.unwrap();
+        let mut names: Vec<_> = users.into_iter().map(|user| user.name).collect();
+        names.sort();
+        assert_eq!(names, expected, "{world}");
+    }
+}
