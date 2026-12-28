@@ -131,7 +131,7 @@ viewport re-entry. The movement test clears the first message before checking th
 | `setPlayerDetailsMessage` | `partiel` | disponibilité, statut (J1) | `setVariable` (variables de joueur) : J3b |
 | `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | WebSocket tests cover both room-wide mutes, forced private mutes and removal. Repeat the browser moderation flow with SaaS. |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
-| `queryMessage`, `abortQueryMessage` | `partiel` | §4 and `only_the_current_join_can_abort_space_membership` | Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
+| `queryMessage`, `abortQueryMessage` | `partiel` | §4 and `only_the_current_join_can_abort_space_membership` | Aborting a read such as a chat search immediately frees its slot in the 32-task session limit. OAuth refresh, meeting creation and recording deletion continue. Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
 | `entityMessage` | `validé` (WebSocket) | `entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room` | The sender and other players in the same room receive the sound. Clients determine volume and audible radius. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
@@ -192,6 +192,9 @@ are ignored. For both `/me` and WebSocket joins, an invalid A3 success body yiel
 Room access (A3) uses the generated application defaults for both `/me` and WebSocket joins.
 An omitted flag becomes false. A null application list stays null in the profile and yields no
 applications on join. The schema accepts omitted optional application strings and rejects nulls.
+
+Ordinary analytics events need a client ID of 1 to 255 UTF-16 units. Invalid IDs are
+discarded before they can evict queued events. The server still hashes long generated IDs.
 
 Video sample IDs (A22) use the user UUID, stream ID and sequence number, including zero. Only
 legacy samples without a sequence use the timestamp. IDs over 255 UTF-16 units keep the Rust
@@ -265,6 +268,16 @@ only the current public values. Other public fields in the same update still rea
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Editor reconnects and property hooks
+
+Editor changes to map metadata and entity updates notify the configured map webhook after
+the new WAM is readable. Coalesced saves retain the pending notification. Failed or superseded
+writes cannot publish it.
+
+Rooms and link previews resolve Tiled references against the stored WAM, decode each path
+segment once and ignore query strings and fragments. Relative and same-origin absolute paths
+stay within the tenant. A stored WAM cannot switch the reader to another origin. Admin
+metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
+links encode physical names such as `Café + #1%20.tmj` so the browser opens the original file.
 
 A localized personal desk label is discarded on release. Each overlapping area independently
 checks its first write restriction and its first personal owner. Changing the effective rights
