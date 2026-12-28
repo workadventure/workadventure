@@ -247,6 +247,22 @@ async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
 }
 
 #[tokio::test]
+async fn s3_asset_names_can_contain_consecutive_dots() {
+    let (maps, _, bucket) = setup().await;
+    bucket.lock().insert("assets/office..v2.png".into(), b"map".to_vec());
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for name in ["office..v2.png", "office%2E%2Ev2.png"] {
+        let url = format!("{maps}/assets/{name}");
+        let response = http.get(&url).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"map");
+        let head = http.head(&url).send().await.unwrap();
+        assert_eq!(head.status(), 200);
+        assert!(head.bytes().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
     let (maps, state, bucket) = setup().await;
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();

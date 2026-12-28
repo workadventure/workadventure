@@ -217,7 +217,8 @@ fn disk_not_modified(headers: &HeaderMap, etag: Option<&HeaderValue>, modified: 
 }
 
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Method, headers: &HeaderMap) -> Response {
-    if path.contains("..") {
+    // PathMapper already rejects parent segments. Only the disk backend also bans dots inside names.
+    if state.storage.objects.is_none() && path.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
     let not_found = || {
