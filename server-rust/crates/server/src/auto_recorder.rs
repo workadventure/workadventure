@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use wa_core::meetings::{OpenedSession, iso_at};
 use wa_core::space::SpaceUser;
@@ -25,6 +25,7 @@ pub(crate) struct AutoRecorder {
     upload: livekit_protocol::S3Upload,
     microphones: Vec<Microphone>,
     meeting: Option<Meeting>,
+    shutdown: watch::Receiver<bool>,
 }
 
 #[derive(Clone)]
@@ -91,6 +92,7 @@ impl AutoRecorder {
             upload: livekit::s3_upload(&app.config),
             microphones: Vec::new(),
             meeting: None,
+            shutdown: app.recording_shutdown.subscribe(),
         }
     }
 
@@ -100,7 +102,7 @@ impl AutoRecorder {
             return;
         }
         if let Some(meeting) = self.meeting.take() {
-            meeting.close(self.world.clone(), self.livekit.clone(), self.bucket.clone());
+            meeting.close(self.world.clone(), self.livekit.clone(), self.bucket.clone(), self.shutdown.clone());
         }
         let Some(session) = session else { return };
         let mut meeting = Meeting {
@@ -169,15 +171,15 @@ impl Meeting {
         }));
     }
 
-    fn close(self, world: String, livekit: Livekit, bucket: Bucket) {
+    fn close(self, world: String, livekit: Livekit, bucket: Bucket, mut shutdown: watch::Receiver<bool>) {
         drop(self.active);
         if self.recordings.is_empty() {
             return;
         }
         let ended_at_ms = now_ms();
         tokio::spawn(async move {
-            // Give LiveKit time to report file timings before looking up the tracks.
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            // Normal closes allow LiveKit time to report timings. Shutdown has a shorter shared deadline.
+            let _ = tokio::time::timeout(Duration::from_secs(30), shutdown.wait_for(|closing| *closing)).await;
             let lookup = |task: JoinHandle<Option<Recording>>| async {
                 // A timeout detaches the task so a late start can still be stopped.
                 let Ok(result) = tokio::time::timeout(Duration::from_secs(10), task).await else {
@@ -281,6 +283,77 @@ mod tests {
         let retry = meeting.subscribe(&microphone("TR_b")).unwrap();
         drop(meeting);
         assert!(retry.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn shutdown_wakes_pending_manifests_and_waits_for_uploads_from_closing_spaces() {
+        use crate::config::{Config, Env};
+        use axum::{Router, body::Bytes, routing::put};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let (uploads, mut received) = tokio::sync::mpsc::channel(2);
+        let sink = Router::new().route(
+            "/rec/{*key}",
+            put(move |body: Bytes| {
+                let uploads = uploads.clone();
+                async move {
+                    let (ack, wait) = oneshot::channel::<()>();
+                    uploads.send((body, ack)).await.unwrap();
+                    wait.await.unwrap();
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+        let settings = [
+            ("SECRET_KEY", "test"),
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", host.as_str()),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "rec"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "example"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "example"),
+        ];
+        let config =
+            Config::load(Env::new(settings.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap();
+        let app = AppState::new(config);
+        let bucket = Bucket::for_manifest(&app.config).unwrap();
+        let livekit = Livekit { host, key: "test".into(), secret: "fixture".into() };
+        let recording = |id: &str| {
+            let mut recorder = AutoRecorder::new(&app, "world".into(), "room".into(), livekit.clone(), bucket.clone());
+            recorder.session_changed(Some(&OpenedSession { event_id: id.to_owned(), ..session() }));
+            recorder.meeting.as_mut().unwrap().recordings.push(tokio::spawn(async {
+                Some(Recording {
+                    file: "a.ogg".into(),
+                    mic: microphone("TR_a"),
+                    requested_at_ms: 1200,
+                    egress_id: "EG_a".into(),
+                })
+            }));
+            recorder
+        };
+        let mut active = Some(recording("active"));
+        recording("previous").session_changed(None);
+        let mut drain = std::pin::pin!(app.drain_recordings());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for id in ["previous", "active"] {
+                let (body, ack) = tokio::select! {
+                    () = &mut drain => panic!("shutdown returned before {id} reached storage"),
+                    request = received.recv() => request.unwrap(),
+                };
+                let text = String::from_utf8(body.to_vec()).unwrap();
+                assert!(text.contains(&format!(r#""meetingId": "{id}""#)));
+                assert!(text.contains("a.ogg"));
+                if let Some(mut recorder) = active.take() {
+                    recorder.session_changed(None);
+                }
+                // No space owns a recorder now. The uploads themselves must keep the drain open.
+                assert!(futures_util::FutureExt::now_or_never(&mut drain).is_none());
+                ack.send(()).unwrap();
+            }
+            drain.await;
+        })
+        .await
+        .expect("shutdown must skip the normal 30-second delay");
+        server.abort();
     }
 
     #[test]

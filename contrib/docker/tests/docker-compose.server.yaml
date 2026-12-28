@@ -30,6 +30,8 @@ services:
       - ./tests/traefik-tls.yaml:/etc/traefik/dynamic/tls.yaml:ro
 
   play:
+    # The default drain deadline is 20 seconds, including outstanding recording manifests.
+    stop_grace_period: 30s
     image: ${SERVER_RUST_IMAGE:-thecodingmachine/workadventure-server-rust:${VERSION}}
     # The image has no curl: the server's own healthcheck subcommand.
     healthcheck:

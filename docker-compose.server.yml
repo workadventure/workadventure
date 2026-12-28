@@ -9,6 +9,8 @@ services:
         condition: service_healthy
 
   play:
+    # The default drain deadline is 20 seconds, including outstanding recording manifests.
+    stop_grace_period: 30s
     image: ghcr.io/workadventure/server-rust-dev-build:amd64-${GITHUB_SHA}
     # The image comes from server-rust/Dockerfile (target prod), not from play/Dockerfile.
     build: !reset null

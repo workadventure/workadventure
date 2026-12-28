@@ -494,18 +494,6 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
         } else {
             tokio::select! {
                 biased;
-                result = async {
-                    (&mut awaiting_credentials.as_mut().expect("credential fetch is pending").task).await
-                }, if credentials_pending => {
-                    credentials_loaded = true;
-                    let awaiting = awaiting_credentials.take().expect("credential fetch completed");
-                    (backlog, world_records) = awaiting.finish(result, &mut media_config, &mut media);
-                    continue;
-                }
-                cmd = mailbox.recv(), if can_receive => match cmd {
-                    Some(cmd) => cmd,
-                    None => break,
-                },
                 Ok(()) = shutdown.changed(), if meetings.is_some() => {
                     if let Some(mut active) = recorder.take() {
                         active.session_changed(None);
@@ -518,6 +506,18 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
                     }
                     continue;
                 }
+                result = async {
+                    (&mut awaiting_credentials.as_mut().expect("credential fetch is pending").task).await
+                }, if credentials_pending => {
+                    credentials_loaded = true;
+                    let awaiting = awaiting_credentials.take().expect("credential fetch completed");
+                    (backlog, world_records) = awaiting.finish(result, &mut media_config, &mut media);
+                    continue;
+                }
+                cmd = mailbox.recv(), if can_receive => match cmd {
+                    Some(cmd) => cmd,
+                    None => break,
+                },
                 () = sleep_until_ms(deadline) => {
                     if let Some(s) = &mut space {
                         s.tick(&mut Out { name: &local_name, sessions: &sessions, media: &media });

@@ -136,6 +136,7 @@ async fn serve(config: Config) {
         observability_task,
         stopping.observability.clone(),
         stopping.analytics.clone(),
+        stopping.drain_recordings(),
         std::time::Duration::from_millis(drain_ms),
     )
     .await;
@@ -145,6 +146,7 @@ async fn drain_on_shutdown(
     mut observability_task: tokio::task::JoinHandle<()>,
     observability: std::sync::Arc<wa_server::observability::Observability>,
     analytics: Option<std::sync::Arc<wa_server::analytics::Analytics>>,
+    drain_recordings: impl Future<Output = ()>,
     drain_timeout: std::time::Duration,
 ) {
     let deadline = tokio::time::Instant::now() + drain_timeout;
@@ -160,7 +162,10 @@ async fn drain_on_shutdown(
             analytics.drain_until(analytics_deadline).await;
         }
     };
-    if tokio::time::timeout_at(deadline, async { tokio::join!(flush_telemetry, drain_analytics) }).await.is_err() {
+    if tokio::time::timeout_at(deadline, async { tokio::join!(flush_telemetry, drain_analytics, drain_recordings) })
+        .await
+        .is_err()
+    {
         if !telemetry_finished {
             observability_task.abort();
             let _ = observability_task.await;
@@ -259,7 +264,7 @@ mod shutdown_tests {
     }
 
     #[tokio::test]
-    async fn telemetry_and_analytics_shutdown_share_one_deadline() {
+    async fn telemetry_analytics_and_recordings_share_one_shutdown_deadline() {
         let requests = ShutdownRequests {
             telemetry_started: Arc::new(Notify::new()),
             analytics_started: Arc::new(Notify::new()),
@@ -303,6 +308,7 @@ mod shutdown_tests {
             observability_task,
             observability.clone(),
             Some(analytics),
+            std::future::pending(),
             std::time::Duration::from_millis(500),
         ));
 
@@ -320,7 +326,7 @@ mod shutdown_tests {
         requests.release_telemetry.add_permits(1);
 
         assert!(analytics_started, "analytics drain must start while telemetry is blocked");
-        assert!(drain_finished, "both shutdown drains must stop at the shared deadline");
+        assert!(drain_finished, "all shutdown drains must stop at the shared deadline");
         assert!(
             !backlog_kept_observability_alive,
             "the backlog flusher must stop when the shared shutdown deadline expires"

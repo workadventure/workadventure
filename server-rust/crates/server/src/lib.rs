@@ -89,6 +89,8 @@ pub struct AppState {
     pub observability: Arc<observability::Observability>,
     /// Turns true on SIGTERM: sessions and spaces end their intervals before the queue is drained.
     pub shutdown: Arc<tokio::sync::watch::Sender<bool>>,
+    // Only active recorders and pending manifest uploads hold receivers.
+    recording_shutdown: tokio::sync::watch::Sender<bool>,
     /// Synapse, when MATRIX_* is set: the chat rooms of the areas.
     pub matrix: Option<Arc<matrix::Matrix>>,
 }
@@ -142,8 +144,15 @@ impl AppState {
             analytics: None,
             observability,
             shutdown: Arc::new(tokio::sync::watch::Sender::new(false)),
+            recording_shutdown: tokio::sync::watch::Sender::new(false),
             config: Arc::new(config),
         }
+    }
+
+    /// Wake finalizers already waiting for LiveKit and include spaces still closing their meetings.
+    pub async fn drain_recordings(&self) {
+        self.recording_shutdown.send_replace(true);
+        self.recording_shutdown.closed().await;
     }
 
     /// Ready once the page can be served (when a front container is configured).
