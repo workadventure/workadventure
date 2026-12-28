@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The Rust server (server-rust/) replaces the play/pusher, back, map-storage and uploader services. It still needs the
+  # The Rust server (server-rust/) replaces the play/pusher, back and map-storage services. It still needs the
   # compiled front (it renders its index.html template from ASSETS_INTERNAL_URL), served by the "front" image.
   build-front:
     uses: ./.github/workflows/build-multi-arch-image.yml
@@ -660,8 +660,7 @@ jobs:
           appVersion: "${DEPLOY_REF}"
           domainName: ${NAMESPACE}.test.workadventu.re
           forceRedeploy: true
-          # The Rust server runs in the play Deployment and answers for the pusher, back, map-storage and uploader
-          # (the map-storage and uploader Services point at its pods). No separate back, map-storage or uploader pod.
+          # The play Deployment hosts the pusher, back and map-storage.
           server:
             enabled: true
           # The server renders the index.html template of the front: the front container is always needed.
