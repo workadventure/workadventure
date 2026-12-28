@@ -365,6 +365,14 @@ A backward clock adjustment cannot produce a negative duration.
 | Bans | admin | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` checks A7 responses and subsequent access against a loopback Admin. | Verify A3 and A7 with SaaS. |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
 
+### Pipelined room and space joins
+
+When a client sends both requests together, the session waits for the room to assign its user
+ID and queue the initial snapshot before it processes the space join. The space answer carries
+that same ID. A rejected snapshot retains the ID for cleanup. If the room stops during the join,
+the server closes the connection. The movement tests exercise this ordering and resume the
+same session after two invalid frames.
+
 ### Variable updates during a room session
 
 Clients may queue room and area writes immediately after a join. Earlier writes
@@ -472,8 +480,10 @@ If Redis reports `WRONGTYPE`, the worker keeps the failed write queued and conti
 the remaining fields. The affected key needs to be repaired before its writes can succeed.
 
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
-Redis and LiveKit services on random loopback ports and runs the opt-in tests. A raw empty room
-variable deletes the Redis field. The JSON string `""` remains a stored value.
+Redis and LiveKit services on random loopback ports and supplies synthetic AWS credentials to
+the opt-in tests.
+
+A raw empty room variable deletes the Redis field. The JSON string `""` remains a stored value.
 Room API reads and subscriptions return an empty protobuf Value for deletion, an explicit
 NullValue for JSON `null` and `DATA_LOSS` for malformed JSON. A client must resubscribe
 after a gRPC stream error.
@@ -728,6 +738,13 @@ The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure`
 LiveKit API that rejects the first room lookup and the subsequent recording request.
 
 Run `livekit-server --dev --bind 127.0.0.1 --port 17880` under an init process in an isolated environment. From `server-rust`, run `WA_TEST_LIVEKIT_PORT=17880 cargo test --locked -p wa-server --test livekit_server -- --ignored`. With LiveKit 1.13.11 the test creates the same Unicode room twice, joins over WebSocket with a server-issued token, checks the participant metadata and deletes the room.
+
+The recording test in `tools/check-services.sh` uses a local Admin fixture to opt in a world with a four-user
+WebRTC threshold and a bucket without dedicated keys. The first publisher joins through the Rust
+WebSocket, then uses the invitation token to join the real LiveKit room. The test checks the
+world-qualified room name and publisher identity. It stops before microphone publication.
+The companion bot test checks that the same bucket with `autoRecording: false` keeps the
+first publisher on WebRTC.
 
 A separate isolated run exercised `AutoRecorder` directly with LiveKit 1.13.11, Egress 1.15.0,
 Redis 7 and RustFS 1.1.0. A synthetic 48 kHz microphone switched from 500 Hz to 1 kHz five seconds
