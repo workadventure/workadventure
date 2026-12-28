@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use futures_util::StreamExt;
 use wa_proto::messages as pb;
 
 use crate::config::Config;
@@ -117,20 +118,23 @@ pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
     let Some(ts) = video_time(recording_id) else { return false };
     let prefix = format!("{uuid}/");
     let Ok(objects) = bucket.list(&prefix).await else { return false };
-    let doomed: Vec<_> = objects
-        .iter()
-        .filter(|object| {
-            object
-                .key
-                .strip_prefix(&prefix)
-                .is_some_and(|name| name == recording_id || thumbnail(name).is_some_and(|(time, _)| time == ts))
-        })
-        .collect();
-    if doomed.is_empty() {
-        return false;
+    let video = format!("{prefix}{recording_id}");
+    let has_video = objects.iter().any(|object| object.key == video);
+    let frames = objects.into_iter().filter_map(|object| {
+        let (time, _) = thumbnail(object.key.strip_prefix(&prefix)?)?;
+        let storage = &bucket;
+        (time == ts).then_some(async move { storage.delete(&object.key).await })
+    });
+    // Keep the video visible for retry until all of its previews are gone.
+    let mut pending = futures_util::stream::iter(frames).buffer_unordered(8);
+    let mut removed_frame = false;
+    while let Some(result) = pending.next().await {
+        if result.is_err() {
+            return false;
+        }
+        removed_frame = true;
     }
-    let results = futures_util::future::join_all(doomed.iter().map(|o| bucket.delete(&o.key))).await;
-    results.iter().all(Result::is_ok)
+    if has_video { bucket.delete(&video).await.is_ok() } else { removed_frame }
 }
 
 /// getSignedUrlQuery: a download link to one of the user's own files, for two hours.

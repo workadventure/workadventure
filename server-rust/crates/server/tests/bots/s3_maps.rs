@@ -973,11 +973,15 @@ async fn sigterm_drains_pending_wam_writes() {
 
 async fn serve_bucket() -> (String, Bucket) {
     let bucket = Bucket::default();
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
+    (serve_bucket_app(app).await, bucket)
+}
+
+async fn serve_bucket_app(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    (endpoint, bucket)
+    endpoint
 }
 
 fn recording_config(endpoint: &str) -> wa_server::config::Config {
@@ -1021,6 +1025,61 @@ async fn recording_signing_errors_reach_callers_without_breaking_storage() {
     assert_eq!(recordings::thumbnails(&config, user, &base).await.unwrap_err(), failure);
     assert_eq!(recordings::signed_url(&config, user, &video).await.unwrap_err(), failure);
     assert!(recordings::delete(&config, user, &filename).await);
+    assert!(bucket.lock().is_empty());
+}
+
+#[tokio::test]
+async fn recording_lists_reject_missing_or_repeated_markers_and_follow_the_last_key() {
+    use wa_server::recordings;
+
+    let app = axum::Router::new().fallback(axum::routing::get(
+        |axum::extract::Query(query): axum::extract::Query<BTreeMap<String, String>>| async move {
+            let prefix = &query["prefix"];
+            let first = format!("{prefix}recording-2026-10-17T09:15:11.mp4");
+            let page = match (prefix.as_str(), query.get("marker")) {
+                ("empty/", _) => "<IsTruncated>true</IsTruncated>".to_owned(),
+                (_, None) => format!("<IsTruncated>true</IsTruncated><Contents><Key>{first}</Key></Contents>"),
+                ("stuck/", Some(_)) => format!("<IsTruncated>true</IsTruncated><NextMarker>{first}</NextMarker>"),
+                (_, Some(marker)) if marker == &first => format!(
+                    "<IsTruncated>false</IsTruncated><Contents><Key>{prefix}recording-2026-10-18T09:15:11.mp4</Key></Contents>"
+                ),
+                _ => return StatusCode::BAD_REQUEST.into_response(),
+            };
+            format!("<ListBucketResult>{page}</ListBucketResult>").into_response()
+        },
+    ));
+    let config = recording_config(&serve_bucket_app(app).await);
+    let list = recordings::list(&config, "paged").await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].timestamp, "2026-10-18T09:15:11");
+    assert!(recordings::list(&config, "empty").await.is_err());
+    assert!(tokio::time::timeout(WAIT, recordings::list(&config, "stuck")).await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn recording_deletion_keeps_the_video_available_for_retry_after_a_thumbnail_failure() {
+    use wa_server::recordings;
+
+    let bucket = Bucket::default();
+    let filename = "recording-2026-10-17T09:15:11.mp4";
+    bucket.lock().insert(format!("user/{filename}"), vec![1]);
+    for frame in 1..=20 {
+        bucket.lock().insert(format!("user/thumbnail-2026-10-17T09:15:11_{frame}.jpg"), vec![2]);
+    }
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
+    let denied = app.clone().layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            if request.method() == Method::DELETE && request.uri().path().ends_with("_1.jpg") {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            next.run(request).await
+        },
+    ));
+    let config = recording_config(&serve_bucket_app(denied).await);
+    assert!(!recordings::delete(&config, "user", filename).await);
+    assert_eq!(recordings::list(&config, "user").await.unwrap().len(), 1);
+    let retry = recording_config(&serve_bucket_app(app).await);
+    assert!(recordings::delete(&retry, "user", filename).await);
     assert!(bucket.lock().is_empty());
 }
 

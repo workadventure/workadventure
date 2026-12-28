@@ -475,7 +475,7 @@ The space tests cover both boundaries.
 | `embeddableWebsiteQuery`, `roomsFromSameWorldQuery`, `mapStorageJwtQuery` | `validé` | J3a and `admin_queries` cover malformed URLs, local addresses, an internationalized subdomain matched against a Punycode allowlist, optional WAM URLs (A6) and a delayed token lookup (A2). | Verify the private file flow against SaaS. |
 | `roomTagsQuery`, `searchTagsQuery`, `chatMembersQuery` | `partiel` : vide sans admin, comme LocalAdmin ; Admin (A8, A14, A12) | `admin_queries` tests WebSocket queries with a loopback Admin, including malformed responses | parcours SaaS |
 | `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full and partial member cards, missing IDs and users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
-| `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
+| `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` and `s3_maps::recording_` | AWS SDK presigning, owner-relative keys, paginated lists and retryable deletion | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules), `pipelined_events_and_conference_queries_require_a_join_and_use_the_assigned_identity` | Events sent before joining fail. Events queued behind a join use the assigned player ID. |
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. When moderator rules are unreadable, Rust warns the room and withholds map-based moderator rights, including on BBB. |
 | `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Unknown, shared and distinct addresses tested. Only rooms matching the world URL prefix participate. Confirm world URLs with the SaaS Admin. |
@@ -1309,6 +1309,11 @@ manifest writer default to `us-east-1`. Nonempty storage and CDN endpoints must 
 HTTPS. Listing, thumbnail discovery and deletion require dedicated keys, a storage endpoint
 and region. Signed downloads can use `LIVEKIT_RECORDING_S3_CDN_ENDPOINT` alone with a region, bucket
 and credentials. Ownership checks apply to both paths.
+
+Recording lists follow the S3 marker or the last key on a truncated page. A missing or
+non-advancing cursor fails the listing before deletion can begin. Each deletion removes
+up to eight thumbnails concurrently, then deletes the video. A thumbnail failure leaves
+the video visible for retry. Previously deleted thumbnails are not restored.
 
 Room creation and deletion run serially per LiveKit room. Invitations and manual recording wait for
 the same creation result. A slow opening delays WebRTC finalization until five seconds after the

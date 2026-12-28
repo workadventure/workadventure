@@ -127,10 +127,11 @@ impl Bucket {
             if !page.is_truncated().unwrap_or(false) {
                 return Ok(out);
             }
-            marker = page.next_marker().filter(|m| !m.is_empty()).map(str::to_owned).or(last);
-            if marker.is_none() {
-                return Ok(out);
-            }
+            let next = page.next_marker().filter(|m| !m.is_empty()).map(str::to_owned).or(last);
+            marker = Some(
+                next.filter(|key| !key.is_empty() && marker.as_ref().is_none_or(|prev| key > prev))
+                    .ok_or("S3 list: truncated page did not advance the marker")?,
+            );
         }
     }
 
