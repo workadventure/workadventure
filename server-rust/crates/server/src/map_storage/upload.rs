@@ -59,19 +59,31 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, fo
         Ok(template) => template,
         Err(refusal) => return refusal.into_response(),
     };
-    let result = if let Some(objects) = &state.storage.objects {
-        state.storage.change_objects(&[&directory], unpack_objects(objects, &directory, files, template)).await
-    } else {
-        unpack_disk(&state.storage, &directory, files, template).await
-    };
+    let domain = super::request_domain(&headers, true).to_owned();
+    // Once accepted, finish the writes, invalidations and notifications even on disconnect.
+    tokio::spawn(apply_upload(state, domain, directory, files, template))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn apply_upload(
+    state: AppState,
+    domain: String,
+    directory: String,
+    files: Vec<(String, Vec<u8>)>,
+    template: Template,
+) -> Response {
+    let (result, changed) = unpack_files(&state.storage, &directory, files, template).await;
+    if result.is_ok() {
+        super::web_hook(&state, &domain, None);
+    }
+    // A later write can fail after a WAM was already replaced.
+    if !changed.is_empty() {
+        notify(&state, MapChange::Archive(std::sync::Arc::new(changed.into_iter().collect()))).await;
+    }
     match result {
-        Ok(()) => {
-            // Like the backs on handleMapStorageUploadMapDetected: rooms drop their copy and their users refresh.
-            super::web_hook(&state, super::request_domain(&headers, true), None);
-            notify(&state, MapChange::Replaced(directory)).await;
-            "File successfully uploaded.".into_response()
-        }
-        Err((status, message)) => (status, message).into_response(),
+        Ok(()) => "File successfully uploaded.".into_response(),
+        Err(refusal) => refusal.into_response(),
     }
 }
 
@@ -223,30 +235,49 @@ fn normalize(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-async fn unpack_disk(
+/// Keep room revisions and replay history for WAMs retained alongside a new TMJ.
+/// Even after a partial failure, invalidate the changed files before releasing the lock.
+async fn unpack_files(
     storage: &Storage,
     directory: &str,
     files: Vec<(String, Vec<u8>)>,
     template: Template,
-) -> Result<(), Refusal> {
-    let dir = storage.path(directory).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".into()))?;
-    let (result, _) = storage
-        .change_if(
-            &[directory],
-            move |_| {
-                let mut changed = false;
-                let result = unpack(&dir, files, &template, &mut changed);
-                (result, changed)
-            },
-            |(_, changed)| *changed,
-        )
+) -> (Result<(), Refusal>, Vec<String>) {
+    let _guard = storage.write.lock().await;
+    let mut changed = HashSet::new();
+    let result = if let Some(objects) = &storage.objects {
+        unpack_objects(objects, directory, files, template, &mut changed).await
+    } else {
+        let Some(dir) = storage.path(directory) else {
+            return (Err((StatusCode::BAD_REQUEST, "Invalid directory".into())), vec![]);
+        };
+        let writes = tokio::task::spawn_blocking(move || {
+            let mut paths = HashSet::new();
+            let result = unpack(&dir, files, &template, &mut paths);
+            (result, paths)
+        })
         .await;
-    result
+        let (result, paths) = match writes {
+            Ok(outcome) => outcome,
+            Err(error) => return (Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string())), vec![]),
+        };
+        changed = paths;
+        result
+    };
+    let prefix = object_prefix(directory);
+    let affected =
+        storage.invalidate_matching(|rel| rel.strip_prefix(&prefix).is_some_and(|key| changed.contains(key)));
+    (result, affected)
 }
 
 /// Plan before pruning. An old file can be the parent of a new map, and an old directory
 /// can become a file. Only regular files can supply a WAM retained from the previous upload.
-fn unpack(dir: &Path, files: Vec<(String, Vec<u8>)>, template: &Template, changed: &mut bool) -> Result<(), Refusal> {
+fn unpack(
+    dir: &Path,
+    files: Vec<(String, Vec<u8>)>,
+    template: &Template,
+    changed: &mut HashSet<String>,
+) -> Result<(), Refusal> {
     let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let mut existing = Vec::new();
     let mut directories = Vec::new();
@@ -286,18 +317,21 @@ fn unpack(dir: &Path, files: Vec<(String, Vec<u8>)>, template: &Template, change
         return Err((StatusCode::BAD_REQUEST, "A file cannot also be a directory".into()));
     }
     for name in plan.deletes {
-        std::fs::remove_file(dir.join(name)).map_err(io)?;
-        *changed = true;
+        std::fs::remove_file(dir.join(&name)).map_err(io)?;
+        if name.ends_with(".wam") {
+            changed.insert(name);
+        }
     }
     for path in directories.into_iter().rev() {
         if path.ancestors().any(|parent| targets.contains(parent)) {
             std::fs::remove_dir(path).map_err(io)?;
-            *changed = true;
         }
     }
     for (name, bytes) in plan.writes {
-        super::write_atomic(&dir.join(name), &bytes).map_err(io)?;
-        *changed = true;
+        super::write_atomic(&dir.join(&name), &bytes).map_err(io)?;
+        if name.ends_with(".wam") {
+            changed.insert(name);
+        }
     }
     Ok(())
 }
@@ -363,6 +397,7 @@ async fn unpack_objects(
     directory: &str,
     files: Vec<(String, Vec<u8>)>,
     template: Template,
+    changed: &mut HashSet<String>,
 ) -> Result<(), Refusal> {
     let io = |error: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     let prefix = object_prefix(directory);
@@ -374,9 +409,16 @@ async fn unpack_objects(
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??
     };
     for (name, bytes) in plan.writes {
+        // The bucket can commit a write even if the reply is lost.
+        if name.ends_with(".wam") {
+            changed.insert(name.clone());
+        }
         objects.put(&format!("{prefix}{name}"), bytes).await.map_err(io)?;
     }
     for key in plan.deletes {
+        if key.ends_with(".wam") {
+            changed.insert(key[prefix.len()..].to_owned());
+        }
         objects.delete(&key).await.map_err(io)?;
     }
     Ok(())
@@ -517,12 +559,43 @@ mod tests {
         let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
         let files = vec![("assets/office.tmj".into(), b"{}".to_vec()), ("scene.tmj".into(), b"{}".to_vec())];
         let template = upload_template(&state, "", &files).await.unwrap();
-        unpack_disk(&state.storage, "", files, template).await.unwrap();
+        unpack_files(&state.storage, "", files, template).await.0.unwrap();
         for (key, url) in [("assets/office.wam", "./office.tmj"), ("scene.wam", "./scene.tmj")] {
             let bytes = std::fs::read(root.join(key)).unwrap();
             assert_eq!(Wam::parse(&bytes).unwrap().map_url(), Some(url));
         }
         server.abort();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_tmj_only_update_preserves_pending_edits_and_invalidates_only_changed_wams() {
+        let root = temp_dir();
+        let storage = std::sync::Arc::new(Storage::new(&root));
+        let retained = "world/desk.wam";
+        std::fs::create_dir(root.join("world")).unwrap();
+        for key in [retained, "world/replaced.wam", "world/deleted.wam", "other/desk.wam"] {
+            storage.store(key, b"old".to_vec()).await.unwrap();
+            storage.generation(key);
+        }
+        let replaced = crate::map_storage::local_wam_key("world//replaced.wam").unwrap();
+        let previous = storage.generation(&replaced);
+        let pending = storage.claim(&replaced, previous, 0).unwrap();
+        let stale = pending.revision();
+        pending.commit();
+        let generation = storage.generation(retained);
+        let edit = storage.claim(retained, generation, 0).unwrap();
+        let revision = edit.revision();
+        edit.commit();
+        let files = vec![("desk.tmj".into(), b"{}".to_vec()), ("replaced.wam".into(), b"new".to_vec())];
+        let (result, mut changed) = unpack_files(&storage, "world", files, Template::ExistingOnly).await;
+        result.unwrap();
+        changed.sort();
+        assert_eq!(changed, ["world/deleted.wam", "world/replaced.wam"]);
+        storage.save(&replaced, previous, stale, b"stale".to_vec()).await;
+        assert_eq!(storage.load(&replaced).await.unwrap(), b"new");
+        storage.save(retained, generation, revision, b"edited".to_vec()).await;
+        assert_eq!(storage.load(retained).await.unwrap(), b"edited");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -537,7 +610,8 @@ mod tests {
         let revision = claim.revision();
         claim.commit();
         let files = vec![("missing.tmj".into(), b"{}".to_vec())];
-        let result = unpack_disk(&storage, "", files, Template::ExistingOnly).await;
+        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        assert!(changed.is_empty());
         assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
         assert_eq!(std::fs::read(root.join(rel)).unwrap(), b"old");
         storage.save(rel, generation, revision, b"edited".to_vec()).await;
@@ -551,7 +625,8 @@ mod tests {
         std::fs::write(root.join("scene.wam"), b"saved edits").unwrap();
         let storage = Storage::new(&root);
         let files = vec![("scene.tmj".into(), b"{}".to_vec()), ("scene.wam/asset".into(), vec![])];
-        let result = unpack_disk(&storage, "", files, Template::ExistingOnly).await;
+        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        assert!(changed.is_empty());
         assert!(matches!(result, Err((StatusCode::BAD_REQUEST, _))));
         assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"saved edits");
         std::fs::remove_dir_all(root).unwrap();
@@ -565,7 +640,9 @@ mod tests {
         // The directory blocks the second atomic write after the first file is replaced.
         std::fs::create_dir(root.join("blocked.tmp")).unwrap();
         let files = vec![("scene.wam".into(), b"new".to_vec()), ("blocked".into(), vec![])];
-        assert!(unpack_disk(&storage, "", files, Template::ExistingOnly).await.is_err());
+        let (result, changed) = unpack_files(&storage, "", files, Template::ExistingOnly).await;
+        assert!(result.is_err());
+        assert_eq!(changed, ["scene.wam"]);
         assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"new");
         assert_ne!(storage.generation("scene.wam"), generation);
         std::fs::remove_dir_all(root).unwrap();

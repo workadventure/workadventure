@@ -4,13 +4,14 @@ use wa_bot::{Incoming, Sub, Top};
 use wa_proto::messages as pb;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn map_edits_reach_the_room_and_the_file_and_an_upload_resets_them() {
+async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() {
     use pb::edit_map_message::Message as E;
     let dir = std::env::temp_dir().join(format!("wa-rust-maps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let wam = r#"{"version":"1.0.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(dir.join("maps/t.wam"), wam).unwrap();
+    std::fs::write(dir.join("maps/u.wam"), wam).unwrap();
     std::fs::write(dir.join("maps/old.png"), "x").unwrap();
     let (server, maps) = start_with(&[
         ("SECRET_KEY", "test"),
@@ -74,7 +75,8 @@ async fn map_edits_reach_the_room_and_the_file_and_an_upload_resets_them() {
     let missing = http.get(format!("{maps}/maps/nope.wam")).send().await.unwrap();
     assert_eq!(missing.status(), 404);
 
-    // Upload: refused without credentials; with them, the directory is replaced and the room told to reload.
+    // Both rooms are active, but only u.wam is present in the ZIP.
+    let (_owner, mut replaced) = bot(&server, "http://play.test/~/maps//%75.wam", "Chris", 100, 100).await;
     let zip = zip_of(&[("maps/t.tmj", TILED_MAP), ("maps/u.wam", wam)]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
     body.extend_from_slice(&zip);
@@ -89,10 +91,15 @@ async fn map_edits_reach_the_room_and_the_file_and_an_upload_resets_them() {
     assert_eq!(post(false).send().await.unwrap().status(), 401);
     let uploaded = post(true).send().await.unwrap();
     assert_eq!(uploaded.status(), 200, "{:?}", uploaded.text().await);
-    ia.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    replaced.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    // An edit echo is a barrier for earlier room notifications. Reuse the existing area to avoid a new write.
+    let duplicate = pb::CreateAreaMessage { id: "area-1".into(), width: 32, height: 32, ..Default::default() };
+    alice.send(edit("cmd-after-zip", E::CreateAreaMessage(duplicate))).await.unwrap();
+    ia.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "cmd-after-zip").map(|_| ())).await.unwrap();
+    assert!(!ia.seen().iter().any(|m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_)))));
     assert!(!dir.join("maps/old.png").exists());
     assert!(dir.join("maps/u.wam").exists());
-    // t.wam came without its map's new WAM: its edits survive the reset.
+    // The TMJ-only update preserves t.wam and its edits.
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("maps/t.wam")).unwrap()).unwrap();
     assert_eq!(kept["areas"][0]["id"], "area-1");
     let _ = std::fs::remove_dir_all(&dir);

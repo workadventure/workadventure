@@ -136,7 +136,7 @@ fn config_flag(config: &Config, key: &str, default: bool) -> bool {
 pub fn wam_path(room_url: &str) -> Option<String> {
     let path = path_of(room_url);
     let rest = &path[path.find("/~/")? + 3..];
-    rest.ends_with(".wam").then(|| rest.to_owned())
+    crate::map_storage::local_wam_key(rest)
 }
 
 pub fn can_edit(config: &Config, room_url: &str, identifier: &str, tags: &[String]) -> bool {
@@ -359,6 +359,17 @@ mod tests {
         let mut vars: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         vars.push(("SECRET_KEY".into(), "s".into()));
         Config::load(Env::new(vars.into_iter().collect())).unwrap()
+    }
+
+    #[test]
+    fn storage_rooms_decode_each_segment_once_and_share_the_physical_file() {
+        assert_eq!(
+            wam_path("https://play.test/~/maps//./caf%C3%A9%20%2520.wam?x=1").as_deref(),
+            Some("maps/café %20.wam")
+        );
+        for invalid in ["%2e%2e/a.wam", "a%2Fb.wam", "a%5Cb.wam", "a.tmj"] {
+            assert_eq!(wam_path(&format!("https://play.test/~/maps/{invalid}")), None);
+        }
     }
 
     #[test]

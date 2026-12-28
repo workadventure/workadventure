@@ -408,19 +408,19 @@ impl Storage {
     }
 
     fn invalidate(&self, prefixes: &[&str]) {
+        self.invalidate_matching(|rel| prefixes.iter().any(|prefix| concerns(prefix, rel)));
+    }
+
+    fn invalidate_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
         let mut versions = self.versions.lock();
-        let changed: Vec<String> = versions
-            .generations
-            .keys()
-            .filter(|rel| prefixes.iter().any(|prefix| concerns(prefix, rel)))
-            .cloned()
-            .collect();
-        for rel in changed {
-            *versions.generations.get_mut(&rel).expect("generation key exists") += 1;
-            if let Some(state) = versions.revisions.get_mut(&rel) {
+        let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
+        for rel in &changed {
+            *versions.generations.get_mut(rel).expect("generation key exists") += 1;
+            if let Some(state) = versions.revisions.get_mut(rel) {
                 state.claimed = state.written;
             }
         }
+        changed
     }
 }
 
@@ -479,7 +479,12 @@ pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<Strin
         .unwrap_or(&path)
         .trim_start_matches('/');
     let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
-    Some(format!("{dir}{path}"))
+    objects::key(&format!("{dir}{path}")).ok()
+}
+
+pub(crate) fn local_wam_key(path: &str) -> Option<String> {
+    let key = objects::key(&files::decode(path)?).ok()?;
+    key.ends_with(".wam").then_some(key)
 }
 
 pub(crate) fn resolve(root: &Path, rel: &str) -> Option<PathBuf> {
@@ -503,6 +508,8 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub enum MapChange {
     /// handleMapStorageUploadMapDetected: reload, and ask the users to refresh.
     Replaced(String),
+    /// Exact WAM paths from a single ZIP upload, shared by all room mailboxes.
+    Archive(Arc<std::collections::HashSet<String>>),
     /// handleMapStorageDeleteMapDetected: tell the users, and close their connections.
     Deleted(String),
 }
@@ -515,8 +522,10 @@ fn concerns(prefix: &str, rel: &str) -> bool {
 
 impl MapChange {
     pub fn concerns(&self, wam: &str) -> bool {
-        let (MapChange::Replaced(prefix) | MapChange::Deleted(prefix)) = self;
-        concerns(prefix, wam)
+        match self {
+            MapChange::Replaced(prefix) | MapChange::Deleted(prefix) => concerns(prefix, wam),
+            MapChange::Archive(paths) => paths.contains(wam),
+        }
     }
 }
 

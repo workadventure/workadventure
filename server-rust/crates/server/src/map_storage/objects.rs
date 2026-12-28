@@ -22,7 +22,7 @@ pub(crate) struct Objects {
     request_timeout: Duration,
 }
 
-fn key(path: &str) -> io::Result<String> {
+pub(super) fn key(path: &str) -> io::Result<String> {
     let mut key = String::new();
     for part in path.split('/') {
         match part {
