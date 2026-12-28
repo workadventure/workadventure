@@ -68,7 +68,9 @@ export class CustomFileService {
             this.getFilePath(file.name, linkedPropertyId, file.kind),
             this.getFilePath(file.name, property.id, file.kind),
         );
-        url.pathname = path.posix.join(path.posix.dirname(url.pathname), `${name}-${property.id}${ext}`);
+        url.pathname =
+            url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1) +
+            encodeURIComponent(`${name}-${property.id}${ext}`);
         return url.toString();
     }
 

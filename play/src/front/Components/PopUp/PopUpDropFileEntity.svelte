@@ -6,6 +6,7 @@
     import Input from "../Input/Input.svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { UploadFileFrontCommand } from "../../Phaser/Game/MapEditor/Commands/File/UploadFileFrontCommand";
+    import { uploadedFileUrl } from "../../Phaser/Game/MapEditor/Commands/File/uploadedFileUrl";
     import { gameSceneStore } from "../../Stores/GameSceneStore";
     import { popupStore } from "../../Stores/PopupStore";
     import LL from "../../../i18n/i18n-svelte";
@@ -70,14 +71,11 @@
 
         const propertyId = uuidv4();
 
-        const lastDot = file.name.lastIndexOf(".");
-        const name = file.name.slice(0, lastDot);
-        const fileExt = file.name.slice(lastDot + 1);
         const mapStorageUrl = get(gameSceneStore)?.room.mapStorageUrl;
         if (!mapStorageUrl) {
             throw new Error("No map storage URL found");
         }
-        const fileUrl = new URL(`private/files/${name}-${propertyId}.${fileExt}`, mapStorageUrl).toString();
+        const fileUrl = uploadedFileUrl(mapStorageUrl, UploadedFileKind.Document, file.name, propertyId);
 
         const fileBuffer = await file.arrayBuffer();
         const fileAsUint8Array = new Uint8Array(fileBuffer);

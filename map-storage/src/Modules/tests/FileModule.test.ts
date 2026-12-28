@@ -83,6 +83,26 @@ describe("FileModule", () => {
         });
     });
 
+    it("encodes a copied filename once without changing its parent URL", async () => {
+        const file: OpenFilePropertyData = {
+            id: COPY_ID,
+            type: "openFile",
+            name: "Budget #1%20.pdf",
+            link: `https://map-storage.test/my%20world/private/files/Budget%20%231%2520-${ID}.pdf`,
+            newTab: false,
+            hideUrl: false,
+        };
+        const area = { id: "a", properties: [file] };
+        await hookManager.fireAreaPropertyAdd(area, file, "world.test");
+        expect(area.properties[0].link).toBe(
+            `https://map-storage.test/my%20world/private/files/Budget%20%231%2520-${COPY_ID}.pdf`,
+        );
+        expect(fileSystem.copy).toHaveBeenCalledWith(
+            `world.test/private/files/Budget #1%20-${ID}.pdf`,
+            `world.test/private/files/Budget #1%20-${COPY_ID}.pdf`,
+        );
+    });
+
     it("copies nothing for a property that owns its file or links to a URL", async () => {
         await hookManager.fireEntityPropertyAdd({ properties: [uploadedSound] }, uploadedSound, "world.test");
         await hookManager.fireAreaPropertyAdd({ id: "a", properties: [linkedSound] }, linkedSound, "world.test");
