@@ -12,6 +12,7 @@ use wa_core::wam::Wam;
 
 use super::{matching_keys, object_key};
 use crate::AppState;
+use crate::map_storage::versions::DeferredCleanup;
 use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
 #[derive(Default)]
@@ -136,19 +137,46 @@ impl Deletion {
         self.checked_references(checked);
     }
 
-    fn check_pending(&mut self, storage: &Storage, tenant: &str) {
-        // A surviving map can already reference the room while its save is queued.
-        if !self.matrix.is_empty() {
-            let pending: Vec<_> = storage
-                .versions
-                .lock()
-                .revisions
-                .iter()
-                .filter(|(key, _)| key.starts_with(tenant))
-                .filter_map(|(_, revision)| Some(revision.pending.as_ref()?.snapshot.bytes.clone()))
-                .collect();
-            for bytes in pending {
-                self.preserve_shared_rooms(&bytes);
+    fn check_pending(&mut self, app: &AppState, tenant: &str) {
+        if self.matrix.is_empty() {
+            return;
+        }
+        let storage = &app.storage;
+        let pending: Vec<_> = storage
+            .versions
+            .lock()
+            .revisions
+            .iter()
+            .filter(|(key, _)| key.starts_with(tenant))
+            .filter_map(|(key, state)| Some((key.clone(), state.pending.as_ref()?.snapshot.bytes.clone())))
+            .collect();
+        for (key, bytes) in pending {
+            let Some(wam) = Wam::parse(&bytes) else {
+                self.matrix.clear();
+                return;
+            };
+            for id in properties(&wam).filter_map(room_id) {
+                let Some(property) = self.matrix.remove(id) else { continue };
+                let mut versions = storage.versions.lock();
+                let Some(state) = versions.revisions.get_mut(&key).filter(|s| s.pending.is_some()) else {
+                    // A failed save can roll back when the next claim is rejected during the scan.
+                    self.matrix.insert(id.to_owned(), property);
+                    continue;
+                };
+                let deferred = state.deferred.get_or_insert_with(|| {
+                    let (rollback, receive) = tokio::sync::oneshot::channel();
+                    let app = app.clone();
+                    let tenant = tenant.to_owned();
+                    storage.spawn_write(async move {
+                        if let Ok(matrix) = receive.await {
+                            let guard = app.storage.write.lock().await;
+                            let deleted = Deletion { matrix, ..Default::default() };
+                            deleted.release_unreferenced(&app, tenant, guard).await;
+                        }
+                    });
+                    DeferredCleanup { rooms: HashMap::new(), rollback }
+                });
+                deferred.rooms.insert(id.to_owned(), property);
             }
         }
     }
@@ -193,8 +221,11 @@ impl Storage {
                 return listing;
             }
             let Some(state) = versions.revisions.get_mut(key) else { return listing };
-            if state.written != revision || state.removed_rooms.is_empty() {
+            if state.written != revision {
                 return listing;
+            }
+            if let Some(deferred) = state.deferred.take() {
+                deleted.matrix = deferred.rooms;
             }
             for (_, property) in state.removed_rooms.extract_if(.., |(at, _)| *at <= revision) {
                 if let Some(id) = room_id(&property) {
@@ -211,11 +242,19 @@ impl Storage {
         } else {
             String::new()
         };
-        if let Some(objects) = &self.objects {
+        deleted.release_unreferenced(app, tenant, guard).await;
+        listing
+    }
+}
+
+impl Deletion {
+    async fn release_unreferenced(self, app: &AppState, tenant: String, guard: tokio::sync::MutexGuard<'_, ()>) {
+        let mut deleted = self;
+        if let Some(objects) = &app.storage.objects {
             let checked = deleted.check_objects(objects, &tenant).await;
             deleted.checked_references(checked);
         } else {
-            let root = self.root.clone();
+            let root = app.storage.root.clone();
             let tenant = tenant.clone();
             deleted = tokio::task::spawn_blocking(move || {
                 match root.canonicalize() {
@@ -227,13 +266,12 @@ impl Storage {
             .await
             .expect("storage task panicked");
         }
-        deleted.check_pending(self, &tenant);
+        deleted.check_pending(app, &tenant);
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());
         for property in deleted.matrix.into_values() {
             hooks.removed(&property).await;
         }
-        listing
     }
 }
 
@@ -285,7 +323,7 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         .expect("storage task panicked")
     };
     state.storage.invalidate_matching(|key| deleted.maps.contains(key) || deleted.uncertain.as_deref() == Some(key));
-    deleted.check_pending(&state.storage, &tenant);
+    deleted.check_pending(&state, &tenant);
     drop(guard);
     drop(reservation);
 

@@ -19,9 +19,18 @@ pub(super) struct PendingSave {
     _guard: tokio::sync::watch::Receiver<bool>,
 }
 
+pub(super) type RoomRemovals = HashMap<String, serde_json::Value>;
+
+pub(super) struct DeferredCleanup {
+    pub(super) rooms: RoomRemovals,
+    pub(super) rollback: tokio::sync::oneshot::Sender<RoomRemovals>,
+}
+
 #[derive(Default)]
 pub(super) struct RevisionState {
     pub(super) pending: Option<PendingSave>,
+    // Already committed elsewhere, but temporarily protected by this file's pending snapshot.
+    pub(super) deferred: Option<DeferredCleanup>,
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
@@ -108,6 +117,9 @@ impl Versions {
             state.failed_revision = None;
             state.listing_revision = None;
             state.removed_rooms.clear();
+            if let Some(deferred) = state.deferred.take() {
+                let _ = deferred.rollback.send(deferred.rooms);
+            }
         }
         if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
             let mut history = history.lock();

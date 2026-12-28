@@ -544,6 +544,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_undo_rechecks_the_room_removed_by_the_previous_save() {
+        let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let property = json!({"id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+            "serverData":{"matrixRoomId":"!undo:d"}});
+        let mut restored = Wam::fresh("./map.tmj", b"{}").into_document();
+        restored["areas"] = json!([{"id":"area","properties":[property]}]);
+        let restored = serde_json::to_vec(&restored).unwrap();
+        storage.store(key, restored.clone()).await.unwrap();
+        let generation = storage.generation(key);
+        let mut removal = storage.claim(key, generation, 0).unwrap();
+        removal.removed_rooms.push(property);
+        let empty = Wam::fresh("./map.tmj", b"{}").to_json();
+        let first = removal.publish(empty.clone(), 0, Default::default()).unwrap();
+        let undo = storage.claim(key, generation, 1).unwrap().publish(restored, 1, Default::default()).unwrap();
+        storage.save_edit(&state, key, first).await;
+        assert!(rooms.try_recv().is_err());
+        // Refuse the atomic write without disturbing the last committed version.
+        std::fs::create_dir(root.join("office/floor.wam.tmp")).unwrap();
+        storage.save_edit(&state, key, undo).await;
+        assert_eq!(storage.read(key).await.unwrap(), empty);
+        tokio::time::timeout(std::time::Duration::from_secs(3), storage.drain()).await.unwrap();
+        assert_eq!(rooms.try_recv().unwrap(), "!undo:d");
+        assert!(rooms.try_recv().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn editor_coalesces_cleanup_and_discards_rolled_back_removals() {
         let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;
@@ -620,7 +649,7 @@ mod tests {
         let snapshot = edit.publish(serde_json::to_vec(&map).unwrap(), 0, Default::default()).unwrap();
         assert_eq!(delete(state.clone(), "office/".into(), &HeaderMap::new()).await.status(), StatusCode::NO_CONTENT);
         assert!(rooms.try_recv().is_err());
-        storage.save(copy, snapshot.generation, snapshot.revision, snapshot.bytes).await;
+        storage.save_edit(&state, copy, snapshot).await;
         assert!(root.join(copy).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
