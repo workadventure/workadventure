@@ -283,12 +283,12 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     };
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let play_uri = "http://play.test/_/global/maps.test/m.json";
-    let token = |refresh: Option<&str>| {
+    let token = |access: &str, refresh: Option<&str>| {
         wa_server::jwt::create(
             "test",
             wa_server::jwt::Claims {
                 identifier: "a@b.c".into(),
-                access_token: Some("stale".into()),
+                access_token: Some(access.into()),
                 username: Some("Old".into()),
                 tags: Some(vec!["admin".into()]),
                 encrypted_refresh_token: refresh.map(|r| wa_server::oidc::seal("test", r)),
@@ -313,18 +313,26 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     assert!(login.headers()["location"].to_str().unwrap().contains("access_type=offline"));
 
     // Refused access token, no refresh token: the auth token is no good.
-    assert_eq!(me(local.clone(), token(None)).await.status(), 401);
+    assert_eq!(me(local.clone(), token("stale", None)).await.status(), 401);
     // With one: renewed, and the new auth token carries the provider's current claims, not the old tags.
-    let r: serde_json::Value = me(local.clone(), token(Some("r1"))).await.json().await.unwrap();
+    let r: serde_json::Value = me(local.clone(), token("stale", Some("r1"))).await.json().await.unwrap();
     let renewed = wa_server::jwt::verify("test", r["authToken"].as_str().unwrap()).unwrap();
     assert_eq!(renewed.access_token.as_deref(), Some("fresh"));
     assert_eq!((renewed.username.as_deref(), renewed.tags.clone()), (Some("New"), Some(vec!["member".to_owned()])));
     assert_eq!(r["tags"], serde_json::json!(["member"]));
     assert!(!renewed.encrypted_refresh_token.as_deref().unwrap().contains("r2"), "sealed, not in clear");
 
+    for error in ["invalid_token", "invalid_grant"] {
+        let response = me(local.clone(), token(error, Some("r1"))).await;
+        assert_eq!(response.status(), 200, "{error}");
+        let info: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(info["tags"], serde_json::json!(["member"]));
+    }
+    assert_eq!(me(local.clone(), token("invalid_request", Some("r1"))).await.status(), 401);
+
     // With an admin, it gets the renewed access token, not the expired one.
     let with_admin = serve(true).await;
-    let r = me(with_admin, token(Some("r1"))).await;
+    let r = me(with_admin, token("stale", Some("r1"))).await;
     assert_eq!(r.status(), 200);
     let asked = seen.lock().last().cloned().unwrap();
     assert!(asked.contains("accessToken=fresh"), "{asked}");

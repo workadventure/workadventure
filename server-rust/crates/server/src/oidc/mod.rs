@@ -233,8 +233,7 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
     )
 }
 
-/// Why the provider gave no claims: it refused the access token (401, the one case a renewal fixes), or anything
-/// else, which a renewal would not fix.
+/// Only an explicit token refusal warrants a refresh.
 #[derive(Debug)]
 enum UserinfoError {
     Refused,
@@ -265,8 +264,14 @@ async fn userinfo(
     if r.status() == StatusCode::UNAUTHORIZED {
         return Err(UserinfoError::Refused);
     }
-    if !r.status().is_success() {
-        return Err(UserinfoError::Failed(format!("userinfo answered {}", r.status())));
+    let status = r.status();
+    if !status.is_success() {
+        if let Ok(body) = r.json::<Value>().await
+            && matches!(body["error"].as_str(), Some("invalid_token" | "invalid_grant"))
+        {
+            return Err(UserinfoError::Refused);
+        }
+        return Err(UserinfoError::Failed(format!("userinfo answered {status}")));
     }
     r.json().await.map_err(|e| UserinfoError::Failed(e.to_string()))
 }
@@ -674,7 +679,7 @@ pub struct Checked {
     pub renewed: Option<Claims>,
 }
 
-/// `/me` for an auth token from an OpenID login: the provider must still accept its access token. Refused (401),
+/// `/me` for an auth token from an OpenID login: the provider must still accept its access token. On refusal,
 /// the access token is renewed with the refresh token, when the login got one; any other failure is not retried.
 /// A renewal stands for a new login: the username, locale and tags are read again from the provider, so that a
 /// tag removed there does not live on in a new 30-day auth token.
@@ -879,7 +884,14 @@ mod tests {
 
     #[test]
     fn login_button_prompt_defaults_by_issuer_and_merges_without_duplicates() {
-        let google = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://accounts.google.com")]);
+        let google = oidc_state(&[
+            ("OPENID_CLIENT_ISSUER", "https://accounts.google.com"),
+            ("OPID_SCOPE", ""),
+            ("OPID_UNRELATED", "ignored"),
+        ]);
+        assert_eq!(google.oidc.as_ref().unwrap().prompt, None);
+        let legacy = oidc_state(&[("OPID_SCOPE", "openid")]);
+        assert_eq!(legacy.oidc.as_ref().unwrap().prompt.as_deref(), Some("login"));
         assert_eq!(google.oidc.as_ref().unwrap().login_button_prompt, "select_account");
         let ms = oidc_state(&[("OPENID_CLIENT_ISSUER", "https://login.microsoftonline.com/common/v2.0")]);
         assert_eq!(ms.oidc.as_ref().unwrap().login_button_prompt, "select_account");

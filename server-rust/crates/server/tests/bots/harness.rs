@@ -402,8 +402,17 @@ pub(crate) async fn expiring_provider() -> (String, std::sync::Arc<parking_lot::
         .route(
             "/userinfo",
             axum::routing::get(|headers: axum::http::HeaderMap| async move {
-                if headers["authorization"] != "Bearer fresh" {
-                    return Err(axum::http::StatusCode::UNAUTHORIZED);
+                match headers["authorization"].to_str().unwrap() {
+                    "Bearer fresh" => {}
+                    "Bearer stale" => {
+                        return Err((axum::http::StatusCode::UNAUTHORIZED, axum::Json(serde_json::Value::Null)));
+                    }
+                    other => {
+                        return Err((
+                            axum::http::StatusCode::BAD_REQUEST,
+                            axum::Json(serde_json::json!({"error":other.strip_prefix("Bearer ")})),
+                        ));
+                    }
                 }
                 Ok(axum::Json(serde_json::json!({"sub": "s", "email": "a@b.c", "username": "New", "tags": ["member"]})))
             }),

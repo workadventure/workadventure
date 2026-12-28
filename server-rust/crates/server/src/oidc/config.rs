@@ -74,7 +74,20 @@ impl OidcConfig {
                 .cloned()
         };
         let client_id = get("OPENID_CLIENT_ID", "OPID_CLIENT_ID")?;
-        let deprecated = config.raw.keys().any(|k| k.starts_with("OPID_"));
+        let deprecated = [
+            "OPID_CLIENT_ID",
+            "OPID_CLIENT_SECRET",
+            "OPID_CLIENT_ISSUER",
+            "OPID_PROFILE_SCREEN_PROVIDER",
+            "OPID_SCOPE",
+            "OPID_PROMPT",
+            "OPID_USERNAME_CLAIM",
+            "OPID_LOCALE_CLAIM",
+            "OPID_WOKA_NAME_POLICY",
+            "OPID_TAGS_CLAIM",
+        ]
+        .iter()
+        .any(|key| config.raw.get(*key).is_some_and(|value| !value.is_empty()));
         let issuer = get("OPENID_CLIENT_ISSUER", "OPID_CLIENT_ISSUER").unwrap_or_default();
         let prompt = get("OPENID_PROMPT", "OPID_PROMPT").or_else(|| deprecated.then(|| "login".into()));
         let button_override =
