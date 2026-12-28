@@ -224,9 +224,19 @@ async fn hidden_or_unknown_variables_do_not_suppress_public_player_changes() {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
-async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_the_room_closes() {
+const LOBBY: &str = "http://play.test/@/org/world/lobby";
+
+struct PlayerFixture {
+    redis: redis::aio::ConnectionManager,
+    state: AppState,
+    server: String,
+    token: String,
+    world_key: String,
+    room_key: String,
+    changed: Arc<AtomicBool>,
+}
+
+async fn player_fixture() -> PlayerFixture {
     let id = uuid::Uuid::new_v4().to_string();
     let changed = Arc::new(AtomicBool::new(false));
     let next = changed.clone();
@@ -242,19 +252,91 @@ async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_th
     let mut state = AppState::new(config());
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
-    let mut redis = redis_store::connect(&state.config, None).unwrap();
+    let redis = redis_store::connect(&state.config, None).unwrap();
     let server = serve(router(state.clone())).await;
     let token = create(
         "test",
         Claims { identifier: "account".into(), access_token: Some("fixture".into()), ..Default::default() },
     );
-    let room = "http://play.test/@/org/world/lobby";
+    let world_key = format!("pw_{id}_|@|_office");
+    let room_key = format!("pr_{id}_|@|_{LOBBY}");
+    PlayerFixture { redis, state, server, token, world_key, room_key, changed }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn incomplete_player_reads_refuse_join_until_both_scopes_recover() {
+    let PlayerFixture { mut redis, server, token, world_key, room_key, .. } = player_fixture().await;
+    let _: usize = redis.hset(&world_key, "theme", ":1:2").await.unwrap();
+    let _: usize = redis.hset(&room_key, "theme", ":0:3").await.unwrap();
+    for (key, original) in [(&room_key, ":0:3"), (&world_key, ":1:2")] {
+        // WRONGTYPE makes only one HGETALL fail. A missing room override would expose the public world value.
+        let _: () = redis.set(key, "wrong type").await.unwrap();
+        let attempt = Bot::connect(Options {
+            server: server.clone(),
+            room_url: LOBBY.into(),
+            name: "Alice".into(),
+            x: 50,
+            y: 50,
+            viewport: SCREEN,
+            availability: 1,
+            token: Some(token.clone()),
+            tab_id: None,
+            connection_id: None,
+        });
+        let Err(error) = tokio::time::timeout(WAIT, attempt).await.unwrap() else {
+            panic!("admitted a player with an unreadable hash {key}");
+        };
+        assert!(error.0.starts_with("closed"), "{error:?}");
+        let _: usize = redis.del(key).await.unwrap();
+        let _: usize = redis.hset(key, "theme", original).await.unwrap();
+    }
+    let (joined, _) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token, "one", "first").await;
+    assert_eq!(value(&joined, "theme"), Some("3"));
+    let _: usize = redis.del(&[world_key, room_key]).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn join_removes_expired_player_fields_and_preserves_live_values_in_both_scopes() {
+    let PlayerFixture { mut redis, server, token, world_key, room_key, .. } = player_fixture().await;
+    let _: usize = redis.hset(&world_key, "theme", ":1:2").await.unwrap();
+    let _: usize = redis.hset(&world_key, "obsolete", "1:1:42").await.unwrap();
+    let _: usize = redis.hset(&room_key, "theme", "1:0:3").await.unwrap();
+    let _: usize = redis.hset(&room_key, "private", ":0:4").await.unwrap();
+
+    let (joined, _) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token, "one", "first").await;
+    assert_eq!(value(&joined, "theme"), Some("2"));
+    assert_eq!(value(&joined, "private"), Some("4"));
+    assert_eq!(value(&joined, "obsolete"), None);
+    for (key, expired, live, raw) in
+        [(&world_key, "obsolete", "theme", ":1:2"), (&room_key, "theme", "private", ":0:4")]
+    {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let fields: HashMap<String, String> = redis.hgetall(key).await.unwrap();
+                assert_eq!(fields.get(live).map(String::as_str), Some(raw));
+                if !fields.contains_key(expired) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("expired field {expired} survived in {key}"));
+    }
+    let _: usize = redis.del(&[world_key, room_key]).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_the_room_closes() {
+    let PlayerFixture { mut redis, state, server, token, world_key, room_key, changed } = player_fixture().await;
+    let room = LOBBY;
     let (mut author, mut inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
     save(&mut author, Scope::World, "shared", "1").await;
     save(&mut author, Scope::World, "theme", "2").await;
     save(&mut author, Scope::Room, "theme", "3").await;
-    let world_key = format!("pw_{id}_|@|_office");
-    let room_key = format!("pr_{id}_|@|_{room}");
     persisted(&mut redis, &world_key, "shared", "1").await;
     persisted(&mut redis, &world_key, "theme", "2").await;
     persisted(&mut redis, &room_key, "theme", "3").await;

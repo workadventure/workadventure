@@ -253,19 +253,23 @@ impl Logic {
                 if session.info.is_logged {
                     use crate::player_variables::{Mine, key, world_key};
                     let uuid = &session.info.user_uuid;
-                    self.saved = Mine::load(&self.app.redis, key(uuid, &session.info.room_id)).await;
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     self.to_room(RoomCmd::PlayerVariableGroup(tx)).await;
-                    match rx.await {
-                        Ok(PlayerVariableScope::World(group)) => {
-                            self.saved_world = Some(Mine::load(&self.app.redis, world_key(uuid, &group)).await);
-                        }
-                        Ok(PlayerVariableScope::Room) => {}
+                    let world = match rx.await {
+                        Ok(PlayerVariableScope::World(group)) => Some(world_key(uuid, &group)),
+                        Ok(PlayerVariableScope::Room) => None,
                         Ok(PlayerVariableScope::Unresolved) | Err(_) => {
                             session.end_after_queued();
                             return;
                         }
-                    }
+                    };
+                    let Some(scopes) =
+                        Mine::load_scopes(&self.app.redis, key(uuid, &session.info.room_id), world).await
+                    else {
+                        session.end_after_queued();
+                        return;
+                    };
+                    (self.saved, self.saved_world) = scopes;
                 }
                 // A room override hides the world value even when the override is private.
                 let room: std::collections::BTreeMap<_, _> = self

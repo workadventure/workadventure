@@ -123,6 +123,39 @@ impl RedisStore {
         snapshot
     }
 
+    pub(crate) fn remove_expired(&self, key: &str, expired: Vec<(String, String)>) {
+        if expired.is_empty() {
+            return;
+        }
+        let Some(mut conn) = self.conn.clone() else { return };
+        // A concurrent session may already have replaced a field since HGETALL.
+        let mut command = redis::cmd("EVAL");
+        command
+            .arg(
+                r#"
+            for i = 1, #ARGV, 2 do
+                if redis.call('HGET', KEYS[1], ARGV[i]) == ARGV[i + 1] then
+                    redis.call('HDEL', KEYS[1], ARGV[i])
+                end
+            end
+            return 1
+        "#,
+            )
+            .arg(1)
+            .arg(key);
+        for (name, raw) in expired {
+            command.arg(name).arg(raw);
+        }
+        tokio::spawn(async move {
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(2), command.query_async::<i64>(&mut conn)).await,
+                Ok(Ok(_))
+            ) {
+                tracing::warn!("could not remove expired player variables");
+            }
+        });
+    }
+
     fn queue(&self, key: &str, field: &str, write: Write) {
         if self.conn.is_none() {
             return;
@@ -288,17 +321,19 @@ mod tests {
         let mut connection = connect(&config, None).unwrap();
         let id = format!("wa-test-{}-{}", std::process::id(), now_ms());
         let room = format!("https://maps.invalid/{id}");
-        let mut player = Mine::load(&writer, key(&id, &room)).await;
-        let mut other_session = Mine::load(&reader, player.key.clone()).await;
-        let mut world = Mine::load(&writer, world_key(&id, "world")).await;
+        let (mut player, world) =
+            Mine::load_scopes(&writer, key(&id, &room), Some(world_key(&id, "world"))).await.unwrap();
+        let mut world = world.unwrap();
+        let mut other_session = Mine::load_scopes(&reader, player.key.clone(), None).await.unwrap().0;
         writer.save_room_variable(&room, "value", "1");
         writer.save_room_variable(&room, "value", "2");
         player.save(&writer, "value", "3", true, Some(60));
         world.save(&writer, "value", "4", false, None);
         drain(&writer).await;
         assert_eq!(reader.room_variables(&room).await, vec![("value".to_owned(), "2".to_owned())]);
-        assert_eq!(Mine::load(&reader, player.key.clone()).await.saved, player.saved);
-        assert_eq!(Mine::load(&reader, world.key.clone()).await.saved, world.saved);
+        let (local, shared) = Mine::load_scopes(&reader, player.key.clone(), Some(world.key.clone())).await.unwrap();
+        assert_eq!(local.saved, player.saved);
+        assert_eq!(shared.unwrap().saved, world.saved);
         assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 0);
 
         player.save(&writer, "value", "5", false, None);

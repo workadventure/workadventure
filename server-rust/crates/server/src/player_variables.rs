@@ -30,6 +30,10 @@ pub fn encode(s: &Saved) -> String {
 
 /// None for a malformed or expired entry (the back skips both).
 pub fn decode(raw: &str, now: u64) -> Option<Saved> {
+    parse_saved(raw).filter(|s| s.expires.is_none_or(|t| t > now))
+}
+
+fn parse_saved(raw: &str) -> Option<Saved> {
     let (expires, rest) = raw.split_once(':')?;
     let (public, value) = rest.split_once(':')?;
     let expires = if expires.is_empty() { None } else { Some(expires.parse::<u64>().ok()?) };
@@ -38,9 +42,6 @@ pub fn decode(raw: &str, now: u64) -> Option<Saved> {
         "0" => false,
         _ => return None,
     };
-    if expires.is_some_and(|e| e <= now) {
-        return None;
-    }
     Some(Saved { value: value.to_owned(), public, expires })
 }
 
@@ -61,12 +62,34 @@ pub struct Mine {
 }
 
 impl Mine {
-    pub async fn load(redis: &RedisStore, key: String) -> Self {
+    pub async fn load_scopes(redis: &RedisStore, room: String, world: Option<String>) -> Option<(Self, Option<Self>)> {
+        let (local, shared) = tokio::join!(redis.room_snapshot(&room), async {
+            match &world {
+                Some(key) => redis.room_snapshot(key).await,
+                None => Default::default(),
+            }
+        });
+        // Missing private room overrides would expose public world values.
+        if local.incomplete || shared.incomplete {
+            return None;
+        }
         let now = now_ms();
-        let mut saved: Vec<(String, Saved)> =
-            redis.hash(&key).await.into_iter().filter_map(|(name, raw)| Some((name, decode(&raw, now)?))).collect();
-        saved.sort_by(|a, b| a.0.cmp(&b.0));
-        Self { key, saved }
+        let parse = |key: String, snapshot: crate::redis_store::HashSnapshot| {
+            let mut expired = Vec::new();
+            let mut saved = Vec::new();
+            for (name, raw) in snapshot.values {
+                let Some(value) = parse_saved(&raw) else { continue };
+                if value.expires.is_some_and(|t| t <= now) {
+                    expired.push((name, raw));
+                } else {
+                    saved.push((name, value));
+                }
+            }
+            redis.remove_expired(&key, expired);
+            saved.sort_by(|a, b| a.0.cmp(&b.0));
+            Self { key, saved }
+        };
+        Some((parse(room, local), world.map(|key| parse(key, shared))))
     }
 
     /// Saves one (an empty value removes it); the hash expires with its last variable when they all have one.
