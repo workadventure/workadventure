@@ -1177,7 +1177,6 @@ async fn map_storage_serves_with_and_without_path_prefix_and_the_protocol_hash_i
     assert_eq!(version.text().await.unwrap(), "d2d82672");
 }
 
-/// A fake admin: who may enter (A3), the maps (A2), and the queries it was sent.
 #[tokio::test]
 async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     let dir = std::env::temp_dir().join(format!("wa-rust-patch-{}", std::process::id()));
@@ -1216,6 +1215,46 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     // Another type is not read: no patch.
     assert_eq!(patch("text/plain", ops).await.unwrap().status(), 400);
     let big = format!(r#"[{{"op":"replace","path":"/metadata/name","value":"{}"}}]"#, "x".repeat(2048));
+    let compressed = |encoding: &'static str, body: Vec<u8>| {
+        http.patch(format!("{maps}/m.wam"))
+            .bearer_auth("t")
+            .header("content-type", "application/json-patch+json")
+            .header("content-encoding", encoding)
+            .body(body)
+            .send()
+    };
+    use std::io::Read;
+    let gzip = |input: &str| {
+        let mut bytes = Vec::new();
+        flate2::read::GzEncoder::new(input.as_bytes(), flate2::Compression::fast()).read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let rename = r#"[{"op":"replace","path":"/metadata/name","value":"compressed"}]"#;
+    assert_eq!(compressed("gzip", gzip(rename)).await.unwrap().status(), 200);
+    assert_eq!(compressed("gzip", gzip(&big)).await.unwrap().status(), 413);
+    assert_eq!(compressed("gzip", vec![1, 2, 3]).await.unwrap().status(), 400);
+    assert_eq!(compressed("unknown", Vec::new()).await.unwrap().status(), 415);
+    let stored: serde_json::Value = http.get(format!("{maps}/m.wam")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(stored["metadata"]["name"], "compressed");
+    for (encoding, mut encoder) in [
+        (
+            "deflate",
+            Box::new(flate2::read::ZlibEncoder::new(wam.as_bytes(), flate2::Compression::fast()))
+                as Box<dyn Read + Send>,
+        ),
+        ("br", Box::new(brotli::CompressorReader::new(wam.as_bytes(), 4096, 4, 20))),
+    ] {
+        let mut bytes = Vec::new();
+        encoder.read_to_end(&mut bytes).unwrap();
+        let put = http
+            .put(format!("{maps}/m.wam"))
+            .bearer_auth("t")
+            .header("content-type", "application/json")
+            .header("content-encoding", encoding)
+            .body(bytes);
+        assert_eq!(put.send().await.unwrap().status(), 200);
+        assert_eq!(std::fs::read(dir.join("m.wam")).unwrap(), wam.as_bytes());
+    }
     assert_eq!(patch("application/json", big).await.unwrap().status(), 413);
     let invalid = patch("application/json", "\"a string\"".into()).await.unwrap();
     assert_eq!(invalid.status(), 400);
