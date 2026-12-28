@@ -19,6 +19,25 @@ use crate::config::Config;
 
 const FOLDER: &str = "current-visited-room";
 
+struct CallError {
+    message: String,
+    retryable: bool,
+    retry_after: Option<Duration>,
+}
+
+impl CallError {
+    fn unavailable(message: String) -> Self {
+        Self { message, retryable: true, retry_after: None }
+    }
+}
+
+fn retry_delay(body: &Value, header: Option<&str>) -> Option<Duration> {
+    body["retry_after_ms"]
+        .as_f64()
+        .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())
+        .or_else(|| Duration::try_from_secs_f64(header?.trim().parse().ok()?).ok())
+}
+
 pub struct Matrix {
     /// MATRIX_API_URI, ending with exactly one `/`.
     api: String,
@@ -110,7 +129,7 @@ impl Matrix {
                         Err(e) => Err(e),
                     },
                 };
-                crate::redis_store::release_lease(&mut redis, &lock, &me).await;
+                crate::redis_store::delete_if_value(&mut redis, &lock, &me).await;
                 let t = result?;
                 *mine = Some(t.clone());
                 return Ok(t);
@@ -128,71 +147,64 @@ impl Matrix {
         }
         if let Some(mut redis) = self.redis.clone() {
             let key = redis_key(&self.domain, &self.user);
-            if redis.get::<_, Option<String>>(&key).await.ok().flatten().as_deref() == Some(bad) {
-                let _: Result<(), _> = redis.del(&key).await;
-            }
+            crate::redis_store::delete_if_value(&mut redis, &key, bad).await;
         }
     }
 
     /// An authenticated call; a refused token is replaced once. The answer's body, or an error with its status.
-    async fn call(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value, (Option<u16>, String)> {
+    async fn call(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, CallError> {
         let mut retried = false;
         loop {
-            let token = self.access_token().await.map_err(|e| (None, e))?;
+            let token = self.access_token().await.map_err(CallError::unavailable)?;
             let mut request = self.http.request(method.clone(), format!("{}{path}", self.api)).bearer_auth(&token);
             if let Some(b) = body {
                 request = request.json(b);
             }
-            let r = request.timeout(Duration::from_secs(30)).send().await.map_err(|e| (None, e.to_string()))?;
+            let r = request
+                .timeout(Duration::from_secs(30))
+                .send()
+                .await
+                .map_err(|e| CallError::unavailable(e.to_string()))?;
             let status = r.status().as_u16();
+            let delay = r.headers().get(reqwest::header::RETRY_AFTER).cloned();
             let v: Value = r.json().await.unwrap_or(Value::Null);
-            if status == 401 || v["errcode"] == "M_UNKNOWN_TOKEN" {
-                if self.configured_token.is_some() {
-                    tracing::error!(
-                        "The Matrix admin access token (MATRIX_ADMIN_ACCESS_TOKEN) was rejected: it was revoked or is invalid. Issue a new one and redeploy."
-                    );
-                    return Err((
-                        Some(status),
-                        format!("{path}: {status} {}", v["error"].as_str().unwrap_or_default()),
-                    ));
-                }
-                if !retried {
-                    retried = true;
-                    self.invalidate(&token).await;
-                    continue;
-                }
+            let refused = status == 401 || v["errcode"] == "M_UNKNOWN_TOKEN";
+            if refused && self.configured_token.is_none() && !retried {
+                retried = true;
+                self.invalidate(&token).await;
+                continue;
             }
-            if status == 200 {
+            if status == 200 && !refused {
                 return Ok(v);
             }
-            return Err((Some(status), format!("{path}: {status} {}", v["error"].as_str().unwrap_or_default())));
+            if refused && self.configured_token.is_some() {
+                tracing::error!("The configured Matrix admin token was rejected. Issue a new one and redeploy.");
+            }
+            return Err(CallError {
+                message: format!("{path}: {status} {}", v["error"].as_str().unwrap_or_default()),
+                retryable: !refused && (status == 429 || status >= 500),
+                retry_after: retry_delay(&v, delay.as_ref().and_then(|v| v.to_str().ok())),
+            });
         }
     }
 
-    /// The admin account's rate limit lifted, once (ensureAdminRateLimitOverridden): 10 tries on a network error,
-    /// a 429 or a 5xx, waiting the attempt in seconds (the pusher prefers Synapse's `retry_after_ms` when given).
+    /// Set up the admin account once. Synapse's delay takes priority over linear backoff.
     async fn lift_rate_limit(&self) -> Result<(), String> {
         self.rate_limit_lifted
             .get_or_try_init(|| async {
                 let path = format!("_synapse/admin/v1/users/{}/override_ratelimit", self.admin_id());
                 let body = json!({"message_per_second": 0, "burst_count": 0});
-                let mut last = String::new();
-                for attempt in 1..=10u64 {
+                let mut attempt = 1;
+                loop {
                     match self.call(reqwest::Method::POST, &path, Some(&body)).await {
                         Ok(_) => return Ok(()),
-                        Err((status, e)) if status.is_none_or(|s| s == 429 || s >= 500) => {
-                            last = e;
-                            tokio::time::sleep(Duration::from_millis(attempt * 1000)).await;
+                        Err(error) if error.retryable && attempt < 10 => {
+                            tokio::time::sleep(error.retry_after.unwrap_or(Duration::from_secs(attempt))).await;
+                            attempt += 1;
                         }
-                        Err((_, e)) => return Err(e),
+                        Err(error) => return Err(error.message),
                     }
                 }
-                Err(last)
             })
             .await
             .map(drop)
@@ -201,7 +213,7 @@ impl Matrix {
 
     async fn admin_call(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, String> {
         self.lift_rate_limit().await?;
-        self.call(method, path, body).await.map_err(|(_, e)| e)
+        self.call(method, path, body).await.map_err(|error| error.message)
     }
 
     /// The space every area room belongs to (`#current-visited-room:<domain>`), found or created once.
@@ -411,6 +423,77 @@ pub fn routes() -> axum::Router<crate::AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn invalidation_preserves_another_servers_newer_synapse_token() {
+        let port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
+        let domain = uuid::Uuid::new_v4().to_string();
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("MATRIX_API_URI", "http://127.0.0.1"),
+            ("MATRIX_ADMIN_USER", "admin"),
+            ("MATRIX_DOMAIN", &domain),
+            ("MATRIX_ADMIN_PASSWORD", "fixture"),
+            ("REDIS_HOST", "127.0.0.1"),
+            ("REDIS_PORT", &port),
+        ];
+        let config = Config::load(crate::config::Env::new(
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+        ))
+        .unwrap();
+        let matrix = Matrix::from_config(&config, reqwest::Client::new()).unwrap();
+        let mut other = crate::redis_store::connect(&config, None).unwrap();
+        let key = redis_key(&domain, "admin");
+        other.set::<_, _, ()>(&key, "old").await.unwrap();
+        assert_eq!(matrix.access_token().await.unwrap(), "old");
+        other.set::<_, _, ()>(&key, "new").await.unwrap();
+        matrix.invalidate("old").await;
+        assert_eq!(matrix.access_token().await.unwrap(), "new");
+        matrix.invalidate("new").await;
+        assert!(!other.exists::<_, bool>(&key).await.unwrap());
+    }
+
+    #[test]
+    fn synapse_delay_prefers_body_milliseconds_then_header_seconds() {
+        assert_eq!(retry_delay(&json!({"retry_after_ms":125}), Some("2")), Some(Duration::from_millis(125)));
+        assert_eq!(retry_delay(&json!({"retry_after_ms":-1}), Some("2")), Some(Duration::from_secs(2)));
+        assert_eq!(retry_delay(&Value::Null, Some("0.5")), Some(Duration::from_millis(500)));
+        assert_eq!(retry_delay(&Value::Null, Some("NaN")), None);
+        assert_eq!(retry_delay(&json!({"retry_after_ms":"5"}), None), None);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_setup_stops_on_the_tenth_failure_without_an_extra_wait() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        let router = axum::Router::new().fallback(move || {
+            let attempt = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                let delay = if attempt < 9 { 0 } else { 60000 };
+                (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"retry_after_ms":delay})))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("MATRIX_ADMIN_USER", "admin"),
+            ("MATRIX_ADMIN_ACCESS_TOKEN", "test"),
+            ("MATRIX_DOMAIN", "d"),
+            ("MATRIX_API_URI", uri.as_str()),
+        ];
+        let config = Config::load(crate::config::Env::new(
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+        ))
+        .unwrap();
+        let matrix = Matrix::from_config(&config, reqwest::Client::new()).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), matrix.lift_rate_limit()).await.unwrap();
+        assert!(result.unwrap_err().contains("429"));
+        assert_eq!(attempts.load(Ordering::Relaxed), 10);
+    }
 
     #[test]
     fn an_area_room_property_keeps_the_keys_zod_knows() {

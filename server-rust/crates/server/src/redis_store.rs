@@ -109,12 +109,12 @@ impl RedisStore {
     }
 }
 
-const RELEASE_LEASE_SCRIPT: &str =
+const DELETE_IF_VALUE_SCRIPT: &str =
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
-fn release_lease_cmd(lock_key: &str, owner: &str) -> redis::Cmd {
+fn delete_if_value_cmd(key: &str, expected: &str) -> redis::Cmd {
     let mut cmd = redis::cmd("EVAL");
-    cmd.arg(RELEASE_LEASE_SCRIPT).arg(1).arg(lock_key).arg(owner);
+    cmd.arg(DELETE_IF_VALUE_SCRIPT).arg(1).arg(key).arg(expected);
     cmd
 }
 
@@ -141,9 +141,9 @@ pub async fn try_acquire_lease(
     Ok(taken.is_some())
 }
 
-/// Releases a distributed lease only if it is still owned by `owner`.
-pub async fn release_lease(conn: &mut ConnectionManager, lock_key: &str, owner: &str) {
-    let _: Result<i64, _> = release_lease_cmd(lock_key, owner).query_async(conn).await;
+/// Never remove a lease or cached token that another server has replaced.
+pub async fn delete_if_value(conn: &mut ConnectionManager, key: &str, expected: &str) {
+    let _: Result<i64, _> = delete_if_value_cmd(key, expected).query_async(conn).await;
 }
 
 // Each session sees only a snapshot. Update the field and compute the hash deadline from
@@ -319,8 +319,8 @@ mod tests {
     }
 
     #[test]
-    fn release_lease_cmd_builds_atomic_lua_eval() {
-        let cmd = release_lease_cmd("lock:test", "owner-1");
+    fn delete_if_value_cmd_builds_atomic_lua_eval() {
+        let cmd = delete_if_value_cmd("lock:test", "owner-1");
         let args: Vec<&[u8]> = cmd
             .args_iter()
             .map(|arg| match arg {
@@ -333,7 +333,7 @@ mod tests {
             args,
             vec![
                 b"EVAL".as_slice(),
-                RELEASE_LEASE_SCRIPT.as_bytes(),
+                DELETE_IF_VALUE_SCRIPT.as_bytes(),
                 b"1".as_slice(),
                 b"lock:test".as_slice(),
                 b"owner-1".as_slice(),
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_lease_uses_atomic_lua_eval_instead_of_get_then_del() {
+    async fn delete_if_value_uses_atomic_lua_eval_instead_of_get_then_del() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -414,14 +414,14 @@ mod tests {
             .set_response_timeout(Some(Duration::from_secs(1)))
             .set_number_of_retries(0);
         let mut conn = ConnectionManager::new_lazy_with_config(client, settings).unwrap();
-        release_lease(&mut conn, "lock:test", "owner-1").await;
+        delete_if_value(&mut conn, "lock:test", "owner-1").await;
 
         let commands = server.await.unwrap();
         assert_eq!(
             commands,
             vec![vec![
                 "EVAL".to_owned(),
-                RELEASE_LEASE_SCRIPT.to_owned(),
+                DELETE_IF_VALUE_SCRIPT.to_owned(),
                 "1".to_owned(),
                 "lock:test".to_owned(),
                 "owner-1".to_owned(),
