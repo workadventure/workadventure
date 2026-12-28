@@ -131,6 +131,84 @@ fn a_free_personal_desk_is_claimed_given_back_and_built_on_by_its_owner_only() {
 }
 
 #[test]
+fn localized_desk_revoke_only_changes_the_owner() {
+    let mut w = office();
+    let before = doc(&w);
+    let bob = Editor { uuid: "bob", tags: &[], can_edit: false };
+    let alice = Editor { uuid: "alice", ..bob };
+    let revoke = |tags: Value| Edit::ModifyArea {
+        id: "bob-desk".into(),
+        fields: Map::new(),
+        properties: Some(vec![json!({
+            "id":"pb", "type":"personalAreaPropertyData", "accessClaimMode":"dynamic",
+            "name":"Mesa pessoal", "ownerId":null, "allowedTags":tags
+        })]),
+    };
+    assert!(w.apply("other", revoke(json!([])), alice).is_err());
+    assert!(w.apply("tags", revoke(json!(["team"])), bob).is_err());
+    assert_eq!(doc(&w), before);
+
+    w.apply("release", revoke(json!([])), bob).unwrap();
+    let mut expected = before["areas"][2].clone();
+    expected["properties"][0]["ownerId"] = Value::Null;
+    assert_eq!(w.areas()[2], expected);
+    assert!(!w.can_write_at(750.0, 50.0, bob));
+}
+
+#[test]
+fn writes_use_the_first_of_each_rights_type_across_all_overlapping_areas() {
+    let mut original = doc(&office());
+    let workshop = &mut original["areas"][0];
+    workshop["properties"] = json!([
+        {"id":"r", "type":"restrictedRightsPropertyData", "writeTags":["builder"], "readTags":[]},
+        {"id":"r2", "type":"restrictedRightsPropertyData", "writeTags":["designer"], "readTags":[]},
+        {"id":"p", "type":"personalAreaPropertyData", "accessClaimMode":"dynamic", "ownerId":"carl"},
+        {"id":"p2", "type":"personalAreaPropertyData", "accessClaimMode":"dynamic", "ownerId":"eve"}
+    ]);
+    let mut overlay = workshop.clone();
+    overlay["id"] = json!("overlay");
+    overlay["x"] = json!(100);
+    overlay["properties"] = json!([workshop["properties"][1]]);
+    let w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    let carl = Editor { uuid: "carl", tags: &[], can_edit: false };
+    let eve = Editor { uuid: "eve", ..carl };
+    let builder = Editor { uuid: "ben", tags: &["builder".into()], ..carl };
+    let designer = Editor { uuid: "dan", tags: &["designer".into()], ..carl };
+    let chair = place("chair", 50.0, 50.0);
+    for editor in [builder, carl] {
+        assert!(w.has_editor_access(editor));
+        assert!(w.authorize(&chair, editor).is_ok());
+    }
+    for editor in [designer, eve] {
+        assert!(!w.has_editor_access(editor));
+        assert!(w.authorize(&chair, editor).is_err());
+    }
+    original["areas"].as_array_mut().unwrap().push(overlay);
+    let w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    assert!(w.has_editor_access(designer));
+    assert!(w.authorize(&chair, designer).is_err());
+    assert!(w.authorize(&place("overlap", 150.0, 50.0), designer).is_ok());
+}
+
+#[test]
+fn a_claim_cannot_switch_the_effective_write_tags_by_reordering_properties() {
+    let mut original = doc(&office());
+    let properties = original["areas"][1]["properties"].as_array_mut().unwrap();
+    properties.push(json!({"id":"first","type":"restrictedRightsPropertyData","writeTags":["builder"],"readTags":[]}));
+    properties
+        .push(json!({"id":"second","type":"restrictedRightsPropertyData","writeTags":["designer"],"readTags":[]}));
+    let mut changed = properties.clone();
+    changed[0]["ownerId"] = json!("alice");
+    changed.swap(1, 2);
+    let mut w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    let alice = Editor { uuid: "alice", tags: &[], can_edit: false };
+    let edit = Edit::ModifyArea { id: "desk".into(), fields: Map::new(), properties: Some(changed) };
+    assert!(w.authorize(&edit, alice).is_err());
+    assert!(w.apply("reorder", edit, alice).is_err());
+    assert_eq!(doc(&w), original);
+}
+
+#[test]
 fn a_personal_desk_claim_accepts_default_tags_but_rejects_changed_tags() {
     let mut original = doc(&office());
     original["areas"][1]["properties"][0].as_object_mut().unwrap().remove("allowedTags");

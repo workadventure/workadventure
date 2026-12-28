@@ -4,7 +4,7 @@
 //! The document stays JSON: every field the editor writes is kept, including those this server knows nothing
 //! about. Only the area and settings commands the editor's zones need are applied (J2); the others are refused.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
@@ -147,54 +147,58 @@ fn inside(x: f64, y: f64, area: &Value) -> bool {
     (ax..=ax + num(&area["width"])).contains(&x) && (ay..=ay + num(&area["height"])).contains(&y)
 }
 
-/// The area gives the editor write access: its write tags, or it is their personal area.
+fn first_property<'a>(properties: &'a [Value], kind: &str) -> Option<&'a Value> {
+    properties.iter().find(|p| p["type"] == kind)
+}
+
+/// GameMapAreas checks the first property of each rights type independently in each area.
 fn writes(area: &Value, editor: Editor<'_>) -> bool {
-    props(area).iter().any(|p| {
-        (p["type"] == "restrictedRightsPropertyData"
-            && p["writeTags"].as_array().is_some_and(|t| t.iter().any(|t| editor.tags.iter().any(|u| t == u))))
-            || (p["type"] == "personalAreaPropertyData" && p["ownerId"] == editor.uuid)
-    })
+    let properties = props(area);
+    first_property(properties, "restrictedRightsPropertyData")
+        .and_then(|p| p["writeTags"].as_array())
+        .is_some_and(|tags| tags.iter().any(|t| editor.tags.iter().any(|u| t == u)))
+        || first_property(properties, "personalAreaPropertyData").is_some_and(|p| p["ownerId"] == editor.uuid)
 }
 
 /// `isModifyAreaMessageOnlyClaim`: someone who may not edit can still take a free personal area, or give
 /// back their own, and change nothing else.
 fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Value]>, uuid: &str) -> bool {
-    let personal = |list: &[Value]| list.iter().find(|p| p["type"] == "personalAreaPropertyData").cloned();
-    let owner = |p: &Value| p["ownerId"].as_str().map(str::to_owned);
-    let Some(existing) = personal(props(area)) else { return false };
-    let before = owner(&existing);
-    if before.as_deref().is_some_and(|o| o != uuid) {
-        return false;
-    }
+    let old = props(area);
     let Some(new_props) = properties else { return false };
-    let Some(new_personal) = personal(new_props) else { return false };
-    let after = owner(&new_personal);
-    let claim = before.is_none() && after.as_deref() == Some(uuid);
-    let revoke = before.as_deref() == Some(uuid) && after.is_none();
+    let Some(existing) = first_property(old, "personalAreaPropertyData") else { return false };
+    let Some(new_personal) = first_property(new_props, "personalAreaPropertyData") else { return false };
+    let before = &existing["ownerId"];
+    let after = &new_personal["ownerId"];
+    let claim = before.is_null() && after == uuid;
+    let revoke = before == uuid && after.is_null();
     if !claim && !revoke {
         return false;
     }
     if ["x", "y", "width", "height"].iter().any(|k| fields.get(*k).is_some_and(|v| num(v) != num(&area[*k]))) {
         return false;
     }
-    let old = props(area);
-    if new_props.len() != old.len() {
+    // A reorder must not promote a different singleton when the update is normalized.
+    if new_props.len() != old.len()
+        || existing["id"] != new_personal["id"]
+        || first_property(old, "restrictedRightsPropertyData")
+            != first_property(new_props, "restrictedRightsPropertyData")
+    {
         return false;
     }
     let without_owner = |p: &Value| {
         let mut p = p.clone();
         if let Some(m) = p.as_object_mut() {
             m.remove("ownerId");
+            m.remove("name");
             // PersonalAreaPropertyData defaults omitted tags to an empty list.
             m.entry("allowedTags").or_insert_with(|| json!([]));
         }
         p
     };
+    let mut by_id: HashMap<_, _> = new_props.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
     old.iter().all(|o| {
-        new_props.iter().find(|n| n["id"] == o["id"]).is_some_and(|n| {
-            n["type"] == o["type"]
-                && if o["type"] == "personalAreaPropertyData" { without_owner(n) == without_owner(o) } else { n == o }
-        })
+        let Some(n) = o["id"].as_str().and_then(|id| by_id.remove(id)) else { return false };
+        if o["id"] == existing["id"] { without_owner(n) == without_owner(o) } else { n == o }
     })
 }
 
@@ -212,7 +216,13 @@ pub fn normalize_area_update(properties: &mut Vec<Value>) {
         "tooltipPropertyData",
     ];
     let mut seen = [false; SINGLETONS.len()];
-    properties.retain(|property| {
+    properties.retain_mut(|property| {
+        // The frontend sends a localized label on revoke. The personal property schema omits it.
+        if property["type"] == "personalAreaPropertyData"
+            && let Some(fields) = property.as_object_mut()
+        {
+            fields.remove("name");
+        }
         let Some(index) = SINGLETONS.iter().position(|kind| property["type"] == *kind) else {
             return true;
         };
