@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 
-use crate::admin_api::SaveError;
+use crate::admin_api::{HostnameChallengeError, SaveError};
 use crate::error::{ApiError, ErrorReport};
 use crate::jwt;
 use crate::{
@@ -167,6 +167,26 @@ async fn cf_challenge(State(state): State<AppState>, headers: HeaderMap, uri: Ur
     let Some(admin) = &state.admin else { return failure() };
     match admin.cf_challenge(host).await {
         Ok(text) => text.into_response(),
-        Err(_) => failure(),
+        Err(error) => {
+            // The request URL includes the customer's host. Keep it and the response body out of telemetry.
+            let report = match error {
+                HostnameChallengeError::Request => ErrorReport::new(
+                    "HostnameChallengeRequestError",
+                    "Failed to fetch hostname challenge",
+                    "pusher.error",
+                ),
+                HostnameChallengeError::Status(status) => ErrorReport::new(
+                    "HostnameChallengeRequestError",
+                    format!("Admin returned status {} for hostname challenge", status.as_u16()),
+                    "pusher.error",
+                ),
+                HostnameChallengeError::InvalidPayload => ErrorReport::new(
+                    "HostnameChallengeSchemaError",
+                    "Expected a string from the hostname challenge",
+                    "pusher.error",
+                ),
+            };
+            ApiError::new(failure(), report).into_response()
+        }
     }
 }

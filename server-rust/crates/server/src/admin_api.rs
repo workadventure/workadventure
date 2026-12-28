@@ -112,6 +112,13 @@ fn log_invalid_answer(path: &str, body: &Value, token: Option<&str>) {
     tracing::error!(%details, "unexpected answer of the admin to {path}");
 }
 
+#[derive(Debug)]
+pub enum HostnameChallengeError {
+    Request,
+    Status(reqwest::StatusCode),
+    InvalidPayload,
+}
+
 pub(crate) enum SaveError {
     Request,
     UnexpectedStatus,
@@ -290,7 +297,7 @@ impl AdminApi {
     }
 
     /// A4: the Cloudflare challenge of a custom host name (no token).
-    pub async fn cf_challenge(&self, host: &str) -> Result<String, String> {
+    pub async fn cf_challenge(&self, host: &str) -> Result<String, HostnameChallengeError> {
         let response = self
             .http
             .get(format!("{}/white-label/cf-challenge", self.base))
@@ -298,9 +305,9 @@ impl AdminApi {
             .timeout(TIMEOUT)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| HostnameChallengeError::Request)?;
         if !response.status().is_success() {
-            return Err(response.status().to_string());
+            return Err(HostnameChallengeError::Status(response.status()));
         }
         let plain = response
             .headers()
@@ -308,12 +315,12 @@ impl AdminApi {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.split(';').next())
             .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/plain"));
-        let text = response.text().await.map_err(|e| e.to_string())?;
+        let text = response.text().await.map_err(|_| HostnameChallengeError::Request)?;
         // Axios decodes JSON before the string schema runs. Preserve plain numeric challenge codes verbatim.
         match serde_json::from_str::<Value>(&text) {
             Ok(Value::String(challenge)) => Ok(challenge),
             Ok(Value::Number(_)) if plain => Ok(text),
-            Ok(_) => Err("Expected a string from the hostname challenge".into()),
+            Ok(_) => Err(HostnameChallengeError::InvalidPayload),
             Err(_) => Ok(text),
         }
     }

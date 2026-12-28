@@ -287,12 +287,29 @@ async fn openid_failures_report_the_stage_without_the_sign_in_session() {
 }
 
 #[tokio::test]
-async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_details() {
+async fn admin_failures_reach_sentry_without_credentials_or_tenant_details() {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sink_address = sink_listener.local_addr().unwrap();
     let sink = Router::new()
         .route("/api/42/envelope/", post(capture))
+        .route(
+            "/white-label/cf-challenge",
+            get(|uri: Uri| async move {
+                match uri.query() {
+                    Some("host=private-unavailable.test") => {
+                        (StatusCode::SERVICE_UNAVAILABLE, "private-diagnostic").into_response()
+                    }
+                    Some("host=private-interrupted.test") => {
+                        let stream = futures_util::stream::once(async {
+                            Err::<Bytes, _>(std::io::Error::other("private-interruption"))
+                        });
+                        axum::body::Body::from_stream(stream).into_response()
+                    }
+                    _ => Json(json!({"error":"private-data"})).into_response(),
+                }
+            }),
+        )
         .route("/api/save-name", post(|| async { (StatusCode::FORBIDDEN, "private-diagnostic") }))
         .route("/api/woka/list", get(|| async { Json(json!({"unexpected":"private-data"})) }))
         .route("/api/companion/list", get(|| async { (StatusCode::BAD_GATEWAY, "private-data") }))
@@ -339,6 +356,17 @@ async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_d
         assert_eq!(failed.text().await.unwrap(), "Error on getting data");
     }
 
+    for host in ["private-unavailable.test", "private-invalid.test", "private-interrupted.test"] {
+        let challenge = client
+            .get(format!("{server}/.well-known/cf-custom-hostname-challenge/private-code"))
+            .header("Host", host)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(challenge.status().as_u16(), 526);
+        assert_eq!(challenge.text().await.unwrap(), "Fail on challenging hostname");
+    }
+
     let refused = client
         .post(format!("{server}/save-name"))
         .header("Authorization", &token)
@@ -367,6 +395,9 @@ async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_d
             ("CatalogAuthenticationError".into(), "Invalid token for api/woka/list".into()),
             ("CatalogRequestError".into(), "Failed to fetch api/companion/list".into()),
             ("CatalogSchemaError".into(), "Invalid catalog for api/woka/list".into()),
+            ("HostnameChallengeRequestError".into(), "Admin returned status 503 for hostname challenge".into()),
+            ("HostnameChallengeRequestError".into(), "Failed to fetch hostname challenge".into()),
+            ("HostnameChallengeSchemaError".into(), "Expected a string from the hostname challenge".into()),
             ("ProfileSaveError".into(), "/api/save-name failed with status 403".into()),
         ]
     );
