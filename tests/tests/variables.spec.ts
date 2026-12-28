@@ -13,8 +13,7 @@ import {
     stopTraefik,
 } from "./utils/containers";
 import { getPusherDump, getPusherRooms } from "./utils/debug";
-import { assertLogMessage, startRecordLogs } from "./utils/log";
-import { maps_domain, maps_test_url, play_url, publicTestMapUrl } from "./utils/urls";
+import { maps_test_url, play_url, publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobileViewport } from "./utils/isMobile";
 import { evaluateScript } from "./utils/scripting";
@@ -36,15 +35,19 @@ async function setVariable(page: Page, value: string) {
     );
 }
 
-async function readVariable(page: Page) {
-    return evaluateScript(page, async () => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        await WA.onInit();
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        return WA.state.textField;
-    });
+async function readVariable(page: Page, name = "textField") {
+    return evaluateScript(
+        page,
+        async (key) => {
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-ignore
+            await WA.onInit();
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-ignore
+            return WA.state[key];
+        },
+        name,
+    );
 }
 
 async function expectVariableToBe(page: Page, value: string) {
@@ -154,56 +157,35 @@ test.describe("Variables @nomobile", () => {
         await openRoom(afterPlay);
     });
 
-    test("cache doesnt prevent setting a variable in case the map changes @local @nowebkit", async ({
+    test("a new map variable reaches a client that joined before the map changed @local @nowebkit", async ({
         browser,
         request,
     }) => {
-        // Let's start by visiting a map that DOES not have the variable.
-        fs.copyFileSync(
-            "../maps/tests/Variables/Cache/variables_cache_1.json",
-            "../maps/tests/Variables/Cache/variables_tmp.json",
-        );
-        await using page = await getPage(
-            browser,
-            "Alice",
-            publicTestMapUrl("tests/Variables/Cache/variables_tmp.json", "variables"),
-        );
+        const path = `tests/Variables/Cache/variables_${randomUUID()}.json`;
+        const file = `../maps/${path}`;
+        const url = publicTestMapUrl(path, "variables");
+        const room = new URL(url);
+        room.search = "";
+        fs.copyFileSync("../maps/tests/Variables/Cache/variables_cache_1.json", file);
+        try {
+            await using alice = await getPage(browser, "Alice", url);
+            expect(await readVariable(alice, "myvar")).toBeUndefined();
+            fs.copyFileSync("../maps/tests/Variables/Cache/variables_cache_2.json", file);
 
-        // Let's REPLACE the map by a map that has a new variable
-        // At this point, the back server contains a cache of the old map (with no variables)
-        fs.copyFileSync(
-            "../maps/tests/Variables/Cache/variables_cache_2.json",
-            "../maps/tests/Variables/Cache/variables_tmp.json",
-        );
-
-        // We need to wait 10 seconds, because if the same map is queried twice in a 10 seconds time-spawn, the back will
-        // consider this to be an error. See GameRoom::setVariable in back/src/Model/GameRoom.ts
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(10000);
-
-        await using page2 = await getPage(
-            browser,
-            "Bob",
-            publicTestMapUrl("tests/Variables/Cache/variables_tmp.json", "variables"),
-            { pageCreatedHook: (page2) => startRecordLogs(page2) },
-        );
-
-        // Let's check we successfully manage to save the variable value.
-        await assertLogMessage(page2, "SUCCESS!");
-
-        // Let's check the pusher getRooms endpoint returns 2 users on the map
-        await expect
-            .poll(async () => {
-                const rooms = await getPusherRooms(request);
-                const json = await rooms.json();
-                const users =
-                    json[`${play_url}/_/variables/${maps_domain}/tests/Variables/Cache/variables_tmp.json`] ?? 0;
-                return users;
-            })
-            .toBe(2);
+            // Both servers throttle unknown-variable reloads for ten seconds after loading a map.
+            await alice.waitForTimeout(10_000);
+            await using bob = await getPage(browser, "Bob", url);
+            await expect.poll(() => readVariable(alice, "myvar")).toEqual({ foo: "bar" });
+            await expect.poll(() => readVariable(bob, "myvar")).toEqual({ foo: "bar" });
+            await expect
+                .poll(async () => {
+                    const response = await getPusherRooms(request);
+                    const rooms: Record<string, number> = await response.json();
+                    return rooms[room.href];
+                })
+                .toBe(2);
+        } finally {
+            fs.rmSync(file, { force: true });
+        }
     });
 });
-
-/*function timeout(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}*/

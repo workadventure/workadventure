@@ -58,6 +58,12 @@
  "nextlayerid":8,
  "nextobjectid":11,
  "orientation":"orthogonal",
+ "properties":[
+        {
+         "name":"script",
+         "type":"string",
+         "value":"../empty.js"
+        }],
  "renderorder":"right-down",
  "tiledversion":"2021.03.23",
  "tileheight":32,
