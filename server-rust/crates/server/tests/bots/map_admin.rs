@@ -241,6 +241,39 @@ async fn uploads_wait_for_earlier_templates_only_in_the_same_directory() {
 }
 
 #[tokio::test]
+async fn generated_wam_applies_editor_defaults_to_template_areas_and_entities_before_any_patch() {
+    let mut template: Value = serde_json::from_str(WAM).unwrap();
+    template["areas"] = json!([{
+        "id":"stage","name":"Stage","x":0,"y":0,"width":64,"height":32,"visible":true,
+        "properties":[{"id":"listen","type":"listenerMegaphone","speakerZoneName":"main"}]
+    }]);
+    template["entities"] = json!({"desk":{
+        "x":0,"y":0,"prefabRef":{"collectionName":"Office","id":"desk"},
+        "properties":[{"id":"call","type":"livekitRoomProperty","roomName":"daily",
+            "livekitRoomConfig":{"startWithAudioMuted":true,"startWithVideoMuted":false,"disableChat":true}}]
+    }});
+    template.as_object_mut().unwrap().remove("vendor");
+    let mut fixture = Fixture::with_templates(vec![template.to_string()]).await;
+    assert_eq!(fixture.upload(&[("scene.tmj", TILED_MAP)]).await, 200);
+    fixture.event().await;
+    let stored: Value = serde_json::from_slice(&std::fs::read(fixture.dir.join("scene.wam")).unwrap()).unwrap();
+    assert_eq!(
+        stored["areas"][0]["properties"][0],
+        json!({
+            "id":"listen","type":"listenerMegaphone","speakerZoneName":"main",
+            "chatEnabled":false,"allowTalking":false,"raiseHandEnabled":true
+        })
+    );
+    assert_eq!(
+        stored["entities"]["desk"]["properties"][0]["livekitRoomConfig"],
+        json!({
+            "startWithAudioMuted":true,"startWithVideoMuted":false,"disableChat":true,"raiseHandEnabled":true
+        })
+    );
+    assert!(stored.get("vendor").is_none());
+}
+
+#[tokio::test]
 async fn only_a_new_map_requires_the_admin_template_and_a_failed_fetch_preserves_existing_maps() {
     let mut fixture = Fixture::start().await;
     let upload = [("dir/scene.tmj", TILED_MAP)];

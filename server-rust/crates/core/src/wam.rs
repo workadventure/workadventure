@@ -267,6 +267,7 @@ impl Wam {
     pub fn fresh_from_template(template: &[u8], map_url: &str, tmj: &[u8]) -> Option<Wam> {
         let mut wam = Wam::parse(template)?;
         wam.check().ok()?;
+        wam.apply_editor_defaults();
         let fresh = Wam::fresh(map_url, tmj);
         wam.doc.insert("mapUrl".into(), map_url.into());
         let metadata = wam.ensure_object_mut("metadata");
@@ -335,6 +336,11 @@ impl Wam {
                 *value = json!({});
             }
         }
+        self.apply_editor_defaults();
+        self.into_document()
+    }
+
+    fn apply_editor_defaults(&mut self) {
         let apply_defaults = |item: &mut Value| {
             if let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) {
                 properties.iter_mut().for_each(crate::wam_properties::apply_property_defaults);
@@ -346,7 +352,6 @@ impl Wam {
         if let Some(entities) = self.doc.get_mut("entities").and_then(Value::as_object_mut) {
             entities.values_mut().for_each(apply_defaults);
         }
-        Value::Object(self.doc)
     }
 
     /// The map (TMJ) of this file, relative to it.
