@@ -106,15 +106,31 @@ pub fn resolve_companion(id: &str) -> Option<Texture> {
 
 /// The world of a room in OSS mode: the origin of its URL.
 pub fn world_of(room_url: &str) -> Option<String> {
-    let (scheme, rest) = room_url.split_once("://")?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+    let url = reqwest::Url::parse(room_url).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
 
+// Storage validates the original path segments before any URL normalization.
 fn path_of(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let without_qf = rest.split(['?', '#']).next().unwrap_or("");
-    without_qf.find('/').map_or("/", |i| &without_qf[i..])
+    let base = url.split(['?', '#']).next().unwrap_or("");
+    let rest = if base.starts_with('/') { base } else { base.split_once("://").map_or(base, |(_, r)| r) };
+    rest.find('/').map_or("/", |i| &rest[i..])
+}
+
+fn storage_room(path: &str) -> Option<&str> {
+    path.split_once("/~/").map(|(_, rest)| rest).filter(|rest| !rest.is_empty())
+}
+
+fn room_redirect(play_uri: &str, path: &str) -> Value {
+    // The relative form of playUri has no origin to return to the browser.
+    let origin = world_of(play_uri);
+    let mut target = reqwest::Url::parse(origin.as_deref().unwrap_or("https://play.invalid")).expect("valid origin");
+    target.set_path(path);
+    let suffix = play_uri.find(['?', '#']).map_or("", |index| &play_uri[index..]);
+    // A relative redirect must never become a network-path reference.
+    let location =
+        if origin.is_some() { target.to_string() } else { format!("/{}", target.path().trim_start_matches('/')) };
+    json!({"redirectUrl": format!("{location}{suffix}")})
 }
 
 fn config_env<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
@@ -135,13 +151,11 @@ fn config_flag(config: &Config, key: &str, default: bool) -> bool {
 
 /// The map-storage path of a room's WAM file (`/~/maps/a.wam` -> `maps/a.wam`), for a map-storage room.
 pub fn wam_path(room_url: &str) -> Option<String> {
-    let path = path_of(room_url);
-    let rest = &path[path.find("/~/")? + 3..];
-    crate::map_storage::local_wam_key(rest)
+    crate::map_storage::local_wam_key(storage_room(path_of(room_url))?)
 }
 
 pub fn can_edit(config: &Config, room_url: &str, identifier: &str, tags: &[String]) -> bool {
-    let editable_map = path_of(room_url).contains("/~/");
+    let editable_map = storage_room(path_of(room_url)).is_some();
     let env = |k: &str| config.raw.get(k).map(String::as_str).unwrap_or("");
     let enabled = matches!(env("ENABLE_MAP_EDITOR"), "true" | "1");
     let allow_all = !matches!(env("MAP_EDITOR_ALLOW_ALL_USERS"), "false" | "0");
@@ -177,18 +191,19 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
     let flag = |k: &str, default: bool| config_flag(config, k, default);
     let path = path_of(play_uri);
     if path == "/" {
-        let origin = world_of(play_uri).unwrap_or_default();
-        return Err(json!({ "redirectUrl": format!("{origin}{}", config.start_room_url) }));
+        return Err(room_redirect(play_uri, &config.start_room_url));
     }
-    let (map_url, wam_url, group) = if let Some(i) = path.find("/~/") {
-        let rest = &path[i + 3..];
-        if rest.ends_with(".tmj") {
-            return Err(json!({ "redirectUrl": play_uri.replacen(".tmj", ".wam", 1) }));
+    let (map_url, wam_url, group) = if let Some(rest) = storage_room(path) {
+        if let Some(stem) = path.strip_suffix(".tmj") {
+            return Err(room_redirect(play_uri, &format!("{stem}.wam")));
         }
         let base = env("PUBLIC_MAP_STORAGE_URL").unwrap_or_default();
         (None, Some(format!("{base}/{rest}")), json!("default"))
-    } else if let Some(rest) = path.strip_prefix("/_/").and_then(|r| r.split_once('/')).map(|(_, r)| r) {
-        let scheme = play_uri.split_once("://").map_or("http", |(s, _)| s);
+    } else if let Some((instance, rest)) = path.split_once("/_/").and_then(|(_, route)| route.split_once('/'))
+        && !instance.is_empty()
+        && !rest.is_empty()
+    {
+        let scheme = reqwest::Url::parse(play_uri).map_or_else(|_| "http".to_owned(), |url| url.scheme().to_owned());
         (Some(format!("{scheme}://{rest}")), None, Value::Null)
     } else {
         return Err(json!({

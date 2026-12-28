@@ -194,3 +194,91 @@ async fn custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failu
     server_task.abort();
     admin_task.abort();
 }
+
+#[tokio::test]
+async fn local_room_redirects_keep_entry_parameters_and_replace_only_the_map_extension() {
+    let (server, task) =
+        start(AppState::new(config(&[("SECRET_KEY", "test"), ("START_ROOM_URL", "_/global/maps.test/My Room.json")])))
+            .await;
+    let http = reqwest::Client::new();
+    for (play, target) in [
+        (
+            "https://PLAY.test:443/?lang=pt&entry=a%2Fb#door",
+            "https://play.test/_/global/maps.test/My%20Room.json?lang=pt&entry=a%2Fb#door",
+        ),
+        ("/?lang=pt#door", "/_/global/maps.test/My%20Room.json?lang=pt#door"),
+        ("/?next=https://maps.test/room#door", "/_/global/maps.test/My%20Room.json?next=https://maps.test/room#door"),
+        (
+            "https://play.test/~/v.tmj/Office%20A.tmj?next=b.tmj#floor",
+            "https://play.test/~/v.tmj/Office%20A.wam?next=b.tmj#floor",
+        ),
+        ("//prefix/~/Office.tmj", "/prefix/~/Office.wam"),
+        ("/~/v.tmj/Office.tmj?next=b.tmj#floor", "/~/v.tmj/Office.wam?next=b.tmj#floor"),
+    ] {
+        let response: Value = http
+            .get(format!("{server}/map"))
+            .query(&[("playUri", play)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response, json!({"redirectUrl":target}), "{play}");
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn local_room_details_require_a_map_and_use_the_browser_origin_for_profiles() {
+    let (server, task) = start(AppState::new(config(&[("SECRET_KEY", "test"), ("ENABLE_MAP_EDITOR", "true")]))).await;
+    let http = reqwest::Client::new();
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    for (play, world) in
+        [("https://PLAY.test:443/~/", "https://play.test"), ("http://[::1]:8080/~/", "http://[::1]:8080")]
+    {
+        let profile: Value = http
+            .get(format!("{server}/me"))
+            .query(&[("playUri", play), ("token", token.as_str())])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(profile["world"], world);
+        assert_eq!(profile["canEdit"], false);
+    }
+    let prefixed: Value = http
+        .get(format!("{server}/map"))
+        .query(&[("playUri", "https://play.test/prefix/_/global/maps.test/world.tmj")])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(prefixed["mapUrl"], "https://maps.test/world.tmj");
+    for path in ["/~/", "/_/global/", "/_//maps.test/room.json"] {
+        let response: Value = http
+            .get(format!("{server}/map"))
+            .query(&[("playUri", format!("https://play.test{path}"))])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response["code"], "UNSUPPORTED_URL_FORMAT", "{path}");
+    }
+    task.abort();
+}
