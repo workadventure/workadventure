@@ -10,6 +10,25 @@ import type { SpaceConnectionInterface } from "../../src/pusher/models/SpaceConn
 import { SocketManager } from "../../src/pusher/services/SocketManager";
 import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket";
 
+async function registerInSpace(client: PusherWebSocket, name: string, property: string) {
+    const space = new Space(
+        name,
+        name,
+        new EventProcessor(),
+        FilterType.ALL_USERS,
+        vi.fn(),
+        mock<SpaceConnectionInterface>(),
+        "world",
+        [property],
+    );
+    const send = vi.spyOn(space.query, "send").mockResolvedValue({
+        $case: "addSpaceUserAnswer",
+        addSpaceUserAnswer: { spaceName: name, spaceUserId: client.getUserData().spaceUserId },
+    });
+    await space.forwarder.registerUser(client, FilterType.ALL_USERS);
+    return { space, query: send.mock.calls[0][0] };
+}
+
 describe("SocketManager.handleSetPlayerDetails", () => {
     it.each([
         { property: "cameraState", visible: true },
@@ -31,22 +50,8 @@ describe("SocketManager.handleSetPlayerDetails", () => {
         const stop = SetPlayerDetailsMessage.fromPartial({ showVoiceIndicator: false });
         const away = SetPlayerDetailsMessage.fromPartial({ availabilityStatus: AvailabilityStatus.AWAY });
         const join = async (name: string, speaking: boolean) => {
-            const space = new Space(
-                name,
-                name,
-                new EventProcessor(),
-                FilterType.ALL_USERS,
-                vi.fn(),
-                mock<SpaceConnectionInterface>(),
-                "world",
-                [property],
-            );
-            const send = vi.spyOn(space.query, "send").mockResolvedValue({
-                $case: "addSpaceUserAnswer",
-                addSpaceUserAnswer: { spaceName: name, spaceUserId: socketData.spaceUserId },
-            });
-            await space.forwarder.registerUser(client, FilterType.ALL_USERS);
-            expect(send.mock.calls[0][0]).toMatchObject({
+            const { space, query } = await registerInSpace(client, name, property);
+            expect(query).toMatchObject({
                 addSpaceUserQuery: {
                     user: { showVoiceIndicator: speaking, availabilityStatus: AvailabilityStatus.AWAY },
                 },
@@ -68,6 +73,34 @@ describe("SocketManager.handleSetPlayerDetails", () => {
         socketData.spaces.delete("first");
         await manager.handleSetPlayerDetails(client, stop);
         await join("second", false);
+    });
+
+    it("keeps display changes for later spaces without changing the Matrix account", async () => {
+        const socketData = {
+            name: "Alice",
+            spaceUserId: "alice_1",
+            chatID: "@account:d",
+            spaces: new Set<string>(),
+            backConnection: { write: vi.fn() },
+        };
+        const client = mock<PusherWebSocket>({ getUserData: vi.fn().mockReturnValue(socketData) });
+        const manager = new SocketManager();
+        const changeDisplay = async (name: string, chatID: string) => {
+            await manager.handleSetPlayerDetails(client, SetPlayerDetailsMessage.fromPartial({ chatID }));
+            await manager.handleSetPlayerDetails(
+                client,
+                SetPlayerDetailsMessage.fromPartial({ showVoiceIndicator: true }),
+            );
+            expect(socketData.chatID).toBe("@account:d");
+            const { query } = await registerInSpace(client, name, "chatID");
+            expect(query).toMatchObject({ addSpaceUserQuery: { user: { chatID } } });
+            socketData.spaces.delete(name);
+        };
+        await changeDisplay("display", "@display:d");
+        await changeDisplay("empty", "");
+        await manager.handleUpdateChatId(client, "alice@test", "@new:d");
+        const { query } = await registerInSpace(client, "account", "chatID");
+        expect(query).toMatchObject({ addSpaceUserQuery: { user: { chatID: "@new:d" } } });
     });
 
     it("keeps the latest status for the spaces the user joins later", async () => {

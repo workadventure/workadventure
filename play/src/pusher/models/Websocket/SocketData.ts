@@ -51,6 +51,8 @@ export type ConnectingSocketData = {
     spaces: Set<SpaceName>;
     joinSpacesPromise: Map<SpaceName, Promise<void>>;
     chatID?: string;
+    // Presence updates must not change the account used for Matrix actions.
+    displayChatID?: string;
     world: string;
     currentChatRoomArea: string[];
     roomName: string;

@@ -735,6 +735,9 @@ export class SocketManager implements ZoneEventListener {
     ): Promise<void> {
         const socketData = client.getUserData();
         // The client sends transitions only. Later spaces need the current state on join.
+        if (playerDetailsMessage.chatID !== undefined) {
+            socketData.displayChatID = playerDetailsMessage.chatID;
+        }
         if (playerDetailsMessage.showVoiceIndicator !== undefined) {
             socketData.showVoiceIndicator = playerDetailsMessage.showVoiceIndicator;
         }
@@ -1552,6 +1555,7 @@ export class SocketManager implements ZoneEventListener {
     handleUpdateChatId(client: PusherWebSocket, email: string, chatId: string): Promise<void> {
         const userData = client.getUserData();
         userData.chatID = chatId;
+        userData.displayChatID = undefined;
         return adminService.updateChatId(email, chatId, client.getUserData().roomId);
     }
 
