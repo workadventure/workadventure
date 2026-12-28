@@ -93,10 +93,18 @@ fn jitsi_token(
     name: &str,
     moderator: bool,
 ) -> Result<pb::JitsiJwtAnswer, &'static str> {
+    // Prosody checks the XMPP domain, while the browser needs the original URL and port.
+    let endpoint = if settings.url.contains("://") {
+        reqwest::Url::parse(settings.url)
+    } else {
+        reqwest::Url::parse(&format!("https://{}", settings.url))
+    }
+    .map_err(|_| "Invalid Jitsi URL")?;
+    let domain = endpoint.host_str().ok_or("Invalid Jitsi URL")?;
     let mut claims = json!({
         "context":{"user":{"id":user,"name":name,"moderator":moderator},
                    "features":{"livestreaming":moderator,"recording":moderator}},
-        "sub":settings.url,"room":room,"moderator":moderator,"aud":"jitsi","exp":crate::jwt::now_secs()+86400
+        "sub":domain,"room":room,"moderator":moderator,"aud":"jitsi","exp":crate::jwt::now_secs()+86400
     });
     if let Some(issuer) = settings.issuer {
         claims["iss"] = issuer.into();
@@ -163,6 +171,16 @@ mod tests {
         let env = [("JITSI_URL".into(), "global".into()), ("SECRET_JITSI_KEY".into(), "key".into())].into();
         assert!(settings(&Value::Null, &env, MeetingProvider::Jitsi).is_some());
         assert!(settings(&json!({"thirdParty":{"jitsi":{"url":"tenant"}}}), &env, MeetingProvider::Jitsi).is_none());
+    }
+
+    #[test]
+    fn jitsi_subject_is_the_xmpp_domain_and_the_browser_keeps_the_endpoint() {
+        for url in ["meet.test", "meet.test:8443", "https://Meet.Test:8443/", "http://meet.test/jitsi/"] {
+            let settings = Settings { url, secret: "test", issuer: Some("wa") };
+            let answer = jitsi_token(&settings, "meeting", 7, "Alice", false).unwrap();
+            assert_eq!(answer.url, url);
+            assert_eq!(crate::jwt::open("test", &answer.jwt).unwrap()["sub"], "meet.test");
+        }
     }
 
     #[test]
