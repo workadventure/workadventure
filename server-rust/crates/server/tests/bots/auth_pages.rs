@@ -47,8 +47,43 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
         http.get(format!("{server}/profile-callback?token={token}&playUri=http://play.test/r")).send().await.unwrap();
     assert_eq!(
         (r.status().as_u16(), r.headers()["location"].to_str().unwrap()),
-        (302, "/profile?accessToken=good&playUri=http://play.test/r")
+        (302, "/profile?accessToken=good&playUri=http%3A%2F%2Fplay.test%2Fr")
     );
+    // Provider selection is independent of the internal Admin API address.
+    for (current, legacy, expected) in [
+        ("https://new.test/settings?lang=fr#account", "https://old.test/user", "https://new.test/settings"),
+        ("", "https://old.test/user", "https://old.test/user"),
+        ("", "", "https://admin.test/profile"),
+    ] {
+        let mut settings = vars.to_vec();
+        settings.extend([
+            ("OPENID_PROFILE_SCREEN_PROVIDER", current),
+            ("OPID_PROFILE_SCREEN_PROVIDER", legacy),
+            ("ADMIN_URL", "https://admin.test/"),
+        ]);
+        let config = Config::load(Env::new(
+            settings.into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect(),
+        ))
+        .unwrap();
+        let mut state = AppState::new(config);
+        state.admin =
+            Some(wa_server::admin_api::AdminApi::with(&issuer, "test", serde_json::json!({}), reqwest::Client::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/profile-callback", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+        let play = "https://play.test/room?a=1&b=2#door";
+        let response = http.get(url).query(&[("token", token.as_str()), ("playUri", play)]).send().await.unwrap();
+        assert_eq!(response.status(), 302);
+        let location = reqwest::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
+        assert_eq!(location.as_str().split('?').next(), Some(expected));
+        let pairs: std::collections::HashMap<_, _> = location.query_pairs().collect();
+        assert_eq!(pairs["accessToken"], "good");
+        assert_eq!(pairs["playUri"], play);
+        if !current.is_empty() {
+            assert_eq!(pairs["lang"], "fr");
+            assert_eq!(location.fragment(), Some("account"));
+        }
+    }
     let r = http.get(format!("{server}/profile-callback?token=nope&playUri=x")).send().await.unwrap();
     assert_eq!(r.status(), 500);
 }
@@ -167,7 +202,7 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     let state = AppState::new(config);
     tokio::spawn(async move { axum::serve(play, router(state)).await });
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
-    let play_uri = format!("{server}/_/global/maps.test/m.json");
+    let play_uri = format!("{server}/_/global/maps.test/m.json?lang=fr&token=stale#door");
 
     let login = || async {
         let r = http.get(format!("{server}/login-screen")).query(&[("playUri", &play_uri)]).send().await.unwrap();
@@ -193,7 +228,12 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     *nonce.lock() = (n.clone(), false);
     let ok = callback(st, cookies.clone()).await;
     assert_eq!(ok.status(), 302, "{:?}", ok.text().await);
-    assert!(ok.headers()["location"].to_str().unwrap().starts_with(&format!("{play_uri}?token=")));
+    let location = reqwest::Url::parse(ok.headers()["location"].to_str().unwrap()).unwrap();
+    assert_eq!(location.fragment(), Some("door"));
+    assert!(location.query_pairs().any(|(k, v)| k == "lang" && v == "fr"));
+    let tokens: Vec<_> = location.query_pairs().filter(|(k, _)| k == "token").collect();
+    assert_eq!(tokens.len(), 1);
+    assert!(wa_server::jwt::verify("test", &tokens[0].1).is_ok());
     // The verifier is sealed: not in clear in the cookie.
     assert!(!cookies.contains(&n), "{cookies}");
 

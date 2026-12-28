@@ -26,9 +26,7 @@ fn escape_profile_html(value: &str) -> String {
     escaped
 }
 
-/// `/profile-callback?token&playUri`: on to the admin's profile screen (OPID_PROFILE_SCREEN_PROVIDER), or to
-/// `/profile` without an admin, once the provider still accepts the token. The values go unencoded, as the pusher
-/// sends them.
+/// Open the configured profile screen once the provider has accepted the access token.
 pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
@@ -43,14 +41,19 @@ pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q):
     if check_access_token(&state, &access_token).await.is_none() {
         return failed();
     }
-    let screen = match &state.admin {
-        Some(_) => match state.config.raw.get("OPID_PROFILE_SCREEN_PROVIDER").filter(|p| !p.is_empty()) {
-            Some(p) => p.clone(),
-            None => return (StatusCode::INTERNAL_SERVER_ERROR, "No admin backoffice set!").into_response(),
-        },
-        None => "/profile".to_owned(),
+    let params = [("accessToken", access_token.as_str()), ("playUri", play_uri.as_str())];
+    if state.admin.is_none() {
+        let query = form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
+        return redirect(&format!("/profile?{query}"), &[]);
+    }
+    let screen = ["OPENID_PROFILE_SCREEN_PROVIDER", "OPID_PROFILE_SCREEN_PROVIDER"]
+        .into_iter()
+        .find_map(|key| state.config.raw.get(key).filter(|s| !s.is_empty()).cloned())
+        .or_else(|| state.config.admin_url.as_deref().map(|base| format!("{}/profile", base.trim_end_matches('/'))));
+    let Some(target) = screen.and_then(|url| super::http_url_with_params(&url, &params)) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid admin profile URL").into_response();
     };
-    redirect(&format!("{screen}?accessToken={access_token}&playUri={play_uri}"), &[])
+    redirect(&target, &[])
 }
 
 pub(super) fn profile_image_url(value: Option<&str>) -> String {

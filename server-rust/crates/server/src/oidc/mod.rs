@@ -458,8 +458,10 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         );
     }
     consumed.push(clear_cookie("playUri"));
-    // A JWT only has URL-safe characters.
-    redirect(&format!("{play_uri}?token={token}"), &consumed)
+    let Some(target) = http_url_with_params(&play_uri, &[("token", &token)]) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    redirect(&target, &consumed)
 }
 
 async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
@@ -484,26 +486,29 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         }
         return redirect(&target, &[clear_cookie("playUri"), clear_cookie("desktopMatrix")]);
     }
-    let mut extra = form_urlencoded::Serializer::new(String::new());
-    extra.append_pair("matrixLoginToken", &login_token);
-    if let Some(localpart) = get("localpart").filter(|s| !s.is_empty()) {
-        extra.append_pair("matrixLocalPart", &localpart);
+    let local = get("localpart");
+    let room = get("chatRoomId");
+    let mut params = vec![("matrixLoginToken", login_token.as_str())];
+    if let Some(name) = local.as_deref().filter(|name| !name.is_empty()) {
+        params.push(("matrixLocalPart", name));
     }
-    if let Some(room) = get("chatRoomId") {
-        extra.append_pair("chatRoomId", &room);
+    if let Some(room) = room.as_deref() {
+        params.push(("chatRoomId", room));
     }
-    let sep = if play_uri.contains('?') { '&' } else { '?' };
-    let play = format!("{play_uri}{sep}{}", extra.finish());
+    let Some(play) = http_url_with_params(&play_uri, &params) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let play = serde_json::to_string(&play).expect("URL string").replace('<', "\\u003c");
     html(
         format!(
-            "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        const token = window.localStorage.getItem(\"authToken\");\n\n        const playUrl = new URL(\"{play}\");\n        playUrl.searchParams.append(\"token\", token);\n\n\n        window.location.href = playUrl.toString();\n    </script>\n</head>\n<body>\n</body>\n</html>"
+            "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        const token = window.localStorage.getItem(\"authToken\");\n\n        const playUrl = new URL({play});\n        playUrl.searchParams.set(\"token\", token);\n\n\n        window.location.href = playUrl.toString();\n    </script>\n</head>\n<body>\n</body>\n</html>"
         ),
         &[clear_cookie("playUri"), clear_cookie("authToken")],
     )
 }
 
 /// Replace provider-controlled parameters once while preserving unrelated query pairs and fragments.
-fn logout_url(raw: &str, params: &[(&str, &str)]) -> Option<String> {
+fn http_url_with_params(raw: &str, params: &[(&str, &str)]) -> Option<String> {
     let mut url = reqwest::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -583,7 +588,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
         if let Some(hint) = id_token.as_deref() {
             params.push(("id_token_hint", hint));
         }
-        if let Some(target) = logout_url(end_session, &params) {
+        if let Some(target) = http_url_with_params(end_session, &params) {
             let mut cookies = vec![
                 set_cookie("playUri", &play_uri),
                 set_cookie("logoutState", &logout_state),
@@ -614,7 +619,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
                 || format!("{}/logout-callback", state.config.pusher_url.trim_end_matches('/')),
                 |oidc| oidc.redirect_logout_url.clone(),
             );
-            let Some(target) = logout_url(&to, &[("post_logout_redirect_uri", &callback)]) else {
+            let Some(target) = http_url_with_params(&to, &[("post_logout_redirect_uri", &callback)]) else {
                 return (StatusCode::BAD_REQUEST, "Invalid logout redirect").into_response();
             };
             redirect(&target, &cookies)
@@ -1162,13 +1167,16 @@ mod tests {
     #[tokio::test]
     async fn matrix_callback_forwards_localpart_as_matrix_local_part() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, "playUri=https%3A%2F%2Fplay.example.com%2Froom".parse().unwrap());
-        let resp =
-            matrix_callback(State(oidc_state(&[])), h, RawQuery(Some("loginToken=tok123&localpart=alice".into())))
-                .await;
+        h.insert(header::COOKIE, "playUri=https%3A%2F%2Fplay.example.com%2Froom%3Flang%3Dfr%23door".parse().unwrap());
+        let resp = matrix_callback(
+            State(oidc_state(&[])),
+            h,
+            RawQuery(Some("loginToken=tok123&localpart=alice&chatRoomId=chat".into())),
+        )
+        .await;
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let text = String::from_utf8(body.to_vec()).unwrap();
-        assert!(text.contains("matrixLoginToken=tok123"), "{text}");
+        assert!(text.contains("?lang=fr&matrixLoginToken=tok123&matrixLocalPart=alice&chatRoomId=chat#door"), "{text}");
         assert!(text.contains("matrixLocalPart=alice"), "{text}");
     }
 }
