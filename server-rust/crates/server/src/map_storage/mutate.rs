@@ -249,7 +249,12 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
     Ok(has_wam)
 }
 
-async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, copy: bool) -> Response {
+async fn relocate(state: AppState, request: Request, copy: bool) -> Response {
+    let headers = request.headers().clone();
+    let body = match json_bytes(request, json_limit(&state)).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
     let Ok(SourceDestination { source, destination }) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Invalid request :source and destination are required").into_response();
     };
@@ -371,20 +376,12 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-pub(in crate::map_storage) async fn move_file(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    relocate(state, headers, body, false).await
+pub(in crate::map_storage) async fn move_file(State(state): State<AppState>, request: Request) -> Response {
+    relocate(state, request, false).await
 }
 
-pub(in crate::map_storage) async fn copy_file(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    relocate(state, headers, body, true).await
+pub(in crate::map_storage) async fn copy_file(State(state): State<AppState>, request: Request) -> Response {
+    relocate(state, request, true).await
 }
 
 #[cfg(test)]
@@ -759,10 +756,13 @@ mod tests {
         for (copy, destination) in [(true, "copy.wam"), (false, "moved.wam")] {
             let generation = storage.generation(destination);
             let guard = storage.hold_writes().await;
-            let body = json!({"source": source, "destination": destination}).to_string().into();
-            let mut headers = HeaderMap::new();
-            headers.insert(header::HOST, "maps.test".parse().unwrap());
-            let mut request = Box::pin(relocate(state.clone(), headers, body, copy));
+            let body = json!({"source": source, "destination": destination}).to_string();
+            let request = Request::post(if copy { "/copy" } else { "/move" })
+                .header(header::HOST, "maps.test")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.into())
+                .unwrap();
+            let mut request = Box::pin(relocate(state.clone(), request, copy));
             tokio::select! {
                 biased;
                 _ = &mut request => panic!("relocation completed while writes were locked"),

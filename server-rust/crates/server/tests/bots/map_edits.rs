@@ -1318,6 +1318,39 @@ async fn map_storage_serves_with_and_without_path_prefix_and_the_protocol_hash_i
 }
 
 #[tokio::test]
+async fn move_and_copy_enforce_the_json_limit_before_writing() {
+    let dir = std::env::temp_dir().join(format!("wa-relocate-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("before.txt"), "source").unwrap();
+    let (_server, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+        ("BODY_PARSER_JSON_SIZE_LIMIT", "1kb"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    for (operation, status) in [("copy", 201), ("move", 200)] {
+        let destination = format!("{operation}.txt");
+        let body = serde_json::json!({"source":"before.txt","destination":destination}).to_string();
+        let post = |size: usize| {
+            http.post(format!("{maps}/{operation}"))
+                .bearer_auth("t")
+                .header("content-type", "application/json")
+                .body(format!("{body:size$}"))
+                .send()
+        };
+        assert_eq!(post(1025).await.unwrap().status(), 413);
+        assert_eq!(std::fs::read(dir.join("before.txt")).unwrap(), b"source");
+        assert!(!dir.join(&destination).exists());
+        assert_eq!(post(1024).await.unwrap().status(), status);
+        assert_eq!(std::fs::read(dir.join(destination)).unwrap(), b"source");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     let dir = std::env::temp_dir().join(format!("wa-rust-patch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
