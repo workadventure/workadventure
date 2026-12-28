@@ -24,6 +24,29 @@ fn kind(space: &mut Space, by: &str, kind: &str) {
 }
 
 #[test]
+fn same_millisecond_reopens_keep_recording_folders_and_analytics_distinct() {
+    let mut space = Space::new("bubble".into(), FilterType::AllUsers, vec![], "i".into());
+    let mut meetings = Meetings::new("w.bubble".into(), "bubble".into());
+    space.join(FilterType::AllUsers, user("a"), &mut Nothing).unwrap();
+    kind(&mut space, "a", "bubble");
+    let mut ids = std::collections::HashSet::new();
+    for now in [1000, 1000, 999, 1000, 1001] {
+        space.join(FilterType::AllUsers, user("b"), &mut Nothing).unwrap();
+        meetings.observe(&space, now);
+        let opened = meetings.opened_session(str::to_owned).unwrap();
+        assert_eq!(opened.opened_at_ms, now);
+        space.leave("b", &mut Nothing);
+        meetings.observe(&space, now);
+        let rows = meetings.take_rows();
+        assert_eq!(rows.last().unwrap().id_parts, opened.event_id);
+        for row in rows {
+            assert!(ids.insert(row.id_parts), "meeting and participation IDs must not repeat");
+        }
+    }
+    assert!(ids.contains("w.bubble:1000") && ids.contains("w.bubble:1001"));
+}
+
+#[test]
 fn a_bubble_opens_with_two_and_writes_each_participation_then_the_meeting() {
     let mut space = Space::new("bubble-1".into(), FilterType::AllUsers, vec![], "i".into());
     let mut m = Meetings::new("w.bubble-1".into(), "bubble-1".into());

@@ -94,6 +94,7 @@ pub struct Meetings {
     /// In arrival order, with whether each one counts as active.
     members: Vec<(Member, bool)>,
     session: Option<Session>,
+    last_opening: Option<(u64, u64)>,
     room_id: String,
     kind: Option<String>,
     comm: Comm,
@@ -112,6 +113,7 @@ impl Meetings {
             meeting_id,
             members: Vec::new(),
             session: None,
+            last_opening: None,
             room_id: String::new(),
             kind: None,
             comm: Comm::None,
@@ -224,8 +226,20 @@ impl Meetings {
         let wanted = self.kind.as_deref().filter(|k| self.active_count() >= min_active(k)).map(str::to_owned);
         match (wanted, self.session.is_some()) {
             (Some(kind), false) => {
+                // The same ID also names the recording folder. Preserve the usual ID
+                // unless the clock repeats or moves backwards between meetings.
+                let (stamp, sequence) = match self.last_opening {
+                    Some((last, n)) if now <= last => (last, n + 1),
+                    _ => (now, 0),
+                };
+                self.last_opening = Some((stamp, sequence));
+                let id_parts = if sequence == 0 {
+                    format!("{}:{stamp}", self.id)
+                } else {
+                    format!("{}:{stamp}-{sequence}", self.id)
+                };
                 self.session = Some(Session {
-                    id_parts: format!("{}:{now}", self.id),
+                    id_parts,
                     kind,
                     opened_ms: now,
                     transports: vec![(self.comm, now)],
