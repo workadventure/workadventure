@@ -160,7 +160,7 @@ async fn me_from_admin(
             character_texture_ids: &ids,
             companion_texture_id: query_get(pairs, "localStorageCompanionTextureId").filter(|c| !c.is_empty()),
             access_token: claims.access_token.as_deref(),
-            chat_id: None,
+            chat_id: query_get(pairs, "chatID"),
             locale: headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
         })
         .await;

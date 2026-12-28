@@ -120,6 +120,32 @@ async fn serve_with_admin(routes: Router) -> String {
     serve(router(state)).await
 }
 
+#[tokio::test]
+async fn me_forwards_the_optional_chat_id_to_room_access() {
+    let (sent, mut received) = tokio::sync::mpsc::channel(1);
+    let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| {
+        let sent = sent.clone();
+        async move {
+            sent.send(query.get("chatID").cloned()).await.unwrap();
+            admin(uri, headers, query).await
+        }
+    });
+    let endpoint = serve_with_admin(Router::new().route("/api/room/access", access)).await;
+    let claims = wa_server::jwt::Claims { identifier: "alice-login".into(), ..Default::default() };
+    let token = wa_server::jwt::create("test", claims);
+    let client = reqwest::Client::new();
+    for chat_id in [Some("@alice+work:matrix.test"), Some(""), None] {
+        let mut request = client.get(format!("{endpoint}/me")).query(&[("token", token.as_str()), ("playUri", LOBBY)]);
+        if let Some(id) = chat_id {
+            request = request.query(&[("chatID", id)]);
+        }
+        let profile: Value = request.send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(profile["status"], "ok");
+        assert_eq!(profile["userUuid"], "alice");
+        assert_eq!(received.try_recv().unwrap().as_deref(), chat_id);
+    }
+}
+
 async fn ask(client: &mut Bot, inbox: &mut Inbox, query: Q) -> Answer {
     let id = client.query(query).await.unwrap();
     inbox.expect(WAIT, answer_to(id)).await.unwrap()
