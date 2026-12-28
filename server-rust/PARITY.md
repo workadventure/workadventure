@@ -112,8 +112,9 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
 | `queryMessage`, `abortQueryMessage` | `partiel` | §4 and `only_the_current_join_can_abort_space_membership` | Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
+| `entityMessage` | `validé` (WebSocket) | `entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room` | The sender and other players in the same room receive the sound. Clients determine volume and audible radius. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
-| `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs` and `following_respects_silence_and_stops_distant_audio_on_abort` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
+| `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `social.rs` (5ᵉ invitation refusée) | — | — |
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
@@ -126,6 +127,10 @@ does not reconnect a viewer who stopped watching a live stream. The regression t
 `file_offers_use_the_senders_name_and_avatar` and `a_late_restart_cannot_resubscribe_a_viewer`.
 
 ## 4. Queries
+
+Rust checks both client messages and query variants exhaustively at compile time.
+Without an Admin, member search reports the missing backoffice and OAuth refresh returns the
+same generic failure as an unsuccessful provider request. The error omits the submitted token.
 
 | Query | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
@@ -196,6 +201,13 @@ player. Existing observers receive a removal when a public variable becomes priv
 only the current public values. Other public fields in the same update still reach observers.
 
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
+
+### Editor reconnects and property hooks
+
+A reconnect replays the commands after the client's last known edit, including asset uploads that
+leave the WAM unchanged. The queue expires commands after 30 seconds, including in idle rooms.
+Resource hooks can update a property only when the returned ID matches the original. Authenticated
+PATCH and DELETE requests for an area without a Matrix room ID succeed without contacting Synapse.
 
 ### Map authentication
 
