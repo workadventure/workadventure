@@ -38,6 +38,20 @@ fn encoded_room(room: &str) -> String {
     utf8_percent_encode(room, ESCAPED).to_string()
 }
 
+/// Member identifiers are opaque, including email aliases and provider-specific IDs.
+fn member_url(base: &str, id: &str, action: Option<&str>) -> Result<reqwest::Url, String> {
+    if matches!(id, "" | "." | "..") {
+        return Err("Invalid member identifier".into());
+    }
+    let mut url = reqwest::Url::parse(base).map_err(|_| "Invalid Admin URL")?;
+    url.path_segments_mut()
+        .map_err(|_| "Invalid Admin URL")?
+        .pop_if_empty()
+        .extend(["api", "members", id])
+        .extend(action);
+    Ok(url)
+}
+
 pub struct AdminApi {
     pub(crate) base: String,
     /// ADMIN_URL: the admin's public address.
@@ -170,7 +184,7 @@ impl AdminApi {
         self.capabilities[capability] == "v1"
     }
 
-    fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
+    fn request(&self, method: reqwest::Method, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
         self.http.request(method, url).header("Authorization", &self.token).timeout(TIMEOUT)
     }
 
@@ -407,7 +421,8 @@ impl AdminApi {
 
     /// A15: one member.
     pub async fn member(&self, uuid: &str) -> Result<MemberData, String> {
-        let mut card = Self::json(self.api(reqwest::Method::GET, &format!("/api/members/{uuid}"))).await?;
+        let url = member_url(&self.base, uuid, None)?;
+        let mut card = Self::json(self.request(reqwest::Method::GET, url)).await?;
         // A15 can omit the nullable contact fields that A13 requires on search results.
         if let Some(fields) = card.as_object_mut() {
             fields.entry("name").or_insert(Value::Null);
@@ -420,7 +435,7 @@ impl AdminApi {
     pub async fn update_chat_id(&self, email: &str, chat_id: &str, room: &str) -> Result<(), String> {
         let body = json!({"chatId": chat_id, "userIdentifier": email, "roomUrl": room});
         let r = self
-            .request(reqwest::Method::PUT, format!("{}/api/members/{email}/chatId", self.public))
+            .request(reqwest::Method::PUT, member_url(&self.public, email, Some("chatId"))?)
             .json(&body)
             .send()
             .await;

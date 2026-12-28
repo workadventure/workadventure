@@ -125,6 +125,31 @@ async fn serve_with_admin(routes: Router) -> String {
 }
 
 #[tokio::test]
+async fn member_identifiers_round_trip_as_a_single_url_segment() {
+    use axum::{extract::Path, routing::put};
+    use wa_server::admin_api::AdminApi;
+
+    let routes = Router::new()
+        .route("/tenant/api/members/{id}", get(|Path(id): Path<String>| async move { Json(json!({"id":id})) }))
+        .route(
+            "/tenant/api/members/{id}/chatId",
+            put(|Path(id): Path<String>, Json(body): Json<Value>| async move {
+                if body["userIdentifier"] == id { StatusCode::NO_CONTENT } else { StatusCode::BAD_REQUEST }
+            }),
+        );
+    let base = format!("{}/tenant", serve(routes).await);
+    let admin = AdminApi::with(&base, "admin-test", json!({}), reqwest::Client::new());
+    for id in ["alice+qa@test", "alice#dev@test", "org/ação?team", "name%2Ftag"] {
+        assert_eq!(admin.member(id).await.unwrap().id, id);
+        admin.update_chat_id(id, "@alice:test", LOBBY).await.unwrap();
+    }
+    for id in ["", ".", ".."] {
+        assert!(admin.member(id).await.is_err());
+        assert!(admin.update_chat_id(id, "@alice:test", LOBBY).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn capabilities_retry_invalid_versions_before_enabling_custom_domains() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
