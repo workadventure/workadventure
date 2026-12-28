@@ -2285,6 +2285,42 @@ async fn upload_archive_files(http: &reqwest::Client, maps: &str, files: &[(&str
 }
 
 #[tokio::test]
+async fn recovery_files_block_parent_mutations_before_any_map_is_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let recovery = root.join("office/nested/.wa-upload-backup-failed");
+    std::fs::create_dir_all(&recovery).unwrap();
+    std::fs::write(recovery.join("floor.wam"), b"original").unwrap();
+    std::fs::write(root.join("office/live.wam"), b"current").unwrap();
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let before = state.storage.generation("office/live.wam");
+    let client = reqwest::Client::new();
+    let paths = serde_json::json!({"source":"office", "destination":"copy"});
+    for request in [
+        client.post(format!("{maps}/copy")).json(&paths),
+        client.post(format!("{maps}/move")).json(&paths),
+        client.delete(format!("{maps}/office/")),
+        client.delete(format!("{maps}/")),
+    ] {
+        let response = request.bearer_auth("t").send().await.unwrap();
+        assert_eq!(response.status(), 409, "{}", response.url());
+        assert_eq!(std::fs::read(recovery.join("floor.wam")).unwrap(), b"original");
+        assert_eq!(std::fs::read(root.join("office/live.wam")).unwrap(), b"current");
+        assert!(!root.join("copy").exists());
+        assert_eq!(state.storage.generation("office/live.wam"), before);
+    }
+    std::fs::remove_dir_all(recovery).unwrap();
+    let response = client.delete(format!("{maps}/office/")).bearer_auth("t").send().await.unwrap();
+    assert_eq!(response.status(), 204);
+}
+
+#[tokio::test]
 async fn zip_pairs_wams_by_relative_path_and_encodes_generated_map_links() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

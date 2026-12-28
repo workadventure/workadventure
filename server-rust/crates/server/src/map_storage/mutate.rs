@@ -88,8 +88,12 @@ fn object_key(path: &str) -> String {
     path.split('/').filter(|part| !part.is_empty() && *part != ".").collect::<Vec<_>>().join("/")
 }
 
-fn io_failure(error: std::io::Error) -> Refusal {
-    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+pub(super) fn io_failure(error: std::io::Error) -> Refusal {
+    let status = match error.kind() {
+        std::io::ErrorKind::ResourceBusy => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, error.to_string())
 }
 
 /// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
@@ -313,8 +317,8 @@ async fn apply_relocation(
                     if !from.try_exists().map_err(io_failure)? || (from_path.ends_with('/') && !from.is_dir()) {
                         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
                     }
-                    let has_wam =
-                        contains_wam(&from).map_err(io_failure)? || to.extension().is_some_and(|ext| ext == "wam");
+                    let has_wam = inspect_disk_tree(&from, false).map_err(io_failure)?
+                        || to.extension().is_some_and(|ext| ext == "wam");
                     if let Some(parent) = to.parent() {
                         std::fs::create_dir_all(parent).map_err(io_failure)?;
                     }
@@ -351,23 +355,33 @@ async fn apply_relocation(
     }
 }
 
-fn contains_wam(path: &Path) -> std::io::Result<bool> {
-    if path.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            if contains_wam(&entry?.path())? {
-                return Ok(true);
+/// Scan the whole source before the first mutation. A recovery directory can be a
+/// sibling of the first WAM, and must never be deleted, moved or copied with it.
+fn inspect_disk_tree(path: &Path, allow_links: bool) -> std::io::Result<bool> {
+    let mut stack = vec![path.to_owned()];
+    let mut has_wam = false;
+    while let Some(item) = stack.pop() {
+        let kind = std::fs::symlink_metadata(&item)?.file_type();
+        if kind.is_dir() {
+            for entry in std::fs::read_dir(&item)? {
+                let entry = entry?;
+                super::upload::check_recovery_directory(&entry.file_name())?;
+                stack.push(entry.path());
             }
+        } else if kind.is_file() {
+            has_wam |= item.extension().is_some_and(|extension| extension == "wam");
+        } else if !allow_links {
+            return Err(std::io::ErrorKind::InvalidInput.into());
         }
-        Ok(false)
-    } else {
-        Ok(path.extension().is_some_and(|extension| extension == "wam"))
     }
+    Ok(has_wam)
 }
 
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)?.flatten() {
+        for entry in std::fs::read_dir(from)? {
+            let e = entry?;
             copy_all(&e.path(), &to.join(e.file_name()))?;
         }
         Ok(())

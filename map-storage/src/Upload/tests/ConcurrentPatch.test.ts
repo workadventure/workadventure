@@ -248,3 +248,34 @@ it("keeps existing files when staging a ZIP entry fails", async () => {
         await expect(readFile(join(office, "new.png"))).rejects.toMatchObject({ code: "ENOENT" });
     });
 });
+
+it.each(["copy", "move", "delete", "upload"])("keeps recovery files when %s targets a parent", async (operation) => {
+    await withStorage(async (base, files, office) => {
+        const backup = join(office, "nested/.wa-upload-backup-failed");
+        await mkdir(backup, { recursive: true });
+        await writeFile(join(backup, "floor.wam"), "original");
+        await writeFile(join(office, "live.wam"), wam);
+        const response =
+            operation === "delete"
+                ? await fetch(base + "/office/", { method: "DELETE", headers })
+                : operation === "upload"
+                  ? await fetch(base + "/upload", {
+                        method: "POST",
+                        headers,
+                        body: await archive({ "tile.png": "tile" }),
+                    })
+                  : await fetch(base + "/" + operation, {
+                        method: "POST",
+                        headers: { ...headers, "content-type": "application/json" },
+                        body: JSON.stringify({ source: "office", destination: "copy" }),
+                    });
+        expect(response.status).toBe(409);
+        expect(await readFile(join(backup, "floor.wam"), "utf8")).toBe("original");
+        expect(await readFile(join(office, "live.wam"), "utf8")).toBe(wam);
+        expect(await files.exist("tenant.test/copy")).toBe(false);
+        expect(await files.listFiles("tenant.test/office", ".wam")).toEqual(["live.wam"]);
+        await expect(
+            files.readFileAsString("tenant.test/office/nested/.wa-upload-backup-failed/floor.wam"),
+        ).rejects.toThrow();
+    });
+});

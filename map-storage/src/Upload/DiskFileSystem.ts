@@ -8,7 +8,7 @@ import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { ArchiveWrites, FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
-import { replaceDiskArchive } from "./DiskArchive";
+import { checkRecoveryPath, checkRecoveryTree, isRecoveryPath, replaceDiskArchive } from "./DiskArchive";
 import { NodeError } from "./NodeError";
 
 export class DiskFileSystem implements FileSystemInterface {
@@ -36,6 +36,7 @@ export class DiskFileSystem implements FileSystemInterface {
         });
         if (!stat || (key.endsWith("/") && !stat.isDirectory())) return;
         if (key.endsWith(".wam") && stat.isDirectory()) throw new Error("Expected a WAM file");
+        if (stat.isDirectory()) await checkRecoveryTree(file);
         await this.removeEntry(absoluteRoot, file, prepare);
     }
 
@@ -81,6 +82,7 @@ export class DiskFileSystem implements FileSystemInterface {
     async move(virtualPath: string, newVirtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);
+        if ((await fs.lstat(fullPath)).isDirectory()) await checkRecoveryTree(fullPath);
 
         await fs.move(fullPath, newFullPath);
     }
@@ -88,6 +90,7 @@ export class DiskFileSystem implements FileSystemInterface {
     async copy(virtualPath: string, newVirtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);
+        if ((await fs.lstat(fullPath)).isDirectory()) await checkRecoveryTree(fullPath);
 
         await fs.copy(fullPath, newFullPath, { errorOnExist: true });
     }
@@ -101,7 +104,7 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async listFiles(virtualDirectory: string, extension?: string): Promise<string[]> {
-        const pathToDir = path.resolve(this.baseDirectory, virtualDirectory);
+        const pathToDir = this.getFullPath(virtualDirectory);
         const list = await this.getAllFilesWithin(pathToDir, pathToDir);
         if (!extension) {
             return list;
@@ -110,6 +113,7 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     private getFullPath(filePath: string) {
+        checkRecoveryPath(filePath);
         if (filePath.includes("..")) {
             throw new Error("Invalid path.");
         }
@@ -218,6 +222,7 @@ export class DiskFileSystem implements FileSystemInterface {
             let results: string[] = [];
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
+                if (isRecoveryPath(file)) continue;
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop

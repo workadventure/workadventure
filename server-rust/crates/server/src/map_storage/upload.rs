@@ -339,9 +339,7 @@ fn unpack(
             let path = entry.path();
             let kind = entry.file_type().map_err(io)?;
             if kind.is_dir() {
-                if entry.file_name().to_string_lossy().starts_with(publish::BACKUP_PREFIX) {
-                    return Err((StatusCode::CONFLICT, "A previous upload needs recovery".into()));
-                }
+                check_recovery_directory(&entry.file_name()).map_err(super::mutate::io_failure)?;
                 stack.push(path);
             } else if kind.is_file() {
                 let rel = path.strip_prefix(dir).expect("entry below upload directory");
@@ -373,6 +371,13 @@ fn unpack(
         names.push(name);
     }
     publish_files(dir, staged.path(), names, plan.deletes, changed).map_err(io)
+}
+
+pub(super) fn check_recovery_directory(name: &std::ffi::OsStr) -> std::io::Result<()> {
+    if name.to_string_lossy().starts_with(publish::BACKUP_PREFIX) {
+        return Err(std::io::Error::new(std::io::ErrorKind::ResourceBusy, "A previous upload needs recovery"));
+    }
+    Ok(())
 }
 
 pub(super) const STAGING_PREFIX: &str = ".wa-upload-";

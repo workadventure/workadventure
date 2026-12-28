@@ -283,6 +283,9 @@ impl Deletion {
             Ok(m) if !m.is_dir() && target == root => return Err(io::ErrorKind::NotADirectory.into()),
             Ok(m) if !m.is_dir() && path.ends_with('/') => return Ok(()),
             Ok(m) if m.is_dir() && path.ends_with(".wam") => return Err(io::ErrorKind::IsADirectory.into()),
+            Ok(m) if m.is_dir() => {
+                super::inspect_disk_tree(target, true)?;
+            }
             Ok(_) => {}
         }
         walk(target, |file, kind| {

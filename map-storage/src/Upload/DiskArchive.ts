@@ -4,6 +4,28 @@ import fs from "fs-extra";
 import type { ArchiveTarget, ArchiveWrites } from "./FileSystemInterface";
 import { finishWrites } from "./StorageWrites";
 
+export function isRecoveryPath(key: string): boolean {
+    return key.split(/[/\\]/).some((part) => part.startsWith(".wa-upload-backup-"));
+}
+
+export function checkRecoveryPath(key: string): void {
+    if (isRecoveryPath(key)) throw Object.assign(new Error("A previous upload needs recovery"), { status: 409 });
+}
+
+/** Inspect before the first removal, copy or rename. A later sibling can contain the only backup. */
+export async function checkRecoveryTree(directory: string): Promise<void> {
+    const stack = [directory];
+    while (stack.length) {
+        const current = stack.pop();
+        if (!current) continue;
+        // eslint-disable-next-line no-await-in-loop
+        for (const child of await fs.readdir(current, { withFileTypes: true })) {
+            checkRecoveryPath(child.name);
+            if (child.isDirectory()) stack.push(path.join(current, child.name));
+        }
+    }
+}
+
 /** Back up whole subtrees unless they contain a WAM retained by the new archive. */
 async function collectChanges(root: string, retained: ReadonlySet<string>) {
     const keep = new Set<string>();
@@ -12,7 +34,7 @@ async function collectChanges(root: string, retained: ReadonlySet<string>) {
         const children = await fs.readdir(path.join(root, directory), { withFileTypes: true });
         for (const child of children) {
             const name = path.posix.join(directory, child.name);
-            if (child.name.startsWith(".wa-upload-backup-")) throw new Error("A previous upload needs recovery");
+            checkRecoveryPath(child.name);
             if (child.isSymbolicLink()) throw new Error("Cannot replace a linked map directory");
             if (child.isFile() && retained.has(name)) {
                 keep.add(name);

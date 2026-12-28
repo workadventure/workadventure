@@ -1210,6 +1210,13 @@ covering that backup. Inspect the logged directory and restore or archive the re
 files outside the map tree before retrying. Readers can observe intermediate changes.
 Recovery after process termination is manual.
 
+Both disk backends check the whole source tree before a directory DELETE, copy
+or move. If it contains a `.wa-upload-backup-` directory, the operation returns
+HTTP 409 before changing the tree. An overlapping ZIP upload also returns 409.
+The backup stays out of map listings and direct reads. See
+`recovery_files_block_parent_mutations_before_any_map_is_changed` and the
+parent operation cases in `ConcurrentPatch.test.ts`.
+
 TypeScript stages disk uploads and copies the affected originals under a private
 `wa-upload-` directory in the OS temporary directory. Provision enough temporary
 space for both. Publication begins only after staging and backup succeed. On failure
