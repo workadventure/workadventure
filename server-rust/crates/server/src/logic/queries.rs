@@ -222,35 +222,23 @@ impl Logic {
                 // S3 calls: off the message loop, the answer pushed when it comes.
                 let (app, task_session, uuid) = (self.app.clone(), session.clone(), session.info.user_uuid.clone());
                 if !try_spawn_query_task(&mut self.query_tasks, async move {
-                    let bucket = crate::s3::Bucket::from_config(&app.config);
-                    let answer: Result<A, String> = match (q, bucket) {
-                        (Q::GetRecordingsQuery(_), Some(b)) => crate::recordings::list(&b, &uuid)
+                    let answer: Result<A, String> = match q {
+                        Q::GetRecordingsQuery(_) => crate::recordings::list(&app.config, &uuid)
                             .await
                             .map(|recordings| A::GetRecordingsAnswer(pb::GetRecordingsAnswer { recordings })),
-                        (Q::GetRecordingThumbnailsQuery(t), Some(b)) => {
-                            crate::recordings::thumbnails(&b, &uuid, &t.base_filename)
+                        Q::GetRecordingThumbnailsQuery(t) => {
+                            crate::recordings::thumbnails(&app.config, &uuid, &t.base_filename)
                                 .await
                                 .map(|urls| A::GetRecordingThumbnailsAnswer(pb::GetRecordingThumbnailsAnswer { urls }))
                         }
-                        (Q::DeleteRecordingQuery(d), Some(b)) => {
-                            let success = crate::recordings::delete(&b, &uuid, &d.recording_id).await;
+                        Q::DeleteRecordingQuery(d) => {
+                            let success = crate::recordings::delete(&app.config, &uuid, &d.recording_id).await;
                             Ok(A::DeleteRecordingAnswer(pb::DeleteRecordingAnswer { success, error_message: None }))
                         }
-                        (Q::GetSignedUrlQuery(g), Some(b)) => crate::recordings::signed_url(&b, &uuid, &g.key)
+                        Q::GetSignedUrlQuery(g) => crate::recordings::signed_url(&app.config, &uuid, &g.key)
                             .await
                             .map(|signed_url| A::GetSignedUrlAnswer(pb::GetSignedUrlAnswer { signed_url })),
-                        // No bucket: empty lists, as the pusher answers.
-                        (Q::GetRecordingsQuery(_), None) => {
-                            Ok(A::GetRecordingsAnswer(pb::GetRecordingsAnswer::default()))
-                        }
-                        (Q::GetRecordingThumbnailsQuery(_), None) => {
-                            Ok(A::GetRecordingThumbnailsAnswer(pb::GetRecordingThumbnailsAnswer::default()))
-                        }
-                        (Q::DeleteRecordingQuery(_), None) => Ok(A::DeleteRecordingAnswer(pb::DeleteRecordingAnswer {
-                            success: false,
-                            error_message: None,
-                        })),
-                        _ => Err("Recording storage is not configured".into()),
+                        _ => unreachable!("recording queries only"),
                     };
                     task_session.push(match answer {
                         Ok(a) => wire::answer(id, a),

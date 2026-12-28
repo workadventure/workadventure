@@ -51,6 +51,13 @@ impl Bucket {
         Self::configured(config, Some(setting(config, "ENDPOINT")?), setting(config, "REGION")?)
     }
 
+    /// Downloads may be signed against just the public endpoint. Listing and
+    /// deleting still require the storage endpoint.
+    pub(super) fn for_download(config: &Config) -> Option<Self> {
+        let endpoint = setting(config, "CDN_ENDPOINT").or_else(|| setting(config, "ENDPOINT"))?;
+        Self::configured(config, Some(endpoint), setting(config, "REGION")?)
+    }
+
     /// AutoRecorder can use the SDK's regional AWS endpoint with explicit credentials.
     pub fn for_manifest(config: &Config) -> Option<Self> {
         Self::configured(config, setting(config, "ENDPOINT"), recording_region(config))
@@ -67,8 +74,8 @@ impl Bucket {
         );
         let client = s3_client(endpoint, region, &credentials);
         let public = match setting(config, "CDN_ENDPOINT") {
-            Some(cdn) => s3_client(Some(cdn), region, &credentials),
-            None => client.clone(),
+            Some(cdn) if Some(cdn) != endpoint => s3_client(Some(cdn), region, &credentials),
+            _ => client.clone(),
         };
         Some(Self { client, public, bucket })
     }

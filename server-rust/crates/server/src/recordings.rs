@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use wa_proto::messages as pb;
 
+use crate::config::Config;
 use crate::s3::{Bucket, Object};
 
 /// `(recording|thumbnail)-YYYY-MM-DDTHH:MM:SS`: the kind and the time.
@@ -37,7 +38,8 @@ fn by_sequence(mut thumbs: Vec<&Object>) -> Vec<&Object> {
 }
 
 /// getRecordingsQuery: newest first, each with the second thumbnail as its poster (the first is often black).
-pub async fn list(bucket: &Bucket, uuid: &str) -> Result<Vec<pb::Recording>, String> {
+pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, String> {
+    let Some(bucket) = Bucket::from_config(config) else { return Ok(vec![]) };
     let prefix = format!("{uuid}/");
     let objects = bucket.list(&prefix).await?;
     tracing::debug!(%prefix, objects = objects.len(), "recordings listed");
@@ -74,21 +76,29 @@ pub async fn list(bucket: &Bucket, uuid: &str) -> Result<Vec<pb::Recording>, Str
 }
 
 /// getRecordingThumbnailsQuery: at most 15, evenly spaced, the first one left out when there are others.
-pub async fn thumbnails(bucket: &Bucket, uuid: &str, base: &str) -> Result<Vec<String>, String> {
+pub async fn thumbnails(config: &Config, uuid: &str, base: &str) -> Result<Vec<String>, String> {
     let ts = base.strip_prefix("recording-").filter(|ts| stamp(base).is_some_and(|(_, s)| s == *ts && ts.len() == 19));
     let Some(ts) = ts else { return Err("Invalid recording name".into()) };
+    let Some(bucket) = Bucket::from_config(config) else { return Ok(vec![]) };
     let objects = bucket.list(&format!("{uuid}/thumbnail-{ts}_")).await?;
-    let mut thumbs = by_sequence(objects.iter().collect());
-    if thumbs.len() > 1 {
-        thumbs.remove(0);
-    }
-    let picked: Vec<&Object> =
-        if thumbs.len() <= 15 { thumbs } else { (0..15).map(|i| thumbs[i * (thumbs.len() - 1) / 14]).collect() };
+    let picked = preview_frames(by_sequence(objects.iter().collect()));
     Ok(futures_util::future::join_all(picked.into_iter().map(|t| bucket.presigned_get(&t.key, 3600, None))).await)
 }
 
+fn preview_frames(mut frames: Vec<&Object>) -> Vec<&Object> {
+    if frames.len() > 1 {
+        frames.remove(0);
+    }
+    if frames.len() <= 15 {
+        return frames;
+    }
+    // Round to the nearest frame while retaining both endpoints.
+    (0..15).map(|i| frames[(i * (frames.len() - 1) + 7) / 14]).collect()
+}
+
 /// deleteRecordingQuery: the video and its thumbnails; false when there was nothing or something failed.
-pub async fn delete(bucket: &Bucket, uuid: &str, recording_id: &str) -> bool {
+pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
+    let Some(bucket) = Bucket::from_config(config) else { return false };
     let ts = recording_id.trim_start_matches("recording-").trim_end_matches(".mp4");
     let Ok(objects) = bucket.list(&format!("{uuid}/")).await else { return false };
     let video = format!("{uuid}/{recording_id}");
@@ -102,10 +112,11 @@ pub async fn delete(bucket: &Bucket, uuid: &str, recording_id: &str) -> bool {
 }
 
 /// getSignedUrlQuery: a download link to one of the user's own files, for two hours.
-pub async fn signed_url(bucket: &Bucket, uuid: &str, key: &str) -> Result<String, String> {
+pub async fn signed_url(config: &Config, uuid: &str, key: &str) -> Result<String, String> {
     if !key.starts_with(&format!("{uuid}/")) {
         return Err("Unauthorized access to recording".into());
     }
+    let bucket = Bucket::for_download(config).ok_or("Recording storage is not configured")?;
     let name = key.rsplit('/').next().unwrap_or(key);
     Ok(bucket.presigned_get(key, 7200, Some(name)).await)
 }
@@ -113,6 +124,17 @@ pub async fn signed_url(bucket: &Bucket, uuid: &str, key: &str) -> Result<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnails_skip_preroll_and_round_to_the_nearest_frame() {
+        let frames: Vec<_> = (0..17).map(|i| Object { key: format!("thumbnail_{i}.jpg"), size: None }).collect();
+        let selected = preview_frames(frames.iter().collect());
+        assert_eq!(
+            selected.iter().map(|o| sequence(&o.key)).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16]
+        );
+        assert_eq!(preview_frames(vec![&frames[0]]), [&frames[0]]);
+    }
 
     #[test]
     fn recordings_and_thumbnails_are_told_apart_by_their_names() {

@@ -651,3 +651,37 @@ async fn catalogs_authenticate_before_room_validation_and_fall_back_per_capabili
         assert_eq!(response.text().await.unwrap(), local);
     }
 }
+
+#[tokio::test]
+async fn a_cdn_alone_signs_owned_recordings_without_enabling_storage_operations() {
+    let (endpoint, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("LIVEKIT_RECORDING_S3_CDN_ENDPOINT", "https://cdn.test"),
+        ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+        ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+        ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
+        ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
+    ])
+    .await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let (mut client, mut inbox) = bot_with_ids(&endpoint, LOBBY, "Alice", 100, 100, token, "tab", "connection").await;
+    let filename = "recording-2026-10-17T09:15:11.mp4";
+    let sign = |who: &str| Q::GetSignedUrlQuery(pb::GetSignedUrlQuery { key: format!("{who}/{filename}") });
+    let answer = ask(&mut client, &mut inbox, sign("alice")).await;
+    let Answer::GetSignedUrlAnswer(link) = answer else { panic!("expected a download URL") };
+    let url = reqwest::Url::parse(&link.signed_url).unwrap();
+    assert_eq!(url.host_str(), Some("cdn.test"));
+    assert!(url.path().starts_with("/recordings/alice/recording-"));
+    assert!(url.query_pairs().any(|(k, v)| k == "X-Amz-Expires" && v == "7200"));
+    assert!(matches!(ask(&mut client, &mut inbox, sign("bob")).await, Answer::Error(_)));
+    let invalid = Q::GetRecordingThumbnailsQuery(pb::GetRecordingThumbnailsQuery { base_filename: "invalid".into() });
+    assert!(
+        matches!(ask(&mut client,&mut inbox,invalid).await,Answer::Error(e) if e.message.contains("Invalid recording name"))
+    );
+    let list = Q::GetRecordingsQuery(pb::GetRecordingsQuery::default());
+    assert!(matches!(ask(&mut client,&mut inbox,list).await,Answer::GetRecordingsAnswer(a) if a.recordings.is_empty()));
+    let delete = Q::DeleteRecordingQuery(pb::DeleteRecordingQuery { recording_id: filename.into() });
+    assert!(matches!(ask(&mut client,&mut inbox,delete).await,Answer::DeleteRecordingAnswer(a) if !a.success));
+    client.close().await;
+}
