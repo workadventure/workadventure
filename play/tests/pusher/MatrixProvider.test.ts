@@ -85,6 +85,32 @@ describe("MatrixProvider admin access token", () => {
         expect(client.get).toHaveBeenCalledWith("_matrix/client/r0/rooms/!area:d/state/m.room.member/%40alice%3Ad");
     });
 
+    it("reconciles a promotion whose reply was lost without overriding a later change", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 15 } } });
+        client.put.mockRejectedValueOnce(new AxiosError("connection reset", "ECONNRESET"));
+        const restore = await provider.promoteUserToModerator("alice", "!lost:d");
+        client.get.mockResolvedValueOnce({ data: "incomplete response" });
+        await expect(restore?.()).rejects.toThrow("Invalid Matrix power levels");
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 50 } } });
+        await restore?.();
+        expect(client.put).toHaveBeenLastCalledWith(expect.any(String), { users: { alice: 15 } });
+        client.get.mockResolvedValueOnce({ data: { users: { alice: 75 } } });
+        await restore?.();
+        expect(client.put).toHaveBeenCalledTimes(2);
+    });
+
+    it("propagates a definite refusal to grant moderation", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        const refusal = Object.assign(new AxiosError("forbidden"), { response: { status: 403 } });
+        client.put.mockRejectedValueOnce(refusal);
+        await expect(provider.promoteUserToModerator("alice", "!refused:d")).rejects.toBe(refusal);
+    });
+
     it("restores only the temporary power level and preserves other users", async () => {
         const client = fakeAxiosInstance();
         axiosMocks.create.mockReturnValue(client);

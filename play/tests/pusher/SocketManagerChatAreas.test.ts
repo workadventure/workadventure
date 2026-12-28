@@ -48,6 +48,52 @@ describe("Matrix area membership", () => {
         expect(matrix.kickUserFromRoom).toHaveBeenCalledTimes(2);
     });
 
+    it("retries a failed demotion while a regular tab stays open", async () => {
+        vi.useFakeTimers();
+        const admin = setup();
+        const regular = setup();
+        regular.data.tags = [];
+        const restore = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        matrix.promoteUserToModerator.mockResolvedValueOnce(restore);
+        try {
+            await admin.manager.handleEnterChatRoomAreaQuery(admin.socket, "!stay:d");
+            await regular.manager.handleEnterChatRoomAreaQuery(regular.socket, "!stay:d");
+            await admin.manager.leaveChatRoomArea(admin.socket);
+            expect(restore).toHaveBeenCalledOnce();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(restore).toHaveBeenCalledTimes(2);
+            expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+        } finally {
+            await regular.manager.leaveChatRoomArea(regular.socket);
+            vi.useRealTimers();
+        }
+        expect(restore).toHaveBeenCalledTimes(2);
+    });
+
+    it("never applies a delayed restore to a new moderator visit", async () => {
+        vi.useFakeTimers();
+        const admin = setup();
+        const regular = setup();
+        regular.data.tags = [];
+        const previous = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        const current = vi.fn().mockResolvedValue(undefined);
+        matrix.promoteUserToModerator.mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
+        try {
+            await admin.manager.handleEnterChatRoomAreaQuery(admin.socket, "!return:d");
+            await regular.manager.handleEnterChatRoomAreaQuery(regular.socket, "!return:d");
+            await admin.manager.handleLeaveChatRoomArea(admin.socket, "!return:d");
+            await admin.manager.handleEnterChatRoomAreaQuery(admin.socket, "!return:d");
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(previous).toHaveBeenCalledTimes(2);
+            expect(current).not.toHaveBeenCalled();
+        } finally {
+            await admin.manager.leaveChatRoomArea(admin.socket);
+            await regular.manager.leaveChatRoomArea(regular.socket);
+            vi.useRealTimers();
+        }
+        expect(current).toHaveBeenCalledOnce();
+    });
+
     it("keeps the account joined until the last tab leaves", async () => {
         const { manager, socket } = setup();
         const restore = vi.fn().mockResolvedValue(undefined);

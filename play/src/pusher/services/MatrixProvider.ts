@@ -293,15 +293,35 @@ class MatrixProvider {
         await this.ensureAdminRateLimitOverridden();
         const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
         type PowerLevels = { users?: Record<string, number>; users_default?: number };
+        const readLevels = async (client: AxiosInstance): Promise<PowerLevels> => {
+            const { data } = await client.get<PowerLevels>(path);
+            if (
+                !data ||
+                typeof data !== "object" ||
+                Array.isArray(data) ||
+                (data.users != null && (typeof data.users !== "object" || Array.isArray(data.users)))
+            ) {
+                throw new Error("Invalid Matrix power levels");
+            }
+            return data;
+        };
         const client = await this.getAxios();
-        const { data } = await client.get<PowerLevels>(path);
+        const data = await readLevels(client);
         const previous = data.users?.[userID];
         if ((previous ?? data.users_default ?? 0) >= 50) return undefined;
-        await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
+        try {
+            await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
+        } catch (error) {
+            if (!axios.isAxiosError(error)) throw error;
+            const status = error.response?.status;
+            if (status && status < 500 && status !== 408) throw error;
+            // The server may have committed the PUT before the connection failed.
+            console.warn("Matrix promotion outcome unknown, retaining the previous power level");
+        }
 
         return async () => {
             const current = await this.getAxios();
-            const { data: levels } = await current.get<PowerLevels>(path);
+            const levels = await readLevels(current);
             if (levels.users?.[userID] !== 50) return;
             const users = { ...levels.users };
             if (previous === undefined) {

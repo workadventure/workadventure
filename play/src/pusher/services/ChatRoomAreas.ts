@@ -2,6 +2,22 @@ import pLimit from "p-limit";
 import { updateAreaRoom } from "./MatrixAreaRooms";
 import { matrixProvider } from "./MatrixProvider";
 
+function retryRestore(roomID: string, chatID: string, restore: () => Promise<void>, delay = 1000): void {
+    setTimeout(() => {
+        updateAreaRoom(roomID, async (members) => {
+            const presence = members.get(chatID);
+            if (!presence?.tabs || presence.moderators || presence.restorePower !== restore) return;
+            try {
+                await restore();
+                presence.restorePower = undefined;
+            } catch (error) {
+                console.error("Could not restore area permissions", error);
+                retryRestore(roomID, chatID, restore, Math.min(delay * 2, 30000));
+            }
+        }).catch((error) => console.error(error));
+    }, delay);
+}
+
 /** One logical socket keeps its memberships across transport replacement. */
 export class ChatRoomAreas {
     private readonly run = pLimit(1);
@@ -72,12 +88,14 @@ export class ChatRoomAreas {
             if (!presence) return;
             presence.tabs--;
             if (moderator) presence.moderators--;
-            if (!presence.moderators && presence.restorePower) {
+            const restore = presence.restorePower;
+            if (!presence.moderators && restore) {
                 try {
-                    await presence.restorePower();
+                    await restore();
                     presence.restorePower = undefined;
                 } catch (error) {
                     console.error("Could not restore area permissions", error);
+                    if (moderator && presence.tabs) retryRestore(roomID, chatID, restore);
                 }
             }
             if (!presence.tabs) {
