@@ -41,6 +41,7 @@ struct Logic {
     membership: RoomMembership,
     name: String,
     availability: Availability,
+    show_voice_indicator: bool,
     chat_id: Option<String>,
     textures: Vec<Texture>,
     avatar: AvatarSlot,
@@ -81,6 +82,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
         membership: RoomMembership::Connected,
         name: String::new(),
         availability: Availability::ONLINE,
+        show_voice_indicator: false,
         spaces: HashMap::new(),
         query_tasks: queries::QueryTasks::default(),
         moves: MoveState::new(),
@@ -230,6 +232,7 @@ impl Logic {
             textures: self.textures.clone(),
             is_logged: info.is_logged,
             availability: self.availability,
+            show_voice_indicator: self.show_voice_indicator,
             room_name: info.room_name.clone(),
             visit_card_url: info.visit_card_url.clone(),
             tags: info.tags.clone(),
@@ -374,6 +377,9 @@ impl Logic {
                 let Some(user) = user else { return };
                 if change.availability != Availability::UNCHANGED {
                     self.availability = change.availability;
+                }
+                if let Some(show) = change.show_voice_indicator {
+                    self.show_voice_indicator = show;
                 }
                 if let Some(chat_id) = &change.chat_id {
                     self.chat_id = Some(chat_id.clone());

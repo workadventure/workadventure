@@ -145,13 +145,19 @@ impl Space {
         &self.state
     }
 
-    pub fn join(&mut self, filter: FilterType, user: SpaceUser, sink: &mut impl SpaceSink) -> Result<(), JoinError> {
+    pub fn join(
+        &mut self,
+        filter: FilterType,
+        mut user: SpaceUser,
+        sink: &mut impl SpaceSink,
+    ) -> Result<(), JoinError> {
         if filter != self.filter {
             return Err(JoinError::FilterMismatch);
         }
         if self.is_member(&user.space_user_id) {
             return Err(JoinError::AlreadyMember);
         }
+        user.show_voice_indicator &= self.carries_voice_indicator();
         self.publishers += usize::from(self.publishing(&user));
         self.members.push(user);
         let user = self.members.last().expect("just pushed");

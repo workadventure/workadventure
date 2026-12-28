@@ -6,6 +6,54 @@ use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn later_spaces_receive_the_current_voice_indicator_only_when_requested() {
+    use pb::client_to_server_message::Message as M;
+
+    let server = start().await;
+    let room = "http://play.test/voice-on-join";
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room, "Bob", 200, 100).await;
+    for (name, properties, speaking, expected) in [
+        ("plain", &[][..], Some(true), false),
+        ("video", &["cameraState"][..], None, true),
+        ("voice", &["showVoiceIndicator"][..], None, true),
+        ("quiet", &["microphoneState"][..], Some(false), false),
+    ] {
+        if let Some(speaking) = speaking {
+            alice
+                .send(M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                    show_voice_indicator: Some(speaking),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+        }
+        for (player, inbox) in [(&mut alice, &mut ia), (&mut bob, &mut ib)] {
+            let query = player.join_space(name, properties).await.unwrap();
+            assert!(matches!(
+                inbox.expect(WAIT, answer_to(query)).await.unwrap(),
+                pb::answer_message::Answer::JoinSpaceAnswer(_)
+            ));
+        }
+        bob.watch_space(name).await.unwrap();
+        let indicator = ib
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::InitSpaceUsersMessage(update)) if update.space_name == name => update
+                    .users
+                    .iter()
+                    .find(|user| user.space_user_id == alice.space_user_id())
+                    .map(|user| user.show_voice_indicator),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(indicator, expected, "{name}");
+    }
+    alice.close().await;
+    bob.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn non_video_spaces_do_not_forward_voice_indicator_changes() {
     use pb::client_to_server_message::Message as M;
 
