@@ -41,33 +41,28 @@ class ScriptUtils {
         }
     }
 
-    public getWebsiteUrl(url: string) {
+    public getWebsiteUrl(url: string, destination: "browser" | "iframe" = "browser") {
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             // Relative URL, let's return right away.
             return url;
         }
         const urlApi = new URL(url);
-        // Check if the url is a klaxoon link
-        if (KlaxoonService.isKlaxoonLink(urlApi)) {
-            // If it is a Klaxoon link opening in new tab, we need to remove the embedded parameter
-            url = KlaxoonService.getKlaxoonBasicUrl(urlApi);
+        // Only links copied or opened outside the map should lose their embed parameters.
+        if (destination === "browser") {
+            if (KlaxoonService.isKlaxoonLink(urlApi)) {
+                url = KlaxoonService.getKlaxoonBasicUrl(urlApi);
+            }
+            if (GoogleWorkSpaceService.isEmbedableGooglWorkSapceLink(urlApi)) {
+                url = GoogleWorkSpaceService.getGoogleWorkSpaceBasicUrl(urlApi);
+            }
         }
 
-        // Check if the url is a Google WorkSpace link
-        if (GoogleWorkSpaceService.isEmbedableGooglWorkSapceLink(urlApi)) {
-            // If it a Google WorkSpace link opening in new tab, we need to remove the embedded parameter
-            url = GoogleWorkSpaceService.getGoogleWorkSpaceBasicUrl(urlApi);
-        }
-
-        // Check if the Url is a Cards link
         if (CardsService.isCardsLink(urlApi)) {
-            // If it is a Cards link opening in new tab, we need to remove the token parameter
             let userRoomToken: string | undefined;
             try {
                 userRoomToken = gameManager.getCurrentGameScene().connection?.userRoomToken;
             } catch (error) {
                 // No game scene mid-transition. A Cards link without its token beats throwing:
-                // every caller of this method only wants the link a human should get.
                 console.info("Could not resolve the room token of a Cards link", error);
             }
             url = CardsService.getCardsLink(urlApi, userRoomToken);

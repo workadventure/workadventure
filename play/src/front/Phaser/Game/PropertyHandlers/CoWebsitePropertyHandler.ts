@@ -71,10 +71,7 @@ export abstract class CoWebsitePropertyHandler<Property extends OpenWebsitePrope
         this.triggerPopups.clear();
     }
 
-    /**
-     * Opens the cowebsite of an entity. The link is used as stored: areas run theirs through getWebsiteUrl(),
-     * which adds the room token to Cards links but also strips Google's embedded=true, and entities never did.
-     */
+    /** Entities use the URL stored by the editor. */
     protected openEntityCoWebsite(property: Property, url: URL): void {
         const coWebsite = this.createCoWebsite(property, url);
         try {
@@ -92,7 +89,7 @@ export abstract class CoWebsitePropertyHandler<Property extends OpenWebsitePrope
     ): void {
         let link = property.link ?? "";
         try {
-            link = scriptUtils.getWebsiteUrl(link);
+            link = scriptUtils.getWebsiteUrl(link, "iframe");
         } catch (e) {
             console.error("Error on getWebsiteUrl: ", e);
         }

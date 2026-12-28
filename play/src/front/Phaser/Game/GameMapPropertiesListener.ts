@@ -648,7 +648,7 @@ export class GameMapPropertiesListener {
             // Check URl and get the correct one
             let urlStr = openWebsiteProperty ?? "";
             try {
-                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "");
+                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "", "iframe");
             } catch (e) {
                 console.error("Error on getWebsiteUrl: ", e);
             }
@@ -726,7 +726,7 @@ export class GameMapPropertiesListener {
             // Check URl and get the correct one
             let urlStr = openWebsiteProperty ?? "";
             try {
-                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "");
+                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "", "iframe");
             } catch (e) {
                 console.error("Error on getWebsiteUrl: ", e);
             }
