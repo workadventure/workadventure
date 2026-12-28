@@ -241,17 +241,30 @@ impl AdminApi {
 
     /// A4: the Cloudflare challenge of a custom host name (no token).
     pub async fn cf_challenge(&self, host: &str) -> Result<String, String> {
-        let r = self
+        let response = self
             .http
             .get(format!("{}/white-label/cf-challenge", self.base))
             .query(&[("host", host)])
             .timeout(TIMEOUT)
             .send()
-            .await;
-        match r {
-            Ok(r) if r.status().is_success() => r.text().await.map_err(|e| e.to_string()),
-            Ok(r) => Err(r.status().to_string()),
-            Err(e) => Err(e.to_string()),
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(response.status().to_string());
+        }
+        let plain = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/plain"));
+        let text = response.text().await.map_err(|e| e.to_string())?;
+        // Axios decodes JSON before the string schema runs. Preserve plain numeric challenge codes verbatim.
+        match serde_json::from_str::<Value>(&text) {
+            Ok(Value::String(challenge)) => Ok(challenge),
+            Ok(Value::Number(_)) if plain => Ok(text),
+            Ok(_) => Err("Expected a string from the hostname challenge".into()),
+            Err(_) => Ok(text),
         }
     }
 

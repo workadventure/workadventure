@@ -3,7 +3,7 @@
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header, uri::Authority};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ pub fn routes() -> Router<AppState> {
         .route("/save-name", post(save_name).options(ok))
         .route("/save-textures", post(save_textures).options(ok))
         .route("/save-companion-texture", post(save_companion).options(ok))
+        .route("/.well-known/cf-custom-hostname-challenge/", get(cf_challenge))
         .route("/.well-known/cf-custom-hostname-challenge/{*rest}", get(cf_challenge))
 }
 
@@ -86,18 +87,24 @@ async fn save_companion(State(state): State<AppState>, headers: HeaderMap, body:
     .await
 }
 
-/// A4. A workadventu.re host name never has one (notWaHost).
-async fn cf_challenge(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default();
-    if host.ends_with("workadventu.re") {
+/// A4 uses the pusher host, not the proxy headers used for map-storage uploads.
+async fn cf_challenge(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    let failure = || (StatusCode::from_u16(526).expect("valid"), "Fail on challenging hostname").into_response();
+    let authority = match headers.get(header::HOST) {
+        Some(value) => value.to_str().ok().and_then(|host| host.parse::<Authority>().ok()),
+        None => uri.authority().cloned(),
+    };
+    let Some(authority) = authority.filter(|a| !a.host().is_empty() && !a.as_str().contains('@')) else {
+        return failure();
+    };
+    let host = authority.host();
+    let domain = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if domain == "workadventu.re" || domain.ends_with(".workadventu.re") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Some(admin) = &state.admin else {
-        return (StatusCode::from_u16(526).expect("valid"), "Fail on challenging hostname").into_response();
-    };
+    let Some(admin) = &state.admin else { return failure() };
     match admin.cf_challenge(host).await {
         Ok(text) => text.into_response(),
-        Err(_) => (StatusCode::from_u16(526).expect("valid"), "Fail on challenging hostname").into_response(),
+        Err(_) => failure(),
     }
 }

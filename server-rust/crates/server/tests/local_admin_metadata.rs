@@ -1,5 +1,7 @@
 use axum::Json;
-use axum::http::StatusCode;
+use axum::extract::Query;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, serve};
 use serde_json::{Value, json};
@@ -27,8 +29,26 @@ async fn admin_map() -> Json<Value> {
     }))
 }
 
-async fn admin_challenge() -> &'static str {
-    "hostname-challenge"
+async fn admin_challenge(
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if headers.contains_key(header::AUTHORIZATION) || params.len() != 1 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match params.get("host").map(String::as_str) {
+        Some("tenant.test") => "hostname-challenge".into_response(),
+        Some("notworkadventu.re") => Json("quoted-challenge").into_response(),
+        Some("[::1]") => "ipv6-challenge".into_response(),
+        Some("numeric.test") => "123456".into_response(),
+        Some("number.test") => Json(123456).into_response(),
+        Some("object.test") => Json(json!({"error":"unknown hostname"})).into_response(),
+        Some("array.test") => Json(json!(["invalid"])).into_response(),
+        Some("null.test") => Json(Value::Null).into_response(),
+        Some("boolean.test") => Json(true).into_response(),
+        Some("unavailable.test") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 #[tokio::test]
@@ -138,9 +158,39 @@ async fn custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failu
     state.admin =
         Some(AdminApi::with(&format!("http://{admin_address}"), "test-admin-token", json!({}), reqwest::Client::new()));
     let (server_url, server_task) = start(state).await;
-    let challenge = reqwest::get(format!("{server_url}/.well-known/cf-custom-hostname-challenge/token")).await.unwrap();
-    assert_eq!(challenge.status(), StatusCode::OK);
-    assert_eq!(challenge.text().await.unwrap(), "hostname-challenge");
+    let client = reqwest::Client::new();
+    let challenge = |host: &str| {
+        client
+            .get(format!("{server_url}/.well-known/cf-custom-hostname-challenge/token"))
+            .header(header::HOST, host)
+            .header("x-forwarded-host", "proxy.test")
+            .send()
+    };
+    for (host, expected) in [
+        ("tenant.test:8443", "hostname-challenge"),
+        ("notworkadventu.re", "quoted-challenge"),
+        ("[::1]:8080", "ipv6-challenge"),
+        ("numeric.test", "123456"),
+    ] {
+        let response = challenge(host).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{host}");
+        assert_eq!(response.text().await.unwrap(), expected, "{host}");
+    }
+    for host in ["workadventu.re", "play.workadventu.re:443", "PLAY.WorkAdventu.re."] {
+        assert_eq!(challenge(host).await.unwrap().status(), StatusCode::NOT_FOUND, "{host}");
+    }
+    for host in ["number.test", "object.test", "array.test", "null.test", "boolean.test", "unavailable.test"] {
+        let response = challenge(host).await.unwrap();
+        assert_eq!(response.status().as_u16(), 526, "{host}");
+        assert_eq!(response.text().await.unwrap(), "Fail on challenging hostname", "{host}");
+    }
+    let root = client
+        .get(format!("{server_url}/.well-known/cf-custom-hostname-challenge/"))
+        .header(header::HOST, "tenant.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(root.text().await.unwrap(), "hostname-challenge");
     server_task.abort();
     admin_task.abort();
 }
