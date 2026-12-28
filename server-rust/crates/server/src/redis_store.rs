@@ -263,6 +263,7 @@ return redis.call('PEXPIREAT', key, deadline)
 "#;
 
 async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: Pending) -> bool {
+    let mut complete = true;
     for ((key, field), write) in fields {
         let sent: redis::RedisResult<()> = match &write {
             Write::Room(Some(v)) => conn.hset(&key, &field, v).await,
@@ -280,6 +281,12 @@ async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: 
         };
         if let Err(e) = sent {
             tracing::error!(%key, %field, error = %e, "could not write to Redis, retrying");
+            // A mismatched key type is local to that key. Keep its write queued and
+            // let unrelated rooms make progress before the next retry.
+            if e.code() == Some("WRONGTYPE") {
+                complete = false;
+                continue;
+            }
             return false;
         }
         let mut p = store.pending.lock();
@@ -291,7 +298,7 @@ async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: 
             }
         }
     }
-    true
+    complete
 }
 
 async fn writer(store: Arc<RedisStore>) {
@@ -339,19 +346,49 @@ mod tests {
             .expect("Redis did not acknowledge queued writes");
     }
 
-    #[tokio::test]
-    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
-    async fn real_redis_reloads_room_and_player_hashes_and_clears_stale_expiry() {
-        use crate::config::Env;
-        use crate::player_variables::{Mine, key, world_key};
-
+    fn isolated_redis() -> Config {
         let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
-        let config = Config::load(Env::new(HashMap::from([
+        Config::load(crate::config::Env::new(HashMap::from([
             ("SECRET_KEY".into(), "test".into()),
             ("REDIS_HOST".into(), "127.0.0.1".into()),
             ("REDIS_PORT".into(), port.to_string()),
         ])))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn a_wrong_type_in_one_room_does_not_block_other_rooms() {
+        let mut conn = connect(&isolated_redis(), None).unwrap();
+        let fields: Pending = (0..2)
+            .map(|_| ((uuid::Uuid::new_v4().to_string(), "door".into()), Write::Room(Some("true".into()))))
+            .collect();
+        let mut keys = fields.keys().map(|(key, _)| key.clone());
+        let blocked = keys.next().unwrap();
+        let healthy = keys.next().unwrap();
+        let store = RedisStore {
+            conn: Some(conn.clone()),
+            pending: parking_lot::Mutex::new(fields.clone()),
+            wake: tokio::sync::Notify::new(),
+            drained: tokio::sync::Notify::new(),
+        };
+        conn.set::<_, _, ()>(&blocked, "not a hash").await.unwrap();
+        assert!(!flush_fields(&store, &mut conn, fields).await);
+        assert_eq!(conn.hget::<_, _, Option<String>>(&healthy, "door").await.unwrap().as_deref(), Some("true"));
+        let remaining = store.pending.lock().clone();
+        assert_eq!(remaining.len(), 1);
+        conn.del::<_, ()>(&blocked).await.unwrap();
+        assert!(flush_fields(&store, &mut conn, remaining).await);
+        assert_eq!(conn.hget::<_, _, String>(&blocked, "door").await.unwrap(), "true");
+        conn.del::<_, ()>(&[blocked, healthy]).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn real_redis_reloads_room_and_player_hashes_and_clears_stale_expiry() {
+        use crate::player_variables::{Mine, key, world_key};
+
+        let config = isolated_redis();
         let writer = RedisStore::new(&config);
         let reader = RedisStore::new(&config);
         let mut connection = connect(&config, None).unwrap();
