@@ -83,8 +83,12 @@ async fn json_body(state: &AppState, request: Request) -> Result<(axum::body::By
     }
 }
 
-async fn extract_upload_bytes(state: &AppState, request: Request) -> Result<Vec<u8>, Box<Response>> {
+async fn extract_upload_bytes(state: &AppState, path: &str, request: Request) -> Result<Vec<u8>, Box<Response>> {
     if is_json(request.headers()) {
+        // WAM validation parses the decoded bytes and reports the location of malformed JSON.
+        if path.ends_with(".wam") {
+            return json_bytes(request, json_limit(state)).await.map(|bytes| bytes.to_vec());
+        }
         let (bytes, _) = json_body(state, request).await?;
         return Ok(bytes.to_vec());
     }
@@ -128,7 +132,7 @@ fn io_failure(error: std::io::Error) -> Refusal {
 /// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
 pub(super) async fn put(state: AppState, path: String, request: Request) -> Response {
     let domain = super::request_domain(request.headers(), false).to_owned();
-    let bytes = match extract_upload_bytes(&state, request).await {
+    let bytes = match extract_upload_bytes(&state, &path, request).await {
         Ok(bytes) => bytes,
         Err(refused) => return *refused,
     };
@@ -148,7 +152,7 @@ pub(super) async fn put(state: AppState, path: String, request: Request) -> Resp
         }
     }
     let wam = path.ends_with(".wam");
-    if wam && let Err(details) = Wam::parse(&bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
+    if wam && let Err(details) = Wam::parse_checked(&bytes) {
         return invalid_wam(&details);
     }
     state.storage.clone().finish_mutation(apply_put(state, path, domain, bytes)).await
@@ -178,7 +182,7 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
     let mut doc = wam.into_patch_document();
     json_patch::apply(&mut doc, ops).map_err(|error| (StatusCode::BAD_REQUEST, json!({"patch": error}).to_string()))?;
     let bytes = doc.to_string().into_bytes();
-    Wam::parse(&bytes).ok_or_else(|| invalid("Not a JSON object"))?.check().map_err(|e| invalid(&e))?;
+    Wam::parse_checked(&bytes).map_err(|e| invalid(&e))?;
     Ok(bytes)
 }
 

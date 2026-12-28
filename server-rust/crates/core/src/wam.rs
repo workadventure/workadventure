@@ -264,17 +264,29 @@ pub(super) fn entity_entries(entities: &Map<String, Value>) -> impl DoubleEndedI
 impl Wam {
     /// Reads a file as map-storage loads it: migrated to the latest version.
     pub fn parse(bytes: &[u8]) -> Option<Wam> {
-        let Ok(Value::Object(doc)) = serde_json::from_slice(bytes) else { return None };
+        Self::read(bytes).ok()
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self, String> {
+        let value = serde_json::from_slice(bytes)
+            .map_err(|error| format!("Invalid JSON at line {}, column {}", error.line(), error.column()))?;
+        let Value::Object(doc) = value else { return Err("Expected a WAM object".into()) };
         let mut wam = Wam { doc };
         wam.migrate();
-        Some(wam)
+        Ok(wam)
+    }
+
+    /// Validate the migrated file before accepting it into storage.
+    pub fn parse_checked(bytes: &[u8]) -> Result<Self, String> {
+        let wam = Self::read(bytes)?;
+        wam.check()?;
+        Ok(wam)
     }
 
     /// getFreshWAMFileContent from WAM_TEMPLATE_URL's file: the template, migrated, with the map's URL and
     /// metadata. None if the template is not a WAM file.
     pub fn fresh_from_template(template: &[u8], map_url: &str, tmj: &[u8]) -> Option<Wam> {
-        let mut wam = Wam::parse(template)?;
-        wam.check().ok()?;
+        let mut wam = Wam::parse_checked(template).ok()?;
         wam.apply_editor_defaults();
         let fresh = Wam::fresh(map_url, tmj);
         wam.doc.insert("mapUrl".into(), map_url.into());

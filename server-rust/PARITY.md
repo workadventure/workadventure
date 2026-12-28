@@ -811,6 +811,18 @@ and generation. A separate comparison against `WAMFileFormat` at `4db52edbb` wit
 Zod 3.25.76 and zod-error 1.5.0 matched acceptance and exact diagnostics for 3,797
 JSON objects. This comparison excludes malformed JSON and legacy migration errors.
 
+The Rust and TypeScript migrations preserve a lock already present on a meeting area,
+including its ID and allowed tags. A nested legacy Jitsi moderator tag takes precedence
+when present. Otherwise the top-level tag survives. The TypeScript migration leaves
+the source configuration intact when the same document is loaded again. A separate
+comparison covered 288 meeting configurations and nine invalid documents.
+
+Both validators reject malformed JSON, an array root and a version 1 map with a null
+area. Diagnostics intentionally differ here. Rust reports the JSON line and column,
+the expected root object or the invalid area path. The TypeScript migration can throw
+before Zod produces field issues. Rust PUT and ZIP upload return the same details for
+each case and keep the stored map unchanged.
+
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.

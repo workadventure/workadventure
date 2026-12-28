@@ -1736,6 +1736,26 @@ async fn invalid_wam_reports_all_fields_in_schema_order_without_overwriting_the_
     let upload = upload_map_archive(&http, &maps, "scene.wam", &invalid.to_string()).await;
     assert_eq!(upload.status(), 400);
     assert_eq!(upload.json::<serde_json::Value>().await.unwrap()["scene.wam"], expected);
+    for (body, detail) in [
+        ("{\n  \"areas\": ]}", "Invalid JSON at line 2, column 12"),
+        ("[]", "Expected a WAM object"),
+        (
+            r#"{"version":"1.0.0","mapUrl":"./m.tmj","areas":[null],"entities":{},"entityCollections":[]}"#,
+            "Code: invalid_type ~ Path: areas[0] ~ Message: Expected object, received null",
+        ),
+    ] {
+        let raw = http.put(&url).bearer_auth("t").body(body).send().await.unwrap();
+        assert_eq!(raw.status(), 400);
+        let errors = raw.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(errors["map"][0]["details"], detail);
+        let json_put =
+            http.put(&url).bearer_auth("t").header("content-type", "application/json").body(body).send().await.unwrap();
+        assert_eq!(json_put.status(), 400);
+        assert_eq!(json_put.json::<serde_json::Value>().await.unwrap(), errors);
+        let zip = upload_map_archive(&http, &maps, "scene.wam", body).await;
+        assert_eq!(zip.status(), 400);
+        assert_eq!(zip.json::<serde_json::Value>().await.unwrap()["scene.wam"], errors);
+    }
     assert_eq!(state.storage.generation("scene.wam"), before);
     let saved = std::fs::read(dir.join("scene.wam")).unwrap();
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap(), original);

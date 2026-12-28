@@ -171,7 +171,7 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
             .bytes()
             .await
             .map_err(failed)?;
-        if Wam::parse(&bytes).is_none_or(|wam| wam.check().is_err()) {
+        if Wam::parse_checked(&bytes).is_err() {
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "Invalid WAM template".into()));
         }
         templates.insert(name.clone(), bytes);
@@ -230,7 +230,7 @@ fn validate(files: &[(String, Vec<u8>)]) -> Map<String, Value> {
                 errors.insert(name.clone(), error);
             }
         } else if name.ends_with(".wam") {
-            if let Err(details) = Wam::parse(bytes).ok_or("Not a JSON object".to_owned()).and_then(|w| w.check()) {
+            if let Err(details) = Wam::parse_checked(bytes) {
                 errors.insert(name.clone(), validation_error("map", "Invalid WAM file format.", &details));
             }
         } else if name.ends_with(".tmj") {
