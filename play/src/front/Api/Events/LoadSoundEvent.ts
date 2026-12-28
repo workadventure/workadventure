@@ -5,6 +5,6 @@ export const isLoadSoundEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to load a sound.
  */
 export type LoadSoundEvent = z.infer<typeof isLoadSoundEvent>;

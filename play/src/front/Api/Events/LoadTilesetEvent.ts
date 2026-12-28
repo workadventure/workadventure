@@ -5,6 +5,6 @@ export const isLoadTilesetEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to load a tileset.
  */
 export type LoadTilesetEvent = z.infer<typeof isLoadTilesetEvent>;

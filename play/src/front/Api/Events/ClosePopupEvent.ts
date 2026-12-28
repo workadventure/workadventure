@@ -5,6 +5,6 @@ export const isClosePopupEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to close a popup.
  */
 export type ClosePopupEvent = z.infer<typeof isClosePopupEvent>;
