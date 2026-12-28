@@ -1268,9 +1268,9 @@ A WAM PATCH returns `409` while a room save is pending. Retry after the save com
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
 For an existing area, the sender, peers and reconnecting clients receive the stored properties, including
 server-managed Matrix room IDs. An area rename uses the saved room ID before calling Matrix, even
-when the editor sends an empty server data object. Filling in missing defaults on older maps does
-not trigger a resource PATCH. The echo omits fractional coordinates that the integer wire fields
-cannot represent. The saved WAM retains their original values.
+when the editor sends an empty server data object. Filling in missing defaults or sending an equal numeric
+value such as `250` for a stored `250.0` does not trigger a resource PATCH. The echo omits
+fractional coordinates that the integer wire fields cannot represent. The saved WAM retains their original values.
 
 ### Map validation
 

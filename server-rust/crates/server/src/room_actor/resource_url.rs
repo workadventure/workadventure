@@ -126,7 +126,7 @@ pub(crate) fn diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<usize>, Vec
                 // Older maps can omit defaults already filled in on the incoming edit.
                 let mut stored = o.clone();
                 wa_core::wam_properties::apply_property_defaults(&mut stored);
-                if stored != *p {
+                if !wa_core::json::equal(&stored, p) {
                     changed.push(i);
                 }
             }
@@ -182,6 +182,18 @@ mod tests {
         assert!(copy.get("serverData").is_none());
         let next = hooks.added(property).await;
         assert_eq!(next["serverData"]["matrixRoomId"], "!new:d");
+    }
+
+    #[test]
+    fn resource_changes_compare_numbers_by_value() {
+        let old = [json!({"id":"h","type":"highlight","resourceUrl":"https://example.test/h","duration":250.0})];
+        let mut incoming = old.clone();
+        incoming[0]["duration"] = json!(250);
+        wa_core::wam_properties::apply_property_defaults(&mut incoming[0]);
+        assert_eq!(diff(&old, &incoming), (vec![], vec![], vec![]));
+
+        incoming[0]["duration"] = json!(251);
+        assert_eq!(diff(&old, &incoming), (vec![], vec![0], vec![]));
     }
 
     #[test]
