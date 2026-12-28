@@ -262,6 +262,8 @@ pub enum RoomApiCmd {
     },
     /// Set as the Room API: the map's tag rules do not apply.
     Save {
+        // An accepted write stays with this actor even when the calling RPC is cancelled.
+        room: RoomHandle,
         name: String,
         value: String,
         reply: tokio::sync::oneshot::Sender<Result<(), String>>,
@@ -707,11 +709,8 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 continue;
             }
         };
-        if matches!(
-            cmd,
-            RoomCmd::Join { .. } | RoomCmd::Api(RoomApiCmd::ListenVariable { .. } | RoomApiCmd::ListenEvent { .. })
-        ) {
-            // A session or subscription owns the room from here on.
+        if matches!(cmd, RoomCmd::Join { .. }) {
+            // A player session now owns the room. Short-lived listeners do not replace the API hold.
             a.api_hold = None;
         }
         a.handle(cmd).await;

@@ -484,7 +484,14 @@ The space tests cover both boundaries.
 
 | RPC | État | Écart / prochaine action |
 |---|---|---|
-| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
+| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
+
+Once a save enters the room mailbox, cancelling the RPC only drops its reply.
+The write keeps the same actor alive until it is applied or refused, even across
+a declaration reload. Opening or closing a subscription does not cut short the
+retention period of a saved value. The Redis test
+`cancelled_room_api_calls_still_persist_queued_writes_in_order_after_a_map_reload`
+drops both reply channels and disconnects the last player with retention disabled.
 
 With `PUBLIC_MAP_STORAGE_URL` configured and no Admin, the Room API reads the
 stored Tiled map for a direct `/~/maps/Office%20A.tmj` room. The browser still

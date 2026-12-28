@@ -712,7 +712,15 @@ async fn refreshing_the_same_map_preserves_transient_room_variables() {
     // Neither the refresh nor the unchanged save should reach a Room API subscriber.
     for value in ["7", "8"] {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        actor.send(RoomCmd::Api(RoomApiCmd::Save { name: "score".into(), value: value.into(), reply })).await.unwrap();
+        actor
+            .send(RoomCmd::Api(RoomApiCmd::Save {
+                room: actor.clone(),
+                name: "score".into(),
+                value: value.into(),
+                reply,
+            }))
+            .await
+            .unwrap();
         assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap(), Ok(()));
     }
     assert!(matches!(updates.try_recv(), Ok(ListenerItem::Update(value)) if value == "8"));
@@ -783,7 +791,15 @@ async fn check_updated_map_write(via_api: bool) {
     if via_api {
         let actor = state.rooms.get(&room).unwrap();
         let (reply, answer) = tokio::sync::oneshot::channel();
-        actor.send(RoomCmd::Api(RoomApiCmd::Save { name: "myvar".into(), value: value.into(), reply })).await.unwrap();
+        actor
+            .send(RoomCmd::Api(RoomApiCmd::Save {
+                room: actor.clone(),
+                name: "myvar".into(),
+                value: value.into(),
+                reply,
+            }))
+            .await
+            .unwrap();
         assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap(), Ok(()));
     } else {
         bob.send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
@@ -952,6 +968,16 @@ async fn a_room_recovers_a_failed_initial_redis_read_without_losing_live_writes(
 #[tokio::test]
 #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
 async fn the_last_player_can_leave_while_persistent_writes_wait_for_a_map_reload() {
+    persistent_writes_during_reload(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn cancelled_room_api_calls_still_persist_queued_writes_in_order_after_a_map_reload() {
+    persistent_writes_during_reload(true).await;
+}
+
+async fn persistent_writes_during_reload(via_api: bool) {
     use redis::AsyncCommands;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -987,6 +1013,7 @@ async fn the_last_player_can_leave_while_persistent_writes_wait_for_a_map_reload
     tokio::spawn(async move { axum::serve(listener, app).await });
     let (server, _, state) = start_state(&[
         ("SECRET_KEY", "test"),
+        ("CLIENT_DISCONNECTION_RETENTION_MS", "0"),
         ("STORE_VARIABLES_FOR_LOCAL_MAPS", "true"),
         ("REDIS_HOST", "127.0.0.1"),
         ("REDIS_PORT", &port),
@@ -997,6 +1024,22 @@ async fn the_last_player_can_leave_while_persistent_writes_wait_for_a_map_reload
     // A refused write reloads the declarations after the ten-second cache interval.
     tokio::time::sleep(Duration::from_millis(10_100)).await;
     for value in ["1", "2"] {
+        if via_api {
+            use wa_server::room_actor::{RoomApiCmd, RoomCmd};
+            let actor = state.rooms.get(&room).unwrap();
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            actor
+                .send(RoomCmd::Api(RoomApiCmd::Save {
+                    room: actor.clone(),
+                    name: "score".into(),
+                    value: value.into(),
+                    reply,
+                }))
+                .await
+                .unwrap();
+            drop(answer);
+            continue;
+        }
         alice
             .send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
                 name: "score".into(),

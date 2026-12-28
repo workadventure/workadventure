@@ -193,6 +193,64 @@ async fn listener_authorization_runs_before_creating_a_room() {
 }
 
 #[tokio::test]
+async fn a_queued_save_keeps_the_room_alive_after_the_rpc_is_cancelled() {
+    let server = server();
+    let rooms = server.state.rooms.clone();
+    let (tx, mut mailbox) = mpsc::channel(1);
+    let handle = rooms.get_or_spawn(ROOM, || tx);
+    let call = tokio::spawn(async move {
+        server
+            .save_variable(request(api::SaveVariableRequest {
+                name: "score".into(),
+                room: ROOM.into(),
+                value: Some(wire::json_to(&json!(7))),
+            }))
+            .await
+    });
+    let command = timeout(WAIT, mailbox.recv()).await.unwrap().unwrap();
+    assert!(matches!(command, RoomCmd::Api(RoomApiCmd::Save { .. })));
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    drop(handle);
+    assert!(rooms.get(ROOM).is_some(), "the accepted save still needs its original room");
+    drop(command);
+    assert!(rooms.get(ROOM).is_none());
+}
+
+#[tokio::test]
+async fn dropping_a_listener_does_not_shorten_the_api_save_retention() {
+    for subscribe_before_save in [true, false] {
+        let server = server_with_retention("500");
+        let score = || request(api::VariableRequest { room: ROOM.into(), name: "score".into() });
+        let mut listener = None;
+        if subscribe_before_save {
+            listener = Some(server.listen_variable(score()).await.unwrap());
+        }
+        let value = wire::json_to(&json!(7));
+        server
+            .save_variable(request(api::SaveVariableRequest {
+                name: "score".into(),
+                room: ROOM.into(),
+                value: Some(value.clone()),
+            }))
+            .await
+            .unwrap();
+        if !subscribe_before_save {
+            listener = Some(server.listen_variable(score()).await.unwrap());
+        }
+        drop(listener);
+        assert_eq!(server.read_variable(score()).await.unwrap().into_inner(), value);
+        timeout(WAIT, async {
+            while server.state.rooms.count() != 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("subscription cleanup must not leak the room");
+    }
+}
+
+#[tokio::test]
 async fn standalone_save_survives_the_rpc_and_releases_the_idle_room() {
     let server = server_with_retention("500");
     let value = wire::json_to(&json!("saved"));
@@ -352,7 +410,8 @@ async fn reading_and_saving_a_structured_variable_does_not_echo_an_update() {
     let state = || request(api::VariableRequest { room: ROOM.into(), name: "state".into() });
     let mut stream = server.listen_variable(state()).await.unwrap().into_inner();
     server
-        .ask(ROOM, |reply| RoomApiCmd::Save {
+        .ask(ROOM, |room, reply| RoomApiCmd::Save {
+            room: room.clone(),
             name: "state".into(),
             value: r#"{"level":1.0,"steps":[2.0,2.5]}"#.into(),
             reply,
@@ -408,7 +467,12 @@ async fn invalid_variable_json_is_distinct_from_unset_and_null() {
     let mut stream = server.listen_variable(score()).await.unwrap().into_inner();
     for (raw, expected) in [("{", None), ("null", Some(wire::json_to(&json!(null)))), ("", Some(Default::default()))] {
         server
-            .ask(ROOM, |reply| RoomApiCmd::Save { name: "score".into(), value: raw.into(), reply })
+            .ask(ROOM, |room, reply| RoomApiCmd::Save {
+                room: room.clone(),
+                name: "score".into(),
+                value: raw.into(),
+                reply,
+            })
             .await
             .unwrap()
             .unwrap();

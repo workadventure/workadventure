@@ -92,11 +92,11 @@ impl Api {
     async fn ask<T>(
         &self,
         room: &str,
-        cmd: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> RoomApiCmd,
+        cmd: impl FnOnce(&RoomHandle, tokio::sync::oneshot::Sender<T>) -> RoomApiCmd,
     ) -> Result<T, Status> {
         let handle = room_actor::get_or_spawn(&self.state, room);
         let (reply, answer) = tokio::sync::oneshot::channel();
-        handle.send(RoomCmd::Api(cmd(reply))).await.map_err(|_| Status::unavailable("The room is closing"))?;
+        handle.send(RoomCmd::Api(cmd(&handle, reply))).await.map_err(|_| Status::unavailable("The room is closing"))?;
         answer.await.map_err(|_| Status::internal("The room did not answer"))
     }
 }
@@ -157,7 +157,7 @@ impl RoomApi for Api {
     ) -> Result<Response<prost_types::Value>, Status> {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
-        let value = self.ask(&r.room, |reply| RoomApiCmd::Read { name: r.name.clone(), reply }).await?;
+        let value = self.ask(&r.room, |_, reply| RoomApiCmd::Read { name: r.name.clone(), reply }).await?;
         Ok(Response::new(variable_value(value.as_deref().unwrap_or_default())?))
     }
 
@@ -179,7 +179,7 @@ impl RoomApi for Api {
         let r = request.into_inner();
         // JSON.stringify(value): an unset Value is `undefined`, stored as nothing.
         let value = r.value.as_ref().and_then(wire::defined_json).map(|v| v.to_string()).unwrap_or_default();
-        self.ask(&r.room, |reply| RoomApiCmd::Save { name: r.name.clone(), value, reply })
+        self.ask(&r.room, |room, reply| RoomApiCmd::Save { room: room.clone(), name: r.name.clone(), value, reply })
             .await?
             // grpc-js forwards the back's ordinary VariableError as UNKNOWN.
             .map_err(Status::unknown)?;

@@ -180,7 +180,7 @@ impl RoomActor {
     fn try_write_variable(&mut self, source: &VariableSource, name: &str, value: &str) -> Result<(), VariableError> {
         let writer = match source {
             VariableSource::Player { session, .. } => player(&self.room, session),
-            VariableSource::Api(_) => Writer::RoomApi,
+            VariableSource::Api { .. } => Writer::RoomApi,
         };
         let change = if self.redis_recovery.is_empty() {
             self.room_vars.set(name, value, writer)?
@@ -194,14 +194,11 @@ impl RoomActor {
             publish_variable(&self.sessions, &mut self.var_listeners, change.readable_by.as_ref(), name, value);
         }
         let retention = self.app.config.client_disconnection_retention;
-        if matches!(source, VariableSource::Api(_))
+        if let VariableSource::Api { room, .. } = source
             && !retention.is_zero()
             && self.sessions.is_empty()
-            && self.var_listeners.by_name.is_empty()
-            && self.event_listeners.by_name.is_empty()
-            && let Some(room) = self.registry.get(&self.url)
         {
-            self.api_hold = Some((room, tokio::time::Instant::now() + retention));
+            self.api_hold = Some((room.clone(), tokio::time::Instant::now() + retention));
         }
         Ok(())
     }
@@ -219,7 +216,7 @@ pub(super) enum VariableSource {
     // The player may leave while this write waits in retries. Release the room
     // only once the write is refused or handed off to the shared Redis writer.
     Player { session: Arc<Session>, _room: RoomHandle },
-    Api(tokio::sync::oneshot::Sender<Result<(), String>>),
+    Api { room: RoomHandle, reply: tokio::sync::oneshot::Sender<Result<(), String>> },
 }
 
 impl VariableSource {
@@ -230,7 +227,7 @@ impl VariableSource {
                     refuse(&session, error);
                 }
             }
-            Self::Api(reply) => {
+            Self::Api { reply, .. } => {
                 let _ = reply.send(result.map_err(|error| error.to_string()));
             }
         }

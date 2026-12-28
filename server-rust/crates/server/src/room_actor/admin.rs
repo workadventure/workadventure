@@ -35,8 +35,8 @@ impl RoomActor {
         match cmd {
             RoomCmd::Api(cmd) => match cmd {
                 RoomApiCmd::Read { name, reply } => self.read_variable(name, reply),
-                RoomApiCmd::Save { name, value, reply } => {
-                    self.write_variable(variables::VariableSource::Api(reply), name, value);
+                RoomApiCmd::Save { room, name, value, reply } => {
+                    self.write_variable(variables::VariableSource::Api { room, reply }, name, value);
                 }
                 RoomApiCmd::ListenVariable { name, tx } => self.var_listeners.add(name, tx),
                 RoomApiCmd::ListenEvent { name, tx } => self.event_listeners.add(name, tx),

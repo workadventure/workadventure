@@ -143,6 +143,7 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
         let (reply, answer) = tokio::sync::oneshot::channel();
         actor
             .send(wa_server::room_actor::RoomCmd::Api(wa_server::room_actor::RoomApiCmd::Save {
+                room: actor.clone(),
                 name: name.into(),
                 value: value.into(),
                 reply,
