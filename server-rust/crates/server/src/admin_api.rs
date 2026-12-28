@@ -275,7 +275,13 @@ impl AdminApi {
         let query = [("roomUrl", room.to_owned()), ("bypassTagFilter", bypass.to_string()), ("tags", tags.join(","))];
         let builder =
             self.api(reqwest::Method::GET, "/api/room/sameWorld").query(&query).header("Accept-Language", "en");
-        Self::typed(builder, "/api/room/sameWorld").await
+        let value = Self::json(builder).await?;
+        // ShortMapDescription permits an omitted wamUrl, while nullable metadata is valid.
+        if value.as_array().is_some_and(|rooms| rooms.iter().any(|room| room.get("wamUrl").is_some_and(Value::is_null)))
+        {
+            return Err("Invalid answer from the admin to /api/room/sameWorld: wamUrl must be a string".into());
+        }
+        crate::admin_types::parse("/api/room/sameWorld", value)
     }
 
     /// A7: true when the ban is stored, false when the admin refuses it.

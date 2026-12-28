@@ -97,6 +97,9 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
         embeddable,
         message: message.map(str::to_owned),
     };
+    if !reqwest::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host()) {
+        return answer(false, false, Some("URL is not reachable"));
+    }
     if whitelisted(&url, whitelist) {
         return answer(true, true, None);
     }

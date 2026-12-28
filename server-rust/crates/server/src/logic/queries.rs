@@ -52,6 +52,22 @@ pub(super) async fn local_world_rooms(
 }
 
 impl Logic {
+    fn spawn_answer(
+        &mut self,
+        id: i32,
+        task: impl Future<Output = Result<pb::answer_message::Answer, String>> + Send + 'static,
+    ) {
+        let target = self.parts_session.clone();
+        if !try_spawn_query_task(&mut self.query_tasks, async move {
+            target.push(match task.await {
+                Ok(answer) => wire::answer(id, answer),
+                Err(error) => wire::answer_error(id, error),
+            });
+        }) {
+            self.parts_session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
+        }
+    }
+
     pub(super) async fn query(&mut self, query: pb::QueryMessage) {
         use pb::answer_message::Answer as A;
         use pb::query_message::Query as Q;
@@ -68,15 +84,9 @@ impl Logic {
             };
             let app = self.app.clone();
             let name = self.name.clone();
-            let target = session.clone();
-            if !try_spawn_query_task(&mut self.query_tasks, async move {
-                target.push(match meetings::answer(&app, room, &target.info, user, &name, q).await {
-                    Ok(answer) => wire::answer(id, answer),
-                    Err(error) => wire::answer_error(id, error),
-                });
-            }) {
-                session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
-            }
+            self.spawn_answer(id, async move {
+                meetings::answer(&app, room, &session.info, user, &name, q).await.map_err(str::to_owned)
+            });
             return;
         }
         let admin = self.app.admin.as_ref().filter(|a| crate::admin_queries::handles(&q, a));
@@ -92,30 +102,17 @@ impl Logic {
             }
         }
         if let Some(admin) = admin.cloned() {
-            let task_session = session.clone();
-            if !try_spawn_query_task(&mut self.query_tasks, async move {
-                task_session.push(match crate::admin_queries::answer(&admin, &task_session.info, q).await {
-                    Ok(a) => wire::answer(id, a),
-                    Err(e) => wire::answer_error(id, e),
-                });
-            }) {
-                session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
-            }
+            self.spawn_answer(id, async move { crate::admin_queries::answer(&admin, &session.info, q).await });
             return;
         }
         if let Q::BanIpPreviewQuery(preview) = q {
             let app = self.app.clone();
-            let task_session = session.clone();
-            if !try_spawn_query_task(&mut self.query_tasks, async move {
-                let info = &task_session.info;
+            self.spawn_answer(id, async move {
+                let info = &session.info;
                 if !info.tags.iter().any(|t| t == "admin") {
-                    task_session.push(wire::answer_error(id, "Only an admin of the world can preview a ban"));
-                    return;
+                    return Err("Only an admin of the world can preview a ban".into());
                 }
-                let Some(users) = crate::room_actor::world_users(&app, &info.world).await else {
-                    task_session.push(wire::answer_error(id, "A room did not answer"));
-                    return;
-                };
+                let users = crate::room_actor::world_users(&app, &info.world).await.ok_or("A room did not answer")?;
                 let ip = users
                     .iter()
                     .find(|u| u.uuid == preview.ban_user_uuid)
@@ -133,10 +130,8 @@ impl Logic {
                             .collect(),
                     },
                 };
-                task_session.push(wire::answer(id, A::BanIpPreviewAnswer(answer)));
-            }) {
-                session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
-            }
+                Ok(A::BanIpPreviewAnswer(answer))
+            });
             return;
         }
         let answer = match q {
@@ -238,80 +233,63 @@ impl Logic {
             | Q::DeleteRecordingQuery(_)
             | Q::GetSignedUrlQuery(_) => {
                 // S3 calls: off the message loop, the answer pushed when it comes.
-                let (app, task_session, uuid) = (self.app.clone(), session.clone(), session.info.user_uuid.clone());
-                if !try_spawn_query_task(&mut self.query_tasks, async move {
-                    let answer: Result<A, String> = match q {
-                        Q::GetRecordingsQuery(_) => crate::recordings::list(&app.config, &uuid)
+                let config = self.app.config.clone();
+                let uuid = session.info.user_uuid.clone();
+                self.spawn_answer(id, async move {
+                    match q {
+                        Q::GetRecordingsQuery(_) => crate::recordings::list(&config, &uuid)
                             .await
                             .map(|recordings| A::GetRecordingsAnswer(pb::GetRecordingsAnswer { recordings })),
                         Q::GetRecordingThumbnailsQuery(t) => {
-                            crate::recordings::thumbnails(&app.config, &uuid, &t.base_filename)
+                            crate::recordings::thumbnails(&config, &uuid, &t.base_filename)
                                 .await
                                 .map(|urls| A::GetRecordingThumbnailsAnswer(pb::GetRecordingThumbnailsAnswer { urls }))
                         }
                         Q::DeleteRecordingQuery(d) => {
-                            let success = crate::recordings::delete(&app.config, &uuid, &d.recording_id).await;
+                            let success = crate::recordings::delete(&config, &uuid, &d.recording_id).await;
                             Ok(A::DeleteRecordingAnswer(pb::DeleteRecordingAnswer { success, error_message: None }))
                         }
-                        Q::GetSignedUrlQuery(g) => crate::recordings::signed_url(&app.config, &uuid, &g.key)
+                        Q::GetSignedUrlQuery(g) => crate::recordings::signed_url(&config, &uuid, &g.key)
                             .await
                             .map(|signed_url| A::GetSignedUrlAnswer(pb::GetSignedUrlAnswer { signed_url })),
                         _ => unreachable!("recording queries only"),
-                    };
-                    task_session.push(match answer {
-                        Ok(a) => wire::answer(id, a),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "recording query failed");
-                            wire::answer_error(id, e)
-                        }
-                    });
-                }) {
-                    session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
-                }
+                    }
+                    .inspect_err(|error| tracing::warn!(%error, "recording query failed"))
+                });
                 return;
             }
             // Asking the site takes up to 5 s: not on this session's message loop.
             Q::EmbeddableWebsiteQuery(q) => {
                 let config = self.app.config.clone();
-                let task_session = session.clone();
-                if !try_spawn_query_task(&mut self.query_tasks, async move {
-                    let whitelist = config.raw.get("EMBEDDED_DOMAINS_WHITELIST").cloned().unwrap_or_default();
-                    let answer = crate::embed::check(q.url, &whitelist, &config.front_url).await;
-                    task_session.push(wire::answer(id, A::EmbeddableWebsiteAnswer(answer)));
-                }) {
-                    session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
-                }
+                self.spawn_answer(id, async move {
+                    let whitelist = config.raw.get("EMBEDDED_DOMAINS_WHITELIST").map_or("", String::as_str);
+                    Ok(A::EmbeddableWebsiteAnswer(crate::embed::check(q.url, whitelist, &config.front_url).await))
+                });
                 return;
             }
-            Q::RoomsFromSameWorldQuery(_) => match local_world_rooms(&self.app, &session.info.room_id).await {
-                Ok(room_descriptions) => {
-                    A::RoomsFromSameWorldAnswer(pb::RoomsFromSameWorldAnswer { room_descriptions })
-                }
-                Err(error) => {
-                    session.push(wire::answer_error(id, error));
-                    return;
-                }
-            },
-            // The token map-storage asks for a private file (pusher handleMapStorageJwtQuery): valid 1 h.
+            Q::RoomsFromSameWorldQuery(_) => {
+                let app = self.app.clone();
+                self.spawn_answer(id, async move {
+                    let room_descriptions = local_world_rooms(&app, &session.info.room_id).await?;
+                    Ok(A::RoomsFromSameWorldAnswer(pb::RoomsFromSameWorldAnswer { room_descriptions }))
+                });
+                return;
+            }
             Q::MapStorageJwtQuery(_) => {
-                let info = &self.parts_session.info;
-                let wam_url = match &self.app.admin {
-                    // The admin's map details (A2); empty for a redirection or an error.
-                    Some(admin) => admin.map_details(&info.room_id, None, None).await["wamUrl"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    None => {
-                        let base = self.app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();
-                        crate::local_admin::wam_path(&info.room_id)
-                            .map_or_else(String::new, |rest| format!("{base}/{rest}"))
-                    }
-                };
-                let claims =
-                    serde_json::json!({"wamUrl": wam_url, "tags": info.tags, "exp": crate::jwt::now_secs() + 3600});
-                A::MapStorageJwtAnswer(pb::MapStorageJwtAnswer {
-                    jwt: crate::jwt::sign(&self.app.config.secret_key, &claims),
-                })
+                let app = self.app.clone();
+                self.spawn_answer(id, async move {
+                    let info = &session.info;
+                    let details = crate::room_map::details(&app, &info.room_id).await;
+                    let claims = serde_json::json!({
+                        "wamUrl": details["wamUrl"].as_str().unwrap_or_default(),
+                        "tags": info.tags,
+                        "exp": crate::jwt::now_secs() + 3600,
+                    });
+                    Ok(A::MapStorageJwtAnswer(pb::MapStorageJwtAnswer {
+                        jwt: crate::jwt::sign(&app.config.secret_key, &claims),
+                    }))
+                });
+                return;
             }
             Q::EnterChatRoomAreaQuery(q) => {
                 self.enter_chat_room_area(id, q.room_id);

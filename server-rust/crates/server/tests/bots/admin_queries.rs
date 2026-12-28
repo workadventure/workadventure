@@ -685,3 +685,90 @@ async fn a_cdn_alone_signs_owned_recordings_without_enabling_storage_operations(
     assert!(matches!(ask(&mut client,&mut inbox,delete).await,Answer::DeleteRecordingAnswer(a) if !a.success));
     client.close().await;
 }
+
+#[tokio::test]
+async fn malformed_embeds_are_unreachable_but_local_sites_stay_client_side() {
+    let server = crate::harness::start().await;
+    let (mut client, mut inbox) =
+        bot(&server, "http://play.test/_/global/maps.test/embed.json", "Alice", 100, 100).await;
+    for (url, reachable) in [("not a URL", false), ("https://", false), ("http://127.0.0.1:1/", true)] {
+        let query = Q::EmbeddableWebsiteQuery(pb::EmbeddableWebsiteQuery { url: url.into() });
+        let Answer::EmbeddableWebsiteAnswer(answer) = ask(&mut client, &mut inbox, query).await else {
+            panic!("expected embed answer")
+        };
+        assert_eq!(answer.url, url);
+        assert_eq!((answer.state, answer.embeddable), (reachable, reachable));
+        assert_eq!(answer.message.as_deref(), (!reachable).then_some("URL is not reachable"));
+    }
+}
+
+#[tokio::test]
+async fn map_storage_token_generation_does_not_hold_up_the_session() {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    let requested = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let pending = requested.clone();
+    let gate = release.clone();
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let active = hold.clone();
+    let endpoint = serve_with_admin(Router::new().route(
+        "/api/map",
+        get(move || {
+            let pending = pending.clone();
+            let gate = gate.clone();
+            let block = active.load(std::sync::atomic::Ordering::Relaxed);
+            async move {
+                if block {
+                    pending.notify_one();
+                    gate.notified().await;
+                    Json(json!({"group":"acme","wamUrl":"https://maps.test/board.wam"}))
+                } else {
+                    Json(json!({"group":"acme","mapUrl":"http://maps.test/m.json"}))
+                }
+            }
+        }),
+    ))
+    .await;
+    let (mut client, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+    hold.store(true, std::sync::atomic::Ordering::Relaxed);
+    let before = wa_server::jwt::now_secs();
+    let id = client.query(Q::MapStorageJwtQuery(pb::MapStorageJwtQuery {})).await.unwrap();
+    tokio::time::timeout(WAIT, requested.notified()).await.unwrap();
+    let next = client.query(ice_query()).await.unwrap();
+    let response = inbox.expect(std::time::Duration::from_secs(2), answer_to(next)).await;
+    release.notify_one();
+    assert!(matches!(response.unwrap(), Answer::IceServersAnswer(_)));
+    let Answer::MapStorageJwtAnswer(answer) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+        panic!("missing storage token")
+    };
+    let claims = wa_server::jwt::open("test", &answer.jwt).unwrap();
+    assert_eq!(claims["wamUrl"], "https://maps.test/board.wam");
+    assert_eq!(claims["tags"], json!(["admin"]));
+    assert!((before + 3600..=wa_server::jwt::now_secs() + 3600).contains(&claims["exp"].as_u64().unwrap()));
+}
+
+#[tokio::test]
+async fn same_world_wam_url_may_be_omitted_but_not_null() {
+    for invalid in [false, true] {
+        let endpoint = serve_with_admin(Router::new().route(
+            "/api/room/sameWorld",
+            get(move || async move {
+                let mut room = json!({"roomUrl":"./board","description":null});
+                if invalid {
+                    room["wamUrl"] = Value::Null;
+                }
+                Json(json!([room]))
+            }),
+        ))
+        .await;
+        let (mut client, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+        let reply = ask(&mut client, &mut inbox, Q::RoomsFromSameWorldQuery(pb::RoomsFromSameWorldQuery {})).await;
+        if invalid {
+            assert!(matches!(reply, Answer::Error(_)), "{reply:?}");
+        } else {
+            let Answer::RoomsFromSameWorldAnswer(rooms) = reply else { panic!("missing room list") };
+            assert_eq!(rooms.room_descriptions[0].wam_url, None);
+        }
+    }
+}
