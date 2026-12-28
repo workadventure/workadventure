@@ -665,13 +665,14 @@ fn resume_request(server: &str) -> impl Fn(Option<u32>) -> tokio_tungstenite::tu
 }
 
 #[tokio::test]
-async fn player_events_require_a_join_and_never_impersonate_the_room_api() {
+async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assigned_identity() {
     use futures_util::{SinkExt, StreamExt};
     use pb::{answer_message::Answer, client_to_server_message::Message as M};
     use prost::Message as _;
     use tokio_tungstenite::tungstenite::Message as Ws;
 
-    let server = start().await;
+    let (server, _) =
+        start_with(&[("SECRET_KEY", "test"), ("JITSI_URL", "meet.test"), ("SECRET_JITSI_KEY", "conference")]).await;
     let (_observer, mut observer) = bot(&server, RESUME_ROOM, "Observer", 300, 100).await;
     let (socket, _) = tokio_tungstenite::connect_async(resume_request(&server)(None)).await.unwrap();
     let (mut sink, stream) = socket.split();
@@ -699,9 +700,18 @@ async fn player_events_require_a_join_and_never_impersonate_the_room_api() {
     sink.send(frame(1, event(1, "before"))).await.unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(1)).await.unwrap(), Answer::Error(_)));
 
-    // Pipeline Join and the next event without waiting for RoomJoined.
+    let conference = |id| {
+        M::QueryMessage(pb::QueryMessage {
+            id,
+            query: Some(pb::query_message::Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })),
+        })
+    };
+    sink.send(frame(2, conference(3))).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(3)).await.unwrap(), Answer::Error(_)));
+
+    // Pipeline Join and both queries without waiting for RoomJoined.
     sink.feed(frame(
-        2,
+        3,
         M::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
             position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
             viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
@@ -711,7 +721,8 @@ async fn player_events_require_a_join_and_never_impersonate_the_room_api() {
     ))
     .await
     .unwrap();
-    sink.send(frame(3, event(2, "after"))).await.unwrap();
+    sink.feed(frame(4, conference(4))).await.unwrap();
+    sink.send(frame(5, event(2, "after"))).await.unwrap();
     let sender = inbox
         .expect(WAIT, |m| match m {
             Incoming::Top(Top::RoomJoinedMessage(join)) => Some(join.current_user_id),
@@ -720,6 +731,12 @@ async fn player_events_require_a_join_and_never_impersonate_the_room_api() {
         .await
         .unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(2)).await.unwrap(), Answer::SendEventAnswer(_)));
+    let Answer::JitsiJwtAnswer(reply) = inbox.expect(WAIT, answer_to(4)).await.unwrap() else {
+        panic!("pipelined conference query lost the pending join");
+    };
+    let claims = wa_server::jwt::open("conference", &reply.jwt).unwrap();
+    assert_eq!(claims["context"]["user"]["id"], sender);
+    assert_eq!(claims["context"]["user"]["name"], "Alice");
     for recipient in [&mut inbox, &mut observer] {
         let first = recipient
             .expect(WAIT, |m| match m {

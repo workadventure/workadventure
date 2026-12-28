@@ -70,6 +70,11 @@ async fn moderator(
     if let Some(tag) = &current.jitsi_tag {
         return !tag.is_empty() && info.tags.contains(tag);
     }
+    if let (Some(snapshot), Some(room_map::MapSource::Remote(url))) = (&details.tags, &current.source)
+        && &snapshot.url == url
+    {
+        return snapshot.rules.tag(meeting, jitsi).map_or(!jitsi, |tag| !tag.is_empty() && info.tags.contains(tag));
+    }
     let Ok(map) = room_map::load_tmj(app, current.source.as_ref()).await else {
         let _ = actor.send(super::RoomCmd::MeetingMapUnavailable { version: details.version, provider }).await;
         return false;
@@ -108,18 +113,20 @@ fn jitsi_token(
 pub(super) async fn answer(
     app: &AppState,
     room: super::RoomHandle,
-    info: &SessionInfo,
-    user: i32,
+    session: &crate::session::Session,
     name: &str,
     query: Query,
 ) -> Result<Answer, &'static str> {
     let (tx, rx) = tokio::sync::oneshot::channel();
+    let info = &session.info;
     let jitsi_room = match &query {
         Query::JitsiJwtQuery(q) if !info.tags.iter().any(|t| t == "admin") => Some(q.jitsi_room.clone()),
         _ => None,
     };
     room.send(super::RoomCmd::MeetingDetails { jitsi_room, reply: tx }).await.map_err(|_| "Room closed")?;
     let details = rx.await.map_err(|_| "Room closed")?;
+    // The room processes MeetingDetails after the pending Join in the same mailbox.
+    let user = session.user_id().ok_or("Not joined")?;
     if app.admin.is_some() && details.settings.get("group").is_none() {
         return Err("Could not load meeting settings");
     }

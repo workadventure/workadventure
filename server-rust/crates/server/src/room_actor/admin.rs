@@ -65,7 +65,12 @@ impl RoomActor {
             }
             RoomCmd::MeetingDetails { jitsi_room, reply } => {
                 let current = self.meeting_map(jitsi_room.as_deref());
-                let _ = reply.send(MeetingDetails { version: self.version, settings: self.details.clone(), current });
+                let _ = reply.send(MeetingDetails {
+                    tags: self.meeting_tags.clone(),
+                    version: self.version,
+                    settings: self.details.clone(),
+                    current,
+                });
             }
             RoomCmd::MeetingMapUnavailable { version, provider } => {
                 // Concurrent joins report the same outage. Ignore late results from an earlier map.
@@ -156,6 +161,7 @@ impl RoomActor {
             Ok(RefreshStep::Metadata { details, reload }) => {
                 if apply_variable_reload(
                     self.map_epoch,
+                    &mut self.meeting_tags,
                     &mut self.variable_source,
                     &mut self.room_vars,
                     &mut self.map_warning,

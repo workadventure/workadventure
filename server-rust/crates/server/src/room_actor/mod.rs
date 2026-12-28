@@ -76,6 +76,7 @@ pub enum MeetingProvider {
 
 /// Settings and the requested meeting's WAM override from the same room snapshot.
 pub struct MeetingDetails {
+    pub(crate) tags: Option<Arc<RemoteMeetingTags>>,
     pub(crate) version: i32,
     pub(crate) settings: serde_json::Value,
     pub(crate) current: Option<MeetingMap>,
@@ -327,7 +328,15 @@ struct MapEpoch(u64);
 // Dropping the actor or replacing a map cancels its outstanding Redis read.
 type RedisRecovery = JoinSet<HashMap<String, String>>;
 
+// Retain only conference rules from the remote map already loaded for room variables.
+// Local storage files can change independently of an Admin refresh.
+pub(crate) struct RemoteMeetingTags {
+    pub(crate) url: reqwest::Url,
+    pub(crate) rules: wa_core::wam::MeetingTags,
+}
+
 struct VariableReload {
+    meeting_tags: Option<Arc<RemoteMeetingTags>>,
     source: Option<room_map::MapSource>,
     epoch: MapEpoch,
     defs: room_map::Defs,
@@ -337,7 +346,17 @@ struct VariableReload {
 
 impl VariableReload {
     async fn load(app: &AppState, url: &str, epoch: MapEpoch, source: Option<room_map::MapSource>) -> Self {
-        let defs = room_map::load_tmj(app, source.as_ref()).await.and_then(|map| wa_core::variables::from_tmj(&map));
+        let map = room_map::load_tmj(app, source.as_ref()).await;
+        let meeting_tags = match (&source, &map) {
+            (Some(room_map::MapSource::Remote(remote)), Ok(map)) if map["layers"].is_array() => {
+                Some(Arc::new(RemoteMeetingTags {
+                    url: remote.clone(),
+                    rules: wa_core::wam::MeetingTags::from_tmj(map, url),
+                }))
+            }
+            _ => None,
+        };
+        let defs = map.and_then(|map| wa_core::variables::from_tmj(&map));
         let snapshot = if defs.as_ref().is_ok_and(|vars| vars.iter().any(|v| v.persist)) {
             app.redis.room_snapshot(url).await
         } else {
@@ -359,12 +378,13 @@ impl VariableReload {
                 }
             });
         }
-        Self { source, epoch, defs, saved: snapshot.values, redis_recovery }
+        Self { meeting_tags, source, epoch, defs, saved: snapshot.values, redis_recovery }
     }
 }
 
 fn apply_variable_reload(
     current_epoch: MapEpoch,
+    meeting_tags: &mut Option<Arc<RemoteMeetingTags>>,
     current_source: &mut Option<room_map::MapSource>,
     room_vars: &mut RoomVariables,
     map_warning: &mut Option<&'static str>,
@@ -374,6 +394,7 @@ fn apply_variable_reload(
     if reload.epoch != current_epoch {
         return false;
     }
+    *meeting_tags = reload.meeting_tags;
     *map_warning = reload.defs.as_ref().err().copied();
     if let Ok(defs) = reload.defs {
         if *current_source != reload.source {
@@ -479,6 +500,7 @@ struct RoomActor {
     url: String,
     map: Option<MapFile>,
     map_epoch: MapEpoch,
+    meeting_tags: Option<Arc<RemoteMeetingTags>>,
     variable_source: Option<room_map::MapSource>,
     room_vars: RoomVariables,
     map_warning: Option<&'static str>,
@@ -522,7 +544,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
     let source =
         room_map::source(&app.config, &details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
-    let VariableReload { source, defs, saved, redis_recovery, .. } =
+    let VariableReload { meeting_tags, source, defs, saved, redis_recovery, .. } =
         VariableReload::load(&app, &url, MapEpoch(0), source).await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
     room_vars.restore(saved);
@@ -555,6 +577,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         url,
         map,
         map_epoch: MapEpoch(0),
+        meeting_tags,
         variable_source: source,
         room_vars,
         map_warning,
@@ -627,7 +650,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 match result {
                     Ok(reload) => {
                         if apply_variable_reload(
-                            a.map_epoch, &mut a.variable_source, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
+                            a.map_epoch, &mut a.meeting_tags, &mut a.variable_source, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
                         ) {
                             a.vars_loaded = std::time::Instant::now();
                             a.flush_retries();
@@ -1066,13 +1089,22 @@ mod variable_reload_tests {
         let mut active = RedisRecovery::new();
         let source = || Some(room_map::MapSource::Storage("hall.tmj".into()));
         let reload = VariableReload {
+            meeting_tags: None,
             source: source(),
             epoch: MapEpoch(1),
             defs: Ok(defs),
             saved: HashMap::from([("pending".into(), "1".into())]),
             redis_recovery: recovery,
         };
-        assert!(apply_variable_reload(MapEpoch(1), &mut source(), &mut vars, &mut None, &mut active, reload));
+        assert!(apply_variable_reload(
+            MapEpoch(1),
+            &mut None,
+            &mut source(),
+            &mut vars,
+            &mut None,
+            &mut active,
+            reload
+        ));
         assert_eq!(vars.get("door"), Some("true"));
         assert_eq!(vars.get("cleared"), Some("true"));
         assert_eq!(vars.get("secret"), None, "a changed ACL cannot carry the previous value forward");
@@ -1101,6 +1133,7 @@ mod variable_reload_tests {
             ]}
         ]}]});
         let reload = VariableReload {
+            meeting_tags: None,
             source: None,
             epoch: MapEpoch(1),
             defs: wa_core::variables::from_tmj(&map),
@@ -1110,6 +1143,7 @@ mod variable_reload_tests {
         let mut warning = None;
         assert!(apply_variable_reload(
             MapEpoch(1),
+            &mut None,
             &mut None,
             &mut vars,
             &mut warning,
@@ -1129,10 +1163,12 @@ mod variable_reload_tests {
         let applied = apply_variable_reload(
             MapEpoch(2),
             &mut None,
+            &mut None,
             &mut room_vars,
             &mut map_warning,
             &mut RedisRecovery::new(),
             VariableReload {
+                meeting_tags: None,
                 source: None,
                 epoch: MapEpoch(1),
                 defs: Ok(vec![variable("staleMapOnly")]),
@@ -1185,6 +1221,7 @@ mod refresh_load_tests {
             url,
             map: Some(map),
             map_epoch: MapEpoch(1),
+            meeting_tags: None,
             variable_source: None,
             room_vars: RoomVariables::new(None),
             map_warning: None,

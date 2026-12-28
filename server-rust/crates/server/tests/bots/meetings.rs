@@ -101,7 +101,7 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
 }
 
 #[tokio::test]
-async fn a_joined_room_keeps_its_conference_settings_during_an_admin_outage() {
+async fn a_joined_room_reuses_conference_settings_and_tags_until_refresh() {
     use axum::{Json, Router, http::StatusCode, routing::get};
     use serde_json::json;
     use std::sync::{
@@ -115,19 +115,44 @@ async fn a_joined_room_keeps_its_conference_settings_during_an_admin_outage() {
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let settings = json!({"group":"tenant","mapUrl":"http://127.0.0.1/map.json","thirdParty":{
+    let settings = json!({"group":"tenant","mapUrl":format!("{base}/board.tmj"),"thirdParty":{
         "jitsi":{"url":"meet.test","secret":"tenant-key"},
         "bbb":{"url":base,"secret":"bbb-key"}
     }});
     let requests = Arc::new(AtomicUsize::new(0));
     let seen = requests.clone();
+    let map_reads = Arc::new(AtomicUsize::new(0));
+    let reads = map_reads.clone();
+    let refreshed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let new_version = refreshed.clone();
+    let admin_available = refreshed.clone();
     let admin = Router::new()
+        .route(
+            "/board.tmj",
+            get(move || {
+                let first = reads.fetch_add(1, Ordering::SeqCst) == 0;
+                let refreshed = new_version.load(Ordering::SeqCst);
+                async move {
+                    if !first && !refreshed {
+                        return Err(StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                    let tag = if refreshed { "teachers" } else { "hosts" };
+                    let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
+                    map["layers"][0]["objects"] = json!([{"class":"area","properties":[
+                        {"name":"jitsiRoom","value":"board"},{"name":"jitsiNoPrefix","value":true},
+                        {"name":"jitsiRoomAdminTag","value":tag},{"name":"bbbMeeting","value":"board"},
+                        {"name":"bbbMeetingAdminTag","value":tag}
+                    ]}]);
+                    Ok(Json(map))
+                }
+            }),
+        )
         .route("/api/create", get(|| async { "<response><returncode>SUCCESS</returncode></response>" }))
         .route(
             "/api/room/access",
             get(|| async {
                 Json(json!({
-                    "status":"ok","email":null,"userUuid":"alice","tags":["admin"],"visitCardUrl":null,
+                    "status":"ok","email":null,"userUuid":"alice","tags":["hosts"],"visitCardUrl":null,
                     "isCharacterTexturesValid":true,"characterTextures":[],"isCompanionTextureValid":true,
                     "world":"tenant","userRoomToken":"","canEdit":false
                 }))
@@ -138,14 +163,23 @@ async fn a_joined_room_keeps_its_conference_settings_during_an_admin_outage() {
             get(move || {
                 let count = seen.fetch_add(1, Ordering::SeqCst);
                 let settings = settings.clone();
-                async move { if count == 0 { Ok(Json(settings)) } else { Err(StatusCode::SERVICE_UNAVAILABLE) } }
+                let available = admin_available.load(Ordering::SeqCst);
+                async move {
+                    if count == 0 || available { Ok(Json(settings)) } else { Err(StatusCode::SERVICE_UNAVAILABLE) }
+                }
             }),
         );
     let admin_task = tokio::spawn(async move { axum::serve(listener, admin).await });
-    let mut state = AppState::new(Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap());
+    let mut state = AppState::new(
+        Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("STORE_VARIABLES_FOR_LOCAL_MAPS".into(), "true".into())].into(),
+        ))
+        .unwrap(),
+    );
     state.admin = Some(AdminApi::with(&base, "fixture", json!({}), state.http.clone()));
     let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", play.local_addr().unwrap());
+    let rooms = state.rooms.clone();
     let server = tokio::spawn(async move { axum::serve(play, wa_server::router(state)).await });
     let (mut client, mut inbox) = bot(&endpoint, "http://play.test/@/org/world/room", "Alice", 100, 100).await;
     let jitsi = client.query(Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })).await.unwrap();
@@ -166,6 +200,17 @@ async fn a_joined_room_keeps_its_conference_settings_during_an_admin_outage() {
     };
     assert!(reply.client_url.starts_with(&format!("{base}/api/join?")));
     assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert_eq!(map_reads.load(Ordering::SeqCst), 1);
+    refreshed.store(true, Ordering::SeqCst);
+    let actor = rooms.get("http://play.test/@/org/world/room").unwrap();
+    actor.send(RoomCmd::Refresh).await.unwrap();
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    let id = client.query(Query::JitsiJwtQuery(pb::JitsiJwtQuery { jitsi_room: "board".into() })).await.unwrap();
+    let Answer::JitsiJwtAnswer(reply) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+        panic!("expected refreshed Jitsi settings")
+    };
+    assert_eq!(wa_server::jwt::open("tenant-key", &reply.jwt).unwrap()["moderator"], false);
+    assert_eq!(map_reads.load(Ordering::SeqCst), 2);
     client.close().await;
     server.abort();
     admin_task.abort();

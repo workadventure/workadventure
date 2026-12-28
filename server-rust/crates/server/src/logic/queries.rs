@@ -172,14 +172,14 @@ impl Logic {
                 A::IceServersAnswer(pb::IceServersAnswer { ice_servers })
             }
             Q::JitsiJwtQuery(_) | Q::JoinBbbMeetingQuery(_) => {
-                let (Some(user), Some(room)) = (session.user_id(), self.room.clone()) else {
+                let Some(room) = self.room.clone().filter(|_| self.joined) else {
                     session.push(wire::answer_error(id, "Not joined"));
                     return;
                 };
                 let app = self.app.clone();
                 let name = self.name.clone();
                 self.spawn_answer(id, cancellable, async move {
-                    meetings::answer(&app, room, &session.info, user, &name, q).await.map_err(str::to_owned)
+                    meetings::answer(&app, room, &session, &name, q).await.map_err(str::to_owned)
                 });
                 return;
             }

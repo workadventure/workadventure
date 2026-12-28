@@ -826,47 +826,67 @@ fn matches_jitsi(name: &str, no_prefix: bool, room: &str, meeting: &str) -> bool
     if no_prefix { slugify(name) == meeting } else { slugify_jitsi_room_name(name, room) == meeting }
 }
 
-/// ModeratorTagFinder registers layers, tiles, then WAM items. Search backwards because the last match wins.
+/// Tiled moderator rules, in registration order. Later layers and then tiles override earlier tags.
+#[derive(Default)]
+pub struct MeetingTags {
+    jitsi: HashMap<String, String>,
+    bbb: HashMap<String, String>,
+}
+
+impl MeetingTags {
+    pub fn from_tmj(map: &Value, room: &str) -> Self {
+        fn items(value: &Value) -> &[Value] {
+            value.as_array().map_or(&[], Vec::as_slice)
+        }
+        fn layers(list: &[Value], register: &mut impl FnMut(&Value)) {
+            for layer in list {
+                match layer["type"].as_str() {
+                    Some("group") => layers(items(&layer["layers"]), register),
+                    Some("tilelayer") => register(layer),
+                    Some("objectgroup") => {
+                        for area in items(&layer["objects"]) {
+                            if area["class"] == "area" || area["type"] == "area" {
+                                register(area)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut tags = Self::default();
+        let mut register = |item: &Value| {
+            let props = items(&item["properties"]);
+            let string = |name: &str| {
+                props.iter().rev().find_map(|p| if p["name"] == name { p["value"].as_str() } else { None })
+            };
+            if let (Some(name), Some(tag)) = (string("jitsiRoom"), string("jitsiRoomAdminTag")) {
+                // In Tiled, even false counts as present. WAM uses the boolean value.
+                let no_prefix = props.iter().any(|p| p["name"] == "jitsiNoPrefix" && p.get("value").is_some());
+                let id = if no_prefix { slugify(name) } else { slugify_jitsi_room_name(name, room) };
+                tags.jitsi.insert(id, tag.to_owned());
+            }
+            if let (Some(name), Some(tag)) = (string("bbbMeeting"), string("bbbMeetingAdminTag")) {
+                tags.bbb.insert(name.to_owned(), tag.to_owned());
+            }
+        };
+        layers(items(&map["layers"]), &mut register);
+        for tileset in items(&map["tilesets"]) {
+            for tile in items(&tileset["tiles"]) {
+                register(tile)
+            }
+        }
+        tags
+    }
+
+    pub fn tag(&self, meeting: &str, jitsi: bool) -> Option<&String> {
+        if jitsi { self.jitsi.get(meeting) } else { self.bbb.get(meeting) }
+    }
+}
+
 pub fn meeting_tag(map: &Value, wam: Option<&Wam>, room: &str, meeting: &str, jitsi: bool) -> Option<String> {
-    fn items(value: &Value) -> &[Value] {
-        value.as_array().map_or(&[], Vec::as_slice)
-    }
-
-    fn layers(list: &[Value], lookup: &impl Fn(&Value) -> Option<String>) -> Option<String> {
-        list.iter().rev().find_map(|layer| match layer["type"].as_str()? {
-            "group" => layers(items(&layer["layers"]), lookup),
-            "tilelayer" => lookup(layer),
-            "objectgroup" => items(&layer["objects"])
-                .iter()
-                .rev()
-                .filter(|object| object["class"] == "area" || object["type"] == "area")
-                .find_map(lookup),
-            _ => None,
-        })
-    }
-
     if jitsi && let Some(tag) = wam.and_then(|w| w.jitsi_room_admin_tag(room, meeting)) {
         return Some(tag);
     }
-
-    let lookup = |item: &Value| {
-        let props = items(&item["properties"]);
-        let string =
-            |name: &str| props.iter().rev().find_map(|p| if p["name"] == name { p["value"].as_str() } else { None });
-        if jitsi {
-            // In Tiled, even false counts as present. WAM uses the boolean value.
-            let no_prefix = props.iter().any(|p| p["name"] == "jitsiNoPrefix" && p.get("value").is_some());
-            if matches_jitsi(string("jitsiRoom")?, no_prefix, room, meeting) {
-                return string("jitsiRoomAdminTag").map(str::to_owned);
-            }
-        } else if string("bbbMeeting")? == meeting {
-            return string("bbbMeetingAdminTag").map(str::to_owned);
-        }
-        None
-    };
-    items(&map["tilesets"])
-        .iter()
-        .rev()
-        .find_map(|tileset| items(&tileset["tiles"]).iter().rev().find_map(&lookup))
-        .or_else(|| layers(items(&map["layers"]), &lookup))
+    MeetingTags::from_tmj(map, room).tag(meeting, jitsi).cloned()
 }
