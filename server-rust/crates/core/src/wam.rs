@@ -780,7 +780,8 @@ pub fn slugify(value: &str) -> String {
     let plain: String = value.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
     let kept: String = plain
         .to_lowercase()
-        .trim()
+        // ECMAScript trim includes the byte order mark and excludes NEXT LINE.
+        .trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
         .chars()
         .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | ' '))
         .collect();

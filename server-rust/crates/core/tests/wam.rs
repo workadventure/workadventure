@@ -356,3 +356,15 @@ fn a_matrix_update_cannot_hide_invalid_server_data_behind_a_saved_room() {
     assert!(w.apply("invalid", edit, ADMIN).unwrap_err().contains("serverData"));
     assert_eq!(w.to_json(), before);
 }
+
+#[test]
+fn jitsi_moderation_uses_browser_whitespace_rules() {
+    use wa_core::wam::slugify;
+    let name = "Board \u{feff}";
+    assert_eq!(slugify(name), "board");
+    assert_eq!(slugify("Board \u{85}"), "board-");
+    let file = wam(json!({"version":"2.1.0","mapUrl":"./room.tmj","entityCollections":[],
+        "areas":[{"id":"a","properties":[{"type":"jitsiRoomProperty","roomName":name,"noPrefix":true,"jitsiRoomAdminTag":"chair"}]}]
+    }));
+    assert_eq!(file.jitsi_room_admin_tag("room", "board").as_deref(), Some("chair"));
+}
