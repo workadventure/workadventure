@@ -277,13 +277,6 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
     "ok".into_response()
 }
 
-#[derive(serde::Deserialize)]
-struct EgressQuery {
-    space: Option<String>,
-    #[serde(rename = "recordingSessionId")]
-    recording_session_id: Option<String>,
-}
-
 /// Verify delayed webhooks against the credentials retained when the recording started.
 fn egress_after_space_teardown(state: &AppState, space: &str, session_id: &str, auth: &str, body: &[u8]) -> StatusCode {
     crate::space_actor::recording_webhook(state, space, session_id, auth, body).err().unwrap_or(StatusCode::NO_CONTENT)
@@ -292,21 +285,25 @@ fn egress_after_space_teardown(state: &AppState, space: &str, session_id: &str, 
 async fn egress_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
-    axum::extract::Query(q): axum::extract::Query<EgressQuery>,
-    body: axum::body::Bytes,
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
+    body: axum::body::Body,
 ) -> Response {
-    let (Some(space), Some(session_id)) =
-        (q.space.filter(|s| !s.is_empty()), q.recording_session_id.filter(|s| !s.is_empty()))
-    else {
-        return (StatusCode::BAD_REQUEST, "space and recordingSessionId are required").into_response();
+    let body = match crate::request_body::webhook_bytes(&headers, body).await {
+        Ok(body) => body,
+        Err(response) => return response,
     };
-    let webhook_json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/webhook+json"));
-    if !webhook_json || body.is_empty() {
+    let pairs = crate::front::query_pairs(q.as_deref());
+    let mut query = ScalarQuery::new(&pairs);
+    let space = query.nonempty("space");
+    let session_id = query.nonempty("recordingSessionId");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
+    let Some(body) = body else {
         return (StatusCode::BAD_REQUEST, "Invalid request body").into_response();
+    };
+    if body.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Missing webhook body").into_response();
     }
     let auth = headers
         .get(header::AUTHORIZATION)
@@ -316,22 +313,22 @@ async fn egress_webhook(
         .to_owned();
     tracing::info!(%space, %session_id, "egress webhook");
     // The space checks it, with the credentials it records with (the admin's, per world, or the server's).
-    let Some(actor) = state.spaces.get(&space) else {
-        return egress_after_space_teardown(&state, &space, &session_id, &auth, &body).into_response();
+    let Some(actor) = state.spaces.get(space) else {
+        return egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response();
     };
     let (reply, answer) = tokio::sync::oneshot::channel();
     let cmd = crate::space_actor::SpaceCmd::Egress {
-        session_id: session_id.clone(),
+        session_id: session_id.to_owned(),
         auth: auth.clone(),
         body: body.clone(),
         reply,
     };
     if actor.send(cmd).await.is_err() {
-        return egress_after_space_teardown(&state, &space, &session_id, &auth, &body).into_response();
+        return egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response();
     }
     match answer.await {
         Ok(status) => status.into_response(),
-        Err(_) => egress_after_space_teardown(&state, &space, &session_id, &auth, &body).into_response(),
+        Err(_) => egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response(),
     }
 }
 
@@ -534,14 +531,9 @@ mod tests {
         let authorization = sign(BODY);
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {authorization}")).unwrap());
-        let query = || {
-            axum::extract::Query(EgressQuery {
-                space: Some("space-1".into()),
-                recording_session_id: Some("session-1".into()),
-            })
-        };
+        let query = || axum::extract::RawQuery(Some("space=space-1&recordingSessionId=session-1".into()));
         let invalid =
-            egress_webhook(State(state.clone()), headers.clone(), query(), axum::body::Bytes::from_static(BODY)).await;
+            egress_webhook(State(state.clone()), headers.clone(), query(), axum::body::Body::from(BODY)).await;
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
         assert_eq!(state.recording_webhooks.len(), 1);
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/webhook+json; charset=utf-8"));
@@ -549,7 +541,7 @@ mod tests {
         let (done, listener) = tokio::sync::oneshot::channel();
         let mut drain = std::pin::pin!(state_after_webhook.drain_recordings_after(listener));
         assert!(drain.as_mut().now_or_never().is_none());
-        let response = egress_webhook(State(state), headers, query(), axum::body::Bytes::from_static(BODY)).await;
+        let response = egress_webhook(State(state), headers, query(), axum::body::Body::from(BODY)).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
         done.send(()).unwrap();

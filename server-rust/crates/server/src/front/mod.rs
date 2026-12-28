@@ -72,11 +72,13 @@ impl<'a> ScalarQuery<'a> {
         })
     }
 
-    pub(crate) fn nonempty(&mut self, key: &str) {
+    pub(crate) fn nonempty(&mut self, key: &str) -> &'a str {
         let previous = self.errors.len();
-        if self.required(key).is_empty() && self.errors.len() == previous {
+        let value = self.required(key);
+        if value.is_empty() && self.errors.len() == previous {
             self.errors.push(format!("Parameter {key}: String must contain at least 1 character(s)"));
         }
+        value
     }
 
     pub(crate) fn finish(self) -> Result<(), Vec<String>> {

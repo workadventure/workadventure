@@ -5,6 +5,66 @@ use tokio::sync::mpsc;
 use wa_proto::messages::{answer_message::Answer, private_space_event::Event, space_state_query::Query};
 use wa_server::jwt::{Claims, create};
 
+fn gzip(input: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    flate2::read::GzEncoder::new(input, flate2::Compression::fast()).read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn webhook_query_reports_all_missing_empty_and_repeated_fields() {
+    let endpoint = format!("{}/livekit/egress/webhook", start().await);
+    let http = reqwest::Client::new();
+    for (query, expected) in [
+        ("", ["Parameter space: Required", "Parameter recordingSessionId: Required"]),
+        (
+            "?space=&recordingSessionId=",
+            [
+                "Parameter space: String must contain at least 1 character(s)",
+                "Parameter recordingSessionId: String must contain at least 1 character(s)",
+            ],
+        ),
+        (
+            "?space=&space=b&recordingSessionId=a&recordingSessionId=b",
+            [
+                "Parameter space: Expected string, received array",
+                "Parameter recordingSessionId: Expected string, received array",
+            ],
+        ),
+    ] {
+        let response = http.post(format!("{endpoint}{query}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<Vec<String>>().await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn webhook_limits_the_decoded_payload_before_dispatch() {
+    let endpoint = format!("{}/livekit/egress/webhook?space=gone&recordingSessionId=old", start().await);
+    let http = reqwest::Client::new();
+    let limit = 100 * 1024;
+    for (encoding, payload, expected) in [
+        ("identity", vec![b' '; limit], StatusCode::NO_CONTENT),
+        ("identity", vec![b' '; limit + 1], StatusCode::PAYLOAD_TOO_LARGE),
+        ("gzip", gzip(&vec![b' '; limit]), StatusCode::NO_CONTENT),
+        ("gzip", gzip(&vec![b' '; limit + 1]), StatusCode::PAYLOAD_TOO_LARGE),
+        ("gzip", gzip(b""), StatusCode::BAD_REQUEST),
+        ("gzip", b"bad gzip".to_vec(), StatusCode::BAD_REQUEST),
+        ("unknown", b"{}".to_vec(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+    ] {
+        let response = http
+            .post(&endpoint)
+            .header("content-type", "application/webhook+json")
+            .header("content-encoding", encoding)
+            .body(payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{encoding}");
+    }
+}
+
 #[tokio::test]
 async fn duplicate_starts_share_room_creation_and_the_egress_failure() {
     let (events, mut requests) = mpsc::unbounded_channel();
@@ -150,6 +210,8 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
     let body =
         serde_json::json!({"event":"egress_started", "egressInfo":{"egressId":"EG_1","roomName":request.room_name}})
             .to_string();
+    // Sign the original bytes, including insignificant whitespace, before transport compression.
+    let body = format!(" {body}\n");
     let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
     let token = wa_server::jwt::sign(
         "fixture",
@@ -160,7 +222,8 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
         .post(hook)
         .header("authorization", token)
         .header("content-type", "application/webhook+json")
-        .body(body)
+        .header("content-encoding", "gzip")
+        .body(gzip(body.as_bytes()))
         .send()
         .await
         .unwrap();

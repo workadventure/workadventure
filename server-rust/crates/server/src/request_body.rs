@@ -5,6 +5,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
+const PUSHER_BODY_LIMIT: usize = 100 * 1024;
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 
 pub(crate) struct Posted(pub Value);
@@ -16,6 +17,19 @@ impl<S: Send + Sync> FromRequest<S> for Posted {
         let (parts, body) = request.into_parts();
         read(&parts.headers, body).await.map(Posted)
     }
+}
+
+/// Express raw() removes transport compression but preserves the exact signed bytes.
+pub(crate) async fn webhook_bytes(headers: &HeaderMap, body: Body) -> Result<Option<Bytes>, Response> {
+    let webhook_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/webhook+json"));
+    if !webhook_json {
+        return Ok(None);
+    }
+    inflate(headers, body, PUSHER_BODY_LIMIT).await.map(Some).map_err(|e| *e)
 }
 
 /// The pusher installs express.json() and express.urlencoded() with their default limits.
@@ -37,10 +51,10 @@ pub(crate) async fn read(headers: &HeaderMap, body: Body) -> Result<Value, Respo
             "iso-8859-1" => true,
             _ => return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response()),
         };
-        let bytes = inflate(headers, body, 100 * 1024).await.map_err(|e| *e)?;
+        let bytes = inflate(headers, body, PUSHER_BODY_LIMIT).await.map_err(|e| *e)?;
         return parse_form(&bytes, latin1).map_err(IntoResponse::into_response);
     }
-    let bytes = decoded_bytes(headers, body, 100 * 1024).await.map_err(|e| *e)?;
+    let bytes = decoded_bytes(headers, body, PUSHER_BODY_LIMIT).await.map_err(|e| *e)?;
     if bytes.is_empty() {
         return Ok(json!({}));
     }

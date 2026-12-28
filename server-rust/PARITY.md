@@ -1538,6 +1538,13 @@ The WebSocket test `a_stop_during_start_waits_for_its_own_result_when_the_webhoo
 holds the start RPC open while a signed webhook confirms the start. Both pending
 stop queries receive the failure from one StopEgress call. The successful start
 answer goes only to the start caller.
+The webhook is signed over JSON with surrounding whitespace and sent with gzip.
+The receiver removes transport compression before checking the signature and
+preserves the original bytes. The decoded body limit is 100 KiB. The Rust
+HTTP tests and TypeScript controller with a stubbed gRPC client agreed on
+the limit for plain and gzip requests, malformed and empty gzip payloads,
+unsupported encodings and validation errors for missing, empty or repeated
+`space` and `recordingSessionId` fields.
 The TypeScript recording manager also settles both start callers and both
 queued stops before the delayed start RPC returns. Its regression test checks
 that a late timeout cannot retry the failed stop. The recorder can explicitly
