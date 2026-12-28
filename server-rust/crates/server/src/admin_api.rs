@@ -290,11 +290,16 @@ impl AdminApi {
         if let Some(ip) = ip {
             body["ipAddress"] = ip.into();
         }
-        let v = Self::json(self.api(reqwest::Method::POST, "/api/ban").json(&body))
-            .await
-            .unwrap_or_else(|e| json!({"status": "error", "message": e}));
-        if v["status"] == "error" {
-            tracing::error!(answer = %v, user = %uuid, "the admin refused or did not receive a ban");
+        let response =
+            self.api(reqwest::Method::POST, "/api/ban").json(&body).send().await.map_err(error_without_access_token)?;
+        if !response.status().is_success() {
+            return Err(format!("Ban request failed with status {}", response.status()));
+        }
+        // A7 accepts any successful body, including 204 or plain text. Only an
+        // explicit error status denotes a refusal, regardless of the other fields.
+        let bytes = response.bytes().await.map_err(error_without_access_token)?;
+        if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["status"] == "error") {
+            tracing::warn!(user = %uuid, "the admin refused the ban");
             return Ok(false);
         }
         Ok(true)

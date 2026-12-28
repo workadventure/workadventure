@@ -13,8 +13,9 @@ impl Logic {
                 if !session.info.tags.iter().any(|t| t == "admin") {
                     return;
                 }
+                let reason = m.reason.trim().to_owned();
                 let (Some(admin), false) = (self.app.admin.clone(), m.kick) else {
-                    self.social(Social::Kick { uuid: m.ban_user_uuid, reason: m.reason, banned: false }).await;
+                    self.social(Social::Kick { uuid: m.ban_user_uuid, reason, banned: false }).await;
                     return;
                 };
                 // A7: stored by the admin, which refuses the user from then on (A3); kicked anyway if it fails.
@@ -32,10 +33,10 @@ impl Logic {
                     } else {
                         None
                     };
-                    let message = if m.reason.is_empty() {
+                    let message = if reason.is_empty() {
                         format!("User banned by admin {}", session.info.user_uuid)
                     } else {
-                        m.reason.clone()
+                        reason.clone()
                     };
                     let banned = admin
                         .ban(
@@ -47,8 +48,11 @@ impl Logic {
                             ip.as_deref(),
                         )
                         .await
-                        .unwrap_or(false);
-                    let act = Social::Kick { uuid: m.ban_user_uuid, reason: m.reason, banned };
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "could not record the ban, kicking the user");
+                            false
+                        });
+                    let act = Social::Kick { uuid: m.ban_user_uuid, reason, banned };
                     let _ = room.send(RoomCmd::Social { session, act }).await;
                 });
             }

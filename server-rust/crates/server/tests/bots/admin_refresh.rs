@@ -1344,3 +1344,124 @@ async fn external_module_events_preserve_json_and_reach_only_recipient_tabs_in_t
         }
     }
 }
+
+#[tokio::test]
+async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications() {
+    use axum::extract::Query;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use serde_json::{Value, json};
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Arc;
+    use wa_server::jwt::{Claims, create};
+
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    let (requests, mut posted) = tokio::sync::mpsc::unbounded_channel();
+    let bans = Arc::new(parking_lot::Mutex::new(HashSet::<String>::new()));
+    let recorded = bans.clone();
+    let admin = Router::new()
+        .route("/api/map", get(|| async { Json(json!({"group":"world","mapUrl":"http://127.0.0.1/m.tmj"})) }))
+        .route(
+            "/api/room/access",
+            get(move |Query(q): Query<HashMap<String, String>>| async move {
+                let id = &q["userIdentifier"];
+                if bans.lock().contains(id) {
+                    return Json(json!({"status":"error","type":"error","code":"USER_BANNED","title":"Banned",
+                    "subtitle":"","details":"You were banned"}));
+                }
+                let tags = if id == "moderator" { vec!["admin"] } else { vec![] };
+                Json(json!({"status":"ok","email":null,"userUuid":id,"tags":tags,"visitCardUrl":null,
+                "isCharacterTexturesValid":true,"characterTextures":[],"isCompanionTextureValid":true,"world":"world"}))
+            }),
+        )
+        .route(
+            "/api/ban",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                let uuid = body["uuidToBan"].as_str().unwrap().to_owned();
+                requests.send((headers, body)).unwrap();
+                let response = match uuid.as_str() {
+                    "empty" => StatusCode::NO_CONTENT.into_response(),
+                    "text" => "saved".into_response(),
+                    "json" => Json(json!({})).into_response(),
+                    "refused" => return Json(json!({"status":"error"})).into_response(),
+                    _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                };
+                recorded.lock().insert(uuid);
+                response
+            }),
+        );
+
+    let config = Config::load(Env::new(HashMap::from([("SECRET_KEY".into(), "test".into())]))).unwrap();
+    let mut state = AppState::new(config);
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "fixture", json!({}), reqwest::Client::new()));
+    let server = serve(router(state)).await;
+    let room = "http://play.test/@/org/world/lobby";
+    let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
+    let (mut moderator, _inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "mod", "mod").await;
+    let http = reqwest::Client::new();
+    for (uuid, reason, expected) in [
+        ("empty", "  ", "banned"),
+        ("text", "  spam  ", "banned"),
+        ("json", "spam", "banned"),
+        ("refused", " spam ", "kicked"),
+        ("unavailable", "spam", "kicked"),
+        ("kick", " spam ", "kicked"),
+    ] {
+        let (_target, mut inbox) = bot_with_ids(&server, room, "User", 100, 100, token(uuid), uuid, uuid).await;
+        let kick = uuid == "kick";
+        moderator
+            .send(pb::client_to_server_message::Message::BanPlayerMessage(pb::BanPlayerMessage {
+                ban_user_uuid: uuid.into(),
+                ban_user_name: "User".into(),
+                reason: reason.into(),
+                kick,
+                by_ip: false,
+            }))
+            .await
+            .unwrap();
+        let notice = inbox
+            .expect(WAIT, |event| match event {
+                Incoming::Top(Top::BanUserMessage(message)) => Some(message.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(notice.r#type, expected, "{uuid}");
+        assert_eq!(notice.message, reason.trim(), "{uuid}");
+        if kick {
+            assert!(posted.try_recv().is_err());
+        } else {
+            let (headers, body) = posted.try_recv().unwrap();
+            assert_eq!(headers["authorization"], "fixture");
+            let message = if uuid == "empty" { "User banned by admin moderator" } else { "spam" };
+            assert_eq!(
+                body,
+                json!({"uuidToBan":uuid,"playUri":room,"name":"User","message":message,"byUserUuid":"moderator"})
+            );
+        }
+
+        let access: Value = http
+            .get(format!("{server}/me"))
+            .query(&[("playUri", room), ("token", &token(uuid))])
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if expected == "banned" {
+            assert_eq!(access["code"], "USER_BANNED");
+        } else {
+            assert_eq!(access["status"], "ok");
+        }
+    }
+}
