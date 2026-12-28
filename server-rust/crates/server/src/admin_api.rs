@@ -550,7 +550,7 @@ impl AdminApi {
                 500.. => tonic::Code::Internal,
                 _ => tonic::Code::Unauthenticated,
             };
-            let message = body["message"].as_str().unwrap_or_else(|| {
+            let message = body["message"].as_str().or_else(|| body.as_str()).unwrap_or_else(|| {
                 if body.is_object() || text.is_empty() { "Room authorization failed" } else { &text }
             });
             return Err(tonic::Status::new(code, message));
@@ -654,6 +654,12 @@ mod tests {
                         "business" => {
                             Json(json!({"success":false,"error":"NOT_FOUND","message":"missing"})).into_response()
                         }
+                        "json-string" => {
+                            (axum::http::StatusCode::FORBIDDEN, Json("Access to \"room\" denied")).into_response()
+                        }
+                        "plain" => (axum::http::StatusCode::FORBIDDEN, "Access denied").into_response(),
+                        "object" => (axum::http::StatusCode::FORBIDDEN, Json(json!({"message":"Access denied"})))
+                            .into_response(),
                         "no-flag" => Json(json!({"error":"NOT_FOUND","message":"missing"})).into_response(),
                         "no-message" => Json(json!({"success":false,"error":"NOT_FOUND"})).into_response(),
                         status => (
@@ -673,6 +679,9 @@ mod tests {
             ("400", Code::Unknown),
             ("401", Code::Unauthenticated),
             ("403", Code::PermissionDenied),
+            ("json-string", Code::PermissionDenied),
+            ("plain", Code::PermissionDenied),
+            ("object", Code::PermissionDenied),
             ("404", Code::NotFound),
             ("503", Code::Internal),
             ("business", Code::NotFound),
@@ -682,6 +691,11 @@ mod tests {
             let err =
                 admin.room_api_authorize(key, "https://play.test/@/café a+b/%2F?x=1&y=2#start").await.unwrap_err();
             assert_eq!(err.code(), code, "{key}");
+            match key {
+                "json-string" => assert_eq!(err.message(), "Access to \"room\" denied"),
+                "plain" | "object" => assert_eq!(err.message(), "Access denied"),
+                _ => {}
+            }
         }
     }
 
