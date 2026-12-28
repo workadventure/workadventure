@@ -2,6 +2,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::time::Duration;
 
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
+use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -67,34 +68,46 @@ enum Ranged {
     Unsatisfiable,
 }
 
-/// One byte-range (Express `send` / `range-parser`): only a single `bytes=` range is answered with 206;
-/// multi-ranges fall back to 200.
+/// Express send combines adjacent and overlapping ranges and ignores unsatisfiable members.
+/// Only one contiguous result can be served without multipart encoding.
 fn byte_range(header: &str, len: usize) -> Ranged {
-    let Some(spec) = header.strip_prefix("bytes=").map(str::trim) else {
-        return Ranged::Whole;
-    };
-    if spec.contains(',') {
-        return Ranged::Whole;
-    }
-    let Some((a, b)) = spec.split_once('-') else {
-        return Ranged::Whole;
-    };
-    if a.is_empty() {
-        let Ok(suffix) = b.parse::<usize>() else { return Ranged::Whole };
-        if suffix == 0 || suffix > len {
-            return Ranged::Unsatisfiable;
+    let Some(spec) = header.trim_start().strip_prefix("bytes=") else { return Ranged::Whole };
+    let mut ranges: Vec<_> = spec.split(',').filter_map(|part| byte_span(part.trim(), len)).collect();
+    ranges.sort_unstable();
+    let Some(&(start, mut end)) = ranges.first() else { return Ranged::Unsatisfiable };
+    for &(next, last) in &ranges[1..] {
+        if next > end + 1 {
+            return Ranged::Whole;
         }
-        Ranged::Part(len - suffix, len - 1)
-    } else {
-        let Ok(start) = a.parse::<usize>() else { return Ranged::Whole };
-        let end = if b.is_empty() {
-            len.saturating_sub(1)
-        } else {
-            let Ok(end) = b.parse::<usize>() else { return Ranged::Whole };
-            end.min(len.saturating_sub(1))
-        };
-        if start >= len || start > end { Ranged::Unsatisfiable } else { Ranged::Part(start, end) }
+        end = end.max(last);
     }
+    Ranged::Part(start, end)
+}
+
+fn byte_span(spec: &str, len: usize) -> Option<(usize, usize)> {
+    let last = len.checked_sub(1)?;
+    let (a, b) = spec.split_once('-')?;
+    let (start, end) = if a.trim().is_empty() {
+        (len.checked_sub(b.trim().parse().ok()?)?, last)
+    } else {
+        let end = if b.trim().is_empty() { last } else { b.trim().parse::<usize>().ok()?.min(last) };
+        (a.trim().parse().ok()?, end)
+    };
+    (start <= end).then_some((start, end))
+}
+
+/// Our disk ETag is weak, so only the exact Last-Modified date can validate If-Range.
+/// For S3 the object's validators are unknown until after the request.
+fn requested_range<'a>(headers: &'a HeaderMap, last_modified: Option<&HeaderValue>) -> Option<&'a str> {
+    let range = headers.get(header::RANGE)?.to_str().ok()?;
+    let values = headers.get_all(header::IF_RANGE);
+    let mut validators = values.iter();
+    if let Some(value) = validators.next()
+        && (Some(value) != last_modified || validators.next().is_some())
+    {
+        return None;
+    }
+    Some(range)
 }
 
 fn read_selected(
@@ -212,10 +225,7 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
             .unwrap_or_else(|| "public, s-max-age=10".into())
     };
     if let Some(objects) = &state.storage.objects {
-        let range = headers
-            .get(header::RANGE)
-            .and_then(|v| v.to_str().ok())
-            .filter(|r| r.starts_with("bytes=") && !r.contains(','));
+        let range = requested_range(headers, None).filter(|r| r.starts_with("bytes=") && !r.contains(','));
         let tags = request_tags(headers);
         let mut response = match objects.fetch(path, range, tags.as_deref()).await {
             Ok((object, permit)) => object_response(path, tags.as_deref(), object, permit),
@@ -229,20 +239,25 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
         return response;
     }
     let Some(full) = state.storage.path(path) else { return not_found() };
-    let Ok(meta) = tokio::fs::metadata(&full).await else { return not_found() };
+    // Uploads replace files atomically. Read the validators and bytes from the same open file.
+    let Ok(file) = tokio::fs::File::open(full).await else { return not_found() };
+    let Ok(meta) = file.metadata().await else { return not_found() };
     if !meta.is_file() || path.ends_with(".tmp") {
         return not_found();
     }
     let len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
-    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map_or(Ranged::Whole, |r| byte_range(r, len));
-    let read = tokio::task::spawn_blocking(move || {
-        let mut file = std::fs::File::open(full)?;
-        read_selected(&mut file, range, len)
-    })
-    .await;
+    let modified = meta.modified().ok();
+    let etag = modified
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|age| HeaderValue::from_str(&format!("W/\"{:x}-{:x}\"", meta.len(), age.as_millis())).ok());
+    let last_modified = modified
+        .map(|time| DateTime::from_secs(DateTime::from(time).secs()))
+        .and_then(|time| time.fmt(DateTimeFormat::HttpDate).ok())
+        .and_then(|date| HeaderValue::from_str(&date).ok());
+    let range = requested_range(headers, last_modified.as_ref()).map_or(Ranged::Whole, |r| byte_range(r, len));
+    let mut file = file.into_std().await;
+    let read = tokio::task::spawn_blocking(move || read_selected(&mut file, range, len)).await;
     let Ok(Ok((status, body, content_range))) = read else { return not_found() };
-    let modified =
-        meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = status;
     let h = response.headers_mut();
@@ -254,8 +269,11 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
     if let Ok(v) = HeaderValue::from_str(&cache) {
         h.insert(header::CACHE_CONTROL, v);
     }
-    if let Ok(v) = HeaderValue::from_str(&format!("W/\"{:x}-{modified:x}\"", meta.len())) {
-        h.insert(header::ETAG, v);
+    if let Some(value) = etag {
+        h.insert(header::ETAG, value);
+    }
+    if let Some(value) = last_modified {
+        h.insert(header::LAST_MODIFIED, value);
     }
     response
 }
@@ -483,6 +501,56 @@ mod tests {
     #[test]
     fn tsj_tilesets_are_served_as_json() {
         assert_eq!(content_type("maps/tiles.tsj"), "application/json; charset=utf-8");
+    }
+
+    #[test]
+    fn overlapping_adjacent_and_unsatisfiable_ranges_combine_before_selection() {
+        assert_eq!(byte_range("bytes=6-7,0-1, 2-4,4-5,1-3", 10), Ranged::Part(0, 7));
+        assert_eq!(byte_range("bytes=10-,4-6,5-5,-3", 10), Ranged::Part(4, 9));
+        assert_eq!(byte_range("bytes=0-2,4-8,2-2", 10), Ranged::Whole);
+        assert_eq!(byte_range("bytes=10-,9-2,-0", 10), Ranged::Unsatisfiable);
+        assert_eq!(byte_range("bytes=0-,-2", 0), Ranged::Unsatisfiable);
+    }
+
+    #[tokio::test]
+    async fn if_range_requires_an_exact_verifiable_date_before_sending_any_partial_response() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        tokio::fs::write(dir.join("clip.mp4"), b"0123456789").await.unwrap();
+        let vars = [("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.to_str().unwrap())]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let path = "clip.mp4";
+        let mut headers = HeaderMap::new();
+        let response = serve(&state, path, path, &headers).await;
+        let current = response.headers()[header::LAST_MODIFIED].clone();
+        let weak = response.headers()[header::ETAG].clone();
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=2-6"));
+        assert_eq!(requested_range(&headers, None), Some("bytes=2-6"));
+        headers.insert(header::IF_RANGE, current);
+        assert_eq!(requested_range(&headers, None), None);
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=4-6,2-3"));
+        let partial = serve(&state, path, path, &headers).await;
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 2-6/10");
+        assert_eq!(axum::body::to_bytes(partial.into_body(), 10).await.unwrap(), "23456");
+        for validator in [
+            weak,
+            HeaderValue::from_static("Thu, 01 Jan 1970 00:00:00 GMT"),
+            HeaderValue::from_static("Fri, 01 Jan 2100 00:00:00 GMT"),
+            HeaderValue::from_static("unknown"),
+        ] {
+            headers.insert(header::IF_RANGE, validator);
+            let whole = serve(&state, path, path, &headers).await;
+            assert_eq!(whole.status(), StatusCode::OK);
+            assert!(!whole.headers().contains_key(header::CONTENT_RANGE));
+            assert_eq!(axum::body::to_bytes(whole.into_body(), 10).await.unwrap(), "0123456789");
+        }
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=999-"));
+        assert_eq!(serve(&state, path, path, &headers).await.status(), StatusCode::OK);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]
