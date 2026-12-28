@@ -350,10 +350,20 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                         }
                         WriterCmd::Detach { generation, reason } => {
                             if *session.generation.borrow() == generation {
-                                if let Some(old) = sink.take()
-                                    && matches!(reason, Disconnect::InvalidPayload)
-                                {
-                                    spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
+                                if let Some(mut old) = sink.take() {
+                                    match reason {
+                                        Disconnect::InvalidPayload => {
+                                            spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
+                                        }
+                                        Disconnect::Closed(Some(_)) => {
+                                            // Tungstenite queues the peer's close acknowledgement while reading.
+                                            // Flush that socket without delaying session cleanup or a new transport.
+                                            tokio::spawn(async move {
+                                                let _ = timeout(timing.send_timeout, old.flush()).await;
+                                            });
+                                        }
+                                        Disconnect::Closed(None) => {}
+                                    }
                                 }
                                 retention_deadline = session.retention_deadline(reason);
                                 if displaced || retention_deadline.is_none() {

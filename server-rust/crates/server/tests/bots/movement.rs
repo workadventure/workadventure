@@ -542,6 +542,32 @@ async fn rejected_resume_does_not_strand_the_original_transport_retention() {
 }
 
 #[tokio::test]
+async fn peer_close_is_acknowledged_with_the_original_code_and_reason() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::{
+        Message,
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    };
+    let server = start().await;
+    let request = resume_request(&server);
+    let (mut socket, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
+    assert!(matches!(socket.next().await, Some(Ok(Message::Binary(_)))));
+    let frame = CloseFrame { code: CloseCode::Normal, reason: "leaving the room".into() };
+    socket.close(Some(frame.clone())).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while let Some(message) = socket.next().await {
+            if let Message::Close(reply) = message.unwrap() {
+                assert_eq!(reply, Some(frame));
+                return;
+            }
+        }
+        panic!("transport closed without acknowledging the peer");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn only_the_current_owner_of_a_connection_id_is_retained() {
     use tokio_tungstenite::connect_async;
     let (server, _, state) =
