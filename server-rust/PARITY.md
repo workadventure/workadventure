@@ -293,6 +293,24 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. | Review admission under sustained saturation. |
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
 
+### Runtime configuration and compatibility
+
+- OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
+  With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
+  `OPID_PROFILE_SCREEN_PROVIDER`, then `ADMIN_URL` with `/profile` appended. Local profiles use `/profile`.
+- A page request with `logrocket=true` and a configured `LOGROCKET_ID` gets a fresh identifier.
+  Pages carrying a login token skip replay initialization. The test checks the rendered template.
+- `MAX_SIMULTANEOUS_FS_READS` defaults to 100 and limits concurrent map listing reads across requests.
+  A disk walk holds one slot. Each S3 listing uses up to eight slots within this shared limit.
+  Listings skip invalid WAM files after migration. Copy and move reject nested destinations before writing.
+- On same-tab replacement, the Admin receives `MemberLeave` before the next `MemberJoin`.
+  The old socket receives code 4000 with a replacement reason that omits the user identifier.
+- Installation statistics require explicit opt-in in Rust. TypeScript enables them by default.
+  With `ENABLE_TELEMETRY=true` and a non-loopback `PLAY_URL`, the server posts the version and play URL
+  at startup and every 24 hours. It includes `ADMIN_API_URL` and `SECURITY_EMAIL` when configured.
+  The destination is `/api/telemetry` on `TELEMETRY_URL` (default `https://stats.workadventu.re`).
+  A loopback HTTP fixture checks the startup payload. No external collector is needed for tests.
+
 ### Runtime checks
 
 `tools/check-image.sh IMAGE ARCHITECTURE` runs before the multi-architecture manifest is assembled.
