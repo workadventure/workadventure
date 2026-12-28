@@ -432,8 +432,10 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             true,
         ));
     }
-    let matrix =
-        text("matrix_url").or_else(|| state.config.raw.get("MATRIX_PUBLIC_URI").filter(|v| !v.is_empty()).cloned());
+    let matrix = info["matrix_url"]
+        .as_str()
+        .or_else(|| state.config.raw.get("MATRIX_PUBLIC_URI").map(String::as_str))
+        .filter(|url| !url.is_empty());
     consumed.push(clear_cookie("desktopAuth"));
     if let Some(callback) = desktop_cb {
         let payload = desktop::Payload { token: token.clone(), target_url: play_uri.clone() };

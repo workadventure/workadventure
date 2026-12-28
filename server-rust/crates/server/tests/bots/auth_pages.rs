@@ -199,6 +199,10 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         "issuer": issuer, "authorization_endpoint": format!("{issuer}/auth"), "token_endpoint": format!("{issuer}/token"),
         "userinfo_endpoint": format!("{issuer}/userinfo"), "jwks_uri": format!("{issuer}/jwks"),
     });
+    let userinfo = std::sync::Arc::new(parking_lot::Mutex::new(serde_json::json!({
+        "sub": "s", "email": "a@b.c", "matrix_url": ""
+    })));
+    let info = userinfo.clone();
     let (iss, n) = (issuer.clone(), nonce.clone());
     let app = axum::Router::new()
         .route("/.well-known/openid-configuration", axum::routing::get(move || async move { axum::Json(doc) }))
@@ -215,7 +219,10 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
                 }
             }),
         )
-        .route("/userinfo", axum::routing::get(|| async { axum::Json(serde_json::json!({"sub": "s", "email": "a@b.c"})) }));
+        .route("/userinfo", axum::routing::get(move || {
+            let body = info.lock().clone();
+            async move { axum::Json(body) }
+        }));
     tokio::spawn(async move { axum::serve(provider, app).await });
 
     let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -226,6 +233,7 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         ("OPENID_CLIENT_SECRET", "sec"),
         ("OPENID_CLIENT_ISSUER", issuer.as_str()),
         ("PUSHER_URL", server.as_str()),
+        ("MATRIX_PUBLIC_URI", "https://matrix.test"),
     ];
     let config = Config::load(Env::new(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())).unwrap();
     let state = AppState::new(config);
@@ -265,6 +273,26 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     assert!(wa_server::jwt::verify("test", &tokens[0].1).is_ok());
     // The verifier is sealed: not in clear in the cookie.
     assert!(!cookies.contains(&n), "{cookies}");
+
+    // An explicit empty URL skipped Matrix above. Only missing or null claims inherit the server setting.
+    for (claim, host) in [
+        (None, "matrix.test"),
+        (Some(serde_json::Value::Null), "matrix.test"),
+        (Some(serde_json::json!("https://tenant.test")), "tenant.test"),
+    ] {
+        if let Some(value) = claim {
+            userinfo.lock()["matrix_url"] = value;
+        } else {
+            userinfo.lock().as_object_mut().unwrap().remove("matrix_url");
+        }
+        let (st, n, cookies) = login().await;
+        *nonce.lock() = (n, false);
+        let response = callback(st, cookies).await;
+        assert_eq!(response.status(), 200);
+        assert!(
+            response.text().await.unwrap().contains(&format!("https://{host}/_matrix/client/v3/login/sso/redirect?"))
+        );
+    }
 
     // Another nonce, or a cookie the browser changed: refused.
     let (st, n, cookies) = login().await;
