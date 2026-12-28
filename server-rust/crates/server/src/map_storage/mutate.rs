@@ -6,9 +6,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use wa_core::wam::Wam;
 
-use super::files::authorized_rel_path;
 use super::{Objects, Refusal};
-use crate::map_storage::{MapChange, notify, unauthorized, validation_error};
+use crate::map_storage::{MapChange, notify, validation_error};
 use crate::{AppState, json_patch};
 
 /// BODY_PARSER_JSON_SIZE_LIMIT, as body-parser reads it ("100mb", "1gb", "500kb", or bytes); 100 MiB by default.
@@ -94,9 +93,6 @@ fn io_failure(error: std::io::Error) -> Refusal {
 
 /// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
 pub(super) async fn put(state: AppState, path: String, request: Request) -> Response {
-    if let Err(refused) = authorized_rel_path(&state, request.headers(), &path).await {
-        return *refused;
-    }
     let domain = super::request_domain(request.headers(), false).to_owned();
     let bytes = match extract_upload_bytes(&state, request).await {
         Ok(bytes) => bytes,
@@ -155,9 +151,6 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
 
 /// `PATCH <path>.wam`: a JSON Patch applied to the (migrated) WAM, which must stay valid.
 pub(super) async fn patch(state: AppState, path: String, request: Request) -> Response {
-    if let Some(refused) = unauthorized(&state, request.headers()).await {
-        return refused;
-    }
     if !path.ends_with(".wam") || path.contains("..") {
         return (
             StatusCode::NOT_FOUND,
@@ -233,9 +226,6 @@ async fn remove_objects(objects: &Objects, path: &str, directory_only: bool) -> 
 
 /// `DELETE /<path>`: a file or a directory; the root is emptied, not removed. A deleted WAM's users are told.
 pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
-    if let Err(refused) = authorized_rel_path(&state, headers, &path).await {
-        return *refused;
-    }
     let wam = path.ends_with(".wam");
     let stored = if let Some(objects) = &state.storage.objects {
         let key = object_key(&path);
@@ -330,9 +320,6 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
 }
 
 async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, copy: bool) -> Response {
-    if let Some(refused) = unauthorized(&state, &headers).await {
-        return refused;
-    }
     let Ok(SourceDestination { source, destination }) = serde_json::from_slice(&body) else {
         return (StatusCode::BAD_REQUEST, "Invalid request :source and destination are required").into_response();
     };

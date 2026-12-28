@@ -3878,6 +3878,7 @@ dependencies = [
  "jsonwebtoken",
  "livekit-api",
  "livekit-protocol",
+ "md-5",
  "parking_lot",
  "percent-encoding",
  "prometheus",

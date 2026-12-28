@@ -5,6 +5,7 @@ mod admin_refresh;
 mod auth_pages;
 mod avatars;
 mod map_admin;
+mod map_digest;
 mod map_edits;
 mod meetings;
 mod movement;

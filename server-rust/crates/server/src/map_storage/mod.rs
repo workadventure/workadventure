@@ -3,6 +3,7 @@
 //! S3 bucket or the local STORAGE_DIRECTORY. It has its own listener
 //! (SERVER_MAP_STORAGE_PORT), the way the socle routes the map-storage host.
 
+mod digest;
 mod files;
 mod mutate;
 mod objects;
@@ -66,6 +67,7 @@ pub struct MapRef {
 pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
+    challenges: digest::Challenges,
     root: PathBuf,
     objects: Option<Objects>,
     /// Changes to the stored files and room saves never overlap.
@@ -95,6 +97,7 @@ impl Storage {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            challenges: digest::Challenges::default(),
             objects: None,
             write: tokio::sync::Mutex::new(()),
             versions: parking_lot::Mutex::new(Versions::default()),
@@ -570,15 +573,16 @@ async fn live(axum::extract::State(state): axum::extract::State<AppState>) -> Re
 
 pub fn router(state: AppState) -> Router {
     let router: Router<AppState> = Router::new()
-        .route("/ping", get(ping))
-        .route("/health/live", get(live))
         .route("/upload", post(upload::upload))
         .route("/download", get(upload::download))
-        .route("/upload-endpoint", get(files::upload_endpoint))
-        .route("/maps", get(files::maps))
         .route("/validate", get(validate::handle))
         .route("/move", post(files::move_file))
         .route("/copy", post(files::copy_file))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .route("/ping", get(ping))
+        .route("/health/live", get(live))
+        .route("/upload-endpoint", get(files::upload_endpoint))
+        .route("/maps", get(files::maps))
         .route("/private/files/{*path}", get(files::private_file).fallback(files::private_file_method))
         .fallback(files::any)
         // Allow form headers and the directory field in addition to the file itself.
@@ -613,16 +617,35 @@ async fn cors(request: Request, next: Next) -> Response {
     response
 }
 
-/// The refusal unless the request has basic (AUTHENTICATION_USER / AUTHENTICATION_PASSWORD) or bearer
-/// (AUTHENTICATION_TOKEN) credentials, each when enabled; with none enabled, nothing gets in.
-async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+async fn require_auth(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Some(refused) = unauthorized(&state, &request).await {
+        return refused;
+    }
+    next.run(request).await
+}
+
+// OriginalUri keeps the path prefix and the raw query that the client signed.
+fn unauthorized<'a>(state: &'a AppState, request: &'a Request) -> impl Future<Output = Option<Response>> + 'a {
+    let uri = request.extensions().get::<axum::extract::OriginalUri>().map_or(request.uri(), |original| &original.0);
+    let target = uri.path_and_query().map_or("/", |path| path.as_str());
+    authenticate(state, request.headers(), request.method(), target)
+}
+
+async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, target: &str) -> Option<Response> {
     let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty());
-    let on = |k: &str| env(k).is_some_and(|v| v == "true" || v == "1");
-    let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-    // The deprecated selector enables one strategy alongside the individual flags.
-    let legacy = env("AUTHENTICATION_STRATEGY").map(String::as_str);
-    let bearer_enabled = on("ENABLE_BEARER_AUTHENTICATION") || legacy == Some("Bearer");
-    let basic = (on("ENABLE_BASIC_AUTHENTICATION") || legacy == Some("Basic"))
+    let auth = headers.get(header::AUTHORIZATION).and_then(|v| std::str::from_utf8(v.as_bytes()).ok()).unwrap_or("");
+    let schemes = state.config.map_auth;
+    if schemes.digest
+        && let (Some(user), Some(password)) = (env("AUTHENTICATION_USER"), env("AUTHENTICATION_PASSWORD"))
+        && state.storage.challenges.verify(auth, method.as_str(), target, user, password)
+    {
+        return None;
+    }
+    let basic = schemes.basic
         && auth
             .strip_prefix("Basic ")
             .and_then(|e| base64::engine::general_purpose::STANDARD.decode(e.trim()).ok())
@@ -633,9 +656,9 @@ async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response>
                 decoded == format!("{user}:{password}").into_bytes()
             });
     let token = auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty());
-    let mut bearer = bearer_enabled && token.is_some_and(|t| env("AUTHENTICATION_TOKEN").is_some_and(|e| e == t));
+    let mut bearer = schemes.bearer && token.is_some_and(|t| env("AUTHENTICATION_TOKEN").is_some_and(|e| e == t));
     // A26: another bearer may be one the admin knows, for this domain.
-    if bearer_enabled
+    if schemes.bearer
         && !bearer
         && let (Some(t), Some(validator)) = (token, env("AUTHENTICATION_VALIDATOR_URL"))
     {
@@ -653,10 +676,18 @@ async fn unauthorized(state: &AppState, headers: &HeaderMap) -> Option<Response>
     if basic || bearer {
         return None;
     }
-    Some(
-        (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"Users\"")], "Unauthorized")
-            .into_response(),
-    )
+    let mut response = (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    let headers = response.headers_mut();
+    if schemes.digest {
+        headers.append(header::WWW_AUTHENTICATE, state.storage.challenges.issue());
+    }
+    if schemes.basic {
+        headers.append(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Basic realm="Users""#));
+    }
+    if schemes.bearer {
+        headers.append(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Bearer realm="Users""#));
+    }
+    Some(response)
 }
 
 /// map-storage's validation errors: `{"<file>": {"<category>": [{type, message, details}]}}`.

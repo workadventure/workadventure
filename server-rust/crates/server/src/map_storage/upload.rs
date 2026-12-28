@@ -10,13 +10,10 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 use wa_core::wam::Wam;
 
-use super::{MapChange, Refusal, notify, unauthorized, validation_error};
+use super::{MapChange, Refusal, notify, validation_error};
 use crate::AppState;
 
 pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mut form: Multipart) -> Response {
-    if let Some(refused) = unauthorized(&state, &headers).await {
-        return refused;
-    }
     let limit = state.config.max_uncompressed_size;
     let (mut zip, mut directory) = (None, String::new());
     loop {
@@ -342,9 +339,6 @@ pub(super) async fn download(
     headers: HeaderMap,
     Query(q): Query<DownloadQuery>,
 ) -> Response {
-    if let Some(refused) = unauthorized(&state, &headers).await {
-        return refused;
-    }
     let directory = q.directory.unwrap_or_default();
     if directory.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();

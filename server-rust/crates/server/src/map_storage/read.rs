@@ -356,7 +356,7 @@ pub(in crate::map_storage) async fn private_file(
 }
 
 pub(in crate::map_storage) async fn private_file_method(State(state): State<AppState>, request: Request) -> Response {
-    if let Some(refused) = unauthorized(&state, request.headers()).await {
+    if let Some(refused) = unauthorized(&state, &request).await {
         return refused;
     }
     StatusCode::METHOD_NOT_ALLOWED.into_response()

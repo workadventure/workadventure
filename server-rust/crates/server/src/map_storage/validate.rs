@@ -1,13 +1,13 @@
 //! Authenticated validation of public Tiled maps, grouped by MapValidator section.
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use reqwest::Url;
 use serde_json::{Value, json};
 
-use super::{unauthorized, validation_error};
+use super::validation_error;
 use crate::{AppState, embed::PUBLIC_HTTP, room_map::is_local};
 
 const MAP_RULES: &str = "https://workadventu.re/map-building/wa-maps.md#workadventure-maps-rules";
@@ -16,10 +16,7 @@ fn invalid(error: Value) -> Response {
     (StatusCode::BAD_REQUEST, axum::Json(json!({"ok": false, "error": error}))).into_response()
 }
 
-pub(super) async fn handle(State(state): State<AppState>, request: Request) -> Response {
-    if let Some(refused) = unauthorized(&state, request.headers()).await {
-        return refused;
-    }
+pub(super) async fn handle(request: Request) -> Response {
     let mut urls = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .filter(|(k, _)| k == "mapUrl")
         .map(|(_, v)| v);

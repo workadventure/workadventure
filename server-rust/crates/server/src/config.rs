@@ -52,6 +52,7 @@ pub struct Config {
     pub map_storage_port: u16,
     /// PATH_PREFIX: where map-storage is mounted (`/map-storage` in single-domain).
     pub map_storage_prefix: String,
+    pub map_auth: MapAuth,
     /// USE_DOMAIN_NAME_IN_PATH: each tenant's maps under the folder of its domain (SaaS).
     pub use_domain_name_in_path: bool,
     /// PUSHER_WS_PORT: the WebSocket port of the pusher, which the chart routes `/ws/` to; 0 or the HTTP port
@@ -193,6 +194,34 @@ pub(crate) fn js_number(value: &str) -> f64 {
     value.parse::<f64>().unwrap_or(f64::NAN)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct MapAuth {
+    pub basic: bool,
+    pub bearer: bool,
+    pub digest: bool,
+}
+
+impl MapAuth {
+    fn load(env: &mut Env) -> Self {
+        let strategy = env.str("AUTHENTICATION_STRATEGY");
+        let legacy = strategy.as_deref();
+        if !matches!(legacy, None | Some("Basic" | "Bearer" | "Digest")) {
+            env.errors.push("AUTHENTICATION_STRATEGY: expected Basic, Bearer or Digest".into());
+        }
+        let basic = env.bool("ENABLE_BASIC_AUTHENTICATION", false) || legacy == Some("Basic");
+        let digest = env.bool("ENABLE_DIGEST_AUTHENTICATION", false) || legacy == Some("Digest");
+        let bearer = env.bool("ENABLE_BEARER_AUTHENTICATION", false) || legacy == Some("Bearer");
+        if basic || digest {
+            env.required("AUTHENTICATION_USER");
+            env.required("AUTHENTICATION_PASSWORD");
+        }
+        if bearer && env.str("AUTHENTICATION_TOKEN").is_none() && env.str("AUTHENTICATION_VALIDATOR_URL").is_none() {
+            env.errors.push("Bearer requires AUTHENTICATION_TOKEN or AUTHENTICATION_VALIDATOR_URL".into());
+        }
+        Self { basic, bearer, digest }
+    }
+}
+
 impl Config {
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
@@ -266,6 +295,7 @@ impl Config {
             group_radius: env.number("GROUP_RADIUS", 48.0),
             max_per_group: env.number("MAX_PER_GROUP", 4),
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
+            map_auth: MapAuth::load(&mut env),
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
             use_domain_name_in_path: env.bool("USE_DOMAIN_NAME_IN_PATH", false),
             ws_port: env.number("PUSHER_WS_PORT", 3001),
@@ -306,6 +336,23 @@ mod tests {
 
     fn env(pairs: &[(&str, &str)]) -> Env {
         Env::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
+    #[test]
+    fn map_authentication_requires_credentials_for_each_enabled_strategy() {
+        for (name, value) in [
+            ("ENABLE_DIGEST_AUTHENTICATION", "true"),
+            ("ENABLE_BASIC_AUTHENTICATION", "1"),
+            ("AUTHENTICATION_STRATEGY", "Digest"),
+            ("AUTHENTICATION_STRATEGY", "Basic"),
+        ] {
+            let errors = Config::load(env(&[("SECRET_KEY", "test"), (name, value)])).unwrap_err();
+            assert!(errors.iter().any(|e| e.starts_with("AUTHENTICATION_USER:")));
+            assert!(errors.iter().any(|e| e.starts_with("AUTHENTICATION_PASSWORD:")));
+        }
+        for strategy in ["Bearer", "unknown"] {
+            assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
+        }
     }
 
     #[test]

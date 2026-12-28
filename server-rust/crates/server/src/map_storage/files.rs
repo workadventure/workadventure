@@ -2,7 +2,7 @@
 //! upload URL and the editor's private files.
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 pub(super) use super::mutate::{copy_file, move_file};
@@ -17,20 +17,6 @@ pub(super) const WAM_VERSION_HASH: &str = "47df966dbd0340e41f4c0de7a41e81c4ed42a
 pub(super) fn decode(raw: &str, plus_is_space: bool) -> String {
     let raw = if plus_is_space { raw.replace('+', " ") } else { raw.to_owned() };
     percent_encoding::percent_decode_str(&raw).decode_utf8_lossy().into_owned()
-}
-
-pub(super) async fn authorized_rel_path(
-    state: &AppState,
-    headers: &HeaderMap,
-    path: &str,
-) -> Result<(), Box<Response>> {
-    if let Some(refused) = unauthorized(state, headers).await {
-        return Err(Box::new(refused));
-    }
-    if path.contains("..") {
-        return Err(Box::new((StatusCode::BAD_REQUEST, "Invalid path").into_response()));
-    }
-    Ok(())
 }
 
 /// Collapses empty (`//`) and current-directory (`.`) segments while keeping `..` intact
@@ -51,16 +37,22 @@ fn normalize_path(path: &str) -> String {
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {
     let raw = request.uri().path().to_owned();
     let method = request.method().clone();
-    if raw == "/" && matches!(method, Method::GET | Method::HEAD) {
-        if let Some(refused) = unauthorized(&state, request.headers()).await {
-            return refused;
-        }
-        let location = format!("{}/ui/", state.config.map_storage_prefix);
-        return (StatusCode::FOUND, [(axum::http::header::LOCATION, location)]).into_response();
-    }
     let decoded = normalize_path(&decode(&raw, false));
     if decoded == "/private/files" || decoded.starts_with("/private/files/") {
         return private_file_method(State(state), request).await;
+    }
+    let root = raw == "/" && matches!(method, Method::GET | Method::HEAD);
+    if (root || matches!(method, Method::PUT | Method::PATCH | Method::DELETE))
+        && let Some(refused) = unauthorized(&state, &request).await
+    {
+        return refused;
+    }
+    if root {
+        let location = format!("{}/ui/", state.config.map_storage_prefix);
+        return (StatusCode::FOUND, [(axum::http::header::LOCATION, location)]).into_response();
+    }
+    if matches!(method, Method::PUT | Method::DELETE) && decoded.contains("..") {
+        return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
     let rest = !matches!(method, Method::GET | Method::HEAD | Method::POST);
     let dir = match super::domain_dir(&state, request.headers(), rest) {
