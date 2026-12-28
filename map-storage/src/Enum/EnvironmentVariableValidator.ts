@@ -10,6 +10,12 @@ import {
     toNumber,
 } from "@workadventure/shared-utils/src/EnvironmentVariables/EnvironmentVariableUtils";
 
+function concurrencyLimit(fallback: number) {
+    return PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, fallback))
+        .refine((value) => Number.isSafeInteger(value) && value > 0, "Expected a positive safe integer");
+}
+
 export const EnvironmentVariables = z.object({
     API_URL: z.string().min(1).describe("The URI(s) of the back server"),
     AWS_ACCESS_KEY_ID: z
@@ -39,9 +45,9 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("URL of the S3 endpoint."),
-    S3_MAX_PARALLEL_REQUESTS: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 50))
-        .describe("The maximum parallel number of requests done to the S3 bucket. Defaults to 50."),
+    S3_MAX_PARALLEL_REQUESTS: concurrencyLimit(50).describe(
+        "Maximum concurrent S3 requests. Must be a positive safe integer. Defaults to 50.",
+    ),
     S3_CONNECTION_TIMEOUT: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 5000))
         .describe("The timeout in milliseconds for the S3 connection in milliseconds. Defaults to 5000 (5 seconds)."),
@@ -49,9 +55,9 @@ export const EnvironmentVariables = z.object({
         .transform((val) => toNumber(val, 60000))
         .describe("The timeout in milliseconds for the S3 requests in milliseconds. Defaults to 60000 (60 seconds)."),
     //UPLOADER_AWS_SIGNED_URL_EXPIRATION: PositiveIntAsString.optional(),
-    S3_UPLOAD_CONCURRENCY_LIMIT: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 100))
-        .describe("Maximum number of concurrent S3 upload operations. Defaults to 100"),
+    S3_UPLOAD_CONCURRENCY_LIMIT: concurrencyLimit(100).describe(
+        "Maximum concurrent S3 uploads. Must be a positive safe integer. Defaults to 100.",
+    ),
     MAX_UNCOMPRESSED_SIZE: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 1024 * 1024 * 1024))
         .describe(
@@ -103,11 +109,9 @@ export const EnvironmentVariables = z.object({
             "The (optional) API token to use when calling the webhook. The token will be sent in the Authorization header of the POST request.",
         )
         .transform(emptyStringToUndefined),
-    MAX_SIMULTANEOUS_FS_READS: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 100))
-        .describe(
-            "The maximum number of simultaneous file system (local or S3) reads when regenerating the cache file. Defaults to 100.",
-        ),
+    MAX_SIMULTANEOUS_FS_READS: concurrencyLimit(100).describe(
+        "Maximum concurrent local or S3 reads when rebuilding the cache. Must be a positive safe integer. Defaults to 100.",
+    ),
     SENTRY_DSN: z
         .string()
         .optional()

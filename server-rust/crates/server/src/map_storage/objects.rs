@@ -68,7 +68,6 @@ impl Objects {
         let get = |name: &str| config.raw.get(name).map(String::as_str).filter(|v| !v.is_empty());
         let number =
             |name, default| get(name).and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0).unwrap_or(default);
-        let limit = |name, default| Semaphore::new(number(name, default).min(Semaphore::MAX_PERMITS as u64) as usize);
         let bucket = get("AWS_BUCKET")?.to_owned();
         let credentials = Credentials::new(
             get("AWS_ACCESS_KEY_ID")?,
@@ -94,8 +93,8 @@ impl Objects {
             bucket,
             request_timeout,
             writes: AtomicU64::new(0),
-            requests: Arc::new(limit("S3_MAX_PARALLEL_REQUESTS", 50)),
-            uploads: limit("S3_UPLOAD_CONCURRENCY_LIMIT", 100),
+            requests: Arc::new(Semaphore::new(config.s3_max_parallel_requests)),
+            uploads: Semaphore::new(config.s3_upload_concurrency_limit),
         })
     }
 
@@ -291,6 +290,23 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         Config::load(crate::config::Env::new(vars)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn storage_pools_use_defaults_for_missing_or_empty_limits() {
+        for value in [None, Some(""), Some("002")] {
+            let mut vars = config("http://storage.invalid").raw;
+            for name in ["S3_MAX_PARALLEL_REQUESTS", "S3_UPLOAD_CONCURRENCY_LIMIT"] {
+                vars.remove(name);
+                if let Some(value) = value {
+                    vars.insert(name.into(), value.into());
+                }
+            }
+            let config = Config::load(crate::config::Env::new(vars)).unwrap();
+            let pools = Objects::from_config(&config).unwrap();
+            let expected = if value == Some("002") { (2, 2) } else { (50, 100) };
+            assert_eq!((pools.requests.available_permits(), pools.uploads.available_permits()), expected);
+        }
     }
 
     #[test]

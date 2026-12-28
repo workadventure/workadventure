@@ -214,10 +214,10 @@ Environment variables for the Map Storage service.
 | `AWS_DEFAULT_REGION` | No | AWS region for S3 storage (e.g., 'us-east-1', 'eu-west-1') |
 | `AWS_BUCKET` | No | S3 bucket name for map storage. If empty, local storage is used instead. |
 | `AWS_URL` | No | URL of the S3 endpoint. |
-| `S3_MAX_PARALLEL_REQUESTS` | No | The maximum parallel number of requests done to the S3 bucket. Defaults to 50. |
+| `S3_MAX_PARALLEL_REQUESTS` | No | Maximum concurrent S3 requests. Must be a positive safe integer. Defaults to 50. |
 | `S3_CONNECTION_TIMEOUT` | No | The timeout in milliseconds for the S3 connection in milliseconds. Defaults to 5000 (5 seconds). |
 | `S3_REQUEST_TIMEOUT` | No | The timeout in milliseconds for the S3 requests in milliseconds. Defaults to 60000 (60 seconds). |
-| `S3_UPLOAD_CONCURRENCY_LIMIT` | No | Maximum number of concurrent S3 upload operations. Defaults to 100 |
+| `S3_UPLOAD_CONCURRENCY_LIMIT` | No | Maximum concurrent S3 uploads. Must be a positive safe integer. Defaults to 100. |
 | `MAX_UNCOMPRESSED_SIZE` | No | The maximum size of an uploaded file. This the total size of the uncompressed file (not the ZIP file). Defaults to 1GB |
 | `USE_DOMAIN_NAME_IN_PATH` | No | If true, the domain name will be used as a top level directory when fetching/storing files |
 | `PATH_PREFIX` | No | The prefix to strip if a reverse proxy is proxying calls to the map-storage from a path, e.g. /map-storage |
@@ -227,7 +227,7 @@ Environment variables for the Map Storage service.
 | `ENABLE_WEB_HOOK` | No | If true, the webhook will be called when a WAM file is created |
 | `WEB_HOOK_URL` | No | The URL of the webhook to call when a WAM file is created / updated / deleted. The URL will be called using POST. |
 | `WEB_HOOK_API_TOKEN` | No | The (optional) API token to use when calling the webhook. The token will be sent in the Authorization header of the POST request. |
-| `MAX_SIMULTANEOUS_FS_READS` | No | The maximum number of simultaneous file system (local or S3) reads when regenerating the cache file. Defaults to 100. |
+| `MAX_SIMULTANEOUS_FS_READS` | No | Maximum concurrent local or S3 reads when rebuilding the cache. Must be a positive safe integer. Defaults to 100. |
 | `SENTRY_DSN` | No | If set, WorkAdventure will send errors to Sentry |
 | `SENTRY_RELEASE` | No | The Sentry release we target. Only used if SENTRY_DSN is configured. |
 | `SENTRY_ENVIRONMENT` | No | The Sentry environment we target. Only used if SENTRY_DSN is configured. |

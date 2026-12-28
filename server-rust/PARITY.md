@@ -1383,6 +1383,13 @@ The `map_storage::tiled` tests cover the schema and diagnostic paths. The `map_e
 
 ### S3 map storage
 
+Both servers reject zero, fractions and unsafe integers for the storage concurrency limits
+before creating the pools. Missing or empty settings keep the defaults of 50 parallel
+S3 requests, 100 uploads and 100 concurrent cache reads. See
+`map-storage/src/Enum/EnvironmentVariableValidator.test.ts`,
+`storage_concurrency_rejects_zero_and_values_outside_the_shared_integer_range` and
+`storage_pools_use_defaults_for_missing_or_empty_limits`.
+
 The server selects S3 when `AWS_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set. It otherwise uses `STORAGE_DIRECTORY`. Set `AWS_DEFAULT_REGION` for the bucket and `AWS_URL` for a custom path-style endpoint. These settings are independent of the recording bucket.
 
 - An isolated MinIO bucket with one request permit passed 24 HTTP checks on GET and HEAD.

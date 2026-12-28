@@ -119,6 +119,8 @@ pub struct Config {
     /// STORAGE_DIRECTORY: where the maps live.
     pub storage_directory: String,
     pub max_simultaneous_fs_reads: usize,
+    pub(crate) s3_max_parallel_requests: usize,
+    pub(crate) s3_upload_concurrency_limit: usize,
     pub max_uncompressed_size: usize,
 
     // --- Variables (back) ---
@@ -263,6 +265,17 @@ impl Env {
         default
     }
 
+    fn concurrency_limit(&mut self, name: &str, default: usize) -> usize {
+        // The TypeScript service reads the same limits as JavaScript numbers.
+        const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+        let max = MAX_SAFE_INTEGER.min(tokio::sync::Semaphore::MAX_PERMITS as u64);
+        let limit = self.number(name, default);
+        if !(1..=max).contains(&(limit as u64)) {
+            self.errors.push(format!("{name}: expected a concurrency limit between 1 and {max}"));
+        }
+        limit
+    }
+
     fn budget_bytes(&mut self, name: &str) -> usize {
         self.number::<usize>(name, 256).checked_mul(1024 * 1024).unwrap_or_else(|| {
             self.errors.push(format!("{name}: memory budget exceeds the supported byte range"));
@@ -363,9 +376,7 @@ fn validate_forwarded_settings(env: &mut Env) {
         "MAX_USERS_FOR_WEBRTC",
         "PROXIMITY_FILE_TRANSFER_MAX_USERS",
         "S3_CONNECTION_TIMEOUT",
-        "S3_MAX_PARALLEL_REQUESTS",
         "S3_REQUEST_TIMEOUT",
-        "S3_UPLOAD_CONCURRENCY_LIMIT",
         "TURN_CREDENTIALS_RENEWAL_TIME",
         "WOKA_SPEED",
     ] {
@@ -645,10 +656,6 @@ impl Config {
                 })
             }
         };
-        let max_simultaneous_fs_reads = env.number("MAX_SIMULTANEOUS_FS_READS", DEFAULT_FS_READS);
-        if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&max_simultaneous_fs_reads) {
-            env.errors.push("MAX_SIMULTANEOUS_FS_READS: invalid read limit".into());
-        }
         let admin_url = env.url_or_path("ADMIN_URL");
         let autologin_url = match env.vars.get("AUTOLOGIN_URL") {
             None => admin_url.as_ref().map(|base| format!("{}/workadventure/login", base.trim_end_matches('/'))),
@@ -700,7 +707,9 @@ impl Config {
                 .saturating_digits("MAX_UNCOMPRESSED_SIZE", 1024 * 1024 * 1024)
                 .try_into()
                 .unwrap_or(usize::MAX),
-            max_simultaneous_fs_reads,
+            max_simultaneous_fs_reads: env.concurrency_limit("MAX_SIMULTANEOUS_FS_READS", DEFAULT_FS_READS),
+            s3_max_parallel_requests: env.concurrency_limit("S3_MAX_PARALLEL_REQUESTS", 50),
+            s3_upload_concurrency_limit: env.concurrency_limit("S3_UPLOAD_CONCURRENCY_LIMIT", 100),
             storage_directory: env.str("STORAGE_DIRECTORY").unwrap_or_else(|| "./public".into()),
             player_variables_max_ttl: env
                 .str("PLAYER_VARIABLES_MAX_TTL")
@@ -1047,6 +1056,16 @@ mod tests {
             assert!(load(name, invalid).is_err_and(|errors| errors.iter().any(|e| e.contains(name))), "{name}");
             assert_eq!(load(name, valid).unwrap().raw[name], valid);
             assert_eq!(load(name, "").unwrap().raw[name], "");
+        }
+    }
+
+    #[test]
+    fn storage_concurrency_rejects_zero_and_values_outside_the_shared_integer_range() {
+        for key in ["S3_MAX_PARALLEL_REQUESTS", "S3_UPLOAD_CONCURRENCY_LIMIT", "MAX_SIMULTANEOUS_FS_READS"] {
+            for value in ["0", "000", "-1", "1.5", "9007199254740992"] {
+                let errors = Config::load(env(&[("SECRET_KEY", "s"), (key, value)])).unwrap_err();
+                assert!(errors.iter().any(|error| error.starts_with(key)), "{key}={value}");
+            }
         }
     }
 
