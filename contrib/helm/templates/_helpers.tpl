@@ -209,3 +209,36 @@ https://{{ .Values.domainName }}/maps
 {{- printf "{\"auths\":{\"%s\":{\"username\":\"%s\",\"password\":\"%s\",\"email\":\"%s\",\"auth\":\"%s\"}}}" (required "imageCredentials.registry is required when imageCredentials.enabled = true" .registry) (required "imageCredentials.username is required when imageCredentials.enabled = true" .username) (required "imageCredentials.password is required when imageCredentials.enabled = true" .password) (required "imageCredentials.email is required when imageCredentials.enabled = true" .email) (printf "%s:%s" .username  (required "imageCredentials.password is required when imageCredentials.enabled = true" .password) | b64enc) | b64enc }}
 {{- end }}
 {{- end }}
+
+{{- define "workadventure.livekitEnv" -}}
+{{- if .Values.livekit.enabled -}}
+{{- $env := merge (dict) .Values.commonEnv .Values.back.env .Values.commonSecretEnv .Values.back.secretEnv -}}
+{{- if .Values.server.enabled -}}
+{{- $env = merge $env .Values.play.env .Values.play.secretEnv .Values.mapstorage.env .Values.mapstorage.secretEnv -}}
+{{- end -}}
+{{- range $key := list "LIVEKIT_API_KEY" "LIVEKIT_API_SECRET" }}
+{{- if not (hasKey $env $key) }}
+- name: {{ $key }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "workadventure.livekitCredentialsSecretName" $ }}
+      key: {{ $key }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "workadventure.mapStorageInit" -}}
+initContainers:
+  - name: mapstorage-init
+    image: busybox
+    securityContext:
+      {{- toYaml .Values.mapstorage.securityContext | nindent 6 }}
+    command: ["/bin/sh", "-c"]
+    args:
+      - |
+        chown -R 1000:1000 /maps
+    volumeMounts:
+      - name: mapstorage
+        mountPath: /maps
+{{- end }}

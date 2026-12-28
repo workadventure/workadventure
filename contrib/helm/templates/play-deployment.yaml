@@ -1,3 +1,11 @@
+{{- $mountMaps := and .Values.server.enabled .Values.mapstorage.persistence.enabled -}}
+{{- if and $mountMaps (kindIs "slice" .Values.play.extraVolumeMounts) -}}
+{{- range .Values.play.extraVolumeMounts -}}
+{{- if eq .mountPath "/maps" -}}
+{{- $mountMaps = false -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,6 +17,10 @@ spec:
   {{- if not .Values.play.autoscaling.enabled }}
   replicas: {{ .Values.play.replicaCount }}
   {{- end }}
+  {{- if $mountMaps }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "workadventure.selectorLabels" . | nindent 6 }}
@@ -19,6 +31,11 @@ spec:
         checksum/config: {{ (include (print $.Template.BasePath "/play-env.yaml") .) | sha256sum }}
         checksum/secret: {{ (include (print $.Template.BasePath "/play-secret-env.yaml") .) | sha256sum }}
         checksum/shared-secret: {{ (include (print $.Template.BasePath "/shared-secret-env.yaml") .) | sha256sum }}
+        {{- if .Values.server.enabled }}
+        {{- range $file := list "back-env" "back-secret-env" "mapstorage-env" "mapstorage-secret-env" "livekit-credentials-secret" }}
+        checksum/{{ $file }}: {{ include (print $.Template.BasePath "/" $file ".yaml") $ | sha256sum }}
+        {{- end }}
+        {{- end }}
         {{- if .Values.forceRedeploy }}
         forceRedeploy: {{ randAlphaNum 10 | quote }}
         {{- end }}
@@ -41,6 +58,9 @@ spec:
       serviceAccountName: {{ include "workadventure.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.play.podSecurityContext | nindent 8 }}
+      {{- if $mountMaps }}
+      {{- include "workadventure.mapStorageInit" . | nindent 6 }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}-play
           securityContext:
@@ -57,6 +77,16 @@ spec:
                 name: {{ include "workadventure.fullname" . }}-env-mapstorage
             - secretRef:
                 name: {{ include "workadventure.fullname" . }}-secret-env-mapstorage
+            {{- range $component := list .Values.back .Values.mapstorage }}
+            {{- with $component.externalConfigMapName }}
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+            {{- with $component.externalSecretName }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- end }}
             # The uploader's (REDIS_DB_NUMBER: its files stay in the same Redis database as with the TypeScript one).
             # Optional: master removed the uploader service and its ConfigMap (#7002).
             - configMapRef:
@@ -77,6 +107,12 @@ spec:
             {{- end }}
           env:
             {{- if .Values.server.enabled }}
+            {{- include "workadventure.livekitEnv" . | nindent 12 }}
+            {{- range $component := list .Values.back .Values.mapstorage }}
+            {{- with $component.extraEnvVars }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
+            {{- end }}
             # Match the Service targets even when an inherited ConfigMap sets a different port.
             - name: SERVER_HTTP_PORT
               value: {{ .Values.play.service.port | quote }}
@@ -116,13 +152,26 @@ spec:
               port: http
           resources:
             {{- toYaml .Values.play.resources | nindent 12 }}
-          {{- with .Values.play.extraVolumeMounts }}
+          {{- if or $mountMaps .Values.play.extraVolumeMounts }}
           volumeMounts:
+            {{- if $mountMaps }}
+            - name: mapstorage
+              mountPath: /maps
+            {{- end }}
+            {{- with .Values.play.extraVolumeMounts }}
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- with .Values.play.extraVolumes }}
+      {{- if or $mountMaps .Values.play.extraVolumes }}
       volumes:
+        {{- if $mountMaps }}
+        - name: mapstorage
+          persistentVolumeClaim:
+            claimName: {{ include "workadventure.fullname" . }}-mapstorage
+        {{- end }}
+        {{- with .Values.play.extraVolumes }}
         {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.play.nodeSelector }}
       nodeSelector:

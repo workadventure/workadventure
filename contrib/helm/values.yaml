@@ -177,15 +177,15 @@ livekit-egress:
       db: 2
 
 # #########################################################
-# single server (rewrite of play/pusher, back, map-storage and uploader)
+# Single server (play/pusher, back and map storage)
 # #########################################################
-# With server.enabled, set play.image to the server image: it runs in the play Deployment and the map-storage and
-# uploader Services point at its pods. The back, map-storage and uploader workloads are not deployed; their ConfigMaps
-# and Secrets still are, and the play Deployment reads those of the back, map-storage and uploader.
+# Set play.image to the server image. The play Deployment consumes the back and map-storage
+# configuration and handles both Services. If mapstorage.persistence.enabled is true, it mounts
+# the map claim at /maps and uses Recreate. An explicit play.extraVolumeMounts entry at /maps
+# takes precedence and leaves ownership and rollout strategy to the operator.
 server:
   enabled: false
   mapStoragePort: 3002
-  uploaderPort: 3003
 
 # #########################################################
 # play service
