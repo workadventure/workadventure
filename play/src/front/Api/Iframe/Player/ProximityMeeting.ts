@@ -348,7 +348,7 @@ export class WorkadventureProximityMeetingCommands extends IframeApiContribution
 
     /**
      * Starts an audio stream played to all players in the current meeting.
-     * {@link https://docs.workadventu.re/developer/map-scripting/references/api-player/#audio-streams | Website documentation}
+     * {@link https://docs.workadventu.re/developer/map-scripting/references/api-player/#streaming-sound-to-players-in-the-same-meeting | Website documentation}
      * @deprecated Use Meeting.startAudioStream() from WA.player.meetings.onJoin() instead.
      * @param {number} sampleRate - The sample rate of the audio stream expressed in Hertz.
      */

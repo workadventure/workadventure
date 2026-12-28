@@ -5,7 +5,7 @@ export const isStartStreamInBubbleEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to start a stream to all starters in a bubble.
+ * A message sent from the iFrame to the game to start a stream to all players in a bubble.
  * The sampleRate is the sample rate of the audio stream expressed in Hertz.
  */
 export type StartStreamInBubbleEvent = z.infer<typeof isStartStreamInBubbleEvent>;

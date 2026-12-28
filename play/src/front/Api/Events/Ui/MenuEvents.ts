@@ -15,7 +15,7 @@ export const isMenuRegisterOptions = z.object({
 });
 
 /**
- * A message sent from a script to the game to add a custom menu from the menu
+ * A message sent from a script to the game to add a custom menu to the menu
  */
 export const isMenuRegisterEvent = z.object({
     name: z.string(),

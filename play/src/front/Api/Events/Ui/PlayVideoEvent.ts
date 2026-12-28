@@ -21,7 +21,7 @@ export const isPlayVideoEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to add a message in the chat.
+ * A message sent from the iFrame to the game to play a video.
  */
 export type PlayVideoEvent = z.infer<typeof isPlayVideoEvent>;
 export type VideoConfig = z.infer<typeof isVideoConfig>;

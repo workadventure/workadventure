@@ -333,7 +333,7 @@ export class UIWebsiteCommands extends IframeApiContribution<UIWebsiteCommands> 
     }
 
     /**
-     * Returns all UI websites (iframes positionned on the viewport)
+     * Returns all UI websites (iframes positioned on the viewport)
      * {@link https://docs.workadventu.re/map-building/api-ui.md#get-all-ui-websites | Website documentation}
      *
      * @returns {Promise<UIWebsite[]>} Promise to return all UI websites
@@ -348,8 +348,8 @@ export class UIWebsiteCommands extends IframeApiContribution<UIWebsiteCommands> 
     }
 
     /**
-     * Returns one UI website (iframe positionned on the viewport) by ID.
-     * {@link https://docs.workadventu.re/map-building/api-ui.md#get-all-ui-websites | Website documentation}
+     * Returns one UI website (iframe positioned on the viewport) by ID.
+     * {@link https://docs.workadventu.re/developer/map-scripting/references/api-ui/#get-ui-website-by-id | Website documentation}
      * @param {string} id The id of the UIWebsite
      * @returns {Promise<UIWebsite | undefined>} Promise to return UI website
      */
