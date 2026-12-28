@@ -70,6 +70,7 @@ impl JoinAttempts {
 }
 
 pub enum SpaceCmd {
+    CloseConnection(tokio::sync::oneshot::Sender<()>),
     RoomReady {
         revision: u64,
         success: bool,
@@ -650,6 +651,7 @@ async fn run(
     let mut starts = RecordingQueries::default();
     let mut stops = RecordingQueries::default();
     let mut shutdown = app.shutdown.subscribe();
+    let mut close_reply = None;
 
     loop {
         use pb::answer_message::Answer;
@@ -800,6 +802,11 @@ async fn run(
         };
         let mut retry_for = None;
         match cmd {
+            SpaceCmd::Join { session, query_id, .. } | SpaceCmd::StateQuery { session, query_id, .. }
+                if close_reply.is_some() =>
+            {
+                session.push(wire::answer_error(query_id, "Space closed"));
+            }
             SpaceCmd::Join { session, user, filter, query_id, attempts, .. } => {
                 let id = user.space_user_id.clone();
                 let joined = {
@@ -857,6 +864,13 @@ async fn run(
                 sessions.remove(&id);
                 if let Some(q) = query_id {
                     session.push(wire::answer(q, Answer::LeaveSpaceAnswer(pb::LeaveSpaceAnswer {})));
+                }
+            }
+            SpaceCmd::CloseConnection(reply) => {
+                // Reject new sends and drain already accepted queries before notifying clients.
+                if close_reply.is_none() && !reply.is_closed() {
+                    mailbox.close();
+                    close_reply = Some(reply);
                 }
             }
             SpaceCmd::Watch { id } => {
@@ -1136,6 +1150,26 @@ async fn run(
         awaiting.task.abort();
         let _ = awaiting.task.await;
     }
+    if close_reply.is_some() {
+        let frame = wire::sub(pb::sub_message::Message::SpaceDestroyedMessage(pb::SpaceDestroyedMessage {
+            space_name: local_name.clone(),
+        }));
+        let members = std::mem::take(&mut sessions);
+        if let Some(space) = &mut active_space {
+            let mut out = Out { name: &local_name, sessions: &sessions, media: &mut media };
+            for id in members.keys() {
+                space.leave(id, &mut out);
+            }
+        }
+        for pending in [&mut starts, &mut stops] {
+            for key in pending.0.keys().cloned().collect::<Vec<_>>() {
+                pending.finish(&key, Some("Space closed"));
+            }
+        }
+        for session in members.values() {
+            session.push(frame.clone());
+        }
+    }
     if let Some(mut active) = recorder {
         active.session_changed(None);
     }
@@ -1148,6 +1182,9 @@ async fn run(
         detach_recording(&app, &key, recording, std::time::Duration::from_secs(3600));
     }
     registry.forget_dead(&key);
+    if let Some(reply) = close_reply {
+        let _ = reply.send(());
+    }
 }
 
 /// RecordingEventPayload: the end of an egress, its files and times as LiveKit reports them (nanoseconds).
@@ -1215,15 +1252,26 @@ mod tests {
 
     #[tokio::test]
     async fn a_queued_recording_start_receives_the_rpc_result_after_the_last_member_leaves() {
-        check_recording_on_leave(false).await;
+        check_recording_on_leave(RecordingQueue::Start).await;
     }
 
     #[tokio::test]
     async fn a_stop_queued_during_start_receives_the_same_result_after_the_last_member_leaves() {
-        check_recording_on_leave(true).await;
+        check_recording_on_leave(RecordingQueue::StartThenStop).await;
     }
 
-    async fn check_recording_on_leave(stop_during_start: bool) {
+    #[tokio::test]
+    async fn closing_a_space_rejects_a_queued_start_before_calling_livekit() {
+        check_recording_on_leave(RecordingQueue::CloseThenStart).await;
+    }
+
+    enum RecordingQueue {
+        Start,
+        StartThenStop,
+        CloseThenStart,
+    }
+
+    async fn check_recording_on_leave(queue: RecordingQueue) {
         use crate::config::{Config, Env};
         use crate::jwt::{Claims, create};
         use pb::{answer_message::Answer, query_message::Query, space_state_query::Query as State};
@@ -1285,28 +1333,40 @@ mod tests {
                 query: Some(pb::SpaceStateQuery { query: Some(q) }),
             })
         };
+        let closing = matches!(queue, RecordingQueue::CloseThenStart);
+        let (close, closed) = tokio::sync::oneshot::channel();
+        if closing {
+            // A reply on an unrelated space fences the join on the same socket.
+            let fence =
+                bot.query(Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "other".into() })).await.unwrap();
+            inbox.expect(wait, answer(fence)).await.unwrap();
+            handle.send(SpaceCmd::CloseConnection(close)).await.unwrap();
+        }
         let start = bot.query(state(State::StartRecording(Default::default()))).await.unwrap();
         let mut pending = vec![start];
-        if stop_during_start {
+        if matches!(queue, RecordingQueue::StartThenStop) {
             pending.push(bot.query(state(State::StopRecording(Default::default()))).await.unwrap());
         }
         let leave = |name: &str| Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() });
         let left = bot.query(leave("hall")).await.unwrap();
         let barrier = bot.query(leave("other")).await.unwrap();
         assert!(matches!(inbox.expect(wait, answer(barrier)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
-        assert_eq!(rx.len(), pending.len() + 2);
+        assert_eq!(rx.len(), pending.len() + 2 + usize::from(closing));
         let replies = handle.downgrade();
         drop(handle);
         let lease = app.livekit_rooms.claim(livekit::room_name(key));
         tokio::time::timeout(wait, run(key.into(), "hall".into(), rx, replies, lease, app)).await.unwrap();
         assert!(matches!(inbox.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
         assert!(matches!(inbox.expect(wait, answer(left)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+        let expected = if closing {
+            closed.await.unwrap();
+            "Space closed"
+        } else {
+            "Failed to start recording"
+        };
         for id in pending {
             let result = inbox.expect(wait, answer(id)).await.unwrap();
-            assert!(
-                matches!(result, Answer::Error(ref e) if e.message.contains("Failed to start recording")),
-                "{result:?}"
-            );
+            assert!(matches!(result, Answer::Error(ref e) if e.message.contains(expected)), "{result:?}");
         }
         bot.close().await;
         web.abort();

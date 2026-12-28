@@ -84,7 +84,7 @@ async fn dump(State(state): State<AppState>, axum::extract::RawQuery(q): axum::e
 }
 
 /// `POST /debug/close-space-connection?spaceName=&token=`: on the back, cuts the pusher's link to that space,
-/// which the pusher then rebuilds. This server has no such link: the space must exist, and nothing is cut.
+/// which the browser then rejoins. Retire only the named actor and keep the room sockets alive.
 async fn close_space_connection(
     State(state): State<AppState>,
     axum::extract::RawQuery(q): axum::extract::RawQuery,
@@ -97,10 +97,19 @@ async fn close_space_connection(
     else {
         return (StatusCode::BAD_REQUEST, "Space name is required!").into_response();
     };
-    if state.spaces.get(&name).is_none() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Error closing space connection").into_response();
+    let failed = (StatusCode::INTERNAL_SERVER_ERROR, "Error closing space connection");
+    let Some(space) = state.spaces.get(&name) else {
+        return failed.into_response();
+    };
+    let (reply, closed) = oneshot::channel();
+    let close = async {
+        space.send(crate::space_actor::SpaceCmd::CloseConnection(reply)).await.ok()?;
+        closed.await.ok()
+    };
+    match tokio::time::timeout(ROOM_DEADLINE, close).await {
+        Ok(Some(())) => "Space connection closed".into_response(),
+        _ => failed.into_response(),
     }
-    "Space connection closed".into_response()
 }
 
 /// The adminToken middleware: `admin-token` (deprecated) or `Authorization` must be ADMIN_API_TOKEN.

@@ -5,6 +5,53 @@ use wa_proto::messages as pb;
 use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
+#[tokio::test]
+async fn closing_a_space_notifies_watchers_and_publishers_and_allows_a_fresh_join() {
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let room = "http://play.test/meeting";
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room, "Bob", 400, 100).await;
+    let key = "http://play.test.stage";
+    let snapshot = |event: &Incoming| match event {
+        Incoming::Sub(Sub::InitSpaceUsersMessage(m)) if m.space_name == "stage" => Some(m.users.len()),
+        _ => None,
+    };
+    for round in 0..2 {
+        for (client, inbox) in [(&mut alice, &mut ia), (&mut bob, &mut ib)] {
+            let join = client.join_space("stage", &[]).await.unwrap();
+            let answer = inbox.expect(WAIT, answer_to(join)).await.unwrap();
+            let pb::answer_message::Answer::JoinSpaceAnswer(member) = answer else { panic!("join rejected") };
+            assert_eq!(member.space_user_id, client.space_user_id());
+        }
+        alice.watch_space("stage").await.unwrap();
+        assert_eq!(ia.expect(WAIT, snapshot).await.unwrap(), 2);
+        if round == 0 {
+            let previous = state.spaces.get(key).unwrap();
+            let response = reqwest::Client::new()
+                .post(format!("{server}/debug/close-space-connection"))
+                .query(&[("token", "t"), ("spaceName", key)])
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            assert!(previous.is_closed());
+            for inbox in [&mut ia, &mut ib] {
+                let destroyed = inbox
+                    .expect(WAIT, |event| match event {
+                        Incoming::Sub(Sub::SpaceDestroyedMessage(m)) => Some(m.space_name.clone()),
+                        _ => None,
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(destroyed, "stage");
+                inbox.clear();
+            }
+        }
+    }
+    bob.close().await;
+    alice.close().await;
+}
+
 async fn join_then_close_space(server: &str, state: &AppState) -> (Bot, Inbox) {
     use pb::answer_message::Answer;
     use wa_server::space_actor::SpaceCmd;
