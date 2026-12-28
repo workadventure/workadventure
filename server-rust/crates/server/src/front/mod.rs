@@ -510,6 +510,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn empty_autologin_disables_the_public_admin_fallback() {
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("ADMIN_URL".into(), "https://admin.test/team".into()),
+                ("AUTOLOGIN_URL".into(), String::new()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        *state.front.template.write() = Some(Template::parse("ordinary page").unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let page = format!("http://{}/_/global/maps.test/room.json?access_key=fixture", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+        let response = reqwest::get(page).await.unwrap();
+        task.abort();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.text().await.unwrap(), "AUTOLOGIN_URL is not configured.");
+    }
+
+    #[tokio::test]
     async fn access_key_login_defaults_to_the_public_admin_and_requires_a_single_key() {
         let config = Config::load(Env::new(
             [("SECRET_KEY".into(), "test".into()), ("ADMIN_URL".into(), "https://admin.test/team/".into())].into(),

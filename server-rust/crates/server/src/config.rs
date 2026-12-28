@@ -52,6 +52,7 @@ pub struct Config {
     pub allowed_cors_origin: String,
     pub enable_openapi_endpoint: bool,
     pub admin_url: Option<String>,
+    pub autologin_url: Option<String>,
 
     // --- Security ---
     pub secret_key: String,
@@ -468,6 +469,8 @@ impl Config {
 
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
         env.http_url("BBB_URL");
+        env.http_url("LIVEKIT_RECORDING_S3_ENDPOINT");
+        env.http_url("LIVEKIT_RECORDING_S3_CDN_ENDPOINT");
         validate_desktop_policy(&mut env);
         validate_forwarded_settings(&mut env);
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
@@ -524,6 +527,12 @@ impl Config {
         if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&max_simultaneous_fs_reads) {
             env.errors.push("MAX_SIMULTANEOUS_FS_READS: invalid read limit".into());
         }
+        let admin_url = env.str("ADMIN_URL");
+        let autologin_url = match env.vars.get("AUTOLOGIN_URL") {
+            None => admin_url.as_ref().map(|base| format!("{}/workadventure/login", base.trim_end_matches('/'))),
+            Some(url) if url.starts_with('/') => Some(url.clone()),
+            Some(_) => env.http_url("AUTOLOGIN_URL").map(String::from),
+        };
         let mut config = Config {
             front_assets_directory: None,
             http_port,
@@ -536,7 +545,8 @@ impl Config {
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
             allowed_cors_origin: env.str("ALLOWED_CORS_ORIGIN").unwrap_or_default(),
             enable_openapi_endpoint: env.bool("ENABLE_OPENAPI_ENDPOINT", false),
-            admin_url: env.str("ADMIN_URL"),
+            admin_url,
+            autologin_url,
             secret_key: env.required("SECRET_KEY"),
             disable_anonymous: env.bool("DISABLE_ANONYMOUS", false),
             socket_idle_timer: Duration::from_secs(env.number("SOCKET_IDLE_TIMER", 120)),
@@ -629,6 +639,26 @@ mod tests {
         for strategy in ["Bearer", "unknown"] {
             assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
         }
+    }
+
+    #[test]
+    fn recording_endpoints_are_optional_http_urls() {
+        for name in ["LIVEKIT_RECORDING_S3_ENDPOINT", "LIVEKIT_RECORDING_S3_CDN_ENDPOINT"] {
+            for value in ["", "http://localhost:9000", "https://cdn.test/recordings"] {
+                Config::load(env(&[("SECRET_KEY", "test"), (name, value)])).unwrap();
+            }
+            for value in ["not-a-url", "file:///tmp/recordings", "https://cdn.test:bad"] {
+                let errors = Config::load(env(&[("SECRET_KEY", "test"), (name, value)])).unwrap_err();
+                assert_eq!(errors, [format!("{name}: expected an HTTP or HTTPS URL")]);
+            }
+        }
+    }
+
+    #[test]
+    fn autologin_accepts_root_relative_paths_and_rejects_malformed_urls() {
+        Config::load(env(&[("SECRET_KEY", "test"), ("AUTOLOGIN_URL", "/login")])).unwrap();
+        let errors = Config::load(env(&[("SECRET_KEY", "test"), ("AUTOLOGIN_URL", "bad-url")])).unwrap_err();
+        assert_eq!(errors, ["AUTOLOGIN_URL: expected an HTTP or HTTPS URL"]);
     }
 
     #[test]

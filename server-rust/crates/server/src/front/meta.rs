@@ -143,10 +143,7 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
     if let (Some((_, key)), None) = (access_keys.next(), access_keys.next())
         && !key.is_empty()
     {
-        let autologin = state.config.raw.get("AUTOLOGIN_URL").filter(|url| !url.is_empty()).cloned().or_else(|| {
-            state.config.admin_url.as_ref().map(|base| format!("{}/workadventure/login", base.trim_end_matches('/')))
-        });
-        let Some(autologin) = autologin else {
+        let Some(autologin) = state.config.autologin_url.clone() else {
             return (StatusCode::BAD_REQUEST, "AUTOLOGIN_URL is not configured.").into_response();
         };
         let mut c = Context::new();
