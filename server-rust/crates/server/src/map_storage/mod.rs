@@ -33,6 +33,7 @@ use dashmap::DashMap;
 use wa_core::wam::Wam;
 
 use crate::AppState;
+use crate::error::ErrorReport;
 use crate::room_actor::RoomCmd;
 
 const MAX_CACHED_MAP_SLOTS: usize = 1024;
@@ -603,9 +604,15 @@ fn send_map_update(state: &AppState, domain: &str, map: Option<&str>, initial: b
     if let Some(token) = env("WEB_HOOK_API_TOKEN") {
         request = request.header(header::AUTHORIZATION, token);
     }
+    let observability = state.observability.clone();
     tokio::spawn(async move {
         if let Err(e) = request.send().await.and_then(reqwest::Response::error_for_status) {
-            tracing::error!(error = %e, "the map-storage web hook failed");
+            let message = match e.status() {
+                Some(status) => format!("Map update webhook returned HTTP {}", status.as_u16()),
+                None => "Map update webhook request failed".to_owned(),
+            };
+            tracing::error!(error = %e.without_url(), "the map-storage web hook failed");
+            observability.capture_map_error(ErrorReport::new("WebhookError", message, "map-storage.webhook"));
         }
     });
 }
@@ -642,6 +649,23 @@ async fn live(axum::extract::State(state): axum::extract::State<AppState>) -> Re
     "ok".into_response()
 }
 
+async fn capture_map_errors(
+    axum::extract::State(telemetry): axum::extract::State<Arc<crate::observability::Observability>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let probe = matches!(request.uri().path(), "/ping" | "/health/live");
+    let response = next.run(request).await;
+    if !probe && response.status().is_server_error() {
+        telemetry.capture_map_error(ErrorReport::new(
+            "HttpError",
+            format!("HTTP {} response", response.status().as_u16()),
+            "map-storage.http",
+        ));
+    }
+    response
+}
+
 pub fn router(state: AppState) -> Router {
     let router: Router<AppState> = Router::new()
         .route("/upload", post(upload::upload))
@@ -660,6 +684,11 @@ pub fn router(state: AppState) -> Router {
         // Allow form headers and the directory field in addition to the file itself.
         .layer(DefaultBodyLimit::max(state.config.max_uncompressed_size.saturating_add(1024 * 1024)))
         .layer(middleware::from_fn(cors));
+    let router = if state.observability.captures_map_errors() {
+        router.layer(middleware::from_fn_with_state(state.observability.clone(), capture_map_errors))
+    } else {
+        router
+    };
     // PATH_PREFIX: like the TS map-storage, the proxy normally strips it (Traefik, single-domain ingress); a proxy that
     // forwards it as is still reaches the same routes.
     let prefix = state.config.map_storage_prefix.clone();

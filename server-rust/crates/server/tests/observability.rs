@@ -589,3 +589,74 @@ async fn sentry_redacts_report_kind_and_message_bypasses() {
     }
     assert!(serialized.contains(r#"\"user\":\"alice\""#), "Sentry payload dropped safe JSON field: {serialized}");
 }
+
+#[tokio::test]
+async fn map_storage_failures_go_only_to_their_own_sentry_project() {
+    let captures = Captures::default();
+    let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = sink_listener.local_addr().unwrap();
+    let sink = Router::new()
+        .route("/api/42/envelope/", post(capture))
+        .route("/api/73/envelope/", post(capture))
+        .route("/batch/", post(capture))
+        .route("/update", post(|| async { StatusCode::SERVICE_UNAVAILABLE }))
+        .with_state(captures.clone());
+    tokio::spawn(async move { axum::serve(sink_listener, sink).await.unwrap() });
+
+    let dir = std::env::temp_dir().join(format!("wa-sentry-{}", Uuid::new_v4()));
+    let config = Config::load(raw(&[
+        ("SECRET_KEY", "test".into()),
+        ("SENTRY_DSN_PUSHER", format!("http://pusher@{address}/42")),
+        ("SENTRY_DSN", format!("http://maps@{address}/73")),
+        ("SENTRY_ENVIRONMENT", "staging".into()),
+        ("SENTRY_RELEASE", "wa-123".into()),
+        ("POSTHOG_API_KEY", "phc-test-project".into()),
+        ("POSTHOG_URL", format!("http://{address}")),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap().into()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true".into()),
+        ("AUTHENTICATION_TOKEN", "private-token".into()),
+        ("WEB_HOOK_URL", format!("http://{address}/update?key=private-query")),
+        ("WEB_HOOK_API_TOKEN", "private-api-key".into()),
+    ]))
+    .unwrap();
+    let state = AppState::new(config);
+    let telemetry = state.observability.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, wa_server::map_storage::router(state)).await.unwrap() });
+    let client = reqwest::Client::new();
+    let put = |path: &str| client.put(format!("{server}/{path}")).bearer_auth("private-token");
+    let wam = r#"{"version":"2.1.0","mapUrl":"./map.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    let saved = put("private-map.wam").body(wam).send().await.unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(dir.join("private-map.wam")).unwrap(), wam);
+    // A regular file cannot serve as the directory for the next write.
+    let failure = put("private-map.wam/asset.png").body("private-body").send().await.unwrap();
+    assert_eq!(failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            telemetry.flush().await;
+            if captures.0.lock().unwrap().len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the webhook and the failed write should both be reported");
+    std::fs::remove_dir_all(dir).unwrap();
+    let received = captures.0.lock().unwrap();
+    assert_eq!(received.len(), 2);
+    let mut messages = Vec::new();
+    for (path, body) in received.iter() {
+        assert_eq!(path, "/api/73/envelope/");
+        assert!(!body.contains("private-"));
+        let event = sentry_event(body);
+        assert_eq!(event["tags"]["service"], "map-storage");
+        assert_eq!(event["environment"], "staging");
+        assert_eq!(event["release"], "wa-123");
+        messages.push(event["message"]["formatted"].as_str().unwrap().to_owned());
+    }
+    messages.sort();
+    assert_eq!(messages, ["HTTP 500 response", "Map update webhook returned HTTP 503"]);
+}

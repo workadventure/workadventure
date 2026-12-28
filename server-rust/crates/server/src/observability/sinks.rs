@@ -9,11 +9,31 @@ use super::redact::redact_diagnostic;
 #[derive(Clone, Debug)]
 pub(super) struct SentryConfig {
     pub(super) envelope_url: reqwest::Url,
+    pub(super) service: &'static str,
+    pub(super) environment: Option<String>,
+    pub(super) release: Option<String>,
 }
 
 impl SentryConfig {
-    pub(super) fn from_raw(raw: &HashMap<String, String>) -> Option<Self> {
-        let mut dsn = reqwest::Url::parse(raw.get("SENTRY_DSN_PUSHER")?.trim()).ok()?;
+    pub(super) fn from_raw(raw: &HashMap<String, String>, key: &str, service: &'static str) -> Option<Self> {
+        let value = raw.get(key)?.trim();
+        if value.is_empty() {
+            return None;
+        }
+        let Some(envelope_url) = Self::envelope_url(value) else {
+            tracing::warn!(service, "Sentry error capture disabled because its configuration is invalid");
+            return None;
+        };
+        Some(Self {
+            envelope_url,
+            service,
+            environment: super::nonempty(raw, "SENTRY_ENVIRONMENT"),
+            release: super::nonempty(raw, "SENTRY_RELEASE"),
+        })
+    }
+
+    fn envelope_url(value: &str) -> Option<reqwest::Url> {
+        let mut dsn = reqwest::Url::parse(value).ok()?;
         if !matches!(dsn.scheme(), "http" | "https")
             || dsn.host_str().is_none()
             || dsn.password().is_some()
@@ -37,7 +57,7 @@ impl SentryConfig {
             .append_pair("sentry_key", &public_key)
             .append_pair("sentry_version", "7")
             .append_pair("sentry_client", "workadventure-rust/0.1.0");
-        Some(Self { envelope_url: dsn })
+        Some(dsn)
     }
 }
 

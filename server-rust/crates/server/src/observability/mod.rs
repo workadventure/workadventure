@@ -22,8 +22,13 @@ use sinks::{CaptureMode, SentryConfig, otlp_logs, posthog_batch};
 const MAX_PENDING_REPORTS: usize = 100;
 const FLUSH_AT: usize = 20;
 
+enum Service {
+    Pusher,
+    MapStorage,
+}
+
 struct QueueState {
-    pending: VecDeque<ErrorReport>,
+    pending: VecDeque<(Service, ErrorReport)>,
     seen: HashSet<Uuid>,
     seen_order: VecDeque<Uuid>,
     dropped: u64,
@@ -36,6 +41,7 @@ pub struct IntentionalNotReady;
 pub struct Observability {
     posthog: Option<PostHogConfig>,
     sentry: Option<SentryConfig>,
+    map_sentry: Option<SentryConfig>,
     pub otlp: Option<OtlpTarget>,
     http: reqwest::Client,
     environment: String,
@@ -52,10 +58,8 @@ impl Observability {
         if (raw.contains_key("POSTHOG_API_KEY") || raw.contains_key("POSTHOG_URL")) && posthog.is_none() {
             tracing::warn!("PostHog exception capture disabled because its configuration is invalid");
         }
-        let sentry = SentryConfig::from_raw(raw);
-        if raw.contains_key("SENTRY_DSN_PUSHER") && sentry.is_none() {
-            tracing::warn!("Sentry error capture disabled because its configuration is invalid");
-        }
+        let sentry = SentryConfig::from_raw(raw, "SENTRY_DSN_PUSHER", "pusher");
+        let map_sentry = SentryConfig::from_raw(raw, "SENTRY_DSN", "map-storage");
         let otlp = OtlpTarget::from_raw(raw, posthog.as_ref());
         if raw.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT") && otlp.is_none() {
             tracing::warn!("OTLP export target disabled because its configuration is invalid");
@@ -75,6 +79,7 @@ impl Observability {
         Self {
             posthog,
             sentry,
+            map_sentry,
             otlp,
             http,
             environment,
@@ -96,6 +101,20 @@ impl Observability {
         if self.posthog.is_none() && self.sentry.is_none() && !(self.enabled && self.otlp.is_some()) {
             return;
         }
+        self.enqueue(Service::Pusher, report);
+    }
+
+    pub(crate) fn captures_map_errors(&self) -> bool {
+        self.map_sentry.is_some()
+    }
+
+    pub(crate) fn capture_map_error(self: &Arc<Self>, report: ErrorReport) {
+        if self.captures_map_errors() {
+            self.enqueue(Service::MapStorage, report);
+        }
+    }
+
+    fn enqueue(self: &Arc<Self>, service: Service, report: ErrorReport) {
         let runtime = tokio::runtime::Handle::try_current().ok();
         let mut queue = self.queue.lock();
         if !queue.seen.insert(report.id()) {
@@ -111,7 +130,7 @@ impl Observability {
             queue.pending.pop_front();
             queue.dropped = queue.dropped.saturating_add(1);
         }
-        queue.pending.push_back(report);
+        queue.pending.push_back((service, report));
         if queue.pending.len() >= FLUSH_AT
             && queue.backlog_flusher.is_none()
             && let Some(runtime) = runtime
@@ -174,6 +193,18 @@ impl Observability {
         if dropped > 0 {
             tracing::warn!(dropped, "telemetry reports were dropped after reaching the queue limit");
         }
+        let mut pusher = VecDeque::new();
+        let mut maps = VecDeque::new();
+        for (service, report) in reports {
+            match service {
+                Service::Pusher => pusher.push_back(report),
+                Service::MapStorage => maps.push_back(report),
+            }
+        }
+        tokio::join!(self.flush_pusher(pusher), self.flush_sentry(self.map_sentry.as_ref(), &maps));
+    }
+
+    async fn flush_pusher(&self, reports: VecDeque<ErrorReport>) {
         if reports.is_empty() {
             return;
         }
@@ -191,11 +222,7 @@ impl Observability {
                 Err(error) => tracing::warn!(%error, "PostHog exception capture failed"),
             }
         }
-        if let Some(sentry) = &self.sentry {
-            for report in &reports {
-                self.send_sentry(sentry, report).await;
-            }
-        }
+        self.flush_sentry(self.sentry.as_ref(), &reports).await;
         if self.enabled
             && let Some(target) = &self.otlp
         {
@@ -232,12 +259,19 @@ impl Observability {
         event
     }
 
+    async fn flush_sentry(&self, sentry: Option<&SentryConfig>, reports: &VecDeque<ErrorReport>) {
+        let Some(sentry) = sentry else { return };
+        for report in reports {
+            self.send_sentry(sentry, report).await;
+        }
+    }
+
     async fn send_sentry(&self, sentry: &SentryConfig, report: &ErrorReport) {
         let event_id = Uuid::new_v4().simple().to_string();
         let timestamp = crate::clock::iso_now();
         let kind = redact::redact_diagnostic(&report.kind);
         let message = redact::redact_diagnostic(&report.message);
-        let event = json!({
+        let mut event = json!({
             "event_id": event_id,
             "timestamp": timestamp,
             "platform": "rust",
@@ -245,8 +279,14 @@ impl Observability {
             "logger": "workadventure",
             "message": {"formatted": message},
             "exception": {"values": [{"type": kind, "value": message, "mechanism": {"type": "generic", "handled": true}}]},
-            "tags": {"service": "pusher", "entryPoint": report.entry_point}
+            "tags": {"service": sentry.service, "entryPoint": report.entry_point}
         });
+        if let Some(environment) = &sentry.environment {
+            event["environment"] = environment.as_str().into();
+        }
+        if let Some(release) = &sentry.release {
+            event["release"] = release.as_str().into();
+        }
         let event = match serde_json::to_vec(&event) {
             Ok(event) => event,
             Err(error) => {
