@@ -1069,14 +1069,24 @@ fn slow_livekit_setup_grants_five_seconds_after_invitations_and_failure_restores
     space.tick(&mut events);
     assert_eq!(kinds(&mut events, "finalize WEBRTC").len(), 5);
 
-    let (mut space, mut events, _) = bubble(&["a", "b", "c", "d", "e"]);
+    let users = ["a", "b", "c", "d", "e"];
+    let (mut space, mut events, clock) = bubble(&users);
     events.take();
     space.livekit_room_result(false, &mut events);
     assert_eq!(space.comm(), Comm::WebRtc);
     let messages = events.take();
-    assert_eq!(messages.iter().filter(|(_, e)| e == "switch WEBRTC").count(), 5);
-    assert!(!messages.iter().any(|(_, e)| e == "finalize WEBRTC"));
-    assert!(messages.iter().any(|(_, e)| e == "WebRtcStart"));
+    for user in users {
+        let mut received =
+            messages.iter().filter(|(to, _)| to.iter().any(|id| id == user)).map(|(_, event)| event.as_str());
+        assert_eq!(received.next(), Some("finalize WEBRTC"));
+        assert_eq!(received.next(), Some("switch WEBRTC"));
+        assert_eq!(received.filter(|event| *event == "WebRtcStart").count(), users.len() - 1);
+    }
+    assert_eq!(space.next_deadline(), Some(5000));
+    clock.0.store(5000, Ordering::SeqCst);
+    space.tick(&mut events);
+    assert_eq!(kinds(&mut events, "finalize LIVEKIT").len(), users.len());
+    assert_eq!(space.next_deadline(), None);
 }
 
 #[test]

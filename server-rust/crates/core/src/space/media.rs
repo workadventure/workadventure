@@ -210,8 +210,7 @@ impl Space {
                 *deadline = self.clock.now_ms() + FINALIZE_SWITCH_MS;
             }
         } else {
-            // Keep the existing peer links until the replacement peer graph is ready.
-            self.finalize = None;
+            // switch_to must finalize the old peer graph before the client installs its replacement.
             self.back_to_webrtc_at = None;
             self.room_open = false;
             self.invited.clear();
