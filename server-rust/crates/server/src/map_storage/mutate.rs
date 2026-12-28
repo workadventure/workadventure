@@ -376,6 +376,9 @@ async fn apply_relocation(
     domain: String,
     copy: bool,
 ) -> Response {
+    let Some(reservation) = state.storage.reserve_relocation([&source, &destination]) else {
+        return (StatusCode::CONFLICT, "Map edit pending. Retry the relocation.").into_response();
+    };
     let prefixes = if copy { vec![destination.clone()] } else { vec![source.clone(), destination.clone()] };
     let prefix_refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
     let done = if let Some(objects) = &state.storage.objects {
@@ -412,6 +415,7 @@ async fn apply_relocation(
             )
             .await
     };
+    drop(reservation);
     if done.is_ok() {
         super::web_hook(&state, &domain, None);
     }
@@ -664,6 +668,52 @@ mod tests {
             assert_eq!(root.join(source).exists(), copy);
         }
         server.abort();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn relocation_excludes_new_editor_claims_only_under_the_reserved_paths() {
+        let storage = Arc::new(super::super::Storage::new("maps"));
+        let guard = storage.reserve_relocation(["office/", "target"]).unwrap();
+        assert!(storage.claim("office/floor.wam", 0, 0).is_none());
+        assert!(storage.claim("target/floor.wam", 0, 0).is_none());
+        assert!(storage.claim("office2/floor.wam", 0, 0).is_some());
+        assert!(storage.claim("target2/floor.wam", 0, 0).is_some());
+        drop(guard);
+        assert!(storage.claim("office/floor.wam", 0, 0).is_some());
+    }
+
+    #[tokio::test]
+    async fn relocation_never_discards_a_pending_map_edit_or_copies_stale_bytes() {
+        let root = std::env::temp_dir().join(format!("wa-move-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned())]
+                .into_iter()
+                .collect(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        storage.store(key, b"old".to_vec()).await.unwrap();
+        let generation = storage.generation(key);
+        let edit = storage.claim(key, generation, 0).unwrap();
+        let revision = edit.revision();
+        edit.commit();
+
+        for copy in [true, false] {
+            let response =
+                apply_relocation(state.clone(), "office/".into(), "target".into(), "maps.test".into(), copy).await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert!(!root.join("target").exists());
+            assert_eq!(storage.latest_revision(key), revision);
+            assert_eq!(storage.generation(key), generation);
+        }
+        storage.save(key, generation, revision, b"edited".to_vec()).await;
+        let response =
+            apply_relocation(state.clone(), "office/".into(), "target".into(), "maps.test".into(), false).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(storage.load("target/floor.wam").await.unwrap(), b"edited");
         std::fs::remove_dir_all(root).unwrap();
     }
 

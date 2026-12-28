@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use wa_core::wam::History;
@@ -42,10 +42,15 @@ pub type SharedHistory = Arc<parking_lot::Mutex<MapHistory>>;
 pub(super) struct Versions {
     pub(super) generations: HashMap<String, u64>,
     pub(super) revisions: HashMap<String, RevisionState>,
+    relocating: HashSet<String>,
     histories: HashMap<String, Weak<parking_lot::Mutex<MapHistory>>>,
 }
 
 impl Versions {
+    pub(super) fn relocating(&self, key: &str) -> bool {
+        self.relocating.iter().any(|prefix| super::concerns(prefix, key))
+    }
+
     /// After a replacement or rollback, old room snapshots must stay stale even if revision numbers repeat.
     pub(super) fn advance_generation(&mut self, key: &str) {
         let generation = self.generations.entry(key.to_owned()).or_default();
@@ -154,6 +159,37 @@ impl Drop for PatchGuard<'_> {
     fn drop(&mut self) {
         if let Some(state) = self.storage.versions.lock().revisions.get_mut(self.key) {
             state.patching = false;
+        }
+    }
+}
+
+/// A move or copy must use the latest accepted source bytes. Hold both paths
+/// through storage invalidation, including any files first opened during the move.
+pub(super) struct RelocationGuard<'a> {
+    storage: &'a Storage,
+    paths: [&'a str; 2],
+}
+
+impl Storage {
+    pub(super) fn reserve_relocation<'a>(&'a self, paths: [&'a str; 2]) -> Option<RelocationGuard<'a>> {
+        let mut versions = self.versions.lock();
+        if paths.iter().any(|path| versions.relocating.contains(*path))
+            || versions.revisions.iter().any(|(key, state)| {
+                state.claimed != state.written && paths.iter().any(|prefix| super::concerns(prefix, key))
+            })
+        {
+            return None;
+        }
+        versions.relocating.extend(paths.map(str::to_owned));
+        Some(RelocationGuard { storage: self, paths })
+    }
+}
+
+impl Drop for RelocationGuard<'_> {
+    fn drop(&mut self) {
+        let mut versions = self.storage.versions.lock();
+        for path in self.paths {
+            versions.relocating.remove(path);
         }
     }
 }
