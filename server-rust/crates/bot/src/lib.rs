@@ -122,6 +122,10 @@ impl Bot {
     /// Logs in anonymously, opens the WebSocket and enters the room. Returns the bot and the stream of what
     /// the server sends next.
     pub async fn connect(o: Options) -> Result<(Bot, SplitStream<Ws>), BotError> {
+        Self::connect_with_chat_id(o, "").await
+    }
+
+    pub async fn connect_with_chat_id(o: Options, chat_id: &str) -> Result<(Bot, SplitStream<Ws>), BotError> {
         let token = match &o.token {
             Some(t) => t.clone(),
             None => anonymous_token(&o.server).await?,
@@ -133,7 +137,7 @@ impl Bot {
             q.append_pair("roomId", &o.room_url)
                 .append_pair("characterTextureIds", "male1")
                 .append_pair("version", "dev")
-                .append_pair("chatID", "")
+                .append_pair("chatID", chat_id)
                 .append_pair("roomName", "")
                 .append_pair("cameraState", "false")
                 .append_pair("microphoneState", "false")

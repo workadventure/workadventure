@@ -99,6 +99,7 @@ pub struct JoinRequest {
     pub position: Position,
     pub availability: Availability,
     pub viewport: Viewport,
+    pub chat_id: Option<String>,
     /// The player's public variables, shown to everyone who sees them.
     pub variables: crate::user::VisibleVariables,
 }
@@ -234,6 +235,7 @@ impl Room {
             position: req.position,
             appearance: Appearance {
                 availability: req.availability,
+                chat_id: req.chat_id,
                 variables: req.variables,
                 ..Appearance::default()
             },

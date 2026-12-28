@@ -693,3 +693,51 @@ async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn initial_chat_id_survives_leaving_and_reentering_the_viewport() {
+    let server = start_with(&[("SECRET_KEY", "test")]).await.0;
+    let room = "http://play.test/_/global/maps.test/chat.json";
+    let chat_id = "@alice:example.test";
+    let (alice, _stream) = wa_bot::Bot::connect_with_chat_id(
+        wa_bot::Options {
+            server: server.clone(),
+            room_url: room.into(),
+            name: "Alice".into(),
+            x: 100,
+            y: 100,
+            viewport: SCREEN,
+            availability: 1,
+            token: None,
+            tab_id: None,
+            connection_id: None,
+        },
+        chat_id,
+    )
+    .await
+    .unwrap();
+    let (mut bob, mut inbox) = bot(&server, room, "Bob", 400, 100).await;
+    let joined = |message: &Incoming| match message {
+        Incoming::Sub(Sub::UserJoinedMessage(user)) if user.user_id == alice.user_id => Some(user.chat_id.clone()),
+        _ => None,
+    };
+    assert_eq!(inbox.expect(WAIT, joined).await.unwrap().as_deref(), Some(chat_id));
+    let view = |left| {
+        pb::client_to_server_message::Message::ViewportMessage(pb::ViewportMessage {
+            left,
+            top: 0,
+            right: left + 1000,
+            bottom: 1000,
+        })
+    };
+    bob.send(view(4000)).await.unwrap();
+    inbox
+        .expect(WAIT, |message| {
+            matches!(message, Incoming::Sub(Sub::UserLeftMessage(user)) if user.user_id == alice.user_id).then_some(())
+        })
+        .await
+        .unwrap();
+    inbox.clear();
+    bob.send(view(0)).await.unwrap();
+    assert_eq!(inbox.expect(WAIT, joined).await.unwrap().as_deref(), Some(chat_id));
+}

@@ -303,6 +303,7 @@ impl Logic {
                     position: wire::position_from(&position),
                     availability: self.availability,
                     viewport: wire::viewport_from(&viewport),
+                    chat_id: self.chat_id.clone(),
                     variables: public,
                 };
                 self.joined = true;

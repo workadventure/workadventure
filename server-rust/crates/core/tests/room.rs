@@ -127,6 +127,7 @@ fn join_request(uuid: &str, position: Position, availability: Availability, view
         position,
         availability,
         viewport,
+        chat_id: None,
         variables: Default::default(),
     }
 }
@@ -165,6 +166,7 @@ fn join_with(room: &mut Room, log: &mut Log, uuid: &str, pos: Position, a: Avail
             position: pos,
             availability: a,
             viewport: v,
+            chat_id: None,
             variables: Default::default(),
         },
         log,
@@ -617,6 +619,7 @@ fn a_new_connection_from_the_same_tab_replaces_the_old_one() {
         position: at(0, 0),
         availability: Availability::ONLINE,
         viewport: screen(),
+        chat_id: None,
         variables: Default::default(),
     };
     let first = room.join(req("t1"), &mut log);
