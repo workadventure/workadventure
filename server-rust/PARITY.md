@@ -190,7 +190,7 @@ viewport re-entry. The movement test clears the first message before checking th
 | `entityMessage` | `validé` (WebSocket) | `entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room` | The sender and other players in the same room receive the sound. Clients determine volume and audible radius. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
-| `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `invitation_quota_is_shared_by_tabs_and_resets_on_acceptance`, `stale_invitation_responses_leave_the_other_tab_open` | Rust follows the browser limit of three invitations per recipient and fifty total per sender in a rolling ten-minute window per room. The TypeScript server allows one extra. Acceptance resets the sender’s count. Responses to absent senders leave other tabs untouched. | — |
+| `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `invitation_quota_is_shared_by_tabs_and_resets_on_acceptance`, `stale_invitation_responses_leave_the_other_tab_open` | Both servers limit non-admin senders to three requests per recipient and fifty total in a rolling ten-minute window per room. Only a valid acceptance resets the sender’s count. Responses to absent senders leave other tabs untouched. | — |
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
@@ -204,9 +204,16 @@ a distance check for former followers. In `a_departing_leader_ends_distant_audio
 three WebSocket clients share a bubble. The two distant clients receive requests to leave
 the same audio space after the leader disconnects, without moving again.
 
-Each tab tracks the sender of its latest invitation. Accepting or declining an older
-invitation from another sender leaves the new popup open. Responses identify the sender
-by UUID, so successive invitations from the same account remain indistinguishable.
+Each invitation gets a server-generated `invitationId` shared across the recipient's tabs.
+The popup and desktop mini window return that ID. A response consumes the matching invitation
+once, so a delayed click or close cannot dismiss a newer invitation from the same sender.
+Clients that omit the optional field can still answer the current invitation by sender.
+Those legacy responses cannot distinguish repeated requests from the same sender.
+
+`repeated_invitations_share_one_id_across_tabs_and_accept_only_one_reply` checks duplicate
+and stale replies over WebSockets. A separate loopback check used the generated TypeScript
+bindings against the Rust binary with three clients, including an untagged legacy reply.
+Deploy matched client, pusher and backend builds because the protocol hash changes.
 
 On the client, concurrent calls to leave the same space share one operation.
 After a rejoin, a delayed leave for the previous instance is ignored.
@@ -372,6 +379,11 @@ even when private. Removing it reveals the latest world value. The server sends
 private corrections directly to the owner's session. The Redis-backed
 `world_variables` tests check both tabs, live observers, late arrivals and the
 stored fields after a write in one tab and a deletion in another.
+
+When a peer closes its WebSocket, the writer flushes the queued acknowledgement
+on the original transport with a bounded timeout. The three TypeScript clients in
+the invitation check each observed a clean close with code 1000 and the original
+reason. The Rust regression is `peer_close_is_acknowledged_with_the_original_code_and_reason`.
 
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
