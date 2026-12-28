@@ -15,12 +15,19 @@ import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
  */
 const EDITION_LOCK_TIMEOUT_MS = 10_000;
 
+function covers(target: string, key: string): boolean {
+    return !target || key === target || key.startsWith(target.endsWith("/") ? target : target + "/");
+}
+
 class MapsManager {
     private loadedMaps: Map<string, WamFile>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
-    private mapLastChangeTimestamp: Map<string, number>;
+    private readonly dirty = new Map<string, symbol>();
+    private readonly saving = new Set<string>();
+    private readonly edits = new Set<{ key: string }>();
+    private readonly deletions = new Set<string>();
 
     private readonly editionLocks = new LockByKey<string>(
         (error, key, timeoutMs) => {
@@ -47,21 +54,44 @@ class MapsManager {
      * Time after which the command will be removed from the commands queue
      */
     private readonly COMMAND_TIME_IN_QUEUE_MS: number = this.AUTO_SAVE_INTERVAL_MS * 2;
-    /**
-     * Kill saving map interval after given time of no changes done to the map
-     */
-    private readonly NO_CHANGE_DETECTED_MS: number = 1 * 20 * 1000; // 20 seconds
 
     constructor() {
         this.loadedMaps = new Map<string, WamFile>();
         this.loadedMapsCommandsQueue = new Map<string, EditMapCommandMessage[]>();
         this.saveMapIntervals = new Map<string, NodeJS.Timeout>();
-        this.mapLastChangeTimestamp = new Map<string, number>();
         this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
     }
 
     public waitForLock(mapKey: string, callback: () => Promise<void>): Promise<void> {
-        return this.editionLocks.waitForLock(mapKey, callback, EDITION_LOCK_TIMEOUT_MS);
+        return this.editionLocks.waitForLock(
+            mapKey,
+            async () => {
+                if (Array.from(this.deletions).some((path) => covers(path, mapKey))) {
+                    throw new Error("Map deletion in progress");
+                }
+                // A timeout releases the queue but does not cancel the underlying command.
+                const edit = { key: mapKey };
+                this.edits.add(edit);
+                try {
+                    await callback();
+                } finally {
+                    this.edits.delete(edit);
+                }
+            },
+            EDITION_LOCK_TIMEOUT_MS,
+        );
+    }
+
+    public reserveDeletion(path: string): (() => void) | undefined {
+        const pending = [...this.dirty.keys(), ...this.saving, ...Array.from(this.edits, (edit) => edit.key)];
+        if (
+            pending.some((key) => covers(path, key)) ||
+            Array.from(this.deletions).some((other) => covers(path, other) || covers(other, path))
+        ) {
+            return undefined;
+        }
+        this.deletions.add(path);
+        return () => this.deletions.delete(path);
     }
 
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {
@@ -69,14 +99,14 @@ class MapsManager {
         if (!wamFile) {
             throw new Error('Could not find WAM file with key "' + mapKey + '"');
         }
-        this.mapLastChangeTimestamp.set(mapKey, +new Date());
-        if (!this.saveMapIntervals.has(mapKey)) {
-            this.startSavingMapInterval(mapKey, this.AUTO_SAVE_INTERVAL_MS);
-        }
         const updatedWamFile = await command.execute();
 
         // Security check: Check that the map is valid after the change (it should be, but better safe than sorry)
         WAMFileFormat.parse(wamFile.getWam());
+        this.dirty.set(mapKey, Symbol());
+        if (!this.saveMapIntervals.has(mapKey)) {
+            this.startSavingMapInterval(mapKey, this.AUTO_SAVE_INTERVAL_MS);
+        }
 
         if (updatedWamFile != undefined) {
             this.mapListService
@@ -153,7 +183,7 @@ class MapsManager {
         if (interval) {
             clearInterval(interval);
             this.saveMapIntervals.delete(key);
-            this.mapLastChangeTimestamp.delete(key);
+            this.dirty.delete(key);
             return true;
         }
         return false;
@@ -182,7 +212,7 @@ class MapsManager {
                                 const currentQueue = this.loadedMapsCommandsQueue.get(mapKey);
                                 if (!currentQueue || currentQueue.length === 0) {
                                     this.loadedMapsCommandsQueue.delete(mapKey);
-                                    this.loadedMaps.delete(mapKey);
+                                    if (!this.dirty.has(mapKey)) this.loadedMaps.delete(mapKey);
                                 }
                                 return Promise.resolve();
                             },
@@ -205,29 +235,32 @@ class MapsManager {
         this.saveMapIntervals.set(
             key,
             setInterval(() => {
-                (async () => {
-                    console.info(`[${new Date().toISOString()}] saving map ${key}`);
-                    const wamFile = this.loadedMaps.get(key);
-                    if (wamFile) {
-                        await fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam()));
-                    }
-                    const lastChangeTimestamp = this.mapLastChangeTimestamp.get(key);
-                    if (lastChangeTimestamp === undefined) {
-                        return;
-                    }
-                    if (lastChangeTimestamp + this.NO_CHANGE_DETECTED_MS < +new Date()) {
-                        console.info(
-                            `[${new Date().toISOString()}] NO CHANGES ON THE MAP ${key} DETECTED. STOP AUTOSAVING`,
-                        );
-                        this.clearSaveMapInterval(key);
-                    }
-                })().catch((e) => {
-                    console.error(`[${new Date().toISOString()}]`, e, "STOP AUTOSAVING");
-                    this.clearSaveMapInterval(key);
-                    Sentry.captureException(e);
+                this.save(key).catch((error) => {
+                    console.error("Autosave failed, retrying on the next interval", error);
+                    Sentry.captureException(error);
                 });
             }, intervalMS),
         );
+    }
+
+    private isEditing(key: string): boolean {
+        return Array.from(this.edits).some((edit) => edit.key === key);
+    }
+
+    private async save(key: string): Promise<void> {
+        const revision = this.dirty.get(key);
+        const wamFile = this.loadedMaps.get(key);
+        if (!revision || !wamFile || this.saving.has(key) || this.isEditing(key)) return;
+        this.saving.add(key);
+        try {
+            await fileSystem.writeStringAsFile(key, JSON.stringify(wamFile.getWam()));
+            if (this.dirty.get(key) === revision) {
+                this.clearSaveMapInterval(key);
+                if (!this.loadedMapsCommandsQueue.has(key) && !this.isEditing(key)) this.loadedMaps.delete(key);
+            }
+        } finally {
+            this.saving.delete(key);
+        }
     }
 }
 
