@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 use wa_core::wam::Wam;
 
-use super::{MapChange, Refusal, notify, validation_error};
+use super::{MapChange, Refusal, Storage, notify, validation_error};
 use crate::AppState;
 
 pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mut form: Multipart) -> Response {
@@ -53,15 +53,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mu
     let result = if let Some(objects) = &state.storage.objects {
         state.storage.change_objects(&[&directory], unpack_objects(objects, &directory, files, template)).await
     } else {
-        let dir = directory.clone();
-        state
-            .storage
-            .change(&[directory.as_str()], move |root| {
-                let target =
-                    super::resolve(root, &dir).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".to_owned()))?;
-                unpack(&target, &files, &template)
-            })
-            .await
+        unpack_disk(&state.storage, &directory, files, template).await
     };
     match result {
         Ok(()) => {
@@ -102,9 +94,18 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
         if names.contains(wam.as_str()) {
             continue;
         }
-        match state.storage.load(&normalize(directory, &wam)).await {
-            Ok(_) => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        let path = normalize(directory, &wam);
+        let exists = match state.storage.objects.as_ref() {
+            Some(objects) => objects.get(&path).await.map(|_| true),
+            None => {
+                let full = state.storage.path(&path).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".into()))?;
+                tokio::fs::metadata(full).await.map(|meta| meta.is_file())
+            }
+        };
+        match exists {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
             Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Could not check existing WAM".into())),
         }
         let failed = |_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not get the WAM template".to_owned());
@@ -213,37 +214,81 @@ fn normalize(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-/// Clears the directory and unpacks files that were already decompressed and validated.
-fn unpack(dir: &Path, files: &[(String, Vec<u8>)], template: &Template) -> Result<(), Refusal> {
+async fn unpack_disk(
+    storage: &Storage,
+    directory: &str,
+    files: Vec<(String, Vec<u8>)>,
+    template: Template,
+) -> Result<(), Refusal> {
+    let dir = storage.path(directory).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".into()))?;
+    let (result, _) = storage
+        .change_if(
+            &[directory],
+            move |_| {
+                let mut changed = false;
+                let result = unpack(&dir, files, &template, &mut changed);
+                (result, changed)
+            },
+            |(_, changed)| *changed,
+        )
+        .await;
+    result
+}
+
+/// Plan before pruning. An old file can be the parent of a new map, and an old directory
+/// can become a file. Only regular files can supply a WAM retained from the previous upload.
+fn unpack(dir: &Path, files: Vec<(String, Vec<u8>)>, template: &Template, changed: &mut bool) -> Result<(), Refusal> {
     let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    let has = |name: &str| files.iter().any(|(n, _)| n == name);
-    let mut generated = Vec::new();
-    for (name, tmj) in files {
-        let Some(base) = name.strip_suffix(".tmj") else { continue };
-        let wam = format!("{base}.wam");
-        if !has(&wam) && !dir.join(&wam).try_exists().map_err(io)? {
-            generated.push((wam, fresh_wam(name, tmj, template)?.to_json()));
-        }
-    }
-    // Everything goes, except a WAM whose map comes again without one (its edits survive the reset).
+    let mut existing = Vec::new();
+    let mut directories = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&d) else { continue };
-        for e in read.flatten() {
-            let path = e.path();
-            if path.is_dir() {
+        let read = match std::fs::read_dir(&d) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(e)),
+        };
+        for entry in read {
+            let entry = entry.map_err(io)?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(io)?;
+            if kind.is_dir() {
+                directories.push(path.clone());
                 stack.push(path);
-                continue;
-            }
-            let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-            let kept = rel.strip_suffix(".wam").is_some_and(|base| has(&format!("{base}.tmj")) && !has(&rel));
-            if !kept {
-                std::fs::remove_file(&path).map_err(io)?;
+            } else if kind.is_file() {
+                let rel = path.strip_prefix(dir).expect("entry below upload directory");
+                let name = rel.to_str().ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid file name".into()))?;
+                existing.push(name.replace(std::path::MAIN_SEPARATOR, "/"));
+            } else {
+                return Err((StatusCode::CONFLICT, "Unsupported entry in upload directory".into()));
             }
         }
     }
-    for (name, bytes) in files.iter().chain(&generated) {
-        super::write_atomic(&dir.join(name), bytes).map_err(io)?;
+    let plan = plan_upload("", existing, files, template)?;
+    let mut targets = HashSet::new();
+    for (name, _) in &plan.writes {
+        targets.insert(dir.join(name));
+        // A matching WAM may be retained rather than written.
+        if let Some(base) = name.strip_suffix(".tmj") {
+            targets.insert(dir.join(format!("{base}.wam")));
+        }
+    }
+    if targets.iter().any(|target| target.ancestors().skip(1).any(|p| targets.contains(p))) {
+        return Err((StatusCode::BAD_REQUEST, "A file cannot also be a directory".into()));
+    }
+    for name in plan.deletes {
+        std::fs::remove_file(dir.join(name)).map_err(io)?;
+        *changed = true;
+    }
+    for path in directories.into_iter().rev() {
+        if path.ancestors().any(|parent| targets.contains(parent)) {
+            std::fs::remove_dir(path).map_err(io)?;
+            *changed = true;
+        }
+    }
+    for (name, bytes) in plan.writes {
+        super::write_atomic(&dir.join(name), &bytes).map_err(io)?;
+        *changed = true;
     }
     Ok(())
 }
@@ -263,7 +308,7 @@ fn object_prefix(directory: &str) -> String {
     if directory.is_empty() { String::new() } else { format!("{directory}/") }
 }
 
-struct ObjectUpload {
+struct UploadPlan {
     writes: Vec<(String, Vec<u8>)>,
     deletes: Vec<String>,
 }
@@ -275,7 +320,7 @@ fn plan_upload(
     existing: Vec<String>,
     mut files: Vec<(String, Vec<u8>)>,
     template: &Template,
-) -> Result<ObjectUpload, Refusal> {
+) -> Result<UploadPlan, Refusal> {
     let incoming: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let mut kept = HashSet::new();
     let mut deletes = Vec::new();
@@ -301,7 +346,7 @@ fn plan_upload(
         }
     }
     files.extend(generated);
-    Ok(ObjectUpload { writes: files, deletes })
+    Ok(UploadPlan { writes: files, deletes })
 }
 
 async fn unpack_objects(
@@ -437,6 +482,85 @@ fn zip_dir(dir: &Path) -> zip::result::ZipResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("wa-upload-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn an_old_file_can_become_a_map_directory_and_a_directory_can_become_a_wam() {
+        let root = temp_dir();
+        std::fs::write(root.join("assets"), b"old file").unwrap();
+        std::fs::create_dir_all(root.join("scene.wam/old")).unwrap();
+        std::fs::write(root.join("scene.wam/old/file"), b"old data").unwrap();
+        let template = Wam::fresh("./template.tmj", b"{}").to_json();
+        let api = axum::Router::new().route("/template", axum::routing::get(move || async move { template }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/template", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, api).await });
+        let vars =
+            [("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", root.to_str().unwrap()), ("WAM_TEMPLATE_URL", url.as_str())]
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let files = vec![("assets/office.tmj".into(), b"{}".to_vec()), ("scene.tmj".into(), b"{}".to_vec())];
+        let template = upload_template(&state, "", &files).await.unwrap();
+        unpack_disk(&state.storage, "", files, template).await.unwrap();
+        for (key, url) in [("assets/office.wam", "./office.tmj"), ("scene.wam", "./scene.tmj")] {
+            let bytes = std::fs::read(root.join(key)).unwrap();
+            assert_eq!(Wam::parse(&bytes).unwrap().map_url(), Some(url));
+        }
+        server.abort();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejected_disk_preflight_preserves_pending_room_edits() {
+        let root = temp_dir();
+        let storage = std::sync::Arc::new(Storage::new(&root));
+        let rel = "other.wam";
+        std::fs::write(root.join(rel), b"old").unwrap();
+        let generation = storage.generation(rel);
+        let claim = storage.claim(rel, generation, 0).unwrap();
+        let revision = claim.revision();
+        claim.commit();
+        let files = vec![("missing.tmj".into(), b"{}".to_vec())];
+        let result = unpack_disk(&storage, "", files, Template::ExistingOnly).await;
+        assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
+        assert_eq!(std::fs::read(root.join(rel)).unwrap(), b"old");
+        storage.save(rel, generation, revision, b"edited".to_vec()).await;
+        assert_eq!(std::fs::read(root.join(rel)).unwrap(), b"edited");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_incoming_directory_cannot_displace_a_retained_wam() {
+        let root = temp_dir();
+        std::fs::write(root.join("scene.wam"), b"saved edits").unwrap();
+        let storage = Storage::new(&root);
+        let files = vec![("scene.tmj".into(), b"{}".to_vec()), ("scene.wam/asset".into(), vec![])];
+        let result = unpack_disk(&storage, "", files, Template::ExistingOnly).await;
+        assert!(matches!(result, Err((StatusCode::BAD_REQUEST, _))));
+        assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"saved edits");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_partial_disk_write_invalidates_older_room_revisions() {
+        let root = temp_dir();
+        let storage = Storage::new(&root);
+        let generation = storage.generation("scene.wam");
+        // The directory blocks the second atomic write after the first file is replaced.
+        std::fs::create_dir(root.join("blocked.tmp")).unwrap();
+        let files = vec![("scene.wam".into(), b"new".to_vec()), ("blocked".into(), vec![])];
+        assert!(unpack_disk(&storage, "", files, Template::ExistingOnly).await.is_err());
+        assert_eq!(std::fs::read(root.join("scene.wam")).unwrap(), b"new");
+        assert_ne!(storage.generation("scene.wam"), generation);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn object_upload_preserves_only_matching_edits_and_generates_missing_wams_per_directory() {
