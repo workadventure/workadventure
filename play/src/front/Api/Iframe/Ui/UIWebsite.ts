@@ -88,7 +88,7 @@ class UIWebsiteSizeInternal {
     }
 
     public get width() {
-        return this._height;
+        return this._width;
     }
 
     public set width(width: UIWebsiteCSSValue) {
