@@ -1003,9 +1003,14 @@ overwrite another room's retry with the same revision number. A later queued edi
 save both changes. Rejecting that queued edit releases the pending revision and permits PATCH.
 
 Changing a resource URL while keeping the property ID starts a new resource with a POST
-that omits the old server data. When replacing a saved Matrix room, Rust rejects an answer
-without a room ID or with a different property type or URL. The previous room enters
-reference-checked cleanup only after the replacement is saved. See
+that omits the old server data. Rust rejects a failed replacement or a response that changes
+the property ID, type or URL. An empty successful response acknowledges the submitted
+property. Replacing a saved Matrix room also requires a room ID in the response.
+
+The editor waits until the WAM save includes the removal. For both editor saves and
+map deletions, Rust checks saved and pending maps in the tenant before sending DELETE.
+It identifies shared Matrix rooms by room ID and other resources by URL and property ID.
+See `changing_an_external_endpoint_keeps_the_saved_resource_on_failure` and
 `changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_saved_one`.
 
 The editor checks duplicate area IDs before creating external resources. Local Matrix hooks

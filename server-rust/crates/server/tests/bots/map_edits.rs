@@ -2906,7 +2906,8 @@ async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved(
     let hook = axum::Router::new().route(
         "/hook",
         axum::routing::delete(move |axum::Json(p): axum::Json<serde_json::Value>| {
-            tx.send(p["serverData"]["matrixRoomId"].clone()).unwrap();
+            tx.send(p["serverData"]["matrixRoomId"].as_str().unwrap_or_else(|| p["id"].as_str().unwrap()).to_owned())
+                .unwrap();
             async { axum::http::StatusCode::NO_CONTENT }
         }),
     );
@@ -2919,7 +2920,7 @@ async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved(
     wam["areas"] = json!([{"id":"area","name":"Lobby","x":1,"y":2,"width":32,"height":32,"visible":true,"properties":[{
         "id":"chat","type":"matrixRoomPropertyData","displayName":"Chat","shouldOpenAutomatically":true,
         "resourceUrl":format!("{endpoint}/hook"),"serverData":{"matrixRoomId":"!shared:d"}
-    }]}]);
+    },{"id":"light","type":"highlight","resourceUrl":format!("{endpoint}/hook")}]}]);
     std::fs::write(dir.join("original.wam"), wam.to_string()).unwrap();
     std::fs::copy(dir.join("original.wam"), dir.join("copy.wam")).unwrap();
     let (server, _, state) = start_state(&[
@@ -2963,7 +2964,9 @@ async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved(
             serde_json::from_slice(&std::fs::read(dir.join(format!("{key}.wam"))).unwrap()).unwrap();
         assert_eq!(saved["lastCommandId"], key);
         if key == "original" {
-            assert_eq!(rooms.try_recv().unwrap(), "!shared:d");
+            let mut released = [rooms.try_recv().unwrap(), rooms.try_recv().unwrap()];
+            released.sort();
+            assert_eq!(released, ["!shared:d", "light"]);
         }
         assert!(rooms.try_recv().is_err());
     }
@@ -2972,6 +2975,20 @@ async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved(
 
 #[tokio::test]
 async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_saved_one() {
+    check_endpoint_switch(
+        serde_json::json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat",
+        "shouldOpenAutomatically":true}),
+        "matrixRoomId",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn changing_an_external_endpoint_keeps_the_saved_resource_on_failure() {
+    check_endpoint_switch(serde_json::json!({"id":"light","type":"highlight"}), "resourceId").await;
+}
+
+async fn check_endpoint_switch(mut property: serde_json::Value, key: &'static str) {
     use axum::{Json, extract::OriginalUri, http::Method};
     use pb::edit_map_message::Message as E;
     use serde_json::{Value, json};
@@ -2982,10 +2999,13 @@ async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_save
         axum::Router::new().fallback(move |method: Method, OriginalUri(uri): OriginalUri, Json(mut p): Json<Value>| {
             tx.send((method, uri.path().to_owned(), p.get("serverData").cloned())).unwrap();
             async move {
-                if uri.path() == "/new" {
-                    p["serverData"] = json!({"matrixRoomId":"!new:d"});
+                if uri.path() == "/missing" && key == "resourceId" {
+                    return (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
                 }
-                Json(p)
+                if uri.path() == "/new" {
+                    p["serverData"] = json!({(key):"!new:d"});
+                }
+                (axum::http::StatusCode::OK, Json(p))
             }
         });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2996,10 +3016,10 @@ async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_save
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("map.wam");
     let mut wam = wa_core::wam::Wam::fresh("./t.tmj", b"{}").into_document();
-    let mut chat = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat",
-        "shouldOpenAutomatically":true,"resourceUrl":format!("{endpoint}/old"),"serverData":{"matrixRoomId":"!old:d"}});
+    property["resourceUrl"] = format!("{endpoint}/old").into();
+    property["serverData"] = json!({(key):"!old:d"});
     wam["areas"] =
-        json!([{"id":"area","name":"Lobby","x":1,"y":2,"width":32,"height":32,"visible":true,"properties":[chat]}]);
+        json!([{"id":"area","name":"Lobby","x":1,"y":2,"width":32,"height":32,"visible":true,"properties":[property]}]);
     std::fs::write(&path, wam.to_string()).unwrap();
     let (server, _, state) = start_state(&[
         ("SECRET_KEY", "test"),
@@ -3013,11 +3033,11 @@ async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_save
     let (mut alice, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
     let guard = state.storage.hold_writes().await;
     for route in ["missing", "new"] {
-        chat["resourceUrl"] = format!("{endpoint}/{route}").into();
+        property["resourceUrl"] = format!("{endpoint}/{route}").into();
         let update = pb::ModifyAreaMessage {
             id: "area".into(),
             modify_properties: Some(true),
-            properties: vec![json_to(&chat)],
+            properties: vec![json_to(&property)],
             ..Default::default()
         };
         alice.send(edit(route, E::ModifyAreaMessage(update))).await.unwrap();
@@ -3028,15 +3048,15 @@ async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_save
             assert!(matches!(message, E::ErrorCommandMessage(_)));
         } else {
             let E::ModifyAreaMessage(area) = message else { panic!("expected area update") };
-            assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!new:d");
+            assert_eq!(json_from(&area.properties[0])["serverData"][key], "!new:d");
         }
         assert!(requests.try_recv().is_err());
     }
     drop(guard);
     tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!new:d");
-    assert_eq!(requests.try_recv().unwrap(), (Method::DELETE, "/old".into(), Some(json!({"matrixRoomId":"!old:d"}))));
+    assert_eq!(saved["areas"][0]["properties"][0]["serverData"][key], "!new:d");
+    assert_eq!(requests.try_recv().unwrap(), (Method::DELETE, "/old".into(), Some(json!({(key):"!old:d"}))));
     assert!(requests.try_recv().is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

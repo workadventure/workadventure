@@ -25,11 +25,17 @@ pub(super) struct PendingSave {
     _guard: tokio::sync::watch::Receiver<bool>,
 }
 
-pub(super) type RoomRemovals = HashMap<String, serde_json::Value>;
+#[derive(PartialEq, Eq, Hash)]
+pub(super) enum ResourceKey {
+    MatrixRoom(String),
+    Property { url: String, id: String },
+}
+
+pub(super) type ResourceRemovals = HashMap<ResourceKey, serde_json::Value>;
 
 pub(super) struct DeferredCleanup {
-    pub(super) rooms: RoomRemovals,
-    pub(super) rollback: tokio::sync::oneshot::Sender<RoomRemovals>,
+    pub(super) resources: ResourceRemovals,
+    pub(super) rollback: tokio::sync::oneshot::Sender<ResourceRemovals>,
 }
 
 #[derive(Default)]
@@ -46,7 +52,7 @@ pub(super) struct RevisionState {
     pub(super) listing_revision: Option<u64>,
     // A watch channel can skip intermediate saves. Keep removals until a covering write succeeds.
     pub(super) file_changes: HashMap<String, FileChange>,
-    pub(super) removed_rooms: Vec<(u64, serde_json::Value)>,
+    pub(super) removed_resources: Vec<(u64, serde_json::Value)>,
 }
 
 /// Room URL locks are independent, but all aliases of a physical WAM share a replay cursor.
@@ -125,9 +131,9 @@ impl Versions {
             state.failed_revision = None;
             state.listing_revision = None;
             state.file_changes.clear();
-            state.removed_rooms.clear();
+            state.removed_resources.clear();
             if let Some(deferred) = state.deferred.take() {
-                let _ = deferred.rollback.send(deferred.rooms);
+                let _ = deferred.rollback.send(deferred.resources);
             }
         }
         if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
@@ -163,7 +169,7 @@ pub(crate) struct RevisionClaim {
     pub(crate) editor: Weak<crate::session::Session>,
     pub(crate) added_files: Vec<String>,
     pub(crate) removed_files: Vec<String>,
-    pub(crate) removed_rooms: Vec<serde_json::Value>,
+    pub(crate) removed_resources: Vec<serde_json::Value>,
     pub(super) guard: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -200,7 +206,7 @@ impl RevisionClaim {
                         .insert(path, FileChange { revision: self.revision, editor: self.editor.clone(), removed });
                 }
             }
-            state.removed_rooms.extend(self.removed_rooms.drain(..).map(|p| (self.revision, p)));
+            state.removed_resources.extend(self.removed_resources.drain(..).map(|p| (self.revision, p)));
             state.pending = Some(PendingSave { snapshot: snapshot.clone(), _guard: self.guard.clone() });
         }
         self.commit();

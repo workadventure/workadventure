@@ -12,7 +12,7 @@ use wa_core::wam::Wam;
 
 use super::{matching_keys, object_key};
 use crate::AppState;
-use crate::map_storage::versions::DeferredCleanup;
+use crate::map_storage::versions::{DeferredCleanup, ResourceKey, ResourceRemovals};
 use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
 struct RemovedUpload {
@@ -26,17 +26,20 @@ struct Deletion {
     maps: HashSet<String>,
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
-    properties: Vec<Value>,
     files: HashMap<String, RemovedUpload>,
-    matrix: HashMap<String, Value>,
+    resources: ResourceRemovals,
 }
 
 fn properties(wam: &Wam) -> impl Iterator<Item = &Value> {
     wam.areas().iter().flat_map(|area| area["properties"].as_array().into_iter().flatten())
 }
 
-fn room_id(property: &Value) -> Option<&str> {
-    property["serverData"]["matrixRoomId"].as_str().filter(|id| !id.is_empty())
+fn resource_key(property: &Value) -> Option<ResourceKey> {
+    if let Some(room) = property["serverData"]["matrixRoomId"].as_str().filter(|id| !id.is_empty()) {
+        return Some(ResourceKey::MatrixRoom(room.to_owned()));
+    }
+    let url = property["resourceUrl"].as_str().filter(|url| !url.is_empty())?;
+    Some(ResourceKey::Property { url: url.to_owned(), id: property["id"].as_str()?.to_owned() })
 }
 
 impl Deletion {
@@ -47,16 +50,14 @@ impl Deletion {
             if property["resourceUrl"].as_str().is_none_or(str::is_empty) {
                 continue;
             }
-            if let Some(id) = room_id(property) {
-                self.matrix.insert(id.to_owned(), property.clone());
-            } else {
-                self.properties.push(property.clone());
+            if let Some(key) = resource_key(property) {
+                self.resources.insert(key, property.clone());
             }
         }
     }
 
     fn has_candidates(&self) -> bool {
-        !self.files.is_empty() || !self.matrix.is_empty()
+        !self.files.is_empty() || !self.resources.is_empty()
     }
 
     fn preserve_files(&mut self, wam: &Wam) {
@@ -89,12 +90,12 @@ impl Deletion {
         let Some(wam) = Wam::parse(bytes) else {
             tracing::warn!("Keeping shared resources because a surviving WAM could not be parsed");
             self.files.clear();
-            self.matrix.clear();
+            self.resources.clear();
             return;
         };
         self.preserve_files(&wam);
-        for id in properties(&wam).filter_map(room_id) {
-            self.matrix.remove(id);
+        for id in properties(&wam).filter_map(resource_key) {
+            self.resources.remove(&id);
         }
     }
 
@@ -102,7 +103,7 @@ impl Deletion {
         if let Err(error) = result {
             tracing::warn!(%error, "Keeping shared resources because surviving WAMs could not be checked");
             self.files.clear();
-            self.matrix.clear();
+            self.resources.clear();
         }
     }
 
@@ -193,16 +194,16 @@ impl Deletion {
         for (key, bytes) in pending {
             let Some(wam) = Wam::parse(&bytes) else {
                 self.files.clear();
-                self.matrix.clear();
+                self.resources.clear();
                 return;
             };
             self.preserve_files(&wam);
-            for id in properties(&wam).filter_map(room_id) {
-                let Some(property) = self.matrix.remove(id) else { continue };
+            for id in properties(&wam).filter_map(resource_key) {
+                let Some(property) = self.resources.remove(&id) else { continue };
                 let mut versions = storage.versions.lock();
                 let Some(state) = versions.revisions.get_mut(&key).filter(|s| s.pending.is_some()) else {
                     // A failed save can roll back when the next claim is rejected during the scan.
-                    self.matrix.insert(id.to_owned(), property);
+                    self.resources.insert(id, property);
                     continue;
                 };
                 let deferred = state.deferred.get_or_insert_with(|| {
@@ -210,15 +211,15 @@ impl Deletion {
                     let app = app.clone();
                     let tenant = tenant.to_owned();
                     storage.spawn_write(async move {
-                        if let Ok(matrix) = receive.await {
+                        if let Ok(resources) = receive.await {
                             let guard = app.storage.write.lock().await;
-                            let deleted = Deletion { matrix, ..Default::default() };
+                            let deleted = Deletion { resources, ..Default::default() };
                             deleted.release_unreferenced(&app, tenant, guard).await;
                         }
                     });
-                    DeferredCleanup { rooms: HashMap::new(), rollback }
+                    DeferredCleanup { resources: HashMap::new(), rollback }
                 });
-                deferred.rooms.insert(id.to_owned(), property);
+                deferred.resources.insert(id, property);
             }
         }
     }
@@ -284,11 +285,11 @@ impl Storage {
                 }
             }
             if let Some(deferred) = state.deferred.take() {
-                deleted.matrix = deferred.rooms;
+                deleted.resources = deferred.resources;
             }
-            for (_, property) in state.removed_rooms.extract_if(.., |(at, _)| *at <= revision) {
-                if let Some(id) = room_id(&property) {
-                    deleted.matrix.insert(id.to_owned(), property);
+            for (_, property) in state.removed_resources.extract_if(.., |(at, _)| *at <= revision) {
+                if let Some(id) = resource_key(&property) {
+                    deleted.resources.insert(id, property);
                 }
             }
         }
@@ -330,7 +331,7 @@ impl Deletion {
         }
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());
-        for property in deleted.matrix.into_values() {
+        for property in deleted.resources.into_values() {
             hooks.removed(&property).await;
         }
     }
@@ -394,9 +395,8 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
     if !deleted.maps.is_empty() {
         notify(&state, MapChange::DeletedFiles(Arc::new(deleted.maps))).await;
     }
-    deleted.properties.extend(deleted.matrix.into_values());
     let hooks = crate::room_actor::resource_url::ResourceUrl::new(state);
-    stream::iter(deleted.properties)
+    stream::iter(deleted.resources.into_values())
         .for_each_concurrent(10, |property| {
             let hooks = &hooks;
             async move { hooks.removed(&property).await }

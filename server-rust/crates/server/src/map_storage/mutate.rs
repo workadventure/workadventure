@@ -594,7 +594,7 @@ mod tests {
         storage.store(key, restored.clone()).await.unwrap();
         let generation = storage.generation(key);
         let mut removal = storage.claim(key, generation, 0).unwrap();
-        removal.removed_rooms.push(property);
+        removal.removed_resources.push(property);
         let empty = Wam::fresh("./map.tmj", b"{}").to_json();
         let first = removal.publish(empty.clone(), 0, Default::default()).unwrap();
         let undo = storage.claim(key, generation, 1).unwrap().publish(restored, 1, Default::default()).unwrap();
@@ -624,7 +624,7 @@ mod tests {
         let edit = |base, remove, bytes: Vec<u8>| {
             let mut claim = storage.claim(key, storage.generation(key), base).unwrap();
             if remove {
-                claim.removed_rooms.push(property.clone());
+                claim.removed_resources.push(property.clone());
             }
             claim.publish(bytes, 0, Default::default()).unwrap()
         };

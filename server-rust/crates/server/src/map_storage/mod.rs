@@ -248,7 +248,7 @@ impl Storage {
             editor: Default::default(),
             added_files: Vec::new(),
             removed_files: Vec::new(),
-            removed_rooms: Vec::new(),
+            removed_resources: Vec::new(),
             guard,
         })
     }

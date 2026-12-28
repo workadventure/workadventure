@@ -1,7 +1,7 @@
 //! map-storage's ResourceUrlModule: an area property with a `resourceUrl` (the chat room of an area) tells that
 //! URL when it is added (POST, its answer replaces the property: that is how the room's id lands in the WAM),
 //! changed (PATCH) or removed (DELETE). Only origins of WHITELISTED_RESOURCE_URLS and PUSHER_URL are called,
-//! with MAP_STORAGE_API_TOKEN, 15 s each; a failure is logged and the edit goes on.
+//! with MAP_STORAGE_API_TOKEN, 15 s each; a failed replacement leaves the previous resource in place.
 //!
 //! The `/roomArea` of this very server is not called over HTTP: it is the same process.
 
@@ -41,7 +41,7 @@ impl ResourceUrl {
         raw.split(',').filter_map(|u| origin(u.trim())).chain(pusher).any(|a| a == o)
     }
 
-    /// The call; the answer's body when there is one.
+    /// An empty success acknowledges the submitted property. A failed request has no answer.
     async fn call(&self, method: Method, property: &Value) -> Option<Value> {
         let url = property["resourceUrl"].as_str()?;
         if self.own(url) {
@@ -70,7 +70,11 @@ impl ResourceUrl {
             .await
             .and_then(reqwest::Response::error_for_status);
         match sent {
-            Ok(r) => r.json().await.ok(),
+            Ok(r) if r.status().is_success() => {
+                let bytes = r.bytes().await.ok()?;
+                if bytes.is_empty() { Some(property.clone()) } else { serde_json::from_slice(&bytes).ok() }
+            }
+            Ok(_) => None,
             Err(e) => {
                 tracing::error!(%url, %method, error = %e, "Failed to execute a request on resourceUrl");
                 None
@@ -83,32 +87,47 @@ impl ResourceUrl {
         if let Some(o) = property.as_object_mut() {
             o.remove("serverData");
         }
-        self.answered(Method::POST, property).await
+        self.answered(Method::POST, &property).await.unwrap_or(property)
+    }
+
+    pub(super) async fn replace(&self, old: &Value, mut property: Value) -> Result<Value, String> {
+        if let Some(fields) = property.as_object_mut() {
+            fields.remove("serverData");
+        }
+        let answer = self
+            .answered(Method::POST, &property)
+            .await
+            .filter(|p| p["type"] == property["type"] && p["resourceUrl"] == property["resourceUrl"])
+            .ok_or("Could not create the replacement area resource")?;
+        if property["type"] == "matrixRoomPropertyData" && has_matrix_room(old) && !has_matrix_room(&answer) {
+            return Err("Could not create the replacement Matrix room".into());
+        }
+        Ok(answer)
     }
 
     pub(crate) async fn changed(&self, property: Value) -> Value {
-        self.answered(Method::PATCH, property).await
+        self.answered(Method::PATCH, &property).await.unwrap_or(property)
     }
 
     pub(crate) async fn removed(&self, property: &Value) {
         self.call(Method::DELETE, property).await;
     }
 
-    async fn answered(&self, method: Method, property: Value) -> Value {
-        match self.call(method, &property).await {
+    async fn answered(&self, method: Method, property: &Value) -> Option<Value> {
+        match self.call(method, property).await {
             Some(mut answer)
                 if answer["id"] == property["id"]
                     && wa_core::wam_properties::check(&answer, false, "answer").is_ok() =>
             {
                 wa_core::wam_properties::apply_property_defaults(&mut answer);
-                answer
+                Some(answer)
             }
-            _ => property,
+            _ => None,
         }
     }
 }
 
-pub(super) fn has_matrix_room(property: &Value) -> bool {
+fn has_matrix_room(property: &Value) -> bool {
     property["serverData"]["matrixRoomId"].as_str().is_some_and(|id| !id.is_empty())
 }
 

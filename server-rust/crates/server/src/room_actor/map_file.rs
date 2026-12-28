@@ -409,30 +409,21 @@ impl MapFile {
             let dir = self.dir.clone();
             self.io.spawn(async move {
                 for i in added {
-                    let property = &new[i];
-                    let replacement = hooks.added(property.clone()).await;
-                    if property["type"] == "matrixRoomPropertyData"
-                        && removed.iter().any(|old| old["id"] == property["id"] && resource_url::has_matrix_room(old))
-                        && (!resource_url::has_matrix_room(&replacement)
-                            || replacement["type"] != property["type"]
-                            || replacement["resourceUrl"] != property["resourceUrl"])
-                    {
-                        let result = Err("Could not create the replacement Matrix room".into());
-                        return Done::Edit { session, command, result, claim };
-                    }
-                    new[i] = replacement;
+                    let property = new[i].take();
+                    new[i] = if let Some(old) = removed.iter().find(|old| old["id"] == property["id"]) {
+                        match hooks.replace(old, property).await {
+                            Ok(replacement) => replacement,
+                            Err(reason) => return Done::Edit { session, command, result: Err(reason), claim },
+                        }
+                    } else {
+                        hooks.added(property).await
+                    };
                 }
                 for i in changed {
                     new[i] = hooks.changed(new[i].clone()).await;
                 }
-                for property in removed {
-                    if let Some(claim) = &mut claim
-                        && resource_url::has_matrix_room(&property)
-                    {
-                        claim.removed_rooms.push(property);
-                    } else {
-                        hooks.removed(&property).await;
-                    }
+                if let Some(claim) = &mut claim {
+                    claim.removed_resources = removed;
                 }
                 for i in copies {
                     if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, &new[i]).await {

@@ -178,13 +178,15 @@ async fn delete_with_trailing_slash_preserves_the_same_named_s3_object() {
 }
 
 #[tokio::test]
-async fn s3_deletion_cleans_up_each_unreferenced_matrix_room_once_in_the_requested_tenant() {
+async fn s3_deletion_releases_matrix_and_external_resources_once_per_tenant() {
     let (endpoint, bucket) = serve_bucket().await;
     let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
     let hook = axum::Router::new().route(
         "/hook",
         axum::routing::delete(move |axum::Json(property): axum::Json<Value>| {
-            tx.send(property["serverData"]["matrixRoomId"].clone()).unwrap();
+            let resource =
+                property["serverData"]["matrixRoomId"].as_str().unwrap_or_else(|| property["id"].as_str().unwrap());
+            tx.send(resource.to_owned()).unwrap();
             async { StatusCode::NO_CONTENT }
         }),
     );
@@ -214,7 +216,7 @@ async fn s3_deletion_cleans_up_each_unreferenced_matrix_room_once_in_the_request
         wam["areas"] = json!([{"id":"area","properties":[{
             "type":"matrixRoomPropertyData","id":"chat","serverData":{"matrixRoomId":id},
             "resourceUrl":format!("{origin}/hook")
-        }]}]);
+        }, {"type":"silent","id":"shared-hook","resourceUrl":format!("{origin}/hook")}]}]);
         bucket.lock().insert(key.into(), serde_json::to_vec(&wam).unwrap());
     }
     let delete = |path: &str| {
@@ -227,7 +229,9 @@ async fn s3_deletion_cleans_up_each_unreferenced_matrix_room_once_in_the_request
     assert_eq!(calls.try_recv().unwrap(), "!a:d");
     assert!(calls.try_recv().is_err());
     assert_eq!(delete("copy.wam").send().await.unwrap().status(), 204);
-    assert_eq!(calls.try_recv().unwrap(), "!shared:d");
+    let mut released = [calls.try_recv().unwrap(), calls.try_recv().unwrap()];
+    released.sort();
+    assert_eq!(released, ["!shared:d", "shared-hook"]);
     assert!(calls.try_recv().is_err());
     assert!(bucket.lock().contains_key("b.test/dir/a.wam"));
 }
