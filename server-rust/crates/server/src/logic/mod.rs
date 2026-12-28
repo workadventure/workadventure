@@ -45,7 +45,7 @@ struct Logic {
     chat_areas: Option<chat::AreaQueue>,
     /// Joined spaces, by the name the front uses.
     spaces: HashMap<String, Membership>,
-    query_tasks: tokio::task::JoinSet<()>,
+    query_tasks: queries::QueryTasks,
     moves: MoveState,
     /// A logged player's saved variables in this room.
     saved: crate::player_variables::Mine,
@@ -75,7 +75,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
         name: String::new(),
         availability: Availability::ONLINE,
         spaces: HashMap::new(),
-        query_tasks: tokio::task::JoinSet::new(),
+        query_tasks: queries::QueryTasks::default(),
         moves: MoveState::new(),
         saved: Default::default(),
         saved_world: None,
@@ -86,13 +86,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
         tokio::select! {
             // Reap completed work before a busy inbox can starve its task limit.
             biased;
-            completed = logic.query_tasks.join_next(), if !logic.query_tasks.is_empty() => {
-                if let Some(Err(error)) = completed
-                    && !error.is_cancelled()
-                {
-                    tracing::warn!(%error, "a query task failed");
-                }
-            }
+            _ = logic.query_tasks.reap(), if !logic.query_tasks.is_empty() => {}
             result = logic.avatar.settled(), if logic.avatar.is_pending() => {
                 if let Some(result) = result {
                     logic.finish_avatar(result).await;
@@ -400,6 +394,7 @@ impl Logic {
             M::QueryMessage(query) => self.query(query).await,
             M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
             M::AbortQueryMessage(abort) => {
+                self.query_tasks.abort_read(abort.id);
                 let local = self
                     .spaces
                     .iter()
@@ -439,8 +434,7 @@ impl Logic {
         if let Some(transition) = self.moves.release() {
             METRICS.moving_socket_changed(transition == MovingTransition::Started);
         }
-        self.query_tasks.abort_all();
-        while self.query_tasks.join_next().await.is_some() {}
+        self.query_tasks.shutdown().await;
         self.chat_areas.take();
         let session = self.parts_session.clone();
         self.to_room(RoomCmd::Leave { session: session.clone() }).await;

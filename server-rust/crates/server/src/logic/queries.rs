@@ -5,15 +5,57 @@ use super::*;
 const MAX_PENDING_QUERY_TASKS: usize = 32;
 const QUERY_TASK_LIMIT_ERROR: &str = "Too many concurrent queries";
 
-fn try_spawn_query_task(
-    tasks: &mut tokio::task::JoinSet<()>,
-    task: impl std::future::Future<Output = ()> + Send + 'static,
-) -> bool {
-    if tasks.len() >= MAX_PENDING_QUERY_TASKS {
-        return false;
+/// An aborted read releases its slot immediately. Its Tokio task is still reaped
+/// on completion, even when a newer query already uses the same protocol id.
+#[derive(Default)]
+pub(super) struct QueryTasks {
+    tasks: tokio::task::JoinSet<()>,
+    active: HashMap<tokio::task::Id, (Option<i32>, tokio::task::AbortHandle)>,
+}
+
+impl QueryTasks {
+    fn spawn(&mut self, read_id: Option<i32>, task: impl Future<Output = ()> + Send + 'static) -> bool {
+        if self.active.len() >= MAX_PENDING_QUERY_TASKS {
+            return false;
+        }
+        let handle = self.tasks.spawn(task);
+        self.active.insert(handle.id(), (read_id, handle));
+        true
     }
-    tasks.spawn(task);
-    true
+
+    pub(super) fn abort_read(&mut self, id: i32) {
+        self.active.retain(|_, (read_id, handle)| {
+            if *read_id == Some(id) {
+                handle.abort();
+                return false;
+            }
+            true
+        });
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    pub(super) async fn reap(&mut self) {
+        if let Some(result) = self.tasks.join_next_with_id().await {
+            let id = match result {
+                Ok((id, ())) => id,
+                Err(error) => {
+                    if !error.is_cancelled() {
+                        tracing::warn!(%error, "a query task failed");
+                    }
+                    error.id()
+                }
+            };
+            self.active.remove(&id);
+        }
+    }
+
+    pub(super) async fn shutdown(&mut self) {
+        self.tasks.shutdown().await;
+        self.active.clear();
+    }
 }
 
 /// LocalAdmin lists the same map-storage rooms for the room picker and world announcements.
@@ -55,10 +97,11 @@ impl Logic {
     fn spawn_answer(
         &mut self,
         id: i32,
+        cancellable: bool,
         task: impl Future<Output = Result<pb::answer_message::Answer, String>> + Send + 'static,
     ) {
         let target = self.parts_session.clone();
-        if !try_spawn_query_task(&mut self.query_tasks, async move {
+        if !self.query_tasks.spawn(cancellable.then_some(id), async move {
             target.push(match task.await {
                 Ok(answer) => wire::answer(id, answer),
                 Err(error) => wire::answer_error(id, error),
@@ -77,13 +120,34 @@ impl Logic {
             session.push(wire::answer_error(id, "Empty query"));
             return;
         };
+        // Only read queries can be abandoned. A timeout must not interrupt an OAuth
+        // refresh, meeting creation or recording deletion already in progress.
+        let cancellable = matches!(
+            q,
+            Q::RoomsFromSameWorldQuery(_)
+                | Q::RoomTagsQuery(_)
+                | Q::SearchTagsQuery(_)
+                | Q::ChatMembersQuery(_)
+                | Q::SearchMemberQuery(_)
+                | Q::GetMemberQuery(_)
+                | Q::BanIpPreviewQuery(_)
+                | Q::GetRecordingsQuery(_)
+                | Q::GetRecordingThumbnailsQuery(_)
+                | Q::GetSignedUrlQuery(_)
+                | Q::EmbeddableWebsiteQuery(_)
+                | Q::MapStorageJwtQuery(_)
+        );
         let admin = self.app.admin.as_ref().filter(|a| crate::admin_queries::handles(&q, a));
         if let Some(admin) = admin.cloned() {
             if matches!(q, Q::IceServersQuery(_)) && session.user_id().is_none() {
                 session.push(wire::answer_error(id, "User id not found"));
                 return;
             }
-            self.spawn_answer(id, async move { crate::admin_queries::answer(&admin, &session.info, q).await });
+            self.spawn_answer(
+                id,
+                cancellable,
+                async move { crate::admin_queries::answer(&admin, &session.info, q).await },
+            );
             return;
         }
         let answer = match q {
@@ -102,14 +166,14 @@ impl Logic {
                 };
                 let app = self.app.clone();
                 let name = self.name.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     meetings::answer(&app, room, &session.info, user, &name, q).await.map_err(str::to_owned)
                 });
                 return;
             }
             Q::BanIpPreviewQuery(preview) => {
                 let app = self.app.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     let info = &session.info;
                     if !info.tags.iter().any(|t| t == "admin") {
                         return Err("Only an admin of the world can preview a ban".into());
@@ -232,7 +296,7 @@ impl Logic {
                 // S3 calls: off the message loop, the answer pushed when it comes.
                 let config = self.app.config.clone();
                 let uuid = session.info.user_uuid.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     match q {
                         Q::GetRecordingsQuery(_) => crate::recordings::list(&config, &uuid)
                             .await
@@ -258,7 +322,7 @@ impl Logic {
             // Asking the site takes up to 5 s: not on this session's message loop.
             Q::EmbeddableWebsiteQuery(q) => {
                 let config = self.app.config.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     let whitelist = config.raw.get("EMBEDDED_DOMAINS_WHITELIST").map_or("", String::as_str);
                     Ok(A::EmbeddableWebsiteAnswer(crate::embed::check(q.url, whitelist, &config.front_url).await))
                 });
@@ -266,7 +330,7 @@ impl Logic {
             }
             Q::RoomsFromSameWorldQuery(_) => {
                 let app = self.app.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     let room_descriptions = local_world_rooms(&app, &session.info.room_id).await?;
                     Ok(A::RoomsFromSameWorldAnswer(pb::RoomsFromSameWorldAnswer { room_descriptions }))
                 });
@@ -274,7 +338,7 @@ impl Logic {
             }
             Q::MapStorageJwtQuery(_) => {
                 let app = self.app.clone();
-                self.spawn_answer(id, async move {
+                self.spawn_answer(id, cancellable, async move {
                     let info = &session.info;
                     let details = crate::room_map::details(&app, &info.room_id).await;
                     let claims = serde_json::json!({
@@ -315,19 +379,23 @@ mod tests {
 
     #[tokio::test]
     async fn query_task_limit_tracks_pending_work_and_reaps_completions() {
-        let mut tasks = tokio::task::JoinSet::new();
+        let mut tasks = QueryTasks::default();
         for _ in 0..MAX_PENDING_QUERY_TASKS - 1 {
-            assert!(try_spawn_query_task(&mut tasks, async { std::future::pending::<()>().await }));
+            assert!(tasks.spawn(None, std::future::pending()));
         }
-        assert!(try_spawn_query_task(&mut tasks, async {}));
-        assert_eq!(tasks.len(), MAX_PENDING_QUERY_TASKS);
-        assert!(matches!(tasks.join_next().await, Some(Ok(()))));
+        assert!(tasks.spawn(Some(7), async {}));
+        assert!(!tasks.spawn(None, async {}));
+        tokio::time::timeout(std::time::Duration::from_secs(2), tasks.reap()).await.unwrap();
 
-        assert!(try_spawn_query_task(&mut tasks, async { std::future::pending::<()>().await }));
-        assert_eq!(tasks.len(), MAX_PENDING_QUERY_TASKS);
-        assert!(!try_spawn_query_task(&mut tasks, async {}));
-
-        tasks.abort_all();
-        while tasks.join_next().await.is_some() {}
+        assert!(tasks.spawn(Some(7), std::future::pending()));
+        tasks.abort_read(8);
+        assert!(!tasks.spawn(None, async {}));
+        tasks.abort_read(7);
+        assert!(tasks.spawn(Some(7), std::future::pending()));
+        tokio::time::timeout(std::time::Duration::from_secs(2), tasks.reap()).await.unwrap();
+        assert!(!tasks.spawn(None, async {}), "reaping the old task must preserve the new one");
+        tasks.shutdown().await;
+        assert!(tasks.active.is_empty());
+        assert!(tasks.tasks.is_empty());
     }
 }

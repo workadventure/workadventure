@@ -572,6 +572,47 @@ async fn tags_use_the_session_room_and_only_room_tags_swallow_admin_failures() {
 }
 
 #[tokio::test]
+async fn aborted_chat_searches_free_slots_for_the_next_filter() {
+    let (started, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let members = get(move |Query(params): Query<HashMap<String, String>>| {
+        let started = started.clone();
+        async move {
+            if params["searchText"] == "slow" {
+                started.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+            Json(json!({"total":0,"members":[]}))
+        }
+    });
+    let endpoint = serve_with_admin(Router::new().route("/api/chat/members", members)).await;
+    let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    let mut ids = Vec::new();
+    for _ in 0..32 {
+        ids.push(client.query(chat_members("slow")).await.unwrap());
+    }
+    tokio::time::timeout(WAIT, async {
+        for _ in &ids {
+            requests.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("all pending searches must reach the admin");
+    assert!(matches!(ask(&mut client, &mut inbox, chat_members("full")).await,
+        Answer::Error(e) if e.message == "Too many concurrent queries"));
+    for id in ids {
+        client
+            .send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage { id }))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        ask(&mut client, &mut inbox, chat_members("latest")).await,
+        Answer::ChatMembersAnswer(pb::ChatMembersAnswer::default())
+    );
+    client.close().await;
+}
+
+#[tokio::test]
 async fn chat_members_preserve_total_and_reject_invalid_admin_data() {
     let endpoint = server().await;
     let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
