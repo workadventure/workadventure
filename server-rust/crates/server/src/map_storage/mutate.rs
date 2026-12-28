@@ -260,6 +260,9 @@ pub(super) async fn delete(state: AppState, path: String, headers: &HeaderMap) -
 }
 
 async fn apply_delete(state: AppState, path: String, domain: String) -> Response {
+    let Some(reservation) = state.storage.reserve_paths([path.as_str()]) else {
+        return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
+    };
     let wam = path.ends_with(".wam");
     let stored = if let Some(objects) = &state.storage.objects {
         let key = object_key(&path);
@@ -282,6 +285,7 @@ async fn apply_delete(state: AppState, path: String, domain: String) -> Response
             Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         }
     };
+    drop(reservation);
     // The resourceUrls of its area properties are told the properties are gone (UploadController).
     let resources: Vec<Value> = stored
         .and_then(|b| Wam::parse(&b))
@@ -377,7 +381,7 @@ async fn apply_relocation(
     domain: String,
     copy: bool,
 ) -> Response {
-    let Some(reservation) = state.storage.reserve_relocation([&source, &destination]) else {
+    let Some(reservation) = state.storage.reserve_paths([&source, &destination]) else {
         return (StatusCode::CONFLICT, "Map edit pending. Retry the relocation.").into_response();
     };
     let prefixes = if copy { vec![destination.clone()] } else { vec![source.clone(), destination.clone()] };
@@ -577,6 +581,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s3_delete_waits_for_an_accepted_map_edit_before_contacting_the_bucket() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let bucket = axum::Router::new().fallback(move |method: Method| {
+            tx.send(method).unwrap();
+            async { StatusCode::OK }
+        });
+        tokio::spawn(async move { axum::serve(listener, bucket).await.unwrap() });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_URL", endpoint.as_str()),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_ACCESS_KEY_ID", "test"),
+            ("AWS_SECRET_ACCESS_KEY", "test"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let state = AppState::new(Config::load(Env::new(vars)).unwrap());
+        let key = "office/floor.wam";
+        let edit = state.storage.claim(key, state.storage.generation(key), 0).unwrap();
+        for path in [key, "office", "office/", ""] {
+            assert_eq!(delete(state.clone(), path.into(), &HeaderMap::new()).await.status(), StatusCode::CONFLICT);
+        }
+        assert!(requests.try_recv().is_err());
+        drop(edit);
+        assert_eq!(delete(state, key.into(), &HeaderMap::new()).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(requests.try_recv().unwrap(), Method::GET);
+        assert_eq!(requests.try_recv().unwrap(), Method::DELETE);
+    }
+
+    #[tokio::test]
+    async fn disk_delete_waits_for_an_accepted_map_edit_and_cleans_up_the_saved_room_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut rooms) = tokio::sync::mpsc::unbounded_channel();
+        let hook = axum::Router::new().route(
+            "/hook",
+            axum::routing::delete(move |axum::Json(property): axum::Json<Value>| {
+                tx.send(property["serverData"]["matrixRoomId"].clone()).unwrap();
+                async { StatusCode::NO_CONTENT }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+        let root = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+            ("WHITELISTED_RESOURCE_URLS", &endpoint),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let state = AppState::new(Config::load(Env::new(vars)).unwrap());
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let mut map = Wam::fresh("./map.tmj", b"{}").into_document();
+        let original = serde_json::to_vec(&map).unwrap();
+        storage.store(key, original.clone()).await.unwrap();
+        map["areas"] = json!([{"id":"area","properties":[{
+            "id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+            "serverData":{"matrixRoomId":"!new:d"}
+        }]}]);
+        let generation = storage.generation(key);
+        let edit = storage.claim(key, generation, 0).unwrap();
+        let snapshot = edit.publish(serde_json::to_vec(&map).unwrap(), 0, Default::default()).unwrap();
+        for path in [key, "office", "office/", ""] {
+            assert_eq!(delete(state.clone(), path.into(), &HeaderMap::new()).await.status(), StatusCode::CONFLICT);
+        }
+        assert_eq!(std::fs::read(root.join(key)).unwrap(), original);
+        assert_eq!(storage.generation(key), generation);
+        assert!(rooms.try_recv().is_err());
+        storage.save(key, generation, snapshot.revision, snapshot.bytes).await;
+        assert_eq!(delete(state.clone(), key.into(), &HeaderMap::new()).await.status(), StatusCode::NO_CONTENT);
+        assert!(!root.join(key).exists());
+        assert_eq!(rooms.try_recv().unwrap(), "!new:d");
+        assert!(rooms.try_recv().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn failed_wam_deletion_keeps_revisions_and_cancelled_requests_finish_accepted_writes() {
         let root = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
         let config = Config::load(Env::new(
@@ -590,10 +676,12 @@ mod tests {
         let key = "office.wam";
         let headers = HeaderMap::new();
         let generation = storage.generation(key);
+        assert_eq!(delete(state.clone(), key.into(), &headers).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(storage.generation(key), generation);
         let edit = storage.claim(key, generation, 0).unwrap();
         let revision = edit.revision();
         edit.commit();
-        assert_eq!(delete(state.clone(), key.into(), &headers).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(delete(state.clone(), key.into(), &headers).await.status(), StatusCode::CONFLICT);
         assert_eq!(storage.generation(key), generation);
         assert_eq!(storage.latest_revision(key), revision);
         storage.save(key, generation, revision, Wam::fresh("./map.tmj", b"{}").to_json()).await;
@@ -690,7 +778,7 @@ mod tests {
     #[test]
     fn relocation_excludes_new_editor_claims_only_under_the_reserved_paths() {
         let storage = Arc::new(super::super::Storage::new("maps"));
-        let guard = storage.reserve_relocation(["office/", "target"]).unwrap();
+        let guard = storage.reserve_paths(["office/", "target"]).unwrap();
         assert!(storage.claim("office/floor.wam", 0, 0).is_none());
         assert!(storage.claim("target/floor.wam", 0, 0).is_none());
         assert!(storage.claim("office2/floor.wam", 0, 0).is_some());

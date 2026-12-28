@@ -59,7 +59,7 @@ pub(super) struct Versions {
     generation_floor: u64,
     retained_after_sweep: usize,
     pub(super) revisions: HashMap<String, RevisionState>,
-    relocating: HashSet<String>,
+    reserved: HashSet<String>,
     histories: HashMap<String, Weak<parking_lot::Mutex<MapHistory>>>,
 }
 
@@ -81,7 +81,7 @@ impl Versions {
         self.generations.retain(|key, generation| {
             if self.histories.contains_key(key)
                 || self.revisions.get(key).is_some_and(|state| state.patching || state.claimed != state.written)
-                || self.relocating.iter().any(|prefix| super::concerns(prefix, key))
+                || self.reserved.iter().any(|prefix| super::concerns(prefix, key))
             {
                 return true;
             }
@@ -92,8 +92,8 @@ impl Versions {
         self.retained_after_sweep = self.generations.len();
     }
 
-    pub(super) fn relocating(&self, key: &str) -> bool {
-        self.relocating.iter().any(|prefix| super::concerns(prefix, key))
+    pub(super) fn is_reserved(&self, key: &str) -> bool {
+        self.reserved.iter().any(|prefix| super::concerns(prefix, key))
     }
 
     /// After a replacement or rollback, old room snapshots must stay stale even if revision numbers repeat.
@@ -225,33 +225,32 @@ impl Drop for PatchGuard<'_> {
     }
 }
 
-/// A move or copy must use the latest accepted source bytes. Hold both paths
-/// through storage invalidation, including any files first opened during the move.
-pub(super) struct RelocationGuard<'a> {
+/// Keep editor claims out of a delete, move or copy until storage invalidation finishes.
+pub(super) struct PathReservation<'a, const N: usize> {
     storage: &'a Storage,
-    paths: [&'a str; 2],
+    paths: [&'a str; N],
 }
 
 impl Storage {
-    pub(super) fn reserve_relocation<'a>(&'a self, paths: [&'a str; 2]) -> Option<RelocationGuard<'a>> {
+    pub(super) fn reserve_paths<'a, const N: usize>(&'a self, paths: [&'a str; N]) -> Option<PathReservation<'a, N>> {
         let mut versions = self.versions.lock();
-        if paths.iter().any(|path| versions.relocating.contains(*path))
+        if paths.iter().any(|path| versions.reserved.contains(*path))
             || versions.revisions.iter().any(|(key, state)| {
                 state.claimed != state.written && paths.iter().any(|prefix| super::concerns(prefix, key))
             })
         {
             return None;
         }
-        versions.relocating.extend(paths.map(str::to_owned));
-        Some(RelocationGuard { storage: self, paths })
+        versions.reserved.extend(paths.map(str::to_owned));
+        Some(PathReservation { storage: self, paths })
     }
 }
 
-impl Drop for RelocationGuard<'_> {
+impl<const N: usize> Drop for PathReservation<'_, N> {
     fn drop(&mut self) {
         let mut versions = self.storage.versions.lock();
         for path in self.paths {
-            versions.relocating.remove(path);
+            versions.reserved.remove(path);
         }
     }
 }

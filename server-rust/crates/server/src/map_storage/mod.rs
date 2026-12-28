@@ -228,7 +228,7 @@ impl Storage {
         let revision = base.checked_add(1)?;
         {
             let mut versions = self.versions.lock();
-            if versions.relocating(&key) || versions.generation(&key) != generation {
+            if versions.is_reserved(&key) || versions.generation(&key) != generation {
                 return None;
             }
             let state = versions.revisions.entry(key.clone()).or_default();

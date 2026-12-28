@@ -1039,9 +1039,10 @@ triggers one A27 update unless a write has already announced that directory. Con
 listings share this decision. Rust tracks it in memory per process, so a restart can
 announce existing maps again. Empty listings do not trigger a webhook.
 
-Copy and move return `409` when an editor has a pending WAM change under the source or
-destination. Retry after the save finishes. During relocation the editor rejects conflicting
-changes to either path and still accepts edits outside them.
+Delete, copy and move return `409` when an editor has a pending WAM change at or under
+an affected path, including the destination of a copy or move. Retry after the save finishes.
+Until the operation completes its storage changes, the editor rejects new changes under
+those paths and still accepts edits elsewhere. This coordination is local to one process.
 
 For WAM objects, PUT, PATCH and ZIP upload report all validation issues in schema
 order. The HTTP regression test `invalid_wam_reports_all_fields_in_schema_order_without_overwriting_the_map`
