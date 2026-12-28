@@ -54,7 +54,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | vérification du domaine A21 codée, non vérifiée | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `validé` (local) ; admin `implémenté non vérifié` | specs J1 | — | parcours SaaS |
-| `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `implémenté non vérifié` | — | sans admin : refus comme TS | parcours SaaS |
+| `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | Invalid values return 400. Anonymous sessions with valid input return 204 without forwarding. | parcours SaaS |
 | `GET /local-script` | script localhost | `implémenté non vérifié` | — | — | — |
 | `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `implémenté non vérifié` | — | une room qui ne répond pas en 1 s est omise, comme un back muet | `variables.spec:192` |
 | `POST /global/event` | événement à toutes les rooms, sans émetteur | `validé` | `scripting_events` | — | — |
@@ -64,9 +64,9 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `POST /livekit/egress/webhook` | webhook egress signé (JWT, `sha256` du corps) | `validé` | `recording` ; test `a_participant_token…` (signature, corps modifié, autre secret) | session d'un space disparu ignorée (TS la retrouve pour notifier l'admin) | avec l'admin (A23) |
 | `GET /ping-backs`, `/dump`, `/debug/*` (back) | exploitation TS | `hors périmètre explicite` | — | un seul processus : pas de back à sonder ; outils de débogage propres au Node | — |
 | `GET /openapi/pusher`, `/openapi/admin`, `/swagger-ui/` (`ENABLE_OPENAPI_ENDPOINT`) | documentation | `validé` | `swagger_doc` 1/1 | documents générés des sources TS (`tools/gen-openapi.sh`) et embarqués ; l'interface Swagger vient d'un CDN épinglé (swagger-ui-dist 5.32.6) au lieu de `node_modules` | regénérer quand les sources changent |
-| map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | `USE_DOMAIN_NAME_IN_PATH` (dossier par domaine), `AUTHENTICATION_VALIDATOR_URL` (A26), webhook sortant (A27), gabarit WAM (A28) codés, non vérifiés avec l'admin ; auth Digest absente | parcours SaaS et fournisseur S3 réel |
+| map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | Loopback Admin tests cover the validator (A26), webhooks (A27) and WAM templates (A28). `map_digest` covers Digest over HTTP. | parcours SaaS et fournisseur S3 réel |
 | `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Readiness and liveness distinguish a stuck S3 pool from a bucket outage. UI requires mounted `dist-ui`. The validation endpoint, ZIP and PUT share nested Tiled checks. Diagnostic wording and issue order can differ from Zod. | Compare errors on the same invalid maps against TS. |
-| `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | Verify Redis, provider redirects and mixed TS/Rust handoffs. |
+| `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | A code issued by `DesktopAuthService.ts` through Redis 7.0.15 was redeemed once over Rust HTTP. Both servers rejected reuse. The OIDC callback was tested with a loopback provider. Live redirects remain unverified. |
 | uploader retiré (port 3003 et ses routes `/upload-audio-message`, `/download-audio-message/:id`, `/upload-file`, `/upload-file/:id`, `/ping`) : messages audio globaux et fichiers du chat supprimés côté TS (master `b6ada89c9f`, #7002) | `uploader.rs` supprimé ; `iso_now`/`iso_at` déplacés dans `clock.rs` | retiré | `front.rs` : `window_env_has_real_types_and_no_undefined_keys` (pas de `UPLOADER_URL` côté front) | `SERVER_UPLOADER_PORT`, `UPLOADER_URL`, `UPLOAD_MAX_FILESIZE` ne sont plus lus ; `REDIS_DB_NUMBER` n'est plus lu | — |
 
 ## 3. Messages WebSocket client → serveur
@@ -78,11 +78,11 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | contrôle admin de `muteAudioForEverybody` / `muteVideoForEverybody` / `kickOffUser` à vérifier (moderation.spec, J3b) |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
 | `queryMessage`, `abortQueryMessage` | `partiel` | voir §4 | — |
-| `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; `variables.spec:192` à jouer | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis non vérifié de bout en bout (`variables.spec:61`, joué par le socle) ; Room API absente |
+| `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; `variables.spec:192` à jouer | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `partiel` | `core/tests/room.rs` covers distant followers, audio and bubble splitting | Replay silent-zone transitions with several clients. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `social.rs` (5ᵉ invitation refusée) | — | — |
-| `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | portée monde `pw_<uuid>_\|@\|_<group>` (groupe des détails de carte, A2) codée, non vérifiée avec l'admin ; TTL plafonné par `PLAYER_VARIABLES_MAX_TTL` (le back prend le plus grand : écart volontaire) | parcours SaaS |
+| `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `moderation` 2/2 (kick local) | ban A7 puis `Kick{banned}`, ban par IP (adresse vue par le serveur si différente de celle du modérateur) : `implémenté non vérifié` ; l'IP vient de `X-Forwarded-For` seul | parcours SaaS |
 | `playGlobalMessage`, `reportPlayerMessage` | `implémenté non vérifié` | tests `an_admin_speaks_to_the_room…` (room, émetteur, lien « Rejoindre » de même origine), `an_announcement_only_leads_to_a_place_of_the_senders_site` ; `map_editor_global_message` en cours | au monde : A6 avec `bypassTagFilter` ; report A5 ; `entityMessage` ignoré (le TS ne le traite pas non plus côté pusher) |
 | `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (Matrix) | `matrixChatArea` 5/5, test de scénario | invitation, modérateur (niveau 50) pour un admin, kick en sortant et à la fermeture ; `updateChatId` vers l'admin (A16) non vérifié |
@@ -95,8 +95,8 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | `joinSpaceQuery`, `leaveSpaceQuery`, `spaceStateQuery` (main levée, parole, sondages, Q&R, `setKind`) | `validé` | specs J2, `space.rs` | `startRecording`/`stopRecording` : J3c |
 | `iceServersQuery` | `validé` (local) ; admin (A18) `implémenté non vérifié` | specs J1 (TURN statique) | — |
 | `embeddableWebsiteQuery`, `roomsFromSameWorldQuery`, `mapStorageJwtQuery` | `validé` | specs J3a | admin (A6, A2) `implémenté non vérifié` |
-| `roomTagsQuery`, `searchTagsQuery`, `chatMembersQuery` | `partiel` : vide sans admin, comme LocalAdmin ; admin (A8, A14, A12) `implémenté non vérifié` | — | parcours SaaS |
-| `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | admin (A15, A13, A17) `implémenté non vérifié` ; erreur sans admin comme LocalAdmin | — | parcours SaaS |
+| `roomTagsQuery`, `searchTagsQuery`, `chatMembersQuery` | `partiel` : vide sans admin, comme LocalAdmin ; Admin (A8, A14, A12) | `admin_queries` tests WebSocket queries with a loopback Admin, including malformed responses | parcours SaaS |
+| `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full member cards, missing users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules) | — |
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | If map access fails, Rust withholds moderator rights from non-admins, including on BBB. |
@@ -127,8 +127,8 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Donnée | Contrat TS | État | Écart | Prochaine action |
 |---|---|---|---|---|
 | Fichiers de carte et WAM | disque (`STORAGE_DIRECTORY`) ou S3 | `partiel` | disque `validé` ; S3 testé avec un serveur HTTP local (`tests/bots/s3_maps.rs`) ; écriture versionnée (une sauvegarde en retard n'écrase ni une plus récente ni un changement HTTP : test `a_save_that_finishes_late_never_overwrites…`) | Tester le fournisseur S3 de production dans un bucket isolé. |
-| Variables de room `persist` | Redis `HSET <roomUrl>` (`HGETALL` au chargement) | `partiel` | Redis 7.0.15 confirmed that another connection reads the latest value. Outage recovery still needs a live test. | `variables.spec:61` (socle) |
-| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. Admin group resolution still needs a SaaS test. | parcours SaaS |
+| Variables de room `persist` | Redis `HSET <roomUrl>` (`HGETALL` au chargement) | `partiel` | A WebSocket client writes while its server is disconnected from Redis 7.0.15. A separate server loads the latest persistent value after recovery. | `variables.spec:61` (socle) |
+| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. `world_variables` covers Admin group resolution, room overrides, refreshes, isolation and local fallback with a loopback Admin. | parcours SaaS |
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `implémenté non vérifié` | A7, refus à l'entrée par A3 | parcours SaaS |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec` | — |
@@ -136,6 +136,20 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 ### Redis persistence
 
 From `server-rust`, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-server --lib real_redis_reloads_room_and_player_hashes_and_clears_stale_expiry -- --ignored` against an isolated Redis on loopback. This test uses separate writer and reader connections, verifies deletion and checks that permanent player data loses the previous hash TTL even when both saves are queued together.
+
+For WebSocket coverage, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-server --test bots -- variables:: world_variables:: --include-ignored` with the same isolated server.
+
+Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
+
+### Map authentication
+
+Enable `ENABLE_DIGEST_AUTHENTICATION` with `AUTHENTICATION_USER` and `AUTHENTICATION_PASSWORD`. The legacy `AUTHENTICATION_STRATEGY=Digest` also works. Basic, Bearer and Digest can coexist. Each enabled scheme requires its own credentials or, for Bearer, a validator URL.
+
+The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each instance keeps up to 4,096 challenges for five minutes. Route the challenge and response to the same instance. Counts must increase, and clients omitting qop can use a challenge once. The signed request target includes any prefix and query received by the server.
+
+### Map storage routes
+
+The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
 ### Map validation
 
