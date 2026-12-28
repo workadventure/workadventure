@@ -24,8 +24,7 @@ pub(super) struct MapFile {
     pub(super) queue: VecDeque<Pending>,
     /// At most one task: the I/O in flight.
     pub(super) io: JoinSet<Done>,
-    /// The `resourceUrl`s of the area properties, told of their changes before the edit applies.
-    pub(super) hooks: resource_url::ResourceUrl,
+    app: AppState,
     /// The map's lock, held for the room's life; the map goes back into it when the room ends.
     pub(super) slot: Option<tokio::sync::OwnedMutexGuard<Option<CachedMap>>>,
     /// The admin refresh epoch of the load currently running in `io`, if any.
@@ -125,7 +124,7 @@ impl MapFile {
             Some(url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")))
         });
         let storage = app.storage.clone();
-        let hooks = resource_url::ResourceUrl::new(app.clone());
+        let editor_app = app.clone();
         let slot: MapSlot = storage.map_slot(&map_ref);
         let rel = map_ref.path;
         let (saves, mut pending) = tokio::sync::watch::channel(None::<WamSnapshot>);
@@ -159,7 +158,7 @@ impl MapFile {
             saves,
             queue: VecDeque::new(),
             io: JoinSet::new(),
-            hooks,
+            app: editor_app,
             slot: Some(slot),
             in_flight_refresh: None,
             load_seq: 0,
@@ -328,7 +327,8 @@ impl MapFile {
             && !properties.is_empty()
         {
             let sent: Vec<serde_json::Value> = properties.iter().map(wire::json_from).collect();
-            let (hooks, dir) = (self.hooks.clone(), self.dir.clone());
+            let app = self.app.clone();
+            let hooks = resource_url::ResourceUrl::new(app.clone());
             self.io.spawn(async move {
                 let mut stored = sent.clone();
                 for p in &mut stored {
@@ -336,8 +336,10 @@ impl MapFile {
                     if area && p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty()) {
                         *p = hooks.added(p.clone(), claim.as_mut()).await;
                     }
-                    if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, p).await {
-                        *p = copied;
+                    if let Some(revision) = claim.as_mut()
+                        && let Err(reason) = custom_entities::copy_shared_file(&app, revision, p).await
+                    {
+                        return Done::Edit { session, command, result: Err(reason), claim };
                     }
                 }
                 if stored != sent {
@@ -405,8 +407,8 @@ impl MapFile {
                 }
                 return Some(self.complete(session, command, Ok(()), claim));
             }
-            let hooks = self.hooks.clone();
-            let dir = self.dir.clone();
+            let app = self.app.clone();
+            let hooks = resource_url::ResourceUrl::new(app.clone());
             self.io.spawn(async move {
                 for i in added {
                     let property = new[i].take();
@@ -426,8 +428,10 @@ impl MapFile {
                     claim.removed_resources = removed;
                 }
                 for i in copies {
-                    if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, &new[i]).await {
-                        new[i] = copied;
+                    if let Some(revision) = claim.as_mut()
+                        && let Err(reason) = custom_entities::copy_shared_file(&app, revision, &mut new[i]).await
+                    {
+                        return Done::Edit { session, command, result: Err(reason), claim };
                     }
                 }
                 match command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {

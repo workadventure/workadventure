@@ -33,10 +33,22 @@ pub fn link_path(link: &str) -> String {
     percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned()
 }
 
-/// copySharedFile: a copied property still links to the file uploaded for the property it was copied from (files
-/// are named after the property id). Gives it its own copy of that file, so that deleting or replacing one of them
-/// leaves the other alone, and returns the property with the link to the copy; None when it already owns its file.
-pub async fn copy_shared_file(storage: &Storage, dir: &str, property: &Value) -> Option<Value> {
+/// A copied property initially points to the source upload. Rewrite its link only after the copy succeeds.
+pub(crate) async fn copy_shared_file(
+    app: &crate::AppState,
+    claim: &mut crate::map_storage::RevisionClaim,
+    property: &mut Value,
+) -> Result<(), String> {
+    let Some((from, to, copied)) = attachment_copy(property) else { return Ok(()) };
+    claim.copy_attachment(app, &from, &to).await.map_err(|error| {
+        tracing::warn!(%from, %to, %error, "could not copy an attachment");
+        "Could not copy the map attachment".to_owned()
+    })?;
+    *property = copied;
+    Ok(())
+}
+
+fn attachment_copy(property: &Value) -> Option<(String, String, Value)> {
     let (name, kind) = wa_core::wam::uploaded_file(property)?;
     let field = if property["type"] == "openFile" { "link" } else { "audioLink" };
     let link = property[field].as_str().filter(|l| !l.is_empty())?;
@@ -51,17 +63,9 @@ pub async fn copy_shared_file(storage: &Storage, dir: &str, property: &Value) ->
     let to = wa_core::wam::uploaded_file_path(name, id, kind).ok()?;
     let mut url = reqwest::Url::parse(link).ok()?;
     url.path_segments_mut().ok()?.pop().push(&format!("{stem}-{id}.{ext}"));
-    let Some(bytes) = storage.read(&format!("{dir}{from}")).await else {
-        tracing::warn!(%from, "the file of a copied property is missing");
-        return None;
-    };
-    if let Err(e) = storage.put_asset(format!("{dir}{to}"), bytes).await {
-        tracing::error!(%to, error = %e, "could not copy the file of a copied property");
-        return None;
-    }
     let mut copied = property.clone();
     copied[field] = Value::String(url.to_string());
-    Some(copied)
+    Some((from, to, copied))
 }
 
 fn collision_grid(raw: Option<&prost_types::Value>) -> Result<Option<Value>, String> {

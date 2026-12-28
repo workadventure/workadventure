@@ -582,6 +582,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn overlapping_edits_keep_a_shared_copy_until_the_last_rollback() {
+        let (state, root, _, _rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let source = "assets/sounds/note-src.mp3";
+        let copy = "assets/sounds/note-copy.mp3";
+        storage.put_asset(source.into(), b"original".to_vec()).await.unwrap();
+        let claim = |key: &str| storage.claim(key, storage.generation(key), 0).unwrap();
+        let mut first = claim("first.wam");
+        let mut second = claim("second.wam");
+        first.copy_attachment(&state, source, copy).await.unwrap();
+        second.copy_attachment(&state, source, copy).await.unwrap();
+        let owner = storage.versions.lock().copy_owners[copy].clone();
+        assert_eq!(owner.strong_count(), 2);
+        drop(first);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while owner.strong_count() > 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(storage.read(copy).await.unwrap(), b"original");
+        drop(second);
+        tokio::time::timeout(std::time::Duration::from_secs(3), storage.drain()).await.unwrap();
+        assert!(!root.join(copy).exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_rejected_copy_preserves_replacements_and_already_existing_files() {
+        let (state, root, _, _rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let source = "assets/sounds/note-src.mp3";
+        let reused = "assets/sounds/note-reused.mp3";
+        let replaced = "assets/sounds/note-replaced.mp3";
+        storage.put_asset(source.into(), b"original".to_vec()).await.unwrap();
+        storage.put_asset(reused.into(), b"original".to_vec()).await.unwrap();
+        let mut edit = storage.claim(key, storage.generation(key), 0).unwrap();
+        edit.copy_attachment(&state, source, reused).await.unwrap();
+        edit.copy_attachment(&state, source, replaced).await.unwrap();
+        std::fs::write(root.join(replaced), b"new").unwrap();
+        let reuploaded = "assets/sounds/note-reuploaded.mp3";
+        edit.copy_attachment(&state, source, reuploaded).await.unwrap();
+        storage.put_asset(reuploaded.into(), b"original".to_vec()).await.unwrap();
+        drop(edit);
+        tokio::time::timeout(std::time::Duration::from_secs(3), storage.drain()).await.unwrap();
+        assert_eq!(storage.read(reused).await.unwrap(), b"original");
+        assert_eq!(storage.read(replaced).await.unwrap(), b"new");
+        assert_eq!(storage.read(reuploaded).await.unwrap(), b"original");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_failed_edit_releases_only_new_resources_without_surviving_references() {
         let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;

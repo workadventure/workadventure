@@ -926,6 +926,13 @@ singleton property before calling resource hooks. Adding a copied document or so
 area or entity gives it a separate file. The live map receives the rewritten link. Redo
 keeps the original source so it can request a new copy after undo deletes the previous one.
 
+Rust reuses an identical destination and rejects a conflicting copy without overwriting it.
+If the edit or save fails, Rust checks saved and pending maps before removing a newly
+created copy. A later upload through the same server cancels that cleanup even if the
+bytes match. A content check also protects files changed outside the server.
+See `failed_attachment_copies_leave_originals_and_existing_destinations_alone` and
+`a_rejected_copy_preserves_replacements_and_already_existing_files`.
+
 Both servers record the exact WAM paths removed by a file, directory or root DELETE. If a later
 removal fails, the request reports the error and still notifies the rooms for completed
 removals. TypeScript uses the confirmed keys from the S3 batch response. Rust invalidates

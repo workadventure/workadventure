@@ -3075,3 +3075,70 @@ async fn check_endpoint_switch(mut property: serde_json::Value, key: &'static st
     assert!(requests.try_recv().is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn failed_attachment_copies_leave_originals_and_existing_destinations_alone() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    use wa_server::wire::json_to;
+
+    for collision in [false, true] {
+        let root = std::env::temp_dir().join(format!("wa-copy-rollback-{}", uuid::Uuid::new_v4()));
+        let files = root.join("private/files");
+        let sounds = root.join("assets/sounds");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(&sounds).unwrap();
+        let map = root.join("floor.wam");
+        let original = wa_core::wam::Wam::fresh("./floor.tmj", b"{}").to_json();
+        std::fs::write(&map, &original).unwrap();
+        std::fs::write(files.join("report-src.pdf"), "original").unwrap();
+        std::fs::write(sounds.join("bell-src.mp3"), "sound").unwrap();
+        let destination = sounds.join("bell-copy.mp3");
+        if collision {
+            std::fs::write(&destination, "existing").unwrap();
+        } else {
+            std::fs::create_dir(root.join("floor.wam.tmp")).unwrap();
+        }
+        let (server, _, state) = start_state(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+            ("ENABLE_MAP_EDITOR", "true"),
+            ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ])
+        .await;
+        let (mut editor, mut inbox) = bot(&server, "http://play.test/~/floor.wam", "Alice", 100, 100).await;
+        let area = pb::CreateAreaMessage {
+            id: "copy".into(),
+            width: 32,
+            height: 32,
+            properties: vec![
+                json_to(
+                    &json!({"type":"openFile","id":"doc","name":"report.pdf","link":"http://maps.test/private/files/report-src.pdf"}),
+                ),
+                json_to(
+                    &json!({"type":"playAudio","id":"copy","audioName":"bell.mp3","audioLink":"http://maps.test/assets/sounds/bell-src.mp3"}),
+                ),
+            ],
+            ..Default::default()
+        };
+        editor.send(edit("copy", E::CreateAreaMessage(area))).await.unwrap();
+        let command = inbox.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == "copy").cloned()).await.unwrap();
+        let reply = command.edit_map_message.unwrap().message.unwrap();
+        if collision {
+            assert!(matches!(reply, E::ErrorCommandMessage(_)));
+        } else {
+            assert!(matches!(reply, E::CreateAreaMessage(_)));
+        }
+        tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+        assert_eq!(std::fs::read(&map).unwrap(), original);
+        assert_eq!(std::fs::read(files.join("report-src.pdf")).unwrap(), b"original");
+        assert_eq!(std::fs::read(sounds.join("bell-src.mp3")).unwrap(), b"sound");
+        assert!(!files.join("report-doc.pdf").exists());
+        if collision {
+            assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        } else {
+            assert!(!destination.exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

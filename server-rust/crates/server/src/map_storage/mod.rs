@@ -332,12 +332,17 @@ impl Storage {
     /// A file the map editor stores (custom entity images, private files), outside the WAM.
     pub async fn put_asset(&self, rel: String, bytes: Vec<u8>) -> std::io::Result<()> {
         let _guard = self.write.lock().await;
-        self.store(&rel, bytes).await?;
+        self.put_asset_locked(&rel, bytes).await
+    }
+
+    async fn put_asset_locked(&self, rel: &str, bytes: Vec<u8>) -> std::io::Result<()> {
+        self.store(rel, bytes).await?;
         // A replacement upload can reuse a name while the previous edit is waiting for disk.
         let mut versions = self.versions.lock();
-        versions.undo.forget(&rel);
+        versions.undo.forget(rel);
+        versions.copy_owners.remove(rel);
         for state in versions.revisions.values_mut() {
-            state.file_changes.remove(&rel);
+            state.file_changes.remove(rel);
         }
         Ok(())
     }

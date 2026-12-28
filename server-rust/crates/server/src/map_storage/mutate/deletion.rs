@@ -8,17 +8,17 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use wa_core::wam::Wam;
 
 use super::{matching_keys, object_key};
 use crate::AppState;
-use crate::map_storage::versions::{DeferredCleanup, ResourceKey, ResourceRemovals};
+use crate::map_storage::versions::{AttachmentCopies, DeferredCleanup, ResourceKey, ResourceRemovals};
 use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
-struct RemovedUpload {
-    map: String,
-    generation: u64,
-    editor: std::sync::Weak<crate::session::Session>,
+enum RemovedUpload {
+    Saved { map: String, generation: u64, editor: std::sync::Weak<crate::session::Session> },
+    Copy(Arc<[u8; 32]>),
 }
 
 #[derive(Default)]
@@ -44,30 +44,65 @@ fn resource_key(property: &Value) -> Option<ResourceKey> {
 
 impl DeferredCleanup {
     fn new(app: &AppState, tenant: String) -> Self {
-        let (rollback, receive) = tokio::sync::oneshot::channel();
+        let (rollback, receive) = tokio::sync::oneshot::channel::<(ResourceRemovals, AttachmentCopies)>();
         let state = app.clone();
         app.storage.spawn_write(async move {
-            if let Ok(resources) = receive.await {
+            if let Ok((resources, copies)) = receive.await {
                 let guard = state.storage.write.lock().await;
-                let deleted = Deletion { resources, ..Default::default() };
+                let files = copies.into_iter().map(|(file, hash)| (file, RemovedUpload::Copy(hash))).collect();
+                let deleted = Deletion { resources, files, ..Default::default() };
                 deleted.release_unreferenced(&state, tenant, guard).await;
             }
         });
-        Self { resources: HashMap::new(), rollback }
+        Self { resources: HashMap::new(), copies: HashMap::new(), rollback }
     }
 }
 
 impl crate::map_storage::RevisionClaim {
+    fn tenant(&self, app: &AppState) -> Option<String> {
+        if app.config.use_domain_name_in_path {
+            self.rel.split_once('/').map(|(domain, _)| format!("{domain}/"))
+        } else {
+            Some(String::new())
+        }
+    }
+
     pub(crate) fn record_created_resource(&mut self, app: &AppState, property: &Value) {
         let Some(id) = resource_key(property) else { return };
-        let tenant = if app.config.use_domain_name_in_path {
-            let Some((domain, _)) = self.rel.split_once('/') else { return };
-            format!("{domain}/")
-        } else {
-            String::new()
-        };
+        let Some(tenant) = self.tenant(app) else { return };
         let created = self.created.get_or_insert_with(|| DeferredCleanup::new(app, tenant));
         created.resources.insert(id, property.clone());
+    }
+
+    pub(crate) async fn copy_attachment(&mut self, app: &AppState, from: &str, to: &str) -> io::Result<()> {
+        let tenant = self.tenant(app).ok_or(io::ErrorKind::InvalidInput)?;
+        let storage = &self.storage;
+        let _guard = storage.write.lock().await;
+        let bytes = storage.load(&format!("{tenant}{from}")).await?;
+        let path = format!("{tenant}{to}");
+        let digest = match storage.load(&path).await {
+            Ok(existing) if existing == bytes => {
+                // Two edits can share a copy before either publishes its map snapshot.
+                let versions = storage.versions.lock();
+                let Some(owner) = versions.copy_owners.get(&path).and_then(std::sync::Weak::upgrade) else {
+                    return Ok(());
+                };
+                owner
+            }
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let digest = Arc::new(Sha256::digest(&bytes).into());
+                storage.put_asset_locked(&path, bytes).await?;
+                let mut versions = storage.versions.lock();
+                versions.copy_owners.retain(|_, owner| owner.strong_count() > 0);
+                versions.copy_owners.insert(path, Arc::downgrade(&digest));
+                digest
+            }
+            Err(e) => return Err(e),
+        };
+        let created = self.created.get_or_insert_with(|| DeferredCleanup::new(app, tenant));
+        created.copies.insert(to.to_owned(), digest);
+        Ok(())
     }
 }
 
@@ -297,7 +332,7 @@ impl Storage {
                 } else if let Some(file) = path.strip_prefix(&tenant) {
                     deleted.files.insert(
                         file.to_owned(),
-                        RemovedUpload { map: key.to_owned(), generation, editor: change.editor },
+                        RemovedUpload::Saved { map: key.to_owned(), generation, editor: change.editor },
                     );
                 }
             }
@@ -342,9 +377,29 @@ impl Deletion {
         }
         deleted.check_pending(app, &tenant);
         for (file, upload) in deleted.files {
-            app.storage
-                .retire_upload_locked(&upload.map, upload.generation, format!("{tenant}{file}"), upload.editor)
-                .await;
+            let path = format!("{tenant}{file}");
+            match upload {
+                RemovedUpload::Saved { map, generation, editor } => {
+                    app.storage.retire_upload_locked(&map, generation, path, editor).await;
+                }
+                RemovedUpload::Copy(digest) => {
+                    // A later upload can replace this path while rollback is waiting for the write lock.
+                    let owns_copy = app
+                        .storage
+                        .versions
+                        .lock()
+                        .copy_owners
+                        .get(&path)
+                        .is_some_and(|owner| owner.ptr_eq(&Arc::downgrade(&digest)));
+                    if owns_copy
+                        && Arc::strong_count(&digest) == 1
+                        && let Ok(bytes) = app.storage.load(&path).await
+                        && <[u8; 32]>::from(Sha256::digest(&bytes)) == *digest
+                    {
+                        app.storage.remove_asset_locked(&path).await;
+                    }
+                }
+            }
         }
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());

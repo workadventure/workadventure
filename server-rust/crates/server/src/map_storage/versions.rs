@@ -33,14 +33,17 @@ pub(super) enum ResourceKey {
 
 pub(super) type ResourceRemovals = HashMap<ResourceKey, serde_json::Value>;
 
+pub(super) type AttachmentCopies = HashMap<String, Arc<[u8; 32]>>;
+
 pub(super) struct DeferredCleanup {
+    pub(super) copies: AttachmentCopies,
     pub(super) resources: ResourceRemovals,
-    pub(super) rollback: tokio::sync::oneshot::Sender<ResourceRemovals>,
+    pub(super) rollback: tokio::sync::oneshot::Sender<(ResourceRemovals, AttachmentCopies)>,
 }
 
 impl DeferredCleanup {
     fn recheck(self) {
-        let _ = self.rollback.send(self.resources);
+        let _ = self.rollback.send((self.resources, self.copies));
     }
 }
 
@@ -86,6 +89,7 @@ pub type SharedHistory = Arc<parking_lot::Mutex<MapHistory>>;
 
 #[derive(Default)]
 pub(super) struct Versions {
+    pub(super) copy_owners: HashMap<String, Weak<[u8; 32]>>,
     pub(super) undo: super::attachments::UndoFiles,
     pub(super) generations: HashMap<String, u64>,
     // A reopened path must not reuse a generation from an evicted snapshot.
