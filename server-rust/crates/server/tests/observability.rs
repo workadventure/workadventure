@@ -94,6 +94,51 @@ fn raw(pairs: &[(&str, String)]) -> Env {
 }
 
 #[tokio::test]
+async fn catalog_token_failures_reach_sentry_without_credentials_or_room_details() {
+    let captures = Captures::default();
+    let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sink_address = sink_listener.local_addr().unwrap();
+    let sink = Router::new().route("/api/42/envelope/", post(capture)).with_state(captures.clone());
+    tokio::spawn(async move { axum::serve(sink_listener, sink).await.unwrap() });
+
+    let config = Config::load(raw(&[
+        ("SECRET_KEY", "test-key".into()),
+        ("SENTRY_DSN_PUSHER", format!("http://public-key@{sink_address}/42")),
+    ]))
+    .unwrap();
+    let state = AppState::new(config);
+    let observability = state.observability.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, wa_server::router(state)).await.unwrap() });
+
+    let client = reqwest::Client::new();
+    let paths = ["woka/list", "companion/list"];
+    for path in paths {
+        let url = format!("{server}/{path}?roomUrl=https://play.test/private-room");
+        let missing = client.get(&url).send().await.unwrap();
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(missing.text().await.unwrap(), "Undefined authorization header");
+        let invalid = client.get(&url).header("Authorization", "private-credential").send().await.unwrap();
+        assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(invalid.text().await.unwrap(), "Invalid token sent");
+    }
+
+    observability.flush().await;
+    let received = captures.0.lock().unwrap();
+    assert_eq!(received.len(), paths.len());
+    for ((_, envelope), path) in received.iter().zip(paths) {
+        assert!(!envelope.contains("private-credential"));
+        assert!(!envelope.contains("private-room"));
+        let event: Value = serde_json::from_str(envelope.lines().next_back().unwrap()).unwrap();
+        assert_eq!(event["tags"]["entryPoint"], "pusher.error");
+        let exception = &event["exception"]["values"][0];
+        assert_eq!(exception["type"], "CatalogAuthenticationError");
+        assert_eq!(exception["value"], format!("Invalid token for api/{path}"));
+    }
+}
+
+#[tokio::test]
 async fn http_errors_and_unhandled_panics_reach_telemetry_without_changing_responses() {
     PREVIOUS_PANIC_HOOK_CALLS.store(0, Ordering::SeqCst);
     let captures = Captures::default();

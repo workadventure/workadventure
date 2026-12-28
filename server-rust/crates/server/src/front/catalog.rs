@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
+use crate::error::{ApiError, ErrorReport};
 use crate::{AppState, jwt, local_admin};
 
 #[derive(Clone, Copy)]
@@ -107,7 +108,10 @@ async fn data_list(state: &AppState, headers: &HeaderMap, query: Option<&str>, c
         return (StatusCode::UNAUTHORIZED, "Undefined authorization header").into_response();
     };
     let Ok(claims) = jwt::verify(&state.config.secret_key, token) else {
-        return (StatusCode::UNAUTHORIZED, "Invalid token sent").into_response();
+        let response = (StatusCode::UNAUTHORIZED, "Invalid token sent").into_response();
+        let message = format!("Invalid token for {}", catalog.capability());
+        return ApiError::new(response, ErrorReport::new("CatalogAuthenticationError", message, "pusher.error"))
+            .into_response();
     };
     let mut rooms = form_urlencoded::parse(query.unwrap_or_default().as_bytes()).filter(|(key, _)| key == "roomUrl");
     let Some((_, room)) = rooms.next() else {
