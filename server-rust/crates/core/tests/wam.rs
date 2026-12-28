@@ -314,3 +314,45 @@ fn entity_moderators_follow_javascript_order_after_edit_and_reload() {
         assert_eq!(meeting_tag(&json!({}), Some(&saved), "room", &meeting, true).as_deref(), Some(last));
     }
 }
+
+#[test]
+fn area_updates_keep_server_data_for_empty_editor_values_but_accept_replacements() {
+    let mut w = wam(json!({
+        "version":"2.1.0", "mapUrl":"./a.tmj", "entityCollections":[], "entities":{},
+        "areas":[{"id":"a","name":"Room","x":0,"y":0,"width":32,"height":32,"visible":true,
+            "properties":[{"id":"p","type":"livekitRoomProperty","roomName":"r","serverData":{"room":"saved"}}]}]
+    }));
+    let saved = json!({"room":"saved"});
+    for (index, (value, expected)) in [
+        (Value::Null, saved.clone()),
+        (json!(false), saved.clone()),
+        (json!(0), saved.clone()),
+        (json!(""), saved.clone()),
+        (json!({}), saved),
+        (json!([]), json!([])),
+        (json!({"room":"new"}), json!({"room":"new"})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let property = json!({"id":"p","type":"livekitRoomProperty","roomName":"r","serverData":value});
+        let edit = Edit::ModifyArea { id: "a".into(), fields: Map::new(), properties: Some(vec![property]) };
+        w.apply(&index.to_string(), edit, ADMIN).unwrap();
+        assert_eq!(w.areas()[0]["properties"][0]["serverData"], expected, "input {value}");
+    }
+}
+
+#[test]
+fn a_matrix_update_cannot_hide_invalid_server_data_behind_a_saved_room() {
+    let mut property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat",
+        "shouldOpenAutomatically":true,"serverData":{"matrixRoomId":"!saved:d"}});
+    let mut w = wam(json!({
+        "version":"2.1.0", "mapUrl":"./a.tmj", "entityCollections":[], "entities":{},
+        "areas":[{"id":"a","name":"Room","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[property]}]
+    }));
+    let before = w.to_json();
+    property["serverData"] = Value::Null;
+    let edit = Edit::ModifyArea { id: "a".into(), fields: Map::new(), properties: Some(vec![property]) };
+    assert!(w.apply("invalid", edit, ADMIN).unwrap_err().contains("serverData"));
+    assert_eq!(w.to_json(), before);
+}

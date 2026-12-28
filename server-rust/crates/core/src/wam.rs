@@ -137,6 +137,21 @@ fn props(v: &Value) -> &[Value] {
     v["properties"].as_array().map_or(&[], Vec::as_slice)
 }
 
+// JavaScript truthiness for values from the map editor. Arrays and objects are truthy.
+fn is_falsy(value: &Value) -> bool {
+    value.is_null() || value == false || value.as_f64() == Some(0.0) || value == ""
+}
+
+// GameMapAreas.updateArea treats {} as a placeholder. Matrix validates an
+// explicit serverData object before merging, unlike the untyped base property.
+fn needs_stored_data(property: &Value) -> bool {
+    match property.get("serverData") {
+        None => true,
+        Some(Value::Object(fields)) => fields.is_empty(),
+        Some(value) => property["type"] != "matrixRoomPropertyData" && is_falsy(value),
+    }
+}
+
 fn num(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
@@ -316,7 +331,7 @@ impl Wam {
     pub fn into_patch_document(mut self) -> Value {
         for key in ["vendor", "metadata"] {
             let value = self.doc.entry(key).or_insert(Value::Null);
-            if value.is_null() || value == false || value.as_f64() == Some(0.0) || value == "" {
+            if is_falsy(value) {
                 *value = json!({});
             }
         }
@@ -519,14 +534,14 @@ impl Wam {
         }
         if let Some(mut new) = properties {
             normalize_area_update(&mut new);
-            let old = area.get("properties").and_then(Value::as_array).cloned().unwrap_or_default();
-            applied.dropped_files = dropped(&old, &new);
-            // A property sent without its server data keeps the stored one (GameMapAreas.updateArea).
-            for p in &mut new {
-                let kept = old.iter().find(|o| o["id"] == p["id"]).map(|o| &o["serverData"]);
-                let empty = p.get("serverData").is_none_or(|s| s == &json!({}));
-                if let (Some(kept), true) = (kept.filter(|k| !k.is_null()), empty) {
-                    p["serverData"] = kept.clone();
+            let old = area.get("properties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+            applied.dropped_files = dropped(old, &new);
+            for property in &mut new {
+                if needs_stored_data(property)
+                    && let Some(previous) = old.iter().find(|p| p["id"] == property["id"])
+                    && !is_falsy(&previous["serverData"])
+                {
+                    property["serverData"] = previous["serverData"].clone();
                 }
             }
             area.insert("properties".into(), Value::Array(new));
