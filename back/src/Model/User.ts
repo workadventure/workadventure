@@ -340,13 +340,17 @@ export class User implements Movable, CustomJsonReplacerInterface {
                       ttl: undefined,
                   }
                 : update;
-        if ((notifyOwner && !hidden) || (author && (hidden || restored))) {
+        // Guest browsers resolve their own room overrides, including on the authoring tab.
+        const sendToOwner = this.isLogged ? (notifyOwner && !hidden) || (author && (hidden || restored)) : !author;
+        if (sendToOwner) {
             this.emitInBatch({
                 message: {
                     $case: "playerDetailsUpdatedMessage",
                     playerDetailsUpdatedMessage: {
                         userId: this.id,
-                        details: SetPlayerDetailsMessage.fromPartial({ setVariable: effective }),
+                        details: SetPlayerDetailsMessage.fromPartial({
+                            setVariable: this.isLogged ? effective : update,
+                        }),
                     },
                 },
             });

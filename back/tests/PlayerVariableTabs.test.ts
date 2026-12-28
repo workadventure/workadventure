@@ -8,7 +8,7 @@ import { User, type UserSocket } from "../src/Model/User";
 import { PositionNotifier } from "../src/Model/PositionNotifier";
 import { PlayerVariables } from "../src/Services/PlayersRepository/PlayerVariables";
 
-async function tabs() {
+async function tabs(authenticated = true) {
     const notifier = new PositionNotifier(300, 300, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
     const broadcast = vi.spyOn(notifier, "updatePlayerDetails");
     const saveVariable = vi.fn().mockResolvedValue(undefined);
@@ -49,26 +49,26 @@ async function tabs() {
             );
         return { user, owner, set, current: () => variables.getVariables().get("score")?.value };
     }
-    const first = await join(1, true);
-    const second = await join(2, true);
-    const guest = await join(3, false);
+    const first = await join(1, authenticated);
+    const second = await join(2, authenticated);
+    const outsider = await join(3, !authenticated);
     const visible = (user: User) =>
         broadcast.mock.calls
             .filter(([target]) => target === user)
             .flatMap(([, details]) => (details.setVariable ? [details.setVariable.value] : []));
-    return { first, second, guest, saveVariable, visible };
+    return { first, second, outsider, saveVariable, visible };
 }
 
 it("replicates a world write without replacing another tab's private room override", async () => {
-    const { first, second, guest, saveVariable, visible } = await tabs();
+    const { first, second, outsider, saveVariable, visible } = await tabs();
     second.set(Scope.ROOM, "3", false, false);
     first.set(Scope.WORLD, "7");
     expect(first.current()).toBe("7");
     expect(second.current()).toBe("3");
     expect(second.owner).not.toHaveBeenCalled();
     expect(visible(second.user)).toEqual([]);
-    expect(guest.current()).toBeUndefined();
-    expect(guest.owner).not.toHaveBeenCalled();
+    expect(outsider.current()).toBeUndefined();
+    expect(outsider.owner).not.toHaveBeenCalled();
     expect(saveVariable).toHaveBeenCalledTimes(1);
     second.set(Scope.ROOM, "", false, false);
     expect(second.current()).toBe("7");
@@ -92,4 +92,46 @@ it("clears public values and restores the world value for both tabs without publ
         });
     }
     expect(saveVariable).toHaveBeenCalledTimes(3);
+});
+
+it("forwards raw guest writes even when the receiving tab hides the world value", async () => {
+    const { first, second, outsider, saveVariable, visible } = await tabs(false);
+    second.set(Scope.ROOM, "3", false, false);
+    first.set(Scope.WORLD, "7");
+    expect(second.current()).toBe("3");
+    expect(visible(second.user)).toEqual([]);
+    expect(second.owner.mock.lastCall?.[0]).toMatchObject({
+        message: {
+            playerDetailsUpdatedMessage: {
+                details: { setVariable: { name: "score", value: "7", scope: Scope.WORLD, persist: true } },
+            },
+        },
+    });
+
+    first.set(Scope.ROOM, "", false);
+    expect(second.owner.mock.lastCall?.[0]).toMatchObject({
+        message: {
+            playerDetailsUpdatedMessage: {
+                details: { setVariable: { name: "score", value: "", scope: Scope.ROOM, persist: true } },
+            },
+        },
+    });
+    expect(second.current()).toBe("7");
+    expect(visible(second.user)).toEqual(["7"]);
+    expect(first.owner).not.toHaveBeenCalled();
+    expect(outsider.owner).not.toHaveBeenCalled();
+    expect(outsider.current()).toBeUndefined();
+    expect(saveVariable).not.toHaveBeenCalled();
+});
+
+it("restores each guest tab's own temporary world value for observers", async () => {
+    const { first, second, visible } = await tabs(false);
+    first.set(Scope.WORLD, "7", true, false);
+    second.set(Scope.WORLD, "8", true, false);
+    first.set(Scope.ROOM, "3");
+    first.set(Scope.ROOM, "");
+    expect(visible(first.user)).toEqual(["7", "3", "7"]);
+    expect(visible(second.user)).toEqual(["8", "3", "8"]);
+    expect(first.owner).not.toHaveBeenCalled();
+    expect(second.owner).toHaveBeenCalledTimes(2);
 });
