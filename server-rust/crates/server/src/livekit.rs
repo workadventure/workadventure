@@ -202,7 +202,7 @@ pub fn s3_upload(config: &Config) -> proto::S3Upload {
     proto::S3Upload {
         access_key: get("ACCESS_KEY"),
         secret: get("SECRET_KEY"),
-        region: get("REGION"),
+        region: crate::s3::recording_region(config).to_owned(),
         endpoint: get("ENDPOINT"),
         bucket: get("BUCKET"),
         force_path_style: true,

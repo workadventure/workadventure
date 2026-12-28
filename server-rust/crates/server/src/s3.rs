@@ -25,39 +25,52 @@ pub struct Object {
     pub size: Option<u64>,
 }
 
-fn client(endpoint: &str, region: &str, credentials: &Credentials) -> Client {
-    let config = aws_sdk_s3::Config::builder()
+fn setting<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
+    config.raw.get(&format!("LIVEKIT_RECORDING_S3_{key}")).map(String::as_str).filter(|v| !v.is_empty())
+}
+
+pub(crate) fn recording_region(config: &Config) -> &str {
+    setting(config, "REGION").unwrap_or("us-east-1")
+}
+
+fn s3_client(endpoint: Option<&str>, region: &str, credentials: &Credentials) -> Client {
+    let mut config = aws_sdk_s3::Config::builder()
         .behavior_version(BehaviorVersion::latest())
         .region(Region::new(region.to_owned()))
-        .endpoint_url(endpoint.trim_end_matches('/'))
         .force_path_style(true)
-        .credentials_provider(credentials.clone())
-        .build();
-    Client::from_conf(config)
+        .credentials_provider(credentials.clone());
+    if let Some(endpoint) = endpoint {
+        config = config.endpoint_url(endpoint.trim_end_matches('/'));
+    }
+    Client::from_conf(config.build())
 }
 
 impl Bucket {
     /// None unless the five variables are set (the pusher answers empty lists then).
     pub fn from_config(config: &Config) -> Option<Self> {
-        Self::configured(config, None)
+        Self::configured(config, Some(setting(config, "ENDPOINT")?), setting(config, "REGION")?)
     }
 
-    /// AutoRecorder defaults the manifest region independently of the recordings browser.
+    /// AutoRecorder can use the SDK's regional AWS endpoint with explicit credentials.
     pub fn for_manifest(config: &Config) -> Option<Self> {
-        Self::configured(config, Some("us-east-1"))
+        Self::configured(config, setting(config, "ENDPOINT"), recording_region(config))
     }
 
-    fn configured(config: &Config, default_region: Option<&str>) -> Option<Self> {
-        let get = |k: &str| config.raw.get(&format!("LIVEKIT_RECORDING_S3_{k}")).filter(|v| !v.is_empty()).cloned();
-        let endpoint = get("ENDPOINT")?;
-        let region = get("REGION").or_else(|| default_region.map(str::to_owned))?;
-        let credentials = Credentials::new(get("ACCESS_KEY")?, get("SECRET_KEY")?, None, None, "LIVEKIT_RECORDING_S3");
-        let public = get("CDN_ENDPOINT").unwrap_or_else(|| endpoint.clone());
-        Some(Self {
-            client: client(&endpoint, &region, &credentials),
-            public: client(&public, &region, &credentials),
-            bucket: get("BUCKET")?,
-        })
+    fn configured(config: &Config, endpoint: Option<&str>, region: &str) -> Option<Self> {
+        let bucket = setting(config, "BUCKET")?.to_owned();
+        let credentials = Credentials::new(
+            setting(config, "ACCESS_KEY")?,
+            setting(config, "SECRET_KEY")?,
+            None,
+            None,
+            "LIVEKIT_RECORDING_S3",
+        );
+        let client = s3_client(endpoint, region, &credentials);
+        let public = match setting(config, "CDN_ENDPOINT") {
+            Some(cdn) => s3_client(Some(cdn), region, &credentials),
+            None => client.clone(),
+        };
+        Some(Self { client, public, bucket })
     }
 
     fn manifest_request(&self, key: &str, manifest: &serde_json::Value) -> Result<PutObjectFluentBuilder, String> {
@@ -138,6 +151,45 @@ impl Bucket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn automatic_recordings_use_aws_without_enabling_the_recordings_browser() {
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "rec"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "example"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "example"),
+        ];
+        let mut config = Config::load(crate::config::Env::new(
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
+        ))
+        .unwrap();
+        for (configured, region) in [(None, "us-east-1"), (Some("eu-west-1"), "eu-west-1")] {
+            if let Some(value) = configured {
+                config.raw.insert("LIVEKIT_RECORDING_S3_REGION".into(), value.into());
+                config.raw.insert("LIVEKIT_RECORDING_S3_ENDPOINT".into(), String::new());
+            }
+            let upload = crate::livekit::s3_upload(&config);
+            assert_eq!(upload.region, region);
+            assert!(upload.endpoint.is_empty() && upload.force_path_style);
+            assert!(Bucket::from_config(&config).is_none());
+            let bucket = Bucket::for_manifest(&config).unwrap();
+            let signed = bucket
+                .manifest_request("session/manifest.json", &serde_json::json!({}))
+                .unwrap()
+                .presigned(PresigningConfig::expires_in(Duration::from_secs(60)).unwrap())
+                .await
+                .unwrap();
+            let url = reqwest::Url::parse(signed.uri()).unwrap();
+            assert_eq!(url.path(), "/rec/session/manifest.json");
+            let host = url.host_str().unwrap();
+            assert!(
+                host == format!("s3.{region}.amazonaws.com") || (region == "us-east-1" && host == "s3.amazonaws.com")
+            );
+        }
+        config.raw.remove("LIVEKIT_RECORDING_S3_SECRET_KEY");
+        assert!(Bucket::for_manifest(&config).is_none());
+    }
 
     #[tokio::test]
     async fn a_manifest_is_pretty_json_in_the_recordings_bucket_even_without_an_explicit_region() {
