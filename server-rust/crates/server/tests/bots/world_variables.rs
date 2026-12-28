@@ -167,6 +167,55 @@ async fn guest_server() -> String {
 }
 
 #[tokio::test]
+async fn guest_world_updates_reach_siblings_without_replacing_a_tab_local_room_value() {
+    let server = guest_server().await;
+    let token = create("test", Claims { identifier: "guest".into(), ..Default::default() });
+    let (mut a, _) = bot_with_ids(&server, LOBBY, "First", 50, 50, token.clone(), "a", "first").await;
+    let (b, mut sibling) = bot_with_ids(&server, LOBBY, "Second", 180, 50, token, "b", "second").await;
+    let (_watcher, mut live) = bot(&server, LOBBY, "Watcher", 350, 50).await;
+    let update = |id| {
+        move |m: &Incoming| match m {
+            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == id => {
+                d.details.as_ref()?.set_variable.clone().filter(|v| v.name == "badge")
+            }
+            _ => None,
+        }
+    };
+    for (scope, value, persist) in [(Scope::Room, "3", false), (Scope::World, "8", true)] {
+        a.send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            set_variable: Some(pb::SetPlayerVariableMessage {
+                name: "badge".into(),
+                value: value.into(),
+                scope: scope as i32,
+                public: true,
+                persist,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    }
+    let received = sibling.expect(WAIT, update(b.user_id)).await.unwrap();
+    assert!(received.persist);
+    assert_eq!(received.scope, Scope::World as i32);
+    assert_eq!(received.value, "8");
+    assert_eq!(live.expect(WAIT, update(a.user_id)).await.unwrap().value, "3");
+    assert_eq!(live.expect(WAIT, update(b.user_id)).await.unwrap().value, "8");
+    let (_late, mut snapshot) = bot(&server, LOBBY, "Late", 400, 50).await;
+    for (id, expected) in [(a.user_id, "3"), (b.user_id, "8")] {
+        let visible = snapshot
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == id => u.variables.get("badge").cloned(),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(visible, expected);
+    }
+}
+
+#[tokio::test]
 async fn guest_tabs_restore_their_own_public_world_values_after_a_shared_room_deletion() {
     let server = guest_server().await;
     let token = create("test", Claims { identifier: "guest".into(), ..Default::default() });

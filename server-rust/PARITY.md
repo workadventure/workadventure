@@ -494,6 +494,10 @@ scripts. When another tab removes a room override, each guest tab republishes
 its own public world value without persistence. Before revealing a persisted
 fallback, the tab reads the current value, visibility and expiry from shared
 browser storage. Hidden writes can change all three without a WebSocket message.
+If only the author has a temporary room override, a persisted world write
+still reaches other tabs. A saved room value underneath that temporary override
+keeps the write hidden. `guest_world_updates_reach_siblings_without_replacing_a_tab_local_room_value`
+checks what the sibling, a connected observer and a later arrival receive.
 A transient world override stays local to its tab. Private, deleted and expired
 fallbacks send only a clear operation. The jsdom tests check emitted messages. The WebSocket test
 `guest_tabs_restore_their_own_public_world_values_after_a_shared_room_deletion`

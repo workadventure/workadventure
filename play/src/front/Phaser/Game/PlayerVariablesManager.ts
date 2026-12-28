@@ -11,7 +11,7 @@ import type { PlayerVariable } from "../../Connection/LocalUserStore";
  */
 export class PlayerVariablesManager {
     private readonly guest?: {
-        room: Map<string, PlayerVariable>;
+        room: Map<string, PlayerVariable & { transient?: boolean }>;
         worldOverrides: Map<string, PlayerVariable | undefined>;
     };
 
@@ -52,7 +52,7 @@ export class PlayerVariablesManager {
                 if (event.persist) this.guest.worldOverrides.delete(key);
                 else this.guest.worldOverrides.set(key, variable);
             } else if (variable) {
-                this.guest.room.set(key, variable);
+                this.guest.room.set(key, { ...variable, transient: !event.persist });
             } else {
                 this.guest.room.delete(key);
             }
@@ -62,6 +62,10 @@ export class PlayerVariablesManager {
             }
             const override = world ? this.guest.room.get(key) : undefined;
             if (override) {
+                // Other tabs need the world write unless a saved room value also masks it there.
+                if (override.transient && event.persist && !localUserStore.getUserProperty(key, this.roomId)) {
+                    this.roomConnection.emitPlayerSetVariable(event);
+                }
                 if (source) iframeListener.correctPlayerVariable(source, key, override.value);
                 return;
             }

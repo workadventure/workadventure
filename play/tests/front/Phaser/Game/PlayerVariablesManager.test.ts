@@ -119,6 +119,35 @@ describe("player variable scopes", () => {
         expect(iframeListener.dispatchPlayerVariableToOtherIframes).toHaveBeenCalledWith("badge", 7, window);
     });
 
+    it("sends a persisted world update past a room override local to the writing tab", () => {
+        localUserStore.setUserProperty("badge", 7, "world", true, undefined);
+        const author = join("world");
+        const sibling = join("world");
+        author.setVariableFromApp("badge", 3, { scope: "room", public: true, persist: false });
+        emitPlayerSetVariable.mockClear();
+
+        author.setVariableFromApp("badge", 8, { scope: "world", public: true });
+        expect(author.variables.get("badge")).toBe(3);
+        expect(emitPlayerSetVariable.mock.calls).toEqual([
+            [{ key: "badge", value: 8, public: true, persist: true, scope: "world" }],
+        ]);
+        sibling.updateVariable({ name: "badge", value: "8", scope: 1, public: true, persist: true, ttl: undefined });
+        expect(sibling.variables.get("badge")).toBe(8);
+
+        author.setVariableFromApp("badge", undefined, { scope: "room", persist: false });
+        expect(author.variables.get("badge")).toBe(8);
+    });
+
+    it("keeps a public world write hidden when a temporary value covers a saved private room value", () => {
+        localUserStore.setUserProperty("badge", 3, "room", false, undefined);
+        const author = join("world");
+        author.setVariableFromApp("badge", 4, { scope: "room", persist: false });
+        emitPlayerSetVariable.mockClear();
+        author.setVariableFromApp("badge", 8, { scope: "world", public: true });
+        expect(author.variables.get("badge")).toBe(4);
+        expect(emitPlayerSetVariable).not.toHaveBeenCalled();
+    });
+
     it("retains a transient guest override across another tab's persisted world write", () => {
         const player = join("world");
         player.setVariableFromApp("badge", 3, { scope: "room", persist: false });
