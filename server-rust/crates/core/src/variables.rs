@@ -53,7 +53,7 @@ fn declaration(object: &Value) -> Result<VariableDef, &'static str> {
     for property in properties.as_array().ok_or("Variable properties must be an array")? {
         let value = &property["value"];
         match property["name"].as_str() {
-            Some("default") => def.default = Some(default_json(value)),
+            Some("default") => def.default = property.get("value").map(default_json),
             Some("persist") => def.persist = value.as_bool().ok_or("Variable persist must be a boolean")?,
             Some(name @ ("readableBy" | "writableBy")) => {
                 let tag = value.as_str().ok_or("Variable permissions must be strings")?;
@@ -347,6 +347,22 @@ mod tests {
         let vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
         assert_eq!(vars.get("score"), None);
         assert!(vars.readable(&[]).is_empty());
+    }
+
+    #[test]
+    fn an_omitted_default_is_unset_but_an_explicit_null_reaches_joining_players() {
+        let map = json!({"layers": [{"type": "objectgroup", "objects": [
+            {"name": "unset", "class": "variable", "properties": [
+                {"name": "default", "type": "string"}
+            ]},
+            {"name": "nullable", "class": "variable", "properties": [
+                {"name": "default", "type": "class", "value": null}
+            ]}
+        ]}]});
+        let vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
+        assert_eq!(vars.get("unset"), None);
+        assert_eq!(vars.get("nullable"), Some("null"));
+        assert_eq!(vars.readable(&[]), [("nullable".to_owned(), "null".to_owned())]);
     }
 
     #[test]
