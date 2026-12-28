@@ -192,7 +192,6 @@ async fn drain_on_shutdown(
     };
     let drain_analytics = async move {
         if let Some(analytics) = analytics {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             analytics.drain_until(analytics_deadline).await;
         }
     };
@@ -367,6 +366,42 @@ mod shutdown_tests {
             drain_on_shutdown(tokio::spawn(async {}), observability, None, std::future::ready(()), store, limit);
         tokio::time::timeout(Duration::from_secs(2), draining).await.expect("Redis must respect the shutdown deadline");
         assert!(started.elapsed() >= limit, "shutdown dropped unacknowledged writes");
+    }
+
+    #[tokio::test]
+    async fn short_shutdown_deadlines_still_send_queued_analytics() {
+        let requests = ShutdownRequests {
+            analytics_started: Arc::new(Notify::new()),
+            telemetry_started: Arc::new(Notify::new()),
+            release_telemetry: Arc::new(Semaphore::new(0)),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let sink =
+            Router::new().route("/api/analytics/events-batch", post(accept_analytics)).with_state(requests.clone());
+        tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let admin = AdminApi::with(
+            &format!("http://{address}"),
+            "fixture",
+            json!({"api/analytics/events-batch":"v1"}),
+            reqwest::Client::new(),
+        );
+        let analytics = wa_server::analytics::Analytics::new(&config, &admin, reqwest::Client::new()).unwrap();
+        analytics.enqueue(json!({"eventName":"queued"}));
+        let state = AppState::new(config);
+        drain_on_shutdown(
+            tokio::spawn(async {}),
+            state.observability,
+            Some(analytics),
+            std::future::ready(()),
+            state.redis,
+            std::time::Duration::from_millis(150),
+        )
+        .await;
+        tokio::time::timeout(std::time::Duration::from_millis(50), requests.analytics_started.notified())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

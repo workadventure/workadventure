@@ -17,25 +17,102 @@
   "source": "pusher"
  },
  "auth.user_identified": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string",
+    "nullable": true
+   }
+  }
  },
  "room.visited": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string"
+   },
+   "roomGroup": {
+    "type": "string",
+    "nullable": true
+   },
+   "client": {
+    "type": "enum",
+    "values": [
+     "browser",
+     "pwa",
+     "desktop"
+    ],
+    "optional": true
+   }
+  }
  },
  "room.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "fromRoomId": {
+    "type": "string"
+   },
+   "toRoomId": {
+    "type": "string"
+   }
+  }
  },
  "room_list.room_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "session.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string",
+    "optional": true
+   },
+   "schemaVersion": {
+    "type": "literal",
+    "value": 1
+   }
+  }
  },
  "session.ended": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string",
+    "optional": true
+   },
+   "schemaVersion": {
+    "type": "literal",
+    "value": 1
+   }
+  }
  },
  "meeting.area_entered": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "roomId": {
+    "type": "string"
+   },
+   "meetingProvider": {
+    "type": "enum",
+    "values": [
+     "livekit",
+     "jitsi",
+     "webrtc",
+     "external"
+    ],
+    "optional": true
+   },
+   "externalMeetingProviderName": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.started": {
   "source": "pusher"
@@ -49,6 +126,63 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   },
+   "roomId": {
+    "type": "string",
+    "optional": true
+   },
+   "meetingProvider": {
+    "type": "enum",
+    "values": [
+     "livekit",
+     "jitsi",
+     "webrtc",
+     "external"
+    ],
+    "optional": true
+   },
+   "externalMeetingProviderName": {
+    "type": "string",
+    "optional": true
+   },
+   "meetingKind": {
+    "type": "enum",
+    "values": [
+     "bubble",
+     "area",
+     "megaphone",
+     "speaker_zone",
+     "external"
+    ],
+    "optional": true
+   },
+   "participantCount": {
+    "type": "number",
+    "optional": true
+   },
+   "peakParticipantCount": {
+    "type": "number",
+    "optional": true
+   },
+   "speakerCount": {
+    "type": "number",
+    "optional": true
+   },
+   "webrtcSeconds": {
+    "type": "number",
+    "minimum": 0,
+    "optional": true
+   },
+   "livekitSeconds": {
+    "type": "number",
+    "minimum": 0,
+    "optional": true
+   }
   }
  },
  "meeting.screenshare.ended": {
@@ -60,31 +194,114 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   },
+   "hasAudio": {
+    "type": "boolean"
+   }
   }
  },
  "meeting.layout_changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "layout": {
+    "type": "string"
+   }
+  }
  },
  "meeting.picture_in_picture.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "open": {
+    "type": "boolean"
+   }
+  }
  },
  "chat.message_sent": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "chatContext": {
+    "type": "enum",
+    "values": [
+     "proximity",
+     "room"
+    ],
+    "optional": true
+   }
+  }
  },
  "chat.proximity_file.sent": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "sizeBytes": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "recipientCount": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "chat.proximity_file.received": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "sizeBytes": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "durationMs": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "relay": {
+    "type": "boolean",
+    "optional": true
+   },
+   "relayProtocol": {
+    "type": "enum",
+    "values": [
+     "udp",
+     "tcp",
+     "tls"
+    ],
+    "optional": true
+   }
+  }
  },
  "invite.sent": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "inviteType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "invite.accepted": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "inviteType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "invite.walk_link_option_changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "boolean"
+   }
+  }
  },
  "area.dwell": {
   "source": "pusher",
@@ -95,6 +312,14 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "areaId": {
+    "type": "string"
+   },
+   "areaName": {
+    "type": "string"
+   }
   }
  },
  "status.dwell": {
@@ -106,235 +331,1074 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "status": {
+    "type": "string"
+   }
   }
  },
  "map_editor.area.lock.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "areaId": {
+    "type": "string"
+   },
+   "areaName": {
+    "type": "string",
+    "optional": true
+   },
+   "locked": {
+    "type": "boolean"
+   }
+  }
  },
  "map_editor.property.added": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "type": {
+    "type": "string"
+   }
+  }
  },
  "map_editor.property.removed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "type": {
+    "type": "string"
+   }
+  }
  },
  "map_editor.property.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "style": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.tool.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   }
+  }
  },
  "map_editor.application_picker.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "applicationName": {
+    "type": "string"
+   }
+  }
  },
  "map_editor.application.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "applicationName": {
+    "type": "string"
+   }
+  }
  },
  "map_editor.save.failed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "reason": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.entity.added": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "entityType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.entity.removed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "entityType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.entity.updated": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "entityType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.area.created": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "areaType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.area.updated": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "areaType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_editor.area.removed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "areaType": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_loading.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "mapUrl": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "map_loading.succeeded": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "durationMs": {
+    "type": "number",
+    "optional": true
+   }
+  }
  },
  "map_loading.failed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "reason": {
+    "type": "string",
+    "optional": true
+   },
+   "durationMs": {
+    "type": "number",
+    "optional": true
+   }
+  }
  },
  "media.connection_retry": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingProvider": {
+    "type": "enum",
+    "values": [
+     "webrtc",
+     "livekit"
+    ]
+   }
+  }
  },
  "media.turn_test.succeeded": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "protocol": {
+    "type": "string",
+    "nullable": true
+   }
+  }
  },
  "media.codec.degraded": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "streamCategory": {
+    "type": "enum",
+    "values": [
+     "video",
+     "screenSharing"
+    ]
+   },
+   "codec": {
+    "type": "enum",
+    "values": [
+     "av1",
+     "vp9",
+     "h264",
+     "vp8"
+    ]
+   },
+   "transportType": {
+    "type": "enum",
+    "values": [
+     "P2P",
+     "SFU"
+    ]
+   }
+  }
  },
  "media.codec.probed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "browser": {
+    "type": "enum",
+    "values": [
+     "chrome",
+     "edge",
+     "firefox",
+     "safari",
+     "other"
+    ]
+   },
+   "os": {
+    "type": "enum",
+    "values": [
+     "windows",
+     "mac",
+     "linux",
+     "chromeos",
+     "android",
+     "ios",
+     "other"
+    ]
+   },
+   "av1Encode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "av1Decode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "vp9Encode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "vp9Decode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "h264Encode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "h264Decode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "h265Encode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   },
+   "h265Decode": {
+    "type": "enum",
+    "values": [
+     "hardware",
+     "software",
+     "unsupported",
+     "unknown"
+    ]
+   }
+  }
  },
  "media.livekit.connected": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "livekitServerUrl": {
+    "type": "string",
+    "maxLength": 2048
+   },
+   "livekitRegion": {
+    "type": "string",
+    "maxLength": 255,
+    "nullable": true
+   },
+   "connectMs": {
+    "type": "number",
+    "minimum": 0
+   }
+  }
  },
  "media.livekit.reconnected": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "livekitServerUrl": {
+    "type": "string",
+    "maxLength": 2048
+   },
+   "livekitRegion": {
+    "type": "string",
+    "maxLength": 255,
+    "nullable": true
+   },
+   "previousLivekitRegion": {
+    "type": "string",
+    "maxLength": 255,
+    "nullable": true
+   },
+   "reconnectKind": {
+    "type": "enum",
+    "values": [
+     "resume",
+     "full"
+    ]
+   },
+   "durationMs": {
+    "type": "number",
+    "minimum": 0
+   }
+  }
  },
  "media.livekit.disconnected": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "livekitServerUrl": {
+    "type": "string",
+    "maxLength": 2048
+   },
+   "livekitRegion": {
+    "type": "string",
+    "maxLength": 255,
+    "nullable": true
+   },
+   "disconnectReason": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "connectedSeconds": {
+    "type": "number",
+    "minimum": 0,
+    "nullable": true
+   },
+   "whileReconnecting": {
+    "type": "boolean"
+   },
+   "restart": {
+    "type": "boolean"
+   }
+  }
  },
  "media.livekit_switch.requested": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "streamCategory": {
+    "type": "enum",
+    "values": [
+     "video",
+     "screenSharing"
+    ]
+   }
+  }
  },
  "media.permission_denied": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "kind": {
+    "type": "enum",
+    "values": [
+     "camera",
+     "microphone",
+     "camera_microphone"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "media.device_error": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "kind": {
+    "type": "enum",
+    "values": [
+     "camera",
+     "microphone",
+     "camera_microphone"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "settings.microphone.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.camera.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.notification.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.picture_in_picture.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.fullscreen.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "scripting.website_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "url": {
+    "type": "string"
+   }
+  }
  },
  "settings.ask_website.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.request_follow.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "settings.decrease_audio_volume.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "value": {
+    "type": "string"
+   }
+  }
  },
  "media.background_effect.sample": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "mode": {
+    "type": "enum",
+    "values": [
+     "blur",
+     "image"
+    ]
+   },
+   "transport": {
+    "type": "enum",
+    "values": [
+     "insertable-streams",
+     "image-bitmap"
+    ]
+   },
+   "delegate": {
+    "type": "enum",
+    "values": [
+     "GPU",
+     "CPU"
+    ]
+   },
+   "model": {
+    "type": "enum",
+    "values": [
+     "general",
+     "landscape"
+    ]
+   },
+   "meanSegmentationMs": {
+    "type": "number",
+    "minimum": 0
+   },
+   "fps": {
+    "type": "number",
+    "minimum": 0
+   },
+   "resegmentInterval": {
+    "type": "number",
+    "integer": true,
+    "minimum": 1,
+    "maximum": 4
+   },
+   "hardwareConcurrency": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "settings.background.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "backgroundType": {
+    "type": "string"
+   }
+  }
  },
  "settings.noise_suppression.changed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "enabled": {
+    "type": "boolean"
+   },
+   "provider": {
+    "type": "enum",
+    "values": [
+     "workadventure",
+     "voiceIsolation"
+    ]
+   },
+   "engine": {
+    "type": "enum",
+    "values": [
+     "deepfilternet",
+     "dtln"
+    ]
+   }
+  }
  },
  "media.noise_suppression.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "engine": {
+    "type": "enum",
+    "values": [
+     "deepfilternet",
+     "dtln"
+    ]
+   },
+   "initMs": {
+    "type": "number",
+    "minimum": 0
+   },
+   "hardwareConcurrency": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "media.noise_suppression.load": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "engine": {
+    "type": "enum",
+    "values": [
+     "deepfilternet",
+     "dtln"
+    ]
+   },
+   "windows": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "medianLoad": {
+    "type": "number",
+    "minimum": 0
+   },
+   "p95Load": {
+    "type": "number",
+    "minimum": 0
+   },
+   "maxLoad": {
+    "type": "number",
+    "minimum": 0
+   },
+   "slowFrames": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "frames": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "hardwareConcurrency": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "media.audio_quality.sample": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "transportType": {
+    "type": "enum",
+    "values": [
+     "P2P",
+     "SFU"
+    ]
+   },
+   "windowSeconds": {
+    "type": "number",
+    "exclusiveMinimum": 0
+   },
+   "streams": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "concealedRatio": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   },
+   "concealmentEvents": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "deceleratedRatio": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1,
+    "optional": true
+   },
+   "acceleratedRatio": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1,
+    "optional": true
+   },
+   "packetLossRatio": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   },
+   "maxJitterMs": {
+    "type": "number",
+    "minimum": 0
+   },
+   "jitterBufferDelayMs": {
+    "type": "number",
+    "minimum": 0,
+    "nullable": true
+   }
+  }
  },
  "media.noise_suppression.failed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "engine": {
+    "type": "enum",
+    "values": [
+     "deepfilternet",
+     "dtln"
+    ]
+   },
+   "status": {
+    "type": "enum",
+    "values": [
+     "error",
+     "unsupported"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 200
+   }
+  }
  },
  "cowebsite.opened": {
   "source": "pusher"
  },
  "onboarding.woka_validated": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "scene": {
+    "type": "string"
+   }
+  }
  },
  "onboarding.item_started": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "itemId": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "source": {
+    "type": "enum",
+    "values": [
+     "builtin",
+     "world"
+    ]
+   },
+   "step": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "trigger": {
+    "type": "enum",
+    "values": [
+     "auto",
+     "help"
+    ]
+   }
+  }
  },
  "onboarding.item_done": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "itemId": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "source": {
+    "type": "enum",
+    "values": [
+     "builtin",
+     "world"
+    ]
+   },
+   "step": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "onboarding.item_dismissed": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "itemId": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "source": {
+    "type": "enum",
+    "values": [
+     "builtin",
+     "world"
+    ]
+   },
+   "step": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   }
+  }
  },
  "onboarding.opted_out": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "itemId": {
+    "type": "string",
+    "maxLength": 100,
+    "optional": true
+   },
+   "source": {
+    "type": "enum",
+    "values": [
+     "builtin",
+     "world"
+    ],
+    "optional": true
+   },
+   "step": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0,
+    "optional": true
+   },
+   "from": {
+    "type": "enum",
+    "values": [
+     "tip",
+     "help"
+    ]
+   }
+  }
  },
  "onboarding.anchor_missing": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "itemId": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "source": {
+    "type": "enum",
+    "values": [
+     "builtin",
+     "world"
+    ]
+   },
+   "step": {
+    "type": "number",
+    "integer": true,
+    "minimum": 0
+   },
+   "anchor": {
+    "type": "string",
+    "maxLength": 100
+   }
+  }
  },
  "feedback.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "feedbackSource": {
+    "type": "enum",
+    "values": [
+     "sentry",
+     "external_report_url"
+    ]
+   }
+  }
  },
  "feedback.submitted": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "feedbackSource": {
+    "type": "enum",
+    "values": [
+     "sentry",
+     "external_report_url"
+    ]
+   },
+   "hasScreenshot": {
+    "type": "boolean",
+    "optional": true
+   }
+  }
  },
  "external_module.chat_band.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "externalModuleName": {
+    "type": "string"
+   },
+   "action": {
+    "type": "string"
+   }
+  }
  },
  "menu.custom.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   }
+  }
  },
  "emote.launched": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "name": {
+    "type": "string"
+   }
+  }
  },
  "custom_button.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "label": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "popup.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "targetRectangle": {
+    "type": "string"
+   },
+   "id": {
+    "type": "number"
+   }
+  }
  },
  "world.entered": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "durationMs": {
+    "type": "number",
+    "optional": true
+   }
+  }
  },
  "asset.error": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "kind": {
+    "type": "enum",
+    "values": [
+     "tile",
+     "asset"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "websocket.connection_lost": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "reason": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "pwa.install_prompt_shown": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "isIos": {
+    "type": "boolean"
+   }
+  }
  },
  "pwa.install_outcome": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "outcome": {
+    "type": "enum",
+    "values": [
+     "accepted",
+     "dismissed"
+    ]
+   }
+  }
  },
  "auth.logged_sso": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "auth.logged_token": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "auth.login_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "auth.logout_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "bubble.lock.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "bubble.say.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "bubble.think.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.matrix_encryption_configuration.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.matrix_folder.created": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.matrix_room.created": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.message_from_user_list_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.message_list_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "chat.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "conversation.participant_added": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "cowebsite.closed": {
   "source": "pusher",
@@ -345,73 +1409,146 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "url": {
+    "type": "string"
+   },
+   "targetUrl": {
+    "type": "string"
+   },
+   "mediaKind": {
+    "type": "enum",
+    "values": [
+     "pdf",
+     "image",
+     "video",
+     "audio",
+     "document",
+     "presentation",
+     "spreadsheet",
+     "website",
+     "other"
+    ]
+   },
+   "triggerProperty": {
+    "type": "enum",
+    "values": [
+     "openLink",
+     "openWebsite",
+     "other"
+    ]
+   },
+   "fileName": {
+    "type": "string",
+    "nullable": true,
+    "optional": true
+   },
+   "fileExtension": {
+    "type": "string",
+    "nullable": true,
+    "optional": true
+   },
+   "areaId": {
+    "type": "string",
+    "optional": true
+   },
+   "areaName": {
+    "type": "string",
+    "optional": true
+   },
+   "schemaVersion": {
+    "type": "number"
+   }
   }
  },
  "cowebsite.fullscreen_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "cowebsite.link_copied": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "cowebsite.opened_in_new_tab": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "cowebsite.switched": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "emote.edit_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "external_module.calendar_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "external_module.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "external_module.todo_list_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "file.drag_dropped": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "global_message.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "global_message.text_sent": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "invite.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_editor.closed": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_editor.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.center_to_user_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.closed": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.filtered": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.top_button_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.zoom_in_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "map_explorer.zoom_out_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "media.camera.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "media.microphone.dwell": {
   "source": "pusher",
@@ -422,10 +1559,17 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
   }
  },
  "media.microphone.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "media.speech.dwell": {
   "source": "pusher",
@@ -436,186 +1580,394 @@
    "start": "startedAt",
    "end": "endedAt",
    "reason": "endReason"
+  },
+  "openProperties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
   }
  },
  "media.turn_test.failed": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "media.turn_test.timeout": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "media.video_stream_missing": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingProvider": {
+    "type": "enum",
+    "values": [
+     "webrtc",
+     "livekit"
+    ],
+    "optional": true
+   },
+   "local": {
+    "type": "boolean",
+    "optional": true
+   },
+   "streamCategory": {
+    "type": "enum",
+    "values": [
+     "video",
+     "screenSharing",
+     "scripting",
+     "component"
+    ],
+    "optional": true
+   },
+   "remoteSpaceUserId": {
+    "type": "string",
+    "optional": true
+   },
+   "pending": {
+    "type": "boolean",
+    "optional": true
+   },
+   "trackMuted": {
+    "type": "boolean",
+    "optional": true
+   },
+   "trackEnded": {
+    "type": "boolean",
+    "optional": true
+   },
+   "remoteMuted": {
+    "type": "boolean",
+    "optional": true
+   },
+   "pictureInPicture": {
+    "type": "boolean",
+    "optional": true
+   }
+  }
  },
  "meeting.actions.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.camera_layout_resized": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.floor.given": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.floor.given_back": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.floor.revoked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.hand.lowered_for_participant": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.hand.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   },
+   "raised": {
+    "type": "boolean"
+   }
+  }
  },
  "meeting.microphone.muted": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.microphone.muted_for_everybody": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.participation.ended": {
   "source": "pusher"
  },
  "meeting.participant.kicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.annotation.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.participant.pinned": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.private_message.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.report.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.screenshare.toggled": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.video.muted": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "meeting.video.muted_for_everybody": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "meetingId": {
+    "type": "string",
+    "optional": true
+   }
+  }
  },
  "megaphone.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "menu.contact.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "menu.credit.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "menu.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "menu.shortcuts.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "onboarding.companion_selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "onboarding.custom_woka_selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "onboarding.name_validated": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "onboarding.video_validated": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "onboarding.woka_selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "personal_desk.entered": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "personal_desk.unclaimed": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "profile.camera_edit_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "profile.companion_edit_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "profile.name_edit_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "profile.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {
+   "source": {
+    "type": "enum",
+    "values": [
+     "menu",
+     "profile_button"
+    ]
+   }
+  }
  },
  "profile.woka_edit_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "pwa.continue_in_browser_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "pwa.install_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "pwa.install_from_profile_menu_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "recording.list_opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "recording.started": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "recording.stopped": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "room_list.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.audio_volume.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.background.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.camera.selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.microphone.selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "settings.speaker.selected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "status.chosen": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user.business_card.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user.follow_requested": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user.go_to_clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user.report.clicked": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user.woka_menu.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "user_list.opened": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "websocket.reconnected": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  },
  "websocket.reconnecting": {
-  "source": "front"
+  "source": "front",
+  "properties": {}
  }
 }

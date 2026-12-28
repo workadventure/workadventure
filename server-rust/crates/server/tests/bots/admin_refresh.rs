@@ -873,6 +873,13 @@ async fn analytics_reach_the_admin_signed_checked_and_with_the_connection_sessio
     tokio::spawn(async move { axum::serve(play, router(state)).await });
 
     let (mut alice, _ia) = bot(&server, "http://play.test/@/acme/world/lobby", "Alice", 100, 100).await;
+    tokio::time::timeout(WAIT, async {
+        while !got.lock().iter().any(|e| e["eventName"] == "user.connected") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("an idle player must be counted at join");
     let event = |name: &str, source: &str, id: &str, props: serde_json::Value| pb::AnalyticsEventMessage {
         event_name: name.into(),
         source: source.into(),
@@ -890,7 +897,14 @@ async fn analytics_reach_the_admin_signed_checked_and_with_the_connection_sessio
             "timed_event.open",
             "front",
             "o",
-            serde_json::json!({"handle": "h1", "eventName": "cowebsite.closed", "properties": {"kind": "website"}}),
+            serde_json::json!({
+                "handle": "h1",
+                "eventName": "cowebsite.closed",
+                "properties": {
+                    "kind": "website", "url": "https://example.org", "targetUrl": "https://example.org",
+                    "mediaKind": "website", "triggerProperty": "openWebsite", "schemaVersion": 1
+                }
+            }),
         ),
         // A client interval cannot end the server-owned connection session.
         event("timed_event.close", "front", "early", serde_json::json!({"handle":"connection"})),

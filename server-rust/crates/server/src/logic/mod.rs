@@ -52,6 +52,8 @@ struct Logic {
 
 pub async fn run(parts: SessionParts, app: AppState) {
     let SessionParts { session, mut inbox, mut ended } = parts;
+    let mut producer =
+        app.analytics.as_ref().filter(|_| session.info.analytics_enabled).and_then(|a| a.session_producer());
     let mut shutdown = app.shutdown.subscribe();
     if *shutdown.borrow() {
         session.end();
@@ -87,6 +89,11 @@ pub async fn run(parts: SessionParts, app: AppState) {
         tokio::select! {
             // Reap completed work before a busy inbox can starve its task limit.
             biased;
+            Ok(()) = shutdown.changed(), if logic.timed.is_some() => {
+                logic.end_intervals("pusher_shutdown");
+                producer.take();
+            }
+            _ = session.joined.notified(), if producer.is_some() => logic.analytics_connected(),
             _ = logic.query_tasks.reap(), if !logic.query_tasks.is_empty() => {}
             result = logic.avatar.settled(), if logic.avatar.is_pending() => {
                 if let Some(result) = result {
@@ -99,10 +106,10 @@ pub async fn run(parts: SessionParts, app: AppState) {
                 None => break,
             },
             _ = ended.changed() => break,
-            Ok(()) = shutdown.changed(), if logic.timed.is_some() => logic.end_intervals("pusher_shutdown"),
         }
     }
     logic.end_intervals("socket_closed");
+    drop(producer);
     logic.cleanup().await;
     if let Some(cid) = &session.info.connection_id {
         app.sessions.remove_if(cid, |_, s| std::sync::Arc::ptr_eq(s, &session));

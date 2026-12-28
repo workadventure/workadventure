@@ -617,6 +617,7 @@ async fn run(
     let world = key.strip_suffix(&format!(".{local_name}")).unwrap_or_default().to_owned();
     let mut metrics = METRICS.track_space(&world);
     let mut meetings: Option<wa_core::meetings::Meetings> = None;
+    let mut producer = None;
     let mut starts = RecordingQueries::default();
     let mut stops = RecordingQueries::default();
     let mut shutdown = app.shutdown.subscribe();
@@ -656,6 +657,7 @@ async fn run(
                             a.meeting_rows(&world, m.take_rows());
                         }
                     }
+                    producer.take();
                     continue;
                 }
                 result = async {
@@ -741,7 +743,9 @@ async fn run(
                 {
                     recorder = Some(AutoRecorder::new(&app, world.clone(), media.room.clone(), livekit, bucket));
                 }
-                if app.analytics.is_some() || recorder.is_some() {
+                let registration = app.analytics.as_ref().map(|a| a.meeting_producer());
+                if (registration.is_some() || recorder.is_some()) && !*shutdown.borrow() {
+                    producer = registration;
                     meetings = Some(wa_core::meetings::Meetings::new(key.clone(), local_name.clone()));
                 }
                 initialized

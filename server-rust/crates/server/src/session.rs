@@ -101,6 +101,7 @@ pub struct Session {
     user_id: OnceLock<UserId>,
     /// When the room said the user joined (ms), for the connection's analytics session.
     joined_at: OnceLock<u64>,
+    pub(crate) joined: tokio::sync::Notify,
     last_client_nonce: AtomicU32,
     generation: watch::Sender<u64>,
     writer: mpsc::Sender<WriterCmd>,
@@ -145,6 +146,7 @@ impl Session {
             outbox: Outbox::new(Limits::default(), budgets.outboxes.clone(), timing),
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
+            joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),
             generation: watch::Sender::new(0),
             writer: writer_tx,
@@ -167,6 +169,7 @@ impl Session {
     pub fn set_user_id(&self, id: UserId) {
         let _ = self.user_id.set(id);
         let _ = self.joined_at.set(crate::redis_store::now_ms());
+        self.joined.notify_one();
     }
 
     pub fn joined_at(&self) -> Option<u64> {
@@ -550,6 +553,7 @@ mod tests {
             outbox: Outbox::new(Limits::default(), outboxes, BatchTiming::DEFAULT),
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
+            joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),
             generation: watch::Sender::new(0),
             writer,
@@ -629,6 +633,7 @@ mod tests {
             outbox: Outbox::new(Limits::default(), outboxes, batch_timing),
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
+            joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),
             generation: watch::Sender::new(0),
             writer: writer_tx,

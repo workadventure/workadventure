@@ -30,6 +30,9 @@ impl Logic {
     }
 
     pub(super) fn analytics_message(&mut self, message: M) {
+        if self.timed.is_none() {
+            return;
+        }
         match message {
             M::AnalyticsEventReportMessage(report) => {
                 let mut timed = self.timed.take();
