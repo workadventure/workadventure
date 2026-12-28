@@ -91,12 +91,13 @@ impl Catalog {
     }
 }
 
-/// Some callers encode the entire URL before the query serializer does. Once a full
-/// URL is present, its own percent escapes belong to the room and must survive.
+/// Some callers encode the entire URL or room slug before serializing the query.
+/// Once either is recognizable, keep escapes inside its path and query intact.
 fn room_url(room: &str) -> Cow<'_, str> {
-    if reqwest::Url::parse(room).is_err()
+    let recognized = |value: &str| value.starts_with('/') || reqwest::Url::parse(value).is_ok();
+    if !recognized(room)
         && let Ok(decoded) = percent_encoding::percent_decode_str(room).decode_utf8()
-        && reqwest::Url::parse(&decoded).is_ok()
+        && recognized(&decoded)
     {
         return decoded;
     }

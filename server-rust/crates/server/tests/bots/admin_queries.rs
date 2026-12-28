@@ -782,6 +782,7 @@ async fn oauth_refresh_omits_absent_fields_and_preserves_supplied_fields() {
 }
 
 const CATALOG_ROOM: &str = "https://play.test/@/acme/world/My%20room?entry=a%2Fb&name=a+b";
+const CATALOG_SLUG: &str = "/@/acme/world/My%20room?entry=a%2Fb&name=a+b";
 const CATALOG_ID: &str = "player+catalog@example.test";
 
 async fn catalog_admin(
@@ -797,12 +798,12 @@ async fn catalog_admin(
     }
     let room = params.get("roomUrl").map(String::as_str).ok_or(StatusCode::BAD_REQUEST)?;
     let data = match (uri.path(), room) {
-        ("/api/woka/list", CATALOG_ROOM) => json!({
+        ("/api/woka/list", CATALOG_ROOM | CATALOG_SLUG) => json!({
             "futurePart":{"collections":[{"name":"Heads","textures":[
                 {"id":"hat","name":"Hat","url":"/hat.png","tags":["hat"],"tintable":false,"extra":3}
             ],"extra":1}],"required":true,"extra":2}
         }),
-        ("/api/companion/list", CATALOG_ROOM) => json!([
+        ("/api/companion/list", CATALOG_ROOM | CATALOG_SLUG) => json!([
             {"name":"Pets","textures":[{"id":"p","name":"Panda","url":"/p.png","behavior":"red_panda","extra":42}]}
         ]),
         ("/api/woka/list", "missing-name") => json!({"woka":{"collections":[{"textures":[]}]}}),
@@ -834,7 +835,8 @@ async fn catalogs_forward_room_and_identifier_and_filter_the_admin_response() {
     let client = reqwest::Client::new();
     let token = catalog_token();
     let encoded: String = form_urlencoded::byte_serialize(CATALOG_ROOM.as_bytes()).collect();
-    for room in [CATALOG_ROOM, encoded.as_str()] {
+    let encoded_slug: String = form_urlencoded::byte_serialize(CATALOG_SLUG.as_bytes()).collect();
+    for room in [CATALOG_ROOM, encoded.as_str(), CATALOG_SLUG, encoded_slug.as_str()] {
         let get = |list: &str| {
             client
                 .get(format!("{endpoint}/{list}/list"))
