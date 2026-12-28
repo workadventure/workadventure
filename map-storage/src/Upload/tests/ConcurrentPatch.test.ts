@@ -19,7 +19,8 @@ vi.hoisted(() => {
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: Request, _res: Response, next: NextFunction) => next(),
 }));
-vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+const refresh = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh } }));
 import { mapsManager } from "../../MapsManager";
 import { fileSystem } from "../../fileSystem";
 import { DiskFileSystem } from "../DiskFileSystem";
@@ -116,8 +117,18 @@ const tiled = JSON.stringify({
     tilesets: [],
 });
 
+function mockCache() {
+    return { generateCacheFile: vi.fn(), updateWAMFileInCache: vi.fn() };
+}
+
 async function withStorage(
-    run: (base: string, files: DiskFileSystem, office: string, events: EventEmitter) => Promise<void>,
+    run: (
+        base: string,
+        files: DiskFileSystem,
+        office: string,
+        events: EventEmitter,
+        cache: ReturnType<typeof mockCache>,
+    ) => Promise<void>,
 ) {
     const root = await mkdtemp(join(tmpdir(), "wa-zip-"));
     const app = express();
@@ -128,10 +139,8 @@ async function withStorage(
         if (req.method === "PATCH") setImmediate(() => events.emit("patch-dispatched"));
     });
     const files = new DiskFileSystem(root);
-    new UploadController(app, files, {
-        generateCacheFile: vi.fn(),
-        updateWAMFileInCache: vi.fn(),
-    } as unknown as MapListService);
+    const cache = mockCache();
+    new UploadController(app, files, cache as unknown as MapListService);
     const server = app.listen(0, "127.0.0.1");
     try {
         await once(server, "listening");
@@ -140,6 +149,7 @@ async function withStorage(
             files,
             join(root, "tenant.test/office"),
             events,
+            cache,
         );
     } finally {
         server.close();
@@ -400,5 +410,37 @@ it("protects active editor changes from PATCH and drops stale state after retry"
         } finally {
             mapsManager.clearAfterUpload(key);
         }
+    });
+});
+
+it.each(["PUT", "PATCH", "ZIP"])("notifies the target world after a direct %s upload", async (method) => {
+    await withStorage(async (base, _files, office, _events, cache) => {
+        const name = "café #1 %.wam";
+        refresh.mockClear();
+        const direct = { ...headers, "x-forwarded-host": "proxy.test", "x-forwarded-prefix": "/maps/" };
+        await mkdir(office, { recursive: true });
+        if (method === "PATCH") await writeFile(join(office, name), wam);
+        const url = "/office/" + encodeURIComponent(name);
+        const response =
+            method === "ZIP"
+                ? await fetch(base + "/upload", {
+                      method: "POST",
+                      headers: direct,
+                      body: await archive({ [name]: wam }),
+                  })
+                : await fetch(base + url + "?v=3", {
+                      method,
+                      headers: { ...direct, "content-type": "application/json" },
+                      body: method === "PUT" ? wam : "[]",
+                  });
+        expect(response.status, await response.text()).toBe(200);
+        if (method === "ZIP") expect(cache.generateCacheFile).toHaveBeenCalledWith("tenant.test");
+        else
+            expect(cache.updateWAMFileInCache).toHaveBeenCalledWith(
+                "tenant.test",
+                "/office/" + name,
+                expect.anything(),
+            );
+        expect(refresh).toHaveBeenCalledExactlyOnceWith("http://tenant.test/maps" + url);
     });
 });

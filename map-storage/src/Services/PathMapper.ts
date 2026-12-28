@@ -14,6 +14,13 @@ export function getRequestDomain(req: Request): string {
     return req.headers["x-map-storage-host"]?.toString() ?? req.headers["x-forwarded-host"]?.toString() ?? req.hostname;
 }
 
+/** Room notifications use the public world and a literal storage path, never the upload request query. */
+export function mapNotificationUrl(req: Request, filePath: string): string {
+    const prefix = (req.header("x-forwarded-prefix") ?? "").replace(/\/$/, "") + req.baseUrl;
+    const encoded = path.posix.resolve("/", filePath).split("/").map(encodeURIComponent).join("/");
+    return req.protocol + "://" + getRequestDomain(req) + prefix + encoded;
+}
+
 /**
  * Maps a path to the storage path.
  * The returned value never starts with "/".

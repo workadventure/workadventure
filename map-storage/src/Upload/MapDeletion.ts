@@ -2,7 +2,7 @@ import type { Request } from "express";
 import type { AreaDataProperty } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import { mapsManager } from "../MapsManager";
-import { getRequestDomain, mapPath } from "../Services/PathMapper";
+import { getRequestDomain, mapNotificationUrl, mapPath } from "../Services/PathMapper";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
 import {
@@ -49,11 +49,9 @@ class RemovedMaps {
     }
 
     async notify(req: Request): Promise<void> {
-        const prefix = (req.header("x-forwarded-prefix") ?? "").replace(/\/$/, "") + req.baseUrl;
-        const base = req.protocol + "://" + getRequestDomain(req) + prefix + "/";
         const notifications = Array.from(this.keys, (key) => {
-            const path = key.slice(this.tenant.length).split("/").map(encodeURIComponent).join("/");
-            return limit(() => uploadDetector.delete(base + path));
+            const url = mapNotificationUrl(req, key.slice(this.tenant.length));
+            return limit(() => uploadDetector.delete(url));
         });
         const hooks = releaseResources([...this.resources, ...this.matrix.values()]);
         for (const result of await Promise.allSettled([...notifications, hooks])) {

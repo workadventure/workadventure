@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z, ZodError } from "zod";
-import type { Express, Request, Response } from "express";
+import type { Express, Response } from "express";
 import multer from "multer";
 import ZipStream from "zip-stream";
 import { type File, Open as UnzipperOpen } from "unzipper";
@@ -17,7 +17,7 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import { decodeStoragePath, getRequestDomain, mapPath } from "../Services/PathMapper";
+import { decodeStoragePath, getRequestDomain, mapNotificationUrl, mapPath } from "../Services/PathMapper";
 import {
     DIRECT_UPLOAD_URL,
     ENTITY_COLLECTION_URLS,
@@ -251,7 +251,7 @@ export class UploadController {
                                 });
                             }
                         } else if (path.extname(name) === ".wam") {
-                            const wamUrl = `${req.protocol}://${getRequestDomain(req)}${directory}/${name}`;
+                            const wamUrl = mapNotificationUrl(req, path.posix.join(directory, name));
                             wamToPurge.push(wamUrl);
                         }
                     }
@@ -409,11 +409,11 @@ export class UploadController {
                         }
 
                         if (extension === ".wam" && wamFile) {
-                            uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                            uploadDetector.refresh(mapNotificationUrl(req, filePath)).catch((err) => {
                                 console.error(`[${new Date().toISOString()}]`, err);
                                 Sentry.captureException(err);
                             });
-                            await this.mapListService.updateWAMFileInCache(req.hostname, filePath, wamFile);
+                            await this.mapListService.updateWAMFileInCache(getRequestDomain(req), filePath, wamFile);
                         }
 
                         res.send("File successfully uploaded.");
@@ -523,12 +523,12 @@ export class UploadController {
                         mapsManager.clearAfterUpload(virtualPath);
                     }
 
-                    uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                    uploadDetector.refresh(mapNotificationUrl(req, filePath)).catch((err) => {
                         console.error(`[${new Date().toISOString()}]`, err);
                         Sentry.captureException(err);
                     });
 
-                    await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+                    await this.mapListService.updateWAMFileInCache(getRequestDomain(req), filePath, result.value);
 
                     res.json({ success: true });
                 });
@@ -725,10 +725,6 @@ export class UploadController {
                 next(e);
             });
         });
-    }
-
-    private getFullUrlFromRequest(req: Request): string {
-        return `${req.protocol}://${req.hostname}${req.header("x-forwarded-prefix") || ""}${req.originalUrl}`;
     }
 
     private relocate(operation: "move" | "copy") {
