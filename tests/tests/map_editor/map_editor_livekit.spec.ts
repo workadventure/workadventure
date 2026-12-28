@@ -87,18 +87,32 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect(page.locator("#cameras-container").getByText("You")).toBeVisible({ timeout: 30_000 });
         await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible({ timeout: 30_000 });
 
-        // Delete space connection in the backend
-        // This simulates a backend restart, as the space connection will be closed
+        const bobVideo = page.locator("#cameras-container .video-media-box", { hasText: "Bob" }).locator("video");
+        const playingTracks = () =>
+            bobVideo.evaluateAll((videos: HTMLVideoElement[]) =>
+                videos.flatMap((video) => {
+                    if (!(video.srcObject instanceof MediaStream) || video.paused || !video.videoWidth) {
+                        return [];
+                    }
+                    return video.srcObject
+                        .getVideoTracks()
+                        .filter((track) => track.readyState === "live" && !track.muted)
+                        .map((track) => track.id);
+                }),
+            );
+        await expect.poll(playingTracks, { timeout: 30_000 }).toHaveLength(1);
+        const before = await playingTracks();
+        expect(before).toHaveLength(1);
+
         const room = new URL(Map.url("empty"));
         const space = slugifyJitsiRoomName("foobar", room.origin + room.pathname);
         const result = await closeSpaceConnection(request, space);
         expect(result.status()).toBe(200);
 
-        // After a short disconnect, we should be reconnected and see the other user again
-        // Extremely short wait to be sure the pusher has the time to send the disconnect event
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(500);
-        await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible();
+        // A stale camera tile can stay visible while the space is disconnected.
+        await expect
+            .poll(async () => (await playingTracks()).filter((id) => !before.includes(id)), { timeout: 30_000 })
+            .toHaveLength(1);
 
         // Let's move out of the room and back again
         await Map.teleportToPosition(page2, 4 * 32, 8 * 32);
