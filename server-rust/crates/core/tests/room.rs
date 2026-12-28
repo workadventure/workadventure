@@ -720,6 +720,73 @@ fn a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked() 
 }
 
 #[test]
+fn a_silent_leaders_follower_does_not_pull_the_bubble_away_from_a_late_arrival() {
+    for disconnect in [false, true] {
+        let mut room = room();
+        let mut log = Log::default();
+        let leader = join(&mut room, &mut log, "leader", at(100, 100));
+        let follower = join(&mut room, &mut log, "follower", at(130, 100));
+        let other = join(&mut room, &mut log, "other", at(100, 100));
+        let group = room.user(other).unwrap().group.unwrap();
+        room.confirm_follow(follower, leader);
+        room.update_details(
+            leader,
+            DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
+            &mut log,
+        );
+        assert_eq!(room.group(group).unwrap().x, 100.0);
+        // Within 48 pixels of the remaining head but not the midpoint of both members.
+        let late = join(&mut room, &mut log, "late", at(60, 100));
+        assert_eq!(room.user(late).unwrap().group, Some(group));
+        assert_eq!(room.group(group).unwrap().x, 80.0);
+        if disconnect {
+            room.leave(leader, &mut log);
+        } else {
+            room.abort_follow(follower, leader, &mut log);
+        }
+        assert_eq!(room.group(group).unwrap().x, 290.0 / 3.0);
+    }
+}
+
+#[test]
+fn a_silent_leader_leaving_ends_audio_for_a_distant_follower() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let follower = join(&mut room, &mut log, "follower", at(130, 100));
+    let other = join(&mut room, &mut log, "other", at(100, 100));
+    room.confirm_follow(follower, leader);
+    room.update_details(
+        leader,
+        DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
+        &mut log,
+    );
+    room.move_user(follower, at(300, 100), &mut log);
+    assert!(room.group_members(other).contains(&follower));
+    room.leave(leader, &mut log);
+    assert!(room.group_members(other).is_empty());
+    assert!(room.group_members(follower).is_empty());
+}
+
+#[test]
+fn a_bubble_of_only_followers_uses_their_midpoint_when_the_leader_goes_silent() {
+    let mut room = room();
+    let mut log = Log::default();
+    let leader = join(&mut room, &mut log, "leader", at(100, 100));
+    let first = join(&mut room, &mut log, "first", at(130, 100));
+    let second = join(&mut room, &mut log, "second", at(110, 100));
+    let group = room.user(leader).unwrap().group.unwrap();
+    room.confirm_follow(first, leader);
+    room.confirm_follow(second, leader);
+    room.update_details(
+        leader,
+        DetailsChange { availability: Availability::DO_NOT_DISTURB, ..Default::default() },
+        &mut log,
+    );
+    assert_eq!(room.group(group).unwrap().x, 120.0);
+}
+
+#[test]
 fn a_distant_follower_keeps_audio_and_the_bubble_reappears_at_the_leader() {
     let mut room = room();
     let mut log = Log::default();

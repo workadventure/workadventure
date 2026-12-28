@@ -16,11 +16,21 @@ pub enum FollowMsg {
 pub struct Follows {
     /// leader -> followers.
     followers: HashMap<UserId, BTreeSet<UserId>>,
+    /// One leader per follower. Bubble positions consult this on every movement.
+    following: HashMap<UserId, UserId>,
 }
 
 impl Follows {
     pub(crate) fn follows(&self, follower: UserId, leader: UserId) -> bool {
         self.followers.get(&leader).is_some_and(|members| members.contains(&follower))
+    }
+
+    pub(crate) fn is_following(&self, user: UserId) -> bool {
+        self.following.contains_key(&user)
+    }
+
+    pub(crate) fn followers_of(&self, leader: UserId) -> impl Iterator<Item = UserId> + '_ {
+        self.followers.get(&leader).into_iter().flatten().copied()
     }
 
     pub fn has_followers(&self, leader: UserId) -> bool {
@@ -29,8 +39,15 @@ impl Follows {
 
     /// delFollower: both are told.
     fn remove(&mut self, leader: UserId, follower: UserId, out: &mut Vec<FollowMsg>) {
+        if self.following.get(&follower).is_some_and(|active| *active != leader) {
+            return;
+        }
+        self.following.remove(&follower);
         if let Some(f) = self.followers.get_mut(&leader) {
             f.remove(&follower);
+            if f.is_empty() {
+                self.followers.remove(&leader);
+            }
         }
         out.push(FollowMsg::Abort { to: leader, leader, follower });
         out.push(FollowMsg::Abort { to: follower, leader, follower });
@@ -38,6 +55,7 @@ impl Follows {
 
     fn stop_leading(&mut self, leader: UserId, out: &mut Vec<FollowMsg>) {
         for follower in self.followers.remove(&leader).unwrap_or_default() {
+            self.following.remove(&follower);
             out.push(FollowMsg::Abort { to: leader, leader, follower });
             out.push(FollowMsg::Abort { to: follower, leader, follower });
         }
@@ -52,6 +70,15 @@ impl Follows {
         {
             self.stop_leading(current, &mut out);
         }
+        if let Some(previous) = self.following.get(&follower).copied()
+            && previous != leader
+        {
+            self.remove(previous, follower, &mut out);
+        }
+        // FollowManager treats any abort addressed to the switching follower as a
+        // cancellation of the newly selected leader. Only notify the previous group.
+        out.retain(|m| !matches!(m, FollowMsg::Abort { to, .. } if *to == follower));
+        self.following.insert(follower, leader);
         self.followers.entry(leader).or_default().insert(follower);
         out.push(FollowMsg::Confirmation { to: leader, leader, follower });
         out
@@ -73,8 +100,7 @@ impl Follows {
     pub fn left(&mut self, user: UserId) -> Vec<FollowMsg> {
         let mut out = Vec::new();
         self.stop_leading(user, &mut out);
-        let leaders: Vec<UserId> = self.followers.iter().filter(|(_, f)| f.contains(&user)).map(|(l, _)| *l).collect();
-        for leader in leaders {
+        if let Some(leader) = self.following.get(&user).copied() {
             self.remove(leader, user, &mut out);
         }
         out.retain(|m| !matches!(m, FollowMsg::Abort { to, .. } if *to == user));
@@ -146,6 +172,23 @@ mod tests {
         // Leaving the room ends it all; the one who left is not written to.
         f.confirm(2, 1, &[1, 2]);
         assert_eq!(f.left(2), [Abort { to: 1, leader: 1, follower: 2 }]);
+    }
+
+    #[test]
+    fn a_follower_switching_to_a_new_group_leaves_the_old_leader() {
+        let mut f = Follows::default();
+        f.confirm(2, 1, &[1, 2]);
+        assert_eq!(
+            f.confirm(2, 3, &[2, 3]),
+            [Abort { to: 1, leader: 1, follower: 2 }, Confirmation { to: 3, leader: 3, follower: 2 }]
+        );
+        assert!(f.abort(2, 1).is_empty());
+        assert!(!f.has_followers(1));
+        assert!(f.is_following(2));
+        assert!(f.left(1).is_empty());
+        assert!(f.follows(2, 3));
+        f.abort(3, 3);
+        assert!(!f.is_following(2));
     }
 
     #[test]

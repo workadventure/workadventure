@@ -137,11 +137,12 @@ impl Room {
     /// A follower stuck behind an obstacle must not pull the bubble away from its leader.
     fn group_heads(&self, g: GroupId) -> impl Iterator<Item = UserId> + '_ {
         let leader = self.group_leader(g);
-        self.groups[&g]
-            .users
-            .iter()
-            .copied()
-            .filter(move |u| leader.is_none_or(|l| l == *u || !self.follows.follows(*u, l)))
+        let members = &self.groups[&g].users;
+        // A silent leader leaves the bubble without ending the follow. If only followers
+        // remain, use all of them so the bubble still has a center (Group.getGroupHeads).
+        let is_head = move |u: &UserId| leader == Some(*u) || !self.follows.is_following(*u);
+        let only_followers = leader.is_none() && !members.iter().any(is_head);
+        members.iter().copied().filter(move |u| only_followers || is_head(u))
     }
 
     fn split_group(&mut self, g: GroupId, id: UserId, sink: &mut impl Sink) {
@@ -179,7 +180,9 @@ impl Room {
     fn group_zone(&self, g: GroupId, center: (f64, f64)) -> Option<ZoneKey> {
         let members = &self.groups[&g].users;
         if members.len() > 1
-            && self.group_heads(g).nth(1).is_none()
+            && self
+                .group_leader(g)
+                .is_some_and(|leader| members.iter().all(|&u| u == leader || self.follows.follows(u, leader)))
             && members.iter().any(|u| distance(self.users[u].xy(), center) > self.config.group_radius)
         {
             return None;

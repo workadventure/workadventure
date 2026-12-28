@@ -267,18 +267,15 @@ impl Room {
     }
 
     pub fn abort_follow(&mut self, sender: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
-        let Some(group) = self.users.get(&leader).and_then(|user| user.group) else {
-            return self.follows.abort(sender, leader);
-        };
-        // Followers count towards the bubble radius again as soon as following stops.
-        let affected: Vec<_> = self.groups[&group]
-            .users
-            .iter()
-            .copied()
-            .filter(|&id| (sender == leader || sender == id) && self.follows.follows(id, leader))
+        // The leader may have entered a silent zone while followers stayed in a bubble.
+        let affected: Vec<_> = self
+            .follows
+            .followers_of(leader)
+            .filter(|&id| sender == leader || sender == id)
+            .filter_map(|id| Some((id, self.users.get(&id)?.group?)))
             .collect();
         let messages = self.follows.abort(sender, leader);
-        for id in affected {
+        for (id, group) in affected {
             if self.users[&id].group == Some(group) {
                 self.update_user_group(id, sink);
             }
@@ -293,6 +290,12 @@ impl Room {
         for message in self.follows.left(id) {
             if let FollowMsg::Abort { to, leader, follower } = message {
                 emit(sink, &[to], Event::FollowAbort { leader, follower });
+                if id == leader
+                    && let Some(group) = self.users.get(&follower).and_then(|user| user.group)
+                    && self.users[&id].group != Some(group)
+                {
+                    self.update_user_group(follower, sink);
+                }
             }
         }
         if self.users[&id].group.is_some() {
