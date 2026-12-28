@@ -151,6 +151,17 @@ impl Env {
         self.vars.get(name).filter(|v| !v.is_empty()).cloned()
     }
 
+    fn http_url(&mut self, name: &str) -> Option<reqwest::Url> {
+        let value = self.str(name)?;
+        match reqwest::Url::parse(&value) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
+            _ => {
+                self.errors.push(format!("{name}: expected an HTTP or HTTPS URL"));
+                None
+            }
+        }
+    }
+
     pub fn required(&mut self, name: &str) -> String {
         self.str(name).unwrap_or_else(|| {
             self.errors.push(format!("{name}: required"));
@@ -404,17 +415,10 @@ impl MapAuth {
             (None, None)
         };
         let token = env.str("AUTHENTICATION_TOKEN");
-        let validator_url = env.str("AUTHENTICATION_VALIDATOR_URL");
-        if bearer && token.is_none() && validator_url.is_none() {
+        if bearer && token.is_none() && env.str("AUTHENTICATION_VALIDATOR_URL").is_none() {
             env.errors.push("Bearer requires AUTHENTICATION_TOKEN or AUTHENTICATION_VALIDATOR_URL".into());
         }
-        let validator = validator_url.and_then(|value| match reqwest::Url::parse(&value) {
-            Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
-            _ => {
-                env.errors.push("AUTHENTICATION_VALIDATOR_URL: expected an HTTP or HTTPS URL".into());
-                None
-            }
-        });
+        let validator = env.http_url("AUTHENTICATION_VALIDATOR_URL");
         let bearer = bearer.then_some(BearerAuth { token, validator });
         Self { basic, bearer, digest }
     }
@@ -463,6 +467,7 @@ impl Config {
     }
 
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
+        env.http_url("BBB_URL");
         validate_desktop_policy(&mut env);
         validate_forwarded_settings(&mut env);
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
@@ -623,6 +628,17 @@ mod tests {
         }
         for strategy in ["Bearer", "unknown"] {
             assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
+        }
+    }
+
+    #[test]
+    fn bbb_url_is_optional_and_validated_before_join() {
+        for url in ["", "https://meet.test:8443/bigbluebutton/", "http://localhost:8090"] {
+            Config::load(env(&[("SECRET_KEY", "test"), ("BBB_URL", url)])).unwrap();
+        }
+        for url in ["meet.test", "https://", "file:///tmp/bbb", "http://meet.test:invalid"] {
+            let errors = Config::load(env(&[("SECRET_KEY", "test"), ("BBB_URL", url)])).unwrap_err();
+            assert_eq!(errors, ["BBB_URL: expected an HTTP or HTTPS URL"]);
         }
     }
 
