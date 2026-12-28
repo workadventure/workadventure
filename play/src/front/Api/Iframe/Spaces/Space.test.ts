@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CheckedIframeMessagePort } from "../CheckedIframeMessagePort";
 import { Space } from "./Space";
 import type { SpaceUser } from "./SpaceUser";
@@ -48,6 +48,35 @@ describe("Space (scripting API)", () => {
         expect(joined[0].showVoiceIndicator).toBe(true);
 
         subscription.unsubscribe();
+        channel.port1.close();
+        channel.port2.close();
+    });
+
+    it("sends each event to all the subscribers", async () => {
+        const channel = new MessageChannel();
+        const space = new Space(new CheckedIframeMessagePort(channel.port1, "joinSpace"));
+        const received: string[] = [];
+        const subscriptions = ["first", "second"].flatMap((name) => [
+            space.userJoinedObservable.subscribe((user) => received.push(`${name} joined ${user.spaceUserId}`)),
+            space.userLeftObservable.subscribe((user) => received.push(`${name} left ${user.spaceUserId}`)),
+            space.metadataObservable.subscribe((metadata) => received.push(`${name} metadata ${metadata.get("key")}`)),
+        ]);
+
+        channel.port2.postMessage({ type: "onNewUser", data: bob });
+        channel.port2.postMessage({ type: "onSetMetadata", data: { metadata: { key: "value" } } });
+        channel.port2.postMessage({ type: "onDeleteUser", data: { spaceUserId: "bob" } });
+
+        await vi.waitFor(() => expect(received).toContain("second left bob"));
+        expect(received).toEqual([
+            "first joined bob",
+            "second joined bob",
+            "first metadata value",
+            "second metadata value",
+            "first left bob",
+            "second left bob",
+        ]);
+
+        subscriptions.forEach((subscription) => subscription.unsubscribe());
         channel.port1.close();
         channel.port2.close();
     });
