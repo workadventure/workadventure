@@ -10,11 +10,59 @@ const { socketManagerMock } = vi.hoisted(() => ({
         handleJoinRoom: vi.fn(),
         handleVariableEvent: vi.fn(),
         leaveRoom: vi.fn(),
+        getWorlds: vi.fn(),
+        forceRemoveRoom: vi.fn(),
     },
 }));
 vi.mock("../src/Services/SocketManager", () => ({ socketManager: socketManagerMock }));
+vi.mock("../src/Services/MapStorageClient", () => ({
+    getMapStorageClient: () => ({
+        handleClearAfterUpload: (_request: unknown, done: () => void) => done(),
+    }),
+}));
 
 import { roomManager } from "../src/RoomManager";
+
+describe("RoomManager map notifications", () => {
+    it.each(["handleMapStorageUploadMapDetected", "handleMapStorageDeleteMapDetected"] as const)(
+        "%s matches the WAM file across URL spellings and keeps other rooms open",
+        async (method) => {
+            const wamUrl = "https://maps.test/office/floor.wam";
+            const rooms = [
+                wamUrl,
+                wamUrl + "?version=2#start",
+                "https://MAPS.test:443/office/%66loor.wam",
+                "https://other.test/office/floor.wam",
+                "https://maps.test:8443/office/floor.wam",
+                "https://maps.test/office%2Ffloor.wam",
+                "https://maps.test/office/floor.wam.bak",
+                undefined,
+            ].map((url, index) => ({
+                roomUrl: "room-" + index,
+                wamUrl: url,
+                sendRefreshRoomMessageToUsers: vi.fn(),
+                sendMapDeletedMessageToUsers: vi.fn(),
+            }));
+            socketManagerMock.getWorlds.mockReturnValue(
+                new Map(rooms.map((room) => [room.roomUrl, Promise.resolve(room)])),
+            );
+            socketManagerMock.forceRemoveRoom.mockClear();
+            const error = await new Promise<unknown>((resolve) => {
+                const call = { request: { wamUrl } } as Parameters<(typeof roomManager)[typeof method]>[0];
+                roomManager[method](call, resolve);
+            });
+            expect(error).toBeNull();
+            const deleted = method === "handleMapStorageDeleteMapDetected";
+            rooms.forEach((room, index) => {
+                expect(room.sendRefreshRoomMessageToUsers).toHaveBeenCalledTimes(!deleted && index < 3 ? 1 : 0);
+                expect(room.sendMapDeletedMessageToUsers).toHaveBeenCalledTimes(deleted && index < 3 ? 1 : 0);
+            });
+            expect(socketManagerMock.forceRemoveRoom.mock.calls).toEqual(
+                deleted ? [["room-0"], ["room-1"], ["room-2"]] : [],
+            );
+        },
+    );
+});
 
 describe("RoomManager.connectToRoom", () => {
     it("processes messages still queued when the stream ends before leaving the room", async () => {

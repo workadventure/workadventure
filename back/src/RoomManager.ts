@@ -59,6 +59,31 @@ const PING_INTERVAL = 80000;
 // map of about 70 000 x 70 000 pixels (roughly 2200 x 2200 tiles) entirely covered by players.
 const MAX_SUBSCRIBED_ZONES_PER_ROOM_SOCKET = 50_000;
 
+function wamFileKey(value: string): string | undefined {
+    const url = URL.parse(value);
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined;
+
+    // Match map-storage's literal file names while keeping encoded separators inside their segment.
+    const path = url.pathname
+        .split("/")
+        .map((segment) => {
+            try {
+                return encodeURIComponent(decodeURIComponent(segment));
+            } catch {
+                return encodeURIComponent(segment);
+            }
+        })
+        .join("/");
+    return url.origin + path;
+}
+
+async function roomsUsingWam(wamUrl: string): Promise<GameRoom[]> {
+    const key = wamFileKey(wamUrl);
+    if (!key) return [];
+    const rooms = await Promise.all(socketManager.getWorlds().values());
+    return rooms.filter((room) => room.wamUrl && wamFileKey(room.wamUrl) === key);
+}
+
 const roomManager = {
     connectToRoom: (call: UserSocket): void => {
         let room: GameRoom | null = null;
@@ -702,12 +727,10 @@ const roomManager = {
                     callback(err);
                     return;
                 }
-                Promise.all(socketManager.getWorlds().values())
+                roomsUsingWam(call.request.wamUrl)
                     .then((gameRooms) => {
                         for (const gameRoom of gameRooms) {
-                            if (gameRoom.wamUrl === call.request.wamUrl) {
-                                gameRoom.sendRefreshRoomMessageToUsers();
-                            }
+                            gameRoom.sendRefreshRoomMessageToUsers();
                         }
                         callback(null, {});
                     })
@@ -723,13 +746,11 @@ const roomManager = {
         call: ServerUnaryCall<MapStorageDeleteMessage, Empty>,
         callback: sendUnaryData<Empty>,
     ): void {
-        Promise.all(socketManager.getWorlds().values())
+        roomsUsingWam(call.request.wamUrl)
             .then((gameRooms) => {
                 for (const gameRoom of gameRooms) {
-                    if (gameRoom.wamUrl === call.request.wamUrl) {
-                        gameRoom.sendMapDeletedMessageToUsers();
-                        socketManager.forceRemoveRoom(gameRoom.roomUrl);
-                    }
+                    gameRoom.sendMapDeletedMessageToUsers();
+                    socketManager.forceRemoveRoom(gameRoom.roomUrl);
                 }
                 callback(null, {});
             })
