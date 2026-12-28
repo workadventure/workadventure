@@ -335,6 +335,12 @@ pub fn color_of(name: &str) -> String {
     color
 }
 
+/// ts-proto unwraps a Value with no kind as undefined. JSON.stringify omits it
+/// from objects but preserves its position as null in arrays.
+pub(crate) fn defined_json(v: &prost_types::Value) -> Option<serde_json::Value> {
+    v.kind.as_ref().map(|_| json_from(v))
+}
+
 /// google.protobuf.Value as JSON. Whole numbers come out as integers, as JSON.stringify writes them.
 pub fn json_from(v: &prost_types::Value) -> serde_json::Value {
     use prost_types::value::Kind;
@@ -346,7 +352,9 @@ pub fn json_from(v: &prost_types::Value) -> serde_json::Value {
         Some(Kind::NumberValue(n)) if n.fract() == 0.0 && n.abs() < 9e15 => J::from(*n as i64),
         Some(Kind::NumberValue(n)) => serde_json::Number::from_f64(*n).map_or(J::Null, J::Number),
         Some(Kind::ListValue(l)) => J::Array(l.values.iter().map(json_from).collect()),
-        Some(Kind::StructValue(s)) => J::Object(s.fields.iter().map(|(k, v)| (k.clone(), json_from(v))).collect()),
+        Some(Kind::StructValue(s)) => {
+            J::Object(s.fields.iter().filter_map(|(k, v)| defined_json(v).map(|value| (k.clone(), value))).collect())
+        }
     }
 }
 

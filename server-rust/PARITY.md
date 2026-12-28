@@ -327,6 +327,12 @@ Changing it once produces one update. Object key order and equivalent numeric fo
 do not count as changes. An undeclared variable fails with `UNKNOWN`, matching the
 grpc-js handling of a plain application error. A missing room reply remains `INTERNAL`.
 
+A missing `saveVariable.value` or a protobuf Value without a kind clears the variable.
+Explicit JSON null, false and the empty string remain values. Inside objects,
+undefined fields disappear, while arrays keep their positions as null.
+`grpc_saves_distinguish_empty_values_from_explicit_null` checks reads and notifications
+against the same request bytes decoded by ts-proto 2.11.8.
+
 Public events reach WebSocket clients after `RoomConnectedMessage`, including while
 they load the map. Targeted events require a joined player ID. The WebSocket regression
 test covers both player and Room API broadcasts across the join boundary.

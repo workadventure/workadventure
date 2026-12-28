@@ -297,6 +297,31 @@ async fn reading_and_saving_a_structured_variable_does_not_echo_an_update() {
 }
 
 #[tokio::test]
+async fn grpc_saves_distinguish_empty_values_from_explicit_null() {
+    let server = server();
+    let score = || request(api::VariableRequest { room: ROOM.into(), name: "score".into() });
+    let mut stream = server.listen_variable(score()).await.unwrap().into_inner();
+    // SaveVariableRequest.value frames decoded by ts-proto before JSON.stringify.
+    for (bytes, expected) in [
+        (&[0x1a, 2, 8, 0][..], json!(null)),
+        (&[0x1a, 2, 32, 0], json!(false)),
+        (&[0x1a, 2, 26, 0], json!("")),
+        // Struct { x: undefined } and ListValue [undefined].
+        (&[0x1a, 9, 42, 7, 10, 5, 10, 1, b'x', 18, 0], json!({})),
+        (&[0x1a, 4, 50, 2, 10, 0], json!([null])),
+    ] {
+        let save: api::SaveVariableRequest = prost::Message::decode(bytes).unwrap();
+        for (value, result) in [(save.value, wire::json_to(&expected)), (Some(Default::default()), Default::default())]
+        {
+            let write = api::SaveVariableRequest { room: ROOM.into(), name: "score".into(), value };
+            assert_eq!(rpc_status(server.state.clone(), "saveVariable", write).await, tonic::Code::Ok);
+            assert_eq!(server.read_variable(score()).await.unwrap().into_inner(), result);
+            assert_eq!(timeout(WAIT, stream.next()).await.unwrap().unwrap().unwrap(), result);
+        }
+    }
+}
+
+#[tokio::test]
 async fn invalid_variable_json_is_distinct_from_unset_and_null() {
     let server = server();
     let score = || request(api::VariableRequest { room: ROOM.into(), name: "score".into() });

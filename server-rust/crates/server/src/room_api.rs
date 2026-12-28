@@ -154,7 +154,7 @@ impl RoomApi for Api {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
         // JSON.stringify(value): an unset Value is `undefined`, stored as nothing.
-        let value = r.value.as_ref().map(|v| wire::json_from(v).to_string()).unwrap_or_default();
+        let value = r.value.as_ref().and_then(wire::defined_json).map(|v| v.to_string()).unwrap_or_default();
         self.ask(&r.room, |reply| RoomApiCmd::Save { name: r.name.clone(), value, reply })
             .await?
             // grpc-js forwards the back's ordinary VariableError as UNKNOWN.
