@@ -82,6 +82,7 @@ def check_front(single_domain):
         "front.service.port": 18908,
         "play.service.port": 18900,
         "play.image.repository": "thecodingmachine/workadventure-server-rust",
+        "play.env.API_VERSION_HASH": "abcdef12",
         "maps.enabled": True,
         "ingress.enabled": True,
         "singleDomain": single_domain,
@@ -90,6 +91,7 @@ def check_front(single_domain):
         container = docs["Deployment", PREFIX + role]["spec"]["template"]["spec"]["containers"][0]
         assert container["image"].endswith(":" + tag), container["image"]
     env = docs["ConfigMap", PREFIX + "env-play"]["data"]
+    assert env["API_VERSION_HASH"] == "abcdef12"
     service = docs["Service", PREFIX + "front"]["spec"]
     assert service["type"] == "ClusterIP" and service["ports"][0]["port"] == 18908
     assert env["ASSETS_INTERNAL_URL"] == f"http://{PREFIX}front:18908"

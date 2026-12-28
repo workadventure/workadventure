@@ -649,11 +649,17 @@ jobs:
           KUBE_CONFIG_FILE: ${{ secrets.KUBE_CONFIG_FILE }}
 
       - name: 'Dependencies install'
-        run: "helm dependencies update"
+        run: |
+          helm repo add bitnami https://charts.bitnami.com/bitnami
+          helm repo add livekit https://helm.livekit.io
+          helm dependency build --skip-refresh
         working-directory: contrib/helm
 
       - name: 'Generate values file'
         run: |
+          # During a rollout the frontend Service may still return the previous template.
+          api_hash=$(sh ../../server-rust/api-version.sh)
+          [[ "$api_hash" =~ ^[0-9a-f]{8}$ ]]
           cat > values-cd.yaml <<EOF
           appVersion: "sha-${GITHUB_SHA}"
           domainName: ${NAMESPACE}.test.workadventu.re
@@ -670,6 +676,7 @@ jobs:
             image:
               repository: thecodingmachine/workadventure-server-rust
             env:
+              API_VERSION_HASH: "${api_hash}"
               PROMETHEUS_PORT: "9090"
             secretEnv:
               ROOM_API_SECRET_KEY: "password"
