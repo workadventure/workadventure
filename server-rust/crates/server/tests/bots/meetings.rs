@@ -10,10 +10,11 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
     let api = axum::Router::new().route(
         "/api/create",
         axum::routing::get(|uri: axum::http::Uri| async move {
-            if uri.query().unwrap_or_default().contains("meetingID=refused") {
-                "<response><returncode>FAILED</returncode><message>private details</message></response>"
-            } else {
+            let query = uri.query().unwrap_or_default();
+            if query.contains("&name=abc&meetingID=abc&") {
                 "<response><returncode>SUCCESS</returncode></response>"
+            } else {
+                "<response><returncode>FAILED</returncode><message>private details</message></response>"
             }
         }),
     );
@@ -41,7 +42,7 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
         .query(Query::JoinBbbMeetingQuery(pb::JoinBbbMeetingQuery {
             meeting_id: "abc".into(),
             local_meeting_id: "board".into(),
-            meeting_name: "Board".into(),
+            meeting_name: String::new(),
         }))
         .await
         .unwrap();

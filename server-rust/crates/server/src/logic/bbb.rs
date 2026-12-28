@@ -81,6 +81,8 @@ pub(super) async fn join(
 ) -> Result<JoinBbbMeetingAnswer, &'static str> {
     let attendee_pw = password(settings.secret, "attendee", &query.meeting_id);
     let moderator_pw = password(settings.secret, "moderator", &query.meeting_id);
+    // Tiled maps may omit meetingName. Proto3 sends an empty string in that case.
+    let name_for_create = if query.meeting_name.is_empty() { &query.meeting_id } else { &query.meeting_name };
     let create = api_url(
         settings,
         "create",
@@ -89,7 +91,7 @@ pub(super) async fn join(
             ("moderatorPW", &moderator_pw),
             ("record", "true"),
             ("meta_worka-room-url", room),
-            ("name", &query.meeting_name),
+            ("name", name_for_create),
             ("meetingID", &query.meeting_id),
         ],
     );
