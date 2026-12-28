@@ -221,6 +221,7 @@ async fn prepare_fresh(
         }
     };
 
+    let is_logged = jwt::is_logged(claims.access_token.as_deref());
     let texture_ids: Vec<String> =
         pairs.iter().filter(|(k, _)| k == "characterTextureIds").map(|(_, v)| v.clone()).collect();
     let ip_address = headers
@@ -270,7 +271,7 @@ async fn prepare_fresh(
             room_id: room_id.to_owned(),
             token: token.to_owned(),
             user_uuid: access["userUuid"].as_str().unwrap_or_default().to_owned(),
-            is_logged: claims.access_token.is_some(),
+            is_logged,
             ip_address,
             tags: strs("tags"),
             initial_textures: access["characterTextures"]
@@ -313,7 +314,7 @@ async fn prepare_fresh(
     };
     let tags = claims.tags.clone().unwrap_or_default();
     Ok(Box::new(SessionInfo {
-        can_record: local_admin::can_record(&state.config, claims.access_token.is_some()),
+        can_record: local_admin::can_record(&state.config, is_logged),
         analytics_enabled: false,
         activated_invite_user: true,
         user_room_token: String::new(),
@@ -322,7 +323,7 @@ async fn prepare_fresh(
         world,
         token: token.to_owned(),
         user_uuid: claims.identifier.clone(),
-        is_logged: claims.access_token.is_some(),
+        is_logged,
         ip_address,
         tags,
         initial_textures: textures,
@@ -397,6 +398,31 @@ mod tests {
                 other => panic!("not an error screen: {other:?}"),
             },
             _ => panic!("not a rejection"),
+        }
+    }
+
+    #[tokio::test]
+    async fn local_login_and_recording_require_a_nonempty_access_token() {
+        let state = state(&[
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", "http://127.0.0.1:9000"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
+            ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+        ]);
+        for (access_token, logged) in [(None, false), (Some(""), false), (Some("fixture"), true)] {
+            let token = jwt::create(
+                "s",
+                jwt::Claims {
+                    identifier: "alice".into(),
+                    access_token: access_token.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            let Upgrade::Fresh(info) = prepare(&state, Some(BASE), &token, &HeaderMap::new()).await else {
+                panic!("refused")
+            };
+            assert_eq!((info.is_logged, info.can_record), (logged, logged));
         }
     }
 

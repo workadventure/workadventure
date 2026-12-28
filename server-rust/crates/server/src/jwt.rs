@@ -28,6 +28,11 @@ pub struct Claims {
     pub encrypted_refresh_token: Option<String>,
 }
 
+/// The pusher derives login state from a nonempty access token, while forwarding the original claim to Admin.
+pub(crate) fn is_logged(access_token: Option<&str>) -> bool {
+    access_token.is_some_and(|token| !token.is_empty())
+}
+
 /// Tags may come as a JSON-encoded string (AuthTokenData's preprocess).
 fn tags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
     #[derive(Deserialize)]

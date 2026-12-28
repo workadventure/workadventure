@@ -31,7 +31,7 @@ fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<(String, bool)
     if claims.identifier.is_empty() {
         return Err("Undefined userIdentifier");
     }
-    Ok((claims.identifier, claims.access_token.is_some_and(|token| !token.is_empty())))
+    Ok((claims.identifier, jwt::is_logged(claims.access_token.as_deref())))
 }
 
 #[derive(Clone, Copy)]

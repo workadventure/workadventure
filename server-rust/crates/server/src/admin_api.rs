@@ -239,7 +239,7 @@ impl AdminApi {
         if let Some(t) = a.access_token {
             query.push(("accessToken", t.to_owned()));
         }
-        query.push(("isLogged", if a.access_token.is_some() { "1" } else { "0" }.to_owned()));
+        query.push(("isLogged", if crate::jwt::is_logged(a.access_token) { "1" } else { "0" }.to_owned()));
         if let Some(c) = a.chat_id {
             query.push(("chatID", c.to_owned()));
         }

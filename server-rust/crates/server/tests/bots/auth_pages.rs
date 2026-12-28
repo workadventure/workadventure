@@ -337,6 +337,17 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     let asked = seen.lock().last().cloned().unwrap();
     assert!(asked.contains("accessToken=fresh"), "{asked}");
 
+    // An empty access token skips revocation even when a refresh token is present.
+    let empty_token = token("", Some("r1"));
+    let out = http
+        .get(format!("{local}/logout"))
+        .query(&[("playUri", play_uri), ("token", empty_token.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(out.status(), 302);
+    assert!(revoked.lock().is_empty());
+
     // Logout revokes the access token and the (rotated) refresh token.
     let renewed_token = wa_server::jwt::create("test", renewed);
     let out = http

@@ -568,7 +568,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
     }
     // An expired token still signs the user out.
     let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, &token).ok();
-    let access_token = claims.as_ref().and_then(|c| c.access_token.clone());
+    let access_token = claims.as_ref().and_then(|c| c.access_token.clone()).filter(|token| !token.is_empty());
     let is_desktop = get("desktop").as_deref() == Some("true");
     let desktop_callback_url = get("desktopCallbackUrl");
     let fetched_provider = provider(&state).await.ok();

@@ -242,6 +242,52 @@ async fn room_access_failures_match_on_me_and_the_room_socket() {
 }
 
 #[tokio::test]
+async fn room_access_and_space_users_agree_on_login_state_for_empty_tokens() {
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| {
+        let sent = sent.clone();
+        async move {
+            sent.send((query.get("accessToken").cloned(), query["isLogged"].clone())).unwrap();
+            admin(uri, headers, query).await
+        }
+    });
+    let endpoint = serve_with_admin(Router::new().route("/api/room/access", access)).await;
+    for (access_token, logged, tab) in
+        [(None, false, "absent"), (Some(""), false, "empty"), (Some("fixture"), true, "nonempty")]
+    {
+        let token = wa_server::jwt::create(
+            "test",
+            wa_server::jwt::Claims {
+                identifier: "alice-login".into(),
+                access_token: access_token.map(str::to_owned),
+                ..Default::default()
+            },
+        );
+        let (mut client, mut inbox) = bot_with_ids(&endpoint, LOBBY, "Alice", 100, 100, token, tab, tab).await;
+        let (raw, flag) = received.try_recv().unwrap();
+        assert_eq!(raw.as_deref(), access_token);
+        assert_eq!(flag, if logged { "1" } else { "0" });
+
+        let id = client.join_space(tab, &[]).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+        client.watch_space(tab).await.unwrap();
+        let observed = inbox
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(wa_bot::Sub::InitSpaceUsersMessage(update)) if update.space_name == tab => update
+                    .users
+                    .iter()
+                    .find(|user| user.space_user_id == client.space_user_id())
+                    .map(|user| user.is_logged),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(observed, logged);
+        client.close().await;
+    }
+}
+
+#[tokio::test]
 async fn me_forwards_the_optional_chat_id_to_room_access() {
     let (sent, mut received) = tokio::sync::mpsc::channel(1);
     let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| {
