@@ -1,8 +1,10 @@
 //! The owner of one space (one task, bounded mailbox), like room_actor for rooms. It answers the join and
 //! leave queries itself, so the answer and the messages it causes leave in the right order.
 
+use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use wa_core::space::{
     ClientPatch, DetailsUpdate, FilterType, JoinError, MediaConfig, Space, SpaceEvent, SpaceSink, SpaceUser,
@@ -21,6 +23,40 @@ use crate::wire;
 
 pub const MAILBOX: usize = 1024;
 
+/// All outstanding joins for one client and space. Only the actor knows which
+/// filter matches after credential loading. Keep the successful query until leave.
+#[derive(Clone, Default)]
+pub struct JoinAttempts(Arc<Mutex<HashMap<i32, Option<Instant>>>>);
+
+impl JoinAttempts {
+    pub(crate) fn start(&self, id: i32) -> bool {
+        let mut attempts = self.0.lock();
+        if attempts.contains_key(&id) {
+            return false;
+        }
+        attempts.insert(id, None);
+        true
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.lock().is_empty()
+    }
+
+    /// The front can cancel a pending join or one answered in the last five
+    /// seconds. Only leave if it was the accepted join or the last pending one.
+    pub(crate) fn should_leave_on_abort(&self, id: i32) -> bool {
+        let mut attempts = self.0.lock();
+        match attempts.get(&id) {
+            Some(Some(at)) => at.elapsed() < Duration::from_secs(5),
+            Some(None) => {
+                attempts.remove(&id);
+                attempts.is_empty()
+            }
+            None => false,
+        }
+    }
+}
+
 pub enum SpaceCmd {
     RoomReady {
         revision: u64,
@@ -31,7 +67,7 @@ pub enum SpaceCmd {
         user: SpaceUser,
         filter: FilterType,
         properties_to_sync: Vec<String>,
-        outcome: Arc<std::sync::OnceLock<Result<std::time::Instant, ()>>>,
+        attempts: JoinAttempts,
         query_id: i32,
     },
     Leave {
@@ -707,11 +743,26 @@ async fn run(
             (None, _) => continue,
         };
         match cmd {
-            SpaceCmd::Join { session, user, filter, query_id, outcome, .. } => {
+            SpaceCmd::Join { session, user, filter, query_id, attempts, .. } => {
                 let id = user.space_user_id.clone();
-                let joined =
-                    space.join(filter, user, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
-                let _ = outcome.set(joined.as_ref().map(|_| std::time::Instant::now()).map_err(drop));
+                let joined = {
+                    let mut attempts = attempts.0.lock();
+                    if !attempts.contains_key(&query_id) {
+                        session.push(wire::answer_error(query_id, "Join space aborted"));
+                        continue;
+                    }
+                    let result = space.join(
+                        filter,
+                        user,
+                        &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
+                    );
+                    if result.is_ok() {
+                        attempts.insert(query_id, Some(Instant::now()));
+                    } else {
+                        attempts.remove(&query_id);
+                    }
+                    result
+                };
                 match joined {
                     Ok(()) => {
                         sessions.insert(id.clone(), session.clone());

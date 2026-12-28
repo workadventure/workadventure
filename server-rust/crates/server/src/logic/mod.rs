@@ -2,7 +2,6 @@
 //! order. Room and space work is sent to their owner tasks; nothing here waits for them to answer.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use wa_core::geometry::Viewport;
 use wa_core::room::JoinRequest;
@@ -28,26 +27,9 @@ mod moderation;
 mod queries;
 mod spaces;
 
-/// An abort that arrives this soon after a join was answered undoes the join (the front never sends a
-/// leave for a join it gave up on).
-const ABORT_WINDOW: Duration = Duration::from_secs(5);
-
 struct Membership {
     handle: SpaceHandle,
-    filter: FilterType,
-    query_id: i32,
-    outcome: std::sync::Arc<std::sync::OnceLock<Result<Instant, ()>>>,
-}
-
-impl Membership {
-    fn can_abort(&self, id: i32) -> bool {
-        self.query_id == id
-            && match self.outcome.get() {
-                None => true,
-                Some(Ok(at)) => at.elapsed() < ABORT_WINDOW,
-                Some(Err(())) => false,
-            }
-    }
+    attempts: space_actor::JoinAttempts,
 }
 
 struct Logic {
@@ -412,7 +394,11 @@ impl Logic {
             M::QueryMessage(query) => self.query(query).await,
             M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
             M::AbortQueryMessage(abort) => {
-                let local = self.spaces.iter().find(|(_, m)| m.can_abort(abort.id)).map(|(name, _)| name.clone());
+                let local = self
+                    .spaces
+                    .iter()
+                    .find(|(_, m)| m.attempts.should_leave_on_abort(abort.id))
+                    .map(|(name, _)| name.clone());
                 if let Some(local) = local
                     && let (Some(space), Some(id)) = (self.spaces.remove(&local), space_user_id)
                 {

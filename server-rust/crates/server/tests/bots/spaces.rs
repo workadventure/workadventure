@@ -252,7 +252,30 @@ async fn a_slow_first_join_livekit_fetch_keeps_details_and_does_not_block_a_spac
         .await
         .unwrap();
 
+    // Both joins are waiting for credentials. The actor decides which filter matches.
+    let incompatible = bob
+        .query(pb::query_message::Query::JoinSpaceQuery(pb::JoinSpaceQuery {
+            space_name: space_name.into(),
+            filter_type: 1,
+            properties_to_sync: vec![],
+        }))
+        .await
+        .unwrap();
+    let compatible = bob.join_space(space_name, &MEDIA).await.unwrap();
+    let barrier = bob
+        .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "other".into() }))
+        .await
+        .unwrap();
+    bob_inbox.expect(WAIT, answer_to(barrier)).await.unwrap();
     release_credentials.add_permits(1);
+    assert!(matches!(
+        bob_inbox.expect(WAIT, answer_to(incompatible)).await.unwrap(),
+        pb::answer_message::Answer::Error(_)
+    ));
+    assert!(matches!(
+        bob_inbox.expect(WAIT, answer_to(compatible)).await.unwrap(),
+        pb::answer_message::Answer::JoinSpaceAnswer(_)
+    ));
     tokio::time::timeout(WAIT, credentials_finished.notified()).await.unwrap();
     inbox
         .expect(WAIT, |message| match message {

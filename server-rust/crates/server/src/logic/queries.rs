@@ -149,26 +149,22 @@ impl Logic {
                         return;
                     }
                 };
-                self.spaces.retain(|_, membership| {
-                    !matches!(membership.outcome.get(), Some(Err(()))) && !membership.handle.is_closed()
+                self.spaces.retain(|_, m| !m.attempts.is_empty() && !m.handle.is_closed());
+                let user = self.space_user(space_user_id);
+                let key = self.world_key(&join.space_name);
+                let membership = self.spaces.entry(join.space_name.clone()).or_insert_with(|| Membership {
+                    handle: space_actor::get_or_spawn(&self.app, &key, &join.space_name),
+                    attempts: Default::default(),
                 });
-                if let Some(existing) = self.spaces.get(&join.space_name) {
-                    let error = if existing.filter == filter {
-                        "User already added in space"
-                    } else {
-                        "Error: Space filter type mismatch"
-                    };
-                    session.push(wire::answer_error(id, error));
+                if !membership.attempts.start(id) {
+                    session.push(wire::answer_error(id, "Duplicate join query id"));
                     return;
                 }
-                let space = space_actor::get_or_spawn(&self.app, &self.world_key(&join.space_name), &join.space_name);
-                let user = self.space_user(space_user_id);
-                let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
-                // The space starts the abort window when it answers, after the Admin lookup.
-                if space
+                if membership
+                    .handle
                     .send(SpaceCmd::Join {
                         session: session.clone(),
-                        outcome: outcome.clone(),
+                        attempts: membership.attempts.clone(),
                         user,
                         filter,
                         properties_to_sync: join.properties_to_sync,
@@ -177,10 +173,9 @@ impl Logic {
                     .await
                     .is_err()
                 {
+                    self.spaces.remove(&join.space_name);
                     session.push(wire::answer_error(id, "Space closed"));
-                    return;
                 }
-                self.spaces.insert(join.space_name, Membership { handle: space, query_id: id, outcome, filter });
                 return;
             }
             Q::LeaveSpaceQuery(leave) => {
