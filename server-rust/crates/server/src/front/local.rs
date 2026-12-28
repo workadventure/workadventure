@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use tower_http::services::ServeFile;
 
 use crate::AppState;
+use crate::http::{http_date, if_range_matches};
 
 async fn asset(root: &Path, path: &str) -> Option<PathBuf> {
     let relative = percent_encoding::percent_decode_str(path.strip_prefix('/')?).decode_utf8().ok()?;
@@ -32,8 +33,9 @@ pub(super) async fn serve(State(state): State<AppState>, mut request: Request) -
         Some("static" | "resources" | "collections") => "public, max-age=86400",
         _ => "public, max-age=3600",
     };
-    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
-    let tag = format!("\"{:x}-{:x}\"", meta.len(), modified.as_nanos());
+    let modified = meta.modified().ok();
+    let timestamp = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+    let tag = format!("\"{:x}-{:x}\"", meta.len(), timestamp.as_nanos());
     let fresh = request
         .headers()
         .get_all(header::IF_NONE_MATCH)
@@ -48,6 +50,13 @@ pub(super) async fn serve(State(state): State<AppState>, mut request: Request) -
     let mut response = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
+        if request.headers().contains_key(header::IF_RANGE) && request.headers().contains_key(header::RANGE) {
+            // Local ETags are weak, so only an exact Last-Modified date can authorize a partial response.
+            let date = modified.map(Into::into).as_ref().and_then(http_date);
+            if !if_range_matches(request.headers(), None, date.as_ref()) {
+                request.headers_mut().remove(header::RANGE);
+            }
+        }
         ServeFile::new(file).try_call(request).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.into_response()
     };
     if response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED {

@@ -1,5 +1,6 @@
 //! Plain HTTP routes: health and metrics.
 
+use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -13,6 +14,23 @@ use crate::metrics;
 /// Forwarding headers list the public hop first, followed by internal proxies.
 pub(crate) fn first_hop<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()?.split(',').next().map(str::trim).filter(|value| !value.is_empty())
+}
+
+pub(crate) fn http_date(time: &DateTime) -> Option<HeaderValue> {
+    let date = DateTime::from_secs(time.secs()).fmt(DateTimeFormat::HttpDate).ok()?;
+    HeaderValue::from_str(&date).ok()
+}
+
+/// If-Range requires a strong ETag or the exact Last-Modified date.
+pub(crate) fn if_range_matches(
+    headers: &HeaderMap,
+    etag: Option<&HeaderValue>,
+    modified: Option<&HeaderValue>,
+) -> bool {
+    let mut validators = headers.get_all(header::IF_RANGE).iter();
+    let Some(value) = validators.next() else { return true };
+    let strong = value.as_bytes().starts_with(b"\"") && Some(value) == etag;
+    validators.next().is_none() && (strong || Some(value) == modified)
 }
 
 pub fn routes() -> Router<AppState> {

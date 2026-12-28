@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::files::{WAM_VERSION_HASH, decode};
+use crate::http::{http_date, if_range_matches};
 use crate::map_storage::unauthorized;
 use crate::{AppState, jwt};
 
@@ -104,17 +105,9 @@ fn byte_span(spec: &str, len: usize) -> Option<(usize, usize)> {
     (start <= end).then_some((start, end))
 }
 
-/// If-Range requires a strong ETag or the exact Last-Modified date.
 fn requested_range<'a>(headers: &'a HeaderMap, current: &HeaderMap) -> Option<&'a str> {
     let range = headers.get(header::RANGE)?.to_str().ok()?;
-    let mut validators = headers.get_all(header::IF_RANGE).iter();
-    if let Some(value) = validators.next() {
-        let strong = value.as_bytes().starts_with(b"\"") && Some(value) == current.get(header::ETAG);
-        if validators.next().is_some() || (!strong && Some(value) != current.get(header::LAST_MODIFIED)) {
-            return None;
-        }
-    }
-    Some(range)
+    if_range_matches(headers, current.get(header::ETAG), current.get(header::LAST_MODIFIED)).then_some(range)
 }
 
 fn read_selected(reader: &mut (impl Read + Seek), range: Ranged, len: usize) -> std::io::Result<Vec<u8>> {
@@ -189,11 +182,6 @@ fn object_headers(
     }
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h
-}
-
-fn http_date(time: &DateTime) -> Option<HeaderValue> {
-    let date = DateTime::from_secs(time.secs()).fmt(DateTimeFormat::HttpDate).ok()?;
-    HeaderValue::from_str(&date).ok()
 }
 
 fn object_response(path: &str, headers: &HeaderMap, object: GetObjectOutput, permit: OwnedSemaphorePermit) -> Response {

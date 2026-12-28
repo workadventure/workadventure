@@ -713,9 +713,26 @@ async fn local_front_serves_versioned_pages_and_cached_files_without_a_proxy() {
         assert_eq!(head.content_length().unwrap_or(0), 0);
         assert_eq!(head.headers()["content-length"], body.len().to_string());
     }
-    let partial = client.get(format!("{server}/assets/app.js")).header("range", "bytes=1-3").send().await.unwrap();
+    let url = format!("{server}/assets/app.js");
+    let range = || client.get(&url).header("range", "bytes=1-3");
+    let partial = range().send().await.unwrap();
     assert_eq!(partial.status(), 206);
+    let modified = partial.headers()["last-modified"].clone();
+    let tag = partial.headers()["etag"].clone();
     assert_eq!(partial.text().await.unwrap(), "ixt");
+    let current = range().header("if-range", &modified).send().await.unwrap();
+    assert_eq!(current.status(), 206);
+    assert_eq!(current.headers()["content-range"], "bytes 1-3/7");
+    assert_eq!(current.text().await.unwrap(), "ixt");
+    for validator in ["Thu, 01 Jan 1970 00:00:00 GMT", tag.to_str().unwrap(), "\"old\"", "invalid"] {
+        let full = range().header("if-range", validator).send().await.unwrap();
+        assert_eq!(full.status(), 200, "{validator}");
+        assert!(!full.headers().contains_key("content-range"));
+        assert_eq!(full.text().await.unwrap(), "fixture");
+    }
+    let unchanged = range().header("if-none-match", tag).header("if-range", "invalid").send().await.unwrap();
+    assert_eq!(unchanged.status(), 304);
+    assert!(unchanged.bytes().await.unwrap().is_empty());
     for path in ["static/link.txt", "static/missing", "static/..%2f..%2foutside.txt", "%69ndex.html"] {
         assert_eq!(client.get(format!("{server}/{path}")).send().await.unwrap().status(), 404, "{path}");
     }
