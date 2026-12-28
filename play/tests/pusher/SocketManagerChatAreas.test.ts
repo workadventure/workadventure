@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mock } from "vitest-mock-extended";
+
+vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+const matrix = vi.hoisted(() => ({
+    inviteUserToRoom: vi.fn<() => Promise<void>>(),
+    promoteUserToModerator: vi.fn<() => Promise<void>>(),
+    kickUserFromRoom: vi.fn<() => Promise<void>>(),
+}));
+vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: matrix }));
+
+import { SocketManager } from "../../src/pusher/services/SocketManager";
+import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket";
+
+function setup() {
+    const data = { chatID: "@alice:d", tags: ["admin"] };
+    const socket = mock<PusherWebSocket>({ getUserData: vi.fn().mockReturnValue(data) });
+    return { manager: new SocketManager(), socket, data };
+}
+
+describe("Matrix area membership", () => {
+    beforeEach(() => {
+        for (const action of Object.values(matrix)) {
+            action.mockReset().mockResolvedValue(undefined);
+        }
+    });
+
+    it("removes only the invited account after an account switch and repeated leave", async () => {
+        const { manager, socket, data } = setup();
+        await manager.handleEnterChatRoomAreaQuery(socket, "!area:d");
+        await manager.handleEnterChatRoomAreaQuery(socket, "!area:d");
+        expect(matrix.promoteUserToModerator).toHaveBeenCalledExactlyOnceWith("@alice:d", "!area:d");
+        data.chatID = "@other:d";
+        await manager.handleLeaveChatRoomArea(socket, "!area:d");
+        await manager.handleLeaveChatRoomArea(socket, "!area:d");
+        expect(matrix.inviteUserToRoom).toHaveBeenCalledOnce();
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledExactlyOnceWith("@alice:d", "!area:d");
+    });
+
+    it("finishes an in-flight invite before cleaning up the original account", async () => {
+        const { manager, socket, data } = setup();
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => {
+            finish = resolve;
+        });
+        matrix.inviteUserToRoom.mockReturnValueOnce(pending);
+        const entering = manager.handleEnterChatRoomAreaQuery(socket, "!area:d");
+        await vi.waitFor(() => expect(matrix.inviteUserToRoom).toHaveBeenCalledOnce());
+        data.chatID = "@other:d";
+        const closing = manager.leaveChatRoomArea(socket);
+        expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+        finish();
+        await Promise.all([entering, closing]);
+        expect(matrix.promoteUserToModerator).not.toHaveBeenCalled();
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledExactlyOnceWith("@alice:d", "!area:d");
+    });
+
+    it("rejects a failed invitation without promoting or removing anyone", async () => {
+        const { manager, socket } = setup();
+        matrix.inviteUserToRoom.mockRejectedValueOnce(new Error("refused"));
+        await expect(manager.handleEnterChatRoomAreaQuery(socket, "!area:d")).rejects.toThrow("refused");
+        await manager.leaveChatRoomArea(socket);
+        expect(matrix.promoteUserToModerator).not.toHaveBeenCalled();
+        expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+    });
+});

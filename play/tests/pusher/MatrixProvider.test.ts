@@ -68,6 +68,23 @@ describe("MatrixProvider admin access token", () => {
         vi.doUnmock("../../src/pusher/enums/EnvironmentVariable");
     });
 
+    it.each(["join", "leave"])("checks membership after a refused invitation (%s)", async (membership) => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.post.mockImplementation((path: string) =>
+            Promise.resolve({ status: path.endsWith("/invite") ? 403 : 200, data: {} }),
+        );
+        client.get.mockResolvedValue({ status: 200, data: { membership } });
+        const result = provider.inviteUserToRoom("@alice:d", "!area:d");
+        if (membership === "join") {
+            await expect(result).resolves.toBeUndefined();
+        } else {
+            await expect(result).rejects.toThrow("invitation refused");
+        }
+        expect(client.get).toHaveBeenCalledWith("_matrix/client/r0/rooms/!area:d/state/m.room.member/%40alice%3Ad");
+    });
+
     it("uses MATRIX_ADMIN_ACCESS_TOKEN as is, without logging in", async () => {
         const matrixProvider = await loadMatrixProvider("configured-token");
 

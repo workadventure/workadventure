@@ -687,7 +687,6 @@ function createSocket(overrides: Partial<SocketData> = {}): RawSocket {
         joinSpacesPromise: new Map(),
         chatID: undefined,
         world: "world",
-        currentChatRoomArea: [],
         roomName: "room-name",
         microphoneState: false,
         cameraState: false,

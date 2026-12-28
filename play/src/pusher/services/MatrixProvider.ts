@@ -315,18 +315,24 @@ class MatrixProvider {
     }
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
         if (!roomID) {
-            console.error("roomID is undefined or null");
-            return;
+            throw new Error("Missing Matrix room ID");
         }
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/rooms/${roomID}/invite`, {
-            user_id: userID,
-        });
-        if (response.status === 200) {
-            return;
-        } else {
-            throw new Error("Failed with status " + response.status);
+        const room = `_matrix/client/r0/rooms/${roomID}`;
+        const response = await axiosInstance.post(
+            `${room}/invite`,
+            { user_id: userID },
+            { validateStatus: (status) => status === 200 || status === 403 },
+        );
+        if (response.status === 403) {
+            // Another tab may already have joined. A refusal alone does not establish membership.
+            const member = await axiosInstance.get<{ membership: string }>(
+                `${room}/state/m.room.member/${encodeURIComponent(userID)}`,
+            );
+            if (member.data.membership !== "join") {
+                throw new Error("Matrix room invitation refused");
+            }
         }
     }
 

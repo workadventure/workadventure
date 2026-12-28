@@ -28,7 +28,6 @@ describe("SocketManager client join/leave events", () => {
             userUuid: "user",
             joinedRoom: false,
             spaces: new Set<string>(),
-            currentChatRoomArea: [],
             backConnection: { write: backWrite, end: vi.fn() },
         };
         const socket = mock<PusherWebSocket>({

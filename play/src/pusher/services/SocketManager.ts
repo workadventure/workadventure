@@ -84,7 +84,7 @@ import { apiClientRepository } from "./ApiClientRepository";
 import { localWorldTargets } from "./LiveRooms";
 import { adminService } from "./AdminService";
 import type { ShortMapDescription } from "./ShortMapDescription";
-import { matrixProvider } from "./MatrixProvider";
+import { ChatRoomAreas } from "./ChatRoomAreas";
 import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
 import { analyticsTimedEventTracker, CONNECTION_SESSION_HANDLE } from "./AnalyticsTimedEventTracker";
@@ -627,8 +627,6 @@ export class SocketManager implements ZoneEventListener {
             return;
         }
 
-        const socketData = client.getUserData();
-
         try {
             this.leaveRoom(client);
         } catch (e) {
@@ -644,16 +642,10 @@ export class SocketManager implements ZoneEventListener {
             Sentry.captureException(e);
             console.error(e);
         }
-        try {
-            this.leaveChatRoomArea(client).catch((error) => {
-                console.error("Error while leaving chat room area", error);
-                Sentry.captureException(error);
-            });
-        } catch (e) {
-            Sentry.captureException(e);
-            console.error(e);
-        }
-        socketData.currentChatRoomArea = [];
+        this.leaveChatRoomArea(client).catch((error) => {
+            console.error("Error while leaving chat room area", error);
+            Sentry.captureException(error);
+        });
     }
 
     handleViewport(client: PusherWebSocket, viewport: ViewportMessage): void {
@@ -1705,60 +1697,20 @@ export class SocketManager implements ZoneEventListener {
     }
 
     async leaveChatRoomArea(socket: PusherWebSocket): Promise<void> {
-        const { chatID, currentChatRoomArea } = socket.getUserData();
-
-        if (!currentChatRoomArea) {
-            return Promise.reject(new Error("currentChatRoomArea is undefined"));
-        }
-
-        try {
-            if (chatID) {
-                await Promise.all(
-                    currentChatRoomArea.map((chatRoomAreaID) =>
-                        matrixProvider.kickUserFromRoom(chatID, chatRoomAreaID),
-                    ),
-                );
-            }
-        } catch (error) {
-            console.error(error);
-        }
-
-        return;
+        await socket.getUserData().chatRoomAreas?.close();
     }
 
-    async handleLeaveChatRoomArea(socket: PusherWebSocket, chatRoomAreaToLeave: string) {
-        const socketData = socket.getUserData();
-        socketData.currentChatRoomArea = socketData.currentChatRoomArea.filter(
-            (ChatRoomArea) => ChatRoomArea !== chatRoomAreaToLeave,
-        );
-
-        const chatID = socketData.chatID;
-
-        try {
-            if (chatID) {
-                await matrixProvider.kickUserFromRoom(chatID, chatRoomAreaToLeave).catch((e) => console.error(e));
-            }
-            return;
-        } catch (error) {
-            console.error(error);
-            return;
-        }
+    async handleLeaveChatRoomArea(socket: PusherWebSocket, roomID: string): Promise<void> {
+        await socket.getUserData().chatRoomAreas?.leave(roomID);
     }
 
     async handleEnterChatRoomAreaQuery(socket: PusherWebSocket, roomID: string): Promise<void> {
-        const socketData = socket.getUserData();
-        if (!socketData.chatID) {
-            return Promise.reject(new Error("Error: Chat ID not found"));
+        const data = socket.getUserData();
+        if (!data.chatID) {
+            throw new Error("Error: Chat ID not found");
         }
-
-        socketData.currentChatRoomArea.push(roomID);
-        const isAdmin = socketData.tags.includes("admin");
-
-        await matrixProvider.inviteUserToRoom(socketData.chatID, roomID).catch((e) => console.error(e));
-
-        if (isAdmin) {
-            await matrixProvider.promoteUserToModerator(socketData.chatID, roomID).catch((e) => console.error(e));
-        }
+        data.chatRoomAreas ??= new ChatRoomAreas();
+        await data.chatRoomAreas.enter(roomID, data.chatID, data.tags.includes("admin"));
     }
 
     async handleMapStorageJwtQuery(socket: PusherWebSocket): Promise<string> {
