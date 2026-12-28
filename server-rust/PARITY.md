@@ -253,6 +253,13 @@ A connection shares a queue across all watched rooms. The queue allows 1,000 mes
 
 ### Redis persistence
 
+The Redis client receives the host and password as separate settings. IPv6 addresses and
+password characters such as `/`, `%` and `#` retain their literal meaning. On graceful
+shutdown the server waits for Redis to acknowledge queued room and player writes within
+the shared `DRAIN_TIMEOUT_MS` budget. Writes still pending at the deadline may be lost.
+If Redis reports `WRONGTYPE`, the worker keeps the failed write queued and continues with
+the remaining fields. The affected key needs to be repaired before its writes can succeed.
+
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
 Redis and LiveKit services on random loopback ports and runs the opt-in tests. A raw empty room
 variable deletes the Redis field. The JSON string `""` remains a stored value.
@@ -278,6 +285,14 @@ A logged-in player joins only after both configured player hashes have loaded. A
 override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
 the reads. Cleanup removes an expired field only if its encoded value still matches the snapshot.
 The isolated Redis tests exercise a failed read of either hash, recovery and mixed deadlines.
+
+If a same-map refresh cannot read Redis, unchanged persisted declarations retain their last
+known values. Recovery applies newer saved values and resets deleted fields to the map
+default or to undefined. A changed declaration does not inherit a provisional value.
+
+Guests in grouped rooms use the same visibility rules as signed-in players without loading
+stored player data. A room value overrides a world value, including when only the world
+value is public. In ungrouped rooms both scopes still share the room value.
 
 During an incomplete Redis snapshot, the first authorized write to a persisted field takes precedence
 even when it equals the provisional map default. The recovery test also opens the room on a fresh server
@@ -328,6 +343,9 @@ Their local room locks stay independent. File replacement and rollback of the la
 the file’s replay history, so clients cannot receive commands from a discarded revision.
 Resource hooks can update a property only when the returned ID matches the original. Authenticated
 PATCH and DELETE requests for an area without a Matrix room ID succeed without contacting Synapse.
+
+Matrix admin setup stops on a rejected password. For temporary login failures, Synapse's
+`retry_after_ms` takes precedence over the HTTP `Retry-After` delay in seconds.
 
 ### Map authentication
 
