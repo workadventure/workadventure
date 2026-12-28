@@ -486,6 +486,14 @@ fn storage_path(storage: &Path) -> std::io::Result<PathBuf> {
 }
 
 impl Config {
+    pub(crate) fn woka_name_policy(&self) -> &str {
+        ["OPENID_WOKA_NAME_POLICY", "OPID_WOKA_NAME_POLICY"]
+            .into_iter()
+            .filter_map(|key| self.raw.get(key))
+            .find(|value| !value.is_empty())
+            .map_or("user_input", String::as_str)
+    }
+
     fn local_front(&self) -> std::io::Result<Option<PathBuf>> {
         if self.assets_url.is_some() {
             return Ok(None);

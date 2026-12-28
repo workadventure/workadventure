@@ -235,16 +235,13 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
         details.insert("wamUrl".into(), w.into());
     }
     let wam = details.contains_key("wamUrl");
-    let woka_policy = env("OPENID_WOKA_NAME_POLICY")
-        .or_else(|| env("OPID_WOKA_NAME_POLICY"))
-        .filter(|p| matches!(p.as_str(), "user_input" | "allow_override_opid" | "force_opid"));
     let rest = json!({
         "canEdit": wam && flag("ENABLE_MAP_EDITOR", false),
         "authenticationMandatory": config.disable_anonymous,
         "contactPage": null,
         "group": group,
         "opidLogoutRedirectUrl": null,
-        "opidUsernamePolicy": woka_policy,
+        "opidUsernamePolicy": config.woka_name_policy(),
         "loadingLogo": null, "loginSceneLogo": null, "errorSceneLogo": null,
         "showPoweredBy": true,
         "loadingCowebsiteLogo": null,
@@ -447,6 +444,7 @@ mod tests {
         }
         let d = map_details(&c, "http://play.localhost/_/global/maps.localhost/tests/E2E/empty.json?x=1");
         assert_eq!(d["mapUrl"], "http://maps.localhost/tests/E2E/empty.json");
+        assert_eq!(d["opidUsernamePolicy"], "user_input");
         assert!(d.get("wamUrl").is_none());
         assert_eq!(
             map_details(&c, "http://play.localhost/~/maps/a.wam")["wamUrl"],

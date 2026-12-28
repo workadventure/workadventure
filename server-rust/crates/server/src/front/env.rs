@@ -55,7 +55,7 @@ pub fn front_env(c: &Config) -> Value {
         "ENABLE_OPENID": s("OPENID_CLIENT_ID").is_some() || s("OPID_CLIENT_ID").is_some(),
         // MenuStore checks whether the legacy key exists, including an explicit empty value.
         "OPID_PROFILE_SCREEN_PROVIDER": s("OPENID_PROFILE_SCREEN_PROVIDER").or_else(|| raw("OPID_PROFILE_SCREEN_PROVIDER")),
-        "OPID_WOKA_NAME_POLICY": s("OPENID_WOKA_NAME_POLICY").or_else(|| s("OPID_WOKA_NAME_POLICY")).unwrap_or_else(|| "user_input".into()),
+        "OPID_WOKA_NAME_POLICY": c.woka_name_policy(),
         "ENABLE_CHAT_UPLOAD": b("ENABLE_CHAT_UPLOAD", true),
         "FALLBACK_LOCALE": raw("FALLBACK_LOCALE"),
         "ENABLE_REPORT_ISSUES_MENU": b("ENABLE_REPORT_ISSUES_MENU", false),
