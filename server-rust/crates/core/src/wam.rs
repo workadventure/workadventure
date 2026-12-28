@@ -317,20 +317,11 @@ impl Wam {
                 *value = json!({});
             }
         }
-        fn fill_room_defaults(item: &mut Value) {
-            let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) else { return };
-            for property in properties.iter_mut().filter(|p| p["type"] == "livekitRoomProperty") {
-                if let Some(config) = property.get_mut("livekitRoomConfig").and_then(Value::as_object_mut) {
-                    config.entry("disableChat").or_insert(false.into());
-                    config.entry("raiseHandEnabled").or_insert(true.into());
-                }
-            }
-        }
         if let Some(areas) = self.doc.get_mut("areas").and_then(Value::as_array_mut) {
-            areas.iter_mut().for_each(fill_room_defaults);
+            areas.iter_mut().for_each(crate::wam_properties::apply_patch_defaults);
         }
         if let Some(entities) = self.doc.get_mut("entities").and_then(Value::as_object_mut) {
-            entities.values_mut().for_each(fill_room_defaults);
+            entities.values_mut().for_each(crate::wam_properties::apply_patch_defaults);
         }
         Value::Object(self.doc)
     }

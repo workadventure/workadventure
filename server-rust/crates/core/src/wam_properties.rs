@@ -173,6 +173,61 @@ fn fits(v: &Value, kind: Kind) -> bool {
     }
 }
 
+/// Defaults materialized by WAMFileFormat.parse before JSON Patch resolves paths.
+/// Zod 3 leaves an outer optional field absent, even if its inner type has a default.
+pub(crate) fn apply_patch_defaults(item: &mut Value) {
+    let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) else { return };
+    for property in properties {
+        let Some(fields) = property.as_object_mut() else { continue };
+        match fields.get("type").and_then(Value::as_str) {
+            Some("livekitRoomProperty") => {
+                if let Some(config) = fields.get_mut("livekitRoomConfig").and_then(Value::as_object_mut) {
+                    config.entry("disableChat").or_insert(false.into());
+                    config.entry("raiseHandEnabled").or_insert(true.into());
+                }
+            }
+            Some("highlight") => {
+                fields.entry("opacity").or_insert(0.6.into());
+                fields.entry("gradientWidth").or_insert(10.into());
+                fields.entry("duration").or_insert(250.into());
+                fields.entry("color").or_insert_with(|| "#000000".into());
+            }
+            Some(kind @ ("openFile" | "openWebsite")) => {
+                if kind == "openWebsite" {
+                    fields.entry("application").or_insert_with(|| "website".into());
+                    fields.entry("forceNewTab").or_insert(false.into());
+                }
+                fields.entry("link").or_insert_with(|| "https://workadventu.re".into());
+                fields.entry("newTab").or_insert(false.into());
+                fields.entry("hideUrl").or_insert(false.into());
+            }
+            Some("speakerMegaphone") => {
+                fields.entry("chatEnabled").or_insert(false.into());
+                fields.entry("seeAttendees").or_insert(false.into());
+            }
+            Some("listenerMegaphone") => {
+                fields.entry("chatEnabled").or_insert(false.into());
+                fields.entry("allowTalking").or_insert(false.into());
+                fields.entry("raiseHandEnabled").or_insert(true.into());
+            }
+            Some("areaDescriptionProperties" | "entityDescriptionProperties") => {
+                fields.entry("searchable").or_insert(false.into());
+            }
+            Some("restrictedRightsPropertyData") => {
+                fields.entry("readTags").or_insert_with(|| Value::Array(vec![]));
+                fields.entry("writeTags").or_insert_with(|| Value::Array(vec![]));
+            }
+            Some("personalAreaPropertyData") => {
+                fields.entry("allowedTags").or_insert_with(|| Value::Array(vec![]));
+            }
+            Some("tooltipPropertyData") => {
+                fields.entry("duration").or_insert(5000.into());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Checks one property of an area (`entity` false) or an entity.
 pub fn check(p: &Value, entity: bool, what: &str) -> Result<(), String> {
     let kind = p["type"].as_str().ok_or(format!("{what}.type must be a string"))?;

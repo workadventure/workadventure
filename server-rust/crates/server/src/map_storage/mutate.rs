@@ -486,6 +486,62 @@ mod tests {
     }
 
     #[test]
+    fn patch_resolves_editor_defaults_before_testing_or_replacing_fields() {
+        let mut map = Wam::fresh("./map.tmj", b"{}").into_document();
+        map["areas"] = json!([{"id":"a","name":"area","x":0,"y":0,"height":32,"width":32,"visible":true,
+        "properties":[
+            {"id":"1","type":"highlight","opacity":0},
+            {"id":"2","type":"listenerMegaphone","speakerZoneName":"main"},
+            {"id":"3","type":"speakerMegaphone","name":"main","chatEnabled":true},
+            {"id":"4","type":"restrictedRightsPropertyData"},
+            {"id":"5","type":"personalAreaPropertyData","accessClaimMode":"dynamic","ownerId":null},
+            {"id":"6","type":"tooltipPropertyData","content":"Welcome"},
+            {"id":"7","type":"areaDescriptionProperties"}
+        ]}]);
+        map["entities"] = json!({"desk":{"prefabRef":{"id":"1","collectionName":"furniture"},"x":1,"y":2,
+        "properties":[
+            {"id":"8","type":"openWebsite","link":null},
+            {"id":"9","type":"openFile","name":null},
+            {"id":"10","type":"entityDescriptionProperties"},
+            {"id":"11","type":"playAudio","audioLink":"./intro.mp3"}
+        ]}});
+        let ops = [
+            json!({"op":"test","path":"/areas/0/properties/1/raiseHandEnabled","value":true}),
+            json!({"op":"replace","path":"/areas/0/properties/1/allowTalking","value":true}),
+            json!({"op":"add","path":"/areas/0/properties/3/readTags/-","value":"team"}),
+            json!({"op":"replace","path":"/entities/desk/properties/2/searchable","value":true}),
+        ];
+        let bytes = patch_document(&serde_json::to_vec(&map).unwrap(), &ops).unwrap();
+        let doc: Value = serde_json::from_slice(&bytes).unwrap();
+        let area = &doc["areas"][0]["properties"];
+        assert_eq!(
+            area[0],
+            json!({"id":"1","type":"highlight","opacity":0,"gradientWidth":10,"duration":250,"color":"#000000"})
+        );
+        assert_eq!(area[1]["allowTalking"], true);
+        assert_eq!(area[1]["chatEnabled"], false);
+        assert_eq!(area[2]["chatEnabled"], true);
+        assert_eq!(area[2]["seeAttendees"], false);
+        assert_eq!(area[3]["readTags"], json!(["team"]));
+        assert_eq!(area[3]["writeTags"], json!([]));
+        assert_eq!(area[4]["allowedTags"], json!([]));
+        assert_eq!(area[5]["duration"], 5000);
+        assert_eq!(area[6]["searchable"], false);
+        let entity = &doc["entities"]["desk"]["properties"];
+        assert_eq!(
+            entity[0],
+            json!({"id":"8","type":"openWebsite","link":null,"newTab":false,"application":"website","forceNewTab":false,"hideUrl":false})
+        );
+        assert_eq!(
+            entity[1],
+            json!({"id":"9","type":"openFile","name":null,"link":"https://workadventu.re","newTab":false,"hideUrl":false})
+        );
+        assert_eq!(entity[2]["searchable"], true);
+        assert!(entity[3].get("volume").is_none());
+        assert_eq!(patch_document(&bytes, &[]).unwrap(), bytes);
+    }
+
+    #[test]
     fn patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps() {
         let mut map: Value = serde_json::from_slice(&Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
         let room = json!({"id":"p","type":"livekitRoomProperty","roomName":"call",
