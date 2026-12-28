@@ -217,7 +217,9 @@ same generic failure as an unsuccessful provider request. The error omits the su
 
 BigBlueButton can report failure with HTTP 200. Rust issues a join link only after a successful
 HTTP response with a single XML `response/returncode` of `SUCCESS`. It rejects create responses
-larger than 256 KiB. The meeting tests use a local provider.
+larger than 256 KiB. The meeting tests use a local provider. A room-specific BBB override
+must supply its own URL and secret. An incomplete override returns a room configuration error
+before any request reaches the provider.
 
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
 complete Unicode scalar. Stroke widths must fit the schema after conversion from protobuf to JSON.
@@ -573,6 +575,14 @@ The server now checks pending jobs again within the existing ten-second lookup b
 In two runs the short manifest contained only the surviving track (2.290 and 0.543 seconds).
 Missing status or timing alone still preserves a track. Shutdown skips polling.
 
+Only spaces synchronizing camera, microphone or screen sharing wait for Admin credentials.
+When the Admin provides credentials per world, a failed lookup leaves the space on WebRTC.
+The server never substitutes global LiveKit credentials. If a later join or CPU limitation
+requires LiveKit, the space retries in the background while participants keep using WebRTC.
+A successful retry reevaluates the current membership and threshold. It cannot enable automatic
+recording mid-conversation. The opt-in test `livekit_recovers_world_credentials_with_a_real_room`
+uses the disposable LiveKit server from `tools/check-services.sh`.
+
 The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin` covers signed callbacks, including a start that arrives before the RPC response, mismatched room and egress IDs, and repeated completion.
 
 ### Meeting moderator lookup
@@ -580,6 +590,9 @@ The signaling test runs without media. `recording_ended_after_space_teardown_rea
 A meeting tag applies to its exact local space. A dot inside another local name does not
 introduce a world prefix. The two-space WebSocket test checks mute requests outside the
 meeting and moderator actions inside it.
+
+Meeting slugs follow JavaScript whitespace rules. A trailing byte order mark on a room
+name therefore leaves the browser and server looking up the same moderator tag.
 
 Jitsi moderator rights follow acknowledged WAM edits even while the file write is pending.
 A room that cannot read the latest revision withholds map-based moderator rights until it
@@ -727,7 +740,7 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `ddbe245a84` | an admin's announcement (`playGlobalMessage`) reaches the players with its sender's name and Woka, whether it went to the whole world, and the place its "Join" button leads to (`PlayGlobalMessage.joinUrl`): that place is resolved against the sender's room and kept only if it stays on the sender's origin, emptied otherwise; a text of the admin API (`POST /message`) is sent with the type `message`, the only one the front displays, and no sender | `validé` | tests `an_announcement_only_leads_to_a_place_of_the_senders_site`, `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip`, `a_message_of_the_admin_api_is_one_the_front_displays` | no pusher-to-back hop: the session builds the `SendUserMessage` once and each room's actor fans it out. The origin check uses the `url` crate's origins (as `room_map.rs` already does), where an opaque origin (`javascript:`, `data:`) never equals another; a sender room URL that does not parse gives no place instead of an exception |
 | `d7c69a98ec`, `c20de6fdec` | Screen annotations and presenter effects | `validé` (Rust and Chromium) | `space_relays_transient_screen_events_but_persists_only_authorized_annotations` and all three cases in `tests/tests/screenAnnotation.spec.ts` | CI regenerates the shared base. Rust handles annotations separately to preserve insertion order. |
 | `ee1b6b3996` | `AvailabilityStatus.IDLE = 14`: the front sets it when it has not seen the user for a while; relayed as is, and an idle player still joins bubbles (it is not a silent status) | `validé` (already guaranteed, no code change) | test `a_silent_player_stays_out_and_leaves_when_going_silent` | statuses travel by their wire code, so a new one needs no code; only the named constant `Availability::IDLE` was added |
-| `8e7aa3a129` | the admin sets a world's P2P to LiveKit threshold: `maxUsersForWebrtc` in the answer of `/api/livekit/credentials` replaces `MAX_USERS_FOR_WEBRTC` for the spaces of that world (1: every conversation on LiveKit); null, absent or a failed call keeps the server's | `validé` (unit) | tests `a_worlds_own_threshold_replaces_the_servers` (core) and `real_answers_fit_and_broken_ones_do_not` (admin types) | read from the credentials this server already asks for when the space starts, before its first join is handled: no transition lock, and no second call; the back asks only for media spaces still in WebRTC. Not checked against a real admin |
+| `8e7aa3a129` | The Admin can override the WebRTC user threshold with `maxUsersForWebrtc`. Missing or null values retain `MAX_USERS_FOR_WEBRTC`. | `validé` with an Admin fixture | `a_worlds_own_threshold_replaces_the_servers`, `livekit_recovers_world_credentials_when_a_later_join_needs_media`, `livekit_recovers_world_credentials_on_cpu_limitation` | Verify against the deployed Admin. |
 | `003064ecb` (#7134) | `MATRIX_ADMIN_ACCESS_TOKEN` used as-is for Matrix admin calls (no password login, takes precedence over `MATRIX_ADMIN_PASSWORD`, enables `enableMatrixChat`, not retried on 401/`M_UNKNOWN_TOKEN`); unused `setNewMatrixPassword` (`684321def`) already absent | `validé` | test `admin_access_token_skips_login_and_does_not_retry_when_rejected` (`matrix.rs`), `map_details_reflects_bypass_app_onboarding_url_and_matrix_access_token` (`local_admin.rs`) | — |
 | `38b4ad27e` (#7169) | rejected WebSocket upgrade carries `lastReceivedNonce` and numbers its error frame `(lastReceivedNonce ?? 0) + 1`, running version/auth/admin checks before refusing unretained resumes with `1008`; a resume that passes them takes over the retained session of the same user (a renewed JWT); `lastReceivedNonce` is read as `Number()` reads it (`13.0`) and the next nonce wraps as a uint32 | `validé` | tests `new_version_rejection_matches_the_workadventure_payload`, `rejected_resumed_upgrade_sends_nonce_after_last_received_over_websocket`, `an_upgrade_is_refused_for_each_reason_the_pusher_has`, `a_renewed_token_resumes_its_own_users_connection` (`ws.rs`) | malformed `lastReceivedNonce` rejects at query parse with nonce `1`; the hexadecimal, octal and binary forms `Number()` also reads are refused |
 | `90ad89600` (#7144), `fc1c267bb` (#7098), `40546607b` (#7085), `468cf34f8`, `4e17af0bf` (#7143) | `BYPASS_APP` (fallback `BYPASS_PWA` when unset; an empty `BYPASS_APP` is false) and `ONBOARDING_START_DELAY` (default `30`) in `window.env`, plus `DESKTOP_APP_*`; `bypassApp` and `onboardingUrl` in local `/map` without default `metatags`; analytics catalog synced with onboarding/annotation/status events | `validé` | tests `window_env_has_real_types_and_no_undefined_keys` (`front/mod.rs`), `map_details_reflects_bypass_app_onboarding_url_and_matrix_access_token` (`local_admin.rs`), `real_answers_fit_and_broken_ones_do_not` (`admin_types`), `the_app_and_onboarding_settings_are_read_as_the_pusher_reads_them` (`config.rs`) | invalid `BYPASS_APP`, `BYPASS_PWA`, `ONBOARDING_START_DELAY` (digits only) and `ONBOARDING_URL` (URL or path) stop the startup, as the pusher's zod does |
