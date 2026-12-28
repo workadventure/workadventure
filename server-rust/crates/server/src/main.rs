@@ -1,3 +1,5 @@
+mod installation;
+
 use std::net::SocketAddr;
 
 use wa_server::config::{Config, Env};
@@ -93,6 +95,7 @@ async fn serve(config: Config) {
             a.spawn(&state.config);
         }
     }
+    installation::start(&state.config, state.shutdown.subscribe());
     tokio::spawn(wa_server::front::poll_template(state.clone()));
     let addr = SocketAddr::from(([0, 0, 0, 0], state.config.http_port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind HTTP port");
