@@ -109,8 +109,15 @@ fn sentry_event(envelope: &str) -> Value {
     event
 }
 
-#[tokio::test]
-async fn openid_failures_report_the_stage_without_the_sign_in_session() {
+struct OpenIdServer {
+    server: String,
+    client: reqwest::Client,
+    captures: Captures,
+    observability: Arc<observability::Observability>,
+    discoveries: Arc<AtomicUsize>,
+}
+
+async fn openid_server() -> OpenIdServer {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = sink_listener.local_addr().unwrap();
@@ -120,10 +127,31 @@ async fn openid_failures_report_the_stage_without_the_sign_in_session() {
         "authorization_endpoint": format!("{issuer}/auth"),
         "token_endpoint": format!("{issuer}/private-token"),
         "userinfo_endpoint": format!("{issuer}/userinfo"),
+        "revocation_endpoint": format!("{issuer}/private-revoke"),
     });
+    let discoveries = Arc::new(AtomicUsize::new(0));
+    let count = discoveries.clone();
     let sink = Router::new()
         .route("/api/42/envelope/", post(capture))
-        .route("/.well-known/openid-configuration", get(move || async move { Json(metadata) }))
+        .route(
+            "/.well-known/openid-configuration",
+            get(move || async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                Json(metadata)
+            }),
+        )
+        .route(
+            "/private-revoke",
+            post(|body: String| async move {
+                let status = match body.as_str() {
+                    "token=private-access" => StatusCode::UNAUTHORIZED,
+                    "token=private-refresh&token_type_hint=refresh_token" => StatusCode::BAD_GATEWAY,
+                    "token=accepted" => StatusCode::OK,
+                    _ => StatusCode::BAD_REQUEST,
+                };
+                (status, "private-provider-diagnostic")
+            }),
+        )
         .route(
             "/private-token",
             post(|body: String| async move {
@@ -154,6 +182,64 @@ async fn openid_failures_report_the_stage_without_the_sign_in_session() {
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, wa_server::router(state)).await.unwrap() });
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    OpenIdServer { server, client, captures, observability, discoveries }
+}
+
+#[tokio::test]
+async fn local_logout_skips_provider_discovery() {
+    let OpenIdServer { server, client, discoveries, .. } = openid_server().await;
+    let token =
+        wa_server::jwt::create("test-key", wa_server::jwt::Claims { identifier: "guest".into(), ..Default::default() });
+    let world = "https://play.test/room";
+    let response =
+        client.get(format!("{server}/logout")).query(&[("playUri", world), ("token", &token)]).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()["location"], world);
+    assert_eq!(discoveries.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn logout_reports_both_refusals_without_exposing_tokens_or_interfering_with_redirects() {
+    let OpenIdServer { server, client, captures, observability, .. } = openid_server().await;
+    for (access, refresh) in [("private-access", Some("private-refresh")), ("accepted", None)] {
+        let token = wa_server::jwt::create(
+            "test-key",
+            wa_server::jwt::Claims {
+                identifier: "private-user".into(),
+                access_token: Some(access.into()),
+                encrypted_refresh_token: refresh.map(|t| wa_server::oidc::seal("test-key", t)),
+                ..Default::default()
+            },
+        );
+        let world = "https://play.test/private-room";
+        let response = client
+            .get(format!("{server}/logout"))
+            .query(&[("playUri", world), ("token", &token)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(response.headers()["location"], world);
+    }
+    observability.flush().await;
+    let mut messages = Vec::new();
+    for (_, envelope) in captures.0.lock().unwrap().iter() {
+        assert!(!envelope.contains("private-"));
+        let event = sentry_event(envelope);
+        let exception = &event["exception"]["values"][0];
+        assert_eq!(exception["type"], "OpenIdRevocationError");
+        messages.push(exception["value"].as_str().unwrap().to_owned());
+    }
+    messages.sort();
+    assert_eq!(
+        messages,
+        ["OpenID access token revocation returned HTTP 401", "OpenID refresh token revocation returned HTTP 502"]
+    );
+}
+
+#[tokio::test]
+async fn openid_failures_report_the_stage_without_the_sign_in_session() {
+    let OpenIdServer { server, client, captures, observability, .. } = openid_server().await;
     let callback = format!("{server}/openid-callback");
     let expired = client.get(&callback).send().await.unwrap();
     assert_eq!(expired.status(), StatusCode::BAD_REQUEST);

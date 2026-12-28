@@ -539,6 +539,44 @@ async fn after_logout_url(state: &AppState, play_uri: &str) -> Option<String> {
     (matches!(target.scheme(), "http" | "https") && target.origin() != issuer.origin()).then(|| target.into())
 }
 
+async fn logout_provider(state: &AppState, claims: Option<Claims>) -> Option<Provider> {
+    let oidc = state.oidc.as_ref()?;
+    let Claims { access_token, encrypted_refresh_token, .. } = claims.unwrap_or_default();
+    let access_token = access_token.filter(|token| !token.is_empty());
+    if access_token.is_none() && !oidc.rp_initiated_logout {
+        return None;
+    }
+    let provider = provider(state).await.ok()?;
+    if let (Some(access), Some(endpoint)) = (access_token, &provider.revocation_endpoint) {
+        // The refresh token can outlive the access token, even if the first revocation failed.
+        let refresh = encrypted_refresh_token.and_then(|t| crypto::refresh_token(&state.config.secret_key, &t));
+        let tokens = std::iter::once((access, None)).chain(refresh.map(|token| (token, Some("refresh_token"))));
+        for (token, hint) in tokens {
+            let mut form = vec![("token", token.as_str())];
+            form.extend(hint.map(|h| ("token_type_hint", h)));
+            let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+            let result = state
+                .http
+                .post(endpoint)
+                .header(header::AUTHORIZATION, basic_auth(oidc))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(body)
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await;
+            let kind = if hint.is_some() { "refresh" } else { "access" };
+            let message = match result {
+                Ok(response) if response.status().is_success() => continue,
+                Ok(response) => format!("OpenID {kind} token revocation returned HTTP {}", response.status().as_u16()),
+                Err(_) => format!("OpenID {kind} token revocation request failed"),
+            };
+            tracing::warn!(%message);
+            state.observability.capture(ErrorReport::new("OpenIdRevocationError", message, "pusher.error"));
+        }
+    }
+    Some(provider)
+}
+
 async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
     let mut query = ScalarQuery::new(&pairs);
@@ -555,34 +593,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
     }
     // An expired token still signs the user out.
     let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, token).ok();
-    let access_token = claims.as_ref().and_then(|c| c.access_token.clone()).filter(|token| !token.is_empty());
-    let fetched_provider = provider(&state).await.ok();
-    if let (Some(access_token), Some(p), Some(oidc)) = (access_token, fetched_provider.as_ref(), state.oidc.as_ref())
-        && let Some(revocation) = &p.revocation_endpoint
-    {
-        // Revoking the access token does not revoke the refresh token on a provider that follows the spec.
-        let refresh = claims
-            .and_then(|c| c.encrypted_refresh_token)
-            .and_then(|t| crypto::refresh_token(&state.config.secret_key, &t))
-            .map(|t| (t, Some("refresh_token")));
-        for (tok, hint) in std::iter::once((access_token, None)).chain(refresh) {
-            let mut form = vec![("token", tok.as_str())];
-            form.extend(hint.map(|h| ("token_type_hint", h)));
-            let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
-            let revoked = state
-                .http
-                .post(revocation)
-                .header(header::AUTHORIZATION, basic_auth(oidc))
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(body)
-                .timeout(Duration::from_secs(10))
-                .send()
-                .await;
-            if let Err(e) = revoked {
-                tracing::warn!(error = %e.without_url(), ?hint, "OpenID token revocation failed");
-            }
-        }
-    }
+    let fetched_provider = logout_provider(&state, claims).await;
     if let (Some(oidc), Some(p)) = (state.oidc.as_ref(), fetched_provider.as_ref())
         && oidc.rp_initiated_logout
         && let Some(end_session) = &p.end_session_endpoint
