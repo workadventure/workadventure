@@ -179,63 +179,38 @@ export class MapEditorModeManager {
     // A simple queue to be sure we run only one undo or redo at once.
     private runningUndoRedoCommand: Promise<void> = Promise.resolve();
 
-    public async undoCommand(): Promise<void> {
-        await this.isReverting;
-        if (this.localCommandsHistory.length === 0 || this.currentCommandIndex === -1) {
-            return;
-        }
-        try {
-            const command = this.localCommandsHistory[this.currentCommandIndex];
-            const undoCommand = command.getUndoCommand();
-            await undoCommand.execute();
-            logger("adding command to pendingList : ", undoCommand);
-
-            const id = uuidv4();
-            this.emitMapEditorUpdate(undoCommand, id);
-            this.currentCommandIndex -= 1;
-            this.pendingCommands.push({
-                id,
-                command: undoCommand,
-                revertHistory: () => {
-                    this.currentCommandIndex += 1;
-                },
-            });
-        } catch (e) {
-            this.localCommandsHistory.splice(this.currentCommandIndex, 1);
-            this.currentCommandIndex -= 1;
-            console.error(e);
-            Sentry.captureException(e);
-        }
+    public undoCommand(): Promise<void> {
+        return this.moveInHistory("undo");
     }
 
-    public async redoCommand(): Promise<void> {
+    public redoCommand(): Promise<void> {
+        return this.moveInHistory("redo");
+    }
+
+    private async moveInHistory(direction: "undo" | "redo"): Promise<void> {
         await this.isReverting;
-        if (
-            this.localCommandsHistory.length === 0 ||
-            this.currentCommandIndex === this.localCommandsHistory.length - 1
-        ) {
+        const undo = direction === "undo";
+        const entry = this.localCommandsHistory[undo ? this.currentCommandIndex : this.currentCommandIndex + 1];
+        if (!entry || !this.scene.connection) {
             return;
         }
         try {
-            const command = this.localCommandsHistory[this.currentCommandIndex + 1];
+            const command = undo ? entry.getUndoCommand() : entry;
             await command.execute();
-            logger("adding command to pendingList : ", command);
-
             const id = uuidv4();
             this.emitMapEditorUpdate(command, id);
-            this.currentCommandIndex += 1;
+            const step = undo ? -1 : 1;
+            this.currentCommandIndex += step;
             this.pendingCommands.push({
                 id,
                 command,
                 revertHistory: () => {
-                    this.currentCommandIndex -= 1;
+                    this.currentCommandIndex -= step;
                 },
             });
-        } catch (e) {
-            this.localCommandsHistory.splice(this.currentCommandIndex, 1);
-            this.currentCommandIndex -= 1;
-            console.error(e);
-            Sentry.captureException(e);
+        } catch (error) {
+            console.error(error);
+            Sentry.captureException(error);
         }
     }
 

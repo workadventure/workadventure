@@ -327,6 +327,35 @@ describe("pending map editor commands", () => {
         expect(value()).toBe(1);
     });
 
+    it("keeps history retryable when local undo or redo fails before sending", async () => {
+        const { manager, command, sent, acknowledge, value } = setup();
+        await manager.executeCommand(command);
+        await acknowledge();
+        const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            const undo = command.getUndoCommand();
+            vi.spyOn(undo, "execute").mockRejectedValueOnce(new Error("Undo unavailable"));
+            vi.spyOn(command, "getUndoCommand").mockReturnValueOnce(undo);
+            await manager.undoCommand();
+            expect(sent).toEqual([]);
+            expect(value()).toBe(1);
+            await manager.undoCommand();
+            await acknowledge();
+            expect(value()).toBe(0);
+
+            vi.spyOn(command, "execute").mockRejectedValueOnce(new Error("Redo unavailable"));
+            await manager.redoCommand();
+            expect(sent).toEqual([]);
+            expect(value()).toBe(0);
+            await manager.redoCommand();
+            await acknowledge();
+            expect(value()).toBe(1);
+            expect(log).toHaveBeenCalledTimes(2);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
     it("restores the cursor after a rejected undo", async () => {
         const { manager, command, acknowledge, reject, value } = setup();
         await manager.executeCommand(command);
