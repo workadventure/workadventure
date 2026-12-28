@@ -1225,6 +1225,49 @@ async fn a_copied_area_gets_its_own_uploaded_file() {
         ["http://maps.test/private/files/report-copied.pdf", "http://maps.test/private/files/report-orig.pdf"]
     );
     assert_eq!(std::fs::read(dir.join("private/files/report-copied.pdf")).unwrap(), b"pdf");
+    let update = pb::ModifyAreaMessage {
+        id: "copy".into(),
+        modify_properties: Some(true),
+        properties: vec![file("added")],
+        ..Default::default()
+    };
+    let entity = pb::CreateEntityMessage {
+        id: "desk".into(),
+        prefab_id: "desk".into(),
+        collection_name: "office".into(),
+        ..Default::default()
+    };
+    let modify = pb::ModifyEntityMessage {
+        id: "desk".into(),
+        modify_properties: Some(true),
+        properties: vec![file("attached")],
+        ..Default::default()
+    };
+    let mut expected = Vec::new();
+    for (id, message) in [
+        ("desk", E::CreateEntityMessage(entity)),
+        ("attach", E::ModifyEntityMessage(modify)),
+        ("add", E::ModifyAreaMessage(update)),
+    ] {
+        alice.send(edit(id, message)).await.unwrap();
+        let echo = ia.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).cloned()).await.unwrap();
+        expected.push(echo.clone());
+        let (properties, suffix) = match echo.edit_map_message.unwrap().message.unwrap() {
+            E::ModifyEntityMessage(e) => (e.properties, "attached"),
+            E::ModifyAreaMessage(a) => {
+                assert_eq!(a.modify_server_data, Some(true));
+                (a.properties, "added")
+            }
+            E::CreateEntityMessage(_) => continue,
+            _ => panic!("unexpected command"),
+        };
+        let path = format!("private/files/report-{suffix}.pdf");
+        assert_eq!(wa_server::wire::json_from(&properties[0])["link"], format!("http://maps.test/{path}"));
+        assert_eq!(std::fs::read(dir.join(&path)).unwrap(), b"pdf");
+    }
+    assert_eq!(replay_edits(&server, "http://play.test/~/maps/c.wam", Some("cmd-copy")).await, expected);
+    assert_eq!(std::fs::read(dir.join("private/files/report-attached.pdf")).unwrap(), b"pdf");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1614,10 +1657,13 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         if id == "deleted" {
             property["resourceUrl"] = format!("{resource}/roomArea").into();
         }
+        let mut duplicate = property.clone();
+        duplicate["id"] = "duplicate".into();
+        duplicate["resourceUrl"] = format!("{resource}/roomArea").into();
         let update = pb::ModifyAreaMessage {
             id: id.into(),
             modify_properties: Some(true),
-            properties: vec![json_to(&property)],
+            properties: vec![json_to(&property), json_to(&duplicate)],
             ..Default::default()
         };
         alice.send(edit(id, E::ModifyAreaMessage(update))).await.unwrap();
@@ -1629,6 +1675,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         };
         if id == "active" {
             assert_eq!(area.modify_server_data, Some(true));
+            assert_eq!(area.properties.len(), 1);
             assert_eq!(area.name.as_deref(), Some("Lobby"));
             assert_eq!((area.x, area.y, area.width, area.height), (None, Some(3), Some(32), None));
             assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!saved:d");

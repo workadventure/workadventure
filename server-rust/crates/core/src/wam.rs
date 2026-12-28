@@ -185,6 +185,8 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
         let mut p = p.clone();
         if let Some(m) = p.as_object_mut() {
             m.remove("ownerId");
+            // PersonalAreaPropertyData defaults omitted tags to an empty list.
+            m.entry("allowedTags").or_insert_with(|| json!([]));
         }
         p
     };
@@ -194,6 +196,28 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
                 && if o["type"] == "personalAreaPropertyData" { without_owner(n) == without_owner(o) } else { n == o }
         })
     })
+}
+
+/// UpdateAreaCommand keeps the first property of each singleton type.
+/// Apply the same rule before running property hooks and before storing an update.
+pub fn normalize_area_update(properties: &mut Vec<Value>) {
+    const SINGLETONS: [&str; 8] = [
+        "start",
+        "focusable",
+        "silent",
+        "jitsiRoomProperty",
+        "personalAreaPropertyData",
+        "restrictedRightsPropertyData",
+        "matrixRoomPropertyData",
+        "tooltipPropertyData",
+    ];
+    let mut seen = [false; SINGLETONS.len()];
+    properties.retain(|property| {
+        let Some(index) = SINGLETONS.iter().position(|kind| property["type"] == *kind) else {
+            return true;
+        };
+        !std::mem::replace(&mut seen[index], true)
+    });
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +336,10 @@ impl Wam {
 
     pub fn areas(&self) -> &[Value] {
         self.doc.get("areas").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn entity_properties(&self, id: &str) -> Option<&[Value]> {
+        self.doc.get("entities")?.get(id).map(props)
     }
 
     pub fn settings(&self) -> Option<&Value> {
@@ -473,6 +501,7 @@ impl Wam {
             area.insert(k, v);
         }
         if let Some(mut new) = properties {
+            normalize_area_update(&mut new);
             let old = area.get("properties").and_then(Value::as_array).cloned().unwrap_or_default();
             applied.dropped_files = dropped(&old, &new);
             // A property sent without its server data keeps the stored one (GameMapAreas.updateArea).

@@ -103,8 +103,11 @@ fn echo_stored_area(wam: &Wam, update: &mut pb::ModifyAreaMessage) {
     let Some(area) = wam.areas().iter().find(|a| a["id"] == update.id.as_str()) else { return };
     let properties = area["properties"].as_array().map(Vec::as_slice).unwrap_or_default();
     let sent: Vec<_> = update.properties.iter().map(wire::json_from).collect();
-    update.modify_server_data =
-        Some(update.modify_server_data == Some(true) || server_data(&sent) != server_data(properties));
+    update.modify_server_data = Some(
+        update.modify_server_data == Some(true)
+            || (update.modify_properties == Some(true) && sent.len() != properties.len())
+            || server_data(&sent) != server_data(properties),
+    );
     update.properties = properties.iter().map(wire::json_to).collect();
     update.name = area["name"].as_str().map(str::to_owned);
     // Truncation would move or resize the area on peers.
@@ -305,10 +308,6 @@ impl MapFile {
         );
         if let Some(M::ModifyAreaMessage(update)) = command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
             update.modify_server_data = None;
-            // An authorized stale edit still advances history but has no resources to update.
-            if self.wam.as_ref().is_some_and(|wam| !wam.areas().iter().any(|a| a["id"] == update.id.as_str())) {
-                return Some(self.complete(session, command, Ok(()), claim));
-            }
         }
         // CreateAreaMapStorageCommand and CreateEntityMapStorageCommand: the "property added" hooks of the new
         // area or entity first. A copy gets its own chat room and its own copy of an uploaded file.
@@ -349,26 +348,50 @@ impl MapFile {
             });
             return None;
         }
-        // UpdateAreaMapStorageCommand and DeleteAreaMapStorageCommand: the property hooks first.
-        let old_properties = |wam: &Option<Wam>, id: &str| -> Vec<serde_json::Value> {
-            let area = wam.as_ref().and_then(|w| w.areas().iter().find(|a| a["id"] == id).cloned());
-            area.and_then(|a| a["properties"].as_array().cloned()).unwrap_or_default()
-        };
-        let hooks = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
+        // Only newly added file properties need independent copies. Moving an object
+        // or updating a label must not overwrite an existing file.
+        let update = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
             Some(M::ModifyAreaMessage(m)) if m.modify_properties == Some(true) => {
-                let new: Vec<serde_json::Value> = m.properties.iter().map(wire::json_from).collect();
-                let (added, changed, removed) = resource_url::diff(&old_properties(&self.wam, &m.id), &new);
-                (!(added.is_empty() && changed.is_empty() && removed.is_empty()))
-                    .then_some((new, added, changed, removed))
+                Some((true, &m.id, m.properties.as_slice()))
             }
-            Some(M::DeleteAreaMessage(m)) => {
-                let removed = resource_url::diff(&old_properties(&self.wam, &m.id), &[]).2;
-                (!removed.is_empty()).then_some((Vec::new(), Vec::new(), Vec::new(), removed))
+            Some(M::DeleteAreaMessage(m)) => Some((true, &m.id, &[][..])),
+            Some(M::ModifyEntityMessage(m)) if m.modify_properties == Some(true) => {
+                Some((false, &m.id, m.properties.as_slice()))
             }
             _ => None,
         };
-        if let Some((mut new, added, changed, removed)) = hooks {
+        if let (Some((area, id, properties)), Some(wam)) = (update, self.wam.as_ref()) {
+            let old = if area {
+                wam.areas()
+                    .iter()
+                    .find(|a| a["id"] == id.as_str())
+                    .map(|a| a["properties"].as_array().map_or(&[][..], Vec::as_slice))
+            } else {
+                wam.entity_properties(id)
+            };
+            let Some(old) = old else {
+                return Some(self.complete(session, command, Ok(()), claim));
+            };
+            let mut new: Vec<_> = properties.iter().map(wire::json_from).collect();
+            let (added, changed, removed) = if area {
+                wa_core::wam::normalize_area_update(&mut new);
+                resource_url::diff(old, &new)
+            } else {
+                Default::default()
+            };
+            let copies: Vec<_> = new
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    wa_core::wam::uploaded_file(p)?;
+                    (!old.iter().any(|o| o["id"] == p["id"])).then_some(i)
+                })
+                .collect();
+            if added.is_empty() && changed.is_empty() && removed.is_empty() && copies.is_empty() {
+                return Some(self.complete(session, command, Ok(()), claim));
+            }
             let hooks = self.hooks.clone();
+            let dir = self.dir.clone();
             self.io.spawn(async move {
                 for i in added {
                     new[i] = hooks.added(new[i].clone()).await;
@@ -379,12 +402,19 @@ impl MapFile {
                 for p in &removed {
                     hooks.removed(p).await;
                 }
-                if let Some(M::ModifyAreaMessage(m)) =
-                    command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
-                {
-                    let before: Vec<_> = m.properties.iter().map(wire::json_from).collect();
-                    m.modify_server_data = Some(server_data(&before) != server_data(&new));
-                    m.properties = new.iter().map(wire::json_to).collect();
+                for i in copies {
+                    if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, &new[i]).await {
+                        new[i] = copied;
+                    }
+                }
+                match command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
+                    Some(M::ModifyAreaMessage(m)) => {
+                        let properties = new.iter().map(wire::json_to).collect::<Vec<_>>();
+                        m.modify_server_data = Some(m.properties != properties);
+                        m.properties = properties;
+                    }
+                    Some(M::ModifyEntityMessage(m)) => m.properties = new.iter().map(wire::json_to).collect(),
+                    _ => {}
                 }
                 Done::Edit { session, command, result: Ok(()), claim }
             });

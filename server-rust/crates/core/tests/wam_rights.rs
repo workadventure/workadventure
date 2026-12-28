@@ -131,6 +131,41 @@ fn a_free_personal_desk_is_claimed_given_back_and_built_on_by_its_owner_only() {
 }
 
 #[test]
+fn a_personal_desk_claim_accepts_default_tags_but_rejects_changed_tags() {
+    let mut original = doc(&office());
+    original["areas"][1]["properties"][0].as_object_mut().unwrap().remove("allowedTags");
+    let mut w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    let alice = Editor { uuid: "alice", tags: &[], can_edit: false };
+    let mut changed = claim("desk", "pa", Some("alice"), 500.0);
+    if let Edit::ModifyArea { properties: Some(props), .. } = &mut changed {
+        props[0]["allowedTags"] = json!(["team"]);
+    }
+    assert!(w.apply("denied", changed, alice).is_err());
+    assert_eq!(doc(&w), original);
+    w.apply("claim", claim("desk", "pa", Some("alice"), 500.0), alice).unwrap();
+    assert_eq!(w.areas()[1]["properties"][0]["ownerId"], "alice");
+
+    let mut revoke = claim("desk", "pa", None, 500.0);
+    if let Edit::ModifyArea { properties: Some(props), .. } = &mut revoke {
+        props[0].as_object_mut().unwrap().remove("allowedTags");
+    }
+    w.apply("revoke", revoke, alice).unwrap();
+    assert_eq!(w.areas()[1]["properties"][0]["ownerId"], Value::Null);
+}
+
+#[test]
+fn area_updates_keep_the_first_singleton_and_preserve_repeatable_properties_in_order() {
+    let mut w = office();
+    let chat =
+        |id: &str| json!({"id":id, "type":"matrixRoomPropertyData", "displayName":id, "shouldOpenAutomatically":true});
+    let audio = |id: &str| json!({"id":id, "type":"playAudio", "audioLink":"https://example.test/music.mp3"});
+    let fields = vec![chat("one"), audio("a"), chat("two"), audio("b")];
+    let edit = Edit::ModifyArea { id: "workshop".into(), fields: Map::new(), properties: Some(fields) };
+    w.apply("update", edit, ADMIN).unwrap();
+    assert_eq!(w.areas()[0]["properties"], json!([chat("one"), audio("a"), audio("b")]));
+}
+
+#[test]
 fn deleting_an_area_or_unlinking_a_file_names_the_private_files_to_remove() {
     let mut w = office();
     let file = |name: &str| json!({"id": "f", "type": "openFile", "link": format!("http://maps/x/{name}"), "name": name, "newTab": false});
