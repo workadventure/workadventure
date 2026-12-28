@@ -143,7 +143,7 @@ impl AdminApi {
     /// pusher and the back do before they listen. None without ADMIN_API_URL.
     pub async fn connect(config: &Config, http: reqwest::Client) -> Option<Arc<Self>> {
         let get = |k: &str| config.raw.get(k).filter(|v| !v.is_empty()).cloned();
-        let base = get("ADMIN_API_URL")?.trim_end_matches('/').to_owned();
+        let base = config.admin_api_url.clone()?;
         let retry = Duration::from_millis(get("ADMIN_API_RETRY_DELAY").and_then(|v| v.parse().ok()).unwrap_or(500));
         let mut warned = false;
         let capabilities = loop {

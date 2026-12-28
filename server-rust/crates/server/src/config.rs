@@ -77,6 +77,7 @@ pub struct Config {
     pub allowed_cors_origin: String,
     pub enable_openapi_endpoint: bool,
     pub admin_url: Option<String>,
+    pub admin_api_url: Option<String>,
     pub autologin_url: Option<String>,
 
     // --- Security ---
@@ -194,10 +195,50 @@ impl Env {
         }
     }
 
+    fn cors_origin(&mut self) -> String {
+        let name = "ALLOWED_CORS_ORIGIN";
+        let Some(value) = self.vars.get(name) else { return String::new() };
+        if value == "*" {
+            return value.clone();
+        }
+        if let Ok(url) = reqwest::Url::parse(value)
+            && matches!(url.scheme(), "http" | "https")
+            && url.path() == "/"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+        {
+            return url.origin().ascii_serialization();
+        }
+        self.errors.push(format!("{name}: expected * or an HTTP or HTTPS origin"));
+        String::new()
+    }
+
+    fn admin_api_base(&mut self, pusher: &str) -> Option<String> {
+        let name = "ADMIN_API_URL";
+        let value = self.str(name)?;
+        let url = if value.starts_with('/') {
+            let base = self.parse_http_url("PUSHER_URL", pusher)?;
+            let Some(url) = base.join(&value).ok().filter(|url| url.origin() == base.origin()) else {
+                self.errors.push(format!("{name}: expected a path on the PUSHER_URL origin"));
+                return None;
+            };
+            url
+        } else {
+            self.parse_http_url(name, &value)?
+        };
+        self.service_base(name, url)
+    }
+
     fn asset_base(&mut self, name: &str) -> Option<String> {
         let url = self.http_url(name)?;
+        self.service_base(name, url)
+    }
+
+    fn service_base(&mut self, name: &str, url: reqwest::Url) -> Option<String> {
         if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
-            self.errors.push(format!("{name}: expected an asset base URL without credentials, query or fragment"));
+            self.errors.push(format!("{name}: expected a base URL without credentials, query or fragment"));
             return None;
         }
         Some(url.as_str().trim_end_matches('/').to_owned())
@@ -543,6 +584,12 @@ impl Config {
         env.http_url("DIRECT_UPLOAD_URL");
         env.http_url("AWS_URL");
         env.http_url("BBB_URL");
+        env.http_url("POSTHOG_URL");
+        if let Some(value) = env.str("REPORT_ISSUES_URL")
+            && !reqwest::Url::parse(&value).is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
+        {
+            env.errors.push("REPORT_ISSUES_URL: expected an HTTP, HTTPS or mailto URL".into());
+        }
         env.http_url("LIVEKIT_RECORDING_S3_ENDPOINT");
         env.http_url("LIVEKIT_RECORDING_S3_CDN_ENDPOINT");
         validate_desktop_policy(&mut env);
@@ -558,6 +605,7 @@ impl Config {
             env.errors.push("PUSHER_URL: required".into());
         }
         let pusher_url = env.url_or_path("PUSHER_URL").unwrap_or_default();
+        let admin_api_url = env.admin_api_base(&pusher_url);
         let assets_url = env.asset_base("ASSETS_URL");
         let (bypass_app, bypass_pwa) = (env.optional_bool("BYPASS_APP"), env.optional_bool("BYPASS_PWA"));
         let viewer_budget_enabled = env.bool("PUSHER_VIEWER_BUDGET_ENABLED", false);
@@ -617,9 +665,10 @@ impl Config {
             grpc_bind_host,
             analytics: AnalyticsSettings::load(&mut env),
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
-            allowed_cors_origin: env.str("ALLOWED_CORS_ORIGIN").unwrap_or_default(),
+            allowed_cors_origin: env.cors_origin(),
             enable_openapi_endpoint: env.bool("ENABLE_OPENAPI_ENDPOINT", false),
             admin_url,
+            admin_api_url,
             autologin_url,
             secret_key: env.required("SECRET_KEY"),
             disable_anonymous: env.bool("DISABLE_ANONYMOUS", false),
@@ -712,6 +761,46 @@ mod tests {
         for strategy in ["Bearer", "unknown"] {
             assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
         }
+    }
+
+    #[test]
+    fn cors_distinguishes_unset_wildcard_and_fixed_origins() {
+        let load = |value| Config::load(env(&[("SECRET_KEY", "test"), ("ALLOWED_CORS_ORIGIN", value)]));
+        assert_eq!(load("*").unwrap().allowed_cors_origin, "*");
+        assert_eq!(load("https://play.test:443/").unwrap().allowed_cors_origin, "https://play.test");
+        for value in ["", "/play", "https://play.test/path", "http://user@play.test", "https://play.test:bad"] {
+            assert!(load(value).unwrap_err()[0].starts_with("ALLOWED_CORS_ORIGIN:"));
+        }
+    }
+
+    #[test]
+    fn admin_paths_require_an_absolute_pusher_origin() {
+        let load =
+            |base, path| Config::load(env(&[("SECRET_KEY", "test"), ("PUSHER_URL", base), ("ADMIN_API_URL", path)]));
+        let config = load("https://play.test/game", "/admin/").unwrap();
+        assert_eq!(config.admin_api_url.as_deref(), Some("https://play.test/admin"));
+        for (base, path) in [
+            ("", "/admin"),
+            ("/play", "/admin"),
+            ("https://play.test", "//other.test"),
+            ("https://play.test", "/admin?x"),
+        ] {
+            assert!(load(base, path).is_err());
+        }
+    }
+
+    #[test]
+    fn service_urls_are_checked_before_startup() {
+        for key in ["ADMIN_API_URL", "POSTHOG_URL", "REPORT_ISSUES_URL"] {
+            for value in ["", "https://service.test/path"] {
+                Config::load(env(&[("SECRET_KEY", "test"), (key, value)])).unwrap();
+            }
+            for value in ["not-a-url", "http://host:bad"] {
+                let errors = Config::load(env(&[("SECRET_KEY", "test"), (key, value)])).unwrap_err();
+                assert!(errors[0].starts_with(key));
+            }
+        }
+        Config::load(env(&[("SECRET_KEY", "test"), ("REPORT_ISSUES_URL", "mailto:help@example.org")])).unwrap();
     }
 
     #[test]

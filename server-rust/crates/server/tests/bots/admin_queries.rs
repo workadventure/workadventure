@@ -155,6 +155,28 @@ async fn member_identifiers_round_trip_as_a_single_url_segment() {
 }
 
 #[tokio::test]
+async fn root_relative_admin_uses_the_pusher_origin_for_capabilities() {
+    let endpoint = serve(
+        Router::new().route("/admin/api/capabilities", get(|| async { Json(json!({"api/domain/verify": "v1"})) })),
+    )
+    .await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("PUSHER_URL".into(), format!("{endpoint}/play")),
+            ("ADMIN_API_URL".into(), "/admin/".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&config, reqwest::Client::new()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admin.capabilities, json!({"api/domain/verify": "v1"}));
+}
+
+#[tokio::test]
 async fn capabilities_retry_invalid_versions_before_enabling_custom_domains() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

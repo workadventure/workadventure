@@ -1558,13 +1558,26 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Sujet | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | The ARM64 release binary passed under QEMU. Verify native ARM64 on the next multi-arch build. |
-| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. | This comparison covers browser settings. Server-only variables need separate checks. |
+| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. Server URL checks are described below. | Compare the remaining server-only settings. |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. A disposable registry retained both original platform digests in the assembled manifest after both architecture tags were replaced. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
 | Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. The opt-in test `sustained_room_joins_release_session_and_resume_budgets` also passed 64 cycles in each of four rooms. Each observer received movement and departure events. Both queue budgets returned to zero after all 260 players left. |
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
 
 ### Runtime configuration and compatibility
+
+Rust validates the Admin, PostHog and issue reporting URLs at startup. A root-relative
+`ADMIN_API_URL` requires an absolute HTTP(S) `PUSHER_URL` and stays on its origin.
+`root_relative_admin_uses_the_pusher_origin_for_capabilities` checks the actual
+request to `/admin/api/capabilities` with a local HTTP fixture. Absolute Admin
+URLs still work without a pusher origin. Admin base URLs cannot include credentials,
+a query or a fragment. Issue reporting also accepts `mailto:`.
+
+An unset `ALLOWED_CORS_ORIGIN` keeps the default. An explicit empty string fails
+startup, as in the pusher. Rust accepts `*` or a single HTTP(S) origin and strips
+the trailing slash and default port. The TypeScript URL validator accepts paths,
+but browsers omit them from the Origin header. Rust rejects those configurations.
+See `cors_distinguishes_unset_wildcard_and_fixed_origins`.
 
 Both servers wait for both players to stop before opening a proximity conversation.
 A player stopping next to someone walking by no longer starts audio for either player.
