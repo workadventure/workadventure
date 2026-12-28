@@ -42,17 +42,20 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             .unwrap_or_default();
         let mut xml = String::from("<ListBucketResult><IsTruncated>false</IsTruncated>");
         for key in objects.keys().filter(|key| key.starts_with(&prefix)) {
+            let key = key.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
             xml.push_str(&format!("<Contents><Key>{key}</Key></Contents>"));
         }
         xml.push_str("</ListBucketResult>");
         return xml.into_response();
     }
-    let key = uri.path().strip_prefix("/maps/").unwrap();
+    let decoded = percent_encoding::percent_decode_str(uri.path()).decode_utf8().unwrap();
+    let key = decoded.strip_prefix("/maps/").unwrap();
     match method {
         Method::PUT => {
             if let Some(source) = headers.get("x-amz-copy-source") {
                 let from = source.to_str().unwrap().strip_prefix("maps/").unwrap();
-                let data = objects[from].clone();
+                let from = percent_encoding::percent_decode_str(from).decode_utf8().unwrap();
+                let data = objects[from.as_ref()].clone();
                 objects.insert(key.into(), data);
                 return "<CopyObjectResult><ETag>copied</ETag></CopyObjectResult>".into_response();
             }
@@ -180,6 +183,7 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
 async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     let (maps, _, bucket) = setup().await;
     bucket.lock().insert("world/a.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("world//a.tmj".into(), b"legacy".to_vec());
     bucket.lock().insert("world/old.png".into(), vec![1]);
     bucket.lock().insert("world2/other.png".into(), vec![2]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
@@ -196,6 +200,8 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
         .error_for_status()
         .unwrap();
     assert_eq!(bucket.lock()["world/a.wam"], WAM.as_bytes());
+    assert_eq!(bucket.lock()["world//a.tmj"], b"legacy");
+    assert!(bucket.lock().contains_key("world/a.tmj"));
     assert!(!bucket.lock().contains_key("world/old.png"));
     assert!(bucket.lock().contains_key("world2/other.png"));
     let body = http
@@ -256,4 +262,34 @@ async fn tenant_writes_invalidate_only_their_own_room_and_never_list_another_dom
         .unwrap();
     assert!(!bucket.lock().contains_key(a));
     assert!(bucket.lock().contains_key(b));
+}
+
+#[tokio::test]
+async fn copy_uses_literal_keys_and_missing_sources_do_not_invalidate_maps() {
+    let (maps, state, bucket) = setup().await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let source = "world/Résumé + 100% #1 %20 &.txt";
+    let path = format!("{maps}/world/R%C3%A9sum%C3%A9%20%2B%20100%25%20%231%20%2520%20%26.txt");
+    http.put(path).bearer_auth("token").body("fixture").send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(bucket.lock()[source], b"fixture");
+    for (op, from, to, status) in [
+        ("copy", source, "copy/a.txt", 201),
+        ("move", "copy", "moved", 200),
+        ("copy", "missing", "new.wam", 404),
+        ("move", "missing", "new.wam", 404),
+    ] {
+        let before = state.storage.generation(to);
+        let response = http
+            .post(format!("{maps}/{op}"))
+            .bearer_auth("token")
+            .json(&json!({"source":from, "destination":to}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{op} {from}");
+        if status == 404 {
+            assert_eq!(state.storage.generation(to), before);
+        }
+    }
+    assert_eq!(bucket.lock()["moved/a.txt"], b"fixture");
 }

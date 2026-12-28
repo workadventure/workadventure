@@ -296,6 +296,9 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
     }
     let keys = matching_keys(objects.list(source).await.map_err(io_failure)?, source, false);
+    if keys.is_empty() {
+        return Err((StatusCode::NOT_FOUND, "Source not found".into()));
+    }
     let mut has_wam = false;
     // Finish every server-side copy before deleting any of the source keys.
     for key in &keys {
@@ -345,6 +348,9 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
                     let to = crate::map_storage::resolve(root, &to_path).ok_or_else(bad)?;
                     if to.exists() {
                         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
+                    }
+                    if !from.try_exists().map_err(io_failure)? {
+                        return Err((StatusCode::NOT_FOUND, "Source not found".into()));
                     }
                     let has_wam =
                         contains_wam(&from).map_err(io_failure)? || to.extension().is_some_and(|ext| ext == "wam");

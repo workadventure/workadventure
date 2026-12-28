@@ -155,20 +155,15 @@ impl Objects {
     }
 
     pub(super) async fn delete(&self, path: &str) -> io::Result<()> {
+        let key = key(path)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.client
-            .delete_object()
-            .bucket(&self.bucket)
-            .key(key(path)?)
-            .send()
-            .await
-            .map(drop)
-            .map_err(io::Error::other)
+        self.client.delete_object().bucket(&self.bucket).key(key).send().await.map(drop).map_err(io::Error::other)
     }
 
     pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {
         const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+        let destination = key(to)?;
         let source = format!("{}/{}", self.bucket, utf8_percent_encode(&key(from)?, ESCAPE));
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
@@ -176,7 +171,7 @@ impl Objects {
             .copy_object()
             .bucket(&self.bucket)
             .copy_source(source)
-            .key(key(to)?)
+            .key(destination)
             .send()
             .await
             .map(drop)
@@ -185,6 +180,7 @@ impl Objects {
 
     pub(super) async fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         let prefix = key(prefix)?;
+        let mut seen = std::collections::HashSet::new();
         let mut token = None;
         let mut keys = Vec::new();
         loop {
@@ -199,11 +195,17 @@ impl Objects {
                 .send()
                 .await
                 .map_err(io::Error::other)?;
-            keys.extend(page.contents().iter().filter_map(|o| o.key()).map(str::to_owned));
+            // Only manage keys that round-trip through the HTTP namespace. Pruning a literal
+            // "a//b" through delete() would otherwise remove the distinct object "a/b".
+            for name in page.contents().iter().filter_map(|o| o.key()) {
+                if name.starts_with(&prefix) && key(name).as_deref().is_ok_and(|normalized| normalized == name) {
+                    keys.push(name.to_owned());
+                }
+            }
             if !page.is_truncated().unwrap_or(false) {
                 return Ok(keys);
             }
-            let Some(next) = page.next_continuation_token().filter(|t| !t.is_empty() && Some(*t) != token.as_deref())
+            let Some(next) = page.next_continuation_token().filter(|t| !t.is_empty() && seen.insert(t.to_string()))
             else {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid S3 continuation token"));
             };
@@ -278,7 +280,13 @@ mod tests {
         let headers = request.headers();
         match (request.method(), path) {
             (&Method::GET, "/maps") if query.contains("list-type=2") => {
-                let body = if query.contains("continuation-token=second") {
+                let body = if query.contains("prefix=cycle") {
+                    if query.contains("continuation-token=first") {
+                        "<IsTruncated>true</IsTruncated><NextContinuationToken>second</NextContinuationToken>"
+                    } else {
+                        "<IsTruncated>true</IsTruncated><NextContinuationToken>first</NextContinuationToken>"
+                    }
+                } else if query.contains("continuation-token=second") {
                     "<IsTruncated>false</IsTruncated><Contents><Key>a/b.tmj</Key></Contents>"
                 } else if query.contains("max-keys=1000") {
                     "<IsTruncated>true</IsTruncated><NextContinuationToken>second</NextContinuationToken><Contents><Key>a/a.tmj</Key></Contents>"
@@ -364,6 +372,16 @@ mod tests {
         let offline = Objects::from_config(&config(&endpoint)).unwrap();
         assert!(!offline.health().await);
         assert!(offline.live().await);
+    }
+
+    #[tokio::test]
+    async fn rejects_pagination_cycles_and_counts_only_dispatched_writes() {
+        let storage = storage().await;
+        let err = timeout(Duration::from_secs(3), storage.list("cycle")).await.unwrap().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(storage.copy("a", "../b").await.is_err());
+        assert!(storage.delete("../b").await.is_err());
+        assert_eq!(storage.writes(), 0);
     }
 
     #[tokio::test]
