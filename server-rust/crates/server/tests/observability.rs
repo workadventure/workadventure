@@ -110,6 +110,92 @@ fn sentry_event(envelope: &str) -> Value {
 }
 
 #[tokio::test]
+async fn openid_failures_report_the_stage_without_the_sign_in_session() {
+    let captures = Captures::default();
+    let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = sink_listener.local_addr().unwrap();
+    let issuer = format!("http://{address}");
+    let metadata = json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/auth"),
+        "token_endpoint": format!("{issuer}/private-token"),
+        "userinfo_endpoint": format!("{issuer}/userinfo"),
+    });
+    let sink = Router::new()
+        .route("/api/42/envelope/", post(capture))
+        .route("/.well-known/openid-configuration", get(move || async move { Json(metadata) }))
+        .route(
+            "/private-token",
+            post(|body: String| async move {
+                if body.contains("code=private-invalid") {
+                    Json(json!({"access_token":"private-access","id_token":"private-invalid-token"}))
+                } else {
+                    Json(json!({"access_token":"private-access"}))
+                }
+            }),
+        )
+        .with_state(captures.clone());
+    tokio::spawn(async move { axum::serve(sink_listener, sink).await.unwrap() });
+
+    let state = AppState::new(
+        Config::load(raw(&[
+            ("SECRET_KEY", "test-key".into()),
+            ("PUSHER_URL", "https://play.test".into()),
+            ("FRONT_URL", "https://play.test".into()),
+            ("OPENID_CLIENT_ID", "private-client".into()),
+            ("OPENID_CLIENT_SECRET", "private-secret".into()),
+            ("OPENID_CLIENT_ISSUER", issuer),
+            ("SENTRY_DSN_PUSHER", format!("http://public-key@{address}/42")),
+        ]))
+        .unwrap(),
+    );
+    let observability = state.observability.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, wa_server::router(state)).await.unwrap() });
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let callback = format!("{server}/openid-callback");
+    let expired = client.get(&callback).send().await.unwrap();
+    assert_eq!(expired.status(), StatusCode::BAD_REQUEST);
+    for code in ["private-missing", "private-invalid"] {
+        let login =
+            client.get(format!("{server}/login-screen?playUri=https://play.test/private-room")).send().await.unwrap();
+        let cookies = login
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap().split(';').next().unwrap())
+            // Browsers discard the expired desktop transaction on web login.
+            .filter(|pair| !pair.ends_with('='))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let url = reqwest::Url::parse(login.headers()["location"].to_str().unwrap()).unwrap();
+        let state = url.query_pairs().find(|(k, _)| k == "state").unwrap().1;
+        let response = client
+            .get(&callback)
+            .header("cookie", cookies)
+            .query(&[("code", code), ("state", state.as_ref())])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.text().await.unwrap(), "An error occurred while connecting to OpenID Provider");
+    }
+    observability.flush().await;
+    let received = captures.0.lock().unwrap();
+    let mut messages = Vec::new();
+    for (_, envelope) in received.iter() {
+        assert!(!envelope.contains("private-"));
+        let event = sentry_event(envelope);
+        let exception = &event["exception"]["values"][0];
+        assert_eq!(exception["type"], "OpenIdCallbackError");
+        messages.push(exception["value"].as_str().unwrap().to_owned());
+    }
+    messages.sort();
+    assert_eq!(messages, ["OpenID code exchange failed", "OpenID identity token rejected"]);
+}
+
+#[tokio::test]
 async fn catalog_and_profile_failures_reach_sentry_without_credentials_or_room_details() {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

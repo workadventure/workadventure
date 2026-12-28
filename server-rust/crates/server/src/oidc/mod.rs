@@ -25,6 +25,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
+use crate::error::{ApiError, ErrorReport};
 use crate::front::query_pairs;
 use crate::html::escape_html;
 use crate::jwt::{self, Claims};
@@ -318,8 +319,13 @@ fn sign_in_recovery() -> Response {
 }
 
 async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
-    let fail =
-        || (StatusCode::INTERNAL_SERVER_ERROR, "An error occurred while connecting to OpenID Provider").into_response();
+    // Provider errors may include URLs or token metadata. Only report fixed stage descriptions.
+    let fail = |message: &'static str| {
+        tracing::error!(message);
+        let response = (StatusCode::INTERNAL_SERVER_ERROR, "An error occurred while connecting to OpenID Provider");
+        ApiError::new(response.into_response(), ErrorReport::new("OpenIdCallbackError", message, "pusher.error"))
+            .into_response()
+    };
     let Some(play_uri) = cookie(&headers, "playUri").filter(|s| !s.is_empty()) else {
         return sign_in_recovery();
     };
@@ -368,7 +374,7 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     }
     let sealed = cookie(&headers, "code_verifier").and_then(|c| unseal(&state.config.secret_key, &c));
     let flow: Option<(String, String)> = sealed.and_then(|s| serde_json::from_str(&s).ok());
-    let Some(oidc) = state.oidc.as_ref() else { return fail() };
+    let Some(oidc) = state.oidc.as_ref() else { return fail("OpenID is not configured") };
     let Some((verifier, nonce)) = flow else { return sign_in_recovery() };
     // The state must come back, and be this browser's.
     let Some(expected) = cookie(&headers, "oidc_state").filter(|s| !s.is_empty()) else {
@@ -381,29 +387,17 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         return sign_in_recovery();
     };
     let Ok(p) = provider(&state).await else {
-        tracing::error!("OpenID callback: provider metadata unavailable");
-        return fail();
+        return fail("OpenID provider metadata unavailable");
     };
-    let (access_token, id_token, id_claims, refresh_token) = match exchange_code(&state, &p, &code, &verifier).await {
-        Ok((access, id_token, refresh)) => match verify_id_token(&state, &p, &id_token, &nonce).await {
-            Ok(claims) => (access, id_token, claims, refresh),
-            Err(e) => {
-                tracing::error!(error = %e, "OpenID id_token refused");
-                return fail();
-            }
-        },
-        Err(e) => {
-            tracing::error!(error = %e, "OpenID code exchange failed");
-            return fail();
-        }
+    let Ok((access_token, id_token, refresh_token)) = exchange_code(&state, &p, &code, &verifier).await else {
+        return fail("OpenID code exchange failed");
+    };
+    let Ok(id_claims) = verify_id_token(&state, &p, &id_token, &nonce).await else {
+        return fail("OpenID identity token rejected");
     };
     let matrix_local_part = id_claims["matrix_local_part"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-    let info = match userinfo(&state, &p, &access_token, Some(&play_uri)).await {
-        Ok(i) => i,
-        Err(e) => {
-            tracing::error!(error = %e, "OpenID userinfo failed");
-            return fail();
-        }
+    let Ok(info) = userinfo(&state, &p, &access_token, Some(&play_uri)).await else {
+        return fail("OpenID userinfo failed");
     };
     let text = |k: &str| info[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     let Some(email) = text("email").or_else(|| text("sub")) else {
@@ -443,7 +437,7 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         let Ok(pusher) = reqwest::Url::parse(&state.config.pusher_url) else {
-            return fail();
+            return fail("Invalid pusher URL for desktop sign-in");
         };
         let origin = pusher.origin().ascii_serialization();
         let Some(target) = desktop_auth_redirect(&callback, &[("origin", &origin), ("code", &code)]) else {
@@ -596,7 +590,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
                 .send()
                 .await;
             if let Err(e) = revoked {
-                tracing::warn!(error = %e, ?hint, "OpenID token revocation failed");
+                tracing::warn!(error = %e.without_url(), ?hint, "OpenID token revocation failed");
             }
         }
     }
