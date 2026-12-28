@@ -14,6 +14,27 @@ use crate::outbox::BatchTiming;
 pub(crate) const DEFAULT_FS_READS: usize = 100;
 
 #[derive(Clone)]
+pub(crate) struct AnalyticsSettings {
+    pub flush_interval: Option<Duration>,
+    pub timeout: Duration,
+    pub max_queue: usize,
+    pub max_batch: usize,
+}
+
+impl AnalyticsSettings {
+    fn load(env: &mut Env) -> Self {
+        let interval = env.number("ANALYTICS_FLUSH_INTERVAL_MS", 10_000);
+        let timeout = env.number("ANALYTICS_TIMEOUT_MS", 2_000);
+        Self {
+            flush_interval: (interval > 0).then(|| Duration::from_millis(interval)),
+            timeout: Duration::from_millis(if timeout == 0 { 2_000 } else { timeout }),
+            max_queue: env.number("ANALYTICS_MAX_QUEUE_SIZE", 10_000),
+            max_batch: env.number("ANALYTICS_MAX_BATCH_SIZE", 1_000),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Config {
     // --- HTTP ---
     /// SERVER_HTTP_PORT or PUSHER_HTTP_PORT: the single HTTP/WebSocket port.
@@ -25,6 +46,7 @@ pub struct Config {
     /// GRPC_BIND_HOST: bind host for the Room API gRPC server (default `[::]`, dual-stack).
     pub grpc_bind_host: std::net::IpAddr,
     pub drain_timeout_ms: u64,
+    pub(crate) analytics: AnalyticsSettings,
     pub allowed_cors_origin: String,
     pub enable_openapi_endpoint: bool,
     pub admin_url: Option<String>,
@@ -133,14 +155,23 @@ impl Env {
         })
     }
 
+    /// PositiveIntAsString accepts ASCII digits, including zero. An empty value uses the default.
     pub fn number<T: std::str::FromStr>(&mut self, name: &str, default: T) -> T {
-        match self.str(name) {
-            None => default,
-            Some(v) => v.trim().parse().unwrap_or_else(|_| {
-                self.errors.push(format!("{name}: expected a number, got {v:?}"));
-                default
-            }),
+        let Some(value) = self.str(name) else { return default };
+        if value.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(n) = value.parse()
+        {
+            return n;
         }
+        self.errors.push(format!("{name}: expected an integer in range using ASCII digits"));
+        default
+    }
+
+    fn budget_bytes(&mut self, name: &str) -> usize {
+        self.number::<usize>(name, 256).checked_mul(1024 * 1024).unwrap_or_else(|| {
+            self.errors.push(format!("{name}: memory budget exceeds the supported byte range"));
+            0
+        })
     }
 
     pub fn saturating_digits(&mut self, name: &str, default: u64) -> u64 {
@@ -418,6 +449,7 @@ impl Config {
             prometheus_token: env.str("PROMETHEUS_AUTHORIZATION_TOKEN"),
             room_api_port: env.number("ROOM_API_PORT", 50051),
             grpc_bind_host,
+            analytics: AnalyticsSettings::load(&mut env),
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
             allowed_cors_origin: env.str("ALLOWED_CORS_ORIGIN").unwrap_or_default(),
             enable_openapi_endpoint: env.bool("ENABLE_OPENAPI_ENDPOINT", false),
@@ -430,15 +462,15 @@ impl Config {
             ),
             batch,
             viewer_budget,
-            outbox_budget: env.number::<usize>("SERVER_OUTBOX_BUDGET_MB", 256) * 1024 * 1024,
-            resume_budget: env.number::<usize>("SERVER_RESUME_BUDGET_MB", 256) * 1024 * 1024,
+            outbox_budget: env.budget_bytes("SERVER_OUTBOX_BUDGET_MB"),
+            resume_budget: env.budget_bytes("SERVER_RESUME_BUDGET_MB"),
             resume_store_max_messages,
             admin_ws_max_backpressure_bytes: env
                 .saturating_digits("PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES", 1024 * 1024)
                 .min(tokio::sync::Semaphore::MAX_PERMITS as u64) as usize,
             resume_store_max_bytes,
-            minimum_distance: env.number("MINIMUM_DISTANCE", 64.0),
-            group_radius: env.number("GROUP_RADIUS", 48.0),
+            minimum_distance: env.number::<u64>("MINIMUM_DISTANCE", 64) as f64,
+            group_radius: env.number::<u64>("GROUP_RADIUS", 48) as f64,
             max_per_group: env.number("MAX_PER_GROUP", 4),
             cpu_overheat_threshold,
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
@@ -569,6 +601,43 @@ mod tests {
         assert_eq!(c.batch, BatchTiming::DEFAULT);
         assert_eq!(c.viewer_budget, None);
         assert_eq!(c.grpc_bind_host, std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED));
+    }
+
+    #[test]
+    fn integer_settings_reject_non_decimal_input_before_startup() {
+        for name in [
+            "ANALYTICS_FLUSH_INTERVAL_MS",
+            "ANALYTICS_TIMEOUT_MS",
+            "ANALYTICS_MAX_BATCH_SIZE",
+            "ANALYTICS_MAX_QUEUE_SIZE",
+            "DRAIN_TIMEOUT_MS",
+            "MINIMUM_DISTANCE",
+            "GROUP_RADIUS",
+            "MAX_PER_GROUP",
+            "PUSHER_HTTP_PORT",
+            "PUSHER_WS_PORT",
+            "REDIS_PORT",
+            "SOCKET_IDLE_TIMER",
+            "CLIENT_DISCONNECTION_RETENTION_MS",
+            "MAX_SIMULTANEOUS_FS_READS",
+            "CPU_OVERHEAT_THRESHOLD",
+        ] {
+            let load = |value: &str| Config::load(env(&[("SECRET_KEY", "s"), (name, value)]));
+            for value in ["-1", "+5", " 5", "5 ", "1.5", "NaN", "1e4", "９"] {
+                assert!(load(value).is_err_and(|errors| errors.iter().any(|e| e.contains(name))), "{name}={value}");
+            }
+            assert!(load("").is_ok(), "{name}");
+            assert!(load("005").is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn queue_memory_limits_reject_overflow_when_converted_to_bytes() {
+        for name in ["SERVER_OUTBOX_BUDGET_MB", "SERVER_RESUME_BUDGET_MB"] {
+            let too_large = (usize::MAX / (1024 * 1024) + 1).to_string();
+            let result = Config::load(env(&[("SECRET_KEY", "s"), (name, &too_large)]));
+            assert!(result.is_err_and(|errors| errors.iter().any(|e| e.contains(name))));
+        }
     }
 
     #[test]

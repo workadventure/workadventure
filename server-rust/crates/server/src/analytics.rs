@@ -79,12 +79,6 @@ fn jitter_ms() -> u64 {
     50 + u64::from(nanos) % 201
 }
 
-fn flush_interval(config: &Config) -> Option<Duration> {
-    let every =
-        config.raw.get("ANALYTICS_FLUSH_INTERVAL_MS").and_then(|value| value.parse::<i64>().ok()).unwrap_or(10_000);
-    (every > 0).then(|| Duration::from_millis(every as u64))
-}
-
 impl Analytics {
     pub fn new(config: &Config, admin: &AdminApi, http: reqwest::Client) -> Option<Arc<Self>> {
         if admin.base.is_empty() || admin.token.is_empty() {
@@ -108,19 +102,8 @@ impl Analytics {
         };
         let backend = queue(format!("back:{}", host.unwrap_or("back")), Duration::from_secs(2), 10_000, 1_000);
         let pusher = admin.has("api/analytics/events-batch").then(|| {
-            let limit = |key: &str, default: usize| config.raw.get(key).and_then(|v| v.parse().ok()).unwrap_or(default);
-            let timeout_ms = config
-                .raw
-                .get("ANALYTICS_TIMEOUT_MS")
-                .and_then(|value| value.parse().ok())
-                .filter(|value| *value > 0)
-                .unwrap_or(2_000);
-            queue(
-                host.unwrap_or("pusher").to_owned(),
-                Duration::from_millis(timeout_ms),
-                limit("ANALYTICS_MAX_QUEUE_SIZE", 10_000),
-                limit("ANALYTICS_MAX_BATCH_SIZE", 1_000),
-            )
+            let settings = &config.analytics;
+            queue(host.unwrap_or("pusher").to_owned(), settings.timeout, settings.max_queue, settings.max_batch)
         });
         Some(Arc::new(Self { pusher, backend }))
     }
@@ -131,7 +114,7 @@ impl Analytics {
 
     pub fn spawn(&self, config: &Config) {
         self.backend.spawn(Duration::from_secs(10));
-        if let (Some(pusher), Some(interval)) = (&self.pusher, flush_interval(config)) {
+        if let (Some(pusher), Some(interval)) = (&self.pusher, config.analytics.flush_interval) {
             pusher.spawn(interval);
         }
     }
@@ -747,12 +730,19 @@ mod tests {
     }
 
     #[test]
-    fn non_positive_analytics_flush_intervals_disable_the_timer() {
-        for value in ["0", "-1", "-10"] {
-            let config = test_config(&[("ANALYTICS_FLUSH_INTERVAL_MS", value)]);
-            assert_eq!(flush_interval(&config), None, "interval {value}");
-        }
-        assert_eq!(flush_interval(&test_config(&[])), Some(Duration::from_secs(10)));
+    fn zero_disables_periodic_flush_and_empty_settings_keep_defaults() {
+        let disabled = test_config(&[("ANALYTICS_FLUSH_INTERVAL_MS", "0")]);
+        assert_eq!(disabled.analytics.flush_interval, None);
+        let config = test_config(&[
+            ("ANALYTICS_FLUSH_INTERVAL_MS", ""),
+            ("ANALYTICS_TIMEOUT_MS", ""),
+            ("ANALYTICS_MAX_QUEUE_SIZE", ""),
+            ("ANALYTICS_MAX_BATCH_SIZE", ""),
+        ]);
+        assert_eq!(config.analytics.flush_interval, Some(Duration::from_secs(10)));
+        assert_eq!(config.analytics.timeout, Duration::from_secs(2));
+        assert_eq!(config.analytics.max_queue, 10_000);
+        assert_eq!(config.analytics.max_batch, 1_000);
     }
 
     #[test]
