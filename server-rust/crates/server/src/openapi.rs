@@ -1,6 +1,8 @@
 //! The OpenAPI documentation (ENABLE_OPENAPI_ENDPOINT): the pusher's documents, generated from its sources by
-//! tools/gen-openapi.sh and embedded, and the Swagger UI page. The UI's scripts come from a pinned copy of
-//! swagger-ui-dist on a CDN (the pusher serves them from its node_modules, which this image does not have).
+//! tools/gen-openapi.sh and embedded alongside the pusher's Swagger UI distribution.
+
+use axum::body::Bytes;
+use std::io::Read;
 
 use axum::Router;
 use axum::extract::State;
@@ -12,16 +14,49 @@ use crate::AppState;
 
 const PUSHER: &str = include_str!("../openapi/pusher.json");
 const ADMIN: &str = include_str!("../openapi/admin.json");
-const UI: &str = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.6";
+// Inflate once when the documentation routes are enabled. Clients need no Brotli support.
+fn unpack(data: &[u8]) -> Bytes {
+    let mut bytes = Vec::new();
+    brotli::Decompressor::new(data, 4096).read_to_end(&mut bytes).expect("embedded Swagger UI asset");
+    bytes.into()
+}
 
 pub fn routes(state: &AppState) -> Router<AppState> {
     if !state.config.enable_openapi_endpoint {
         return Router::new();
     }
-    Router::new()
+    let mut router = Router::new()
         .route("/openapi/pusher", get(|| async { json(PUSHER.to_owned()) }))
         .route("/openapi/admin", get(admin))
         .route("/swagger-ui/", get(ui))
+        .route("/swagger-ui/index.html", get(ui));
+    macro_rules! asset {
+        (@route $name:literal, $mime:literal, $bytes:expr) => {{
+            let bytes: Bytes = $bytes;
+            router = router.route(concat!("/swagger-ui/", $name), get(move || async move {
+                ([(header::CONTENT_TYPE, $mime)], bytes)
+            }));
+        }};
+        ($name:literal, $mime:literal) => {
+            asset!(@route $name, $mime, Bytes::from_static(include_bytes!(concat!("../openapi/ui/", $name))))
+        };
+        ($name:literal, $mime:literal, compressed) => {
+            asset!(@route $name, $mime, unpack(include_bytes!(concat!("../openapi/ui/", $name, ".br"))))
+        };
+    }
+    asset!("swagger-ui-bundle.js", "text/javascript", compressed);
+    asset!("swagger-ui-standalone-preset.js", "text/javascript", compressed);
+    asset!("swagger-ui.css", "text/css", compressed);
+    asset!("index.css", "text/css");
+    asset!("favicon-16x16.png", "image/png");
+    asset!("favicon-32x32.png", "image/png");
+    asset!("oauth2-redirect.html", "text/html");
+    asset!("oauth2-redirect.js", "text/javascript");
+    asset!("swagger-ui-bundle.js.LICENSE.txt", "text/plain");
+    asset!("swagger-ui-standalone-preset.js.LICENSE.txt", "text/plain");
+    asset!("LICENSE", "text/plain");
+    asset!("NOTICE", "text/plain");
+    router
 }
 
 fn json(body: String) -> Response {
@@ -46,18 +81,21 @@ async fn ui() -> Html<String> {
 <head>
 <meta charset="UTF-8">
 <title>Swagger UI</title>
-<link rel="stylesheet" href="{UI}/swagger-ui.css">
-<link rel="icon" type="image/png" href="{UI}/favicon-32x32.png" sizes="32x32">
+<link rel="stylesheet" href="./swagger-ui.css">
+<link rel="stylesheet" href="./index.css">
+<link rel="icon" type="image/png" href="./favicon-16x16.png" sizes="16x16">
+<link rel="icon" type="image/png" href="./favicon-32x32.png" sizes="32x32">
 </head>
 <body>
 <div id="swagger-ui"></div>
-<script src="{UI}/swagger-ui-bundle.js" charset="UTF-8"></script>
-<script src="{UI}/swagger-ui-standalone-preset.js" charset="UTF-8"></script>
+<script src="./swagger-ui-bundle.js" charset="UTF-8"></script>
+<script src="./swagger-ui-standalone-preset.js" charset="UTF-8"></script>
 <script charset="UTF-8">window.onload = function() {{
     window.ui = SwaggerUIBundle({{
         urls: {urls}, "urls.primaryName": "Pusher -> Admin",
         dom_id: '#swagger-ui',
         deepLinking: true,
+        validatorUrl: null,
         presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
         plugins: [SwaggerUIBundle.plugins.DownloadUrl],
         layout: "StandaloneLayout"

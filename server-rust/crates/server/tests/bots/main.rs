@@ -11,6 +11,7 @@ mod map_digest;
 mod map_edits;
 mod meetings;
 mod movement;
+mod openapi;
 mod recording;
 mod s3_maps;
 mod spaces;
