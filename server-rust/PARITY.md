@@ -321,6 +321,11 @@ a distance check for former followers. In `a_departing_leader_ends_distant_audio
 three WebSocket clients share a bubble. The two distant clients receive requests to leave
 the same audio space after the leader disconnects, without moving again.
 
+Quota history survives reconnects while the room stays loaded. On a non-admin
+request, both servers sweep expired sender histories at most once per ten
+minutes. The requesting sender's rolling limit is checked on every request,
+including between sweeps. Expiring the quota does not dismiss a visible invitation.
+
 Each invitation gets a server-generated `invitationId` shared across the recipient's tabs.
 The popup and desktop mini window return that ID. A response consumes the matching invitation
 once, so a delayed click or close cannot dismiss a newer invitation from the same sender.

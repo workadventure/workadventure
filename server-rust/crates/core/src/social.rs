@@ -130,6 +130,7 @@ pub struct Invitations {
     visible: HashMap<UserId, Invitation>,
     /// sender uuid -> (when, receiver uuid), oldest first.
     sent: HashMap<String, VecDeque<(u64, String)>>,
+    last_sweep_ms: u64,
 }
 
 impl Invitations {
@@ -162,8 +163,14 @@ impl Invitations {
 
     /// Count only accepted sends. Match InviteManager's limits across all tabs in the room.
     pub fn try_send(&mut self, now_ms: u64, sender: &str, receiver: &str) -> bool {
+        let recent = |at| now_ms.saturating_sub(at) < INVITATION_WINDOW_MS;
+        // A sender may never return. Bound room history without scanning every sender on each request.
+        if !recent(self.last_sweep_ms) {
+            self.sent.retain(|_, log| log.back().is_some_and(|(at, _)| recent(*at)));
+            self.last_sweep_ms = now_ms;
+        }
         let log = self.sent.entry(sender.to_owned()).or_default();
-        while log.front().is_some_and(|(at, _)| now_ms.saturating_sub(*at) >= INVITATION_WINDOW_MS) {
+        while log.front().is_some_and(|(at, _)| !recent(*at)) {
             log.pop_front();
         }
         let to_one = log.iter().filter(|(_, r)| r == receiver).count();
@@ -243,6 +250,23 @@ mod tests {
         assert!(invites.dismiss_from(3, &[1], Some("old")).is_none());
         assert!(invites.dismiss_from(2, &[5], Some("replacement")).is_some());
         assert!(invites.left(1).is_empty());
+    }
+
+    #[test]
+    fn invitation_quota_reclaims_idle_senders_without_resetting_recent_limits() {
+        let mut invitations = Invitations::default();
+        for n in 0..100 {
+            assert!(invitations.try_send(0, &n.to_string(), "bob"));
+        }
+        for _ in 0..3 {
+            assert!(invitations.try_send(1, "alice", "bob"));
+        }
+        assert!(invitations.try_send(INVITATION_WINDOW_MS, "carol", "bob"));
+        assert_eq!(invitations.sent.len(), 2);
+        assert!(!invitations.try_send(INVITATION_WINDOW_MS, "alice", "bob"));
+        assert!(invitations.try_send(INVITATION_WINDOW_MS + 1, "alice", "bob"));
+        assert!(invitations.try_send(2 * INVITATION_WINDOW_MS + 1, "dave", "bob"));
+        assert_eq!(invitations.sent.len(), 1);
     }
 
     #[test]
