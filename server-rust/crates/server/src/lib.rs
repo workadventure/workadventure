@@ -156,9 +156,23 @@ impl AppState {
         }
     }
 
+    pub(crate) fn spawn_recording_task(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let guard = self.recording_shutdown.subscribe();
+        tokio::spawn(async move {
+            task.await;
+            drop(guard);
+        });
+    }
+
     /// Wake finalizers already waiting for LiveKit and include spaces still closing their meetings.
     pub async fn drain_recordings(&self) {
+        self.drain_recordings_after(std::future::ready(())).await;
+    }
+
+    /// In-flight HTTP handlers can still accept final recording webhooks.
+    pub async fn drain_recordings_after(&self, listeners: impl Future) {
         self.recording_shutdown.send_replace(true);
+        listeners.await;
         self.recording_shutdown.closed().await;
     }
 

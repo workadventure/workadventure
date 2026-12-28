@@ -162,7 +162,7 @@ async fn serve(config: Config) {
         if let Err(error) = cpu_task.await {
             tracing::warn!(%error, "CPU monitor failed");
         }
-        tokio::join!(state.drain_recordings(), servers.join_all());
+        state.drain_recordings_after(servers.join_all()).await;
     };
     drain_on_shutdown(
         observability_task,

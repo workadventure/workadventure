@@ -352,8 +352,9 @@ mod tests {
             post(move |axum::Json(event): axum::Json<serde_json::Value>| {
                 let event_tx = event_tx.clone();
                 async move {
-                    let _ = event_tx.send(event).await;
-                    StatusCode::ACCEPTED
+                    let (ack, response) = tokio::sync::oneshot::channel();
+                    event_tx.send((event, ack)).await.unwrap();
+                    response.await.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
                 }
             }),
         );
@@ -430,10 +431,15 @@ mod tests {
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
         assert_eq!(state.recording_webhooks.len(), 1);
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/webhook+json; charset=utf-8"));
+        use futures_util::FutureExt;
+        let (done, listener) = tokio::sync::oneshot::channel();
+        let mut drain = std::pin::pin!(state_after_webhook.drain_recordings_after(listener));
+        assert!(drain.as_mut().now_or_never().is_none());
         let response = egress_webhook(State(state), headers, query(), axum::body::Bytes::from_static(BODY)).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
-        let event = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+        done.send(()).unwrap();
+        let (event, ack) = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
             .await
             .expect("the admin should receive the completed recording event")
             .expect("the admin event channel should remain open");
@@ -447,6 +453,13 @@ mod tests {
             Ok(EgressChange::Ignored)
         ));
 
+        ack.send(StatusCode::SERVICE_UNAVAILABLE).unwrap();
+        let (retry, ack) = tokio::time::timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert_eq!(retry, event);
+        assert!(drain.as_mut().now_or_never().is_none());
+        ack.send(StatusCode::ACCEPTED).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), drain).await.unwrap();
+        assert!(event_rx.try_recv().is_err());
         let _ = shutdown.send(());
         admin_server.await.unwrap();
     }

@@ -323,7 +323,7 @@ pub(crate) fn recording_webhook(
     let recording = pending.remove().recording;
     if let Some(admin) = app.admin.clone().filter(|a| a.has("api/recordings/events")) {
         let event = recording_event(&recording, id, info);
-        tokio::spawn(async move {
+        app.spawn_recording_task(async move {
             admin.recording_ended(event).await;
         });
     }
