@@ -458,6 +458,8 @@ struct RoomActor {
     vars_loaded: std::time::Instant,
     map_reload: JoinSet<VariableReload>,
     retries: Vec<(variables::VariableSource, String, String)>,
+    // A standalone save would otherwise drop the last strong handle before a follow-up read.
+    api_hold: Option<(RoomHandle, tokio::time::Instant)>,
     var_listeners: Listeners<String>,
     event_listeners: Listeners<EventData>,
     variables: AreaVariables,
@@ -534,6 +536,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         vars_loaded,
         map_reload,
         retries,
+        api_hold: None,
         var_listeners,
         event_listeners,
         variables,
@@ -560,8 +563,13 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
             }
         };
         tokio::pin!(viewer_timer);
+        let api_deadline = a.api_hold.as_ref().map(|(_, deadline)| *deadline);
         let refresh_in_flight = a.refresh_task.is_some();
         let cmd = tokio::select! {
+            _ = async { tokio::time::sleep_until(api_deadline.expect("active Room API hold")).await }, if api_deadline.is_some() => {
+                a.api_hold = None;
+                continue;
+            }
             cmd = mailbox.recv() => match cmd {
                 Some(cmd) => cmd,
                 None => break,
@@ -606,6 +614,13 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 continue;
             }
         };
+        if matches!(
+            cmd,
+            RoomCmd::Join { .. } | RoomCmd::Api(RoomApiCmd::ListenVariable { .. } | RoomApiCmd::ListenEvent { .. })
+        ) {
+            // A session or subscription owns the room from here on.
+            a.api_hold = None;
+        }
         a.handle(cmd).await;
         a.metrics();
     }
@@ -1044,6 +1059,7 @@ mod refresh_load_tests {
             vars_loaded: std::time::Instant::now(),
             map_reload: JoinSet::new(),
             retries: Vec::new(),
+            api_hold: None,
             var_listeners: Listeners::default(),
             event_listeners: Listeners::default(),
             variables: AreaVariables::default(),

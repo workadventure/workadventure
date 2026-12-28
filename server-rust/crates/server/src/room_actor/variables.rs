@@ -74,7 +74,18 @@ impl RoomActor {
             writer,
             name,
             value,
-        )
+        )?;
+        let retention = self.app.config.client_disconnection_retention;
+        if matches!(source, VariableSource::Api(_))
+            && !retention.is_zero()
+            && self.sessions.is_empty()
+            && self.var_listeners.by_name.is_empty()
+            && self.event_listeners.by_name.is_empty()
+            && let Some(room) = self.registry.get(&self.url)
+        {
+            self.api_hold = Some((room, tokio::time::Instant::now() + retention));
+        }
+        Ok(())
     }
 }
 

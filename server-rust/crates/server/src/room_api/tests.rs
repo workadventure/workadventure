@@ -8,11 +8,20 @@ const ROOM: &str = "http://play.test/~/maps/room-api.wam";
 const WAIT: Duration = Duration::from_secs(5);
 
 fn server() -> Api {
+    server_with_retention("30000")
+}
+
+fn server_with_retention(retention: &str) -> Api {
     let config = Config::load(Env::new(
-        [("SECRET_KEY", "test"), ("ROOM_API_SECRET_KEY", "fixture"), ("FRONT_URL", "http://play.test/")]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+        [
+            ("SECRET_KEY", "test"),
+            ("ROOM_API_SECRET_KEY", "fixture"),
+            ("CLIENT_DISCONNECTION_RETENTION_MS", retention),
+            ("FRONT_URL", "http://play.test/"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect(),
     ))
     .unwrap();
     Api { state: AppState::new(config) }
@@ -127,4 +136,29 @@ async fn listener_authorization_runs_before_creating_a_room() {
     };
     assert_eq!(error.code(), tonic::Code::PermissionDenied);
     assert_eq!(server.state.rooms.count(), 0);
+}
+
+#[tokio::test]
+async fn standalone_save_survives_the_rpc_and_releases_the_idle_room() {
+    let server = server_with_retention("500");
+    let value = wire::json_to(&json!("saved"));
+    server
+        .save_variable(request(api::SaveVariableRequest {
+            name: "score".into(),
+            room: ROOM.into(),
+            value: Some(value.clone()),
+        }))
+        .await
+        .unwrap();
+    let read =
+        server.read_variable(request(api::VariableRequest { room: ROOM.into(), name: "score".into() })).await.unwrap();
+    assert_eq!(read.into_inner(), value);
+
+    timeout(WAIT, async {
+        while server.state.rooms.count() != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("an idle RPC-only room must be released");
 }
