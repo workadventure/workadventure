@@ -1219,6 +1219,43 @@ async fn serve_livekit_admin(credentials: axum::routing::MethodRouter, config: C
     serve(router(state)).await
 }
 
+async fn serve_world_with_recording_bucket(host: String, auto_recording: bool) -> String {
+    let credentials = get(move || {
+        let host = host.clone();
+        async move {
+            Json(json!({
+                "livekitHost": host,
+                "livekitApiKey": "devkey", "livekitApiSecret": "secret",
+                "maxUsersForWebrtc": 4, "autoRecording": auto_recording
+            }))
+        }
+    });
+    let config = Config::load(Env::new(
+        [("SECRET_KEY".into(), "test".into()), ("LIVEKIT_RECORDING_S3_BUCKET".into(), "rec".into())].into(),
+    ))
+    .unwrap();
+    serve_livekit_admin(credentials, config).await
+}
+
+#[tokio::test]
+async fn the_recording_bucket_alone_does_not_switch_an_unrecorded_world_to_livekit() {
+    use crate::harness::{MEDIA, private_event};
+    use pb::private_space_event::Event;
+
+    let endpoint = serve_world_with_recording_bucket(mock_livekit().await, false).await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
+    let id = alice.join_space("unrecorded", &MEDIA).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let strategy = inbox
+        .expect(WAIT, |m| match private_event(m) {
+            Some((_, Event::SwitchMessage(s))) => Some(s.strategy.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(strategy, "WEBRTC");
+}
+
 #[tokio::test]
 #[ignore = "requires disposable LiveKit and synthetic AWS credentials from check-services.sh"]
 async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configured() {
@@ -1226,18 +1263,7 @@ async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configu
     use pb::private_space_event::Event;
 
     let port: u16 = std::env::var("WA_TEST_LIVEKIT_PORT").unwrap().parse().unwrap();
-    let credentials = get(move || async move {
-        Json(json!({
-            "livekitHost": format!("http://127.0.0.1:{port}"),
-            "livekitApiKey": "devkey", "livekitApiSecret": "secret",
-            "maxUsersForWebrtc": 4, "autoRecording": true
-        }))
-    });
-    let config = Config::load(Env::new(
-        [("SECRET_KEY".into(), "test".into()), ("LIVEKIT_RECORDING_S3_BUCKET".into(), "rec".into())].into(),
-    ))
-    .unwrap();
-    let endpoint = serve_livekit_admin(credentials, config).await;
+    let endpoint = serve_world_with_recording_bucket(format!("http://127.0.0.1:{port}"), true).await;
     let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
     let name = format!("recorded-{}", uuid::Uuid::new_v4());
     let id = alice.join_space(&name, &MEDIA).await.unwrap();
