@@ -788,9 +788,12 @@ impl RoomActor {
             }
             return;
         }
-        let commands = self.map.as_ref().map_or_else(Vec::new, |m| {
-            let latest = m.wam.as_ref().and_then(Wam::last_command_id);
-            m.history.after(session.info.last_command_id.as_deref(), latest).into_iter().cloned().collect()
+        let commands = self.map.as_mut().map_or_else(Vec::new, |m| {
+            m.history
+                .after(SystemClock.monotonic_ms(), session.info.last_command_id.as_deref())
+                .into_iter()
+                .cloned()
+                .collect()
         });
         session.push(wire::direct(pb::server_to_client_message::Message::RoomConnectedMessage(
             pb::RoomConnectedMessage {

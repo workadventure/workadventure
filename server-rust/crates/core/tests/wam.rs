@@ -121,13 +121,15 @@ fn a_late_client_gets_the_commands_its_file_misses() {
     for (i, id) in ["a", "b", "c"].into_iter().enumerate() {
         h.push(1_000 * i as u64, id.to_owned(), id);
     }
-    assert_eq!(h.after(Some("c"), Some("c")), Vec::<&&str>::new());
-    assert_eq!(h.after(Some("a"), Some("c")), vec![&"b", &"c"]);
-    assert_eq!(h.after(Some("gone"), Some("c")), vec![&"a", &"b", &"c"]);
-    assert_eq!(h.after(None, Some("c")).len(), 3);
-    // Older than 30 s: forgotten.
+    assert_eq!(h.after(2000, Some("c")), Vec::<&&str>::new());
+    assert_eq!(h.after(2000, Some("a")), vec![&"b", &"c"]);
+    assert_eq!(h.after(2000, Some("gone")), vec![&"a", &"b", &"c"]);
+    assert_eq!(h.after(2000, None).len(), 3);
+    // The idle room receives no command between reads.
+    assert_eq!(h.after(30_000, None), vec![&"b", &"c"]);
+    assert!(h.after(32_001, Some("gone")).is_empty());
     h.push(40_000, "d".into(), "d");
-    assert_eq!(h.after(None, Some("d")), vec![&"d"]);
+    assert_eq!(h.after(40_000, None), vec![&"d"]);
 }
 
 // The space of a meeting room is slugifyJitsiRoomName(roomName, roomUrl) (the property id for an unnamed room), and

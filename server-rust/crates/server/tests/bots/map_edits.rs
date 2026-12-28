@@ -158,6 +158,17 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
     });
     assert!(owner.is_some_and(|o| !o.is_empty()));
     assert!(dir.join("assets/entities/lamp.png").exists());
+    // The asset upload advances the replay cursor even though it does not rewrite the WAM.
+    let upload = pb::UploadEntityMessage {
+        file: vec![4, 5, 6].into(),
+        id: "entity-2".into(),
+        name: "Desk".into(),
+        image_path: "desk.png".into(),
+        ..Default::default()
+    };
+    alice.send(edit("cmd-desk", E::UploadEntityMessage(upload))).await.unwrap();
+    let echoed = ib.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == "cmd-desk").cloned()).await.unwrap();
+    assert_eq!(replay_edits(&server, room, Some("cmd-area")).await, [echoed]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -381,7 +392,7 @@ async fn an_update_to_a_missing_area_is_not_replayed_or_call_its_resource_url() 
     assert!(refusal.ends_with("is not allowed to edit the map"), "unexpected refusal: {refusal}");
     assert!(calls.lock().is_empty(), "external resource calls: {:?}", *calls.lock());
 
-    let replayed = replay_edits(&server, room).await;
+    let replayed = replay_edits(&server, room, None).await;
     assert!(
         replayed.iter().all(|command| command.id != "cmd-missing-area"),
         "a refused missing-area edit must not appear in replay history"
@@ -1369,7 +1380,7 @@ async fn file_writes_share_named_routes_and_decode_only_within_segments() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-async fn replay_edits(server: &str, room: &str) -> Vec<pb::EditMapCommandMessage> {
+async fn replay_edits(server: &str, room: &str, known: Option<&str>) -> Vec<pb::EditMapCommandMessage> {
     use futures_util::StreamExt;
     use prost::Message as _;
     use tokio_tungstenite::connect_async;
@@ -1390,6 +1401,9 @@ async fn replay_edits(server: &str, room: &str) -> Vec<pb::EditMapCommandMessage
         .append_pair("microphoneState", "false")
         .append_pair("tabId", "missing-area-replay-tab")
         .append_pair("connectionId", "missing-area-replay-connection");
+    if let Some(id) = known {
+        query.append_pair("lastCommandId", id);
+    }
     let url = format!("{}/ws/room?{}", server.replacen("http", "ws", 1), query.finish());
     let mut request = url.into_client_request().unwrap();
     request
@@ -1460,7 +1474,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         expected.push(command);
     }
     assert!(calls.lock().is_empty());
-    assert_eq!(replay_edits(&server, room).await, expected);
+    assert_eq!(replay_edits(&server, room, None).await, expected);
     tokio::time::timeout(WAIT, async {
         loop {
             let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

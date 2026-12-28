@@ -482,7 +482,7 @@ impl MapFile {
             claim.commit();
             self.saves.send_replace(Some((self.generation, self.revision, wam.to_json())));
         }
-        self.history.push(SystemClock.now_ms(), command.id.clone(), command.clone());
+        self.history.push(SystemClock.monotonic_ms(), command.id.clone(), command.clone());
         Ok(command)
     }
 

@@ -685,9 +685,7 @@ impl<T> Default for History<T> {
 
 impl<T> History<T> {
     pub fn push(&mut self, now_ms: u64, id: String, item: T) {
-        while self.items.front().is_some_and(|(at, _, _)| now_ms.saturating_sub(*at) > HISTORY_MS) {
-            self.items.pop_front();
-        }
+        self.expire(now_ms);
         self.items.push_back((now_ms, id, item));
     }
 
@@ -695,13 +693,17 @@ impl<T> History<T> {
         self.items.clear();
     }
 
-    /// What a client that loaded the file at `known` misses (MapsManager.getCommandsNewerThan): nothing if it
-    /// has the latest, what follows its command if it is still here, else everything kept.
-    pub fn after(&self, known: Option<&str>, latest: Option<&str>) -> Vec<&T> {
-        if known.is_some() && known == latest {
-            return Vec::new();
+    fn expire(&mut self, now_ms: u64) {
+        while self.items.front().is_some_and(|(at, _, _)| now_ms.saturating_sub(*at) >= HISTORY_MS) {
+            self.items.pop_front();
         }
-        let start = known.and_then(|k| self.items.iter().position(|(_, id, _)| id == k)).map_or(0, |i| i + 1);
+    }
+
+    /// The queue includes asset edits that do not change the WAM's lastCommandId.
+    /// Replay everything still retained when the client's cursor has expired.
+    pub fn after(&mut self, now_ms: u64, known: Option<&str>) -> Vec<&T> {
+        self.expire(now_ms);
+        let start = known.and_then(|k| self.items.iter().rposition(|(_, id, _)| id == k)).map_or(0, |i| i + 1);
         self.items.iter().skip(start).map(|(_, _, t)| t).collect()
     }
 }
