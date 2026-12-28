@@ -20,8 +20,11 @@ export class UpdateEntityMapStorageCommand extends UpdateEntityCommand {
     }
 
     public async execute(): Promise<WAMFileFormat | undefined> {
+        const newProperties = this.newConfig.properties;
+        if (newProperties === undefined) {
+            return super.execute();
+        }
         const oldProperties = this.oldConfig.properties ?? [];
-        const newProperties = this.newConfig.properties ?? [];
 
         const oldById = new Map(oldProperties.map((property) => [property.id, property]));
         const newById = new Map(newProperties.map((property) => [property.id, property]));

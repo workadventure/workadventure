@@ -284,12 +284,10 @@ const mapStorageServer: MapStorageServer = {
                     case "modifyEntityMessage": {
                         const message = editMapMessage.modifyEntityMessage;
 
-                        // NOTE: protobuf does not distinguish between null and empty array, we cannot create optional repeated value.
-                        //       Because of that, we send additional "modifyProperties" flag set properties value as "undefined" so they won't get erased
-                        //       by [] value which was supposed to be null.
+                        // Only an explicit property edit can clear attachments. Protobuf sends [] for omitted lists.
                         const dataToModify: Partial<WAMEntityData> = structuredClone(message);
                         if (!message.modifyProperties) {
-                            dataToModify.properties = undefined;
+                            delete dataToModify.properties;
                         }
                         const entity = wamFile.getGameMapEntities().getEntity(message.id);
                         if (entity) {
@@ -308,6 +306,10 @@ const mapStorageServer: MapStorageServer = {
                                     mapUrl.hostname,
                                 ),
                             );
+                            if (message.modifyProperties) {
+                                // Both the echo and replay must use the links assigned by file hooks.
+                                message.properties = structuredClone(entity.properties ?? []);
+                            }
                         } else {
                             console.info(`[${new Date().toISOString()}] Could not find entity with id: ${message.id}`);
                         }

@@ -19,6 +19,8 @@ vi.hoisted(() => {
 
 import { entitiesManager } from "../EntitiesManager";
 import { fileSystem } from "../fileSystem";
+import { FileModule } from "../Modules/FileModule";
+import { hookManager } from "../Modules/HookManager";
 import { mapPathUsingUrl } from "../Services/PathMapper";
 import { mapsManager } from "../MapsManager";
 import { mapStorageServer } from "../MapStorageServer";
@@ -145,9 +147,19 @@ const uploadEntity: EditMapMessage = {
 };
 
 describe("MapStorageServer entity edit permissions", () => {
+    new FileModule().init(hookManager);
+    const document = {
+        id: "copy",
+        type: "openFile",
+        name: "agenda.pdf",
+        link: "https://play.test/private/files/agenda-original.pdf",
+        newTab: false,
+        hideUrl: false,
+    } as const;
+
     beforeEach(() => {
         wamFile = new WamFile(makeWam());
-        vi.spyOn(mapsManager, "getOrLoadWamFile").mockResolvedValue(wamFile);
+        vi.spyOn(mapsManager, "getOrLoadWamFile").mockImplementation(() => Promise.resolve(wamFile));
         // Run the command without the auto-save timers and the map cache of the real executeCommand.
         vi.spyOn(mapsManager, "executeCommand").mockImplementation(async (_key, _domain, command) => {
             await command.execute();
@@ -202,6 +214,71 @@ describe("MapStorageServer entity edit permissions", () => {
 
         it("refuses a zone editor moving an entity out of their zone", async () => {
             await expectRefused(ZONE_EDITOR, modifyEntity("inside", 640, 640));
+        });
+
+        it("keeps area attachments when moving the area without editing its properties", async () => {
+            const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
+            const wam = makeWam();
+            wam.areas[0].properties.push(document);
+            wamFile = new WamFile(wam);
+            await expectAccepted(
+                { ...VISITOR, userCanEdit: true },
+                {
+                    $case: "modifyAreaMessage",
+                    modifyAreaMessage: { id: "zone", x: 12, properties: [] },
+                },
+            );
+            expect(remove).not.toHaveBeenCalled();
+            expect(wamFile.getWam().areas[0].properties).toContainEqual(document);
+        });
+
+        it("keeps attachments when moving an entity", async () => {
+            const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
+            wamFile.getWam().entities.inside.properties = [document];
+            await expectAccepted(ZONE_EDITOR, modifyEntity("inside", 96, 96));
+            expect(remove).not.toHaveBeenCalled();
+            expect(wamFile.getWam().entities.inside.properties).toEqual([document]);
+        });
+
+        it("deletes attachments when explicitly clearing entity properties", async () => {
+            const remove = vi.spyOn(fileSystem, "deleteFiles").mockResolvedValue();
+            wamFile.getWam().entities.inside.properties = [document];
+            await expectAccepted(ZONE_EDITOR, {
+                $case: "modifyEntityMessage",
+                modifyEntityMessage: {
+                    id: "inside",
+                    x: 96,
+                    y: 96,
+                    width: 32,
+                    height: 32,
+                    properties: [],
+                    modifyProperties: true,
+                },
+            });
+            expect(remove).toHaveBeenCalledOnce();
+            expect(wamFile.getWam().entities.inside.properties).toEqual([]);
+        });
+
+        it("echoes and queues the copied attachment link stored on the entity", async () => {
+            const copy = vi.spyOn(fileSystem, "copy").mockResolvedValue();
+            const response = await send(ZONE_EDITOR, {
+                $case: "modifyEntityMessage",
+                modifyEntityMessage: {
+                    id: "inside",
+                    x: 32,
+                    y: 32,
+                    width: 32,
+                    height: 32,
+                    properties: [document],
+                    modifyProperties: true,
+                },
+            });
+            expect(copy).toHaveBeenCalledOnce();
+            const stored = [{ ...document, link: "https://play.test/private/files/agenda-copy.pdf" }];
+            expect(wamFile.getWam().entities.inside.properties).toEqual(stored);
+            const echo = response.editMapMessage?.message;
+            expect(echo?.$case === "modifyEntityMessage" && echo.modifyEntityMessage.properties).toEqual(stored);
+            expect(addCommandToQueue).toHaveBeenCalledWith(expect.any(String), response);
         });
 
         it("lets a zone editor move an entity inside their zone", async () => {
