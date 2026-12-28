@@ -8,33 +8,45 @@ use wa_proto::messages as pb;
 use crate::config::Config;
 use crate::s3::{Bucket, Object};
 
-/// `(recording|thumbnail)-YYYY-MM-DDTHH:MM:SS`: the kind and the time.
-fn stamp(name: &str) -> Option<(&'static str, &str)> {
-    for kind in ["recording", "thumbnail"] {
-        if let Some(i) = name.find(&format!("{kind}-")) {
-            let ts = name.get(i + kind.len() + 1..i + kind.len() + 20)?;
-            let shape = ts.bytes().enumerate().all(|(j, b)| match j {
-                4 | 7 => b == b'-',
-                10 => b == b'T',
-                13 | 16 => b == b':',
-                _ => b.is_ascii_digit(),
-            });
-            if shape {
-                return Some((kind, ts));
-            }
-        }
+// Match the complete owner-relative names emitted by LiveKit. Auxiliary files
+// (including image manifests) can share a prefix with a recording or frame.
+fn timestamp(value: &str) -> Option<&str> {
+    (value.len() == 19
+        && value.bytes().enumerate().all(|(j, b)| match j {
+            4 | 7 => b == b'-',
+            10 => b == b'T',
+            13 | 16 => b == b':',
+            _ => b.is_ascii_digit(),
+        }))
+    .then_some(value)
+}
+
+fn recording_time(base: &str) -> Option<&str> {
+    timestamp(base.strip_prefix("recording-")?)
+}
+
+fn video_time(name: &str) -> Option<&str> {
+    recording_time(name.strip_suffix(".mp4")?)
+}
+
+fn thumbnail(name: &str) -> Option<(&str, u64)> {
+    let (ts, file) = name.strip_prefix("thumbnail-")?.split_once('_')?;
+    let number = file.strip_suffix(".jpg").or_else(|| file.strip_suffix(".jpeg"))?;
+    if !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    None
+    Some((timestamp(ts)?, number.parse().ok()?))
 }
 
-/// `_<n>.` in a thumbnail's name.
-fn sequence(name: &str) -> u64 {
-    name.rsplit_once('_').and_then(|(_, rest)| rest.split_once('.')).and_then(|(n, _)| n.parse().ok()).unwrap_or(0)
+fn by_sequence(mut frames: Vec<(u64, &Object)>) -> Vec<&Object> {
+    frames.sort_by_key(|(number, _)| *number);
+    frames.into_iter().map(|(_, frame)| frame).collect()
 }
 
-fn by_sequence(mut thumbs: Vec<&Object>) -> Vec<&Object> {
-    thumbs.sort_by_key(|o| sequence(&o.key));
-    thumbs
+#[derive(Default)]
+struct RecordingFiles<'a> {
+    video: Option<&'a Object>,
+    frames: Vec<(u64, &'a Object)>,
 }
 
 /// getRecordingsQuery: newest first, each with the second thumbnail as its poster (the first is often black).
@@ -43,27 +55,26 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
     let prefix = format!("{uuid}/");
     let objects = bucket.list(&prefix).await?;
     tracing::debug!(%prefix, objects = objects.len(), "recordings listed");
-    let mut sessions: BTreeMap<String, (Option<&Object>, Vec<&Object>)> = BTreeMap::new();
-    for o in &objects {
-        let Some((kind, ts)) = o.key.strip_prefix(&prefix).and_then(stamp) else { continue };
-        let entry = sessions.entry(ts.to_owned()).or_default();
-        if kind == "recording" {
-            entry.0 = Some(o);
-        } else {
-            entry.1.push(o);
+    let mut sessions = BTreeMap::<&str, RecordingFiles>::new();
+    for object in &objects {
+        let Some(name) = object.key.strip_prefix(&prefix) else { continue };
+        if let Some(ts) = video_time(name) {
+            sessions.entry(ts).or_default().video = Some(object);
+        } else if let Some((ts, number)) = thumbnail(name) {
+            sessions.entry(ts).or_default().frames.push((number, object));
         }
     }
     let mut out = Vec::new();
-    for (ts, (video, thumbs)) in sessions.into_iter().rev() {
-        let Some(video) = video else { continue };
-        let thumbs = by_sequence(thumbs);
+    for (ts, files) in sessions.into_iter().rev() {
+        let Some(video) = files.video else { continue };
+        let thumbs = by_sequence(files.frames);
         let poster = match thumbs.get(1).or(thumbs.first()) {
             Some(t) => bucket.presigned_get(&t.key, 3600, None).await,
             None => String::new(),
         };
         out.push(pb::Recording {
             base_filename: format!("recording-{ts}"),
-            timestamp: ts,
+            timestamp: ts.to_owned(),
             video_file: Some(pb::VideoFile {
                 filename: video.key.strip_prefix(&prefix).unwrap_or(&video.key).to_owned(),
                 key: video.key.clone(),
@@ -77,11 +88,15 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
 
 /// getRecordingThumbnailsQuery: at most 15, evenly spaced, the first one left out when there are others.
 pub async fn thumbnails(config: &Config, uuid: &str, base: &str) -> Result<Vec<String>, String> {
-    let ts = base.strip_prefix("recording-").filter(|ts| stamp(base).is_some_and(|(_, s)| s == *ts && ts.len() == 19));
-    let Some(ts) = ts else { return Err("Invalid recording name".into()) };
+    let ts = recording_time(base).ok_or("Invalid recording name")?;
     let Some(bucket) = Bucket::from_config(config) else { return Ok(vec![]) };
     let objects = bucket.list(&format!("{uuid}/thumbnail-{ts}_")).await?;
-    let picked = preview_frames(by_sequence(objects.iter().collect()));
+    let prefix = format!("{uuid}/");
+    let frames = objects.iter().filter_map(|object| {
+        let (time, number) = thumbnail(object.key.strip_prefix(&prefix)?)?;
+        (time == ts).then_some((number, object))
+    });
+    let picked = preview_frames(by_sequence(frames.collect()));
     Ok(futures_util::future::join_all(picked.into_iter().map(|t| bucket.presigned_get(&t.key, 3600, None))).await)
 }
 
@@ -99,11 +114,18 @@ fn preview_frames(mut frames: Vec<&Object>) -> Vec<&Object> {
 /// deleteRecordingQuery: the video and its thumbnails; false when there was nothing or something failed.
 pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
     let Some(bucket) = Bucket::from_config(config) else { return false };
-    let ts = recording_id.trim_start_matches("recording-").trim_end_matches(".mp4");
-    let Ok(objects) = bucket.list(&format!("{uuid}/")).await else { return false };
-    let video = format!("{uuid}/{recording_id}");
-    let thumbs = format!("{uuid}/thumbnail-{ts}_");
-    let doomed: Vec<&Object> = objects.iter().filter(|o| o.key == video || o.key.starts_with(&thumbs)).collect();
+    let Some(ts) = video_time(recording_id) else { return false };
+    let prefix = format!("{uuid}/");
+    let Ok(objects) = bucket.list(&prefix).await else { return false };
+    let doomed: Vec<_> = objects
+        .iter()
+        .filter(|object| {
+            object
+                .key
+                .strip_prefix(&prefix)
+                .is_some_and(|name| name == recording_id || thumbnail(name).is_some_and(|(time, _)| time == ts))
+        })
+        .collect();
     if doomed.is_empty() {
         return false;
     }
@@ -113,7 +135,7 @@ pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
 
 /// getSignedUrlQuery: a download link to one of the user's own files, for two hours.
 pub async fn signed_url(config: &Config, uuid: &str, key: &str) -> Result<String, String> {
-    if !key.starts_with(&format!("{uuid}/")) {
+    if key.strip_prefix(&format!("{uuid}/")).and_then(video_time).is_none() {
         return Err("Unauthorized access to recording".into());
     }
     let bucket = Bucket::for_download(config).ok_or("Recording storage is not configured")?;
@@ -127,10 +149,11 @@ mod tests {
 
     #[test]
     fn thumbnails_skip_preroll_and_round_to_the_nearest_frame() {
-        let frames: Vec<_> = (0..17).map(|i| Object { key: format!("thumbnail_{i}.jpg"), size: None }).collect();
+        let frames: Vec<_> =
+            (0..17).map(|i| Object { key: format!("thumbnail-2026-10-17T09:15:11_{i}.jpg"), size: None }).collect();
         let selected = preview_frames(frames.iter().collect());
         assert_eq!(
-            selected.iter().map(|o| sequence(&o.key)).collect::<Vec<_>>(),
+            selected.iter().map(|o| thumbnail(&o.key).unwrap().1).collect::<Vec<_>>(),
             [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16]
         );
         assert_eq!(preview_frames(vec![&frames[0]]), [&frames[0]]);
@@ -138,10 +161,12 @@ mod tests {
 
     #[test]
     fn recordings_and_thumbnails_are_told_apart_by_their_names() {
-        assert_eq!(stamp("u/recording-2026-10-17T09:15:11.mp4"), Some(("recording", "2026-10-17T09:15:11")));
-        assert_eq!(stamp("u/thumbnail-2026-10-17T09:15:11_3.jpeg"), Some(("thumbnail", "2026-10-17T09:15:11")));
-        assert_eq!(stamp("u/notes.txt"), None);
-        assert_eq!(stamp("u/recording-2026-10-17.mp4"), None);
-        assert_eq!(sequence("u/thumbnail-2026-10-17T09:15:11_12.jpg"), 12);
+        let ts = "2026-10-17T09:15:11";
+        assert_eq!(video_time("recording-2026-10-17T09:15:11.mp4"), Some(ts));
+        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_003.jpeg"), Some((ts, 3)));
+        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_12.jpg"), Some((ts, 12)));
+        assert_eq!(video_time("recording-2026-10-17.mp4"), None);
+        assert_eq!(video_time("archive/recording-2026-10-17T09:15:11.mp4"), None);
+        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_3.jpg.json"), None);
     }
 }

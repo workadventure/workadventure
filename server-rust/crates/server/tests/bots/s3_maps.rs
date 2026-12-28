@@ -337,6 +337,16 @@ async fn recording_keys_are_parsed_relative_to_their_owner() {
     ] {
         bucket.lock().insert(key, vec![1]);
     }
+    let auxiliary = [
+        format!("{video}.json"),
+        format!("{user}/archive/{filename}"),
+        format!("{user}/thumbnail-{time}_3.json"),
+        format!("{user}/thumbnail-{time}_poster.jpg"),
+        format!("{user}/recording-2026-10-18T09:15:11.mp4.partial"),
+    ];
+    for key in &auxiliary {
+        bucket.lock().insert(key.clone(), vec![2]);
+    }
     let list = recordings::list(&config, user).await.unwrap();
     assert_eq!(list.len(), 1);
     let recording = &list[0];
@@ -347,7 +357,16 @@ async fn recording_keys_are_parsed_relative_to_their_owner() {
     let previews = recordings::thumbnails(&config, user, &recording.base_filename).await.unwrap();
     assert_eq!(previews.len(), 2);
     assert!(previews[0].contains("_2.jpg?") && previews[1].contains("_10.jpg?"));
+    for key in &auxiliary {
+        let name = key.strip_prefix(&format!("{user}/")).unwrap();
+        assert!(!recordings::delete(&config, user, name).await);
+        assert!(recordings::signed_url(&config, user, key).await.is_err());
+    }
+    assert!(!recordings::delete(&config, user, &recording.base_filename).await);
     assert!(recordings::delete(&config, user, &filename).await);
     assert!(!recordings::delete(&config, user, &filename).await);
-    assert_eq!(bucket.lock().keys().collect::<Vec<_>>(), [&other]);
+    let remaining = bucket.lock();
+    assert!(remaining.contains_key(&other));
+    assert!(auxiliary.iter().all(|key| remaining.contains_key(key)));
+    assert_eq!(remaining.len(), auxiliary.len() + 1);
 }
