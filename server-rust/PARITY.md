@@ -1314,6 +1314,12 @@ Recording lists follow the S3 marker or the last key on a truncated page. A miss
 non-advancing cursor fails the listing before deletion can begin. Each deletion removes
 up to eight thumbnails concurrently, then deletes the video. A thumbnail failure leaves
 the video visible for retry. Previously deleted thumbnails are not restored.
+Once the session admits a deletion, closing the WebSocket releases the session while
+the server finishes the S3 work within the shared shutdown deadline. The operation
+is in memory and can still be interrupted by a crash or an expired deadline.
+`recording_deletion_survives_disconnect_and_finishes_before_shutdown` disconnects
+between thumbnail and video deletion. A full session rejects the query before
+starting the deletion.
 
 Room creation and deletion run serially per LiveKit room. Invitations and manual recording wait for
 the same creation result. A slow opening delays WebRTC finalization until five seconds after the

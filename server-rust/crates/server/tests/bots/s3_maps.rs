@@ -974,10 +974,10 @@ async fn sigterm_drains_pending_wam_writes() {
 async fn serve_bucket() -> (String, Bucket) {
     let bucket = Bucket::default();
     let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
-    (serve_bucket_app(app).await, bucket)
+    (serve_test_app(app).await, bucket)
 }
 
-async fn serve_bucket_app(app: axum::Router) -> String {
+async fn serve_test_app(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -1048,12 +1048,108 @@ async fn recording_lists_reject_missing_or_repeated_markers_and_follow_the_last_
             format!("<ListBucketResult>{page}</ListBucketResult>").into_response()
         },
     ));
-    let config = recording_config(&serve_bucket_app(app).await);
+    let config = recording_config(&serve_test_app(app).await);
     let list = recordings::list(&config, "paged").await.unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].timestamp, "2026-10-18T09:15:11");
     assert!(recordings::list(&config, "empty").await.is_err());
     assert!(tokio::time::timeout(WAIT, recordings::list(&config, "stuck")).await.unwrap().is_err());
+}
+
+async fn recording_session(storage: axum::Router) -> (wa_server::AppState, wa_bot::Bot, wa_bot::Inbox) {
+    use crate::harness::bot_with_ids;
+    let state = wa_server::AppState::new(recording_config(&serve_test_app(storage).await));
+    let play = serve_test_app(wa_server::router(state.clone())).await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let (client, inbox) =
+        bot_with_ids(&play, "http://play.test/@/acme/world/lobby", "Alice", 100, 100, token, "tab", "connection").await;
+    (state, client, inbox)
+}
+
+#[tokio::test]
+async fn recording_deletion_rejected_by_the_session_limit_never_reaches_s3() {
+    use crate::harness::answer_to;
+    use wa_proto::messages::{DeleteRecordingQuery, answer_message::Answer, query_message::Query};
+
+    let bucket = Bucket::default();
+    let filename = "recording-2026-10-17T09:15:11.mp4";
+    let video = format!("alice/{filename}");
+    bucket.lock().insert(video.clone(), vec![1]);
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let blocked = gate.clone();
+    let storage = axum::Router::new().fallback(s3).with_state(bucket.clone()).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let blocked = blocked.clone();
+            async move {
+                let _permit = blocked.acquire().await.unwrap();
+                next.run(request).await
+            }
+        },
+    ));
+    let (state, mut client, mut inbox) = recording_session(storage).await;
+    for _ in 0..32 {
+        client.query(Query::GetRecordingsQuery(Default::default())).await.unwrap();
+    }
+    let id = client
+        .query(Query::DeleteRecordingQuery(DeleteRecordingQuery { recording_id: filename.into() }))
+        .await
+        .unwrap();
+    let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+    assert!(matches!(answer, Answer::Error(e) if e.message == "Too many concurrent queries"));
+    gate.add_permits(32);
+    tokio::time::timeout(WAIT, state.drain_recordings()).await.unwrap();
+    assert!(bucket.lock().contains_key(&video));
+    client.close().await;
+}
+
+#[tokio::test]
+async fn recording_deletion_survives_disconnect_and_finishes_before_shutdown() {
+    use futures_util::FutureExt;
+    use tokio::sync::Notify;
+    use wa_proto::messages::{DeleteRecordingQuery, query_message::Query};
+
+    let bucket = Bucket::default();
+    let filename = "recording-2026-10-17T09:15:11.mp4";
+    let video = format!("alice/{filename}");
+    bucket.lock().insert(video.clone(), vec![1]);
+    bucket.lock().insert("alice/thumbnail-2026-10-17T09:15:11_1.jpg".into(), vec![2]);
+    let removed = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let gate = axum::middleware::from_fn({
+        let (removed, release) = (removed.clone(), release.clone());
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let (removed, release) = (removed.clone(), release.clone());
+            async move {
+                let thumbnail = request.method() == Method::DELETE && request.uri().path().ends_with(".jpg");
+                let response = next.run(request).await;
+                if thumbnail {
+                    removed.notify_one();
+                    release.notified().await;
+                }
+                response
+            }
+        }
+    });
+    let storage = axum::Router::new().fallback(s3).with_state(bucket.clone()).layer(gate);
+    let (state, mut client, _inbox) = recording_session(storage).await;
+    client.query(Query::DeleteRecordingQuery(DeleteRecordingQuery { recording_id: filename.into() })).await.unwrap();
+    tokio::time::timeout(WAIT, removed.notified()).await.unwrap();
+    assert!(state.sessions.contains_key("connection"));
+    client.close().await;
+    tokio::time::timeout(WAIT, async {
+        while state.sessions.contains_key("connection") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a pending deletion must not retain the session");
+    assert!(bucket.lock().contains_key(&video));
+    let mut drain = std::pin::pin!(state.drain_recordings());
+    assert!(drain.as_mut().now_or_never().is_none(), "shutdown must wait for the accepted deletion");
+    release.notify_one();
+    tokio::time::timeout(WAIT, drain).await.unwrap();
+    assert!(bucket.lock().is_empty());
 }
 
 #[tokio::test]
@@ -1075,10 +1171,10 @@ async fn recording_deletion_keeps_the_video_available_for_retry_after_a_thumbnai
             next.run(request).await
         },
     ));
-    let config = recording_config(&serve_bucket_app(denied).await);
+    let config = recording_config(&serve_test_app(denied).await);
     assert!(!recordings::delete(&config, "user", filename).await);
     assert_eq!(recordings::list(&config, "user").await.unwrap().len(), 1);
-    let retry = recording_config(&serve_bucket_app(app).await);
+    let retry = recording_config(&serve_test_app(app).await);
     assert!(recordings::delete(&retry, "user", filename).await);
     assert!(bucket.lock().is_empty());
 }

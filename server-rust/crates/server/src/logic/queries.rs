@@ -135,21 +135,24 @@ fn is_cancellable_read(query: &pb::query_message::Query) -> bool {
 }
 
 impl Logic {
+    /// Returns whether the session admitted the query under its concurrency limit.
     fn spawn_answer(
         &mut self,
         id: i32,
         cancellable: bool,
         task: impl Future<Output = Result<pb::answer_message::Answer, String>> + Send + 'static,
-    ) {
+    ) -> bool {
         let target = self.parts_session.clone();
-        if !self.query_tasks.spawn(cancellable.then_some(id), async move {
+        let accepted = self.query_tasks.spawn(cancellable.then_some(id), async move {
             target.push(match task.await {
                 Ok(answer) => wire::answer(id, answer),
                 Err(error) => wire::answer_error(id, error),
             });
-        }) {
+        });
+        if !accepted {
             self.parts_session.push(wire::answer_error(id, QUERY_TASK_LIMIT_ERROR));
         }
+        accepted
     }
 
     pub(super) async fn query(&mut self, query: pb::QueryMessage) {
@@ -320,10 +323,23 @@ impl Logic {
             Q::RoomTagsQuery(_) => A::RoomTagsAnswer(pb::RoomTagsAnswer::default()),
             Q::SearchTagsQuery(_) => A::SearchTagsAnswer(pb::SearchTagsAnswer::default()),
             Q::ChatMembersQuery(_) => A::ChatMembersAnswer(pb::ChatMembersAnswer::default()),
-            Q::GetRecordingsQuery(_)
-            | Q::GetRecordingThumbnailsQuery(_)
-            | Q::DeleteRecordingQuery(_)
-            | Q::GetSignedUrlQuery(_) => {
+            Q::DeleteRecordingQuery(delete) => {
+                // The session owns the reply. Once admitted, the deletion must outlive the socket.
+                let (reply, result) = tokio::sync::oneshot::channel();
+                if self.spawn_answer(id, cancellable, async move {
+                    let success = result.await.map_err(|_| "Recording deletion interrupted".to_owned())?;
+                    Ok(A::DeleteRecordingAnswer(pb::DeleteRecordingAnswer { success, error_message: None }))
+                }) {
+                    let config = self.app.config.clone();
+                    let uuid = session.info.user_uuid.clone();
+                    self.app.spawn_recording_task(async move {
+                        let success = crate::recordings::delete(&config, &uuid, &delete.recording_id).await;
+                        let _ = reply.send(success);
+                    });
+                }
+                return;
+            }
+            Q::GetRecordingsQuery(_) | Q::GetRecordingThumbnailsQuery(_) | Q::GetSignedUrlQuery(_) => {
                 // S3 calls: off the message loop, the answer pushed when it comes.
                 let config = self.app.config.clone();
                 let uuid = session.info.user_uuid.clone();
@@ -336,10 +352,6 @@ impl Logic {
                             crate::recordings::thumbnails(&config, &uuid, &t.base_filename)
                                 .await
                                 .map(|urls| A::GetRecordingThumbnailsAnswer(pb::GetRecordingThumbnailsAnswer { urls }))
-                        }
-                        Q::DeleteRecordingQuery(d) => {
-                            let success = crate::recordings::delete(&config, &uuid, &d.recording_id).await;
-                            Ok(A::DeleteRecordingAnswer(pb::DeleteRecordingAnswer { success, error_message: None }))
                         }
                         Q::GetSignedUrlQuery(g) => crate::recordings::signed_url(&config, &uuid, &g.key)
                             .await
