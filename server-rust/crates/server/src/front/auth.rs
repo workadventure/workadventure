@@ -153,17 +153,12 @@ async fn me_from_admin(
     claims: &Claims,
 ) -> Value {
     let ids = character_texture_ids(pairs);
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_owned())
-        .unwrap_or_default();
+    let ip = crate::http::first_hop(headers, "x-forwarded-for").unwrap_or_default();
     let mut body = admin
         .room_access(crate::admin_api::RoomAccess {
             user_identifier: &claims.identifier,
             play_uri,
-            ip_address: &ip,
+            ip_address: ip,
             character_texture_ids: &ids,
             companion_texture_id: query_get(pairs, "localStorageCompanionTextureId").filter(|c| !c.is_empty()),
             access_token: claims.access_token.as_deref(),

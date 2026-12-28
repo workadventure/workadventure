@@ -308,11 +308,12 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
 /// `GET /upload-endpoint`, public: DIRECT_UPLOAD_URL, else this server's own `/upload`. The Host header keeps
 /// the port, which map-storage's `req.hostname` drops.
 pub(in crate::map_storage) async fn upload_endpoint(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).filter(|v| !v.is_empty());
+    let get = |name: &str| crate::http::first_hop(&headers, name);
     let url = state.config.raw.get("DIRECT_UPLOAD_URL").filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| {
         let proto = get("x-forwarded-proto").unwrap_or("http");
         let host = get("x-forwarded-host").or_else(|| get("host")).unwrap_or("localhost");
-        format!("{proto}://{host}{}/upload", get("x-forwarded-prefix").unwrap_or(""))
+        let prefix = get("x-forwarded-prefix").unwrap_or("").trim_end_matches('/');
+        format!("{proto}://{host}{prefix}/upload")
     });
     axum::Json(json!({ "url": url })).into_response()
 }

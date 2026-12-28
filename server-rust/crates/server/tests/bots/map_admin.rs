@@ -145,6 +145,29 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn upload_discovery_uses_the_public_proxy_hop_and_keeps_its_port() {
+    for direct in ["", "https://uploads.test/direct"] {
+        let (_, maps) = start_with(&[("SECRET_KEY", "test"), ("DIRECT_UPLOAD_URL", direct)]).await;
+        let body: Value = reqwest::Client::new()
+            .get(format!("{maps}/upload-endpoint"))
+            .header("host", "private.test")
+            .header("x-map-storage-host", "tenant.test")
+            .header("x-forwarded-proto", "https, http")
+            .header("x-forwarded-host", "brand.test:8443, ingress.test")
+            .header("x-forwarded-prefix", "/maps/")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(body["url"], if direct.is_empty() { "https://brand.test:8443/maps/upload" } else { direct });
+    }
+}
+
+#[tokio::test]
 async fn validator_checks_the_target_domain_and_webhooks_distinguish_single_writes_from_cache_rebuilds() {
     let mut fixture = Fixture::start().await;
     let http = reqwest::Client::new();

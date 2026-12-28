@@ -226,12 +226,7 @@ async fn prepare_fresh(
     let is_logged = jwt::is_logged(claims.access_token.as_deref());
     let texture_ids: Vec<String> =
         pairs.iter().filter(|(k, _)| k == "characterTextureIds").map(|(_, v)| v.clone()).collect();
-    let ip_address = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_owned())
-        .unwrap_or_default();
+    let ip_address = crate::http::first_hop(headers, "x-forwarded-for").unwrap_or_default().to_owned();
     if let Some(admin) = &state.admin {
         // A3: the admin says who this is, what they wear and what they may do (bans and full worlds included).
         let companion_id = get("companionTextureId").filter(|c| !c.is_empty());

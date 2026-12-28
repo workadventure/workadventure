@@ -10,6 +10,11 @@ use axum::routing::get;
 use crate::AppState;
 use crate::metrics;
 
+/// Forwarding headers list the public hop first, followed by internal proxies.
+pub(crate) fn first_hop<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()?.split(',').next().map(str::trim).filter(|value| !value.is_empty())
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/ping", get(|| async { "pong" }))

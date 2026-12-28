@@ -449,7 +449,7 @@ pub(crate) fn domain_dir(state: &AppState, headers: &HeaderMap, rest: bool) -> O
 }
 
 fn request_domain(headers: &HeaderMap, direct_upload: bool) -> &str {
-    let get = |name: &str| headers.get(name)?.to_str().ok()?.split(',').next().map(str::trim).filter(|v| !v.is_empty());
+    let get = |name: &str| crate::http::first_hop(headers, name);
     if direct_upload && let Some(host) = get("x-map-storage-host").or_else(|| get("x-forwarded-host")) {
         return host;
     }
