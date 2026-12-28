@@ -31,11 +31,27 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | Historical Chromium run | [JOURNAL.md](JOURNAL.md) at `f40a6b41a` records 71 passed, 1 skipped (Klaxoon), 0 failed. The TS reference passed 67. | `map_editor_open_website:29` passed twice on replay. The original cause remains unknown. | See the focused editor replay below. The full historical batch was not repeated. |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` across runs | 38/39 in the original run (metadata 2/2 after correction), then `report_issue:7` passed separately. TS reference had 35 passes and 7 known failures. | The report button requires `SENTRY_DSN_FRONT`. | See the focused browser checks below. |
 | variables.spec | Persisted variables and changed maps | `validé` (Chromium, isolated Compose) | Alice and Bob saw the new variable after the map changed. Both server recreations loaded the value stored before restart. | The browser runner used a restricted command bridge to the isolated stack. | Run the GitHub Actions stack with its regular Compose overrides. |
-| J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | `validé` sauf deux lignes | Chromium : livekit 5/5, map_editor_livekit 2/3, screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 1/2 ; réf. TS 19/20 | `map_editor_livekit:62` : POST en dur sur `api.workadventure.localhost:80` (environnement) ; `scripting_audio_stream:101` : échec connu TS (@scripting) ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
+| J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | `validé` sauf deux lignes | Chromium : livekit 5/5, map_editor_livekit 2/3, screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 1/2 ; réf. TS 19/20 | `map_editor_livekit:62` failed on a hardcoded host in the original run. The test now accepts `BACK_DEBUG_URL` ; `scripting_audio_stream:101` : échec connu TS (@scripting) ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
 | Médias côté front : adaptive_streaming, background_effects, media_devices, instant_unmute, noise_suppression, p2p_mute_keeps_sender, picture_in_picture, video_layout, webrtc_codecs, webrtc_cpu_limitation | P2P et réglages locaux | `partiel` | Chromium passed adaptive streaming, both blur cases, the six-video layout limit, CPU-triggered LiveKit switching, all four media device cases, noise suppression, unmute on P2P and LiveKit, sender retention, VP9 negotiation between Chromium peers and picture-in-picture. | Fake cameras and microphones. | Check other browsers. |
 | Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `validé` (Chromium) | Chromium passed Japanese IME composition, unsupported browser, French settings, action bar resizing with OpenID enabled, cowebsite resizing and the desktop installation menu. Mobile Chromium passed the simulated install prompt. The manifest from the compiled HTML preserved the port, encoded slash and nested query parameters. | Mobile and desktop use different installation flows. | Check installation on a physical device. |
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
 | mobile/* (4 files) | parcours mobiles | `partiel` | Both touch navigation cases, three iframe controls and a three-person conversation passed on emulated Pixel 5. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Check mobile OIDC and Jitsi. |
+
+### Space recovery (2026-12-28)
+
+All six cases in `scripting_spaces.spec.ts` passed in Chromium against the compiled
+frontend and Rust server. The Rust debug endpoint now closes the named space actor.
+HTTP 200 confirms actor shutdown. The recovery test separately observes
+Bob join, leave and rejoin Alice's streaming roster in that order, then disappear when
+he stops streaming. Both users keep their room connections. The bot test also checks
+that a publisher without a watch receives the destruction event and that fresh joins
+preserve the user IDs.
+
+Set `BACK_DEBUG_URL` to the isolated server origin and `ADMIN_API_TOKEN` to its test
+token when the debug endpoint is outside the default development stack. Both space
+recovery specs use this configuration. The LiveKit map editor test derives the space
+name from the room URL. Its target was checked at the default origin and on a loopback
+port. The full editor case still needs a separate run with OIDC and the editor stack.
 
 ### Focused browser checks on Rust (2026-12-28)
 
@@ -44,8 +60,8 @@ Fourteen distinct cases passed on Linux with the compiled frontend and Rust serv
 devices, disk storage and Redis disabled.
 
 - `report_issue:7` opened the report form with a local Sentry DSN. No report was submitted.
-- `scripting_spaces` lines 11, 250, 276, 314 and 496 passed. Line 401 requires the
-  separate space connection used by the debug simulation and was excluded.
+- `scripting_spaces` lines 11, 250, 276, 314 and 496 passed. The original
+  run excluded line 401. See the subsequent space recovery check above.
 - `meeting_invitation`, `scripting_follow` and `webrtc_reconnection` lines 22 and 67
   accounted for six passes.
 - `reconnect` lines 18 and 41 passed with the WAM served on a separate port for line 41.

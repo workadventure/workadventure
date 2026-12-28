@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { slugifyJitsiRoomName } from "../../../libs/shared-utils/src/Jitsi/slugify";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
 import { resetWamMaps } from "../utils/map-editor/uploader";
 import MapEditor from "../utils/mapeditor";
 import Menu from "../utils/menu";
 import { evaluateScript } from "../utils/scripting";
-import { local_world, map_storage_url } from "../utils/urls";
+import { closeSpaceConnection } from "../utils/debug";
+import { map_storage_url } from "../utils/urls";
 import { getPage } from "../utils/auth";
 import { dismissNoMicrophoneSoundToastWhenShown } from "../utils/noMicrophoneSoundToast";
 import { isMobile } from "../utils/isMobile";
@@ -87,9 +89,9 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Delete space connection in the backend
         // This simulates a backend restart, as the space connection will be closed
-        const result = await request.post(
-            `http://api.workadventure.localhost/debug/close-space-connection?spaceName=${encodeURIComponent(`${local_world}.5w0szy-foobar`)}&token=123`,
-        );
+        const room = new URL(Map.url("empty"));
+        const space = slugifyJitsiRoomName("foobar", room.origin + room.pathname);
+        const result = await closeSpaceConnection(request, space);
         expect(result.status()).toBe(200);
 
         // After a short disconnect, we should be reconnected and see the other user again

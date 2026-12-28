@@ -1,6 +1,7 @@
-import { expect, request, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { evaluateScript } from "./utils/scripting";
-import { local_world, publicTestMapUrl } from "./utils/urls";
+import { closeSpaceConnection } from "./utils/debug";
+import { publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import Menu from "./utils/menu";
 
@@ -398,17 +399,7 @@ test.describe("Scripting space-related functions @nowebkit", () => {
             .toBe(0);
     });
 
-    test("should reconnect to a space when backend is restarted @local @selfsigned", async ({
-        browser,
-        context,
-        browserName,
-    }, { project }) => {
-        const pages = context.pages();
-
-        await expect.poll(() => pages.length).toBe(0);
-
-        const apiContext = await request.newContext();
-
+    test("should reconnect to a space when backend is restarted @local @selfsigned", async ({ browser, request }) => {
         await using page = await getPage(
             browser,
             "Alice",
@@ -420,11 +411,15 @@ test.describe("Scripting space-related functions @nowebkit", () => {
             await WA.player.teleport(1, 1);
             window.userCount = 0;
             window.mySpace = await WA.spaces.joinSpace("some-test-space-backend-restart", "streaming", []);
+            window.spaceEvents = [];
             window.mySpace.userJoinedObservable.subscribe((user) => {
                 window.userCount++;
-                window.lastJoinedUser = user;
+                window.spaceEvents.push("joined " + user.name);
             });
-            window.mySpace.userLeftObservable.subscribe((user) => window.userCount--);
+            window.mySpace.userLeftObservable.subscribe((user) => {
+                window.userCount--;
+                window.spaceEvents.push("left " + user.name);
+            });
         });
 
         // Bob joins the same space
@@ -462,21 +457,11 @@ test.describe("Scripting space-related functions @nowebkit", () => {
 
         // Delete space connection in the backend
         // This simulates a backend restart, as the space connection will be closed
-        await apiContext.post(
-            `http://api.workadventure.localhost/debug/close-space-connection?spaceName=${encodeURIComponent(`${local_world}.some-test-space-backend-restart`)}&token=123`,
-        );
-
-        //eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(5000);
-
-        // Alice should see Bob's user
+        const result = await closeSpaceConnection(request, "some-test-space-backend-restart");
+        expect(result.status()).toBe(200);
         await expect
-            .poll(() =>
-                evaluateScript(page, async () => {
-                    return window.lastJoinedUser.name;
-                }),
-            )
-            .toBe("Bob");
+            .poll(() => evaluateScript(page, () => window.spaceEvents))
+            .toEqual(["joined Bob", "left Bob", "joined Bob"]);
 
         // Bob stops streaming
         await evaluateScript(bob, async () => {

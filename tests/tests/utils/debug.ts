@@ -1,7 +1,7 @@
 import fs from "fs";
 import axios from "axios";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
-import { play_url } from "./urls";
+import { local_world, play_url } from "./urls";
 
 const ADMIN_API_TOKEN = process.env.ADMIN_API_TOKEN;
 
@@ -21,8 +21,16 @@ export function getPusherDump(): Promise<string> {
     return getDump(pusher);
 }
 
+const back = process.env.BACK_DEBUG_URL ?? (inContainer ? "http://back:8080" : "http://api.workadventure.localhost");
+
 export function getBackDump(): Promise<string> {
-    return getDump(inContainer ? "http://back:8080" : "http://api.workadventure.localhost");
+    return getDump(back);
+}
+
+export function closeSpaceConnection(request: APIRequestContext, space: string): Promise<APIResponse> {
+    return request.post(new URL("/debug/close-space-connection", back).href, {
+        params: { spaceName: `${local_world}.${space}`, token: ADMIN_API_TOKEN ?? "123" },
+    });
 }
 
 export function getPusherRooms(request: APIRequestContext): Promise<APIResponse> {
