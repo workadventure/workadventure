@@ -234,7 +234,7 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
 
 /// UpdateAreaCommand keeps the first property of each singleton type.
 /// Apply the same rule before running property hooks and before storing an update.
-pub fn normalize_area_update(properties: &mut Vec<Value>) {
+pub fn normalize_area_update(old: &[Value], properties: &mut Vec<Value>) {
     const SINGLETONS: [&str; 8] = [
         "start",
         "focusable",
@@ -259,6 +259,17 @@ pub fn normalize_area_update(properties: &mut Vec<Value>) {
         };
         !std::mem::replace(&mut seen[index], true)
     });
+    // Hooks need the same resource identity that will be saved. Never inherit data across endpoints.
+    for property in properties {
+        if needs_stored_data(property)
+            && let Some(previous) = old.iter().find(|p| p["id"] == property["id"])
+            && previous["type"] == property["type"]
+            && previous["resourceUrl"] == property["resourceUrl"]
+            && !is_falsy(&previous["serverData"])
+        {
+            property["serverData"] = previous["serverData"].clone();
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -609,17 +620,9 @@ impl Wam {
             area.insert(k, v);
         }
         if let Some(mut new) = properties {
-            normalize_area_update(&mut new);
             let old = area.get("properties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+            normalize_area_update(old, &mut new);
             applied.track_properties(old, &new);
-            for property in &mut new {
-                if needs_stored_data(property)
-                    && let Some(previous) = old.iter().find(|p| p["id"] == property["id"])
-                    && !is_falsy(&previous["serverData"])
-                {
-                    property["serverData"] = previous["serverData"].clone();
-                }
-            }
             area.insert("properties".into(), Value::Array(new));
         }
     }

@@ -2648,7 +2648,9 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     let dir = std::env::temp_dir().join(format!("wa-area-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let mut property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat","shouldOpenAutomatically":true,"serverData":{"matrixRoomId":"!saved:d"}});
-    let doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"active","name":"Lobby","x":2.5,"y":3,"width":32,"height":32.25,"visible":true,"properties":[property]}],"entities":{},"entityCollections":[]});
+    property["resourceUrl"] = "http://play.test/roomArea".into();
+    let highlight = json!({"id":"h","type":"highlight","resourceUrl":format!("{resource}/highlight")});
+    let doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"active","name":"Lobby","x":2.5,"y":3,"width":32,"height":32.25,"visible":true,"properties":[property,highlight]}],"entities":{},"entityCollections":[]});
     let path = dir.join("maps/t.wam");
     std::fs::write(&path, doc.to_string()).unwrap();
     let (server, _) = start_with(&[
@@ -2657,15 +2659,19 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         ("ENABLE_MAP_EDITOR", "true"),
         ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
         ("WHITELISTED_RESOURCE_URLS", &resource),
+        ("PUSHER_URL", "http://play.test"),
+        ("MATRIX_API_URI", &resource),
+        ("MATRIX_ADMIN_USER", "admin"),
+        ("MATRIX_ADMIN_ACCESS_TOKEN", "fixture"),
+        ("MATRIX_DOMAIN", "d"),
     ])
     .await;
     let room = "http://play.test/~/maps/t.wam";
     let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
     let (_bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
     property["serverData"] = json!({});
-    let highlight = json!({"id":"h","type":"highlight"});
-    let resolved =
-        json!({"id":"h","type":"highlight","opacity":0.6,"gradientWidth":10,"duration":250,"color":"#000000"});
+    property["displayName"] = "Renamed".into();
+    let resolved = json!({"id":"h","type":"highlight","resourceUrl":format!("{resource}/highlight"),"opacity":0.6,"gradientWidth":10,"duration":250,"color":"#000000"});
     let mut expected = Vec::new();
     for id in ["active", "deleted"] {
         if id == "deleted" {
@@ -2698,7 +2704,13 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         assert_eq!(b.expect(WAIT, echo).await.unwrap(), command);
         expected.push(command);
     }
-    assert!(calls.lock().is_empty());
+    // After Synapse admin setup, only the rename should run. Defaults alone do not change the highlight.
+    {
+        let requests = calls.lock();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert!(requests[0].starts_with("POST /_synapse/admin/v1/users/@admin:d/override_ratelimit "));
+        assert_eq!(requests[1], r#"PUT /_matrix/client/r0/rooms/!saved:d/state/m.room.name {"name":"Renamed"}"#);
+    }
     assert_eq!(replay_edits(&server, room, None).await, expected);
     tokio::time::timeout(WAIT, async {
         loop {

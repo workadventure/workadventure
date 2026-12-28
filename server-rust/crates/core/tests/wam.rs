@@ -372,6 +372,19 @@ fn area_updates_keep_server_data_for_empty_editor_values_but_accept_replacements
 }
 
 #[test]
+fn a_reused_property_id_does_not_transfer_data_to_a_different_resource() {
+    let original =
+        json!({"id":"p","type":"silent","resourceUrl":"https://example.test/a","serverData":{"room":"saved"}});
+    let mut updates = vec![
+        json!({"id":"p","type":"silent","resourceUrl":"https://example.test/b"}),
+        json!({"id":"p","type":"start","resourceUrl":"https://example.test/a"}),
+    ];
+    wa_core::wam::normalize_area_update(&[original], &mut updates);
+    assert_eq!(updates.len(), 2);
+    assert!(updates.iter().all(|property| property.get("serverData").is_none()));
+}
+
+#[test]
 fn a_matrix_update_cannot_hide_invalid_server_data_behind_a_saved_room() {
     let mut property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat",
         "shouldOpenAutomatically":true,"serverData":{"matrixRoomId":"!saved:d"}});

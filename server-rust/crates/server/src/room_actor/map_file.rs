@@ -383,7 +383,7 @@ impl MapFile {
             };
             let mut new: Vec<_> = properties.iter().map(wire::json_from).collect();
             let (added, changed, removed) = if area {
-                wa_core::wam::normalize_area_update(&mut new);
+                wa_core::wam::normalize_area_update(old, &mut new);
                 resource_url::diff(old, &new)
             } else {
                 new.iter_mut().for_each(apply_property_defaults);

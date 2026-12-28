@@ -112,12 +112,21 @@ impl ResourceUrl {
 /// removes, compared by id (UpdateAreaMapStorageCommand).
 pub(crate) fn diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<usize>, Vec<Value>) {
     let has_url = |p: &Value| p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty());
-    let id = |p: &Value| p["id"].as_str().map(str::to_owned);
+    fn id(property: &Value) -> Option<&str> {
+        property["id"].as_str()
+    }
     let (mut added, mut changed) = (Vec::new(), Vec::new());
     for (i, p) in new.iter().enumerate() {
         match old.iter().find(|o| id(o).is_some() && id(o) == id(p)) {
             None if has_url(p) => added.push(i),
-            Some(o) if o != p && has_url(p) => changed.push(i),
+            Some(o) if has_url(p) && o != p => {
+                // Older maps can omit defaults already filled in on the incoming edit.
+                let mut stored = o.clone();
+                wa_core::wam_properties::apply_property_defaults(&mut stored);
+                if stored != *p {
+                    changed.push(i);
+                }
+            }
             _ => {}
         }
     }
