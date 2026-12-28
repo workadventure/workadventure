@@ -331,7 +331,7 @@ export class UploadController {
                     // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
                     // Uploads will be serialized.
                     const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
+                    let limiter = this.uploadLimiter.get(virtualPath);
                     if (limiter === undefined) {
                         limiter = pLimit(1);
                         this.uploadLimiter.set(virtualPath, limiter);
@@ -464,7 +464,7 @@ export class UploadController {
                 // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
                 // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
+                let limiter = this.uploadLimiter.get(virtualPath);
                 if (limiter === undefined) {
                     limiter = pLimit(1);
                     this.uploadLimiter.set(virtualPath, limiter);
