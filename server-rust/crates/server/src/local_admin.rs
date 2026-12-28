@@ -209,7 +209,7 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
         if let Some(stem) = path.strip_suffix(".tmj") {
             return Err(room_redirect(play_uri, &format!("{stem}.wam")));
         }
-        let base = env("PUBLIC_MAP_STORAGE_URL").unwrap_or_default();
+        let base = config.public_map_storage_base();
         (None, Some(format!("{base}/{}", encode_room_path(rest))), json!("default"))
     } else if let Some((instance, rest)) = path.split_once("/_/").and_then(|(_, route)| route.split_once('/'))
         && !instance.is_empty()
@@ -434,6 +434,8 @@ mod tests {
 
     #[test]
     fn map_urls_follow_the_local_admin_rules() {
+        let prefixed = config(&[("PUBLIC_MAP_STORAGE_URL", "https://maps.test/public maps/?version=2#fragment")]);
+        assert_eq!(map_details(&prefixed, "/~/room.wam")["wamUrl"], "https://maps.test/public%20maps/room.wam");
         let c = config(&[("PUBLIC_MAP_STORAGE_URL", "http://map-storage.localhost")]);
         for name in ["Café Hall", "Caf%C3%A9%20Hall"] {
             let stored = map_details(&c, &format!("https://play.test/~/{name}.wam?entry=start"));

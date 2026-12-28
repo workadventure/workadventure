@@ -77,8 +77,7 @@ pub(super) async fn local_world_rooms(
     if !local_admin::is_storage_room(room) {
         return Err("No admin backoffice set!");
     }
-    let base = app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();
-    let base = base.trim_end_matches('/');
+    let base = app.config.public_map_storage_base();
     let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
     let prefix = crate::map_storage::world_folder(&app.config, base);
     if app.config.use_domain_name_in_path && prefix.is_empty() {

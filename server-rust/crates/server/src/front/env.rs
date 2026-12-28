@@ -43,9 +43,7 @@ pub fn front_env(c: &Config) -> Value {
         "JITSI_URL": raw("JITSI_URL"),
         "JITSI_PRIVATE_MODE": b("JITSI_PRIVATE_MODE", false),
         "ENABLE_MAP_EDITOR": b("ENABLE_MAP_EDITOR", false),
-        "PUBLIC_MAP_STORAGE_PREFIX": s("PUBLIC_MAP_STORAGE_URL")
-            .and_then(|url| reqwest::Url::parse(&url).ok())
-            .map(|url| url.path().to_owned()),
+        "PUBLIC_MAP_STORAGE_PREFIX": c.public_map_storage_url.as_ref().map(|url| url.path()),
         "MAX_USERNAME_LENGTH": n("MAX_USERNAME_LENGTH", 10.0),
         "MAX_PER_GROUP": c.max_per_group,
         "MAX_DISPLAYED_VIDEOS": n("MAX_DISPLAYED_VIDEOS", 16.0),

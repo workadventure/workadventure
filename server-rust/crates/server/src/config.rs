@@ -82,6 +82,7 @@ pub struct Config {
     pub map_storage_port: u16,
     /// PATH_PREFIX: where map-storage is mounted (`/map-storage` in single-domain).
     pub map_storage_prefix: String,
+    pub public_map_storage_url: Option<reqwest::Url>,
     pub map_auth: MapAuth,
     /// USE_DOMAIN_NAME_IN_PATH: each tenant's maps under the folder of its domain (SaaS).
     pub use_domain_name_in_path: bool,
@@ -476,7 +477,22 @@ impl Config {
         Ok(Some(root))
     }
 
+    pub fn public_map_storage_base(&self) -> &str {
+        self.public_map_storage_url.as_ref().map_or("", |url| url.as_str().trim_end_matches('/'))
+    }
+
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
+        let mut public_map_storage_url = env.http_url("PUBLIC_MAP_STORAGE_URL");
+        if let Some(url) = &mut public_map_storage_url {
+            if !url.username().is_empty() || url.password().is_some() {
+                env.errors.push("PUBLIC_MAP_STORAGE_URL: credentials are not allowed in a public URL".into());
+            }
+            url.set_query(None);
+            url.set_fragment(None);
+        }
+        env.http_url("DIRECT_UPLOAD_URL");
+        env.http_url("WAM_TEMPLATE_URL");
+        env.http_url("AWS_URL");
         env.http_url("BBB_URL");
         env.http_url("LIVEKIT_RECORDING_S3_ENDPOINT");
         env.http_url("LIVEKIT_RECORDING_S3_CDN_ENDPOINT");
@@ -577,6 +593,7 @@ impl Config {
             cpu_overheat_threshold: env.number("CPU_OVERHEAT_THRESHOLD", 80),
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
             map_auth: MapAuth::load(&mut env),
+            public_map_storage_url,
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
             use_domain_name_in_path: env.bool("USE_DOMAIN_NAME_IN_PATH", false),
             ws_port: env.number("PUSHER_WS_PORT", 3001),
@@ -667,6 +684,19 @@ mod tests {
         let split = load("https://cdn.test/", "http://front:8080/").unwrap();
         assert_eq!(split.assets_internal_url.as_deref(), Some("http://front:8080"));
         assert_eq!(split.assets_url.as_deref(), Some("https://cdn.test"));
+    }
+
+    #[test]
+    fn storage_endpoints_require_absolute_http_urls_without_echoing_invalid_values() {
+        for name in ["PUBLIC_MAP_STORAGE_URL", "DIRECT_UPLOAD_URL", "WAM_TEMPLATE_URL", "AWS_URL"] {
+            let load = |value| Config::load(env(&[("SECRET_KEY", "test"), (name, value)]));
+            for valid in ["", "https://maps.test:8443/map-storage", "http://localhost:9000"] {
+                load(valid).unwrap();
+            }
+            for invalid in ["/maps", "maps.test", "file:///tmp/map", "unknown://private"] {
+                assert_eq!(load(invalid).unwrap_err(), [format!("{name}: expected an HTTP or HTTPS URL")]);
+            }
+        }
     }
 
     #[test]
