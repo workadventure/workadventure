@@ -137,7 +137,8 @@ impl Meetings {
 
     /// Catches up with the space: who left, who came, who went on or off air, its kind, its transport.
     pub fn observe(&mut self, space: &Space, now: u64) {
-        let ids: Vec<&str> = space.member_ids().collect();
+        let ids: std::collections::HashSet<&str> =
+            space.meeting_members().map(|user| user.space_user_id.as_str()).collect();
         let gone: Vec<String> = self
             .members
             .iter()
@@ -147,8 +148,8 @@ impl Meetings {
         for id in gone {
             self.leave(&id, now);
         }
-        for id in ids {
-            let Some(u) = space.member(id) else { continue };
+        for u in space.meeting_members() {
+            let id = u.space_user_id.as_str();
             // In a broadcast only a speaker is active; in a meeting, being there is.
             let active = space.filter == FilterType::AllUsers || u.megaphone_state;
             match self.members.iter().position(|(m, _)| m.space_user_id == id) {

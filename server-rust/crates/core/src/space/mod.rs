@@ -136,6 +136,11 @@ impl Space {
         self.members.iter().map(|m| m.space_user_id.as_str())
     }
 
+    /// CommunicationManager counts filtered members and subscribed listeners once each.
+    pub(crate) fn meeting_members(&self) -> impl Iterator<Item = &SpaceUser> {
+        self.members.iter().filter(|user| self.active(user) || self.watchers.contains(&user.space_user_id))
+    }
+
     pub fn state(&self) -> &SpaceState {
         &self.state
     }

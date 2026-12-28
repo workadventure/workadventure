@@ -77,12 +77,16 @@ fn a_megaphone_counts_speakers_and_their_airtime() {
     let mut space = Space::new("mega".into(), FilterType::LiveStreamingUsers, vec![], "i".into());
     let mut m = Meetings::new("w.mega".into(), "mega".into());
     space.join(FilterType::LiveStreamingUsers, user("listener"), &mut Nothing).unwrap();
+    space.watch("listener", &mut Nothing);
+    space.join(FilterType::LiveStreamingUsers, user("silent"), &mut Nothing).unwrap();
     kind(&mut space, "listener", "megaphone");
     m.observe(&space, 0);
     space
         .join(FilterType::LiveStreamingUsers, SpaceUser { megaphone_state: true, ..user("speaker") }, &mut Nothing)
         .unwrap();
     m.observe(&space, 1_000);
+    space.unwatch("listener", &mut Nothing);
+    m.observe(&space, 3_000);
     m.close("back_shutdown", 4_500);
     let rows = m.take_rows();
     assert_eq!(rows.len(), 3);
@@ -90,6 +94,9 @@ fn a_megaphone_counts_speakers_and_their_airtime() {
         (rows[0].properties["role"].as_str(), rows[1].properties["role"].as_str()),
         (Some("listener"), Some("speaker"))
     );
+    assert_eq!(rows[0].properties["durationSeconds"], 2.0);
+    assert_eq!(rows[2].properties["participantCount"], 2);
+    assert_eq!(rows[2].properties["peakParticipantCount"], 2);
     assert_eq!(rows[1].properties["airtimeSeconds"], 3.5);
     assert_eq!(rows[2].properties["speakerCount"], 1);
     assert_eq!(rows[2].properties["endReason"], "back_shutdown");
