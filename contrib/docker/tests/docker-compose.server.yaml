@@ -1,6 +1,6 @@
 services:
-  # Override for the Rust server (server-rust/) on the production compose file: it replaces the play (pusher), back,
-  # map-storage and uploader containers. Use it last:
+  # Override for the Rust server (server-rust/) on the production compose file: it replaces the play (pusher), back and
+  # map-storage containers. Use it last:
   # docker compose -f docker-compose.prod.yaml -f tests/docker-compose.test.yaml -f tests/docker-compose.server.yaml up -d
   # The TypeScript services stay defined, behind the "ts" profile.
   reverse-proxy:
@@ -75,10 +75,8 @@ services:
       AUTHENTICATION_PASSWORD: "${MAP_STORAGE_AUTHENTICATION_PASSWORD:-}"
       AUTHENTICATION_TOKEN: "${MAP_STORAGE_AUTHENTICATION_TOKEN:-}"
       ENTITY_COLLECTION_URLS: "https://${DOMAIN}/collections/FurnitureCollection.json,https://${DOMAIN}/collections/OfficeCollection.json"
-      # What the uploader used to read.
-      UPLOAD_MAX_FILESIZE: "${UPLOAD_MAX_FILESIZE:-}"
     labels:
-      # The map-storage and the uploader are served by the same process, on their own ports.
+      # The Rust server serves map-storage on a separate port.
       traefik.http.middlewares.strip-map-storage-prefix.stripprefix.prefixes: "/map-storage"
       traefik.http.routers.map-storage.middlewares: "strip-map-storage-prefix@docker"
       traefik.http.routers.map-storage.rule: "Host(`${DOMAIN}`) && PathPrefix(`/map-storage`)"
@@ -91,18 +89,6 @@ services:
       traefik.http.routers.map-storage-ssl.service: "map-storage"
       traefik.http.routers.map-storage-ssl.tls: "true"
       traefik.http.routers.map-storage-ssl.tls.certresolver: "myresolver"
-      traefik.http.middlewares.strip-uploader-prefix.stripprefix.prefixes: "/uploader"
-      traefik.http.routers.uploader.middlewares: "strip-uploader-prefix@docker"
-      traefik.http.routers.uploader.rule: "Host(`${DOMAIN}`) && PathPrefix(`/uploader`)"
-      traefik.http.routers.uploader.entryPoints: "web"
-      traefik.http.routers.uploader.service: "uploader"
-      traefik.http.services.uploader.loadbalancer.server.port: "3003"
-      traefik.http.routers.uploader-ssl.middlewares: "strip-uploader-prefix@docker"
-      traefik.http.routers.uploader-ssl.rule: "Host(`${DOMAIN}`) && PathPrefix(`/uploader`)"
-      traefik.http.routers.uploader-ssl.entryPoints: "websecure"
-      traefik.http.routers.uploader-ssl.service: "uploader"
-      traefik.http.routers.uploader-ssl.tls: "true"
-      traefik.http.routers.uploader-ssl.tls.certresolver: "myresolver"
 
   # The compiled front (play/Dockerfile, target front): the server reads its index.html template.
   front:
@@ -118,8 +104,6 @@ services:
   back:
     profiles: [ts]
   map-storage:
-    profiles: [ts]
-  uploader:
     profiles: [ts]
 
 volumes:

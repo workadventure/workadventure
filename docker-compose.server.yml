@@ -1,5 +1,5 @@
 services:
-  # Override for the Rust server (server-rust/): it replaces the play (pusher), back, map-storage and uploader containers.
+  # Override for the Rust server (server-rust/): it replaces the play (pusher), back and map-storage containers.
   # Use it after docker-compose.e2e.yml AND docker-compose.livekit.yaml (it depends on rustfs-livekit-init):
   # docker compose -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.server.yml up -d
   # The TypeScript services stay defined, behind the "ts" profile (COMPOSE_PROFILES=ts brings them back).
@@ -60,8 +60,6 @@ services:
       AUTHENTICATION_PASSWORD: password
       ENABLE_BEARER_AUTHENTICATION: "true"
       AUTHENTICATION_TOKEN: "123"
-      # What the uploader used to read.
-      UPLOAD_MAX_FILESIZE: "${UPLOAD_MAX_FILESIZE:-}"
     # Replaces the labels of docker-compose.yaml and docker-compose.e2e.yml: the "front" and "play-vite" routers of the
     # dev stack point to a Vite server that is not here.
     labels: !override
@@ -92,16 +90,11 @@ services:
       - "traefik.http.services.room-api.loadbalancer.server.port=50051"
       - "traefik.http.services.room-api.loadbalancer.server.scheme=h2c"
 
-      # The map-storage and the uploader are served by the same process, on their own ports.
+      # The Rust server serves map-storage on a separate port.
       - "traefik.http.routers.map-storage.rule=Host(`map-storage.workadventure.localhost`)"
       - "traefik.http.routers.map-storage.entryPoints=web"
       - "traefik.http.routers.map-storage.service=map-storage"
       - "traefik.http.services.map-storage.loadbalancer.server.port=3002"
-
-      - "traefik.http.routers.uploader.rule=Host(`uploader.workadventure.localhost`)"
-      - "traefik.http.routers.uploader.entryPoints=web"
-      - "traefik.http.routers.uploader.service=uploader"
-      - "traefik.http.services.uploader.loadbalancer.server.port=3003"
 
   # The compiled front (play/Dockerfile, target front): the server reads its index.html template.
   front:
@@ -124,8 +117,6 @@ services:
   back:
     profiles: [ts]
   map-storage:
-    profiles: [ts]
-  uploader:
     profiles: [ts]
 
   everything_started:
