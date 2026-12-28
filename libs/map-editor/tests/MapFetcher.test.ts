@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { LookupAddress, LookupAllOptions } from "dns";
 import dnsPromises from "dns/promises";
 import axios, { AxiosHeaders } from "axios";
@@ -13,6 +16,51 @@ const mockLookup = (): MockInstance<LookupWithAll> => vi.spyOn(dnsPromises, "loo
 describe("MapFetcher", () => {
     afterEach(() => {
         vi.restoreAllMocks();
+    });
+
+    it.each([
+        ["/maps/", "https://maps.test/maps/a.wam", "/a.wam"],
+        ["/maps", "https://maps.test/maps-old/a.wam", "/maps-old/a.wam"],
+        ["/", "https://maps.test/maps/a.wam", "/maps/a.wam"],
+        ["https://maps.test/maps/", "https://maps.test:443/maps/My%20maps/a.wam?v=1#start", "/My%20maps/a.wam?v=1"],
+        ["https://maps.test/maps", "https://other.test/maps/a.wam", "/maps/a.wam"],
+        ["https://maps.test/maps", "https://maps.test:8443/maps/a.wam", "/maps/a.wam"],
+        ["https://maps.test/my%20maps/", "https://maps.test/my%20maps/a%2520b.wam", "/a%2520b.wam"],
+    ])("rewrites the public mount %s for %s", async (mount, url, expected) => {
+        const get = vi.spyOn(axios, "get").mockResolvedValue({ data: {} });
+        const base = "http://storage.test:3000";
+        await mapFetcher.fetchFile(url, true, true, base, mount);
+        expect(get).toHaveBeenCalledWith(
+            base + expected,
+            expect.objectContaining({ headers: { "X-Forwarded-Host": new URL(url).host } }),
+        );
+    });
+
+    it("reads a WAM through the internal service and resolves its map against the public URL", async () => {
+        const requests: unknown[] = [];
+        const server = createServer((req, res) => {
+            requests.push([req.headers["x-forwarded-host"], req.url]);
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+                JSON.stringify({
+                    version: "2.1.0",
+                    mapUrl: "./floor.tmj",
+                    areas: [],
+                    entities: {},
+                    entityCollections: [],
+                }),
+            );
+        }).listen(0, "127.0.0.1");
+        try {
+            await once(server, "listening");
+            const internal = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/internal/";
+            const url = "https://maps.test:8443/%6daps/My%20office/floor.wam?v=1#entry";
+            const map = await mapFetcher.getMapUrl(undefined, url, internal, "https://maps.test:8443/maps/");
+            expect(requests).toEqual([["maps.test:8443", "/internal/My%20office/floor.wam?v=1"]]);
+            expect(map).toBe("https://maps.test:8443/%6daps/My%20office/floor.tmj");
+        } finally {
+            server.close();
+        }
     });
 
     it("should return true on localhost ending URLs", async () => {

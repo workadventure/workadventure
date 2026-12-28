@@ -12,12 +12,39 @@ const downloadLimits = {
     timeout: 10_000,
 };
 
+function literalSegment(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
+// Older callers supply a pathname. A full public URL also scopes the mount to its origin.
+function storagePath(url: URL, publicMount?: string): string {
+    if (!publicMount) return url.pathname;
+    const base = URL.parse(publicMount);
+    if (base && base.origin !== url.origin) return url.pathname;
+    const prefix = (base?.pathname ?? publicMount).replace(/\/+$/, "");
+    if (!prefix) return url.pathname;
+    const mount = prefix.split("/");
+    const segments = url.pathname.split("/");
+    // Compare literal names, then forward the original encoding of the remaining path.
+    if (
+        segments.length < mount.length ||
+        !mount.every((part, i) => literalSegment(part) === literalSegment(segments[i]))
+    ) {
+        return url.pathname;
+    }
+    return "/" + segments.slice(mount.length).join("/");
+}
+
 class MapFetcher {
     async getMapUrl(
         mapUrl: string | undefined,
         wamUrl: string | undefined,
         internalMapStorageUrl: string | undefined = undefined,
-        stripPrefix: string | undefined = undefined,
+        publicMount: string | undefined = undefined,
     ): Promise<string> {
         if (mapUrl) {
             return mapUrl;
@@ -25,7 +52,7 @@ class MapFetcher {
         if (!wamUrl) {
             throw new Error("Both mapUrl and wamUrl are undefined. Can't get mapUrl.");
         }
-        const mapPath = (await this.fetchWamFile(wamUrl, internalMapStorageUrl, stripPrefix)).mapUrl;
+        const mapPath = (await this.fetchWamFile(wamUrl, internalMapStorageUrl, publicMount)).mapUrl;
         return new URL(mapPath, wamUrl).toString();
     }
 
@@ -36,10 +63,10 @@ class MapFetcher {
     async fetchWamFile(
         wamUrl: string,
         internalMapStorageUrl: string | undefined,
-        stripPrefix: string | undefined,
+        publicMount: string | undefined,
     ): Promise<WAMFileFormat> {
         try {
-            const result = await this.fetchFile(wamUrl, true, true, internalMapStorageUrl, stripPrefix);
+            const result = await this.fetchFile(wamUrl, true, true, internalMapStorageUrl, publicMount);
             const migratedResult = wamFileMigration.migrate(result.data);
             const parseResult = WAMFileFormat.safeParse(migratedResult);
 
@@ -58,9 +85,9 @@ class MapFetcher {
         canLoadLocalUrl = false,
         storeVariableForLocalMaps = false,
         internalMapStorageUrl: string | undefined = undefined,
-        stripPrefix: string | undefined = undefined,
+        publicMount: string | undefined = undefined,
     ): Promise<ITiledMap> {
-        const url = await this.getMapUrl(mapUrl, wamUrl, internalMapStorageUrl, stripPrefix);
+        const url = await this.getMapUrl(mapUrl, wamUrl, internalMapStorageUrl, publicMount);
         // Before trying to make the query, let's verify the map is actually on the open internet (and not a local test map)
 
         const res = await this.fetchFile(url, canLoadLocalUrl, storeVariableForLocalMaps);
@@ -80,7 +107,7 @@ class MapFetcher {
         canLoadLocalUrl = false,
         storeVariableForLocalMaps = false,
         internalUrl: string | undefined = undefined,
-        stripPrefix: string | undefined = undefined,
+        publicMount: string | undefined = undefined,
     ) {
         if (internalUrl === undefined && !storeVariableForLocalMaps && !canLoadLocalUrl) {
             await this.requirePublicUrl(url);
@@ -88,21 +115,13 @@ class MapFetcher {
 
         const headers: Record<string, string> = {};
         if (internalUrl) {
-            // Let's rewrite the request to hit the internal URL instead. We will use the X-Forwarded-Host header to
-            // tell the map-storage the real domain name.
-
-            const urlObj = new URL(url, internalUrl);
-            const domainUrl = urlObj.host;
-
-            headers["X-Forwarded-Host"] = domainUrl;
-
-            let path = urlObj.pathname;
-            if (stripPrefix && stripPrefix !== "/" && path.startsWith(stripPrefix)) {
-                path = path.substring(stripPrefix.length);
-            }
-
-            // Rewrite the URL to use the internalUrl instead
-            url = internalUrl + path + urlObj.search;
+            const source = new URL(url, internalUrl);
+            headers["X-Forwarded-Host"] = source.host;
+            const target = new URL(internalUrl);
+            target.pathname = target.pathname.replace(/\/+$/, "") + storagePath(source, publicMount);
+            target.search = source.search;
+            target.hash = "";
+            url = target.href;
         }
 
         return axios.get<unknown>(url, { ...downloadLimits, headers });
