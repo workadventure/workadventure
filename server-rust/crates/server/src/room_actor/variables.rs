@@ -16,7 +16,9 @@ impl RoomActor {
                 }
             }
             RoomCmd::Event { sender, name, data, targets } => {
-                self.event_listeners.send(&name, (data.clone(), sender));
+                if targets.is_empty() {
+                    self.event_listeners.send(&name, (data.clone(), sender));
+                }
                 let frame = wire::sub(pb::sub_message::Message::ReceivedEventMessage(pb::ReceivedEventMessage {
                     name,
                     data,

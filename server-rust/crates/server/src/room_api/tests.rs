@@ -1,0 +1,130 @@
+use super::*;
+use crate::config::{Config, Env};
+use serde_json::json;
+use std::time::Duration;
+use tokio::time::timeout;
+
+const ROOM: &str = "http://play.test/~/maps/room-api.wam";
+const WAIT: Duration = Duration::from_secs(5);
+
+fn server() -> Api {
+    let config = Config::load(Env::new(
+        [("SECRET_KEY", "test"), ("ROOM_API_SECRET_KEY", "fixture"), ("FRONT_URL", "http://play.test/")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+    ))
+    .unwrap();
+    Api { state: AppState::new(config) }
+}
+
+fn request<T>(body: T) -> Request<T> {
+    let mut request = Request::new(body);
+    request.metadata_mut().insert("x-api-key", "fixture".parse().unwrap());
+    request
+}
+
+fn events() -> Request<api::EventRequest> {
+    request(api::EventRequest { room: ROOM.into(), name: "notice".into() })
+}
+
+async fn broadcast(server: &Api, data: usize, targets: Vec<i32>) {
+    server
+        .broadcast_event(request(api::DispatchEventRequest {
+            room: ROOM.into(),
+            name: "notice".into(),
+            data: Some(wire::json_to(&json!(data))),
+            target_user_ids: targets,
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn event_stream_excludes_targeted_events_and_preserves_the_sender() {
+    let server = server();
+    let mut stream = server.listen_to_event(events()).await.unwrap().into_inner();
+    broadcast(&server, 1, vec![123]).await;
+    let room = server.state.rooms.get(ROOM).unwrap();
+    for (name, targets) in [("notice", vec![123]), ("unrelated", vec![]), ("notice", vec![])] {
+        assert!(
+            room.send(RoomCmd::Event {
+                sender: Some(42),
+                name: name.into(),
+                data: Some(wire::json_to(&json!(name))),
+                targets,
+            })
+            .await
+            .is_ok()
+        );
+    }
+    broadcast(&server, 2, vec![]).await;
+    let player = timeout(WAIT, stream.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(player.sender_id, Some(42));
+    assert_eq!(player.data, Some(wire::json_to(&json!("notice"))));
+    let api = timeout(WAIT, stream.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(api.sender_id, None);
+    assert_eq!(api.data, Some(wire::json_to(&json!(2))));
+}
+
+#[tokio::test]
+async fn slow_event_stream_drains_then_fails_without_interrupting_other_listeners() {
+    let server = server();
+    let mut slow = server.listen_to_event(events()).await.unwrap().into_inner();
+    let mut live = server.listen_to_event(events()).await.unwrap().into_inner();
+    for i in 0..LISTENER_CAPACITY + 2 {
+        broadcast(&server, i, vec![]).await;
+        let item = timeout(WAIT, live.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(item.data, Some(wire::json_to(&json!(i))));
+    }
+    for i in 0..LISTENER_CAPACITY {
+        let item = timeout(WAIT, slow.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(item.data, Some(wire::json_to(&json!(i))));
+    }
+    let error = timeout(WAIT, slow.next()).await.unwrap().unwrap().unwrap_err();
+    assert_eq!(error.code(), tonic::Code::ResourceExhausted);
+    assert!(timeout(WAIT, slow.next()).await.unwrap().is_none());
+    drop(slow);
+    assert!(server.state.rooms.get(ROOM).is_some());
+    drop(live);
+    assert!(server.state.rooms.get(ROOM).is_none());
+}
+
+#[tokio::test]
+async fn dropping_a_variable_stream_closes_the_receiver_and_requests_cleanup_even_when_the_mailbox_is_full() {
+    let server = server();
+    let (room, mut mailbox) = mpsc::channel(1);
+    let handle = server.state.rooms.get_or_spawn(ROOM, || room);
+    let stream = server
+        .listen_variable(request(api::VariableRequest { room: ROOM.into(), name: "score".into() }))
+        .await
+        .unwrap()
+        .into_inner();
+    drop(stream);
+    let Some(RoomCmd::Api(RoomApiCmd::ListenVariable { tx, .. })) = mailbox.recv().await else {
+        panic!("missing registration");
+    };
+    assert!(tx.is_closed());
+    let Some(RoomCmd::Api(RoomApiCmd::PruneListeners { name })) = timeout(WAIT, mailbox.recv()).await.unwrap() else {
+        panic!("missing cleanup");
+    };
+    assert_eq!(name, "score");
+    drop(handle);
+}
+
+#[tokio::test]
+async fn listener_authorization_runs_before_creating_a_room() {
+    let server = server();
+    let missing = Request::new(events().into_inner());
+    let Err(error) = server.listen_to_event(missing).await else {
+        panic!("event stream accepted missing metadata");
+    };
+    assert_eq!(error.code(), tonic::Code::Unauthenticated);
+    let wrong_room =
+        request(api::VariableRequest { room: "http://other.test/~/maps/a.wam".into(), name: "test".into() });
+    let Err(error) = server.listen_variable(wrong_room).await else {
+        panic!("variable stream accepted an unrelated room");
+    };
+    assert_eq!(error.code(), tonic::Code::PermissionDenied);
+    assert_eq!(server.state.rooms.count(), 0);
+}

@@ -7,13 +7,15 @@
 
 use std::pin::Pin;
 
-use tonic::codegen::tokio_stream::{self, Stream, StreamExt};
+use std::task::{Context, Poll};
+use tokio::sync::mpsc;
+use tonic::codegen::tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 use wa_proto::room_api as api;
 use wa_proto::room_api::room_api_server::{RoomApi, RoomApiServer};
 
 use crate::AppState;
-use crate::room_actor::{self, RoomApiCmd, RoomCmd};
+use crate::room_actor::{self, ListenerItem, ListenerSender, RoomApiCmd, RoomCmd, RoomHandle};
 use crate::wire;
 
 pub fn enabled(state: &AppState) -> bool {
@@ -48,6 +50,20 @@ impl Api {
         Ok(())
     }
 
+    async fn subscribe<T>(
+        &self,
+        room: &str,
+        name: String,
+        command: impl FnOnce(String, ListenerSender<T>) -> RoomApiCmd,
+    ) -> Result<Subscription<T>, Status> {
+        let room = room_actor::get_or_spawn(&self.state, room);
+        let (tx, rx) = mpsc::channel(LISTENER_CAPACITY + 1);
+        room.send(RoomCmd::Api(command(name.clone(), tx)))
+            .await
+            .map_err(|_| Status::unavailable("The room is closing"))?;
+        Ok(Subscription { room, name, rx })
+    }
+
     async fn ask<T>(
         &self,
         room: &str,
@@ -57,6 +73,43 @@ impl Api {
         let (reply, answer) = tokio::sync::oneshot::channel();
         handle.send(RoomCmd::Api(cmd(reply))).await.map_err(|_| Status::unavailable("The room is closing"))?;
         answer.await.map_err(|_| Status::internal("The room did not answer"))
+    }
+}
+
+const LISTENER_CAPACITY: usize = 64;
+
+/// The handle keeps the room alive until the gRPC client cancels or finishes.
+struct Subscription<T> {
+    room: RoomHandle,
+    name: String,
+    rx: mpsc::Receiver<ListenerItem<T>>,
+}
+
+impl<T> Stream for Subscription<T> {
+    type Item = Result<T, Status>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx).map(|item| {
+            item.map(|item| match item {
+                ListenerItem::Update(value) => Ok(value),
+                ListenerItem::Overflow => Err(Status::resource_exhausted("Room API listener queue full")),
+            })
+        })
+    }
+}
+
+impl<T> Drop for Subscription<T> {
+    fn drop(&mut self) {
+        self.rx.close();
+        let cmd = RoomCmd::Api(RoomApiCmd::PruneListeners { name: std::mem::take(&mut self.name) });
+        if let Err(mpsc::error::TrySendError::Full(cmd)) = self.room.try_send(cmd)
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let room = self.room.clone();
+            runtime.spawn(async move {
+                let _ = room.send(cmd).await;
+            });
+        }
     }
 }
 
@@ -84,17 +137,12 @@ impl RoomApi for Api {
     ) -> Result<Response<Self::listenVariableStream>, Status> {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
-        let handle = room_actor::get_or_spawn(&self.state, &r.room);
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        handle
-            .send(RoomCmd::Api(RoomApiCmd::ListenVariable { name: r.name, tx }))
-            .await
-            .map_err(|_| Status::unavailable("The room is closing"))?;
-        // The stream holds the room's handle: the room lives as long as somebody listens.
-        let stream = tokio_stream::wrappers::ReceiverStream::new(rx).map(move |value: String| {
-            let _room = &handle;
-            let json = serde_json::from_str::<serde_json::Value>(&value).unwrap_or(serde_json::Value::Null);
-            Ok(wire::json_to(&json))
+        let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenVariable { name, tx }).await?;
+        let stream = subscription.map(|item| {
+            item.map(|value| {
+                let json = serde_json::from_str::<serde_json::Value>(&value).unwrap_or(serde_json::Value::Null);
+                wire::json_to(&json)
+            })
         });
         Ok(Response::new(Box::pin(stream)))
     }
@@ -130,16 +178,11 @@ impl RoomApi for Api {
     ) -> Result<Response<Self::listenToEventStream>, Status> {
         self.authorize(&request, &request.get_ref().room).await?;
         let r = request.into_inner();
-        let handle = room_actor::get_or_spawn(&self.state, &r.room);
-        let (tx, rx) = tokio::sync::mpsc::channel(64);
-        handle
-            .send(RoomCmd::Api(RoomApiCmd::ListenEvent { name: r.name, tx }))
-            .await
-            .map_err(|_| Status::unavailable("The room is closing"))?;
-        let stream = tokio_stream::wrappers::ReceiverStream::new(rx).map(move |(data, sender_id)| {
-            let _room = &handle;
-            Ok(api::EventResponse { data, sender_id })
-        });
+        let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenEvent { name, tx }).await?;
+        let stream = subscription.map(|item| item.map(|(data, sender_id)| api::EventResponse { data, sender_id }));
         Ok(Response::new(Box::pin(stream)))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -198,15 +198,39 @@ pub enum Social {
 
 pub type RoomHandle = tokio::sync::mpsc::Sender<RoomCmd>;
 
+/// A listener queue reserves one extra slot for a terminal overflow signal.
+pub enum ListenerItem<T> {
+    Update(T),
+    Overflow,
+}
+
+pub type ListenerSender<T> = tokio::sync::mpsc::Sender<ListenerItem<T>>;
+
 pub enum RoomApiCmd {
     /// The JSON text of a variable, whoever may read it.
-    Read { name: String, reply: tokio::sync::oneshot::Sender<Option<String>> },
+    Read {
+        name: String,
+        reply: tokio::sync::oneshot::Sender<Option<String>>,
+    },
     /// Set as the Room API: the map's tag rules do not apply.
-    Save { name: String, value: String, reply: tokio::sync::oneshot::Sender<Result<(), String>> },
+    Save {
+        name: String,
+        value: String,
+        reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
     /// The next values of a variable (JSON text); none is replayed.
-    ListenVariable { name: String, tx: tokio::sync::mpsc::Sender<String> },
+    ListenVariable {
+        name: String,
+        tx: ListenerSender<String>,
+    },
     /// The events of that name, with their sender.
-    ListenEvent { name: String, tx: tokio::sync::mpsc::Sender<(Option<prost_types::Value>, Option<UserId>)> },
+    ListenEvent {
+        name: String,
+        tx: ListenerSender<EventData>,
+    },
+    PruneListeners {
+        name: String,
+    },
 }
 
 struct SystemClock;
@@ -234,25 +258,40 @@ pub fn get_or_spawn(app: &AppState, url: &str) -> RoomHandle {
 /// The Room API's listeners in a room: variable name or event name -> streams.
 #[derive(Default)]
 struct Listeners<T> {
-    by_name: HashMap<String, Vec<tokio::sync::mpsc::Sender<T>>>,
+    by_name: HashMap<String, Vec<ListenerSender<T>>>,
 }
 
 impl<T: Clone> Listeners<T> {
-    fn add(&mut self, name: String, tx: tokio::sync::mpsc::Sender<T>) {
+    fn add(&mut self, name: String, tx: ListenerSender<T>) {
         self.by_name.entry(name).or_default().push(tx);
     }
 
-    /// To every live listener of `name`; a gone one is forgotten, a stuck one misses this value.
-    fn send(&mut self, name: &str, value: T) {
+    fn retain(&mut self, name: &str, keep: impl FnMut(&ListenerSender<T>) -> bool) {
         let Some(list) = self.by_name.get_mut(name) else { return };
-        list.retain(|tx| !matches!(tx.try_send(value.clone()), Err(tokio::sync::mpsc::error::TrySendError::Closed(_))));
+        list.retain(keep);
         if list.is_empty() {
             self.by_name.remove(name);
         }
     }
+
+    fn prune(&mut self, name: &str) {
+        self.retain(name, |tx| !tx.is_closed());
+    }
+
+    fn send(&mut self, name: &str, value: T) {
+        self.retain(name, |tx| {
+            // Only this actor writes to the queue. A slow stream drains its prefix
+            // and receives a terminal error without delaying any other listener.
+            if tx.capacity() <= 1 {
+                let _ = tx.try_send(ListenerItem::Overflow);
+                return false;
+            }
+            tx.try_send(ListenerItem::Update(value.clone())).is_ok()
+        });
+    }
 }
 
-type EventData = (Option<prost_types::Value>, Option<UserId>);
+pub type EventData = (Option<prost_types::Value>, Option<UserId>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MapEpoch(u64);

@@ -39,6 +39,10 @@ impl RoomActor {
                 }
                 RoomApiCmd::ListenVariable { name, tx } => self.var_listeners.add(name, tx),
                 RoomApiCmd::ListenEvent { name, tx } => self.event_listeners.add(name, tx),
+                RoomApiCmd::PruneListeners { name } => {
+                    self.var_listeners.prune(&name);
+                    self.event_listeners.prune(&name);
+                }
             },
             RoomCmd::AdminListen { tx, overflow } => {
                 let snapshot = self.sessions.values().map(|s| {
