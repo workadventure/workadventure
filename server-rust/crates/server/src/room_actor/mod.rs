@@ -187,6 +187,7 @@ pub enum Social {
     LockGroup(bool),
     Emote(String),
     Item(pb::ItemEventMessage),
+    Entity(pb::EntityMessage),
     InvitationRequest(pb::MeetingInvitationRequestMessage),
     InvitationResponse(pb::MeetingInvitationResponseMessage),
 }

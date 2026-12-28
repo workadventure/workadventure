@@ -318,6 +318,7 @@ impl Logic {
             M::FollowAbortMessage(m) => self.social(Social::FollowAbort(m)).await,
             M::LockGroupPromptMessage(m) => self.social(Social::LockGroup(m.lock)).await,
             M::EmotePromptMessage(m) => self.social(Social::Emote(m.emote)).await,
+            M::EntityMessage(m) => self.social(Social::Entity(m)).await,
             M::ItemEventMessage(m) => self.social(Social::Item(m)).await,
             M::MeetingInvitationRequestMessage(m) => self.social(Social::InvitationRequest(m)).await,
             M::MeetingInvitationResponseMessage(m) => self.social(Social::InvitationResponse(m)).await,
@@ -425,8 +426,6 @@ impl Logic {
             // Any client frame is a pong.
             M::PingMessage(_) => {}
             m @ (M::AnalyticsEventReportMessage(_) | M::VideoQualityReportMessage(_)) => self.analytics_message(m),
-            // J2 and later: emotes, variables, follow, lock, map editor, moderation, chat, analytics...
-            _ => {}
         }
     }
 

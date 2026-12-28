@@ -65,6 +65,36 @@ async fn room_variables_follow_the_map_rights_and_reach_who_may_read_them() {
 }
 
 #[tokio::test]
+async fn entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room() {
+    use pb::client_to_server_message::Message as M;
+    let server = start().await;
+    let room = "http://play.test/~/maps/sounds.wam";
+    let (mut alice, mut sender) = bot(&server, room, "Alice", 9000, 9000).await;
+    let (_bob, mut distant) = bot(&server, room, "Bob", 100, 100).await;
+    let (mut carol, mut other) = bot(&server, "http://play.test/~/maps/other.wam", "Carol", 100, 100).await;
+    let sound = |id: &str| pb::EntityMessage {
+        entity_id: id.into(),
+        entity_event: Some(pb::EntityEvent {
+            event: Some(pb::entity_event::Event::EntitySoundPlayed(pb::EntitySoundPlayed {
+                sound_url: "./media/ding.ogg?volume=1".into(),
+            })),
+        }),
+    };
+    alice.send(M::EntityMessage(pb::EntityMessage { entity_id: "empty".into(), entity_event: None })).await.unwrap();
+    let bell = sound("bell");
+    alice.send(M::EntityMessage(bell.clone())).await.unwrap();
+    let entity = |msg: &Incoming| match msg {
+        Incoming::Sub(Sub::EntityMessage(event)) => Some(event.clone()),
+        _ => None,
+    };
+    assert_eq!(sender.expect(WAIT, entity).await.unwrap(), bell);
+    assert_eq!(distant.expect(WAIT, entity).await.unwrap(), bell);
+    let chime = sound("chime");
+    carol.send(M::EntityMessage(chime.clone())).await.unwrap();
+    assert_eq!(other.expect(WAIT, entity).await.unwrap(), chime);
+}
+
+#[tokio::test]
 async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes() {
     use pb::client_to_server_message::Message as M;
     let server = start().await;

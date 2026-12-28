@@ -40,6 +40,13 @@ impl RoomActor {
                     self.room.emote(me, &emote, &mut Fanout::new(&mut self.sessions));
                 }
             }
+            Social::Entity(message) => {
+                // The source also plays the echo. Each client applies the audible radius locally.
+                if message.entity_event.as_ref().is_some_and(|event| event.event.is_some()) {
+                    Fanout::new(&mut self.sessions)
+                        .each_all(&wire::sub(pb::sub_message::Message::EntityMessage(message)));
+                }
+            }
             Social::Item(m) => {
                 let state = m.state_json.clone();
                 Fanout::new(&mut self.sessions)
