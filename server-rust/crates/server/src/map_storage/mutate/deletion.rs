@@ -431,7 +431,7 @@ fn walk(start: &Path, mut visit: impl FnMut(&Path, std::fs::FileType) -> io::Res
 }
 
 pub(in crate::map_storage) async fn delete(state: AppState, path: String, headers: &HeaderMap) -> Response {
-    let domain = map_storage::request_domain(headers, false).to_owned();
+    let domain = map_storage::webhook_domain(headers).to_owned();
     let Some(tenant) = map_storage::domain_dir(&state, headers, true) else {
         return map_storage::invalid_domain();
     };

@@ -456,3 +456,36 @@ async fn only_production_reuses_explicit_map_grants_for_the_same_domain_and_toke
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn direct_writes_notify_the_authorized_world_instead_of_the_upload_proxy() {
+    let mut fixture = Fixture::start().await;
+    let http = reqwest::Client::new();
+    let url = format!("{}/maps/team.wam", fixture.maps);
+    let request = |builder: reqwest::RequestBuilder| {
+        builder
+            .header("x-forwarded-host", "proxy.test")
+            .header("x-map-storage-host", "tenant.test:8443")
+            .bearer_auth("delegated")
+    };
+    let single = json!({"action":"update","domain":"tenant.test:8443","mapPath":"maps/team.wam"});
+    let rebuild = json!({"action":"update","domain":"tenant.test:8443"});
+    let put = request(http.put(&url)).header("content-type", "application/octet-stream").body(WAM);
+    assert_eq!(put.send().await.unwrap().status(), 200);
+    assert_eq!(fixture.event().await, single);
+    assert_eq!(request(http.patch(&url)).json(&json!([])).send().await.unwrap().status(), 200);
+    assert_eq!(fixture.event().await, single);
+    for (op, source, destination, status) in
+        [("copy", "maps/team.wam", "copy.wam", 201), ("move", "copy.wam", "moved.wam", 200)]
+    {
+        let response = request(http.post(format!("{}/{op}", fixture.maps)))
+            .json(&json!({"source":source,"destination":destination}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(fixture.event().await, rebuild);
+    }
+    assert_eq!(request(http.delete(&url)).send().await.unwrap().status(), 204);
+    assert_eq!(fixture.event().await, rebuild);
+}

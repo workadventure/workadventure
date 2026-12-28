@@ -536,6 +536,12 @@ fn request_domain(headers: &HeaderMap, direct_upload: bool) -> &str {
     host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|c| c.is_ascii_digit())).map_or(host, |(host, _)| host)
 }
 
+// Direct uploads address a world independently of the proxy serving the request.
+// Ordinary writes keep the same hostname convention as GET /maps.
+fn webhook_domain(headers: &HeaderMap) -> &str {
+    crate::http::first_hop(headers, "x-map-storage-host").unwrap_or_else(|| request_domain(headers, false))
+}
+
 pub(crate) fn invalid_domain() -> Response {
     (StatusCode::BAD_REQUEST, "Invalid domain").into_response()
 }
