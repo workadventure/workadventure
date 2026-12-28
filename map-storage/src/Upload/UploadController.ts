@@ -25,6 +25,7 @@ import {
     WAM_TEMPLATE_URL,
 } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
+import { mapsManager } from "../MapsManager";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
 import { StorageWrites } from "./StorageWrites";
@@ -743,15 +744,30 @@ export class UploadController {
                 const from = mapPath(source + (raw.source.endsWith("/") ? "/" : ""), req);
                 const to = mapPath(destination, req);
                 await this.writes.run([from, to], async () => {
-                    if (await this.fileSystem.exist(to)) {
-                        res.status(409).send("Destination already exists");
+                    const release = mapsManager.reservePaths(from, to);
+                    if (!release) {
+                        res.status(409).send("Map edit pending. Retry the relocation.");
                         return;
                     }
-                    if (!(await this.fileSystem.exist(from))) {
-                        res.status(404).send("Source not found");
-                        return;
+                    try {
+                        if (await this.fileSystem.exist(to)) {
+                            res.status(409).send("Destination already exists");
+                            return;
+                        }
+                        if (!(await this.fileSystem.exist(from))) {
+                            res.status(404).send("Source not found");
+                            return;
+                        }
+                        try {
+                            await this.fileSystem[operation](from, to);
+                        } finally {
+                            // Interrupted multi-object writes can still change storage.
+                            if (operation === "move") mapsManager.invalidatePaths(from, to);
+                            else mapsManager.invalidatePaths(to);
+                        }
+                    } finally {
+                        release();
                     }
-                    await this.fileSystem[operation](from, to);
                     await this.mapListService.generateCacheFile(getRequestDomain(req));
                     res.sendStatus(operation === "copy" ? 201 : 200);
                 });

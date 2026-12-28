@@ -210,10 +210,10 @@ describe("searchable map listings", () => {
 
 describe("deletion and editor writes", () => {
     it("excludes edits under a reserved directory and releases the reservation", async () => {
-        const release = mapsManager.reserveDeletion("office/");
+        const release = mapsManager.reservePaths("office/");
         expect(release).toBeDefined();
         const run = vi.fn().mockResolvedValue(undefined);
-        await expect(mapsManager.waitForLock(key, run)).rejects.toThrow("deletion");
+        await expect(mapsManager.waitForLock(key, run)).rejects.toThrow("storage change");
         expect(run).not.toHaveBeenCalled();
         await mapsManager.waitForLock("office2/a.wam", run);
         release?.();
@@ -236,16 +236,16 @@ describe("deletion and editor writes", () => {
                 execute: vi.fn().mockResolvedValue(undefined),
             } as unknown as Command);
         await edit();
-        expect(mapsManager.reserveDeletion("office")).toBeUndefined();
+        expect(mapsManager.reservePaths("office")).toBeUndefined();
         await vi.advanceTimersByTimeAsync(15000);
         expect(write).toHaveBeenCalledOnce();
         await edit();
         finish();
         await vi.advanceTimersByTimeAsync(1);
-        expect(mapsManager.reserveDeletion("")).toBeUndefined();
+        expect(mapsManager.reservePaths("")).toBeUndefined();
         await vi.advanceTimersByTimeAsync(15000);
         expect(write).toHaveBeenCalledTimes(2);
-        const release = mapsManager.reserveDeletion(key);
+        const release = mapsManager.reservePaths(key);
         expect(release).toBeDefined();
         release?.();
     });

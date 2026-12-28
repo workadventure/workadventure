@@ -20,6 +20,8 @@ vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: Request, _res: Response, next: NextFunction) => next(),
 }));
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+import { mapsManager } from "../../MapsManager";
+import { fileSystem } from "../../fileSystem";
 import { DiskFileSystem } from "../DiskFileSystem";
 import { UploadController } from "../UploadController";
 
@@ -280,24 +282,91 @@ it.each(["copy", "move", "delete", "upload"])("keeps recovery files when %s targ
     });
 });
 
+const relocate = async (base: string, action: string, source: string, destination: string) =>
+    (
+        await fetch(base + "/" + action, {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify({ source, destination }),
+        })
+    ).status;
+
 it("checks normalized relocation paths before copying or moving a tenant folder", async () => {
     await withStorage(async (base, _files, office) => {
         await mkdir(office, { recursive: true });
         await writeFile(join(office, "floor.wam"), wam);
-        const post = async (action: string, source: string, destination: string) =>
-            (
-                await fetch(base + "/" + action, {
-                    method: "POST",
-                    headers: { ...headers, "content-type": "application/json" },
-                    body: JSON.stringify({ source, destination }),
-                })
-            ).status;
-        expect(await post("move", "/", "new")).toBe(400);
-        expect(await post("copy", "office", "./office//nested")).toBe(400);
-        expect(await post("move", "missing", "new")).toBe(404);
-        expect(await post("copy", "office/", "./new/")).toBe(201);
-        expect(await post("move", "office", "new")).toBe(409);
-        expect(await post("move", "new", "final")).toBe(200);
+        expect(await relocate(base, "move", "/", "new")).toBe(400);
+        expect(await relocate(base, "copy", "office", "./office//nested")).toBe(400);
+        expect(await relocate(base, "move", "missing", "new")).toBe(404);
+        expect(await relocate(base, "copy", "office/", "./new/")).toBe(201);
+        expect(await relocate(base, "move", "office", "new")).toBe(409);
+        expect(await relocate(base, "move", "new", "final")).toBe(200);
         expect(await readFile(join(office, "../final/floor.wam"), "utf8")).toBe(wam);
+    });
+});
+
+it.each([
+    ["move", "office"],
+    ["move", "new"],
+    ["copy", "office"],
+    ["copy", "new"],
+])("refuses a %s during an editor command under %s", async (action, tree) => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        let status: number | undefined;
+        await mapsManager.waitForLock("tenant.test/" + tree + "/floor.wam", async () => {
+            status = await relocate(base, action, "office/", "new");
+        });
+        expect(status).toBe(409);
+        expect(await relocate(base, action, "office/", "new")).toBe(action === "move" ? 200 : 201);
+    });
+});
+
+it("invalidates moved editor state and keeps cached siblings and copy sources", async () => {
+    await withStorage(async (base, _files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        const source = "tenant.test/office/floor.wam";
+        const sibling = "tenant.test/office2/floor.wam";
+        const target = "tenant.test/new/floor.wam";
+        const keys = [source, sibling, target];
+        vi.spyOn(fileSystem, "readFileAsString").mockResolvedValue(wam);
+        try {
+            await Promise.all(keys.map((key) => mapsManager.loadWAMToMemory(key)));
+            expect(await relocate(base, "copy", "office", "new")).toBe(201);
+            expect(mapsManager.getWamFile(target)).toBeUndefined();
+            expect(mapsManager.getWamFile(source)).toBeDefined();
+            expect(await relocate(base, "move", "office/", "other")).toBe(200);
+            expect(mapsManager.getWamFile(source)).toBeUndefined();
+            expect(mapsManager.getWamFile(sibling)).toBeDefined();
+        } finally {
+            for (const key of keys) mapsManager.clearAfterUpload(key);
+        }
+    });
+});
+
+it("blocks editor commands on both trees until a failed move unwinds", async () => {
+    await withStorage(async (base, files, office) => {
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        const edit = vi.fn().mockResolvedValue(undefined);
+        const commands = () =>
+            Promise.allSettled(
+                ["office", "new", "office2"].map((folder) =>
+                    mapsManager.waitForLock("tenant.test/" + folder + "/floor.wam", edit),
+                ),
+            );
+        let during: PromiseSettledResult<void>[] = [];
+        vi.spyOn(files, "move").mockImplementationOnce(async () => {
+            during = await commands();
+            throw new Error("Move interrupted");
+        });
+        expect(await relocate(base, "move", "office", "new")).toBe(500);
+        expect(during.map((result) => result.status)).toEqual(["rejected", "rejected", "fulfilled"]);
+        expect(edit).toHaveBeenCalledOnce();
+        await commands();
+        expect(edit).toHaveBeenCalledTimes(4);
+        expect(await relocate(base, "move", "office", "new")).toBe(200);
     });
 });

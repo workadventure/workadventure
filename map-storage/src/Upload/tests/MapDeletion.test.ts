@@ -119,7 +119,7 @@ describe("directory DELETE", () => {
         expect(status).toBe(500);
         expect(services.notify).toHaveBeenCalledOnce();
         expect(services.cleanup).toHaveBeenCalledOnce();
-        const release = mapsManager.reserveDeletion(folder);
+        const release = mapsManager.reservePaths(folder);
         expect(release).toBeDefined();
         release?.();
     });
@@ -134,7 +134,7 @@ describe("directory DELETE", () => {
     });
 
     it("returns conflict before touching storage for overlapping operations", async () => {
-        const release = mapsManager.reserveDeletion(first);
+        const release = mapsManager.reservePaths(first);
         try {
             const remove = vi.fn().mockResolvedValue(undefined);
             expect(await request(remove)).toBe(409);

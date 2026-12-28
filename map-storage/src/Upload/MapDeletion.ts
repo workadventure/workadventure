@@ -70,7 +70,7 @@ export async function deleteMaps(
 ): Promise<boolean> {
     const tenant = mapPath("/", req);
     const removed = new RemovedMaps(files, tenant);
-    const release = mapsManager.reserveDeletion(key);
+    const release = mapsManager.reservePaths(key);
     if (!release) return false;
     const failure = await deletionLocks
         .waitForLock(tenant, async () => {

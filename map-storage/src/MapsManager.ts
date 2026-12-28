@@ -40,7 +40,7 @@ class MapsManager {
     private readonly removedRooms = new Map<string, Map<string, AreaDataProperty>>();
     private readonly saving = new Set<string>();
     private readonly edits = new Set<{ key: string }>();
-    private readonly deletions = new Set<string>();
+    private readonly reservedPaths = new Set<string>();
 
     private readonly editionLocks = new LockByKey<string>(
         (error, key, timeoutMs) => {
@@ -79,8 +79,8 @@ class MapsManager {
         return this.editionLocks.waitForLock(
             mapKey,
             async () => {
-                if (Array.from(this.deletions).some((path) => covers(path, mapKey))) {
-                    throw new Error("Map deletion in progress");
+                if (Array.from(this.reservedPaths).some((path) => covers(path, mapKey))) {
+                    throw new Error("Map storage change in progress");
                 }
                 // A timeout releases the queue but does not cancel the underlying command.
                 const edit = { key: mapKey };
@@ -95,16 +95,25 @@ class MapsManager {
         );
     }
 
-    public reserveDeletion(path: string): (() => void) | undefined {
+    public reservePaths(...paths: string[]): (() => void) | undefined {
         const pending = [...this.dirty.keys(), ...this.saving, ...Array.from(this.edits, (edit) => edit.key)];
-        if (
-            pending.some((key) => covers(path, key)) ||
-            Array.from(this.deletions).some((other) => covers(path, other) || covers(other, path))
-        ) {
-            return undefined;
+        for (const path of paths) {
+            if (
+                pending.some((key) => covers(path, key)) ||
+                Array.from(this.reservedPaths).some((other) => covers(path, other) || covers(other, path))
+            )
+                return undefined;
         }
-        this.deletions.add(path);
-        return () => this.deletions.delete(path);
+        for (const path of paths) this.reservedPaths.add(path);
+        return () => {
+            for (const path of paths) this.reservedPaths.delete(path);
+        };
+    }
+
+    public invalidatePaths(...paths: string[]): void {
+        for (const key of this.loadedMaps.keys()) {
+            if (paths.some((path) => covers(path, key))) this.clearAfterUpload(key);
+        }
     }
 
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {
