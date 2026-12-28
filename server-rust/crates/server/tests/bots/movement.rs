@@ -829,6 +829,52 @@ fn resume_join() -> pb::client_to_server_message::Message {
 }
 
 #[tokio::test]
+async fn map_edits_continue_between_room_connected_and_join_without_duplicates() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(
+        dir.join("maps/t.wam"),
+        r#"{"version":"1.0.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
+    )
+    .unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut editor, mut replies) = bot(&server, room, "Editor", 400, 400).await;
+    let (socket, _) = tokio_tungstenite::connect_async(room_request(&server, room)(None)).await.unwrap();
+    let (mut sink, stream) = socket.split();
+    let mut inbox = wa_bot::Inbox::spawn(stream);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomConnectedMessage(_))).then_some(())).await.unwrap();
+
+    for id in ["loading", "joined", "last"] {
+        let area = pb::CreateAreaMessage { id: id.into(), width: 64, height: 64, ..Default::default() };
+        editor.send(edit(id, pb::edit_map_message::Message::CreateAreaMessage(area))).await.unwrap();
+        let received = |m: &Incoming| edit_echo(m).filter(|c| c.id == id).map(|_| ());
+        replies.expect(WAIT, received).await.unwrap();
+        inbox.expect(WAIT, received).await.unwrap();
+        if id == "loading" {
+            let frame = pb::FrontToPusherWebSocketMessage {
+                nonce: 1,
+                message: Some(pb::ClientToServerMessage { message: Some(resume_join()) }),
+            };
+            sink.send(Ws::Binary(frame.encode_to_vec().into())).await.unwrap();
+            inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomJoinedMessage(_))).then_some(())).await.unwrap();
+        }
+    }
+    let ids = inbox.seen().iter().filter_map(edit_echo).map(|c| c.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["loading", "joined", "last"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn losing_the_room_during_join_ends_the_session() {
     use futures_util::{SinkExt, StreamExt};
     use prost::Message as _;

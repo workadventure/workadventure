@@ -524,6 +524,8 @@ struct RoomActor {
     invitations: Invitations,
     items: std::collections::BTreeMap<i32, String>,
     sessions: Sessions,
+    /// Connected clients receive map changes before joining the simulation.
+    loading: Vec<Arc<Session>>,
     owners: HashMap<UserId, Box<OwnerVariables>>,
     groups_seen: u64,
     group_gauge: i64,
@@ -601,6 +603,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         invitations,
         items,
         sessions,
+        loading: Vec::new(),
         owners: HashMap::new(),
         groups_seen,
         group_gauge,
@@ -757,7 +760,7 @@ impl RoomActor {
                 if refresh_load.is_some() {
                     outcomes.retain(|o| !matches!(o, map_file::Outcome::Reloaded));
                 }
-                deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);
+                self.deliver_map(outcomes);
                 if let Some((epoch, details)) = refresh_load
                     && epoch == self.map_epoch
                 {
@@ -767,7 +770,7 @@ impl RoomActor {
             Err(error) => {
                 tracing::error!(%error, room = %self.url, "map file task failed");
                 let outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish_failed());
-                deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);
+                self.deliver_map(outcomes);
                 if let Some((epoch, _)) = self.pending_refresh_load
                     && self.map.as_ref().is_none_or(|m| !m.has_refresh_load(epoch))
                 {
@@ -906,6 +909,17 @@ impl RoomActor {
                 can_edit: session.info.can_edit,
             },
         )));
+        self.loading.push(session);
+    }
+
+    fn map_listeners(&self) -> impl Iterator<Item = &Arc<Session>> {
+        self.sessions.values().chain(&self.loading)
+    }
+
+    fn broadcast_map(&self, frame: Frame) {
+        for listener in self.map_listeners() {
+            listener.push(frame.clone());
+        }
     }
 
     fn handle_edit(&mut self, session: Arc<Session>, command: pb::EditMapCommandMessage) {
@@ -915,7 +929,7 @@ impl RoomActor {
                 vec![Outcome::Edited { session, id: command.id, result: Err("This map cannot be edited".to_owned()) }]
             }
         };
-        deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);
+        self.deliver_map(outcomes);
     }
 
     fn handle_map_files(&mut self, change: MapChange) {
@@ -924,7 +938,7 @@ impl RoomActor {
             // The users are asked to reload: the file they have is not the one the room now uses.
             MapChange::Replaced(_) | MapChange::Archive(_) => {
                 let outcomes = m.submit(Pending::Load { refresh: None });
-                deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);
+                self.deliver_map(outcomes);
             }
             // Like the back: deleteMapMessage, then the connection closes ("Map was deleted.").
             MapChange::Deleted(_) => {
@@ -942,7 +956,7 @@ impl RoomActor {
                 self.finish_refresh();
                 let frame =
                     wire::direct(pb::server_to_client_message::Message::DeleteMapMessage(pb::DeleteMapMessage {}));
-                for s in self.sessions.values() {
+                for s in self.map_listeners() {
                     s.push(frame.clone());
                     s.end_after_queued();
                 }
@@ -993,6 +1007,7 @@ impl RoomActor {
             .into_iter()
             .map(|(name, value)| pb::VariableMessage { name, value })
             .collect();
+        self.loading.retain(|s| !Arc::ptr_eq(s, &session));
         let joining = session.clone();
         let joined = self.room.join(
             request,
@@ -1038,6 +1053,7 @@ impl RoomActor {
             self.leave_session(user);
         } else {
             use variables::PendingVariable::{Join, PlayerEvent};
+            self.loading.retain(|s| !Arc::ptr_eq(s, &session));
             self.retries.retain(|request| {
                 !matches!(request, Join(waiting, ..) | PlayerEvent(waiting, ..) if Arc::ptr_eq(waiting, &session))
             });
@@ -1262,6 +1278,7 @@ mod refresh_load_tests {
             invitations: Invitations::default(),
             items: std::collections::BTreeMap::new(),
             sessions: Sessions::default(),
+            loading: Vec::new(),
             owners: HashMap::new(),
             groups_seen: 0,
             group_gauge: 0,

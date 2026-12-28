@@ -132,49 +132,44 @@ impl Sink for Fanout<'_> {
     }
 }
 
-/// Tells the users what the map's edits and reloads gave.
-pub(super) fn deliver(
-    outcomes: Vec<Outcome>,
-    map: &Option<MapFile>,
-    variables: &mut AreaVariables,
-    room: &Room,
-    sessions: &mut Sessions,
-    url: &str,
-) {
-    use pb::sub_message::Message as Sub;
-    for outcome in outcomes {
-        let ok = match &outcome {
-            Outcome::Edited { result, .. } => result.is_ok(),
-            Outcome::Reloaded => true,
-        };
-        if ok && let Some(wam) = map.as_ref().and_then(|m| m.wam.as_ref()) {
-            let changes = variables.track(wam.areas(), room.positions());
-            Fanout::new(sessions).variables(changes);
-        }
-        match outcome {
-            // Everyone gets it, the sender included: its pending command is acknowledged by the id.
-            Outcome::Edited { result: Ok(echo), .. } => {
-                Fanout::new(sessions).each_all(&wire::sub(Sub::EditMapCommandMessage(echo)));
+impl RoomActor {
+    pub(super) fn deliver_map(&mut self, outcomes: Vec<Outcome>) {
+        use pb::sub_message::Message as Sub;
+        for outcome in outcomes {
+            let ok = match &outcome {
+                Outcome::Edited { result, .. } => result.is_ok(),
+                Outcome::Reloaded => true,
+            };
+            if ok && let Some(wam) = self.map.as_ref().and_then(|m| m.wam.as_ref()) {
+                let changes = self.variables.track(wam.areas(), self.room.positions());
+                Fanout::new(&mut self.sessions).variables(changes);
             }
-            Outcome::Edited { session, id, result: Err(reason) } => {
-                session.push(wire::sub(Sub::EditMapCommandMessage(pb::EditMapCommandMessage {
-                    id,
-                    edit_map_message: Some(pb::EditMapMessage {
-                        message: Some(pb::edit_map_message::Message::ErrorCommandMessage(pb::ErrorCommandMessage {
-                            reason,
-                        })),
-                    }),
-                })));
-            }
-            // The users are asked to reload: the file they have is not the one the room now uses.
-            Outcome::Reloaded => {
-                let frame =
-                    wire::direct(pb::server_to_client_message::Message::RefreshRoomMessage(pb::RefreshRoomMessage {
-                        room_id: url.to_owned(),
-                        version_number: 0,
-                        time_to_refresh: Some(30),
-                    }));
-                Fanout::new(sessions).each_all(&frame);
+            match outcome {
+                // Everyone gets it, the sender included: its pending command is acknowledged by the id.
+                Outcome::Edited { result: Ok(echo), .. } => {
+                    self.broadcast_map(wire::sub(Sub::EditMapCommandMessage(echo)));
+                }
+                Outcome::Edited { session, id, result: Err(reason) } => {
+                    session.push(wire::sub(Sub::EditMapCommandMessage(pb::EditMapCommandMessage {
+                        id,
+                        edit_map_message: Some(pb::EditMapMessage {
+                            message: Some(pb::edit_map_message::Message::ErrorCommandMessage(
+                                pb::ErrorCommandMessage { reason },
+                            )),
+                        }),
+                    })));
+                }
+                // The users are asked to reload: the file they have is not the one the room now uses.
+                Outcome::Reloaded => {
+                    let frame = wire::direct(pb::server_to_client_message::Message::RefreshRoomMessage(
+                        pb::RefreshRoomMessage {
+                            room_id: self.url.clone(),
+                            version_number: 0,
+                            time_to_refresh: Some(30),
+                        },
+                    ));
+                    self.broadcast_map(frame);
+                }
             }
         }
     }

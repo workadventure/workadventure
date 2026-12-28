@@ -200,7 +200,7 @@ impl RoomActor {
         if previous == next {
             if let Some(map) = self.map.as_mut() {
                 let outcomes = map.submit(Pending::Load { refresh: Some(epoch) });
-                deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);
+                self.deliver_map(outcomes);
                 self.pending_refresh_load = Some((epoch, details));
             } else {
                 self.spawn_reload_metadata(epoch, details);
@@ -250,6 +250,6 @@ impl RoomActor {
             version_number: self.version,
             time_to_refresh: None,
         }));
-        Fanout::new(&mut self.sessions).each_all(&frame);
+        self.broadcast_map(frame);
     }
 }
