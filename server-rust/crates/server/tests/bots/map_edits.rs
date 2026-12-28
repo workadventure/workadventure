@@ -1654,3 +1654,47 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     .unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn ambiguous_uploads_leave_the_root_and_target_directory_untouched() {
+    let dir = std::env::temp_dir().join(format!("wa-upload-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("office")).unwrap();
+    std::fs::write(dir.join("old.png"), b"root").unwrap();
+    std::fs::write(dir.join("office/old.png"), b"office").unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "test"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    let archive = zip_of(&[("new.png", "new")]);
+    let mut file = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    file.extend(archive);
+    file.extend(b"\r\n");
+    let directory = |name: &str| {
+        format!("--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\n{name}\r\n").into_bytes()
+    };
+    let post = || http.post(format!("{maps}/upload"));
+    for (request, parts) in [
+        (post(), vec![directory("office"), directory(""), file.clone()]),
+        (post(), vec![file.clone(), file.clone()]),
+        (http.put(format!("{maps}/old.png")), vec![file.clone(), file]),
+    ] {
+        let mut body = parts.concat();
+        body.extend(b"--XyZ--\r\n");
+        let response = request
+            .bearer_auth("test")
+            .header("content-type", "multipart/form-data; boundary=XyZ")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(std::fs::read(dir.join("old.png")).unwrap(), b"root");
+        assert_eq!(std::fs::read(dir.join("office/old.png")).unwrap(), b"office");
+        assert!(!dir.join("new.png").exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

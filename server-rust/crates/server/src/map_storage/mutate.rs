@@ -53,19 +53,12 @@ async fn extract_upload_bytes(state: &AppState, request: Request) -> Result<Vec<
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("multipart/form-data"));
     if multipart {
-        let Ok(mut form) = Multipart::from_request(request, state).await else {
+        let Ok(form) = Multipart::from_request(request, state).await else {
             return Err(Box::new((StatusCode::BAD_REQUEST, "Invalid multipart body").into_response()));
         };
-        let mut file = None;
-        while let Some(field) = form.next_field().await.map_err(|e| Box::new(e.into_response()))? {
-            if field.name() == Some("file") {
-                file = Some(
-                    super::multipart_file(field, state.config.max_uncompressed_size)
-                        .await
-                        .map_err(|e| Box::new(e.into_response()))?,
-                );
-            }
-        }
+        let (file, _) = super::upload::read_form(form, state.config.max_uncompressed_size)
+            .await
+            .map_err(|e| Box::new(e.into_response()))?;
         let Some(file) = file else {
             let refusal = validation_error("request", "No file was uploaded", "");
             return Err(Box::new((StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response()));

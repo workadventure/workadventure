@@ -13,20 +13,29 @@ use wa_core::wam::Wam;
 use super::{MapChange, Refusal, Storage, notify, validation_error};
 use crate::AppState;
 
-pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, mut form: Multipart) -> Response {
-    let limit = state.config.max_uncompressed_size;
-    let (mut zip, mut directory) = (None, String::new());
-    loop {
-        match form.next_field().await {
-            Ok(Some(field)) => match field.name() {
-                Some("file") => zip = field.bytes().await.ok().map(|b| b.to_vec()),
-                Some("directory") => directory = field.text().await.unwrap_or_default(),
-                _ => {}
-            },
-            Ok(None) => break,
-            Err(e) => return e.into_response(),
+/// A ZIP replaces a directory, so ambiguous destinations must fail before any writes.
+/// The request limit bounds the archive, while its size budget applies after decompression.
+pub(super) async fn read_form(mut form: Multipart, file_limit: usize) -> Result<(Option<Vec<u8>>, String), Refusal> {
+    let (mut file, mut directory) = (None, None);
+    while let Some(field) = form.next_field().await.map_err(|e| (e.status(), e.body_text()))? {
+        match field.name() {
+            Some("file") if file.is_none() => file = Some(super::multipart_file(field, file_limit).await?),
+            Some("directory") if directory.is_none() => {
+                directory = Some(field.text().await.map_err(|e| (e.status(), e.body_text()))?);
+            }
+            Some("file" | "directory") => return Err((StatusCode::BAD_REQUEST, "Duplicate upload field".into())),
+            _ => {}
         }
     }
+    Ok((file, directory.unwrap_or_default()))
+}
+
+pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, form: Multipart) -> Response {
+    let limit = state.config.max_uncompressed_size;
+    let (zip, directory) = match read_form(form, usize::MAX).await {
+        Ok(parts) => parts,
+        Err(error) => return error.into_response(),
+    };
     let Some(zip) = zip else {
         return (StatusCode::BAD_REQUEST, "No file uploaded").into_response();
     };
