@@ -229,7 +229,7 @@ async fn prepare_fresh(
     let ip_address = crate::http::first_hop(headers, "x-forwarded-for").unwrap_or_default().to_owned();
     if let Some(admin) = &state.admin {
         // A3: the admin says who this is, what they wear and what they may do (bans and full worlds included).
-        let companion_id = get("companionTextureId").filter(|c| !c.is_empty());
+        let companion_id = get("companionTextureId");
         let chat_id = get("chatID").filter(|c| !c.is_empty());
         let locale = headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
         let access = admin

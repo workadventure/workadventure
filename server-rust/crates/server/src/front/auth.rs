@@ -7,7 +7,7 @@ use crate::AppState;
 use crate::jwt::{self, Claims};
 use crate::local_admin;
 
-use super::{ScalarQuery, query_get, query_pairs};
+use super::{ScalarQuery, query_pairs};
 
 pub(super) async fn map(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
@@ -58,14 +58,14 @@ fn character_texture_ids(pairs: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// `GET /me` without OpenID: who the token is, and whether the stored wokas are still valid.
+/// Resolve the current member and validate the locally stored avatar and companion.
 pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
     let mut query = ScalarQuery::new(&pairs);
     let token = query.required("token");
     let play_uri = query.required("playUri");
-    let companion_id = query.optional("localStorageCompanionTextureId").filter(|c| !c.is_empty());
-    query.optional("chatID");
+    let companion_id = query.optional("localStorageCompanionTextureId");
+    let chat_id = query.optional("chatID");
     if let Err(errors) = query.finish() {
         return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
@@ -89,21 +89,31 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
         },
     };
     let (token, info) = (token.as_str(), info.as_ref());
+    let ids = character_texture_ids(&pairs);
     if let Some(admin) = &state.admin {
-        let mut body = me_from_admin(&state, admin, &headers, &pairs, token, play_uri, &claims).await;
+        let mut body = admin
+            .room_access(crate::admin_api::RoomAccess {
+                user_identifier: &claims.identifier,
+                play_uri,
+                ip_address: crate::http::first_hop(&headers, "x-forwarded-for").unwrap_or_default(),
+                character_texture_ids: &ids,
+                companion_texture_id: companion_id,
+                access_token: claims.access_token.as_deref(),
+                chat_id,
+                locale: headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
+            })
+            .await;
         if body["status"] == "ok" {
+            merge_login_claims(&mut body, &state, token, &claims);
             merge_userinfo(&mut body, info);
         }
         return axum::Json(body).into_response();
     }
-    let ids = character_texture_ids(&pairs);
     let textures = local_admin::resolve_textures(&ids);
-    let companion = companion_id.map(local_admin::resolve_companion);
+    // LocalAdmin skips an empty selection. The remote Admin receives the original value.
+    let companion = companion_id.filter(|id| !id.is_empty()).map(local_admin::resolve_companion);
     let tags = claims.tags.clone().unwrap_or_default();
     let mut body = json!({
-        "authToken": token,
-        "username": claims.username,
-        "locale": claims.locale,
         "status": "ok",
         "email": claims.identifier,
         "userUuid": claims.identifier,
@@ -119,9 +129,8 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
         "applications": local_admin::application_definitions(&state.config).collect::<Vec<_>>(),
         "canRecord": local_admin::can_record(&state.config, jwt::is_logged(claims.access_token.as_deref())),
         "analyticsEventsEnabled": false,
-        "matrixUserId": claims.matrix_user_id,
-        "matrixServerUrl": state.config.raw.get("MATRIX_PUBLIC_URI"),
     });
+    merge_login_claims(&mut body, &state, token, &claims);
     merge_userinfo(&mut body, info);
     if let Some(b) = body.as_object_mut() {
         b.retain(|k, v| !v.is_null() || k == "visitCardUrl");
@@ -142,33 +151,7 @@ fn merge_userinfo(body: &mut Value, info: Option<&Value>) {
     }
 }
 
-/// `GET /me` with the admin (A3), before the OpenID userinfo goes over it.
-async fn me_from_admin(
-    state: &AppState,
-    admin: &crate::admin_api::AdminApi,
-    headers: &HeaderMap,
-    pairs: &[(String, String)],
-    token: &str,
-    play_uri: &str,
-    claims: &Claims,
-) -> Value {
-    let ids = character_texture_ids(pairs);
-    let ip = crate::http::first_hop(headers, "x-forwarded-for").unwrap_or_default();
-    let mut body = admin
-        .room_access(crate::admin_api::RoomAccess {
-            user_identifier: &claims.identifier,
-            play_uri,
-            ip_address: ip,
-            character_texture_ids: &ids,
-            companion_texture_id: query_get(pairs, "localStorageCompanionTextureId").filter(|c| !c.is_empty()),
-            access_token: claims.access_token.as_deref(),
-            chat_id: query_get(pairs, "chatID"),
-            locale: headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()),
-        })
-        .await;
-    if body["status"] != "ok" {
-        return body;
-    }
+fn merge_login_claims(body: &mut Value, state: &AppState, token: &str, claims: &Claims) {
     // An explicit null from Admin clears an older name stored in the login token.
     if body.get("username").is_none() {
         body["username"] = json!(claims.username);
@@ -181,5 +164,4 @@ async fn me_from_admin(
     ] {
         body[k] = v;
     }
-    body
 }

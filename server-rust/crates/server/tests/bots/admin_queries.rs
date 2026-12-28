@@ -317,12 +317,18 @@ async fn room_access_and_space_users_agree_on_login_state_for_empty_tokens() {
 }
 
 #[tokio::test]
-async fn me_forwards_the_optional_chat_id_to_room_access() {
+async fn profile_and_room_socket_forward_saved_textures_and_optional_ids() {
     let (sent, mut received) = tokio::sync::mpsc::channel(1);
     let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| {
         let sent = sent.clone();
         async move {
-            sent.send(query.get("chatID").cloned()).await.unwrap();
+            let textures: Vec<_> = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                .filter(|(key, _)| key == "characterTextureIds[]")
+                .map(|(_, value)| value.into_owned())
+                .collect();
+            sent.send((textures, query.get("companionTextureId").cloned(), query.get("chatID").cloned()))
+                .await
+                .unwrap();
             admin(uri, headers, query).await
         }
     });
@@ -330,15 +336,79 @@ async fn me_forwards_the_optional_chat_id_to_room_access() {
     let claims = wa_server::jwt::Claims { identifier: "alice-login".into(), ..Default::default() };
     let token = wa_server::jwt::create("test", claims);
     let client = reqwest::Client::new();
-    for chat_id in [Some("@alice+work:matrix.test"), Some(""), None] {
+    let layers = ["body + face", "hair&hat=1", "óculos/2"];
+    for (companion, chat_id) in
+        [(Some("dog & cat+1"), Some("@alice+work:matrix.test")), (Some(""), None), (None, Some(""))]
+    {
         let mut request = client.get(format!("{endpoint}/me")).query(&[("token", token.as_str()), ("playUri", LOBBY)]);
+        for layer in layers {
+            request = request.query(&[("localStorageCharacterTextureIds[]", layer)]);
+        }
+        if let Some(id) = companion {
+            request = request.query(&[("localStorageCompanionTextureId", id)]);
+        }
         if let Some(id) = chat_id {
             request = request.query(&[("chatID", id)]);
         }
         let profile: Value = request.send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(profile["status"], "ok");
         assert_eq!(profile["userUuid"], "alice");
-        assert_eq!(received.try_recv().unwrap().as_deref(), chat_id);
+        let (textures, received_companion, received_chat) = received.try_recv().unwrap();
+        assert_eq!(textures, layers);
+        assert_eq!(received_companion.as_deref(), companion);
+        assert_eq!(received_chat.as_deref(), chat_id);
+
+        let mut url = reqwest::Url::parse(&format!("{endpoint}/ws/room")).unwrap();
+        url.set_scheme("ws").unwrap();
+        url.query_pairs_mut().extend_pairs([
+            ("roomId", LOBBY),
+            ("version", "dev"),
+            ("chatID", chat_id.unwrap_or_default()),
+            ("roomName", ""),
+            ("cameraState", "false"),
+            ("microphoneState", "false"),
+            ("tabId", "textures"),
+        ]);
+        for layer in layers {
+            url.query_pairs_mut().append_pair("characterTextureIds", layer);
+        }
+        if let Some(id) = companion {
+            url.query_pairs_mut().append_pair("companionTextureId", id);
+        }
+        let (mut socket, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+        let (textures, received_companion, received_chat) =
+            tokio::time::timeout(WAIT, received.recv()).await.unwrap().unwrap();
+        assert_eq!(textures, layers);
+        assert_eq!(received_companion.as_deref(), companion);
+        // The socket requires chatID and uses an empty string to mean no Matrix account.
+        assert_eq!(received_chat.as_deref(), chat_id.filter(|id| !id.is_empty()));
+        socket.close(None).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn local_profile_accepts_an_empty_companion_but_flags_an_unknown_selection() {
+    let (endpoint, _) = start_with(&[("SECRET_KEY", "test")]).await;
+    let claims =
+        wa_server::jwt::Claims { identifier: "alice".into(), username: Some("Alice".into()), ..Default::default() };
+    let token = wa_server::jwt::create("test", claims);
+    let client = reqwest::Client::new();
+    for (companion, valid) in [("", true), ("unknown-companion", false)] {
+        let profile: Value = client
+            .get(format!("{endpoint}/me"))
+            .query(&[("token", token.as_str()), ("playUri", LOBBY), ("localStorageCompanionTextureId", companion)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(profile["isCompanionTextureValid"], valid);
+        assert!(profile.get("companionTexture").is_none());
+        assert_eq!(profile["username"], "Alice");
+        assert_eq!(profile["authToken"], token);
     }
 }
 

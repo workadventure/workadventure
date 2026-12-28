@@ -25,10 +25,6 @@ pub fn query_pairs(raw: Option<&str>) -> Vec<(String, String)> {
     form_urlencoded::parse(raw.unwrap_or("").as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect()
 }
 
-pub(super) fn query_get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-}
-
 /// Express and the WebSocket query validator treat repeated scalar fields as arrays.
 /// Read fields in schema order and report all errors before using the values.
 pub(crate) struct ScalarQuery<'a> {
