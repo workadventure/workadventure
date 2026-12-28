@@ -39,6 +39,7 @@ struct Meeting {
     session: OpenedSession,
     folder: String,
     active: HashMap<String, Active>,
+    file_counts: HashMap<String, usize>,
     recordings: Vec<JoinHandle<Option<StartedTrack>>>,
 }
 
@@ -110,12 +111,7 @@ impl AutoRecorder {
             meeting.close(self.world.clone(), self.livekit.clone(), self.bucket.clone(), self.shutdown.clone());
         }
         let Some(session) = session else { return };
-        let mut meeting = Meeting {
-            session: session.clone(),
-            folder: folder(&self.world, session),
-            active: HashMap::new(),
-            recordings: Vec::new(),
-        };
+        let mut meeting = Meeting::new(&self.world, session);
         for mic in &self.microphones {
             meeting.record(mic, &self.room, &self.livekit, &self.upload);
         }
@@ -143,6 +139,24 @@ impl AutoRecorder {
 }
 
 impl Meeting {
+    fn new(world: &str, session: &OpenedSession) -> Self {
+        Self {
+            session: session.clone(),
+            folder: folder(world, session),
+            active: HashMap::new(),
+            file_counts: HashMap::new(),
+            recordings: Vec::new(),
+        }
+    }
+
+    fn recording_file(&mut self, speaker: &str, requested_at_ms: u64) -> String {
+        // Multiple publications can start in the same millisecond when a meeting opens.
+        let stem = format!("{}-{requested_at_ms}", segment(speaker));
+        let count = self.file_counts.entry(stem.clone()).or_default();
+        *count += 1;
+        if *count == 1 { format!("{}/{stem}.ogg", self.folder) } else { format!("{}/{stem}_{count}.ogg", self.folder) }
+    }
+
     fn subscribe(&mut self, mic: &Microphone) -> Option<oneshot::Receiver<()>> {
         let track_sid = &mic.publication.track_sid;
         if self.active.get(&mic.identity).is_some_and(|a| a.track_sid == *track_sid && !a.stop.is_closed()) {
@@ -156,7 +170,7 @@ impl Meeting {
     fn record(&mut self, mic: &Microphone, room: &str, livekit: &Livekit, upload: &livekit_protocol::S3Upload) {
         let Some(stop) = self.subscribe(mic) else { return };
         let requested_at_ms = now_ms();
-        let file = format!("{}/{}-{requested_at_ms}.ogg", self.folder, segment(&mic.speaker));
+        let file = self.recording_file(&mic.speaker, requested_at_ms);
         let (mic, room, livekit, upload) = (mic.clone(), room.to_owned(), livekit.clone(), upload.clone());
         self.recordings.push(tokio::spawn(async move {
             let egress_id =
@@ -304,10 +318,19 @@ mod tests {
         assert_eq!(segment(".."), "_");
     }
 
+    #[test]
+    fn simultaneous_microphones_never_share_a_recording_file() {
+        let mut meeting = Meeting::new("world", &session());
+        let folder = meeting.folder.clone();
+        assert_eq!(meeting.recording_file("org/name", 1200), format!("{folder}/org_name-1200.ogg"));
+        assert_eq!(meeting.recording_file("org name", 1200), format!("{folder}/org_name-1200_2.ogg"));
+        assert_eq!(meeting.recording_file("org/name", 1200), format!("{folder}/org_name-1200_3.ogg"));
+        assert_eq!(meeting.recording_file("org/name", 1201), format!("{folder}/org_name-1201.ogg"));
+    }
+
     #[tokio::test]
     async fn reconnect_stops_the_previous_publication_even_before_start_returns() {
-        let mut meeting =
-            Meeting { session: session(), folder: String::new(), active: HashMap::new(), recordings: Vec::new() };
+        let mut meeting = Meeting::new("world", &session());
         let first = meeting.subscribe(&microphone("TR_a")).unwrap();
         assert!(meeting.subscribe(&microphone("TR_a")).is_none());
         let second = meeting.subscribe(&microphone("TR_b")).unwrap();
