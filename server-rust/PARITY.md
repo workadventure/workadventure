@@ -83,7 +83,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` covers DNS and IPv6 hosts, JSON strings, numeric text challenges, invalid payloads and upstream failures | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
 | Local frontend and remote asset proxy | HTML and static files | `validé` | `local_front_serves_versioned_pages_and_cached_files_without_a_proxy` and `only_the_page_service_worker_comes_from_the_front_container` | Local mode requires a built directory. | — |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` checks local overrides and Admin precedence. `map_answers_choose_a_single_variant_and_validate_urls` and `partial_admin_metatags_share_defaults_across_map_page_and_manifest` cover A2 response selection, duplicate parameters, metadata defaults and HTML rendering. | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
-| `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1 and `me_forwards_the_optional_chat_id_to_room_access` | A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
+| `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1, `me_forwards_the_optional_chat_id_to_room_access` and `me_and_map_report_missing_and_repeated_scalar_parameters_before_login` | Both `/me` and `/map` report missing and repeated scalar parameters in schema order. The profile accepts repeated character texture IDs. A3 preserves encoded, empty and omitted Matrix IDs. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
@@ -178,7 +178,7 @@ The space tests cover both boundaries.
 | `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full and partial member cards, missing IDs and users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules), `player_events_require_a_join_and_never_impersonate_the_room_api` | Events sent before joining fail. Events queued behind a join use the assigned player ID. |
-| `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. If map access fails, Rust withholds moderator rights from non-admins, including on BBB. |
+| `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. When moderator rules are unreadable, Rust warns the room and withholds map-based moderator rights, including on BBB. |
 | `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Unknown, shared and distinct addresses tested. Only rooms matching the world URL prefix participate. Confirm world URLs with the SaaS Admin. |
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
@@ -320,9 +320,12 @@ A localized personal desk label is discarded on release. Each overlapping area i
 checks its first write restriction and its first personal owner. Changing the effective rights
 by reordering duplicate properties is refused during a claim.
 
-Personal area claims treat missing allowed tags as an empty list. Update commands keep the first
+Personal area claims compare stored and submitted properties with the same defaults as JSON Patch.
+An older desk can be claimed when the editor supplies missing LiveKit options or empty tag lists.
+Changing an option or a write tag still fails. Update commands keep the first
 singleton property before calling resource hooks. Adding a copied document or sound to an existing
-area or entity gives it a separate file. The editor and command history receive the rewritten link.
+area or entity gives it a separate file. The live map receives the rewritten link. Redo
+keeps the original source so it can request a new copy after undo deletes the previous one.
 
 Deleting a WAM takes the resource list from the version actually removed. The server releases
 the storage lock before notifying rooms and running up to ten cleanup requests concurrently.
@@ -489,7 +492,10 @@ meeting and moderator actions inside it.
 Jitsi moderator rights follow acknowledged WAM edits even while the file write is pending.
 A room that cannot read the latest revision withholds map-based moderator rights until it
 catches up. The WebSocket test `jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes`
-checks both the former and new moderator during a delayed save.
+checks both the former and new moderator during a delayed save with the Tiled file unavailable.
+A matching tag in the current WAM takes precedence. Otherwise the server loads the Tiled map.
+If that fails, the room receives one warning per provider until the next successful room refresh.
+A late failure from an earlier room version cannot consume the new version's warning.
 
 Jitsi uses the last matching WAM entity and LiveKit uses the first. Numeric array indices precede
 other keys in insertion order, including after editor deletions and JSON Patch. Files saved by older
