@@ -1327,6 +1327,15 @@ export class Space implements SpaceInterface {
                 );
             }
 
+            if (signal.aborted || this._isDestroyed) {
+                return;
+            }
+            const megaphoneState = get(this._isSpeakerStreamingStore);
+            const attendeesState = get(this._isListenerStreamingStore);
+            if (megaphoneState || attendeesState) {
+                this.emitUpdateUser({ megaphoneState, attendeesState });
+            }
+
             if (this._registerRefCount !== 0) {
                 // If we were previously listening to the space, let's reregister
                 this._connection.emitAddSpaceFilter({

@@ -798,6 +798,35 @@ describe("Space test", () => {
         expect(result).toStrictEqual(newMetadata);
     });
 
+    it("restores the current streaming roles after rejoining a disconnected space", async () => {
+        const update = vi.fn();
+        const connection = {
+            ...defaultRoomConnectionMock,
+            emitJoinSpace: vi.fn().mockResolvedValue("my-id"),
+            emitUpdateSpaceUserMessage: update,
+        };
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK,
+            connection as unknown as RoomConnection,
+            videoPropertiesToSync,
+            signal,
+            { metadata: new Map<string, unknown>() },
+        );
+        space.startStreaming();
+        space.startListenerStreaming();
+        update.mockClear();
+        space.onDisconnect();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+        expect(update).toHaveBeenCalledWith("stage", { megaphoneState: true, attendeesState: true });
+
+        space.onDisconnect();
+        space.stopStreaming();
+        update.mockClear();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+        expect(update).toHaveBeenCalledWith("stage", { megaphoneState: false, attendeesState: true });
+    });
+
     it("should report a remote speaker on air, on the edges only", async () => {
         const space = await Space.create(
             "space-name",
