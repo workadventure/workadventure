@@ -85,9 +85,14 @@ mod tests {
     async fn partial_admin_metatags_share_defaults_across_map_page_and_manifest() {
         let admin = Router::new().route(
             "/api/map",
-            get(|| async {
+            get(|headers: axum::http::HeaderMap| async move {
+                let title = match headers[header::ACCEPT_LANGUAGE].to_str().unwrap() {
+                    "en" => "Acme",
+                    "pt-BR,pt;q=0.9" => "Acme Brasil",
+                    other => panic!("unexpected locale {other}"),
+                };
                 axum::Json(json!({
-                    "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": "Acme"},
+                    "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": title},
                     "redirectUrl": "/wrong", "unexpected": "hidden"
                 }))
             }),
@@ -128,21 +133,27 @@ mod tests {
                 "title":"Acme", "description":description, "author":"WorkAdventure team", "provider":"WorkAdventure"
             })
         );
-        let page = client.get(&room).send().await.unwrap().text().await.unwrap();
-        assert_eq!(page, format!("<title>Acme</title>{description}"));
-        let manifest: Value = client
-            .get(format!("{server}/manifest.json"))
-            .query(&[("url", &room)])
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(manifest["name"], "Acme");
-        assert_eq!(manifest["description"], description);
-        assert_eq!(manifest["shortcuts"][0]["description"], description);
-        assert_eq!(manifest["icons"], default_meta()["manifestIcons"]);
+        for (locale, title) in [(None, "Acme"), (Some("pt-BR,pt;q=0.9"), "Acme Brasil")] {
+            let mut page = client.get(&room);
+            let mut manifest = client.get(format!("{server}/manifest.json")).query(&[("url", &room)]);
+            if let Some(locale) = locale {
+                page = page.header(header::ACCEPT_LANGUAGE, locale);
+                manifest = manifest.header(header::ACCEPT_LANGUAGE, locale);
+            }
+            let page = page.send().await.unwrap();
+            let manifest = manifest.send().await.unwrap();
+            for response in [&page, &manifest] {
+                assert!(response.headers().get_all(header::VARY).iter().any(|v| v == "Accept-Language"));
+            }
+            assert!(page.headers().get_all(header::VARY).iter().any(|v| v == "Accept-Encoding"));
+            assert_eq!(page.text().await.unwrap(), format!("<title>{title}</title>{description}"));
+            let manifest: Value = manifest.json().await.unwrap();
+            assert_eq!(manifest["name"], title);
+            assert_eq!(manifest["shortcuts"][0]["name"], title);
+            assert_eq!(manifest["description"], description);
+            assert_eq!(manifest["shortcuts"][0]["description"], description);
+            assert_eq!(manifest["icons"], default_meta()["manifestIcons"]);
+        }
         task.abort();
         admin_task.abort();
     }

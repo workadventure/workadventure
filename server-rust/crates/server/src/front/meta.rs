@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use axum::extract::{RawQuery, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
@@ -57,6 +57,20 @@ async fn meta_tags(state: &AppState, url: &str, map_details: Option<&Value>, use
     meta
 }
 
+async fn admin_details(state: &AppState, url: &str, headers: &HeaderMap) -> Option<Value> {
+    let admin = state.admin.as_ref()?;
+    let locale = headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
+    Some(admin.map_details(url, None, locale).await)
+}
+
+fn localized_response(state: &AppState, body: impl IntoResponse) -> Response {
+    let mut response = body.into_response();
+    if state.admin.is_some() {
+        response.headers_mut().append(header::VARY, HeaderValue::from_static("Accept-Language"));
+    }
+    response
+}
+
 /// `/manifest.json?url=`: the PWA manifest of that room, dressed like its page.
 pub(super) async fn manifest(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     // FrontController validates a single string, without requiring a well-formed URL.
@@ -68,10 +82,7 @@ pub(super) async fn manifest(State(state): State<AppState>, headers: HeaderMap, 
         return (StatusCode::BAD_REQUEST, axum::Json(json!(["Parameter url: Expected string, received array"])))
             .into_response();
     }
-    let details = match &state.admin {
-        Some(admin) => Some(admin.map_details(&url, None, None).await).filter(|d| d.get("group").is_some()),
-        None => None,
-    };
+    let details = admin_details(&state, &url, &headers).await.filter(|d| d.get("group").is_some());
     let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let meta = meta_tags(&state, &url, details.as_ref(), ua).await;
     // Keep the complete authority, including a non-default port. A // path would resolve as another host.
@@ -93,7 +104,10 @@ pub(super) async fn manifest(State(state): State<AppState>, headers: HeaderMap, 
         "description": meta["description"], "screenshots": [],
         "related_applications": [{"platform": "web", "url": "https://workadventu.re"}, {"platform": "play", "url": "https://play.workadventu.re"}],
     });
-    ([(header::CONTENT_TYPE, "application/manifest+json; charset=utf-8")], manifest.to_string()).into_response()
+    localized_response(
+        &state,
+        ([(header::CONTENT_TYPE, "application/manifest+json; charset=utf-8")], manifest.to_string()),
+    )
 }
 
 /// `/server.json`: who this server is.
@@ -120,13 +134,9 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
             .into_response();
     };
     // MetaTagsBuilder with the admin (A2): it may send the browser elsewhere, and dresses the page (white label).
-    let lang = parts.headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
-    let details = match &state.admin {
-        Some(admin) => Some(admin.map_details(&url, None, lang).await),
-        None => None,
-    };
+    let details = admin_details(&state, &url, &parts.headers).await;
     if let Some(to) = details.as_ref().and_then(|d| d["redirectUrl"].as_str()).filter(|to| !to.is_empty()) {
-        return (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]).into_response();
+        return localized_response(&state, (StatusCode::FOUND, [(header::LOCATION, to.to_owned())]));
     }
     let query = query_pairs(parts.uri.query());
     if let Some(key) = query.iter().find(|(k, _)| k == "access_key").map(|(_, v)| v.clone()).filter(|k| !k.is_empty()) {
@@ -196,7 +206,7 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
         String::new()
     };
     ctx.insert("cssVariablesOverride", V::Str(css));
-    send_document(&parts.headers, template.render(&ctx), compression)
+    localized_response(&state, send_document(&parts.headers, template.render(&ctx), compression))
 }
 
 /// The page's address as shared (`url`) and without its query string or fragment (`canonicalUrl`): a room shared with
