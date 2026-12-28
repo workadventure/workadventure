@@ -225,7 +225,7 @@ impl AdminApi {
             .query(&query)
             .header("Accept-Language", a.locale.unwrap_or("en"));
         match Self::json(builder).await {
-            Ok(v) if fits::<crate::admin_types::RoomAccess>(&v) => v,
+            Ok(v) if crate::admin_types::fits_room_access(&v) => v,
             Ok(v) => {
                 let details = redact(v.to_string(), a.access_token);
                 tracing::error!(%details, "unexpected answer of the admin to /api/room/access");

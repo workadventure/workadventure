@@ -425,13 +425,11 @@ mod tests {
         assert_eq!(resumed_error.code.as_deref(), Some("NEW_VERSION"));
     }
 
-    #[tokio::test]
-    async fn rejected_resumed_upgrade_sends_nonce_after_last_received_over_websocket() {
+    async fn rejected_resumed_upgrade(state: AppState) -> pb::ErrorScreenMessage {
         use futures_util::StreamExt;
         use prost::Message as _;
         use tokio_tungstenite::tungstenite::{Message as WsMsg, client::IntoClientRequest};
 
-        let state = state(&[("API_VERSION_HASH", "expected-version")]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
@@ -446,13 +444,54 @@ mod tests {
         };
         let envelope = pb::PusherToFrontWebSocketMessage::decode(frame).unwrap();
         assert_eq!(envelope.nonce, 14);
-        assert!(matches!(
-            envelope.message.and_then(|m| m.message),
-            Some(M::ErrorScreenMessage(ref e)) if e.code.as_deref() == Some("NEW_VERSION")
-        ));
+        let Some(M::ErrorScreenMessage(error)) = envelope.message.and_then(|m| m.message) else {
+            panic!("expected the server to refuse admission with an error screen");
+        };
         let close = tokio::time::timeout(wait, ws.next()).await.unwrap().unwrap().unwrap();
         assert!(matches!(close, WsMsg::Close(Some(ref c)) if u16::from(c.code) == 1000));
         task.abort();
+        error
+    }
+
+    #[tokio::test]
+    async fn rejected_resumed_upgrade_sends_nonce_after_last_received_over_websocket() {
+        let error = rejected_resumed_upgrade(state(&[("API_VERSION_HASH", "expected-version")])).await;
+        assert_eq!(error.code.as_deref(), Some("NEW_VERSION"));
+    }
+
+    #[tokio::test]
+    async fn room_access_rejects_malformed_answers_and_preserves_capacity_retries() {
+        use axum::{Json, Router, routing::get};
+        use serde_json::json;
+
+        async fn with_admin(answer: serde_json::Value) -> pb::ErrorScreenMessage {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let admin = Router::new().route("/api/room/access", get(move || async move { Json(answer) }));
+            let task = tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+            let mut app = state(&[]);
+            app.admin = Some(crate::admin_api::AdminApi::with(&base, "fixture", json!({}), reqwest::Client::new()));
+            let error = rejected_resumed_upgrade(app).await;
+            task.abort();
+            error
+        }
+
+        let retry = json!({"status":"error","type":"retry","code":"WORLD_FULL","title":"Full",
+            "subtitle":"","details":"Please wait","buttonTitle":"Retry","timeToRetry":30,"canRetryManual":true});
+        let mut conflict = retry.clone();
+        conflict["status"] = json!("ok");
+        let mut incomplete = retry.clone();
+        incomplete.as_object_mut().unwrap().remove("canRetryManual");
+        for invalid in [conflict, incomplete] {
+            let error = with_admin(invalid).await;
+            assert_eq!(error.code.as_deref(), Some("ROOM_ACCESS_VALIDATION"));
+        }
+        let error = with_admin(retry).await;
+        assert_eq!(error.r#type, "retry");
+        assert_eq!(error.code.as_deref(), Some("WORLD_FULL"));
+        assert_eq!(error.time_to_retry, Some(30));
+        assert_eq!(error.can_retry_manual, Some(true));
+        assert_eq!(error.button_title.as_deref(), Some("Retry"));
     }
 
     #[tokio::test]

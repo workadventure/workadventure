@@ -4,6 +4,7 @@
 #[allow(clippy::all, clippy::pedantic)]
 mod generated;
 
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -22,10 +23,46 @@ pub fn fits<T: DeserializeOwned>(v: &Value) -> bool {
     T::deserialize(v).is_ok()
 }
 
+/// A3's generated union is untagged and its literal discriminators became strings.
+/// An error body must never authorize a join just because its status says "ok".
+pub(crate) fn fits_room_access(v: &Value) -> bool {
+    match v["status"].as_str() {
+        Some("ok") => matches!(RoomAccess::deserialize(v), Ok(RoomAccess::Variant0 { .. })),
+        Some("error") => match v["type"].as_str() {
+            Some("redirect") => v["urlToRedirect"].is_string(),
+            Some(kind @ ("error" | "unauthorized" | "retry")) => {
+                fits::<ErrorApiData>(v)
+                    && ["image", "imageLogo"].iter().all(|key| v.get(*key).is_none_or(Value::is_string))
+                    && (kind == "error" || v["buttonTitle"].is_null() || v["buttonTitle"].is_string())
+                    && (kind != "retry" || (v["timeToRetry"].is_number() && v["canRetryManual"].is_boolean()))
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn room_access_errors_require_their_own_fields() {
+        let mut error = json!({"status":"error","type":"unauthorized","code":"LOGIN","title":"Login",
+            "subtitle":"","details":"","buttonTitle":null});
+        assert!(fits_room_access(&error));
+        error["buttonTitle"] = json!(false);
+        assert!(!fits_room_access(&error));
+        error["type"] = json!("redirect");
+        assert!(!fits_room_access(&error));
+        assert!(fits_room_access(&json!({"status":"error","type":"redirect","urlToRedirect":"/login"})));
+        error["type"] = json!("unknown");
+        assert!(!fits_room_access(&error));
+        error["type"] = json!("error");
+        error["status"] = json!("unknown");
+        assert!(!fits_room_access(&error));
+    }
 
     #[test]
     fn real_answers_fit_and_broken_ones_do_not() {
@@ -35,10 +72,10 @@ mod tests {
             "isCompanionTextureValid": true, "world": "acme", "userRoomToken": "t", "canEdit": true,
             "messages": [], "anotherFieldTheAdminAdded": 1,
         });
-        assert!(fits::<RoomAccess>(&access), "{:?}", serde_json::from_value::<RoomAccess>(access.clone()).err());
+        assert!(fits_room_access(&access), "{:?}", serde_json::from_value::<RoomAccess>(access.clone()).err());
         let error = json!({"status": "error", "type": "error", "code": "USER_BANNED", "title": "Banned",
             "subtitle": "", "details": "You were banned", "image": ""});
-        assert!(fits::<RoomAccess>(&error) && fits::<ErrorApiData>(&error));
+        assert!(fits_room_access(&error) && fits::<ErrorApiData>(&error));
         assert!(!fits::<RoomAccess>(&json!({"status": "ok"})));
         let rooms: Vec<ShortMapDescriptionListItem> =
             parse("sameWorld", json!([{"name": null, "roomUrl": "http://r", "description": "d"}])).unwrap();
