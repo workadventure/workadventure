@@ -1,6 +1,10 @@
 //! Room-specific conference credentials stay on the server.
 use super::{AppState, bbb, pb};
-use crate::{room_actor::MeetingDetails, room_map, session::SessionInfo};
+use crate::{
+    room_actor::{MeetingDetails, MeetingMap},
+    room_map,
+    session::SessionInfo,
+};
 use pb::{answer_message::Answer, query_message::Query};
 use serde_json::{Value, json};
 use wa_core::wam::{Wam, meeting_tag};
@@ -33,11 +37,9 @@ async fn moderator(app: &AppState, info: &SessionInfo, details: &MeetingDetails,
         return true;
     }
     let room = &info.room_id;
-    let tag = if let Some(current) = &details.current {
-        let Ok(map) = room_map::load_tmj(app, current.source.as_ref()).await else {
-            return false;
-        };
-        current.jitsi_tag.clone().or_else(|| meeting_tag(&map, None, room, meeting, jitsi))
+    let fallback;
+    let current = if let Some(current) = &details.current {
+        current
     } else {
         let path = room_map::map_ref(app, room, &details.settings).map(|m| m.path);
         let wam = match &path {
@@ -51,12 +53,20 @@ async fn moderator(app: &AppState, info: &SessionInfo, details: &MeetingDetails,
             }
             None => None,
         };
-        let Ok(map) = room_map::tmj_from_details(app, &details.settings, path.as_deref().zip(wam.as_ref())).await
-        else {
-            return false;
+        fallback = MeetingMap {
+            source: room_map::source(&app.config, &details.settings, path.as_deref().zip(wam.as_ref())),
+            jitsi_tag: wam.as_ref().filter(|_| jitsi).and_then(|w| w.jitsi_room_admin_tag(room, meeting)),
         };
-        meeting_tag(&map, wam.as_ref(), room, meeting, jitsi)
+        &fallback
     };
+    // WAM registrations override Tiled ones. A matching tag is authoritative even during a TMJ outage.
+    if let Some(tag) = &current.jitsi_tag {
+        return !tag.is_empty() && info.tags.contains(tag);
+    }
+    let Ok(map) = room_map::load_tmj(app, current.source.as_ref()).await else {
+        return false;
+    };
+    let tag = meeting_tag(&map, None, room, meeting, jitsi);
     match tag {
         Some(tag) => !tag.is_empty() && info.tags.contains(&tag),
         None => !jitsi,

@@ -220,6 +220,11 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     assert!(moderator(&mut host, &mut host_inbox).await);
     assert!(!moderator(&mut teacher, &mut teacher_inbox).await);
 
+    // The current WAM already decides this room's role, even if Tiled becomes unavailable.
+    std::fs::remove_file(dir.join("maps/board.tmj")).unwrap();
+    assert!(moderator(&mut host, &mut host_inbox).await);
+    assert!(!moderator(&mut teacher, &mut teacher_inbox).await);
+
     let held = storage.hold_writes().await;
     let change = pb::ModifyAreaMessage {
         id: "meeting".into(),
