@@ -252,7 +252,7 @@ impl Space {
             self.reconcile(id, sink);
             self.livekit_reconcile(sink);
         }
-        if applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
+        if active_changed || applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
             self.evaluate(sink);
         }
     }

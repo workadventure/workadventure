@@ -522,6 +522,42 @@ fn a_fifth_user_moves_the_bubble_to_livekit_and_it_comes_back_after_a_quiet_dela
 }
 
 #[test]
+fn going_on_or_off_air_restarts_the_webrtc_fallback_delay() {
+    for on_air in [true, false] {
+        let filter = FilterType::LiveStreamingUsers;
+        let clock = TestClock::default();
+        let mut s = Space::new("stage".into(), filter, vec!["cameraState".into()], "i".into());
+        s.configure_media(
+            MediaConfig { max_webrtc: 2, livekit: true, ..MediaConfig::default() },
+            Box::new(clock.clone()),
+        );
+        let mut r = Rec::default();
+        for id in ["host", "guest", "viewer"] {
+            let mut member = user(id);
+            member.megaphone_state = id == "host" || (id == "guest" && !on_air);
+            s.join(filter, member, &mut r).unwrap();
+            s.after_join(id, &mut r);
+            s.watch(id, &mut r);
+        }
+        assert_eq!(s.comm(), Comm::Livekit);
+        s.leave("viewer", &mut r);
+        clock.0.store(5_000, Ordering::SeqCst);
+        s.tick(&mut r);
+        assert_eq!(s.next_deadline(), Some(20_000));
+
+        clock.0.store(19_000, Ordering::SeqCst);
+        s.update_from_client("guest", &client_patch(&[(ClientField::MegaphoneState, on_air)]), &mut r);
+        clock.0.store(20_000, Ordering::SeqCst);
+        s.tick(&mut r);
+        assert_eq!(s.comm(), Comm::Livekit);
+        assert_eq!(s.next_deadline(), Some(39_000));
+        clock.0.store(39_000, Ordering::SeqCst);
+        s.tick(&mut r);
+        assert_eq!(s.comm(), Comm::WebRtc);
+    }
+}
+
+#[test]
 fn a_rejoin_during_fallback_reuses_the_livekit_room() {
     let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
     space.leave("e", &mut events);
