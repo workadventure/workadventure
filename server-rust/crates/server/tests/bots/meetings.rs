@@ -300,6 +300,9 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
     let room = "http://play.test/@/org/world/room";
     let (mut host, mut host_inbox) = bot(&endpoint, room, "Host", 100, 100).await;
     let (mut teacher, mut teacher_inbox) = bot(&endpoint, room, "Teacher", 500, 500).await;
+    let alias = "http://office.test/@/org/world/room";
+    let (mut guest, mut guest_inbox) = bot(&endpoint, alias, "Visiting teacher", 200, 200).await;
+    assert!(!moderator(&mut guest, &mut guest_inbox).await);
     assert!(moderator(&mut host, &mut host_inbox).await);
     assert!(!moderator(&mut teacher, &mut teacher_inbox).await);
 
@@ -326,6 +329,10 @@ async fn jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes() {
         .unwrap();
     assert!(!moderator(&mut host, &mut host_inbox).await);
     assert!(moderator(&mut teacher, &mut teacher_inbox).await);
+    // The second room still has its original map, but role checks must see the accepted revision.
+    assert!(moderator(&mut guest, &mut guest_inbox).await);
+    assert_eq!(storage.revision("maps/board.wam"), 0);
+    guest.close().await;
     drop(held);
     tokio::time::timeout(WAIT, async {
         while storage.revision("maps/board.wam") == 0 {
