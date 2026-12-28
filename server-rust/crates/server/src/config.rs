@@ -221,6 +221,80 @@ impl Env {
     }
 }
 
+/// Validate settings consumed from Config::raw without changing which keys are present.
+/// The browser, local Admin and storage adapters apply their own defaults.
+fn validate_forwarded_settings(env: &mut Env) {
+    for name in [
+        "CARDS_ENABLED",
+        "DEBUG_MODE",
+        "DEFAULT_CAMERA_PRIVACY_SETTINGS",
+        "DEFAULT_MICROPHONE_PRIVACY_SETTINGS",
+        "ENABLE_CHAT",
+        "ENABLE_CHAT_DISCONNECTED_LIST",
+        "ENABLE_CHAT_ONLINE_LIST",
+        "ENABLE_CHAT_UPLOAD",
+        "ENABLE_ISSUE_REPORT",
+        "ENABLE_MAP_EDITOR",
+        "ENABLE_REPORT_ISSUES_MENU",
+        "ENABLE_SAY",
+        "ENABLE_TELEMETRY",
+        "ENABLE_TUTORIAL",
+        "ENABLE_WEB_HOOK",
+        "ERASER_ENABLED",
+        "EXCALIDRAW_ENABLED",
+        "GOOGLE_DOCS_ENABLED",
+        "GOOGLE_DRIVE_ENABLED",
+        "GOOGLE_SHEETS_ENABLED",
+        "GOOGLE_SLIDES_ENABLED",
+        "JITSI_PRIVATE_MODE",
+        "KLAXOON_ENABLED",
+        "LIVEKIT_SWITCH_ON_CPU_LIMITATION",
+        "MAP_EDITOR_ALLOW_ALL_USERS",
+        "OPENID_RP_INITIATED_LOGOUT",
+        "SKIP_CAMERA_PAGE",
+        "SKIP_RENDER_OPTIMIZATIONS",
+        "TLDRAW_ENABLED",
+        "YOUTUBE_ENABLED",
+    ] {
+        env.optional_bool(name);
+    }
+    for name in [
+        "GRPC_MAX_MESSAGE_SIZE",
+        "MAX_DISPLAYED_VIDEOS",
+        "MAX_USERNAME_LENGTH",
+        "MAX_USERS_FOR_WEBRTC",
+        "PROXIMITY_FILE_TRANSFER_MAX_USERS",
+        "S3_CONNECTION_TIMEOUT",
+        "S3_MAX_PARALLEL_REQUESTS",
+        "S3_REQUEST_TIMEOUT",
+        "S3_UPLOAD_CONCURRENCY_LIMIT",
+        "TURN_CREDENTIALS_RENEWAL_TIME",
+        "WOKA_SPEED",
+    ] {
+        env.number::<u64>(name, 0);
+    }
+    if let Some(value) = env.str("LIVEKIT_PIXEL_DENSITY") {
+        let (whole, fraction) = value.split_once('.').unwrap_or(("", &value));
+        if fraction.is_empty()
+            || !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+            || !value.parse::<f64>().is_ok_and(f64::is_finite)
+        {
+            env.errors.push("LIVEKIT_PIXEL_DENSITY: expected a nonnegative decimal".into());
+        }
+    }
+    let name_policies = &["user_input", "allow_override_opid", "force_opid"][..];
+    for (name, allowed) in [
+        ("PROVIDE_DEFAULT_WOKA_NAME", &["no", "random", "fix", "fix-plus-random-numbers"][..]),
+        ("PROVIDE_DEFAULT_WOKA_TEXTURE", &["no", "random", "fix"][..]),
+        ("OPENID_WOKA_NAME_POLICY", name_policies),
+        ("OPID_WOKA_NAME_POLICY", name_policies),
+    ] {
+        if env.str(name).is_some_and(|value| !allowed.contains(&value.as_str())) {
+            env.errors.push(format!("{name}: expected one of {}", allowed.join(", ")));
+        }
+    }
+}
+
 /// DesktopVersionPolicy compares decimal components by length then digits, without a machine integer limit.
 fn desktop_release(value: &str) -> Option<[(usize, &str); 3]> {
     let mut parts = value.split('.');
@@ -388,6 +462,7 @@ impl Config {
 
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
         validate_desktop_policy(&mut env);
+        validate_forwarded_settings(&mut env);
         // SERVER_HTTP_PORT is the socle's name for it (dev/stack.yaml).
         let http_port = match env.str("SERVER_HTTP_PORT") {
             Some(_) => env.number("SERVER_HTTP_PORT", 3000),
@@ -637,6 +712,31 @@ mod tests {
             let too_large = (usize::MAX / (1024 * 1024) + 1).to_string();
             let result = Config::load(env(&[("SECRET_KEY", "s"), (name, &too_large)]));
             assert!(result.is_err_and(|errors| errors.iter().any(|e| e.contains(name))));
+        }
+    }
+
+    #[test]
+    fn forwarded_settings_are_validated_even_when_the_feature_is_not_active() {
+        let load = |name: &str, value: &str| Config::load(env(&[("SECRET_KEY", "s"), (name, value)]));
+        for (name, invalid, valid) in [
+            ("ENABLE_CHAT", "yes", "0"),
+            ("ENABLE_MAP_EDITOR", "TRUE", "true"),
+            ("DEFAULT_MICROPHONE_PRIVACY_SETTINGS", "off", "false"),
+            ("LIVEKIT_SWITCH_ON_CPU_LIMITATION", "2", "1"),
+            ("MAX_USERS_FOR_WEBRTC", "-1", "0"),
+            ("S3_MAX_PARALLEL_REQUESTS", "1.2", "2"),
+            ("WOKA_SPEED", "+1", "001"),
+            ("PROVIDE_DEFAULT_WOKA_NAME", "fixed", "fix-plus-random-numbers"),
+            ("PROVIDE_DEFAULT_WOKA_TEXTURE", "fix-plus-random-numbers", "fix"),
+            ("OPENID_WOKA_NAME_POLICY", "force", "force_opid"),
+            ("OPID_WOKA_NAME_POLICY", "none", "user_input"),
+            ("LIVEKIT_PIXEL_DENSITY", "1.", ".5"),
+            ("LIVEKIT_PIXEL_DENSITY", "-1", "0"),
+            ("LIVEKIT_PIXEL_DENSITY", "1e2", "1.25"),
+        ] {
+            assert!(load(name, invalid).is_err_and(|errors| errors.iter().any(|e| e.contains(name))), "{name}");
+            assert_eq!(load(name, valid).unwrap().raw[name], valid);
+            assert_eq!(load(name, "").unwrap().raw[name], "");
         }
     }
 
