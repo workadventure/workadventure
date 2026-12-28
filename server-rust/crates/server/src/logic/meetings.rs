@@ -131,7 +131,14 @@ pub(super) async fn answer(
             jitsi_token(&settings, &q.jitsi_room, user, name, admin).map(Answer::JitsiJwtAnswer)
         }
         Query::JoinBbbMeetingQuery(q) => {
-            let settings = settings(&details.settings, &app.config.raw, MeetingProvider::BigBlueButton).ok_or("Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set.")?;
+            let settings = settings(&details.settings, &app.config.raw, MeetingProvider::BigBlueButton)
+                .ok_or_else(|| {
+                    if details.settings["thirdParty"]["bbb"].is_object() {
+                        "Unable to join the conference because the room's BigBlueButton secret or URL is missing."
+                    } else {
+                        "Unable to join the conference because either the BBB_URL or BBB_SECRET environment variables are not set."
+                    }
+                })?;
             let admin =
                 moderator(app, &room, info, &details, &q.local_meeting_id, MeetingProvider::BigBlueButton).await;
             bbb::join(app, &settings, &q, user, name, &info.room_id, admin).await.map(Answer::JoinBbbMeetingAnswer)

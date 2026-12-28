@@ -1173,3 +1173,46 @@ async fn a_chat_id_transport_error_omits_the_destination_and_member_identifier()
     disconnect.await.unwrap();
     assert!(!error.contains("alice") && !error.contains(&base));
 }
+
+#[tokio::test]
+async fn missing_room_bbb_secret_never_uses_global_settings() {
+    let (sent, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let base = serve(Router::new().route(
+        "/api/create",
+        get(move || {
+            sent.send(()).unwrap();
+            async { "<response><returncode>SUCCESS</returncode></response>" }
+        }),
+    ))
+    .await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("BBB_URL".into(), base.clone()),
+            ("BBB_SECRET".into(), "global".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let url = serve(Router::new().route("/api/map", get(move || {
+        let base = base.clone();
+        async move { Json(json!({"group":"acme","mapUrl":"http://maps.test/m.json","thirdParty":{"bbb":{"url":base,"secret":null}}})) }
+    })).route("/{*path}",get(admin))).await;
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", json!({}), state.http.clone()));
+    let endpoint = serve(router(state)).await;
+    let (mut client, mut inbox) = bot(&endpoint, STAGE, "Alice", 50, 50).await;
+    let result = ask(
+        &mut client,
+        &mut inbox,
+        Q::JoinBbbMeetingQuery(pb::JoinBbbMeetingQuery {
+            meeting_id: "board".into(),
+            local_meeting_id: "board".into(),
+            meeting_name: "Board".into(),
+        }),
+    )
+    .await;
+    let Answer::Error(error) = result else { panic!("expected missing secret") };
+    assert!(error.message.contains("room's BigBlueButton secret"), "{}", error.message);
+    assert!(calls.try_recv().is_err());
+}
