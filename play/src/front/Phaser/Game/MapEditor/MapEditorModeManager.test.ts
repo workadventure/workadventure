@@ -8,6 +8,7 @@ import type { RoomConnection } from "../../../Connection/RoomConnection";
 import type { GameMapFrontWrapper } from "../GameMap/GameMapFrontWrapper";
 import type { AreaEditorTool } from "./Tools/AreaEditorTool";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
+import { CreateEntityFrontCommand } from "./Commands/Entity/CreateEntityFrontCommand";
 import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 import { MapEditorModeManager } from "./MapEditorModeManager";
 import type { FrontCommand } from "./Commands/FrontCommand";
@@ -191,6 +192,60 @@ describe("pending map editor commands", () => {
             { link: "second" },
             { serverData: { matrixRoomId: "second" } },
         ]);
+    });
+
+    it("preserves later entity edits when the server acknowledges creation", async () => {
+        const connection = { emitMapEditorCreateEntity: vi.fn() };
+        const { manager, messages } = setup(connection);
+        const wam = new WamFile({
+            version: "1.0.0",
+            mapUrl: "http://play.test/map.tmj",
+            entityCollections: [],
+            entities: {},
+            areas: [],
+        });
+        const entities = { addEntity: vi.fn(), getEntities: () => new Map() } as unknown as EntitiesManager;
+        Object.assign(manager, {
+            scene: {
+                connection,
+                getGameMap: () => ({ getWamFile: () => wam }),
+                getGameMapFrontWrapper: () => ({ getEntitiesManager: () => entities }),
+            },
+        });
+        const audio = { type: "playAudio" as const, id: "sound", audioName: "music.mp3", audioLink: "source" };
+        const prefabRef = { id: "desk", collectionName: "basic" };
+        const dimensions = { width: 32, height: 32 };
+        const command = new CreateEntityFrontCommand(
+            wam,
+            "desk",
+            { x: 0, y: 0, prefabRef, properties: [audio] },
+            "create",
+            entities,
+            dimensions,
+        );
+        await manager.executeCommand(command);
+        const newer = { ...audio, audioLink: "newer" };
+        wam.getGameMapEntities().updateEntity("desk", { properties: [newer] });
+        messages.next({
+            id: "create",
+            editMapMessage: {
+                message: {
+                    $case: "createEntityMessage",
+                    createEntityMessage: {
+                        id: "desk",
+                        x: 0,
+                        y: 0,
+                        ...dimensions,
+                        prefabId: prefabRef.id,
+                        collectionName: prefabRef.collectionName,
+                        modifyServerData: true,
+                        properties: [{ ...audio, audioLink: "copied" }],
+                    },
+                },
+            },
+        });
+        await vi.waitFor(() => expect(wam.getLastCommandId()).toBe("create"));
+        expect(wam.getGameMapEntities().getEntity("desk")?.properties).toEqual([newer]);
     });
 
     it("applies copied file links to the sender without replaying stale edits", async () => {

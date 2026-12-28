@@ -32,12 +32,9 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
         const entities = this.wamFile.getGameMapEntities();
         const current = entities.getEntity(this.entityId)?.properties;
         const sent = this.newConfig.properties;
-        if (!current || !sent) {
-            return;
-        }
 
         const properties = mergeServerProperties(current, sent, received);
-        if (properties.some((property, index) => property !== current[index])) {
+        if (properties) {
             entities.updateEntity(this.entityId, { properties });
             this.handleEntityUpdate({ properties });
         }

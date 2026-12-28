@@ -1,6 +1,7 @@
-import type { EntityDimensions, WamFile, WAMEntityData } from "@workadventure/map-editor";
+import type { EntityDataProperties, EntityDimensions, WamFile, WAMEntityData } from "@workadventure/map-editor";
 import { CreateEntityCommand } from "@workadventure/map-editor";
 import type { EntitiesManager } from "../../../GameMap/EntitiesManager";
+import { mergeServerProperties } from "../mergeServerProperties";
 import type { FrontCommandInterface } from "../FrontCommandInterface";
 import type { RoomConnection } from "../../../../../Connection/RoomConnection";
 import { analyticsClient } from "../../../../../Administration/AnalyticsClient";
@@ -23,6 +24,11 @@ export class CreateEntityFrontCommand extends CreateEntityCommand implements Fro
         await this.entitiesManager.addEntity(this.entityId, structuredClone(this.entityData), undefined, true);
 
         return returnVal;
+    }
+
+    public mergeAcknowledgement(received: EntityDataProperties): EntityDataProperties | undefined {
+        const current = this.wamFile.getGameMapEntities().getEntity(this.entityId)?.properties;
+        return mergeServerProperties(current, this.entityData.properties, received);
     }
 
     public getUndoCommand(): DeleteEntityFrontCommand {

@@ -42,11 +42,8 @@ export class UpdateAreaFrontCommand extends UpdateAreaCommand implements FrontCo
     public async applyServerProperties(received: AreaDataProperties): Promise<void> {
         const { id, properties: sent } = this.newConfig;
         const current = this.wamFile.getGameMapAreas().getArea(id)?.properties;
-        if (!current || !sent) {
-            return;
-        }
         const properties = mergeServerProperties(current, sent, received);
-        if (properties.some((property, index) => property !== current[index])) {
+        if (properties) {
             await new UpdateAreaFrontCommand(
                 this.wamFile,
                 { id, properties },

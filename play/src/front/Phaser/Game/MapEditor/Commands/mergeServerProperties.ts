@@ -2,11 +2,14 @@ import type { AreaDataProperty, EntityDataProperty } from "@workadventure/map-ed
 
 // The live map may already include later edits. Keep the original sources in history for redo.
 export function mergeServerProperties<T extends AreaDataProperty | EntityDataProperty>(
-    current: T[],
-    sent: T[],
+    current: T[] | undefined,
+    sent: T[] | undefined,
     received: T[],
-): T[] {
-    return current.map((property) => {
+): T[] | undefined {
+    if (!current || !sent) {
+        return undefined;
+    }
+    const properties = current.map((property) => {
         const before = sent.find((p) => p.id === property.id);
         const after = received.find((p) => p.id === property.id);
         if (
@@ -38,4 +41,5 @@ export function mergeServerProperties<T extends AreaDataProperty | EntityDataPro
         }
         return property;
     });
+    return properties.some((property, index) => property !== current[index]) ? properties : undefined;
 }

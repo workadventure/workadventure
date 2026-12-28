@@ -31,6 +31,8 @@ import type { FrontCommand } from "./Commands/FrontCommand";
 import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
 import { CloseTool } from "./Tools/CloseTool";
+import { CreateAreaFrontCommand } from "./Commands/Area/CreateAreaFrontCommand";
+import { CreateEntityFrontCommand } from "./Commands/Entity/CreateEntityFrontCommand";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
 import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 
@@ -370,7 +372,8 @@ export class MapEditorModeManager {
                 if (this.pendingCommands.length > 0) {
                     if (this.pendingCommands[0].id === editMapCommandMessage.id) {
                         logger("removing command of pendingList : ", editMapCommandMessage.id);
-                        const command = this.pendingCommands.shift()?.command;
+                        const { command } = this.pendingCommands[0];
+                        this.pendingCommands.shift();
 
                         const message = editMapCommandMessage.editMapMessage?.message;
 
@@ -388,7 +391,7 @@ export class MapEditorModeManager {
                         ) {
                             command.applyCopiedLinks(message.modifyEntityMessage.properties);
                         } else {
-                            await this.applyServerChangesToCreatedProperties(message);
+                            await this.applyServerChangesToCreatedProperties(command, message);
                         }
                         this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(editMapCommandMessage.id);
 
@@ -411,14 +414,23 @@ export class MapEditorModeManager {
      * copy of an uploaded file for a copied property): apply what it sent back, without sending it again.
      */
     private async applyServerChangesToCreatedProperties(
+        command: FrontCommand,
         message: NonNullable<EditMapCommandMessage["editMapMessage"]>["message"],
     ): Promise<void> {
         const wamFile = this.scene.getGameMap().getWamFile();
         if (!wamFile) {
             return;
         }
-        if (message?.$case === "createAreaMessage" && message.createAreaMessage.modifyServerData === true) {
-            const { id, properties } = message.createAreaMessage;
+        if (
+            command instanceof CreateAreaFrontCommand &&
+            message?.$case === "createAreaMessage" &&
+            message.createAreaMessage.modifyServerData === true
+        ) {
+            const { id } = message.createAreaMessage;
+            const properties = command.mergeAcknowledgement(message.createAreaMessage.properties);
+            if (!properties) {
+                return;
+            }
             await new UpdateAreaFrontCommand(
                 wamFile,
                 { id, properties },
@@ -427,8 +439,16 @@ export class MapEditorModeManager {
                 this.editorTools.AreaEditor as AreaEditorTool,
                 this.scene.getGameMapFrontWrapper(),
             ).execute();
-        } else if (message?.$case === "createEntityMessage" && message.createEntityMessage.modifyServerData === true) {
-            const { id, properties } = message.createEntityMessage;
+        } else if (
+            command instanceof CreateEntityFrontCommand &&
+            message?.$case === "createEntityMessage" &&
+            message.createEntityMessage.modifyServerData === true
+        ) {
+            const { id } = message.createEntityMessage;
+            const properties = command.mergeAcknowledgement(message.createEntityMessage.properties);
+            if (!properties) {
+                return;
+            }
             await new UpdateEntityFrontCommand(
                 wamFile,
                 id,
