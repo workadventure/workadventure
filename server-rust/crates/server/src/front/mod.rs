@@ -6,6 +6,7 @@
 
 mod assets;
 mod auth;
+mod catalog;
 mod env;
 mod meta;
 mod proxy;
@@ -42,8 +43,8 @@ pub fn routes() -> Router<AppState> {
         .route("/map", get(auth::map))
         .route("/anonymLogin", post(auth::anonym_login))
         .route("/me", get(auth::me))
-        .route("/woka/list", get(auth::woka_list))
-        .route("/companion/list", get(auth::companion_list))
+        .route("/woka/list", get(catalog::woka_list))
+        .route("/companion/list", get(catalog::companion_list))
         .route("/local-script", get(proxy::local_script));
     for prefix in ["/assets", "/static", "/resources", "/collections"] {
         router = router.route(&format!("{prefix}/{{*rest}}"), any(proxy::proxy));

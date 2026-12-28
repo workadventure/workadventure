@@ -212,3 +212,120 @@ async fn oauth_refresh_omits_absent_fields_and_preserves_supplied_fields() {
     }
     client.close().await;
 }
+
+const CATALOG_ROOM: &str = "https://play.test/@/acme/world/My%20room?entry=a%2Fb&name=a+b";
+const CATALOG_ID: &str = "player+catalog@example.test";
+
+async fn catalog_admin(
+    uri: Uri,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    if headers.get(header::AUTHORIZATION).is_none_or(|v| v != "admin-test")
+        || params.len() != 2
+        || params.get("uuid").map(String::as_str) != Some(CATALOG_ID)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let room = params.get("roomUrl").map(String::as_str).ok_or(StatusCode::BAD_REQUEST)?;
+    let data = match (uri.path(), room) {
+        ("/api/woka/list", CATALOG_ROOM) => json!({
+            "futurePart":{"collections":[{"name":"Heads","textures":[
+                {"id":"hat","name":"Hat","url":"/hat.png","tags":["hat"],"tintable":false,"extra":3}
+            ],"extra":1}],"required":true,"extra":2}
+        }),
+        ("/api/companion/list", CATALOG_ROOM) => json!([
+            {"name":"Pets","textures":[{"id":"p","name":"Panda","url":"/p.png","behavior":"red_panda","extra":42}]}
+        ]),
+        ("/api/woka/list", "missing-name") => json!({"woka":{"collections":[{"textures":[]}]}}),
+        ("/api/woka/list", "null-required") => json!({"woka":{"collections":[],"required":null}}),
+        ("/api/companion/list", "bad-behavior") => json!([{"name":"Pets","textures":[
+            {"id":"fish","name":"Fish","url":"/fish.png","behavior":"fish"}
+        ]}]),
+        (_, "unavailable") => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    Ok(Json(data))
+}
+
+async fn catalog_server(capabilities: Value) -> String {
+    let url = serve(Router::new().route("/{*path}", get(catalog_admin))).await;
+    let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into_iter().collect())).unwrap();
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", capabilities, reqwest::Client::new()));
+    serve(router(state)).await
+}
+
+fn catalog_token() -> String {
+    wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: CATALOG_ID.into(), ..Default::default() })
+}
+
+#[tokio::test]
+async fn catalogs_forward_room_and_identifier_and_filter_the_admin_response() {
+    let endpoint = catalog_server(json!({"api/woka/list":"v1", "api/companion/list":"v1"})).await;
+    let client = reqwest::Client::new();
+    let token = catalog_token();
+    let encoded: String = form_urlencoded::byte_serialize(CATALOG_ROOM.as_bytes()).collect();
+    for room in [CATALOG_ROOM, encoded.as_str()] {
+        let get = |list: &str| {
+            client
+                .get(format!("{endpoint}/{list}/list"))
+                .header(header::AUTHORIZATION, &token)
+                .query(&[("roomUrl", room)])
+        };
+        let woka = get("woka").send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+        assert_eq!(
+            woka,
+            json!({"futurePart":{"collections":[{"name":"Heads","textures":[
+            {"id":"hat","name":"Hat","url":"/hat.png","tags":["hat"],"tintable":false}
+        ]}],"required":true}})
+        );
+        let companions =
+            get("companion").send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+        assert_eq!(
+            companions,
+            json!([{"name":"Pets","textures":[
+                {"id":"p","name":"Panda","url":"/p.png","behavior":"red_panda"}
+            ]}])
+        );
+    }
+    for (list, room) in [
+        ("woka", "missing-name"),
+        ("woka", "null-required"),
+        ("companion", "bad-behavior"),
+        ("companion", "unavailable"),
+    ] {
+        let response = client
+            .get(format!("{endpoint}/{list}/list"))
+            .header(header::AUTHORIZATION, &token)
+            .query(&[("roomUrl", room)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.text().await.unwrap(), "Error on getting data");
+    }
+}
+
+#[tokio::test]
+async fn catalogs_authenticate_before_room_validation_and_fall_back_per_capability() {
+    let client = reqwest::Client::new();
+    let token = catalog_token();
+    for (list, capabilities, local) in [
+        ("woka", json!({"api/companion/list":"v1"}), wa_server::local_admin::WOKA_JSON),
+        ("companion", json!({"api/woka/list":"v1"}), wa_server::local_admin::COMPANIONS_JSON),
+    ] {
+        let url = format!("{}/{list}/list", catalog_server(capabilities).await);
+        let get = |token: &str| client.get(&url).header(header::AUTHORIZATION, token);
+        let missing = get("").send().await.unwrap();
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(missing.text().await.unwrap(), "Undefined authorization header");
+        assert_eq!(get("bad").send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(get(&token).send().await.unwrap().status(), StatusCode::BAD_REQUEST);
+        let duplicate = get(&token).query(&[("roomUrl", LOBBY), ("roomUrl", HALL)]).send().await.unwrap();
+        assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+        let response = get(&token).query(&[("roomUrl", LOBBY)]).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), local);
+    }
+}
