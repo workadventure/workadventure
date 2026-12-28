@@ -319,7 +319,16 @@ impl AdminApi {
         provider: Option<&str>,
         user: Option<&str>,
     ) -> Result<OauthRefreshToken, String> {
-        let body = json!({"accessToken": token, "provider": provider, "userIdentifier": user});
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RefreshRequest<'a> {
+            access_token: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            provider: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            user_identifier: Option<&'a str>,
+        }
+        let body = RefreshRequest { access_token: token, provider, user_identifier: user };
         let builder =
             self.request(reqwest::Method::POST, format!("{}/api/oauth/refreshtoken", self.public)).json(&body);
         Self::typed(builder, "/api/oauth/refreshtoken").await

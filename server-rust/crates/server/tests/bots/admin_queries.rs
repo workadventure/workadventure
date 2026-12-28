@@ -44,6 +44,12 @@ async fn admin(
             (_, Some("offline")) => return Err(StatusCode::SERVICE_UNAVAILABLE),
             _ => return Err(StatusCode::BAD_REQUEST),
         },
+        "/api/members" if params.len() == 2 && room == Some(LOBBY) && text == Some(SEARCH) => {
+            json!([{"id":"one","name":null,"email":null,"visitCardUrl":"https://card.invalid","chatID":"@one:example.test"}])
+        }
+        "/api/members/one" if params.is_empty() => {
+            json!({"id":"one","name":null,"email":null,"visitCardUrl":"https://card.invalid","chatID":"@one:example.test"})
+        }
         "/api/chat/members" if params.len() == 2 && room == Some(LOBBY) => match text {
             Some(SEARCH) => json!({"total":42,"members":[
                 {"uuid":"one","email":null,"tags":["team"]},
@@ -60,6 +66,19 @@ async fn admin(
     }))
 }
 
+async fn refresh(headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    if headers.get(header::AUTHORIZATION).is_none_or(|v| v != "admin-test") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if body == json!({"accessToken":"fixture"}) {
+        return Ok(Json(json!({"token":"renewed","message":"default"})));
+    }
+    if body == json!({"accessToken":"fixture","provider":"calendar","userIdentifier":"one"}) {
+        return Ok(Json(json!({"token":"renewed","message":"ok"})));
+    }
+    Err(StatusCode::BAD_REQUEST)
+}
+
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -68,7 +87,10 @@ async fn serve(app: Router) -> String {
 }
 
 async fn server() -> String {
-    let url = serve(Router::new().route("/{*path}", get(admin))).await;
+    let url = serve(
+        Router::new().route("/api/oauth/refreshtoken", axum::routing::post(refresh)).route("/{*path}", get(admin)),
+    )
+    .await;
     let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into_iter().collect())).unwrap();
     let mut state = AppState::new(config);
     state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", json!({}), reqwest::Client::new()));
@@ -140,6 +162,53 @@ async fn chat_members_preserve_total_and_reject_invalid_admin_data() {
     {
         let answer = ask(&mut client, &mut inbox, chat_members(invalid)).await;
         assert!(matches!(&answer, Answer::Error(e) if e.message.contains(field)), "{invalid}: {answer:?}");
+    }
+    client.close().await;
+}
+
+#[tokio::test]
+async fn member_search_only_returns_summary_fields_and_get_returns_the_card() {
+    let endpoint = server().await;
+    let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    let search = Q::SearchMemberQuery(pb::SearchMemberQuery { search_text: SEARCH.into() });
+    let summary = pb::Member { id: "one".into(), ..Default::default() };
+    assert_eq!(
+        ask(&mut client, &mut inbox, search).await,
+        Answer::SearchMemberAnswer(pb::SearchMemberAnswer { members: vec![summary.clone()] })
+    );
+    let get = |uuid: &str| Q::GetMemberQuery(pb::GetMemberQuery { uuid: uuid.into() });
+    let card = pb::Member {
+        visit_card_url: Some("https://card.invalid".into()),
+        chat_id: Some("@one:example.test".into()),
+        ..summary
+    };
+    assert_eq!(
+        ask(&mut client, &mut inbox, get("one")).await,
+        Answer::GetMemberAnswer(pb::GetMemberAnswer { member: Some(card) })
+    );
+    assert!(matches!(ask(&mut client, &mut inbox, get("missing")).await, Answer::Error(_)));
+    client.close().await;
+}
+
+#[tokio::test]
+async fn oauth_refresh_omits_absent_fields_and_preserves_supplied_fields() {
+    let endpoint = server().await;
+    let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    for (provider, user_identifier, message) in
+        [(None, None, "default"), (Some("calendar".into()), Some("one".into()), "ok")]
+    {
+        let query = Q::OauthRefreshTokenQuery(pb::OauthRefreshTokenQuery {
+            token_to_refresh: "fixture".into(),
+            provider,
+            user_identifier,
+        });
+        assert_eq!(
+            ask(&mut client, &mut inbox, query).await,
+            Answer::OauthRefreshTokenAnswer(pb::OauthRefreshTokenAnswer {
+                token: "renewed".into(),
+                message: message.into()
+            })
+        );
     }
     client.close().await;
 }
