@@ -41,6 +41,35 @@ fn api_url(settings: &Settings<'_>, action: &str, params: &[(&str, &str)]) -> St
     format!("{}/api/{action}?{query}&checksum={checksum}", settings.url.trim_end_matches('/'))
 }
 
+// A failed create can still return HTTP 200. Only the provider's status belongs in this decision.
+fn create_succeeded(body: &[u8]) -> bool {
+    let Ok(xml) = std::str::from_utf8(body) else { return false };
+    let Ok(doc) = roxmltree::Document::parse(xml) else { return false };
+    let root = doc.root_element();
+    let mut codes = root.children().filter(|node| node.has_tag_name("returncode"));
+    let Some(code) = codes.next() else { return false };
+    root.has_tag_name("response")
+        && codes.next().is_none()
+        && code.children().count() == 1
+        && code.text().map(str::trim) == Some("SUCCESS")
+}
+
+async fn check_creation(mut response: reqwest::Response) -> Result<(), &'static str> {
+    const FAILED: &str = "Unable to create BigBlueButton meeting";
+    const MAX_BYTES: usize = 256 * 1024;
+    if !response.status().is_success() {
+        return Err(FAILED);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
+        if chunk.len() > MAX_BYTES - body.len() {
+            return Err(FAILED);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    create_succeeded(&body).then_some(()).ok_or(FAILED)
+}
+
 pub(super) async fn join(
     app: &AppState,
     settings: &Settings<'_>,
@@ -73,9 +102,7 @@ pub(super) async fn join(
         .send()
         .await
         .map_err(|_| "Unable to reach BigBlueButton")?;
-    if !created.status().is_success() {
-        return Err("Unable to create BigBlueButton meeting");
-    }
+    check_creation(created).await?;
     let client_url = api_url(
         settings,
         "join",
@@ -99,6 +126,22 @@ mod tests {
         http::{StatusCode, Uri},
         routing::get,
     };
+
+    #[test]
+    fn only_a_single_success_code_on_the_create_response_allows_join() {
+        assert!(create_succeeded(
+            b"<response><returncode> SUCCESS </returncode><messageKey>duplicateWarning</messageKey></response>"
+        ));
+        for xml in [
+            "<html>SUCCESS</html>",
+            "<response>",
+            "<response><returncode>SUCCESS<extra/>FAILED</returncode></response>",
+            "<response><message><returncode>SUCCESS</returncode></message></response>",
+            "<response><returncode>SUCCESS</returncode><returncode>FAILED</returncode></response>",
+        ] {
+            assert!(!create_succeeded(xml.as_bytes()));
+        }
+    }
 
     #[tokio::test]
     async fn creates_before_joining_and_signs_each_role_like_bigbluebutton_js() {

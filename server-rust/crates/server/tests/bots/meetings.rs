@@ -5,8 +5,16 @@ use wa_proto::messages::{self as pb, answer_message::Answer, query_message::Quer
 async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unreadable_maps() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let api = axum::Router::new()
-        .route("/api/create", axum::routing::get(|| async { "<response><returncode>SUCCESS</returncode></response>" }));
+    let api = axum::Router::new().route(
+        "/api/create",
+        axum::routing::get(|uri: axum::http::Uri| async move {
+            if uri.query().unwrap_or_default().contains("meetingID=refused") {
+                "<response><returncode>FAILED</returncode><message>private details</message></response>"
+            } else {
+                "<response><returncode>SUCCESS</returncode></response>"
+            }
+        }),
+    );
     let service = tokio::spawn(async move { axum::serve(listener, api).await });
     let (server, _) = start_with(&[
         ("SECRET_KEY", "test"),
@@ -39,6 +47,17 @@ async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unr
     assert_eq!(reply.meeting_id, "abc");
     assert!(reply.client_url.starts_with(&format!("{base}/api/join?")));
     assert!(reply.client_url.contains("password=660f0f31dfe26ae7fcd6796545f48858b089a65b1b120fb9fc&"));
+    let rejected = client
+        .query(Query::JoinBbbMeetingQuery(pb::JoinBbbMeetingQuery {
+            meeting_id: "refused".into(),
+            local_meeting_id: "board".into(),
+            meeting_name: "Board".into(),
+        }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(inbox.expect(WAIT,answer_to(rejected)).await.unwrap(),Answer::Error(e) if e.message=="Unable to create BigBlueButton meeting")
+    );
     client.close().await;
     service.abort();
 }
