@@ -1,10 +1,9 @@
 //! Analytics for the admin (A22, POST /api/analytics/events-batch), as the pusher's AnalyticsEventsQueue,
 //! AnalyticsReportMessageHandler and AnalyticsTimedEventTracker, and the back's meeting rows (wa_core::meetings).
 //!
-//! On when the admin announces `api/analytics/events-batch: v1`. One bounded queue (the oldest event goes when
-//! it is full), one batch per flush, retried on transient errors, a 422 re-sent event by event so that only the
-//! invalid ones are lost. Property schemas are not checked here: the admin checks them again and refuses an
-//! invalid event alone, which ends the same way (dropped) at the cost of a request.
+//! Meeting rows use the back's independent queue whenever the admin is configured. Socket reports
+//! require `api/analytics/events-batch: v1` and use the pusher's limits. Each queue retries transient
+//! errors and splits a batch refused with 422 so that valid events can still reach the admin.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock};
@@ -52,6 +51,11 @@ static CATALOG: LazyLock<HashMap<String, Definition>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../analytics-catalog.json")).expect("analytics catalog"));
 
 pub struct Analytics {
+    pusher: Option<Arc<Queue>>,
+    backend: Arc<Queue>,
+}
+
+struct Queue {
     url: String,
     authorization: String,
     http: reqwest::Client,
@@ -82,33 +86,90 @@ fn flush_interval(config: &Config) -> Option<Duration> {
 
 impl Analytics {
     pub fn new(config: &Config, admin: &AdminApi, http: reqwest::Client) -> Option<Arc<Self>> {
-        if !admin.has("api/analytics/events-batch") || admin.token.is_empty() {
+        if admin.base.is_empty() || admin.token.is_empty() {
             return None;
         }
-        let num = |k: &str, d: u64| config.raw.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
-        let timeout_ms = config
-            .raw
-            .get("ANALYTICS_TIMEOUT_MS")
-            .and_then(|value| value.parse().ok())
-            .filter(|value| *value > 0)
-            .unwrap_or(2_000);
-        let raw = |k: &str| config.raw.get(k).filter(|v| !v.is_empty()).cloned();
-        Some(Arc::new(Self {
-            url: format!("{}/api/analytics/events-batch", admin.base.trim_end_matches('/')),
-            authorization: format!("Bearer {}", admin.token),
-            http,
-            instance: raw("HOSTNAME").or_else(|| raw("SERVER_NAME")).unwrap_or_else(|| "pusher".into()),
-            timeout: Duration::from_millis(timeout_ms),
-            max_queue: num("ANALYTICS_MAX_QUEUE_SIZE", 10_000) as usize,
-            max_batch: num("ANALYTICS_MAX_BATCH_SIZE", 1_000) as usize,
-            queue: Default::default(),
-            flushing: Default::default(),
-        }))
+        let host = ["HOSTNAME", "SERVER_NAME"]
+            .into_iter()
+            .find_map(|k| config.raw.get(k).filter(|v| !v.is_empty()).map(String::as_str));
+        let queue = |instance, timeout, max_queue, max_batch| {
+            Arc::new(Queue {
+                url: format!("{}/api/analytics/events-batch", admin.base.trim_end_matches('/')),
+                authorization: format!("Bearer {}", admin.token),
+                http: http.clone(),
+                instance,
+                timeout,
+                max_queue,
+                max_batch,
+                queue: Default::default(),
+                flushing: Default::default(),
+            })
+        };
+        let backend = queue(format!("back:{}", host.unwrap_or("back")), Duration::from_secs(2), 10_000, 1_000);
+        let pusher = admin.has("api/analytics/events-batch").then(|| {
+            let limit = |key: &str, default: usize| config.raw.get(key).and_then(|v| v.parse().ok()).unwrap_or(default);
+            let timeout_ms = config
+                .raw
+                .get("ANALYTICS_TIMEOUT_MS")
+                .and_then(|value| value.parse().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(2_000);
+            queue(
+                host.unwrap_or("pusher").to_owned(),
+                Duration::from_millis(timeout_ms),
+                limit("ANALYTICS_MAX_QUEUE_SIZE", 10_000),
+                limit("ANALYTICS_MAX_BATCH_SIZE", 1_000),
+            )
+        });
+        Some(Arc::new(Self { pusher, backend }))
     }
 
-    /// Flushes every ANALYTICS_FLUSH_INTERVAL_MS.
-    pub fn spawn(self: &Arc<Self>, config: &Config) {
-        let Some(interval) = flush_interval(config) else { return };
+    pub(crate) fn pusher_enabled(&self) -> bool {
+        self.pusher.is_some()
+    }
+
+    pub fn spawn(&self, config: &Config) {
+        self.backend.spawn(Duration::from_secs(10));
+        if let (Some(pusher), Some(interval)) = (&self.pusher, flush_interval(config)) {
+            pusher.spawn(interval);
+        }
+    }
+
+    pub fn enqueue(&self, event: Value) {
+        if let Some(pusher) = &self.pusher {
+            pusher.enqueue(event);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.backend.queue.lock().len() + self.pusher.as_ref().map_or(0, |p| p.queue.lock().len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub async fn flush(&self, deadline: Option<Instant>) {
+        let pusher = async {
+            if let Some(queue) = &self.pusher {
+                queue.flush(deadline).await;
+            }
+        };
+        tokio::join!(self.backend.flush(deadline), pusher);
+    }
+
+    pub async fn drain_until(&self, deadline: Instant) {
+        let pusher = async {
+            if let Some(queue) = &self.pusher {
+                queue.drain_until(deadline).await;
+            }
+        };
+        tokio::join!(self.backend.drain_until(deadline), pusher);
+    }
+}
+
+impl Queue {
+    fn spawn(self: &Arc<Self>, interval: Duration) {
         let me = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
@@ -119,7 +180,7 @@ impl Analytics {
         });
     }
 
-    pub fn enqueue(&self, event: Value) {
+    fn enqueue(&self, event: Value) {
         if !self.can_send() {
             return;
         }
@@ -131,24 +192,20 @@ impl Analytics {
         q.push_back(event);
     }
 
-    pub fn len(&self) -> usize {
-        self.queue.lock().len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     fn can_send(&self) -> bool {
         self.max_queue > 0 && self.max_batch > 0
     }
 
     /// Sends the oldest batch, if any.
-    pub async fn flush(&self, deadline: Option<Instant>) {
+    async fn flush(&self, deadline: Option<Instant>) {
         if !self.can_send() {
             return;
         }
         let Ok(_one) = self.flushing.try_lock() else { return };
+        self.flush_batch(deadline).await;
+    }
+
+    async fn flush_batch(&self, deadline: Option<Instant>) {
         let events: Vec<Value> = {
             let mut q = self.queue.lock();
             let n = q.len().min(self.max_batch);
@@ -226,17 +283,15 @@ impl Analytics {
         Err(last)
     }
 
-    pub async fn drain_until(&self, deadline: Instant) {
+    async fn drain_until(&self, deadline: Instant) {
         if !self.can_send() {
             return;
         }
-        while !self.is_empty() && Instant::now() < deadline {
-            let before = self.len();
-            self.flush(Some(deadline)).await;
-            if self.len() == before {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                tokio::time::sleep(Duration::from_millis(50).min(remaining)).await;
-            }
+        // The timer removes a batch before posting it. Wait for any in-flight
+        // send, even if the pending queue already looks empty.
+        let Ok(_one) = tokio::time::timeout_at(deadline.into(), self.flushing.lock()).await else { return };
+        while Instant::now() < deadline && !self.queue.lock().is_empty() {
+            self.flush_batch(Some(deadline)).await;
         }
     }
 }
@@ -460,7 +515,7 @@ impl Analytics {
             let at = iso_at(r.at_ms);
             let id = meeting_event_id(&r.id_parts);
             let m = r.member.as_ref();
-            self.enqueue(json!({
+            self.backend.enqueue(json!({
                 "eventName": r.event_name, "source": "pusher", "clientEventTime": at, "pusherReceivedAt": at, "eventId": id,
                 "userUuid": m.map_or("", |m| m.uuid.as_str()), "userId": null, "spaceUserId": m.map_or("", |m| m.space_user_id.as_str()),
                 "clientIp": null, "world": world, "roomId": r.room_id, "tabId": null,
@@ -569,6 +624,100 @@ mod tests {
         Analytics::new(&config, &admin, reqwest::Client::new()).expect("analytics capability enabled")
     }
 
+    fn meeting() -> wa_core::meetings::Row {
+        wa_core::meetings::Row {
+            event_name: "meeting.ended",
+            at_ms: 1_700_000_000_000,
+            id_parts: "space:session".into(),
+            member: None,
+            room_id: "room-1".into(),
+            properties: json!({"durationSeconds": 40}),
+        }
+    }
+
+    #[tokio::test]
+    async fn meeting_batches_drain_independently_of_the_pusher_capability() {
+        use axum::{Json, Router, http::StatusCode, routing::post};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = Router::new().route(
+            "/api/analytics/events-batch",
+            post(move |Json(batch): Json<Value>| async move {
+                tx.send(batch).unwrap();
+                StatusCode::ACCEPTED
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+        let config = test_config(&[("HOSTNAME", "host-1"), ("ANALYTICS_FLUSH_INTERVAL_MS", "0")]);
+        for enabled in [false, true] {
+            let caps = if enabled { json!({"api/analytics/events-batch": "v1"}) } else { json!({}) };
+            let admin = AdminApi::with(&base, "fixture", caps, reqwest::Client::new());
+            let analytics = Analytics::new(&config, &admin, reqwest::Client::new()).unwrap();
+            assert_eq!(analytics.pusher_enabled(), enabled);
+            let info = analytics_session("tab-1");
+            Timed::default().connected(&analytics, &analytics_context(&info), 1_700_000_000_000);
+            analytics.meeting_rows("world-1", vec![meeting()]);
+            analytics.drain_until(Instant::now() + Duration::from_secs(5)).await;
+            assert!(analytics.is_empty());
+            let mut batches = Vec::new();
+            while let Ok(batch) = rx.try_recv() {
+                assert_eq!(batch["events"].as_array().unwrap().len(), 1);
+                batches.push((batch["pusherInstanceId"].as_str().unwrap().to_owned(), batch["events"][0].clone()));
+            }
+            batches.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(batches.len(), if enabled { 2 } else { 1 });
+            assert_eq!(batches[0].0, "back:host-1");
+            assert_eq!(batches[0].1["eventName"], "meeting.ended");
+            assert_eq!(batches[0].1["source"], "pusher");
+            if enabled {
+                assert_eq!(batches[1].0, "host-1");
+                assert_eq!(batches[1].1["eventName"], "user.connected");
+            }
+        }
+        task.abort();
+    }
+
+    #[test]
+    fn backend_queue_keeps_its_own_limits_and_requires_admin_configuration() {
+        let config = test_config(&[
+            ("SERVER_NAME", "node"),
+            ("ANALYTICS_MAX_QUEUE_SIZE", "0"),
+            ("ANALYTICS_MAX_BATCH_SIZE", "0"),
+            ("ANALYTICS_TIMEOUT_MS", "27"),
+        ]);
+        let analytics = |base: &str, token: &str| {
+            let admin =
+                AdminApi::with(base, token, json!({"api/analytics/events-batch": "v1"}), reqwest::Client::new());
+            Analytics::new(&config, &admin, reqwest::Client::new())
+        };
+        assert!(analytics("", "fixture").is_none());
+        assert!(analytics("http://127.0.0.1", "").is_none());
+        let queues = analytics("http://127.0.0.1", "fixture").unwrap();
+        queues.enqueue(json!({"eventName":"user.connected"}));
+        queues.meeting_rows("world-1", vec![meeting()]);
+        assert_eq!(queues.len(), 1);
+        assert_eq!(queues.backend.instance, "back:node");
+        assert_eq!(queues.backend.timeout, Duration::from_secs(2));
+        assert_eq!((queues.backend.max_queue, queues.backend.max_batch), (10_000, 1_000));
+        assert_eq!(queues.backend.queue.lock()[0]["eventName"], "meeting.ended");
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_a_backend_batch_already_removed_by_the_timer() {
+        let analytics = analytics_for(&[]);
+        let in_flight = analytics.backend.flushing.lock().await;
+        let drain = analytics.drain_until(Instant::now() + Duration::from_secs(5));
+        tokio::pin!(drain);
+        tokio::select! {
+            biased;
+            () = &mut drain => panic!("drain returned while a request was in flight"),
+            () = std::future::ready(()) => {}
+        }
+        drop(in_flight);
+        tokio::time::timeout(Duration::from_secs(1), drain).await.unwrap();
+    }
+
     #[test]
     fn a_zero_analytics_queue_limit_rejects_events() {
         let analytics = analytics_for(&[("ANALYTICS_MAX_QUEUE_SIZE", "0")]);
@@ -579,7 +728,7 @@ mod tests {
     #[tokio::test]
     async fn a_zero_analytics_batch_limit_does_not_drain_queued_events() {
         let analytics = analytics_for(&[("ANALYTICS_MAX_BATCH_SIZE", "0")]);
-        analytics.queue.lock().push_back(json!({"eventName": "test"}));
+        analytics.pusher.as_ref().unwrap().queue.lock().push_back(json!({"eventName": "test"}));
 
         analytics.flush(Some(Instant::now())).await;
 
@@ -598,7 +747,7 @@ mod tests {
     #[test]
     fn a_zero_analytics_timeout_keeps_its_existing_default() {
         let analytics = analytics_for(&[("ANALYTICS_TIMEOUT_MS", "0")]);
-        assert_eq!(analytics.timeout, Duration::from_secs(2));
+        assert_eq!(analytics.pusher.as_ref().unwrap().timeout, Duration::from_secs(2));
     }
 
     // A sender's capture size and quality setting are reported on its outbound samples only, and a size above 65535 is dropped.
@@ -709,7 +858,7 @@ mod tests {
             },
         );
 
-        let events: Vec<Value> = analytics.queue.lock().iter().cloned().collect();
+        let events: Vec<Value> = analytics.pusher.as_ref().unwrap().queue.lock().iter().cloned().collect();
         assert_eq!(events.len(), 3);
         for event in &events {
             let event_id = event["eventId"].as_str().expect("eventId string");

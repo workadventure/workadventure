@@ -7,7 +7,7 @@ impl Logic {
     /// The connection's analytics context, once the room has given the user an id.
     fn analytics(&self) -> Option<(std::sync::Arc<crate::analytics::Analytics>, crate::analytics::Context<'_>)> {
         let session = &self.parts_session;
-        let a = self.app.analytics.clone()?;
+        let a = self.app.analytics.as_ref().filter(|a| a.pusher_enabled())?.clone();
         let space_user_id = session.space_user_id()?;
         Some((a, crate::analytics::Context { info: &session.info, user_id: session.user_id(), space_user_id }))
     }
