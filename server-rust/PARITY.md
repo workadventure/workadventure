@@ -293,7 +293,7 @@ A backward clock adjustment cannot produce a negative duration.
 | Domaine | Contrat | État | Écart | Prochaine action |
 |---|---|---|---|---|
 | Admin distante (`ADMIN_API_URL`, `ADMIN_API_TOKEN`, `ADMIN_URL`) | les 31 appels de `dev/contracts/admin-api.md` (A1-A31) et les appels entrants | `partiel` | HTTP and WebSocket fixtures exercise map selection (A2), room access (A3), profile saves (A9–A11), member queries, the Admin socket, analytics, announcements and ban previews. The Laravel rehearsal remains outstanding. | parcours SaaS (`dev/saas`, branche à part) |
-| White label | domaine → monde via l'admin ; vérification du `playUri` (A21, sinon hôte de `PUSHER_URL`) ; méta-balises, palettes et manifest par domaine ; map-storage par domaine (`USE_DOMAIN_NAME_IN_PATH`, `X-Map-Storage-Host` > `X-Forwarded-Host` > `Host`) ; IP cliente de `X-Forwarded-For` | `partiel` (defaults et preview local validés) | `workadventure_brand_defaults_are_exact`, `map_preview_properties_override_only_title_and_description`, manifest complet ; `each_tenant_has_its_own_maps…` ; `partial_admin_metatags_share_defaults_across_map_page_and_manifest` checks partial Admin responses on a loopback server. Brand palettes accept three, four, six and eight hex digits. Alpha is validated and omitted from HSL as in Chroma. The proxy chain still needs a deployed Admin. | parcours SaaS sur deux domaines |
+| White label | domaine → monde via l'admin ; vérification du `playUri` (A21, sinon hôte de `PUSHER_URL`) ; méta-balises, palettes et manifest par domaine ; map-storage par domaine (`USE_DOMAIN_NAME_IN_PATH`, `X-Map-Storage-Host` > `X-Forwarded-Host` > `Host`) ; IP cliente de `X-Forwarded-For` | `partiel` (defaults et preview local validés) | `workadventure_brand_defaults_are_exact`, `map_preview_properties_override_only_title_and_description`, manifest complet ; `each_tenant_has_its_own_maps…` ; `partial_admin_metatags_share_defaults_across_map_page_and_manifest` checks partial Admin responses on a loopback server. Brand palettes accept three, four, six and eight hex digits. Alpha is validated and omitted from HSL as in Chroma. Two Nginx hops verified map isolation and manifest URLs with local Admin. The deployed Admin remains unverified. | parcours SaaS sur deux domaines |
 | LiveKit (`LIVEKIT_HOST`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MAX_USERS_FOR_WEBRTC`, `LIVEKIT_SWITCH_ON_CPU_LIMITATION`) | bascule WebRTC → LiveKit au-delà du seuil (immédiate), retour après 20 s (relancé à chaque changement), finalisation 5 s ; room name hashed above 250 UTF-16 code units or 256 UTF-8 bytes ; jeton (identité spaceUserId, métadonnées) ; invitations, `switchMessage`, `finalizeSwitchMessage`, `livekitDisconnectMessage` ; salle ouverte avec le premier publieur, fermée avec le dernier | `validé` | livekit 5/5, screensharing (reprise après coupure LiveKit), map_editor_livekit ; tests de scénario `a_fifth_user_moves…`, `a_recording_or_a_slow_computer…`, `a_livekit_room_opens…` | A24 tested with a loopback Admin in `spaces` ; écart : la salle de l'ancienne stratégie est supprimée à la finalisation (le back la laisse au délai de LiveKit) | parcours SaaS |
 | Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Orphaned credentials expire after one hour in memory. | parcours SaaS |
 | Matrix (`MATRIX_*`) | session admin (jeton en Redis, verrou, renouvellement sur 401 / `M_UNKNOWN_TOKEN`, limite de débit levée), salles des zones, invitations, modérateurs, hooks `resourceUrl` de map-storage (`modifyServerData` dans l'écho), SSO | `validé` | specs Matrix ci-dessus | Setup honors `retry_after_ms`, then numeric `Retry-After` seconds, then linear backoff. A loopback Synapse test verifies the ten-attempt limit. Redis token invalidation uses atomic compare-and-delete. | — |
@@ -324,6 +324,26 @@ Zero disables idle expiry. Disconnect retention still applies when the socket cl
 ### Admin socket limits
 
 A connection shares a queue across all watched rooms. The queue allows 1,000 messages and defaults to 1 MiB. Set `PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES` to change the byte limit. One frame can go straight to the writer. Rust counts queued payloads in UTF-8 bytes. Blocked writes and full room mailboxes time out after 10 seconds. Reconnect and request a fresh snapshot after a 1011 or 1013 close.
+
+### Forwarded origins
+
+The upload endpoint uses the first forwarded protocol, host and path prefix.
+It preserves the external port, strips trailing prefix slashes and honors
+`DIRECT_UPLOAD_URL` before proxy headers. `X-Map-Storage-Host` identifies a target
+world for authenticated writes and does not change the advertised upload address.
+
+A Linux check sent requests through two Nginx 1.22.1 proxy hops with a forwarded
+HTTPS scheme. Two hosts on port 8443 stored distinct WAMs at the same path.
+Each returned its own file, map index, upload URL and relative manifest start
+path. A third host received 404. This check used local Admin and HTTP on loopback.
+
+### Admin map lookups
+
+The room server requests JSON from A2 without a player or locale. Browser map
+requests forward the user's language, defaulting to English. The map storage token
+query also uses the English default. A malformed successful response and a JSON
+object outside the schema produce `MAP_VALIDATION`. HTTP failures produce
+`ROOM_ACCESS_ERROR`. The local Admin integration tests cover both error bodies.
 
 ### Connection lifetime and shutdown
 
@@ -663,6 +683,11 @@ Queue memory budgets must fit in bytes. Invalid forwarded boolean flags, avatar 
 The combined server ignores the separate TypeScript back service's `HTTP_PORT` and `GRPC_PORT`.
 Use `SERVER_HTTP_PORT` (or `PUSHER_HTTP_PORT`) and `ROOM_API_PORT` for the public HTTP and Room API listeners.
 Rust rejects `MAX_SIMULTANEOUS_FS_READS=0` at startup because no file read could acquire a permit.
+
+Setting either `OPENID_CLIENT_ID` or `OPID_CLIENT_ID` requires a nonempty `PUSHER_URL`.
+Both login and logout callbacks use that public base, including its port and prefix.
+As in the pusher, neither `OPENID_CLIENT_REDIRECT_LOGOUT_URL` nor
+`OPID_CLIENT_REDIRECT_LOGOUT_URL` changes the registered logout callback.
 
 Desktop version settings accept exact stable releases in `X.Y.Z` format. The recommended
 version must be at least the minimum. Setting either requires `DESKTOP_APP_DOWNLOAD_URL`
