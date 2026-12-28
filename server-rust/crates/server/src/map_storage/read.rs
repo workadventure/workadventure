@@ -327,6 +327,11 @@ pub(in crate::map_storage) async fn maps(State(state): State<AppState>, headers:
     let Ok(entries) = state.storage.wam_list(&dir).await else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
+    // Rust reads the live list rather than rebuilding a cache file. Notify the
+    // Admin when this process first discovers maps provisioned outside the API.
+    if !entries.is_empty() {
+        super::send_map_update(&state, super::request_domain(&headers, false), None, true);
+    }
     let list: serde_json::Map<String, Value> = entries
         .into_iter()
         .filter_map(|(rel, entry)| Some((rel.strip_prefix(dir.as_str())?.to_owned(), entry)))

@@ -68,6 +68,8 @@ pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
     challenges: digest::Challenges,
+    // One initial notification per physical map directory, shared by reads and writes.
+    announced_lists: dashmap::DashSet<String>,
     listing_reads: Arc<tokio::sync::Semaphore>,
     root: PathBuf,
     objects: Option<Objects>,
@@ -104,6 +106,7 @@ impl Storage {
             root,
             listing_reads: Arc::new(tokio::sync::Semaphore::new(limit)),
             challenges: digest::Challenges::default(),
+            announced_lists: dashmap::DashSet::new(),
             objects: None,
             write: tokio::sync::Mutex::new(()),
             versions: parking_lot::Mutex::new(Versions::default()),
@@ -559,9 +562,23 @@ async fn notify(state: &AppState, change: MapChange) {
 
 /// MapListService sends one update per cache regeneration, or a map path for a WAM PUT/PATCH.
 pub(crate) fn web_hook(state: &AppState, domain: &str, map: Option<&str>) {
+    send_map_update(state, domain, map, false);
+}
+
+fn send_map_update(state: &AppState, domain: &str, map: Option<&str>, initial: bool) {
     let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty()).cloned();
     let Some(url) = env("WEB_HOOK_URL") else { return };
     if matches!(env("ENABLE_WEB_HOOK").as_deref(), Some("false" | "0")) {
+        return;
+    }
+    let directory = if state.config.use_domain_name_in_path {
+        let Some(folder) = domain_folder(domain) else { return };
+        folder
+    } else {
+        String::new()
+    };
+    let first = state.storage.announced_lists.insert(directory);
+    if initial && !first {
         return;
     }
     let mut body = serde_json::json!({"domain": domain, "action": "update"});

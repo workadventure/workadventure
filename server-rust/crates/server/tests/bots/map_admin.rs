@@ -84,6 +84,20 @@ impl Fixture {
         Self { play, maps, dir, events, templates }
     }
 
+    async fn list(&self) -> Value {
+        reqwest::Client::new()
+            .get(format!("{}/maps", self.maps))
+            .header("host", "tenant.test:8443")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
     async fn expect_no_webhook(&mut self) {
         // A webhook is sent by a detached task, potentially after the upload response.
         assert!(tokio::time::timeout(std::time::Duration::from_millis(150), self.events.recv()).await.is_err());
@@ -140,11 +154,26 @@ async fn validator_checks_the_target_domain_and_webhooks_distinguish_single_writ
 }
 
 #[tokio::test]
+async fn concurrent_first_listings_announce_preexisting_maps_once() {
+    let mut fixture = Fixture::start().await;
+    std::fs::create_dir_all(fixture.dir.join("maps")).unwrap();
+    std::fs::write(fixture.dir.join("maps/seed.wam"), WAM).unwrap();
+    let (first, second) = tokio::join!(fixture.list(), fixture.list());
+    assert_eq!(first["maps"]["maps/seed.wam"]["mapUrl"], "./old.tmj");
+    assert_eq!(second, first);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test"}));
+    assert_eq!(fixture.list().await, first);
+    fixture.expect_no_webhook().await;
+}
+
+#[tokio::test]
 async fn direct_upload_targets_the_authorized_world_for_a_single_cache_update() {
     let mut fixture = Fixture::start().await;
     assert_eq!(fixture.upload(&[("map.tmj", TILED_MAP), ("map.wam", WAM)]).await, 200);
     assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test:8443"}));
     assert_eq!(fixture.templates.load(Ordering::SeqCst), 0);
+    assert!(fixture.list().await["maps"]["map.wam"].is_object());
+    fixture.expect_no_webhook().await;
 }
 
 #[tokio::test]
