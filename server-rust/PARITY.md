@@ -35,7 +35,22 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Médias côté front : adaptive_streaming, background_effects, media_devices, instant_unmute, noise_suppression, p2p_mute_keeps_sender, picture_in_picture, video_layout, webrtc_codecs, webrtc_cpu_limitation | P2P et réglages locaux | `partiel` | Chromium passed adaptive streaming, both blur cases, the six-video layout limit, CPU-triggered LiveKit switching, all four media device cases, noise suppression, unmute on P2P and LiveKit, sender retention, VP9 negotiation between Chromium peers and picture-in-picture. | Fake cameras and microphones. | Check other browsers. |
 | Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `validé` (Chromium) | Chromium passed Japanese IME composition, unsupported browser, French settings, action bar resizing with OpenID enabled, cowebsite resizing and the desktop installation menu. Mobile Chromium passed the simulated install prompt. The manifest from the compiled HTML preserved the port, encoded slash and nested query parameters. | Mobile and desktop use different installation flows. | Check installation on a physical device. |
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
-| mobile/* (4 files) | parcours mobiles | `partiel` | Both touch navigation cases, three iframe controls and a three-person conversation passed on emulated Pixel 5. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Check mobile OIDC and Jitsi. |
+| mobile/* (4 files) | parcours mobiles | `validé` (Chromium) | Nine cases passed on an emulated Pixel 5, including OpenID and closing Jitsi before its script arrives. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Verify physical devices and Jitsi media separately. |
+
+### Mobile Chromium and OpenID (2026-12-28)
+
+Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
+the Rust server at `54fc9acd3` and the compiled client at `5e92177ed` (API `a036c5bd`).
+After the desktop and mobile tests started sharing the scripted login step at
+`decc7eb5a`, the mobile OpenID case and all three desktop OpenID cases passed again
+with the local OIDC mock and Synapse. The script must reach the provider without
+another click on Login. The redirect can destroy the calling frame before it receives a reply.
+
+The delayed-script test previously observed a meeting starting after both tabs closed.
+A separate run with Jitsi Web (`jitsi/web` digest prefix `2183593bbbe1`) checked HTTP 200
+for `/external_api.js` and the expected meeting document, a visible iframe and a JWT in
+its URL. A simulated duplicate join with a delayed screen wake lock also released the
+lock after closing. These checks do not exercise media between Jitsi participants.
 
 ### Space recovery (2026-12-28)
 
