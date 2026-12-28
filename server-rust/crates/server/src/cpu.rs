@@ -74,6 +74,15 @@ mod tests {
         assert!(tracker.overheated());
     }
 
+    #[test]
+    fn zero_threshold_suppresses_moves_only_while_cpu_usage_is_positive() {
+        let tracker = CpuTracker::default();
+        tracker.sample(Duration::from_millis(1), Duration::from_millis(100), 1, 0);
+        assert!(tracker.overheated());
+        tracker.sample(Duration::ZERO, Duration::from_millis(100), 1, 0);
+        assert!(!tracker.overheated());
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn monitor_stops_on_shutdown() {

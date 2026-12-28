@@ -513,10 +513,6 @@ impl Config {
         if !(1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&max_simultaneous_fs_reads) {
             env.errors.push("MAX_SIMULTANEOUS_FS_READS: invalid read limit".into());
         }
-        let cpu_overheat_threshold = env.number("CPU_OVERHEAT_THRESHOLD", 80);
-        if cpu_overheat_threshold == 0 {
-            env.errors.push("CPU_OVERHEAT_THRESHOLD: expected a positive integer".into());
-        }
         let mut config = Config {
             front_assets_directory: None,
             http_port,
@@ -547,7 +543,7 @@ impl Config {
             minimum_distance: env.number::<u64>("MINIMUM_DISTANCE", 64) as f64,
             group_radius: env.number::<u64>("GROUP_RADIUS", 48) as f64,
             max_per_group: env.number("MAX_PER_GROUP", 4),
-            cpu_overheat_threshold,
+            cpu_overheat_threshold: env.number("CPU_OVERHEAT_THRESHOLD", 80),
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
             map_auth: MapAuth::load(&mut env),
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
@@ -751,10 +747,11 @@ mod tests {
     }
 
     #[test]
-    fn cpu_overheat_threshold_accepts_positive_integers() {
+    fn cpu_overheat_threshold_accepts_nonnegative_integers() {
         let load = |value: &str| Config::load(env(&[("SECRET_KEY", "s"), ("CPU_OVERHEAT_THRESHOLD", value)]));
         assert_eq!(load("65").unwrap().cpu_overheat_threshold, 65);
-        for value in ["0", "-1", "1.5", "invalid"] {
+        assert_eq!(load("0").unwrap().cpu_overheat_threshold, 0);
+        for value in ["-1", "1.5", "invalid"] {
             assert!(load(value).unwrap_err().iter().any(|error| error.contains("CPU_OVERHEAT_THRESHOLD")));
         }
     }
