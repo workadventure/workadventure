@@ -250,7 +250,7 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
 }
 
 /// A provider whose access tokens expire: only `fresh` is accepted, and the refresh token `r1` gets it, rotated to
-/// `r2`. It records what is revoked.
+/// `rotated.token`. The dot cannot occur in the base64url envelope.
 #[tokio::test]
 async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fresh_claims_and_revoked_on_logout() {
     let (issuer, revoked) = expiring_provider().await;
@@ -320,7 +320,7 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     assert_eq!(renewed.access_token.as_deref(), Some("fresh"));
     assert_eq!((renewed.username.as_deref(), renewed.tags.clone()), (Some("New"), Some(vec!["member".to_owned()])));
     assert_eq!(r["tags"], serde_json::json!(["member"]));
-    assert!(!renewed.encrypted_refresh_token.as_deref().unwrap().contains("r2"), "sealed, not in clear");
+    assert!(!renewed.encrypted_refresh_token.as_deref().unwrap().contains("rotated.token"), "sealed, not in clear");
 
     for error in ["invalid_token", "invalid_grant"] {
         let response = me(local.clone(), token(error, Some("r1"))).await;
@@ -346,7 +346,7 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
         .await
         .unwrap();
     assert_eq!(out.status(), 302);
-    assert_eq!(*revoked.lock(), ["token=fresh", "token=r2&token_type_hint=refresh_token"]);
+    assert_eq!(*revoked.lock(), ["token=fresh", "token=rotated.token&token_type_hint=refresh_token"]);
 }
 
 #[tokio::test]

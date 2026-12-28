@@ -424,7 +424,7 @@ pub(crate) async fn expiring_provider() -> (String, std::sync::Arc<parking_lot::
                     return Err(axum::http::StatusCode::BAD_REQUEST);
                 }
                 Ok(axum::Json(
-                    serde_json::json!({"access_token": "fresh", "refresh_token": "r2", "token_type": "Bearer"}),
+                    serde_json::json!({"access_token": "fresh", "refresh_token": "rotated.token", "token_type": "Bearer"}),
                 ))
             }),
         )
