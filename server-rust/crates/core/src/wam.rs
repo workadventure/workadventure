@@ -267,6 +267,10 @@ impl Wam {
         Wam { doc }
     }
 
+    pub fn into_document(self) -> Value {
+        Value::Object(self.doc)
+    }
+
     pub fn to_json(&self) -> Vec<u8> {
         serde_json::to_vec(&self.doc).unwrap_or_default()
     }

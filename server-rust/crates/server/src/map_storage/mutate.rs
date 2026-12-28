@@ -296,9 +296,6 @@ pub(in crate::map_storage) struct SourceDestination {
 }
 
 async fn relocate_objects(objects: &Objects, source: &str, destination: &str, copy: bool) -> Result<bool, Refusal> {
-    if source.is_empty() || destination.is_empty() || destination.starts_with(&format!("{source}/")) {
-        return Err((StatusCode::BAD_REQUEST, "Invalid directory".into()));
-    }
     let existing = objects.list(destination).await.map_err(io_failure)?;
     if !matching_keys(existing, destination, false).is_empty() {
         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
@@ -333,13 +330,16 @@ async fn relocate(state: AppState, headers: HeaderMap, body: axum::body::Bytes, 
         Some(dir) => dir,
         None => return crate::map_storage::invalid_domain(),
     };
-    let (source, destination) =
-        (format!("{dir}{}", source.trim_start_matches('/')), format!("{dir}{}", destination.trim_start_matches('/')));
-    let (source, destination) = if state.storage.objects.is_some() {
-        (object_key(&source), object_key(&destination))
-    } else {
-        (source, destination)
-    };
+    let source = object_key(&source);
+    let destination = object_key(&destination);
+    if source.is_empty()
+        || destination.is_empty()
+        || (source != destination && Path::new(&destination).starts_with(&source))
+    {
+        return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
+    }
+    let source = format!("{dir}{source}");
+    let destination = format!("{dir}{destination}");
     let prefixes = if copy { vec![destination.clone()] } else { vec![source.clone(), destination.clone()] };
     let prefix_refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
     let done = if let Some(objects) = &state.storage.objects {

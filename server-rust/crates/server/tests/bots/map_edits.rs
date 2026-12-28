@@ -391,6 +391,44 @@ async fn an_update_to_a_missing_area_is_not_replayed_or_call_its_resource_url() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn map_directories_reject_nested_destinations_before_writing() {
+    let dir = std::env::temp_dir().join(format!("wa-relocate-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("office")).unwrap();
+    let wam = serde_json::json!({"version":"2.1.0","mapUrl":"./a.tmj","areas":[],"entities":{},"entityCollections":[],
+        "metadata":{"thumbnail":"image.png"},"vendor":{"tags":["team"]}});
+    std::fs::write(dir.join("office/a.wam"), wam.to_string()).unwrap();
+    std::fs::write(dir.join("office/image.png"), "image").unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    let relocate = |operation: &str, destination: &str| {
+        http.post(format!("{maps}/{operation}"))
+            .bearer_auth("t")
+            .json(&serde_json::json!({"source": "/office/", "destination": destination}))
+    };
+    for operation in ["move", "copy"] {
+        assert_eq!(relocate(operation, "office/./backup/sub").send().await.unwrap().status(), 400);
+        assert!(!dir.join("office/backup").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("office/a.wam")).unwrap(), wam.to_string());
+    }
+    assert_eq!(relocate("copy", "office-copy").send().await.unwrap().status(), 201);
+    assert_eq!(std::fs::read(dir.join("office-copy/image.png")).unwrap(), b"image");
+    let mut invalid = wam;
+    invalid["metadata"]["thumbnail"] = 42.into();
+    std::fs::write(dir.join("broken.wam"), invalid.to_string()).unwrap();
+    let list: serde_json::Value = http.get(format!("{maps}/maps")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["maps"].as_object().unwrap().len(), 2);
+    assert_eq!(list["maps"]["office-copy/a.wam"]["metadata"]["thumbnail"], "image.png");
+    assert_eq!(list["maps"]["office/a.wam"]["vendor"]["tags"][0], "team");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn moving_a_wam_ends_source_rooms_and_refreshes_destination_rooms() {
     let dir = std::env::temp_dir().join(format!("wa-rust-move-wam-{}", std::process::id()));

@@ -287,8 +287,9 @@ impl Storage {
     }
 
     fn map_entry(bytes: &[u8]) -> Option<serde_json::Value> {
-        let wam: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        wam["mapUrl"].as_str()?;
+        let wam = Wam::parse(bytes)?;
+        wam.check().ok()?;
+        let wam = wam.into_document();
         let searchable = |items: &mut dyn Iterator<Item = &serde_json::Value>| {
             items
                 .filter(|i| i["properties"].as_array().is_some_and(|p| p.iter().any(|p| p["searchable"] == true)))

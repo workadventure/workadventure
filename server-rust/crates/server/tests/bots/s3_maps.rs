@@ -136,7 +136,10 @@ async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    bucket.lock().insert("missing-areas.wam".into(), WAM.replace(r#""areas":[],"#, "").into_bytes());
     let list: Value = http.get(format!("{maps}/maps")).send().await.unwrap().json().await.unwrap();
+    assert!(list["maps"].get("missing-areas.wam").is_none());
+    bucket.lock().remove("missing-areas.wam");
     assert_eq!(list["maps"]["world/a.wam"]["metadata"]["name"], "Edited");
     for (operation, source, destination) in [("copy", "world/a.wam", "copy/a.wam"), ("move", "copy", "moved")] {
         http.post(format!("{maps}/{operation}"))
