@@ -250,7 +250,12 @@ async fn egress_webhook(
     else {
         return (StatusCode::BAD_REQUEST, "space and recordingSessionId are required").into_response();
     };
-    if body.is_empty() {
+    let webhook_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/webhook+json"));
+    if !webhook_json || body.is_empty() {
         return (StatusCode::BAD_REQUEST, "Invalid request body").into_response();
     }
     let auth = headers
@@ -380,6 +385,9 @@ mod tests {
             crate::livekit::Livekit { host: "http://livekit.test".into(), key: "devkey".into(), secret: SECRET.into() };
         let active_space = recording_space();
         crate::space_actor::retain_pending_recording(&state, "space-1", &active_space, Some(&livekit));
+        crate::space_actor::retain_pending_recording(&state, "expired", &active_space, Some(&livekit));
+        crate::space_actor::expire_orphaned_recording(&state, "expired", "session-1", Duration::ZERO).await.unwrap();
+        assert_eq!(state.recording_webhooks.len(), 1);
         drop(active_space);
         let state_after_webhook = state.clone();
 
@@ -397,6 +405,7 @@ mod tests {
         let text = std::str::from_utf8(BODY).unwrap();
         let started = text.replace("egress_ended", "egress_started");
         let send = |body: &[u8]| recording_webhook(&state, "space-1", "session-1", &sign(body), body);
+        assert!(matches!(send(started.replace("space-1", "").as_bytes()), Err(StatusCode::BAD_REQUEST)));
         assert!(matches!(send(started.as_bytes()), Ok(EgressChange::Started(id)) if id == "EG_1"));
         assert!(matches!(send(started.replace("EG_1", "EG_2").as_bytes()), Ok(EgressChange::Ignored)));
         for wrong in [text.replace("space-1", "space-2"), text.replace("EG_1", "EG_2")] {
@@ -410,16 +419,18 @@ mod tests {
         let authorization = sign(BODY);
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {authorization}")).unwrap());
-        let response = egress_webhook(
-            State(state),
-            headers,
+        let query = || {
             axum::extract::Query(EgressQuery {
                 space: Some("space-1".into()),
                 recording_session_id: Some("session-1".into()),
-            }),
-            axum::body::Bytes::from_static(BODY),
-        )
-        .await;
+            })
+        };
+        let invalid =
+            egress_webhook(State(state.clone()), headers.clone(), query(), axum::body::Bytes::from_static(BODY)).await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(state.recording_webhooks.len(), 1);
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/webhook+json; charset=utf-8"));
+        let response = egress_webhook(State(state), headers, query(), axum::body::Bytes::from_static(BODY)).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
         let event = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())

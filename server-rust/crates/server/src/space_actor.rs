@@ -190,6 +190,24 @@ pub(crate) fn retain_pending_recording(
     }
 }
 
+/// A detached recording can still report its final files. Bound the lifetime
+/// of its per-world credentials if the worker never reports completion.
+pub(crate) fn expire_orphaned_recording(
+    app: &AppState,
+    key: &str,
+    session_id: &str,
+    delay: std::time::Duration,
+) -> tokio::task::JoinHandle<()> {
+    let index = (key.to_owned(), session_id.to_owned());
+    let registry = Arc::downgrade(&app.recording_webhooks);
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        if let Some(pending) = registry.upgrade() {
+            pending.remove(&index);
+        }
+    })
+}
+
 /// Only the matching recording may change a space. A delayed completion can still
 /// notify Admin after the space has gone away.
 pub(crate) enum EgressChange {
@@ -226,7 +244,11 @@ pub(crate) fn recording_webhook(
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or(StatusCode::BAD_REQUEST)?;
-    if livekit::field(info, "roomName", "room_name").as_str() != Some(livekit::room_name(key).as_str()) {
+    let room = livekit::field(info, "roomName", "room_name")
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    if room != livekit::room_name(key) {
         return Ok(EgressChange::Ignored);
     }
 
@@ -849,6 +871,9 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
         m.observe(s, crate::redis_store::now_ms());
         m.close("closed", crate::redis_store::now_ms());
         a.meeting_rows(&world, m.take_rows());
+    }
+    if let Some(recording) = space.as_ref().and_then(Space::recording_session) {
+        expire_orphaned_recording(&app, &key, &recording.session_id, std::time::Duration::from_secs(3600));
     }
     registry.forget_dead(&key);
 }
