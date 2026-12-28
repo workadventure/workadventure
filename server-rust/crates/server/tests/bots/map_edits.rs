@@ -331,14 +331,7 @@ async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_update_to_a_missing_area_is_not_replayed_or_call_its_resource_url() {
-    use futures_util::StreamExt;
     use pb::edit_map_message::Message as E;
-    use prost::Message as _;
-    use tokio_tungstenite::connect_async;
-    use tokio_tungstenite::tungstenite::Message as WsMessage;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    use tokio_tungstenite::tungstenite::http::HeaderValue;
-
     let (resource_server, calls) = fake_synapse().await;
     let dir = std::env::temp_dir().join(format!("wa-rust-missing-area-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -388,35 +381,7 @@ async fn an_update_to_a_missing_area_is_not_replayed_or_call_its_resource_url() 
     assert!(refusal.ends_with("is not allowed to edit the map"), "unexpected refusal: {refusal}");
     assert!(calls.lock().is_empty(), "external resource calls: {:?}", *calls.lock());
 
-    let token: serde_json::Value =
-        reqwest::Client::new().post(format!("{server}/anonymLogin")).send().await.unwrap().json().await.unwrap();
-    let mut query = form_urlencoded::Serializer::new(String::new());
-    query
-        .append_pair("roomId", room)
-        .append_pair("characterTextureIds", "male1")
-        .append_pair("version", "dev")
-        .append_pair("chatID", "")
-        .append_pair("roomName", "")
-        .append_pair("cameraState", "false")
-        .append_pair("microphoneState", "false")
-        .append_pair("tabId", "missing-area-replay-tab")
-        .append_pair("connectionId", "missing-area-replay-connection");
-    let url = format!("{}/ws/room?{}", server.replacen("http", "ws", 1), query.finish());
-    let mut request = url.into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("Sec-WebSocket-Protocol", HeaderValue::from_str(token["authToken"].as_str().unwrap()).unwrap());
-    let (mut socket, _) = connect_async(request).await.unwrap();
-    let WsMessage::Binary(bytes) = tokio::time::timeout(WAIT, socket.next()).await.unwrap().unwrap().unwrap() else {
-        panic!("the server must send RoomConnected before any join request");
-    };
-    let connected = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
-    let replayed = match connected.message.and_then(|message| message.message) {
-        Some(Top::RoomConnectedMessage(connected)) => {
-            connected.edit_map_commands_array_message.map_or_else(Vec::new, |commands| commands.edit_map_commands)
-        }
-        other => panic!("expected RoomConnected, got {other:?}"),
-    };
+    let replayed = replay_edits(&server, room).await;
     assert!(
         replayed.iter().all(|command| command.id != "cmd-missing-area"),
         "a refused missing-area edit must not appear in replay history"
@@ -1331,5 +1296,111 @@ async fn file_writes_share_named_routes_and_decode_only_within_segments() {
     }
     assert_eq!(http.patch(format!("{maps}/maps")).send().await.unwrap().status(), 404);
     assert_eq!(http.patch(format!("{maps}/dir%2Fmap.wam")).send().await.unwrap().status(), 400);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+async fn replay_edits(server: &str, room: &str) -> Vec<pb::EditMapCommandMessage> {
+    use futures_util::StreamExt;
+    use prost::Message as _;
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let token: serde_json::Value =
+        reqwest::Client::new().post(format!("{server}/anonymLogin")).send().await.unwrap().json().await.unwrap();
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query
+        .append_pair("roomId", room)
+        .append_pair("characterTextureIds", "male1")
+        .append_pair("version", "dev")
+        .append_pair("chatID", "")
+        .append_pair("roomName", "")
+        .append_pair("cameraState", "false")
+        .append_pair("microphoneState", "false")
+        .append_pair("tabId", "missing-area-replay-tab")
+        .append_pair("connectionId", "missing-area-replay-connection");
+    let url = format!("{}/ws/room?{}", server.replacen("http", "ws", 1), query.finish());
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Sec-WebSocket-Protocol", HeaderValue::from_str(token["authToken"].as_str().unwrap()).unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let WsMessage::Binary(bytes) = tokio::time::timeout(WAIT, socket.next()).await.unwrap().unwrap().unwrap() else {
+        panic!("the server must send RoomConnected before any join request");
+    };
+    let connected = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
+    match connected.message.and_then(|message| message.message) {
+        Some(Top::RoomConnectedMessage(connected)) => {
+            connected.edit_map_commands_array_message.map_or_else(Vec::new, |commands| commands.edit_map_commands)
+        }
+        other => panic!("expected RoomConnected, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_hooks() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    use wa_server::wire::{json_from, json_to};
+    let (resource, calls) = fake_synapse().await;
+    let dir = std::env::temp_dir().join(format!("wa-area-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let mut property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat","shouldOpenAutomatically":true,"serverData":{"matrixRoomId":"!saved:d"}});
+    let doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"active","name":"Lobby","x":2,"y":3,"width":32,"height":32,"visible":true,"properties":[property]}],"entities":{},"entityCollections":[]});
+    let path = dir.join("maps/t.wam");
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ("WHITELISTED_RESOURCE_URLS", &resource),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
+    property["serverData"] = json!({});
+    let mut expected = Vec::new();
+    for id in ["active", "deleted"] {
+        if id == "deleted" {
+            property["resourceUrl"] = format!("{resource}/roomArea").into();
+        }
+        let update = pb::ModifyAreaMessage {
+            id: id.into(),
+            modify_properties: Some(true),
+            properties: vec![json_to(&property)],
+            ..Default::default()
+        };
+        alice.send(edit(id, E::ModifyAreaMessage(update))).await.unwrap();
+        let echo = |m: &Incoming| edit_echo(m).filter(|cmd| cmd.id == id).cloned();
+        let command = a.expect(WAIT, echo).await.unwrap();
+        let Some(E::ModifyAreaMessage(area)) = command.edit_map_message.as_ref().and_then(|m| m.message.as_ref())
+        else {
+            panic!("unexpected response {command:?}")
+        };
+        if id == "active" {
+            assert_eq!(area.modify_server_data, Some(true));
+            assert_eq!(area.name.as_deref(), Some("Lobby"));
+            assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!saved:d");
+        }
+        assert_eq!(b.expect(WAIT, echo).await.unwrap(), command);
+        expected.push(command);
+    }
+    assert!(calls.lock().is_empty());
+    assert_eq!(replay_edits(&server, room).await, expected);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if doc["lastCommandId"] == "deleted" {
+                assert_eq!(doc["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!saved:d");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

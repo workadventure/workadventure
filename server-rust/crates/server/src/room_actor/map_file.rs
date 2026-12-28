@@ -93,6 +93,26 @@ impl Drop for MapFile {
     }
 }
 
+fn server_data(properties: &[serde_json::Value]) -> Vec<(&serde_json::Value, &serde_json::Value)> {
+    properties.iter().filter(|p| !p["serverData"].is_null()).map(|p| (&p["id"], &p["serverData"])).collect()
+}
+
+// The editor uses modifyServerData to apply its own echo. WAM updates can
+// restore stored values even when no resource hook ran.
+fn echo_stored_area(wam: &Wam, update: &mut pb::ModifyAreaMessage) {
+    let Some(area) = wam.areas().iter().find(|a| a["id"] == update.id.as_str()) else { return };
+    let properties = area["properties"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let sent: Vec<_> = update.properties.iter().map(wire::json_from).collect();
+    update.modify_server_data =
+        Some(update.modify_server_data == Some(true) || server_data(&sent) != server_data(properties));
+    update.properties = properties.iter().map(wire::json_to).collect();
+    update.name = area["name"].as_str().map(str::to_owned);
+    update.x = area["x"].as_f64().map(|v| v as i32);
+    update.y = area["y"].as_f64().map(|v| v as i32);
+    update.width = area["width"].as_f64().map(|v| v as u32);
+    update.height = area["height"].as_f64().map(|v| v as u32);
+}
+
 impl MapFile {
     pub(super) async fn open(
         storage: Arc<Storage>,
@@ -250,16 +270,6 @@ impl MapFile {
         if let Some(reason) = self.refusal(&command, &session.info) {
             return Some(self.complete(session, command, Err(reason), None));
         }
-        let missing_area_update =
-            command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()).is_some_and(|message| match message {
-                M::ModifyAreaMessage(m) if m.modify_properties == Some(true) => {
-                    self.wam.as_ref().is_some_and(|wam| !wam.areas().iter().any(|area| area["id"] == m.id.as_str()))
-                }
-                _ => false,
-            });
-        if missing_area_update {
-            return Some(self.complete(session, command, Ok(()), None));
-        }
         let changes_wam =
             command.edit_map_message.as_ref().and_then(|message| message.message.as_ref()).is_some_and(|message| {
                 !matches!(
@@ -292,6 +302,13 @@ impl MapFile {
                     | M::UploadFileMessage(_)
             )
         );
+        if let Some(M::ModifyAreaMessage(update)) = command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
+            update.modify_server_data = None;
+            // An authorized stale edit still advances history but has no resources to update.
+            if self.wam.as_ref().is_some_and(|wam| !wam.areas().iter().any(|a| a["id"] == update.id.as_str())) {
+                return Some(self.complete(session, command, Ok(()), claim));
+            }
+        }
         // CreateAreaMapStorageCommand and CreateEntityMapStorageCommand: the "property added" hooks of the new
         // area or entity first. A copy gets its own chat room and its own copy of an uploaded file.
         let created = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
@@ -351,11 +368,6 @@ impl MapFile {
         };
         if let Some((mut new, added, changed, removed)) = hooks {
             let hooks = self.hooks.clone();
-            let area_id = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
-                Some(M::ModifyAreaMessage(m)) => m.id.clone(),
-                _ => String::new(),
-            };
-            let area = self.wam.as_ref().and_then(|w| w.areas().iter().find(|a| a["id"] == area_id.as_str()).cloned());
             self.io.spawn(async move {
                 for i in added {
                     new[i] = hooks.added(new[i].clone()).await;
@@ -369,26 +381,8 @@ impl MapFile {
                 if let Some(M::ModifyAreaMessage(m)) =
                     command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
                 {
-                    // The sender's editor applies the echo of its own command only with modifyServerData: that
-                    // is how it learns the id of the room just made (MapStorageServer).
-                    let server_data = |props: &[serde_json::Value]| -> Vec<(serde_json::Value, serde_json::Value)> {
-                        props
-                            .iter()
-                            .filter(|p| !p["serverData"].is_null())
-                            .map(|p| (p["id"].clone(), p["serverData"].clone()))
-                            .collect()
-                    };
-                    let before: Vec<serde_json::Value> = m.properties.iter().map(wire::json_from).collect();
+                    let before: Vec<_> = m.properties.iter().map(wire::json_from).collect();
                     m.modify_server_data = Some(server_data(&before) != server_data(&new));
-                    // The whole area, as map-storage sends it back.
-                    if let Some(a) = &area {
-                        let int = |k: &str| a[k].as_i64();
-                        m.name = m.name.take().or_else(|| a["name"].as_str().map(str::to_owned));
-                        m.x = m.x.or(int("x").map(|v| v as i32));
-                        m.y = m.y.or(int("y").map(|v| v as i32));
-                        m.width = m.width.or(int("width").map(|v| v as u32));
-                        m.height = m.height.or(int("height").map(|v| v as u32));
-                    }
                     m.properties = new.iter().map(wire::json_to).collect();
                 }
                 Done::Edit { session, command, result: Ok(()), claim }
@@ -446,7 +440,7 @@ impl MapFile {
 
     pub(super) fn apply(
         &mut self,
-        command: pb::EditMapCommandMessage,
+        mut command: pb::EditMapCommandMessage,
         info: &SessionInfo,
         claim: Option<crate::map_storage::RevisionClaim>,
     ) -> Result<pb::EditMapCommandMessage, String> {
@@ -478,6 +472,11 @@ impl MapFile {
         };
         if wam_changed {
             let claim = claim.ok_or("WAM edit completed without a revision claim")?;
+            if let Some(M::ModifyAreaMessage(update)) =
+                command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
+            {
+                echo_stored_area(wam, update);
+            }
             self.revision = claim.revision();
             claim.commit();
             self.saves.send_replace(Some((self.generation, self.revision, wam.to_json())));
