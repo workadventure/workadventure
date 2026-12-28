@@ -268,6 +268,10 @@ After a rejoin, a delayed leave for the previous instance is ignored.
 `SpaceRegistryLifecycle.test.ts` tests registration and teardown with a mock media space.
 
 A rejected join releases its space when that client has no other pending or accepted join.
+When two joins wait for LiveKit credentials, only the surviving join sets the filter
+and synchronized properties. The space tests cancel each attempt in turn and check
+that the remaining member can raise a hand.
+
 Cancelling a state query while a space awaits its first LiveKit credentials leaves the join intact
 and skips the state change. Once processing starts, the command runs to completion.
 

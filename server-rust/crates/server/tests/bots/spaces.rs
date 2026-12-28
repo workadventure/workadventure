@@ -458,15 +458,32 @@ async fn a_slow_first_join_livekit_fetch_keeps_details_and_does_not_block_a_spac
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leave_while_awaiting_credentials_cancels_queued_join_and_state_query_with_errors() {
-    check_queued_state_query(false).await;
+    check_pending_join(PendingAction::Leave).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn aborting_a_queued_state_query_keeps_the_join_and_skips_the_patch() {
-    check_queued_state_query(true).await;
+    check_pending_join(PendingAction::AbortStateQuery).await;
 }
 
-async fn check_queued_state_query(abort_only_query: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_aborted_join_cannot_set_the_filter_for_its_replacement() {
+    check_pending_join(PendingAction::ReplaceJoin).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborting_a_second_join_preserves_the_first_membership() {
+    check_pending_join(PendingAction::AbortSecondJoin).await;
+}
+
+enum PendingAction {
+    AbortSecondJoin,
+    Leave,
+    AbortStateQuery,
+    ReplaceJoin,
+}
+
+async fn check_pending_join(action: PendingAction) {
     use pb::answer_message::Answer;
     use pb::space_state_query::Query as Q;
     use tokio::sync::{Notify, Semaphore};
@@ -550,26 +567,45 @@ async fn check_queued_state_query(abort_only_query: bool) {
     let join_id = alice.join_space(space_name, &MEDIA).await.unwrap();
     tokio::time::timeout(WAIT, credentials_requested.notified()).await.unwrap();
 
-    let state_query_id =
-        alice.query(state_query(space_name, Q::RaiseHand(pb::RaiseHandQuery { raised: true }))).await.unwrap();
+    let pending = match action {
+        PendingAction::ReplaceJoin | PendingAction::AbortSecondJoin => {
+            pb::query_message::Query::JoinSpaceQuery(pb::JoinSpaceQuery {
+                space_name: space_name.into(),
+                filter_type: 1,
+                properties_to_sync: vec![],
+            })
+        }
+        _ => state_query(space_name, Q::RaiseHand(pb::RaiseHandQuery { raised: true })),
+    };
+    let pending_id = alice.query(pending).await.unwrap();
     let leave = |name: &str| pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() });
-    if abort_only_query {
+    let abort = match action {
+        PendingAction::Leave => None,
+        PendingAction::ReplaceJoin => Some(join_id),
+        PendingAction::AbortStateQuery | PendingAction::AbortSecondJoin => Some(pending_id),
+    };
+    if let Some(id) = abort {
         alice
-            .send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage {
-                id: state_query_id,
-            }))
+            .send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage { id }))
             .await
             .unwrap();
         // A reply for another space proves the socket processed the abort before credentials arrived.
         let barrier = alice.query(leave("unrelated")).await.unwrap();
         assert!(matches!(inbox.expect(WAIT, answer_to(barrier)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
         release_credentials.add_permits(1);
-        assert!(matches!(inbox.expect(WAIT, answer_to(join_id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
-        assert!(matches!(inbox.expect(WAIT, answer_to(state_query_id)).await.unwrap(),
-            Answer::Error(e) if e.message == "Client abort message received"));
+
+        let first = inbox.expect(WAIT, answer_to(join_id)).await.unwrap();
+        let second = inbox.expect(WAIT, answer_to(pending_id)).await.unwrap();
+        let (cancelled, joined) = if id == join_id { (first, second) } else { (second, first) };
+        assert!(matches!(joined, Answer::JoinSpaceAnswer(_)), "{joined:?}");
+        let expected = match action {
+            PendingAction::AbortStateQuery => "Client abort message received",
+            _ => "Join space aborted",
+        };
+        assert!(matches!(cancelled, Answer::Error(e) if e.message == expected));
         assert!(inbox.seen().iter().filter_map(state_patch).all(|patch| patch[0]["path"] != "/raisedHands/0"));
 
-        // The next request on this membership can still raise the hand.
+        // The surviving membership can still raise the hand.
         inbox.clear();
         let next =
             alice.query(state_query(space_name, Q::RaiseHand(pb::RaiseHandQuery { raised: true }))).await.unwrap();
@@ -578,10 +614,7 @@ async fn check_queued_state_query(abort_only_query: bool) {
     } else {
         let leave_id = alice.query(leave(space_name)).await.unwrap();
         assert!(matches!(inbox.expect(Duration::from_secs(1), answer_to(join_id)).await.unwrap(), Answer::Error(_)));
-        assert!(matches!(
-            inbox.expect(Duration::from_secs(1), answer_to(state_query_id)).await.unwrap(),
-            Answer::Error(_)
-        ));
+        assert!(matches!(inbox.expect(Duration::from_secs(1), answer_to(pending_id)).await.unwrap(), Answer::Error(_)));
         assert!(matches!(
             inbox.expect(Duration::from_secs(1), answer_to(leave_id)).await.unwrap(),
             Answer::LeaveSpaceAnswer(_)

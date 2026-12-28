@@ -632,7 +632,7 @@ async fn run(
         livekit: media.livekit.is_some(),
         switch_on_cpu: !matches!(raw("LIVEKIT_SWITCH_ON_CPU_LIMITATION").as_deref(), Some("false" | "0")),
     };
-    let mut space: Option<Space> = None;
+    let mut active_space: Option<Space> = None;
     let mut awaiting_credentials: Option<AwaitingCredentials> = None;
     let mut initial_lookup_done = false;
     let mut world_records = false;
@@ -651,10 +651,10 @@ async fn run(
 
     loop {
         use pb::answer_message::Answer;
-        if let Some(space) = &space {
+        if let Some(space) = &active_space {
             metrics.update(space.media_counts());
         }
-        if let (Some(s), Some(m)) = (&space, &mut meetings) {
+        if let (Some(s), Some(m)) = (&active_space, &mut meetings) {
             m.observe(s, crate::redis_store::now_ms());
             if let Some(recorder) = &mut recorder {
                 recorder.session_changed(m.opened_session(crate::analytics::meeting_event_id).as_ref());
@@ -665,7 +665,7 @@ async fn run(
             }
         }
         let pending_room = media.opening.is_some() && !media.ready;
-        let deadline = space.as_ref().filter(|_| !pending_room).and_then(Space::next_deadline);
+        let deadline = active_space.as_ref().filter(|_| !pending_room).and_then(Space::next_deadline);
         let queued = backlog.pop_front();
         let credentials_pending = awaiting_credentials.is_some();
         let can_receive = awaiting_credentials.as_ref().is_none_or(|pending| pending.queued.len() < MAILBOX);
@@ -693,7 +693,7 @@ async fn run(
                     initial_lookup_done = true;
                     let awaiting = awaiting_credentials.take().expect("credential fetch completed");
                     let (queued, records) = awaiting.finish(result, &mut media_config, &mut media);
-                    if let Some(active) = space.as_mut() {
+                    if let Some(active) = active_space.as_mut() {
                         // Recovery can switch transport but never start recording an ongoing conversation.
                         if media_config.livekit {
                             active.configure_media(media_config, Box::new(SystemClock));
@@ -710,20 +710,20 @@ async fn run(
                     None => break,
                 },
                 () = sleep_until_ms(deadline) => {
-                    if let Some(s) = &mut space {
+                    if let Some(s) = &mut active_space {
                         s.tick(&mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                     }
                     continue;
                 }
             }
         };
-        if space.is_none()
+        if active_space.is_none()
             && let Some(pending) = awaiting_credentials.as_mut()
         {
             pending.queue(cmd);
             continue;
         }
-        if space.is_none()
+        if active_space.is_none()
             && !initial_lookup_done
             && let (Some(admin), SpaceCmd::Join { user, properties_to_sync, .. }) = (admin_livekit.as_ref(), &cmd)
             && Space::has_media_properties(properties_to_sync)
@@ -736,7 +736,7 @@ async fn run(
             let change = recording_webhook(&app, &key, &session_id, &auth, &body);
             let status = change.as_ref().err().copied().unwrap_or(StatusCode::NO_CONTENT);
             let _ = reply.send(status);
-            if let (Ok(change), Some(space)) = (change, space.as_mut()) {
+            if let (Ok(change), Some(space)) = (change, active_space.as_mut()) {
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 match change {
                     EgressChange::Started(id) => {
@@ -757,7 +757,8 @@ async fn run(
             }
             continue;
         }
-        let space = match (&mut space, &cmd) {
+        let first_join = active_space.is_none();
+        let space = match (&mut active_space, &cmd) {
             (Some(s), _) => s,
             (None, SpaceCmd::Join { filter, properties_to_sync, .. }) => {
                 let mut initialized =
@@ -778,7 +779,7 @@ async fn run(
                 }
                 initialized
                     .configure_media(media_config.with_auto_recording(recorder.is_some()), Box::new(SystemClock));
-                space.insert(initialized)
+                active_space.insert(initialized)
             }
             (None, SpaceCmd::Leave { session, query_id, .. }) => {
                 if let Some(query_id) = query_id {
@@ -802,6 +803,13 @@ async fn run(
                 let joined = {
                     let mut membership = attempts.0.lock();
                     if !membership.queries.contains_key(&query_id) {
+                        // A cancelled first join must not choose the next member's filter or media settings.
+                        if first_join {
+                            active_space = None;
+                            recorder = None;
+                            meetings = None;
+                            producer = None;
+                        }
                         session.push(wire::answer_error(query_id, "Join space aborted"));
                         continue;
                     }
@@ -1129,12 +1137,12 @@ async fn run(
     if let Some(mut active) = recorder {
         active.session_changed(None);
     }
-    if let (Some(s), Some(mut m), Some(a)) = (&space, meetings, &app.analytics) {
+    if let (Some(s), Some(mut m), Some(a)) = (&active_space, meetings, &app.analytics) {
         m.observe(s, crate::redis_store::now_ms());
         m.close("closed", crate::redis_store::now_ms());
         a.meeting_rows(&world, m.take_rows());
     }
-    if let Some(recording) = space.as_ref().and_then(Space::recording_session) {
+    if let Some(recording) = active_space.as_ref().and_then(Space::recording_session) {
         detach_recording(&app, &key, recording, std::time::Duration::from_secs(3600));
     }
     registry.forget_dead(&key);
