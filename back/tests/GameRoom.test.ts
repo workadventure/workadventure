@@ -162,6 +162,37 @@ describe("GameRoom", () => {
         expect(follower.following).toBeUndefined();
     });
 
+    it("limits world users to one origin or complete path prefix", async () => {
+        const manager = new SocketManager();
+        const members = await Promise.all(
+            [
+                ["play.test", "team", "alice"],
+                ["play.test", "team-2", "bob"],
+                ["play.test.extra", "team", "carol"],
+                ["play.test:8443", "team", "dan"],
+            ].map(async ([host, path, uuid]) => {
+                const room = await manager.getOrCreateRoom(`https://${host}/_/${path}/localhost/test.json`);
+                const user = await room.join(createMockUserSocket().socket, createJoinRoomMessage(uuid, 50, 50));
+                return { room, user };
+            }),
+        );
+        try {
+            const users = (world: string) =>
+                manager
+                    .getWorldUsers(world)
+                    .users.map((user) => user.uuid)
+                    .sort();
+            expect(users("https://play.test")).toEqual(["alice", "bob"]);
+            expect(users("https://play.test/_/team")).toEqual(["alice"]);
+            expect(users("https://play.test/_/team/")).toEqual(["alice"]);
+            expect(users("https://play.test:8443")).toEqual(["dan"]);
+            expect(users("")).toEqual([]);
+            expect(users("https://")).toEqual([]);
+        } finally {
+            for (const { room, user } of members) room.leave(user);
+        }
+    });
+
     it("restores active speech when a zone is subscribed or entered", async () => {
         const manager = new SocketManager();
         const room = await manager.getOrCreateRoom(ROOM_URL);

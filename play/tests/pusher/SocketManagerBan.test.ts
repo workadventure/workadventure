@@ -42,6 +42,7 @@ const moderator = () =>
         getUserData: vi.fn().mockReturnValue({
             tags: ["admin"],
             roomId: ROOM,
+            world: "https://play.test/@/org/world",
             userUuid: "moderator",
             ipAddress: "10.0.0.1",
         }),
@@ -84,6 +85,17 @@ describe("SocketManager.handleBanPlayerMessage", () => {
     it("allows the same address across multiple sessions", async () => {
         backs.answers = [[worldUser("troll", "203.0.113.42")], [worldUser("troll", "203.0.113.42", ROOM + "-2")]];
         await expect(preview()).resolves.toMatchObject({ ipKnown: true });
+        await ban();
+        expect(bannedIp()).toBe("203.0.113.42");
+    });
+
+    it("ignores a similarly named world returned by an older back", async () => {
+        const sibling = "https://play.test/@/org/world-2/room";
+        backs.answers = [
+            [worldUser("troll", "203.0.113.42")],
+            [worldUser("troll", "203.0.113.43", sibling), worldUser("other", "203.0.113.42", sibling)],
+        ];
+        await expect(preview()).resolves.toEqual({ ipKnown: true, includesModerator: false, users: [] });
         await ban();
         expect(bannedIp()).toBe("203.0.113.42");
     });

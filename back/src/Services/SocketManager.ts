@@ -68,6 +68,7 @@ import { z } from "zod";
 import type { ServiceError } from "@grpc/grpc-js";
 import { asError } from "catch-unknown";
 import type { Movable } from "@workadventure/shared-utils";
+import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
 import { GameRoom } from "../Model/GameRoom";
 import type { UserSocket } from "../Model/User";
 import { User } from "../Model/User";
@@ -1300,8 +1301,9 @@ export class SocketManager {
 
     getWorldUsers(world: string): WorldUsersAnswer {
         const users: WorldUser[] = [];
+        const belongs = roomInWorld(world);
         for (const room of this.resolvedRooms.values()) {
-            if (!room.roomUrl.startsWith(world)) {
+            if (!belongs(room.roomUrl)) {
                 continue;
             }
             for (const user of room.getUsers().values()) {

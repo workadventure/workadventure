@@ -59,6 +59,7 @@ import type { AxiosResponse } from "axios";
 import axios, { isAxiosError } from "axios";
 import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
+import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
 import { PusherRoom } from "../models/PusherRoom";
 import type { BackConnection } from "../models/Websocket/SocketData";
 
@@ -983,9 +984,8 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /**
-     * Every user connected to a room of the world, whatever the back serving the room. The world is the URL the
-     * admin returns for the user: a room belongs to it when its URL starts with it. Rejects when a back does not
-     * answer: a partial list would hide users.
+     * Collect users from every back. Reject incomplete replies and filter older backs
+     * that match room URLs by a raw text prefix.
      */
     public async getWorldUsers(world: string): Promise<WorldUser[]> {
         const backs = await apiClientRepository.getAllClients(GRPC_MAX_MESSAGE_SIZE);
@@ -1002,7 +1002,8 @@ export class SocketManager implements ZoneEventListener {
                     }),
             ),
         );
-        return answers.flatMap((answer) => answer.users);
+        const belongs = roomInWorld(world);
+        return answers.flatMap((answer) => answer.users.filter((user) => belongs(user.roomUrl)));
     }
 
     /**
