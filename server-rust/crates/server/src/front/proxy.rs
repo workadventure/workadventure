@@ -52,7 +52,7 @@ pub(super) async fn proxy(State(state): State<AppState>, request: Request) -> Re
     };
     let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
     let mut upstream = state.http.request(request.method().clone(), format!("{internal}{path}"));
-    for h in [header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+    for h in [header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::RANGE, header::IF_RANGE] {
         if let Some(v) = request.headers().get(&h) {
             upstream = upstream.header(h, v);
         }
@@ -61,7 +61,15 @@ pub(super) async fn proxy(State(state): State<AppState>, request: Request) -> Re
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let mut builder = Response::builder().status(response.status());
-    for h in [header::CONTENT_TYPE, header::CACHE_CONTROL, header::ETAG, header::LAST_MODIFIED, header::EXPIRES] {
+    for h in [
+        header::CONTENT_TYPE,
+        header::CACHE_CONTROL,
+        header::ETAG,
+        header::LAST_MODIFIED,
+        header::EXPIRES,
+        header::ACCEPT_RANGES,
+        header::CONTENT_RANGE,
+    ] {
         if let Some(v) = response.headers().get(&h) {
             builder = builder.header(h, v.clone());
         }

@@ -118,6 +118,51 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
 }
 
 #[tokio::test]
+async fn asset_proxy_preserves_byte_ranges_and_their_validators() {
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+
+    let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let front_url = format!("http://{}", front.local_addr().unwrap());
+    let app = axum::Router::new().route(
+        "/static/clip.mp4",
+        axum::routing::get(|headers: HeaderMap| async move {
+            let value = |name: &str| headers.get(name).and_then(|h| h.to_str().ok());
+            if value("if-range") != Some("\"v1\"") {
+                return "fixture".into_response();
+            }
+            match value("range") {
+                Some("bytes=1-3") => {
+                    (StatusCode::PARTIAL_CONTENT, [("content-range", "bytes 1-3/7"), ("accept-ranges", "bytes")], "ixt")
+                        .into_response()
+                }
+                Some("bytes=9-") => {
+                    (StatusCode::RANGE_NOT_SATISFIABLE, [("content-range", "bytes */7")]).into_response()
+                }
+                _ => "fixture".into_response(),
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(front, app).await.unwrap() });
+    let server = start_with(&[("SECRET_KEY", "test"), ("ASSETS_INTERNAL_URL", &front_url)]).await.0;
+    let http = reqwest::Client::new();
+    let get = |range: &str, tag: &str| {
+        http.get(format!("{server}/static/clip.mp4")).header("range", range).header("if-range", tag).send()
+    };
+    let partial = get("bytes=1-3", "\"v1\"").await.unwrap();
+    assert_eq!(partial.status(), 206);
+    assert_eq!(partial.headers()["content-range"], "bytes 1-3/7");
+    assert_eq!(partial.headers()["accept-ranges"], "bytes");
+    assert_eq!(partial.text().await.unwrap(), "ixt");
+    let invalid = get("bytes=9-", "\"v1\"").await.unwrap();
+    assert_eq!(invalid.status(), 416);
+    assert_eq!(invalid.headers()["content-range"], "bytes */7");
+    let stale = get("bytes=1-3", "\"v0\"").await.unwrap();
+    assert_eq!(stale.status(), 200);
+    assert_eq!(stale.text().await.unwrap(), "fixture");
+}
+
+#[tokio::test]
 async fn only_the_page_service_worker_comes_from_the_front_container() {
     let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let front_url = format!("http://{}", front.local_addr().unwrap());
