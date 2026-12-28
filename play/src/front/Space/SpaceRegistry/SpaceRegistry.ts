@@ -381,6 +381,14 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         if (!spaceInRegistry) {
             throw new SpaceDoesNotExistError(spaceName);
         }
+        // A delayed cleanup from a previous visit must not end a newer visit.
+        if (spaceInRegistry !== space) {
+            return;
+        }
+        const pending = this.leavingSpacesPromises.get(spaceName);
+        if (pending) {
+            return pending;
+        }
 
         const leavingPromise = this.performLeaveSpace(spaceInRegistry, spaceName);
         this.leavingSpacesPromises.set(spaceName, leavingPromise);
@@ -394,7 +402,9 @@ export class SpaceRegistry implements SpaceRegistryInterface {
 
     private async performLeaveSpace(spaceInRegistry: Space, spaceName: string): Promise<void> {
         await spaceInRegistry.destroy();
-        this.spaces.delete(spaceName);
+        if (this.spaces.get(spaceName) === spaceInRegistry) {
+            this.spaces.delete(spaceName);
+        }
     }
     getAll(): SpaceInterface[] {
         return Array.from(this.spaces.values());
