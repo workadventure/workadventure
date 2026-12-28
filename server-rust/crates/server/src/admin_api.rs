@@ -353,7 +353,13 @@ impl AdminApi {
 
     /// A15: one member.
     pub async fn member(&self, uuid: &str) -> Result<MemberData, String> {
-        Self::typed(self.api(reqwest::Method::GET, &format!("/api/members/{uuid}")), "/api/members/{uuid}").await
+        let mut card = Self::json(self.api(reqwest::Method::GET, &format!("/api/members/{uuid}"))).await?;
+        // A15 can omit the nullable contact fields that A13 requires on search results.
+        if let Some(fields) = card.as_object_mut() {
+            fields.entry("name").or_insert(Value::Null);
+            fields.entry("email").or_insert(Value::Null);
+        }
+        crate::admin_types::parse("/api/members/{uuid}", card)
     }
 
     /// A16: the Matrix id of a member (on ADMIN_URL).

@@ -69,6 +69,10 @@ async fn admin(
         "/api/members" if params.len() == 2 && room == Some(LOBBY) && text == Some(SEARCH) => {
             json!([{"id":"one","name":null,"email":null,"visitCardUrl":"https://card.invalid","chatID":"@one:example.test"}])
         }
+        "/api/members/partial" => {
+            json!({"id":"one","visitCardUrl":"https://card.invalid","chatID":"@one:example.test"})
+        }
+        "/api/members/no-id" => json!({"name":"Alice"}),
         "/api/members/one" if params.is_empty() => {
             json!({"id":"one","name":null,"email":null,"visitCardUrl":"https://card.invalid","chatID":"@one:example.test"})
         }
@@ -496,11 +500,15 @@ async fn member_search_only_returns_summary_fields_and_get_returns_the_card() {
         chat_id: Some("@one:example.test".into()),
         ..summary
     };
-    assert_eq!(
-        ask(&mut client, &mut inbox, get("one")).await,
-        Answer::GetMemberAnswer(pb::GetMemberAnswer { member: Some(card) })
-    );
-    assert!(matches!(ask(&mut client, &mut inbox, get("missing")).await, Answer::Error(_)));
+    for id in ["one", "partial"] {
+        assert_eq!(
+            ask(&mut client, &mut inbox, get(id)).await,
+            Answer::GetMemberAnswer(pb::GetMemberAnswer { member: Some(card.clone()) })
+        );
+    }
+    for id in ["missing", "no-id"] {
+        assert!(matches!(ask(&mut client, &mut inbox, get(id)).await, Answer::Error(_)));
+    }
     client.close().await;
 }
 
