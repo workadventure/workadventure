@@ -633,9 +633,16 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 
 Each room URL holds its own WAM cache for the current physical path. A second URL
 can use the same file during an Admin refresh. Both rooms share edit history and
-revision checks. An edit made against an outdated revision requires a retry after
-reload. See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`
-and `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file`.
+revision checks. Live edit messages stay in the originating room. A stale editor
+receives a refusal, reloads the accepted WAM and can retry while the write is still
+pending. The Jitsi moderator lookup uses that same revision across room URLs.
+HTTP reads continue to serve the persisted file. If a write fails without a newer
+revision to save, or storage replaces the file, the pending snapshot is discarded.
+This in-memory snapshot does not provide crash recovery.
+
+See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`,
+`stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file` and
+`jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes`.
 
 Private document requests match the public mount and the WAM origin before applying
 area read tags. The physical key omits the mount. With tenant folders enabled the
