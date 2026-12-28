@@ -84,11 +84,7 @@ async fn setup() -> (String, wa_server::AppState, Bucket) {
 }
 
 async fn setup_scoped(scoped: bool) -> (String, wa_server::AppState, Bucket) {
-    let bucket = Bucket::default();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let (endpoint, bucket) = serve_bucket().await;
     let (_, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
@@ -295,4 +291,63 @@ async fn copy_uses_literal_keys_and_missing_sources_do_not_invalidate_maps() {
         }
     }
     assert_eq!(bucket.lock()["moved/a.txt"], b"fixture");
+}
+
+async fn serve_bucket() -> (String, Bucket) {
+    let bucket = Bucket::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(s3).with_state(bucket.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (endpoint, bucket)
+}
+
+#[tokio::test]
+async fn recording_keys_are_parsed_relative_to_their_owner() {
+    use wa_server::{
+        config::{Config, Env},
+        recordings,
+    };
+    let (endpoint, bucket) = serve_bucket().await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY", "test"),
+            ("LIVEKIT_RECORDING_S3_BUCKET", "maps"),
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", &endpoint),
+            ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+            ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
+            ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect(),
+    ))
+    .unwrap();
+    let user = "recording-team@example.org";
+    let time = "2026-10-17T09:15:11";
+    let filename = format!("recording-{time}.mp4");
+    let video = format!("{user}/{filename}");
+    let other = format!("other/{filename}");
+    for key in [
+        video.clone(),
+        other.clone(),
+        format!("{user}/thumbnail-{time}_1.jpg"),
+        format!("{user}/thumbnail-{time}_2.jpg"),
+        format!("{user}/thumbnail-{time}_10.jpg"),
+    ] {
+        bucket.lock().insert(key, vec![1]);
+    }
+    let list = recordings::list(&config, user).await.unwrap();
+    assert_eq!(list.len(), 1);
+    let recording = &list[0];
+    let file = recording.video_file.as_ref().unwrap();
+    assert_eq!(file.key, video);
+    assert_eq!(file.filename, filename);
+    assert!(recording.poster_url.contains("_2.jpg?"));
+    let previews = recordings::thumbnails(&config, user, &recording.base_filename).await.unwrap();
+    assert_eq!(previews.len(), 2);
+    assert!(previews[0].contains("_2.jpg?") && previews[1].contains("_10.jpg?"));
+    assert!(recordings::delete(&config, user, &filename).await);
+    assert!(!recordings::delete(&config, user, &filename).await);
+    assert_eq!(bucket.lock().keys().collect::<Vec<_>>(), [&other]);
 }

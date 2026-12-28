@@ -45,7 +45,7 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
     tracing::debug!(%prefix, objects = objects.len(), "recordings listed");
     let mut sessions: BTreeMap<String, (Option<&Object>, Vec<&Object>)> = BTreeMap::new();
     for o in &objects {
-        let Some((kind, ts)) = stamp(&o.key) else { continue };
+        let Some((kind, ts)) = o.key.strip_prefix(&prefix).and_then(stamp) else { continue };
         let entry = sessions.entry(ts.to_owned()).or_default();
         if kind == "recording" {
             entry.0 = Some(o);
