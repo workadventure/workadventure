@@ -126,6 +126,7 @@ pub struct DetailsChange {
 #[derive(Debug, Clone, Default)]
 pub struct Appearance {
     pub availability: Availability,
+    pub show_voice_indicator: bool,
     pub outline_color: Option<u32>,
     pub chat_id: Option<String>,
     pub say: Option<Say>,

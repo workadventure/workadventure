@@ -11,6 +11,13 @@ pub(super) fn variable_frame((area, property, key): VarKey, value: String) -> Fr
     }))
 }
 
+fn details_frame(user_id: UserId, change: &DetailsChange) -> Frame {
+    wire::sub(pb::sub_message::Message::PlayerDetailsUpdatedMessage(pb::PlayerDetailsUpdatedMessage {
+        user_id,
+        details: Some(wire::details_to(change)),
+    }))
+}
+
 /// Encodes each event once, then hands the bytes to every recipient.
 pub(super) struct Fanout<'a> {
     pub(super) sessions: &'a mut Sessions,
@@ -99,7 +106,15 @@ impl Sink for Fanout<'_> {
                 }
                 return;
             }
-            Event::UserJoined(user) => wire::sub(wire::user_joined(user)),
+            Event::UserJoined(user) => {
+                self.each(to, &wire::sub(wire::user_joined(user)));
+                // UserJoinedMessage has no voice field and the client resets it on every snapshot.
+                if user.appearance.show_voice_indicator {
+                    let speaking = DetailsChange { show_voice_indicator: Some(true), ..Default::default() };
+                    self.each(to, &details_frame(user.id, &speaking));
+                }
+                return;
+            }
             Event::UserLeft(id) => wire::sub(Sub::UserLeftMessage(pb::UserLeftMessage { user_id: id })),
             Event::GroupUpdated(g) => wire::sub(wire::group_update(g)),
             Event::GroupDeleted(id) => wire::sub(Sub::GroupDeleteMessage(pb::GroupDeleteMessage { group_id: id })),
@@ -107,12 +122,7 @@ impl Sink for Fanout<'_> {
                 group_id: g.id,
                 user_ids: g.users.clone(),
             })),
-            Event::DetailsUpdated(id, change) => {
-                wire::sub(Sub::PlayerDetailsUpdatedMessage(pb::PlayerDetailsUpdatedMessage {
-                    user_id: id,
-                    details: Some(wire::details_to(change)),
-                }))
-            }
+            Event::DetailsUpdated(id, change) => details_frame(id, change),
             Event::JoinGroupSpace(g) => wire::direct(Top::JoinSpaceRequestMessage(pb::JoinSpaceRequestMessage {
                 space_name: g.space_name.clone(),
                 properties_to_sync: ["cameraState", "microphoneState", "screenSharingState"].map(String::from).to_vec(),

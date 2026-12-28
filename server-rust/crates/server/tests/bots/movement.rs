@@ -1117,6 +1117,61 @@ async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
 }
 
 #[tokio::test]
+async fn reentering_the_viewport_restores_only_an_active_voice_indicator() {
+    use pb::client_to_server_message::Message as M;
+    let server = start().await;
+    let room = "http://play.test/voice-on-reentry";
+    let (mut alice, _stream) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut inbox) = bot(&server, room, "Bob", 400, 100).await;
+    let id = alice.user_id;
+    let view = |left| M::ViewportMessage(pb::ViewportMessage { left, top: 0, right: left + 1000, bottom: 1000 });
+    let joined = |message: &Incoming| {
+        matches!(message, Incoming::Sub(Sub::UserJoinedMessage(user)) if user.user_id == id).then_some(())
+    };
+    let left = |message: &Incoming| {
+        matches!(message, Incoming::Sub(Sub::UserLeftMessage(user)) if user.user_id == id).then_some(())
+    };
+    let voice = |message: &Incoming| match message {
+        Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == id => {
+            update.details.as_ref()?.show_voice_indicator
+        }
+        _ => None,
+    };
+
+    let speaking = |show| {
+        M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            show_voice_indicator: Some(show),
+            ..Default::default()
+        })
+    };
+    inbox.expect(WAIT, joined).await.unwrap();
+    alice.send(speaking(true)).await.unwrap();
+    assert!(inbox.expect(WAIT, voice).await.unwrap());
+    bob.send(view(4000)).await.unwrap();
+    inbox.expect(WAIT, left).await.unwrap();
+    inbox.clear();
+
+    bob.send(view(0)).await.unwrap();
+    inbox.expect(WAIT, joined).await.unwrap();
+    // The client resets the indicator at join, so an earlier update would be lost.
+    inbox.clear();
+    assert!(inbox.expect(WAIT, voice).await.unwrap());
+    inbox.clear();
+    alice.send(speaking(false)).await.unwrap();
+    assert!(!inbox.expect(WAIT, voice).await.unwrap());
+    bob.send(view(4000)).await.unwrap();
+    inbox.expect(WAIT, left).await.unwrap();
+    inbox.clear();
+
+    bob.send(view(0)).await.unwrap();
+    inbox.expect(WAIT, joined).await.unwrap();
+    // The next departure bounds the snapshot without relying on a timeout.
+    bob.send(view(4000)).await.unwrap();
+    inbox.expect(WAIT, left).await.unwrap();
+    assert!(inbox.seen().iter().all(|message| voice(message).is_none()));
+}
+
+#[tokio::test]
 async fn initial_chat_id_survives_leaving_and_reentering_the_viewport() {
     let server = start_with(&[("SECRET_KEY", "test")]).await.0;
     let room = "http://play.test/_/global/maps.test/chat.json";

@@ -500,6 +500,9 @@ impl Room {
         if change.availability != Availability::UNCHANGED {
             a.availability = change.availability;
         }
+        if let Some(show) = change.show_voice_indicator {
+            a.show_voice_indicator = show;
+        }
         if let Some(chat_id) = &change.chat_id {
             a.chat_id = Some(chat_id.clone());
         }
