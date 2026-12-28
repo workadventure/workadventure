@@ -16,6 +16,9 @@ pub struct Metrics {
     pub counter_groups_per_room: IntCounterVec,
     pub nb_groups_per_room: IntGaugeVec,
     pub nb_spaces: IntGauge,
+    publishers: IntGaugeVec,
+    watchers: IntGaugeVec,
+    world_update: parking_lot::Mutex<()>,
     pub nb_rooms: IntGauge,
     pub counter_dropped_moves: IntCounter,
     pub pusher_moving_sockets: IntGauge,
@@ -90,6 +93,19 @@ impl Metrics {
                 "room",
             ),
             nb_spaces: gauge(&registry, "workadventure_nb_spaces", "Number of active spaces"),
+            publishers: gauge_vec(
+                &registry,
+                "workadventure_nb_publishers_per_space",
+                "Number of publishers per world",
+                "world",
+            ),
+            watchers: gauge_vec(
+                &registry,
+                "workadventure_nb_watchers_per_world",
+                "Number of watchers per world",
+                "world",
+            ),
+            world_update: parking_lot::Mutex::new(()),
             nb_rooms: gauge(&registry, "workadventure_nb_rooms", "Number of active rooms"),
             counter_dropped_moves: counter(
                 &registry,
@@ -125,6 +141,11 @@ impl Metrics {
             ),
             registry,
         }
+    }
+
+    pub(crate) fn track_space<'a>(&'a self, world: &'a str) -> SpaceMetrics<'a> {
+        self.nb_spaces.inc();
+        SpaceMetrics { metrics: self, world, counts: (0, 0) }
     }
 
     pub fn room_client_joined(&self, room: &str) {
@@ -163,6 +184,40 @@ impl Metrics {
     }
 }
 
+/// Each actor contributes only its own changes to the two shared world gauges.
+pub(crate) struct SpaceMetrics<'a> {
+    metrics: &'a Metrics,
+    world: &'a str,
+    counts: (usize, usize),
+}
+
+impl SpaceMetrics<'_> {
+    pub(crate) fn update(&mut self, counts: (usize, usize)) {
+        if self.counts == counts {
+            return;
+        }
+        // Serialize removal of the last label with joins in sibling spaces.
+        let _guard = self.metrics.world_update.lock();
+        let labels = &[self.world];
+        let publishers = self.metrics.publishers.with_label_values(labels);
+        let watchers = self.metrics.watchers.with_label_values(labels);
+        publishers.add(counts.0 as i64 - self.counts.0 as i64);
+        watchers.add(counts.1 as i64 - self.counts.1 as i64);
+        self.counts = counts;
+        if publishers.get() == 0 {
+            let _ = self.metrics.publishers.remove_label_values(labels);
+            let _ = self.metrics.watchers.remove_label_values(labels);
+        }
+    }
+}
+
+impl Drop for SpaceMetrics<'_> {
+    fn drop(&mut self) {
+        self.update((0, 0));
+        self.metrics.nb_spaces.dec();
+    }
+}
+
 pub static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::new);
 
 /// Decrements a per-room gauge and drops the label at zero, like the TypeScript GaugeManager.
@@ -195,6 +250,8 @@ mod tests {
         metrics.nb_groups_per_room.with_label_values(&["r"]);
         metrics.pusher_sub_messages_total.with_label_values(&["type"]);
         metrics.pusher_sub_message_bytes_total.with_label_values(&["type"]);
+        let mut space = metrics.track_space("w");
+        space.update((1, 2));
         let families = metrics.registry.gather();
         let expected = [
             ("workadventure_nb_sockets", MetricType::GAUGE, None),
@@ -202,6 +259,8 @@ mod tests {
             ("workadventure_counter_groups_per_room", MetricType::COUNTER, Some("room")),
             ("workadventure_nb_groups_per_room", MetricType::GAUGE, Some("room")),
             ("workadventure_nb_spaces", MetricType::GAUGE, None),
+            ("workadventure_nb_publishers_per_space", MetricType::GAUGE, Some("world")),
+            ("workadventure_nb_watchers_per_world", MetricType::GAUGE, Some("world")),
             ("workadventure_counter_dropped_moves", MetricType::COUNTER, None),
             ("workadventure_pusher_moving_sockets", MetricType::GAUGE, None),
             ("workadventure_pusher_sub_messages_total", MetricType::COUNTER, Some("type")),
@@ -216,6 +275,42 @@ mod tests {
                 assert_eq!(family.metric[0].label[0].name(), label_name, "wrong label for {name}");
             }
         }
+    }
+
+    #[test]
+    fn sibling_spaces_share_world_totals_until_the_last_publisher_leaves() {
+        let metrics = Metrics::new();
+        let mut a = metrics.track_space("world");
+        let mut b = metrics.track_space("world");
+        let mut other = metrics.track_space("other");
+        other.update((1, 9));
+        a.update((1, 2));
+        b.update((2, 3));
+        b.update((2, 3));
+        assert_eq!(metrics.publishers.with_label_values(&["world"]).get(), 3);
+        assert_eq!(metrics.watchers.with_label_values(&["world"]).get(), 5);
+        drop(a);
+        assert_eq!(metrics.publishers.with_label_values(&["world"]).get(), 2);
+        assert_eq!(metrics.watchers.with_label_values(&["world"]).get(), 3);
+        b.update((0, 0));
+        for family in metrics
+            .registry
+            .gather()
+            .iter()
+            .filter(|f| f.name().contains("_per_world") || f.name().contains("_per_space"))
+        {
+            assert_eq!(family.metric.len(), 1);
+            assert_eq!(family.metric[0].label[0].value(), "other");
+        }
+        drop(other);
+        assert_eq!(metrics.nb_spaces.get(), 1);
+        assert!(
+            !metrics
+                .registry
+                .gather()
+                .iter()
+                .any(|f| f.name().contains("_per_world") || f.name().contains("_per_space"))
+        );
     }
 
     #[test]

@@ -766,3 +766,60 @@ async fn space_relays_transient_screen_events_but_persists_only_authorized_annot
     let deletion = ib.expect(WAIT, |m| state_patch(m).filter(|patch| patch[0]["op"] == "remove")).await.unwrap();
     assert_eq!(deletion[0]["path"], patch[0]["path"]);
 }
+
+#[tokio::test]
+async fn prometheus_counts_media_across_spaces_and_releases_the_world_label() {
+    use pb::client_to_server_message::Message as M;
+    let (server, _) = start_with(&[("SECRET_KEY", "test"), ("PROMETHEUS_AUTHORIZATION_TOKEN", "probe")]).await;
+    let room = "http://metric.test/_/global/maps.test/office.json";
+    let (mut alice, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let http = reqwest::Client::new();
+    let endpoint = format!("{server}/metrics");
+    assert_eq!(http.get(&endpoint).send().await.unwrap().status(), 401);
+    for name in ["one", "two"] {
+        let id = alice.join_space(name, &MEDIA).await.unwrap();
+        assert!(matches!(
+            inbox.expect(WAIT, answer_to(id)).await.unwrap(),
+            pb::answer_message::Answer::JoinSpaceAnswer(_)
+        ));
+        alice
+            .send(M::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+                space_name: name.into(),
+                user: Some(pb::SpaceUser { microphone_state: true, ..Default::default() }),
+                update_mask: Some(prost_types::FieldMask { paths: vec!["microphoneState".into()] }),
+            }))
+            .await
+            .unwrap();
+    }
+    let check = async |expected: Option<u32>| {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let body = http
+                    .get(&endpoint)
+                    .bearer_auth("probe")
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap();
+                let matches = ["publishers_per_space", "watchers_per_world"].iter().all(|name| {
+                    let prefix = format!("workadventure_nb_{name}{{world=\"http://metric.test\"}} ");
+                    let value = body.lines().find_map(|line| line.strip_prefix(&prefix));
+                    value.map(|n| n.parse::<u32>().unwrap()) == expected
+                });
+                if matches {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    check(Some(2)).await;
+    alice.close().await;
+    check(None).await;
+}

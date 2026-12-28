@@ -26,6 +26,7 @@ pub struct Space {
     pub properties_to_sync: Vec<String>,
     /// In joining order.
     members: Vec<SpaceUser>,
+    publishers: usize,
     watchers: HashSet<SpaceUserId>,
     metadata: BTreeMap<String, String>,
     state: SpaceState,
@@ -60,6 +61,7 @@ impl Space {
             filter,
             properties_to_sync,
             members: Vec::new(),
+            publishers: 0,
             watchers: HashSet::new(),
             metadata: BTreeMap::new(),
             state: space_state::empty(),
@@ -95,6 +97,21 @@ impl Space {
         self.comm
     }
 
+    /// Back's Space.isPublishing measures media, independently of who is eligible to connect.
+    fn publishing(&self, user: &SpaceUser) -> bool {
+        let audio_or_video = user.camera_state || user.microphone_state;
+        match self.filter {
+            FilterType::AllUsers => audio_or_video || user.screen_sharing_state,
+            FilterType::LiveStreamingUsers => user.megaphone_state && (audio_or_video || user.screen_sharing_state),
+            FilterType::LiveStreamingUsersWithFeedback => audio_or_video || user.megaphone_state,
+        }
+    }
+
+    /// Every member counts as a watcher while at least one user publishes.
+    pub fn media_counts(&self) -> (usize, usize) {
+        (self.publishers, if self.publishers == 0 { 0 } else { self.members.len() })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
     }
@@ -126,6 +143,7 @@ impl Space {
         if self.is_member(&user.space_user_id) {
             return Err(JoinError::AlreadyMember);
         }
+        self.publishers += usize::from(self.publishing(&user));
         self.members.push(user);
         let user = self.members.last().expect("just pushed");
         emit(sink, &self.watchers_seeing(user), SpaceEvent::UserAdded(user));
@@ -183,6 +201,7 @@ impl Space {
         self.disconnect_all(id, sink);
         let Some(pos) = self.members.iter().position(|m| m.space_user_id == id) else { return };
         let user = self.members.remove(pos);
+        self.publishers -= usize::from(self.publishing(&user));
         emit(sink, &self.watchers_seeing(&user), SpaceEvent::UserRemoved(id));
         if let Some(c) = &mut self.connections {
             c.retain(|(a, b), _| a != id && b != id);
@@ -197,27 +216,27 @@ impl Space {
     }
 
     pub fn update_from_client(&mut self, id: &str, patch: &ClientPatch, sink: &mut impl SpaceSink) {
-        let Some(before) = self.member(id).cloned() else { return };
-        let applied = self.member_mut(id).expect("checked above").apply_client_update(patch);
+        let Some(index) = self.members.iter().position(|user| user.space_user_id == id) else { return };
+        let before = self.members[index].clone();
+        let applied = self.members[index].apply_client_update(patch);
         if applied.is_empty() {
             return;
         }
-        let stopped_streaming = before.megaphone_state
-            && self.member(id).is_some_and(|after| !after.megaphone_state)
-            && applied.contains(&SpaceUserField::Client(ClientField::MegaphoneState));
+        let after = &self.members[index];
+        self.publishers = self.publishers - usize::from(self.publishing(&before)) + usize::from(self.publishing(after));
+        let active_changed = self.active(after) != self.active(&before);
+        let stopped_streaming = before.megaphone_state && !after.megaphone_state;
+        let stopped_sharing = before.screen_sharing_state && !after.screen_sharing_state;
         let changes = self.notify_updated(&before, &applied, sink);
         self.follow_lists(changes, sink);
-        if self.member(id).is_some_and(|after| self.active(after) != self.active(&before)) {
+        if active_changed {
             self.reconcile(id, sink);
             self.livekit_reconcile(sink);
         }
         if applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
             self.evaluate(sink);
         }
-        if before.screen_sharing_state
-            && self.member(id).is_some_and(|after| !after.screen_sharing_state)
-            && self.state.annotations.contains_key(id)
-        {
+        if stopped_sharing && self.state.annotations.contains_key(id) {
             self.update_state(sink, |s| {
                 s.annotations.remove(id);
             });

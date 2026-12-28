@@ -888,3 +888,32 @@ mod annotations {
         assert!(elements.contains_key("a0"));
     }
 }
+
+#[test]
+fn media_counts_follow_the_filter_and_count_all_members_only_while_publishing() {
+    use ClientField::*;
+    use FilterType::*;
+    for (filter, screen_only, megaphone_only, microphone_only) in [
+        (AllUsers, true, false, true),
+        (LiveStreamingUsers, false, false, false),
+        (LiveStreamingUsersWithFeedback, false, true, true),
+    ] {
+        let mut s = space(filter);
+        let mut sink = Rec::default();
+        let mut alice = user("alice");
+        alice.screen_sharing_state = true;
+        s.join(filter, alice.clone(), &mut sink).unwrap();
+        assert!(s.join(filter, alice, &mut sink).is_err());
+        s.join(filter, user("bob"), &mut sink).unwrap();
+        assert_eq!(s.media_counts(), if screen_only { (1, 2) } else { (0, 0) });
+        s.update_from_client("alice", &client_patch(&[(MegaphoneState, true)]), &mut sink);
+        assert_eq!(s.media_counts(), (1, 2));
+        s.update_from_client("alice", &client_patch(&[(ScreenSharingState, false)]), &mut sink);
+        assert_eq!(s.media_counts(), if megaphone_only { (1, 2) } else { (0, 0) });
+        s.update_from_client("alice", &client_patch(&[(MegaphoneState, false), (MicrophoneState, true)]), &mut sink);
+        assert_eq!(s.media_counts(), if microphone_only { (1, 2) } else { (0, 0) });
+        s.leave("alice", &mut sink);
+        s.leave("alice", &mut sink);
+        assert_eq!(s.media_counts(), (0, 0));
+    }
+}

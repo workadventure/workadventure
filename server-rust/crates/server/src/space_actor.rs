@@ -447,7 +447,6 @@ impl SpaceSink for Out<'_> {
 
 async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Receiver<SpaceCmd>, app: AppState) {
     let registry = app.spaces.clone();
-    METRICS.nb_spaces.inc();
     let mut media =
         Media { livekit: Livekit::from_config(&app.config), room: livekit::room_name(&key), http: app.http.clone() };
     let raw = |k: &str| app.config.raw.get(k).filter(|v| !v.is_empty()).cloned();
@@ -470,11 +469,15 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
     let instance = format!("{:x}", rand_u64());
     // The back's SessionAnalytics: the space is looked at after every change.
     let world = key.strip_suffix(&format!(".{local_name}")).unwrap_or_default().to_owned();
+    let mut metrics = METRICS.track_space(&world);
     let mut meetings: Option<wa_core::meetings::Meetings> = None;
     let mut shutdown = app.shutdown.subscribe();
 
     loop {
         use pb::answer_message::Answer;
+        if let Some(space) = &space {
+            metrics.update(space.media_counts());
+        }
         if let (Some(s), Some(m)) = (&space, &mut meetings) {
             m.observe(s, crate::redis_store::now_ms());
             if let Some(recorder) = &mut recorder {
@@ -848,7 +851,6 @@ async fn run(key: String, local_name: String, mut mailbox: tokio::sync::mpsc::Re
         a.meeting_rows(&world, m.take_rows());
     }
     registry.forget_dead(&key);
-    METRICS.nb_spaces.dec();
 }
 
 /// RecordingEventPayload: the end of an egress, its files and times as LiveKit reports them (nanoseconds).
