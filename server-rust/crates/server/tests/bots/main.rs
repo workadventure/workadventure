@@ -1,4 +1,6 @@
 mod harness;
+#[path = "../support/signaling.rs"]
+mod signaling;
 
 mod admin_queries;
 mod admin_refresh;

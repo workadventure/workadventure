@@ -1207,6 +1207,54 @@ async fn mock_livekit() -> String {
     .await
 }
 
+async fn serve_livekit_admin(credentials: axum::routing::MethodRouter, config: Config) -> String {
+    let url = serve(Router::new().route("/api/livekit/credentials", credentials).route("/{*path}", get(admin))).await;
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(
+        &url,
+        "admin-test",
+        json!({"api/livekit/credentials":"v1"}),
+        state.http.clone(),
+    ));
+    serve(router(state)).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable LiveKit and synthetic AWS credentials from check-services.sh"]
+async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configured() {
+    use crate::harness::{MEDIA, private_event};
+    use pb::private_space_event::Event;
+
+    let port: u16 = std::env::var("WA_TEST_LIVEKIT_PORT").unwrap().parse().unwrap();
+    let credentials = get(move || async move {
+        Json(json!({
+            "livekitHost": format!("http://127.0.0.1:{port}"),
+            "livekitApiKey": "devkey", "livekitApiSecret": "secret",
+            "maxUsersForWebrtc": 4, "autoRecording": true
+        }))
+    });
+    let config = Config::load(Env::new(
+        [("SECRET_KEY".into(), "test".into()), ("LIVEKIT_RECORDING_S3_BUCKET".into(), "rec".into())].into(),
+    ))
+    .unwrap();
+    let endpoint = serve_livekit_admin(credentials, config).await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
+    let name = format!("recorded-{}", uuid::Uuid::new_v4());
+    let id = alice.join_space(&name, &MEDIA).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let invite = inbox
+        .expect(WAIT, |m| match private_event(m) {
+            Some((_, Event::LivekitInvitationMessage(invite))) => Some(invite.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(invite.server_url, format!("ws://127.0.0.1:{port}"));
+    let join = crate::signaling::join(&invite.server_url, &invite.token).await;
+    assert_eq!(join.room.unwrap().name, format!("acme.{name}"));
+    assert_eq!(join.participant.unwrap().identity, alice.space_user_id());
+}
+
 async fn check_livekit_recovery(host: String, cpu_limited: bool) {
     use crate::harness::{MEDIA, private_event};
     use pb::private_space_event::Event;
@@ -1231,7 +1279,6 @@ async fn check_livekit_recovery(host: String, cpu_limited: bool) {
             })))
         }
     });
-    let url = serve(Router::new().route("/api/livekit/credentials", credentials).route("/{*path}", get(admin))).await;
     let config = Config::load(Env::new(
         [
             ("SECRET_KEY".into(), "test".into()),
@@ -1243,14 +1290,7 @@ async fn check_livekit_recovery(host: String, cpu_limited: bool) {
         .into(),
     ))
     .unwrap();
-    let mut state = AppState::new(config);
-    state.admin = Some(wa_server::admin_api::AdminApi::with(
-        &url,
-        "admin-test",
-        json!({"api/livekit/credentials":"v1"}),
-        state.http.clone(),
-    ));
-    let endpoint = serve(router(state)).await;
+    let endpoint = serve_livekit_admin(credentials, config).await;
     let alice = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
     let bob = bot(&endpoint, HALL, "Bob", 100, 50).await;
     let name = format!("board-{}", uuid::Uuid::new_v4());
