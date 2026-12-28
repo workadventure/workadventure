@@ -10,7 +10,7 @@ use std::time::Duration;
 use wa_core::user::{PlayerVariable, VisibleVariables};
 use wa_proto::messages::{VariableMessage, set_player_variable_message::Scope};
 
-use crate::redis_store::{RedisStore, now_ms};
+use crate::redis_store::{PendingHash, RedisStore, now_ms};
 
 pub fn key(uuid: &str, room_url: &str) -> String {
     format!("pr_{uuid}_|@|_{room_url}")
@@ -70,23 +70,32 @@ pub struct Mine {
     pub saved: BTreeMap<String, Saved>,
 }
 
-impl Mine {
-    pub async fn load_scopes(redis: &RedisStore, room: String, world: Option<String>) -> Option<(Self, Option<Self>)> {
-        let (local, shared) = tokio::join!(redis.room_snapshot(&room), async {
+/// Both reads stay subscribed to local writes until the room admits this tab.
+pub struct PendingVariables {
+    room: (String, PendingHash),
+    world: Option<(String, PendingHash)>,
+}
+
+impl PendingVariables {
+    pub(crate) async fn load(redis: &RedisStore, room: String, world: Option<String>) -> Option<Self> {
+        let (local, shared) = tokio::join!(redis.pending_hash(&room), async {
             match &world {
-                Some(key) => redis.room_snapshot(key).await,
+                Some(key) => redis.pending_hash(key).await,
                 None => Default::default(),
             }
         });
         // Missing private room overrides would expose public world values.
-        if local.incomplete || shared.incomplete {
-            return None;
-        }
+        let local = local.complete()?;
+        let shared = shared.complete()?;
+        Some(Self { room: (room, local), world: world.map(|key| (key, shared)) })
+    }
+
+    pub(crate) fn finish(self, redis: &RedisStore) -> OwnerVariables {
         let now = now_ms();
-        let parse = |key: String, snapshot: crate::redis_store::HashSnapshot| {
+        let parse = |(key, pending): (String, PendingHash)| {
             let mut expired = Vec::new();
             let mut saved = BTreeMap::new();
-            for (name, raw) in snapshot.values {
+            for (name, raw) in pending.finish().values {
                 let Some(value) = parse_saved(&raw) else { continue };
                 if value.expires.is_some_and(|t| t <= now) {
                     expired.push((name, raw));
@@ -95,9 +104,16 @@ impl Mine {
                 }
             }
             redis.remove_expired(&key, expired);
-            Self { key, saved }
+            Mine { key, saved }
         };
-        Some((parse(room, local), world.map(|key| parse(key, shared))))
+        OwnerVariables { room: parse(self.room), world: self.world.map(parse) }
+    }
+}
+
+impl Mine {
+    pub async fn load_scopes(redis: &RedisStore, room: String, world: Option<String>) -> Option<(Self, Option<Self>)> {
+        let owner = PendingVariables::load(redis, room, world).await?.finish(redis);
+        Some((owner.room, owner.world))
     }
 
     /// Saves one (an empty value removes it); the hash expires with its last variable when they all have one.
@@ -120,10 +136,6 @@ pub struct OwnerVariables {
 }
 
 impl OwnerVariables {
-    pub(crate) fn new((room, world): (Mine, Option<Mine>)) -> Self {
-        Self { room, world }
-    }
-
     pub(crate) fn join(&self) -> (VisibleVariables, Vec<VariableMessage>) {
         let room = self.room.saved.iter().map(|(name, s)| (name.clone(), s.public.then(|| s.value.clone()))).collect();
         let world = self.world.as_ref().map(|w| {

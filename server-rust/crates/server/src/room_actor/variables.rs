@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) enum PendingVariable {
-    Join(Arc<Session>, Box<JoinRequest>, Option<Box<OwnerVariables>>),
+    Join(Arc<Session>, Box<JoinRequest>, Option<Box<PendingVariables>>),
     PlayerEvent(Arc<Session>, i32, pb::SendEventQuery),
     Read(String, tokio::sync::oneshot::Sender<Option<String>>),
     Write(VariableSource, String, String),

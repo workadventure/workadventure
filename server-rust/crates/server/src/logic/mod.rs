@@ -290,7 +290,7 @@ impl Logic {
                 self.availability = Availability(join.availability_status);
                 // The back loads them when the user is created, before roomJoinedMessage.
                 let player_variables = if session.info.is_logged {
-                    use crate::player_variables::{Mine, key, world_key};
+                    use crate::player_variables::{PendingVariables, key, world_key};
                     let uuid = &session.info.user_uuid;
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     self.to_room(RoomCmd::PlayerVariableGroup(tx)).await;
@@ -303,12 +303,12 @@ impl Logic {
                         }
                     };
                     let Some(scopes) =
-                        Mine::load_scopes(&self.app.redis, key(uuid, &session.info.room_id), world).await
+                        PendingVariables::load(&self.app.redis, key(uuid, &session.info.room_id), world).await
                     else {
                         session.end_after_queued();
                         return;
                     };
-                    Some(Box::new(crate::player_variables::OwnerVariables::new(scopes)))
+                    Some(Box::new(scopes))
                 } else {
                     None
                 };

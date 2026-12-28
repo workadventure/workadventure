@@ -802,6 +802,14 @@ the writer drains before the reader resumes. The server releases the per-read ch
 on completion or cancellation. This guarantee is local to one server process. See
 `a_suspended_hash_read_observes_writes_acknowledged_before_it_resumes`.
 
+For authenticated player joins, both the room and world reads stay registered until
+the room actor accepts the join, including time queued behind a map reload. A private
+room override written in that interval hides a public world value from observers.
+Deleting the override reveals the latest world value. Cancelling the join releases
+both registrations. The Redis test
+`queued_player_join_uses_changes_acknowledged_after_both_hash_reads` checks the owner
+and observer snapshots after the writer has drained.
+
 A raw empty room variable deletes the Redis field. The JSON string `""` remains a stored value.
 Room API reads and subscriptions return an empty protobuf Value for deletion, an explicit
 NullValue for JSON `null` and `DATA_LOSS` for malformed JSON. A client must resubscribe

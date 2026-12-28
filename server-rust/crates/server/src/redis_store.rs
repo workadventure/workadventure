@@ -33,14 +33,14 @@ struct WriteQueue {
 
 // HGETALL may finish before the session task resumes. Keep the latest local
 // changes for each overlapping read, even if Redis has already acknowledged them.
-struct HashRead<'a> {
-    store: &'a RedisStore,
-    key: Option<&'a str>,
+struct HashRead {
+    writes: Arc<parking_lot::Mutex<WriteQueue>>,
+    key: Option<String>,
     id: uuid::Uuid,
 }
 
-impl<'a> HashRead<'a> {
-    fn begin(store: &'a RedisStore, key: &'a str) -> Self {
+impl HashRead {
+    fn begin(store: &RedisStore, key: &str) -> Self {
         let id = uuid::Uuid::new_v4();
         let mut queue = store.writes.lock();
         let mut changes = Changes::new();
@@ -51,22 +51,22 @@ impl<'a> HashRead<'a> {
             }
         }
         queue.readers.entry(key.to_owned()).or_default().insert(id, changes);
-        Self { store, key: Some(key), id }
+        Self { writes: store.writes.clone(), key: Some(key.to_owned()), id }
     }
 
     fn take_changes(&mut self) -> Changes {
         let Some(key) = self.key.take() else { return Changes::new() };
-        let mut queue = self.store.writes.lock();
-        let Some(readers) = queue.readers.get_mut(key) else { return Changes::new() };
+        let mut queue = self.writes.lock();
+        let Some(readers) = queue.readers.get_mut(&key) else { return Changes::new() };
         let changes = readers.remove(&self.id).unwrap_or_default();
         if readers.is_empty() {
-            queue.readers.remove(key);
+            queue.readers.remove(&key);
         }
         changes
     }
 }
 
-impl Drop for HashRead<'_> {
+impl Drop for HashRead {
     fn drop(&mut self) {
         self.take_changes();
     }
@@ -78,9 +78,36 @@ pub(crate) struct HashSnapshot {
     pub incomplete: bool,
 }
 
+/// The consumer chooses when its snapshot becomes final. Dropping an unfinished
+/// read also unregisters it, including when a queued room join is cancelled.
+#[derive(Default)]
+pub(crate) struct PendingHash {
+    snapshot: HashSnapshot,
+    overlay: Option<HashRead>,
+}
+
+impl PendingHash {
+    pub(crate) fn complete(self) -> Option<Self> {
+        (!self.snapshot.incomplete).then_some(self)
+    }
+
+    pub(crate) fn finish(mut self) -> HashSnapshot {
+        if let Some(mut read) = self.overlay.take() {
+            for (name, value) in read.take_changes() {
+                if let Some(value) = value {
+                    self.snapshot.values.insert(name, value);
+                } else {
+                    self.snapshot.values.remove(&name);
+                }
+            }
+        }
+        self.snapshot
+    }
+}
+
 pub struct RedisStore {
     conn: Option<ConnectionManager>,
-    writes: parking_lot::Mutex<WriteQueue>,
+    writes: Arc<parking_lot::Mutex<WriteQueue>>,
     wake: tokio::sync::Notify,
     drained: tokio::sync::Notify,
 }
@@ -140,37 +167,34 @@ impl RedisStore {
 
     /// A hash, with the writes still waiting. If Redis cannot be read, those writes only.
     pub async fn hash(&self, key: &str) -> HashMap<String, String> {
-        self.read_hash(key, None).await.values
+        self.read_hash(key, None).await.finish().values
     }
 
     pub(crate) async fn room_snapshot(&self, key: &str) -> HashSnapshot {
+        self.pending_hash(key).await.finish()
+    }
+
+    pub(crate) async fn pending_hash(&self, key: &str) -> PendingHash {
         // Bound the initial wait even while the connection manager is reconnecting.
         self.read_hash(key, Some(Duration::from_secs(2))).await
     }
 
-    async fn read_hash(&self, key: &str, timeout: Option<Duration>) -> HashSnapshot {
-        let Some(mut conn) = self.conn.clone() else { return HashSnapshot::default() };
-        let mut overlay = HashRead::begin(self, key);
+    async fn read_hash(&self, key: &str, timeout: Option<Duration>) -> PendingHash {
+        let Some(mut conn) = self.conn.clone() else { return PendingHash::default() };
+        let overlay = HashRead::begin(self, key);
         let read = conn.hgetall(key);
         let result = match timeout {
             Some(duration) => tokio::time::timeout(duration, read).await,
             None => Ok(read.await),
         };
-        let mut snapshot = match result {
+        let snapshot = match result {
             Ok(Ok(values)) => HashSnapshot { values, incomplete: false },
             failure => {
                 tracing::warn!(%key, ?failure, "could not read from Redis");
                 HashSnapshot { incomplete: true, ..Default::default() }
             }
         };
-        for (name, value) in overlay.take_changes() {
-            if let Some(value) = value {
-                snapshot.values.insert(name, value);
-            } else {
-                snapshot.values.remove(&name);
-            }
-        }
-        snapshot
+        PendingHash { snapshot, overlay: Some(overlay) }
     }
 
     pub(crate) fn remove_expired(&self, key: &str, expired: Vec<(String, String)>) {
@@ -412,7 +436,7 @@ mod tests {
         let healthy = keys.next().unwrap();
         let store = RedisStore {
             conn: Some(conn.clone()),
-            writes: parking_lot::Mutex::new(WriteQueue { pending: fields.clone(), ..Default::default() }),
+            writes: Arc::new(parking_lot::Mutex::new(WriteQueue { pending: fields.clone(), ..Default::default() })),
             wake: tokio::sync::Notify::new(),
             drained: tokio::sync::Notify::new(),
         };
@@ -458,6 +482,39 @@ mod tests {
         assert!(store.writes.lock().readers.is_empty());
         assert_eq!(store.hash(&key).await, expected);
         store.conn.clone().unwrap().del::<_, ()>(&key).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+    async fn queued_player_join_uses_changes_acknowledged_after_both_hash_reads() {
+        use crate::player_variables::PendingVariables;
+
+        let store = RedisStore::new(&isolated_redis());
+        let room = uuid::Uuid::new_v4().to_string();
+        let world = uuid::Uuid::new_v4().to_string();
+        store.save_player_variable(&world, "badge", Some(":1:1".into()));
+        store.save_player_variable(&room, "color", Some(":0:2".into()));
+        drain(&store).await;
+
+        let queued = PendingVariables::load(&store, room.clone(), Some(world.clone())).await.unwrap();
+        let cancelled = PendingVariables::load(&store, room.clone(), Some(world.clone())).await.unwrap();
+        drop(cancelled);
+        assert_eq!(store.writes.lock().readers[&room].len(), 1);
+        assert_eq!(store.writes.lock().readers[&world].len(), 1);
+        // Another tab writes while the join waits for a room reload. Redis has
+        // already acknowledged every write by the time the actor admits the player.
+        store.save_player_variable(&room, "badge", Some(":0:3".into()));
+        store.save_player_variable(&world, "color", Some(":1:4".into()));
+        store.save_player_variable(&room, "color", None);
+        drain(&store).await;
+
+        let (visible, personal) = queued.finish(&store).join();
+        assert_eq!(visible.get("badge"), None);
+        assert_eq!(visible.get("color").map(String::as_str), Some("4"));
+        let personal: HashMap<_, _> = personal.into_iter().map(|v| (v.name, v.value)).collect();
+        assert_eq!(personal, HashMap::from([("badge".into(), "3".into()), ("color".into(), "4".into())]));
+        assert!(store.writes.lock().readers.is_empty());
+        store.conn.clone().unwrap().del::<_, ()>(&[room, world]).await.unwrap();
     }
 
     #[tokio::test]

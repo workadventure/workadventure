@@ -23,7 +23,7 @@ use crate::custom_entities;
 use crate::map_storage::{CachedMap, MapChange, MapSlot, Storage};
 use crate::metrics::METRICS;
 use crate::outbox::Frame;
-use crate::player_variables::OwnerVariables;
+use crate::player_variables::{OwnerVariables, PendingVariables};
 use crate::registry::ActorRegistry;
 use crate::room_map;
 use crate::session::Session;
@@ -103,7 +103,7 @@ pub enum RoomCmd {
         session: Arc<Session>,
         request: JoinRequest,
         /// All its saved variables, for roomJoinedMessage.playerVariable.
-        player_variables: Option<Box<OwnerVariables>>,
+        player_variables: Option<Box<PendingVariables>>,
     },
     Move {
         user: UserId,
@@ -989,7 +989,7 @@ impl RoomActor {
         &mut self,
         session: Arc<Session>,
         mut request: wa_core::room::JoinRequest,
-        player_variables: Option<Box<OwnerVariables>>,
+        player_variables: Option<Box<PendingVariables>>,
     ) {
         if session.is_disconnecting() {
             return;
@@ -998,6 +998,7 @@ impl RoomActor {
             refuse(&session, "Could not load room map details");
             return;
         }
+        let player_variables = player_variables.map(|pending| Box::new(pending.finish(&self.app.redis)));
         let snapshot = if let Some(owner) = &player_variables {
             let (visible, snapshot) = owner.join();
             request.variables = visible;
