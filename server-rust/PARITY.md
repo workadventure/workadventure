@@ -210,6 +210,19 @@ once, so a delayed click or close cannot dismiss a newer invitation from the sam
 Clients that omit the optional field can still answer the current invitation by sender.
 Those legacy responses cannot distinguish repeated requests from the same sender.
 
+Both servers send the inviting tab's current position directly to the first tab
+that accepts a tagged invitation. A stale acceptance, a decline or a disconnected
+sender produces no automatic movement. An untagged invitation still uses the
+client's separate position request. Ordinary position requests ignore unknown
+actions and resolve a numeric tab ID only within the requested account.
+
+The WebSocket test `accepting_an_invitation_moves_only_the_winning_tab_to_the_actual_sender`
+uses two tabs per account. In a separate loopback check, two generated TypeScript
+clients accepted concurrently and the Rust server sent one movement instruction
+and one response. A jsdom check exercised the invitation markup from both layouts
+with simulated dependencies. Replacing a request between mouse-down and click
+removed the previous button without responding to the new request.
+
 `repeated_invitations_share_one_id_across_tabs_and_accept_only_one_reply` checks duplicate
 and stale replies over WebSockets. A separate loopback check used the generated TypeScript
 bindings against the Rust binary with three clients, including an untagged legacy reply.
