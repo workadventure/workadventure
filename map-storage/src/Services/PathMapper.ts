@@ -2,6 +2,14 @@ import path from "path";
 import type { Request } from "express";
 import { PATH_PREFIX, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
 
+function firstHop(req: Request, header: string) {
+    return req.headers[header]?.toString().split(",", 1)[0]?.trim();
+}
+
+export function forwardedPrefix(req: Request): string {
+    return (firstHop(req, "x-forwarded-prefix") ?? "").replace(/\/+$/, "");
+}
+
 /**
  * Returns the domain the request is addressed to, i.e. the domain identifying the world.
  *
@@ -11,12 +19,12 @@ import { PATH_PREFIX, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariabl
  * authentication validator checks the API key against this same domain.
  */
 export function getRequestDomain(req: Request): string {
-    return req.headers["x-map-storage-host"]?.toString() ?? req.headers["x-forwarded-host"]?.toString() ?? req.hostname;
+    return firstHop(req, "x-map-storage-host") ?? firstHop(req, "x-forwarded-host") ?? req.hostname;
 }
 
 /** Room notifications use the public world and a literal storage path, never the upload request query. */
 export function mapNotificationUrl(req: Request, filePath: string): string {
-    const prefix = (req.header("x-forwarded-prefix") ?? "").replace(/\/$/, "") + req.baseUrl;
+    const prefix = forwardedPrefix(req) + req.baseUrl;
     const encoded = path.posix.resolve("/", filePath).split("/").map(encodeURIComponent).join("/");
     return req.protocol + "://" + getRequestDomain(req) + prefix + encoded;
 }
@@ -80,13 +88,15 @@ export function mapPathUsingDomainWithPrefix(filePath: string, domain: string): 
     return mapPathUsingDomain(filePath, domain);
 }
 
-export function mapPathUsingDomain(filePath: string, domain: string): string {
+export function mapPathUsingDomain(filePath: string, authority: string): string {
     if (filePath.startsWith("/")) {
         filePath = filePath.substring(1);
     }
     if (USE_DOMAIN_NAME_IN_PATH) {
+        // Editor URLs and public reads use the hostname, even when uploads use a custom port.
+        const domain = authority.replace(/:[0-9]+$/, "").toLowerCase();
         // An empty domain would map "/<other world>/..." into that other world's folder.
-        if (domain === "" || domain.includes("..") || domain.includes("/")) {
+        if (!domain || domain === "." || domain.includes("..") || domain.includes("/") || domain.includes("\\")) {
             throw new Error("Invalid host name provided");
         }
         const mappedPath = path.normalize(domain + "/" + filePath);

@@ -84,6 +84,7 @@ describe("serving files", () => {
     beforeAll(async () => {
         // Wired like index.ts.
         const app = express();
+        app.set("trust proxy", true);
         app.get(
             "/private/files/{*splat}",
             (req, res, next) => {
@@ -137,6 +138,19 @@ describe("serving files", () => {
             status: 200,
             body: "victim.test/private/files/doc-0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90.pdf",
         });
+    });
+
+    it("serves a linked file behind two proxies on a public HTTPS port", async () => {
+        const origin = "https://victim.test:8443";
+        const file = new URL(VICTIM_FILE).pathname;
+        vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamLinking(origin + file));
+        const token = await tokenFor(origin + "/office.wam");
+        const response = await request("GET", file + "?token=" + token, {
+            host: "internal.test",
+            "x-forwarded-proto": "https, http",
+            "x-forwarded-host": "victim.test:8443, ingress.test",
+        });
+        expect(response).toEqual({ status: 200, body: "victim.test" + file });
     });
 
     it("refuses a token of another world, even when that world's map links the file", async () => {

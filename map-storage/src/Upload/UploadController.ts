@@ -17,7 +17,13 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import { decodeStoragePath, getRequestDomain, mapNotificationUrl, mapPath } from "../Services/PathMapper";
+import {
+    decodeStoragePath,
+    forwardedPrefix,
+    getRequestDomain,
+    mapNotificationUrl,
+    mapPath,
+} from "../Services/PathMapper";
 import {
     DIRECT_UPLOAD_URL,
     ENTITY_COLLECTION_URLS,
@@ -100,9 +106,7 @@ export class UploadController {
         // Not authenticated: the URL is public (DNS, Helm values), there is nothing to protect.
         this.app.get("/upload-endpoint", (req, res) => {
             res.json({
-                url:
-                    DIRECT_UPLOAD_URL ??
-                    `${req.protocol}://${req.hostname}${req.header("x-forwarded-prefix") || ""}/upload`,
+                url: DIRECT_UPLOAD_URL ?? `${req.protocol}://${req.host}${forwardedPrefix(req)}/upload`,
             });
         });
     }

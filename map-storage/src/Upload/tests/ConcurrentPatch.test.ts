@@ -4,10 +4,12 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { WAMFileFormat } from "@workadventure/map-editor";
 import ZipStream from "zip-stream";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { afterEach, expect, it, vi } from "vitest";
-import type { MapListService } from "../../Services/MapListService";
+import { WebHookService } from "../../Services/WebHookService";
+import { MapListService } from "../../Services/MapListService";
 import type { FileSystemInterface } from "../FileSystemInterface";
 
 vi.hoisted(() => {
@@ -443,4 +445,61 @@ it.each(["PUT", "PATCH", "ZIP"])("notifies the target world after a direct %s up
             );
         expect(refresh).toHaveBeenCalledExactlyOnceWith("http://tenant.test/maps" + url);
     });
+});
+
+it("discovers the public upload port and lists a forwarded upload in the same world", async () => {
+    const root = await mkdtemp(join(tmpdir(), "wa-forward-"));
+    const files = new DiskFileSystem(root);
+    const app = express();
+    app.set("trust proxy", true);
+    new UploadController(app, files, new MapListService(files, new WebHookService(undefined)));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+        await once(server, "listening");
+        const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+        const forwarded = {
+            "x-forwarded-proto": "https, http",
+            "x-forwarded-host": "tenant.test:8443, ingress.test",
+            "x-forwarded-prefix": "/maps/, /internal",
+        };
+        const discovery = await fetch(base + "/upload-endpoint", {
+            headers: { ...forwarded, "x-map-storage-host": "other.test" },
+        });
+        expect.soft(await discovery.json()).toEqual({ url: "https://tenant.test:8443/maps/upload" });
+        refresh.mockClear();
+        const response = await fetch(base + "/upload", {
+            method: "POST",
+            headers: forwarded,
+            body: await archive({ "floor.wam": wam }),
+        });
+        expect(response.status, await response.text()).toBe(200);
+        expect.soft(refresh).toHaveBeenCalledExactlyOnceWith("https://tenant.test:8443/maps/office/floor.wam");
+        const listing = await fetch(base + "/maps", { headers: forwarded });
+        expect(await listing.json()).toMatchObject({ maps: { "office/floor.wam": { mapUrl: "./floor.tmj" } } });
+        expect(await readFile(join(root, "tenant.test/office/floor.wam"), "utf8")).toBe(wam);
+    } finally {
+        server.close();
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+it("serializes map list updates by cache path across public port aliases", async () => {
+    const disk = new Map<string, string>();
+    const files = {
+        listFiles: () => Promise.resolve([]),
+        readFileAsString: (key: string) => Promise.resolve(disk.get(key)),
+        writeStringAsFile: (key: string, value: string) => {
+            disk.set(key, value);
+            return Promise.resolve();
+        },
+    } as unknown as FileSystemInterface;
+    const cache = new MapListService(files, new WebHookService(undefined));
+    await cache.generateCacheFile("tenant.test");
+    const floor = WAMFileFormat.parse(JSON.parse(wam));
+    await Promise.all([
+        cache.updateWAMFileInCache("Tenant.TEST:8443", "a.wam", floor),
+        cache.updateWAMFileInCache("tenant.test", "b.wam", floor),
+    ]);
+    expect([...disk.keys()]).toEqual(["tenant.test/__cache.json"]);
+    expect(Object.keys((await cache.readCacheFile("tenant.test")).maps).sort()).toEqual(["a.wam", "b.wam"]);
 });

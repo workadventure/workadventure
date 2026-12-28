@@ -102,30 +102,20 @@ export class MapListService {
         }
     }
 
-    private getLimiter(domain: string): LimitFunction {
-        let limiter = this.limiters.get(domain);
-        if (limiter === undefined) {
+    private async limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        let limiter = this.limiters.get(key);
+        if (!limiter) {
             limiter = pLimit(1);
-            this.limiters.set(domain, limiter);
+            this.limiters.set(key, limiter);
         }
-        return limiter;
-    }
-
-    private freeLimiter(domain: string, limiter: LimitFunction): void {
-        if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-            this.limiters.delete(domain);
-        }
-    }
-
-    private limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
-        const limiter = this.getLimiter(domain);
-        return limiter(async () => {
-            try {
-                return await fn();
-            } finally {
-                this.freeLimiter(domain, limiter);
+        try {
+            return await limiter(fn);
+        } finally {
+            if (limiter.activeCount === 0 && limiter.pendingCount === 0 && this.limiters.get(key) === limiter) {
+                this.limiters.delete(key);
             }
-        });
+        }
     }
 
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {

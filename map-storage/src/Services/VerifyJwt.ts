@@ -7,7 +7,7 @@ import type { AreaData } from "@workadventure/map-editor";
 import { WAMFileFormat } from "@workadventure/map-editor";
 import { fileSystem } from "../fileSystem";
 import { PATH_PREFIX, SECRET_KEY, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
-import { getRequestDomain, mapPathUsingUrl } from "./PathMapper";
+import { mapPathUsingUrl } from "./PathMapper";
 
 const AuthTokenData = z.object({
     wamUrl: z.string().url(),
@@ -32,7 +32,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
         const parsed = AuthTokenData.parse(decoded);
         // The token is issued for the caller's own world, and any map may link to any URL: without this
         // check, a link added to the caller's own map would open another world's file.
-        if (USE_DOMAIN_NAME_IN_PATH && new URL(parsed.wamUrl).hostname !== getRequestDomain(req)) {
+        if (USE_DOMAIN_NAME_IN_PATH && new URL(parsed.wamUrl).hostname !== req.hostname.toLowerCase()) {
             throw new Error("The token was issued for another world");
         }
         let pathPrefix = PATH_PREFIX ?? "";
@@ -40,13 +40,9 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
             pathPrefix += "/";
         }
 
-        const forwardedHostHeader = req.headers["x-forwarded-host"];
-        const host =
-            (Array.isArray(forwardedHostHeader) ? forwardedHostHeader[0] : forwardedHostHeader) ?? req.get("host");
-
         const url = new URL(
             req.url.split("?")[0].substring(1),
-            new URL(pathPrefix, req.protocol + "://" + host),
+            new URL(pathPrefix, req.protocol + "://" + req.host),
         ).toString();
 
         await verifyWam(parsed, url);
