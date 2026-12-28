@@ -1,5 +1,5 @@
 import fs from "fs";
-import type { Application } from "express";
+import type { Application, RequestHandler } from "express";
 import express from "express";
 import Mustache from "mustache";
 import * as Sentry from "@sentry/node";
@@ -95,49 +95,26 @@ export class LocalFrontAssets implements FrontAssets {
                 ".odf",
             ],
             etag: true,
-            maxAge: "15d",
         };
 
-        app.use(
-            "/assets",
-            express.static(this.publicPath + "/assets", {
-                ...staticOptions,
-                // Vite content-hashes everything under /assets, so the CDN edge may keep it forever.
-                maxAge: "1y",
-                immutable: true,
-            }),
-        );
+        const files = (mount: string, maxAge: string, immutable = false): RequestHandler => {
+            const root = this.publicPath + mount;
+            const options = { ...staticOptions, maxAge, immutable };
+            const serve = express.static(root, options);
+            const wholeFile = express.static(root, { ...options, acceptRanges: false });
+            // Express generates weak ETags for local files. They cannot validate a resumed download.
+            return (req, res, next) => {
+                const handler = req.headers["if-range"]?.includes('"') ? wholeFile : serve;
+                handler(req, res, next);
+            };
+        };
 
-        app.use(
-            "/resources",
-            express.static(this.publicPath + "/resources", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            "/static",
-            express.static(this.publicPath + "/static", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            "/collections",
-            express.static(this.publicPath + "/collections", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            express.static(this.publicPath, {
-                ...staticOptions,
-                maxAge: "1h",
-            }),
-        );
+        // Vite hashes files under /assets, so the CDN can keep them for a year.
+        app.use("/assets", files("/assets", "1y", true));
+        for (const mount of ["/resources", "/static", "/collections"]) {
+            app.use(mount, files(mount, "1d"));
+        }
+        app.use(files("", "1h"));
     }
 }
 

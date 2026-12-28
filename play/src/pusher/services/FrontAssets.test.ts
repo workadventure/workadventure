@@ -107,6 +107,20 @@ describe("LocalFrontAssets", () => {
             expect(response.status).toBe(200);
             // 1 day from the "/static" mount, not 1 hour from the catch-all
             expect(response.headers.get("cache-control")).toBe("public, max-age=86400");
+            const modified = response.headers.get("last-modified");
+            const etag = response.headers.get("etag");
+            if (!modified || !etag) throw new Error("Missing file validators");
+            const original = await response.arrayBuffer();
+            const resume = (validator: string) =>
+                fetch(response.url, { headers: { range: "bytes=1-3", "if-range": validator } });
+            const partial = await resume(modified);
+            expect(partial.status).toBe(206);
+            expect(await partial.arrayBuffer()).toEqual(original.slice(1, 4));
+            expect(etag.startsWith("W/")).toBe(true);
+            const full = await resume(etag);
+            expect(full.status).toBe(200);
+            expect(full.headers.has("content-range")).toBe(false);
+            expect(await full.arrayBuffer()).toEqual(original);
         } finally {
             server.close();
         }
