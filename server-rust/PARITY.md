@@ -1320,6 +1320,9 @@ leaves during this interval, the final departure closes the LiveKit room immedia
 A queued deletion still runs if a replacement space only uses WebRTC. It is discarded
 if the replacement has already started opening a LiveKit room of the same name.
 Duplicate starts share the same result. A signed start webhook takes precedence over a late RPC error.
+If the end webhook arrives before start confirmation, the recorder receives a warning only
+if nobody requested a stop. The core test `a_recording_ending_before_start_confirmation_warns_only_without_a_stop_request`
+covers both outcomes.
 A failed stop restores the recording state for retry unless an end webhook already closed the session.
 LiveKit errors reporting a terminal status, regardless of case, leave the recording in the stopping
 state until the end webhook arrives.

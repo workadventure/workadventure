@@ -175,6 +175,7 @@ impl Space {
         let r = self.session.take_if(|r| r.session_id == session_id)?;
         self.publish_recording(sink);
         if r.status != RecordingStatus::Stopping
+            && !r.needs_stop_on_start()
             && let Some(m) = self.member(&r.recorder)
         {
             emit(sink, &[r.recorder.as_str()], SpaceEvent::RecordingUnexpectedlyStopped(m));

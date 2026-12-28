@@ -876,6 +876,22 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
 }
 
 #[test]
+fn a_recording_ending_before_start_confirmation_warns_only_without_a_stop_request() {
+    let (mut s, mut r, _clock) = bubble(&["a", "b"]);
+    for (session, cancelled) in [("cancelled", true), ("interrupted", false)] {
+        s.start_recording("a", session.into(), &mut r).unwrap().unwrap();
+        if cancelled {
+            assert_eq!(s.stop_recording("a", &mut r).unwrap(), None);
+        }
+        r.take();
+        s.webhook_ended(session, &mut r).unwrap();
+        assert_eq!(s.state().recording.status, wa_core::space_state::RecordingStatus::Idle);
+        let warned = r.take().contains(&(vec!["a".to_owned()], "RecordingUnexpectedlyStopped".to_owned()));
+        assert_eq!(warned, !cancelled, "{session}");
+    }
+}
+
+#[test]
 fn a_recording_cannot_start_where_nobody_publishes() {
     let f = FilterType::LiveStreamingUsers;
     let mut s = Space::new("s".into(), f, vec!["cameraState".into()], "i".into());
