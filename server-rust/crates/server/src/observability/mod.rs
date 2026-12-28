@@ -13,6 +13,8 @@ use crate::error::ErrorReport;
 mod redact;
 mod sanitize;
 mod sinks;
+mod transactions;
+pub(crate) use transactions::MapTransaction;
 
 pub use sanitize::sanitize_posthog_exception;
 pub use sinks::{OtlpSignal, OtlpTarget, PostHogConfig};
@@ -29,10 +31,17 @@ enum Service {
 
 struct QueueState {
     pending: VecDeque<(Service, ErrorReport)>,
+    map_transactions: Vec<Value>,
     seen: HashSet<Uuid>,
     seen_order: VecDeque<Uuid>,
     dropped: u64,
     backlog_flusher: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl QueueState {
+    fn ready(&self) -> bool {
+        self.pending.len() + self.map_transactions.len() >= FLUSH_AT
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +51,7 @@ pub struct Observability {
     posthog: Option<PostHogConfig>,
     sentry: Option<SentryConfig>,
     map_sentry: Option<SentryConfig>,
+    pub(crate) map_trace_rate: f64,
     pub otlp: Option<OtlpTarget>,
     http: reqwest::Client,
     environment: String,
@@ -60,6 +70,9 @@ impl Observability {
         }
         let sentry = SentryConfig::from_raw(raw, "SENTRY_DSN_PUSHER", "pusher");
         let map_sentry = SentryConfig::from_raw(raw, "SENTRY_DSN", "map-storage");
+        let map_trace_rate =
+            nonempty(raw, "SENTRY_TRACES_SAMPLE_RATE").as_deref().map(crate::config::js_number).unwrap_or(0.1);
+        let map_trace_rate = if (0.0..=1.0).contains(&map_trace_rate) { map_trace_rate } else { 0.0 };
         let otlp = OtlpTarget::from_raw(raw, posthog.as_ref());
         if raw.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT") && otlp.is_none() {
             tracing::warn!("OTLP export target disabled because its configuration is invalid");
@@ -80,6 +93,7 @@ impl Observability {
             posthog,
             sentry,
             map_sentry,
+            map_trace_rate,
             otlp,
             http,
             environment,
@@ -88,6 +102,7 @@ impl Observability {
             sample_rate,
             queue: Mutex::new(QueueState {
                 pending: VecDeque::new(),
+                map_transactions: Vec::new(),
                 seen: HashSet::new(),
                 seen_order: VecDeque::new(),
                 dropped: 0,
@@ -114,8 +129,18 @@ impl Observability {
         }
     }
 
+    pub(crate) fn capture_map_transaction(self: &Arc<Self>, event: Value) {
+        let mut queue = self.queue.lock();
+        // A burst of sampled requests must never evict error reports.
+        if queue.map_transactions.len() == MAX_PENDING_REPORTS {
+            queue.dropped = queue.dropped.saturating_add(1);
+            return;
+        }
+        queue.map_transactions.push(event);
+        self.schedule_flush(&mut queue);
+    }
+
     fn enqueue(self: &Arc<Self>, service: Service, report: ErrorReport) {
-        let runtime = tokio::runtime::Handle::try_current().ok();
         let mut queue = self.queue.lock();
         if !queue.seen.insert(report.id()) {
             return;
@@ -131,21 +156,24 @@ impl Observability {
             queue.dropped = queue.dropped.saturating_add(1);
         }
         queue.pending.push_back((service, report));
-        if queue.pending.len() >= FLUSH_AT
+        self.schedule_flush(&mut queue);
+    }
+
+    fn schedule_flush(self: &Arc<Self>, queue: &mut QueueState) {
+        if queue.ready()
             && queue.backlog_flusher.is_none()
-            && let Some(runtime) = runtime
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
             let observability = Arc::clone(self);
             queue.backlog_flusher = Some(runtime.spawn(async move { observability.flush_backlog().await }));
         }
-        drop(queue);
     }
 
     async fn flush_backlog(self: Arc<Self>) {
         loop {
             self.flush().await;
             let mut queue = self.queue.lock();
-            if queue.pending.len() >= FLUSH_AT {
+            if queue.ready() {
                 continue;
             }
             queue.backlog_flusher = None;
@@ -185,10 +213,10 @@ impl Observability {
 
     pub async fn flush(&self) {
         let _single_flight = self.flush_lock.lock().await;
-        let (reports, dropped) = {
+        let (reports, transactions, dropped) = {
             let mut queue = self.queue.lock();
             let reports = std::mem::take(&mut queue.pending);
-            (reports, std::mem::take(&mut queue.dropped))
+            (reports, std::mem::take(&mut queue.map_transactions), std::mem::take(&mut queue.dropped))
         };
         if dropped > 0 {
             tracing::warn!(dropped, "telemetry reports were dropped after reaching the queue limit");
@@ -201,7 +229,19 @@ impl Observability {
                 Service::MapStorage => maps.push_back(report),
             }
         }
-        tokio::join!(self.flush_pusher(pusher), self.flush_sentry(self.map_sentry.as_ref(), &maps));
+        tokio::join!(
+            self.flush_pusher(pusher),
+            self.flush_sentry(self.map_sentry.as_ref(), &maps),
+            self.flush_transactions(transactions)
+        );
+    }
+
+    async fn flush_transactions(&self, transactions: Vec<Value>) {
+        use futures_util::StreamExt;
+        let Some(sentry) = &self.map_sentry else { return };
+        futures_util::stream::iter(transactions)
+            .for_each_concurrent(8, |event| self.send_envelope(sentry, "transaction", event))
+            .await;
     }
 
     async fn flush_pusher(&self, reports: VecDeque<ErrorReport>) {
@@ -271,7 +311,7 @@ impl Observability {
         let timestamp = crate::clock::iso_now();
         let kind = redact::redact_diagnostic(&report.kind);
         let message = redact::redact_diagnostic(&report.message);
-        let mut event = json!({
+        let event = json!({
             "event_id": event_id,
             "timestamp": timestamp,
             "platform": "rust",
@@ -281,12 +321,17 @@ impl Observability {
             "exception": {"values": [{"type": kind, "value": message, "mechanism": {"type": "generic", "handled": true}}]},
             "tags": {"service": sentry.service, "entryPoint": report.entry_point}
         });
+        self.send_envelope(sentry, "event", event).await;
+    }
+
+    async fn send_envelope(&self, sentry: &SentryConfig, kind: &str, mut event: Value) {
         if let Some(environment) = &sentry.environment {
             event["environment"] = environment.as_str().into();
         }
         if let Some(release) = &sentry.release {
             event["release"] = release.as_str().into();
         }
+        let header = json!({"event_id":event["event_id"], "sent_at":crate::clock::iso_now()});
         let event = match serde_json::to_vec(&event) {
             Ok(event) => event,
             Err(error) => {
@@ -294,8 +339,7 @@ impl Observability {
                 return;
             }
         };
-        let header = json!({"event_id":event_id, "sent_at":timestamp});
-        let item = json!({"type":"event","content_type":"application/json","length":event.len()});
+        let item = json!({"type":kind,"content_type":"application/json","length":event.len()});
         let mut envelope = format!("{header}\n{item}\n").into_bytes();
         envelope.extend_from_slice(&event);
         let result = self
@@ -372,6 +416,21 @@ mod tests {
 
     fn raw(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
+    }
+
+    #[test]
+    fn sampled_map_traffic_cannot_evict_errors() {
+        let config = raw(&[("SENTRY_DSN", "http://maps@localhost/73")]);
+        let telemetry = std::sync::Arc::new(Observability::new(&config, reqwest::Client::new()));
+        assert_eq!(telemetry.map_trace_rate, 0.1);
+        telemetry.capture_map_error(super::ErrorReport::new("HttpError", "HTTP 500 response", "map-storage.http"));
+        for _ in 0..=super::MAX_PENDING_REPORTS {
+            telemetry.capture_map_transaction(serde_json::json!({}));
+        }
+        let queue = telemetry.queue.lock();
+        assert_eq!(queue.pending.len(), 1);
+        assert_eq!(queue.map_transactions.len(), super::MAX_PENDING_REPORTS);
+        assert_eq!(queue.dropped, 1);
     }
 
     #[test]

@@ -1453,7 +1453,13 @@ failure does not roll back the WAM write. Both destinations honor `SENTRY_ENVIRO
 and `SENTRY_RELEASE`. The integration tests check the JSON envelope header, event ID,
 payload byte count and isolation between collectors. The repository's `@sentry/core`
 parser also read five pusher and two map-storage events from the HTTP fixtures.
-Live ingestion and tracing remain unverified.
+With a map-storage DSN, `SENTRY_TRACES_SAMPLE_RATE` samples HTTP transactions independently
+of error reports. The default is 0.1. Zero or a value outside [0, 1] disables sampling.
+Health probes are excluded. Transactions measure time until the handler returns a response
+and identify the method and route template, omitting file names, query strings and headers.
+A separate queue holds up to 100 transactions. The loopback test
+`map_transactions_sample_routes_without_sending_private_request_data` checks envelope types,
+timing, trace IDs and isolation. Live ingestion and distributed tracing remain unverified.
 
 The first pending room snapshot counts toward shared memory usage. Its bytes alone do
 not classify a new player as a slow consumer. Viewport updates still use the normal

@@ -94,12 +94,16 @@ fn raw(pairs: &[(&str, String)]) -> Env {
 }
 
 fn sentry_event(envelope: &str) -> Value {
+    sentry_item(envelope, "event")
+}
+
+fn sentry_item(envelope: &str, kind: &str) -> Value {
     let mut lines = envelope.splitn(3, '\n');
     let header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     let item: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     let payload = lines.next().unwrap();
     assert!(header["sent_at"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(item["type"], "event");
+    assert_eq!(item["type"], kind);
     assert_eq!(item["length"], payload.len());
     let event: Value = serde_json::from_str(payload).unwrap();
     let id = header["event_id"].as_str().unwrap();
@@ -808,6 +812,59 @@ async fn sentry_redacts_report_kind_and_message_bypasses() {
 }
 
 #[tokio::test]
+async fn map_transactions_sample_routes_without_sending_private_request_data() {
+    let captures = Captures::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let sink = Router::new().fallback(capture).with_state(captures.clone());
+    tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+    for rate in ["0", "invalid", "1.1", "1"] {
+        let config = Config::load(raw(&[
+            ("SECRET_KEY", "test".into()),
+            ("SENTRY_DSN_PUSHER", format!("http://pusher@{address}/42")),
+            ("SENTRY_DSN", format!("http://maps@{address}/73")),
+            ("SENTRY_TRACES_SAMPLE_RATE", rate.into()),
+            ("SENTRY_RELEASE", "wa-123".into()),
+            ("PATH_PREFIX", "/storage".into()),
+        ]))
+        .unwrap();
+        let state = AppState::new(config);
+        let telemetry = state.observability.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/storage", listener.local_addr().unwrap());
+        let app = wa_server::map_storage::router(state);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        for path in ["ping", "health/live", "private-map.wam?secret=private-query", "upload-endpoint"] {
+            client.get(format!("{server}/{path}")).bearer_auth("private-token").send().await.unwrap();
+        }
+        telemetry.flush().await;
+        task.abort();
+        let received = std::mem::take(&mut *captures.0.lock().unwrap());
+        assert_eq!(received.len(), if rate == "1" { 2 } else { 0 }, "{rate}");
+        let mut routes = Vec::new();
+        for (path, body) in received {
+            assert_eq!(path, "/api/73/envelope/");
+            assert!(!body.contains("private-"));
+            let event = sentry_item(&body, "transaction");
+            assert_eq!(event["type"], "transaction");
+            assert_eq!(event["release"], "wa-123");
+            assert_eq!(event["tags"]["service"], "map-storage");
+            let trace = &event["contexts"]["trace"];
+            assert_eq!(trace["op"], "http.server");
+            assert_eq!(trace["trace_id"].as_str().unwrap().len(), 32);
+            assert_eq!(trace["span_id"].as_str().unwrap().len(), 16);
+            assert!(event["timestamp"].as_f64().unwrap() >= event["start_timestamp"].as_f64().unwrap());
+            routes.push(event["transaction"].as_str().unwrap().to_owned());
+        }
+        if rate == "1" {
+            routes.sort();
+            assert_eq!(routes, ["GET /storage/upload-endpoint", "GET /{*path}"]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn map_storage_failures_go_only_to_their_own_sentry_project() {
     let captures = Captures::default();
     let sink_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -825,6 +882,7 @@ async fn map_storage_failures_go_only_to_their_own_sentry_project() {
         ("SECRET_KEY", "test".into()),
         ("SENTRY_DSN_PUSHER", format!("http://pusher@{address}/42")),
         ("SENTRY_DSN", format!("http://maps@{address}/73")),
+        ("SENTRY_TRACES_SAMPLE_RATE", "0".into()),
         ("SENTRY_ENVIRONMENT", "staging".into()),
         ("SENTRY_RELEASE", "wa-123".into()),
         ("POSTHOG_API_KEY", "phc-test-project".into()),

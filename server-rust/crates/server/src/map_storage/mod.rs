@@ -731,14 +731,20 @@ async fn live(axum::extract::State(state): axum::extract::State<AppState>) -> Re
     "ok".into_response()
 }
 
-async fn capture_map_errors(
+async fn observe_map_request(
     axum::extract::State(telemetry): axum::extract::State<Arc<crate::observability::Observability>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let probe = matches!(request.uri().path(), "/ping" | "/health/live");
+    if matches!(request.uri().path(), "/ping" | "/health/live") {
+        return next.run(request).await;
+    }
+    let transaction = crate::observability::MapTransaction::start(&request, telemetry.map_trace_rate);
     let response = next.run(request).await;
-    if !probe && response.status().is_server_error() {
+    if let Some(transaction) = transaction {
+        telemetry.capture_map_transaction(transaction.finish(response.status()));
+    }
+    if response.status().is_server_error() {
         telemetry.capture_map_error(ErrorReport::new(
             "HttpError",
             format!("HTTP {} response", response.status().as_u16()),
@@ -767,7 +773,7 @@ pub fn router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(state.config.max_uncompressed_size.saturating_add(1024 * 1024)))
         .layer(middleware::from_fn(cors));
     let router = if state.observability.captures_map_errors() {
-        router.layer(middleware::from_fn_with_state(state.observability.clone(), capture_map_errors))
+        router.layer(middleware::from_fn_with_state(state.observability.clone(), observe_map_request))
     } else {
         router
     };
