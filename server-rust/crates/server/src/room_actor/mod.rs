@@ -14,7 +14,7 @@ use wa_core::room::{Clock, Event, JoinRequest, Room, Sink, UserId};
 use wa_core::social::{FollowMsg, Invitations};
 use wa_core::user::{AvatarTextures, DetailsChange};
 use wa_core::variables::{RoomVariables, VariableError, Writer};
-use wa_core::wam::{Edit, Editor, History, Wam};
+use wa_core::wam::{Edit, Editor, Wam};
 use wa_proto::messages as pb;
 
 use crate::AppState;
@@ -817,12 +817,8 @@ impl RoomActor {
             }
             return;
         }
-        let commands = self.map.as_mut().map_or_else(Vec::new, |m| {
-            m.history
-                .after(SystemClock.monotonic_ms(), session.info.last_command_id.as_deref())
-                .into_iter()
-                .cloned()
-                .collect()
+        let commands = self.map.as_ref().map_or_else(Vec::new, |m| {
+            m.history.lock().after(SystemClock.monotonic_ms(), session.info.last_command_id.as_deref())
         });
         session.push(wire::direct(pb::server_to_client_message::Message::RoomConnectedMessage(
             pb::RoomConnectedMessage {

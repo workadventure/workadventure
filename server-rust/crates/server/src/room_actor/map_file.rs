@@ -16,7 +16,7 @@ pub(super) struct MapFile {
     pub(super) generation: u64,
     /// Counts the changes to the WAM; each save carries it, so an older one never lands after a newer one.
     pub(super) revision: u64,
-    pub(super) history: History<pb::EditMapCommandMessage>,
+    pub(super) history: crate::map_storage::SharedHistory,
     pub(super) saves: tokio::sync::watch::Sender<Option<(u64, u64, Vec<u8>)>>,
     /// Waiting for the I/O in flight to finish, in order.
     pub(super) queue: VecDeque<Pending>,
@@ -83,7 +83,7 @@ impl Drop for MapFile {
         if let Some(mut slot) = self.slot.take() {
             *slot = Some(CachedMap {
                 wam: self.wam.take(),
-                history: std::mem::take(&mut self.history),
+                history: self.history.clone(),
                 generation: self.generation,
                 revision: self.revision,
             });
@@ -146,13 +146,13 @@ impl MapFile {
         let mut slot = slot.lock_owned().await;
         let cached = slot.take();
         let mut map = Self {
+            history: storage.map_history(&rel),
             rel,
             dir,
             storage: storage.clone(),
             wam: None,
             generation: 0,
             revision: 0,
-            history: History::default(),
             saves,
             queue: VecDeque::new(),
             io: JoinSet::new(),
@@ -165,10 +165,11 @@ impl MapFile {
         match cached {
             // Reuse only a copy that still matches the current physical-file revision.
             Some(c)
-                if c.generation == storage.generation(&map.rel) && c.revision == storage.latest_revision(&map.rel) =>
+                if Arc::ptr_eq(&c.history, &map.history)
+                    && c.generation == storage.generation(&map.rel)
+                    && c.revision == storage.latest_revision(&map.rel) =>
             {
                 map.wam = c.wam;
-                map.history = c.history;
                 map.generation = c.generation;
                 map.revision = c.revision;
             }
@@ -184,7 +185,6 @@ impl MapFile {
     pub(super) fn loaded(&mut self, generation: u64, revision: u64, wam: Option<Wam>) {
         self.generation = generation;
         self.wam = wam;
-        self.history.clear();
         self.revision = revision;
     }
 
@@ -523,9 +523,12 @@ impl MapFile {
                 claim.mark_listing_change();
             }
             claim.commit();
+        }
+        // Publish to reconnecting aliases before the save task can complete or roll back this revision.
+        self.history.lock().record(self.generation, SystemClock.monotonic_ms(), command.clone());
+        if wam_changed {
             self.saves.send_replace(Some((self.generation, self.revision, wam.to_json())));
         }
-        self.history.push(SystemClock.monotonic_ms(), command.id.clone(), command.clone());
         Ok(command)
     }
 

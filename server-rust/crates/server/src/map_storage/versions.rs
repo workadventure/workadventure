@@ -1,5 +1,8 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+use wa_core::wam::History;
+use wa_proto::messages::EditMapCommandMessage;
 
 use super::Storage;
 
@@ -12,10 +15,59 @@ pub(super) struct RevisionState {
     pub(super) listing_revision: Option<u64>,
 }
 
+/// Room URL locks are independent, but all aliases of a physical WAM share a replay cursor.
+/// Only open rooms and their bounded idle slots keep this queue alive.
+pub struct MapHistory {
+    generation: u64,
+    commands: History<EditMapCommandMessage>,
+}
+
+impl MapHistory {
+    pub(crate) fn record(&mut self, generation: u64, now: u64, command: EditMapCommandMessage) {
+        if generation == self.generation {
+            self.commands.push(now, command.id.clone(), command);
+        }
+    }
+
+    pub(crate) fn after(&mut self, now: u64, known: Option<&str>) -> Vec<EditMapCommandMessage> {
+        self.commands.after(now, known).into_iter().cloned().collect()
+    }
+}
+
+pub type SharedHistory = Arc<parking_lot::Mutex<MapHistory>>;
+
 #[derive(Default)]
 pub(super) struct Versions {
     pub(super) generations: HashMap<String, u64>,
     pub(super) revisions: HashMap<String, RevisionState>,
+    histories: HashMap<String, Weak<parking_lot::Mutex<MapHistory>>>,
+}
+
+impl Versions {
+    pub(super) fn reset_history(&self, key: &str) {
+        if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
+            let mut history = history.lock();
+            history.generation = self.generations.get(key).copied().unwrap_or(0);
+            history.commands.clear();
+        }
+    }
+}
+
+impl Storage {
+    pub(crate) fn map_history(&self, rel: &str) -> SharedHistory {
+        let key = rel.trim_start_matches('/');
+        let mut versions = self.versions.lock();
+        if let Some(history) = versions.histories.get(key).and_then(Weak::upgrade) {
+            return history;
+        }
+        if versions.histories.len() >= super::MAX_CACHED_MAP_SLOTS {
+            versions.histories.retain(|_, history| history.strong_count() > 0);
+        }
+        let generation = *versions.generations.entry(key.to_owned()).or_default();
+        let history = Arc::new(parking_lot::Mutex::new(MapHistory { generation, commands: History::default() }));
+        versions.histories.insert(key.to_owned(), Arc::downgrade(&history));
+        history
+    }
 }
 
 /// A revision reserved for one WAM edit. Dropping an uncommitted claim releases it.

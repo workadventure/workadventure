@@ -15,6 +15,7 @@ mod versions;
 
 use objects::Objects;
 pub(crate) use versions::RevisionClaim;
+pub use versions::SharedHistory;
 use versions::Versions;
 
 use std::path::{Component, Path, PathBuf};
@@ -28,8 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use dashmap::DashMap;
-use wa_core::wam::{History, Wam};
-use wa_proto::messages as pb;
+use wa_core::wam::Wam;
 
 use crate::AppState;
 use crate::room_actor::RoomCmd;
@@ -42,7 +42,7 @@ pub(crate) type Refusal = (StatusCode, String);
 /// arriving just after the last one left still gets the recent edits.
 pub struct CachedMap {
     pub wam: Option<Wam>,
-    pub history: History<pb::EditMapCommandMessage>,
+    pub history: SharedHistory,
     pub generation: u64,
     pub revision: u64,
 }
@@ -242,6 +242,7 @@ impl Storage {
                     if state.claimed == revision {
                         state.claimed = state.written;
                         state.listing_revision = None;
+                        versions.reset_history(rel.trim_start_matches('/'));
                     }
                     false
                 }
@@ -422,6 +423,7 @@ impl Storage {
         let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
         for rel in &changed {
             *versions.generations.get_mut(rel).expect("generation key exists") += 1;
+            versions.reset_history(rel);
             if let Some(state) = versions.revisions.get_mut(rel) {
                 state.claimed = state.written;
                 state.listing_revision = None;
@@ -800,6 +802,32 @@ mod tests {
     }
 
     #[test]
+    fn replay_is_scoped_to_the_physical_tenant_file_and_its_generation() {
+        let storage = Storage::new(".");
+        let key = "team.test/maps/a.wam";
+        let history = storage.map_history(key);
+        let alias = storage.map_history("/team.test/maps/a.wam");
+        let other = storage.map_history("other.test/maps/a.wam");
+        let command = |id: &str| wa_proto::messages::EditMapCommandMessage { id: id.into(), ..Default::default() };
+        history.lock().record(0, 10, command("base"));
+        assert_eq!(alias.lock().after(20, None), [command("base")]);
+        assert!(other.lock().after(20, None).is_empty());
+        other.lock().record(0, 21, command("other"));
+
+        storage.invalidate(&[key]);
+        history.lock().record(0, 30, command("stale"));
+        assert!(alias.lock().after(31, None).is_empty());
+        alias.lock().record(1, 40, command("replacement"));
+        assert_eq!(history.lock().after(41, None), [command("replacement")]);
+        assert_eq!(other.lock().after(41, None), [command("other")]);
+
+        let weak = Arc::downgrade(&alias);
+        drop(history);
+        drop(alias);
+        assert!(weak.upgrade().is_none(), "the index must release history when all slots are evicted");
+    }
+
+    #[test]
     fn map_slots_use_lock_identity_not_storage_path() {
         let storage = Storage::new(".");
         let path_lock = MapLock::Path("maps/t.wam".into());
@@ -835,7 +863,10 @@ mod tests {
         let edit = storage.claim(key, generation, 0).unwrap();
         edit.mark_listing_change();
         edit.commit();
+        let history = storage.map_history(key);
+        history.lock().record(generation, 1, Default::default());
         assert!(!storage.save(key, generation, 1, vec![]).await);
+        assert!(history.lock().after(2, None).is_empty());
         assert_eq!(storage.latest_revision(key), 0);
         let guard = storage.reserve_patch(key).unwrap();
         assert!(storage.claim(key, generation, 1).is_none());

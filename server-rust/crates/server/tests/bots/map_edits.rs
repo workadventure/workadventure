@@ -577,14 +577,18 @@ async fn same_url_reopen_uses_cached_wam_while_its_save_is_pending() {
     ])
     .await;
     let (mut alice, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let alias = "http://play.test/~/maps/t.wam?tenant=one";
+    let (observer, _) = bot(&server, alias, "Observer", 3000, 3000).await;
     let held = state.storage.hold_writes().await;
 
     let area = pb::CreateAreaMessage { id: "area-cache".into(), width: 32, height: 32, ..Default::default() };
     alice.send(edit("cmd-cache", E::CreateAreaMessage(area))).await.unwrap();
-    inbox
-        .expect(WAIT, |message| edit_echo(message).filter(|command| command.id == "cmd-cache").map(|_| ()))
+    let echoed = inbox
+        .expect(WAIT, |message| edit_echo(message).filter(|command| command.id == "cmd-cache").cloned())
         .await
         .unwrap();
+    assert_eq!(replay_edits(&server, alias, None).await, [echoed]);
+    observer.close().await;
     alice.close().await;
     tokio::time::timeout(WAIT, async {
         while state.rooms.get(room).is_some() {
@@ -681,6 +685,8 @@ async fn stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file() {
         .await
         .unwrap();
     assert_eq!(retry_result, Ok(()), "a stale room should accept an edit after reloading the shared WAM");
+    let replay = replay_edits(&server, "http://play.test/~/maps/t.wam", Some("cmd-base-area")).await;
+    assert_eq!(replay.iter().map(|command| command.id.as_str()).collect::<Vec<_>>(), ["cmd-same-room-retry"]);
 
     tokio::time::timeout(WAIT, async {
         loop {
