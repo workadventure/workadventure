@@ -47,6 +47,16 @@ describe("PlayerVariables", () => {
         return expire === undefined ? undefined : (expire - NOW) / 1000;
     }
 
+    it("keeps guest state in memory without loading or writing account data", async () => {
+        const repository = { loadVariables: vi.fn(), saveVariable: vi.fn() };
+        const guest = new PlayerVariables("user", "room", "world", repository, false);
+        await guest.load();
+        await guest.saveWorldVariable("score", "7", true, undefined, true);
+        expect(guest.getVariable("score")?.value).toBe("7");
+        expect(repository.loadVariables).not.toHaveBeenCalled();
+        expect(repository.saveVariable).not.toHaveBeenCalled();
+    });
+
     it("reveals the world value again after deleting a private room override", async () => {
         const saveVariable = vi.fn<PlayersVariablesRepositoryInterface["saveVariable"]>().mockResolvedValue();
         const variables = new PlayerVariables(

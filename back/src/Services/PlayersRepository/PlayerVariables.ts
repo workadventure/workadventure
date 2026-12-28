@@ -26,11 +26,24 @@ export class PlayerVariables {
     }
 
     public async load(): Promise<void> {
+        this.allVariables = undefined;
+        if (!this.isLogged) {
+            this.roomVariables = new Map();
+            this.worldVariables = this.worldKey ? new Map() : undefined;
+            return;
+        }
         [this.roomVariables, this.worldVariables] = await Promise.all([
             this.repository.loadVariables(this.roomKey),
             this.worldKey ? this.repository.loadVariables(this.worldKey) : undefined,
         ]);
-        this.allVariables = undefined;
+    }
+
+    public getVariable(name: string): VariableWithScope | undefined {
+        return this.roomVariables.get(name) ?? this.worldVariables?.get(name);
+    }
+
+    public overridesWorld(name: string): boolean {
+        return this.worldVariables !== undefined && this.roomVariables.has(name);
     }
 
     public getVariables(): Map<string, VariableWithScope> {

@@ -7,17 +7,17 @@ import type {
     PusherToBackMessage,
     SayMessage,
     ServerToClientMessage,
-    SetPlayerDetailsMessage,
     SetPlayerVariableMessage,
     SubMessage,
 } from "@workadventure/messages";
-import { AvailabilityStatus, SetPlayerVariableMessage_Scope } from "@workadventure/messages";
+import { AvailabilityStatus, SetPlayerDetailsMessage, SetPlayerVariableMessage_Scope } from "@workadventure/messages";
 import type { Movable } from "@workadventure/shared-utils";
 import { Subject } from "rxjs";
 import type { PositionNotifier } from "../Model/PositionNotifier";
 import type { Zone } from "../Model/Zone";
 import { PlayerVariables } from "../Services/PlayersRepository/PlayerVariables";
 import { getPlayersVariablesRepository } from "../Services/PlayersRepository/PlayersVariablesRepository";
+import { VoidPlayersVariablesRepository } from "../Services/PlayersRepository/VoidPlayersVariablesRepository";
 import type { BrothersFinder } from "./BrothersFinder";
 import type { CustomJsonReplacerInterface } from "./CustomJsonReplacerInterface";
 import type { Group } from "./Group";
@@ -99,7 +99,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
         sayMessage?: SayMessage,
         tabId?: string,
     ): Promise<User> {
-        const playersVariablesRepository = await getPlayersVariablesRepository();
+        const playersVariablesRepository = isLogged
+            ? await getPlayersVariablesRepository()
+            : new VoidPlayersVariablesRepository();
         const variables = new PlayerVariables(uuid, roomUrl, roomGroup, playersVariablesRepository, isLogged);
         await variables.load();
 
@@ -258,44 +260,19 @@ export class User implements Movable, CustomJsonReplacerInterface {
             this.chatID = details.chatID;
         }
 
-        const setVariable = details.setVariable;
-        if (setVariable) {
-            const scope = setVariable.scope;
-            if (scope === SetPlayerVariableMessage_Scope.WORLD) {
-                this.variables
-                    .saveWorldVariable(
-                        setVariable.name,
-                        setVariable.value,
-                        setVariable.public,
-                        setVariable.ttl,
-                        setVariable.persist,
-                    )
-                    .catch((e) => {
-                        console.error("An error occurred while saving world variable: ", e);
-                        Sentry.captureException(e);
-                    });
-
-                this.updateDataUserSameUUID(setVariable, details);
-            } else if (scope === SetPlayerVariableMessage_Scope.ROOM) {
-                this.variables
-                    .saveRoomVariable(
-                        setVariable.name,
-                        setVariable.value,
-                        setVariable.public,
-                        setVariable.ttl,
-                        setVariable.persist,
-                    )
-                    .catch((e) => {
-                        console.error("An error occurred while saving room variable: ", e);
-                        Sentry.captureException(e);
-                    });
-
-                this.updateDataUserSameUUID(setVariable, details);
-            } else if (scope === SetPlayerVariableMessage_Scope.UNRECOGNIZED) {
-                console.warn("Unrecognized scope for SetPlayerVariableMessage");
-            } else {
-                const _exhaustiveCheck: never = scope;
-            }
+        if (details.setVariable) {
+            const setVariable = this.updatePlayerVariable(details.setVariable);
+            if (
+                !setVariable &&
+                details.outlineColor === undefined &&
+                !details.removeOutlineColor &&
+                details.showVoiceIndicator === undefined &&
+                !details.availabilityStatus &&
+                details.chatID === undefined &&
+                !details.sayMessage
+            )
+                return;
+            details = { ...details, setVariable };
         }
 
         const sayMessage = details.sayMessage;
@@ -314,43 +291,71 @@ export class User implements Movable, CustomJsonReplacerInterface {
         return this.variables;
     }
 
-    private updateDataUserSameUUID(
-        setVariable: SetPlayerVariableMessage,
-        details: SetPlayerDetailsMessage | undefined,
-    ) {
-        // Very special case: if we are updating a player variable AND if if the variable is persisted, we must also
-        // update the variable of all other users with the same UUID!
-        if (setVariable.persist) {
-            // Let's have a look at all other users sharing the same UUID
-            const brothers = this.brothersFinder.getBrothers(this);
-
-            for (const brother of brothers) {
-                brother.variables
-                    .saveRoomVariable(
-                        setVariable.name,
-                        setVariable.value,
-                        setVariable.public,
-                        setVariable.ttl,
-                        // We don't need to persist this for every player as this will write in the same place in DB.
-                        false,
-                    )
-                    .catch((e) => {
-                        console.error("An error occurred while saving room variable for a user with same UUID: ", e);
-                        Sentry.captureException(e);
-                    });
-
-                // Let's dispatch the message to the user.
-                brother.emitInBatch({
-                    message: {
-                        $case: "playerDetailsUpdatedMessage",
-                        playerDetailsUpdatedMessage: {
-                            userId: brother.id,
-                            details,
-                        },
-                    },
-                });
+    private updatePlayerVariable(update: SetPlayerVariableMessage): SetPlayerVariableMessage | undefined {
+        if (
+            update.scope !== SetPlayerVariableMessage_Scope.ROOM &&
+            update.scope !== SetPlayerVariableMessage_Scope.WORLD
+        ) {
+            console.warn("Unrecognized scope for SetPlayerVariableMessage");
+            return undefined;
+        }
+        const siblings = update.persist
+            ? [...this.brothersFinder.getBrothers(this)].filter((tab) => tab.isLogged === this.isLogged)
+            : [];
+        const visible = this.applyVariable(update, { author: true, notifyOwner: siblings.length > 0 });
+        for (const tab of siblings) {
+            const setVariable = tab.applyVariable(update, { author: false, notifyOwner: true });
+            if (setVariable) {
+                tab.positionNotifier.updatePlayerDetails(tab, SetPlayerDetailsMessage.fromPartial({ setVariable }));
             }
         }
+        return visible;
+    }
+
+    private applyVariable(
+        update: SetPlayerVariableMessage,
+        { author, notifyOwner }: { author: boolean; notifyOwner: boolean },
+    ): SetPlayerVariableMessage | undefined {
+        const { name, value, scope, ttl } = update;
+        const world = scope === SetPlayerVariableMessage_Scope.WORLD;
+        const wasPublic = this.variables.getVariable(name)?.isPublic;
+        const persist = author && update.persist;
+        // The local state changes synchronously. Only the author writes to Redis.
+        const write = world
+            ? this.variables.saveWorldVariable(name, value, update.public, ttl, persist)
+            : this.variables.saveRoomVariable(name, value, update.public, ttl, persist);
+        write.catch((error: unknown) => Sentry.captureException(error));
+
+        const hidden = world && this.variables.overridesWorld(name);
+        const current = this.variables.getVariable(name);
+        const restored = !world && value === "" && current !== undefined;
+        const effective =
+            current && (hidden || restored)
+                ? {
+                      name,
+                      value: current.value,
+                      public: current.isPublic,
+                      scope: hidden ? SetPlayerVariableMessage_Scope.ROOM : SetPlayerVariableMessage_Scope.WORLD,
+                      persist: false,
+                      ttl: undefined,
+                  }
+                : update;
+        if ((notifyOwner && !hidden) || (author && (hidden || restored))) {
+            this.emitInBatch({
+                message: {
+                    $case: "playerDetailsUpdatedMessage",
+                    playerDetailsUpdatedMessage: {
+                        userId: this.id,
+                        details: SetPlayerDetailsMessage.fromPartial({ setVariable: effective }),
+                    },
+                },
+            });
+        }
+
+        if (hidden) return undefined;
+        if (current?.isPublic) return effective;
+        if (!wasPublic) return undefined;
+        return { ...update, value: "", public: true, persist: false, ttl: undefined };
     }
 
     public customJsonReplacer(key: unknown, value: unknown): string | undefined {
