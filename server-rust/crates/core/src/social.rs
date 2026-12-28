@@ -129,15 +129,14 @@ pub struct Invitations {
 }
 
 impl Invitations {
-    /// Whether a non-admin sending one more is over the limit (more than 3 to that receiver, or more than 50 in
-    /// all, in the last 10 minutes, this one not counted); if not, it is counted.
+    /// Count only accepted sends. Match InviteManager's limits across all tabs in the room.
     pub fn try_send(&mut self, now_ms: u64, sender: &str, receiver: &str) -> bool {
         let log = self.sent.entry(sender.to_owned()).or_default();
-        while log.front().is_some_and(|(at, _)| now_ms.saturating_sub(*at) > INVITATION_WINDOW_MS) {
+        while log.front().is_some_and(|(at, _)| now_ms.saturating_sub(*at) >= INVITATION_WINDOW_MS) {
             log.pop_front();
         }
         let to_one = log.iter().filter(|(_, r)| r == receiver).count();
-        if to_one > INVITATIONS_TO_ONE || log.len() > INVITATIONS_IN_ALL {
+        if to_one >= INVITATIONS_TO_ONE || log.len() >= INVITATIONS_IN_ALL {
             return false;
         }
         log.push_back((now_ms, receiver.to_owned()));
@@ -202,19 +201,27 @@ mod tests {
     }
 
     #[test]
-    fn the_fifth_invitation_to_the_same_person_within_ten_minutes_is_refused() {
-        let mut i = Invitations::default();
-        for n in 0..4 {
-            assert!(i.try_send(n * 1000, "alice", "bob"), "invitation {n}");
+    fn invitation_quota_expires_at_exactly_ten_minutes() {
+        let mut invitations = Invitations::default();
+        for t in 0..3 {
+            assert!(invitations.try_send(t, "alice", "bob"));
         }
-        assert!(!i.try_send(5000, "alice", "bob"));
-        assert!(i.try_send(5000, "alice", "carol"));
-        // Ten minutes later the old ones no longer count; an accepted one clears everything.
-        assert!(i.try_send(INVITATION_WINDOW_MS + 3001, "alice", "bob"));
-        for n in 0..10 {
-            i.try_send(INVITATION_WINDOW_MS + 4000 + n, "alice", "bob");
+        assert!(!invitations.try_send(INVITATION_WINDOW_MS - 1, "alice", "bob"));
+        assert!(invitations.try_send(INVITATION_WINDOW_MS - 1, "alice", "carol"));
+        assert!(invitations.try_send(INVITATION_WINDOW_MS, "alice", "bob"));
+        assert!(!invitations.try_send(INVITATION_WINDOW_MS, "alice", "bob"));
+        invitations.clear("alice");
+        assert!(invitations.try_send(INVITATION_WINDOW_MS, "alice", "bob"));
+    }
+
+    #[test]
+    fn invitation_quota_counts_fifty_total_across_recipients_per_sender() {
+        let mut invitations = Invitations::default();
+        for n in 0..50 {
+            assert!(invitations.try_send(0, "alice", &n.to_string()));
         }
-        i.clear("alice");
-        assert!(i.try_send(INVITATION_WINDOW_MS + 5000, "alice", "bob"));
+        assert!(!invitations.try_send(1, "alice", "another"));
+        assert!(invitations.try_send(1, "bob", "another"));
+        assert!(invitations.try_send(INVITATION_WINDOW_MS, "alice", "another"));
     }
 }

@@ -75,8 +75,13 @@ impl RoomActor {
                 }
             }
             Social::InvitationResponse(m) => {
+                let requesters = self.room.ids_of(&m.request_sender_user_uuid);
+                if requesters.is_empty() {
+                    // A late response must not dismiss a newer invitation in the responder's other tabs.
+                    return;
+                }
                 let responder_name = self.room.user(me).map(|u| u.profile.name.clone()).unwrap_or_default();
-                for to in self.room.ids_of(&m.request_sender_user_uuid).into_iter().filter(|u| *u != me) {
+                for to in requesters.into_iter().filter(|u| *u != me) {
                     let received = pb::MeetingInvitationResponseReceivedMessage {
                         accepted: m.accept,
                         responder_name: responder_name.clone(),

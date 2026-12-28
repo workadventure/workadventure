@@ -220,7 +220,7 @@ async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes
         .unwrap();
     assert_eq!(emote, (b, "👋".to_owned()));
 
-    // Invitations: the fifth one to the same person within ten minutes is refused.
+    // Invitations: the fourth one to the same person within ten minutes is refused.
     let bob_uuid = ia
         .seen()
         .iter()
@@ -229,7 +229,7 @@ async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes
             _ => None,
         })
         .unwrap();
-    for _ in 0..4 {
+    for _ in 0..3 {
         alice
             .send(M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
                 receiver_user_uuid: bob_uuid.clone(),
@@ -886,4 +886,101 @@ async fn the_last_player_can_leave_while_persistent_writes_wait_for_a_map_reload
     let score = bob.joined.variable.iter().find(|v| v.name == "score").unwrap();
     assert_eq!(score.value, "2");
     let _: usize = redis.del(&room).await.unwrap();
+}
+
+#[tokio::test]
+async fn stale_invitation_responses_leave_the_other_tab_open() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::jwt::{Claims, create};
+    let (server, _) = start_with(&[("SECRET_KEY", "test")]).await;
+    let room = "http://play.test/_/global/maps.test/invitations.json";
+    let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
+    let (mut sender, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut bob, _inbox) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "b", "2").await;
+    let (_other, mut sibling) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
+    let request = || {
+        M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
+            receiver_user_uuid: "bob".into(),
+            receiver_user_id: None,
+        })
+    };
+    sender.send(request()).await.unwrap();
+    sibling
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(_))).then_some(()))
+        .await
+        .unwrap();
+    sibling.clear();
+    let response = |sender: &str| {
+        M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
+            request_sender_user_uuid: sender.into(),
+            accept: true,
+        })
+    };
+    bob.send(response("departed")).await.unwrap();
+    // A later message from the same socket marks the end of processing the stale response.
+    bob.send(request()).await.unwrap();
+    let still_open = sibling
+        .expect(WAIT, |m| match m {
+            Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_)) => Some(false),
+            Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(r)) if r.sender_user_uuid == "bob" => Some(true),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert!(still_open);
+    bob.send(response("alice")).await.unwrap();
+    sibling
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_))).then_some(()))
+        .await
+        .unwrap();
+    replies
+        .expect(WAIT, |m| {
+            matches!(m, Incoming::Top(Top::MeetingInvitationResponseReceivedMessage(r))
+            if r.accepted && r.responder_name == "Bob")
+            .then_some(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::jwt::{Claims, create};
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/invitations.json";
+    let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
+    let (mut first, _inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut second, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "b", "2").await;
+    let (mut bob, mut invites) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
+    let request = || {
+        M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
+            receiver_user_uuid: "bob".into(),
+            receiver_user_id: None,
+        })
+    };
+    let received =
+        |m: &Incoming| matches!(m, Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(_))).then_some(());
+    for _ in 0..3 {
+        first.send(request()).await.unwrap();
+        invites.expect(WAIT, received).await.unwrap();
+        invites.clear();
+    }
+    second.send(request()).await.unwrap();
+    replies
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestTooHighMessage(_))).then_some(()))
+        .await
+        .unwrap();
+    bob.send(M::MeetingInvitationResponseMessage(pb::MeetingInvitationResponseMessage {
+        request_sender_user_uuid: "alice".into(),
+        accept: true,
+    }))
+    .await
+    .unwrap();
+    replies
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationResponseReceivedMessage(_))).then_some(()))
+        .await
+        .unwrap();
+    second.send(request()).await.unwrap();
+    invites.expect(WAIT, received).await.unwrap();
 }
