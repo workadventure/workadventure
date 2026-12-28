@@ -1757,6 +1757,39 @@ async fn map_json_uses_the_declared_charset_and_rejects_truncated_writes() {
 }
 
 #[tokio::test]
+async fn invalid_patch_paths_leave_the_entire_wam_unchanged() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("wa-patch-path-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("floor.wam");
+    let mut map = wa_core::wam::Wam::fresh("./floor.tmj", b"{}").into_document();
+    map["vendor"] = json!({"items":[{"id":"one"},{"id":"two"}]});
+    let original = map.to_string();
+    std::fs::write(&file, &original).unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let client = reqwest::Client::new();
+    for invalid in [
+        json!({"op":"move","from":"/vendor/items/0","path":"/vendor/items/0/child"}),
+        json!({"op":"remove","path":"/vendor/items/01"}),
+        json!({"op":"add","path":"/vendor/items/+1","value":{}}),
+        json!({"op":"add","path":"/vendor/bad~2key","value":true}),
+        json!({"op":"copy","from":"/vendor/bad~key","path":"/vendor/copy"}),
+    ] {
+        let ops = json!([{"op":"add","path":"/vendor/bad~0key","value":true},invalid]);
+        let response = client.patch(format!("{maps}/floor.wam")).bearer_auth("t").json(&ops).send().await.unwrap();
+        assert_eq!(response.status(), 400, "{ops}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn patch_initializes_empty_vendor_data_and_keeps_existing_fields() {
     use serde_json::json;
     let dir = std::env::temp_dir().join(format!("wa-vendor-{}", uuid::Uuid::new_v4()));

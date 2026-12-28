@@ -45,7 +45,7 @@ fn generate(old: &Value, new: &Value, path: &mut String, ops: &mut Vec<Value>) {
             {
                 generate(old_value, new_value, path, ops);
             }
-            Some(new_value) if *old_value != new_value => {
+            Some(new_value) if !wa_core::json::equal(old_value, new_value) => {
                 ops.push(json!({"op": "replace", "path": path.as_str(), "value": new_value}));
             }
             Some(_) => {}
@@ -68,6 +68,16 @@ fn generate(old: &Value, new: &Value, path: &mut String, ops: &mut Vec<Value>) {
     }
 }
 
+fn pointer<'a>(op: &'a Value, field: &str) -> Result<&'a str, String> {
+    let path = op[field].as_str().ok_or_else(|| format!("Operation without a {field}"))?;
+    if (!path.is_empty() && !path.starts_with('/'))
+        || path.split('~').skip(1).any(|suffix| !suffix.starts_with(['0', '1']))
+    {
+        return Err(format!("Invalid JSON pointer {path:?}"));
+    }
+    Ok(path)
+}
+
 fn unescape(token: &str) -> String {
     token.replace("~1", "/").replace("~0", "~")
 }
@@ -81,6 +91,8 @@ fn split(path: &str) -> Result<(&str, String), String> {
 fn index(token: &str, len: usize, insert: bool) -> Result<usize, String> {
     let i = if insert && token == "-" {
         len
+    } else if token.starts_with('+') || (token.starts_with('0') && token.len() > 1) {
+        return Err(format!("Invalid array index {token:?}"));
     } else {
         token.parse().map_err(|_| format!("Invalid array index {token:?}"))?
     };
@@ -128,8 +140,7 @@ fn add(doc: &mut Value, path: &str, value: Value) -> Result<(), String> {
 /// Applies the operations in order: add, remove, replace, move, copy, test.
 pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
     for op in ops {
-        let path = op["path"].as_str().ok_or("Operation without a path")?;
-        let from = || op["from"].as_str().ok_or_else(|| "Operation without a from".to_owned());
+        let path = pointer(op, "path")?;
         let value = || op.get("value").cloned().ok_or_else(|| "Operation without a value".to_owned());
         match op["op"].as_str() {
             Some("add") => add(doc, path, value()?)?,
@@ -141,11 +152,20 @@ pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
                 *target = value()?;
             }
             Some("move") => {
-                let moved = remove(doc, from()?)?;
+                let from = pointer(op, "from")?;
+                // Removing an array element first would make its sibling occupy the source path.
+                if path.strip_prefix(from).is_some_and(|suffix| suffix.starts_with('/')) {
+                    return Err(format!("Cannot move {from:?} into its own descendant"));
+                }
+                if from == path && doc.pointer(from).is_some() {
+                    continue;
+                }
+                let moved = remove(doc, from)?;
                 add(doc, path, moved)?;
             }
             Some("copy") => {
-                let copied = doc.pointer(from()?).cloned().ok_or_else(|| format!("No value at {path}"))?;
+                let from = pointer(op, "from")?;
+                let copied = doc.pointer(from).cloned().ok_or_else(|| format!("No value at {from}"))?;
                 add(doc, path, copied)?;
             }
             Some("test") => {
@@ -186,6 +206,28 @@ mod tests {
             apply(&mut doc, &ops).unwrap();
             assert_eq!(doc, b, "{ops:?}");
         }
+    }
+
+    #[test]
+    fn moves_compare_pointer_segments_and_preserve_order_on_a_no_op() {
+        let mut doc = json!({"a":1,"ab":{},"01":2,"+1":3,"~/":4});
+        let original = doc.to_string();
+        let moving = |from: &str, path: &str| json!({"op":"move","from":from,"path":path});
+        apply(&mut doc, &[moving("/a", "/a")]).unwrap();
+        assert_eq!(doc.to_string(), original);
+        for invalid in [moving("/missing", "/missing"), moving("", "/a"), moving("/~0~1", "/~0~1/child")] {
+            assert!(apply(&mut doc, &[invalid]).is_err());
+            assert_eq!(doc.to_string(), original);
+        }
+        apply(&mut doc, &[moving("/a", "/ab/a"), moving("/01", "/+1"), moving("/~0~1", "/ab/")]).unwrap();
+        assert_eq!(doc, json!({"ab":{"a":1,"":4},"+1":2}));
+    }
+
+    #[test]
+    fn state_diffs_skip_equivalent_numbers_but_keep_exact_integer_changes() {
+        let before = json!({"points":[1, -0.0], "id":9_007_199_254_740_993_u64});
+        let after = json!({"points":[1.0, 0], "id":9_007_199_254_740_992.0});
+        assert_eq!(diff(&before, &after), vec![json!({"op":"replace","path":"/id","value":after["id"]})]);
     }
 
     #[test]

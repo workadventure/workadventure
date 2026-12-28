@@ -7,7 +7,6 @@ import type { LimitFunction } from "p-limit";
 import pLimit from "p-limit";
 import ZipStream from "zip-stream";
 import { type File, type CentralDirectory, Open as UnzipperOpen } from "unzipper";
-import jsonpatch from "fast-json-patch";
 import type { Operation } from "fast-json-patch";
 import type { OrganizedErrors } from "@workadventure/map-editor/src/GameMap/MapValidator";
 import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
@@ -30,6 +29,7 @@ import {
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
+import { applyWamPatch } from "./WamPatch";
 import { deleteMaps } from "./MapDeletion";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
@@ -492,22 +492,9 @@ export class UploadController {
                         return;
                     }
 
-                    // `validateOperation = true` makes fast-json-patch validate every operation
-                    // and refuse to resolve a JSON Pointer through an inherited (prototype)
-                    // property, so a patch cannot reach shared, process-wide state instead of the
-                    // map document. `mutateDocument = false` returns a fresh document and leaves
-                    // `content` untouched; prototype modifications are banned by default.
-                    // The operations are entirely client-supplied, so any failure applying them
-                    // (a JsonPatchError, or the prototype-ban TypeError) is a bad request, not a
-                    // server error.
                     let patchedContent: typeof content;
                     try {
-                        patchedContent = jsonpatch.applyPatch(
-                            content,
-                            operations as Operation[],
-                            true,
-                            false,
-                        ).newDocument;
+                        patchedContent = applyWamPatch(content, operations as Operation[]);
                     } catch (e) {
                         console.error(`[${new Date().toISOString()}] Failed to apply patch on WAM file:`, e);
                         res.status(400).json({

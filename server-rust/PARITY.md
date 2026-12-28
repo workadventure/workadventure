@@ -1283,6 +1283,12 @@ each case and keep the stored map unchanged.
 
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
+Both servers reject malformed JSON Pointer escapes, noncanonical array indices and moves
+into a descendant of the source. A failed operation leaves earlier operations in the
+same request unsaved. Moving a key to itself preserves its position. See
+`invalid_patch_paths_leave_the_entire_wam_unchanged` and
+`map-storage/src/Upload/tests/PatchValidation.test.ts`.
+
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
 For an existing area, the sender, peers and reconnecting clients receive the stored properties, including
 server-managed Matrix room IDs. An area rename uses the saved room ID before calling Matrix, even
