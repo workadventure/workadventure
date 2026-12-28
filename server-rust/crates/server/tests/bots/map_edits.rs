@@ -1587,6 +1587,52 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
 }
 
 #[tokio::test]
+async fn invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors() {
+    let dir = std::env::temp_dir().join(format!("wa-map-entities-{}", uuid::Uuid::new_v4()));
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
+    map["properties"] = serde_json::json!([{"type":"class","name":"entities","value":[{},null]}]);
+    let before = state.storage.generation("scene.tmj");
+    let put = http.put(format!("{maps}/scene.tmj")).bearer_auth("t").json(&map).send().await.unwrap();
+    assert_eq!(put.status(), 400);
+    let errors = put.json::<serde_json::Value>().await.unwrap();
+    let details = errors["entities"][0]["details"].as_str().unwrap();
+    assert_eq!(
+        details,
+        concat!(
+            r#"For field "0.id": Required,For field "0.x": Required,For field "0.y": Required,"#,
+            r#"For field "0.prefab": Required,For field "0.prefabRef": Required"#,
+            "\n",
+            r#"For field "1": Expected object, received null"#,
+        )
+    );
+
+    let zip = zip_of(&[("scene.tmj", &map.to_string())]);
+    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&zip);
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    let upload = http
+        .post(format!("{maps}/upload"))
+        .bearer_auth("t")
+        .header("content-type", "multipart/form-data; boundary=XyZ")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload.status(), 400);
+    assert_eq!(upload.json::<serde_json::Value>().await.unwrap()["scene.tmj"], errors);
+    assert_eq!(state.storage.generation("scene.tmj"), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
     let dir = std::env::temp_dir().join(format!("wa-map-validation-{}", uuid::Uuid::new_v4()));
     let (_, maps, state) = start_state(&[

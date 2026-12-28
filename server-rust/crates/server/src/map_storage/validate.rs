@@ -68,8 +68,31 @@ async fn exists(base: &Url, path: &str) -> bool {
         && PUBLIC_HTTP.head(url).timeout(Duration::from_secs(10)).send().await.is_ok_and(|r| r.status().is_success())
 }
 
-async fn layer_properties(layer: &Value, url: &Url, issues: &mut Vec<Value>) {
-    let layer_name = layer["name"].as_str().unwrap_or_default();
+/// Match the browser's group/name paths without cloning the tile data.
+fn collect_layers<'a>(parent: &'a Value, prefix: &str, layers: &mut Vec<(String, &'a Value)>) {
+    for layer in parent["layers"].as_array().into_iter().flatten() {
+        let name = format!("{prefix}{}", layer["name"].as_str().unwrap_or_default());
+        if layer["type"] == "group" {
+            collect_layers(layer, &format!("{name}/"), layers);
+        } else {
+            layers.push((name, layer));
+        }
+    }
+}
+
+fn is_start(name: &str, layer: &Value) -> bool {
+    layer["type"] == "tilelayer"
+        && (name == "start"
+            || name.ends_with("/start")
+            || layer["properties"].as_array().into_iter().flatten().any(|property| {
+                property["value"] == true
+                    && property["name"]
+                        .as_str()
+                        .is_some_and(|key| key.eq_ignore_ascii_case("start") || key.eq_ignore_ascii_case("startLayer"))
+            }))
+}
+
+async fn layer_properties(layer_name: &str, layer: &Value, url: &Url, issues: &mut Vec<Value>) {
     for property in layer["properties"].as_array().into_iter().flatten() {
         let key = property["name"].as_str().unwrap_or_default();
         let link = match key {
@@ -84,7 +107,7 @@ async fn layer_properties(layer: &Value, url: &Url, issues: &mut Vec<Value>) {
             format!(
                 r#"The layer named "{layer_name}" has a property named "{key}". That property is no longer supported. The property named that you need to use is : "{replacement}"."#
             )
-        } else if property["type"] != "string" || (key == "playAudio" && value.is_empty()) {
+        } else if property["type"] != "string" {
             format!(
                 r#"The layer named "{layer_name}" has a property "{key}" of a different type than "string". The property "{key}" should be of type "string"."#
             )
@@ -216,8 +239,15 @@ async fn inspect(map: &Value, url: &Url) -> Value {
     }
     let mut errors = rules(map, true, |image| available.contains(image));
     let mut issues = Vec::new();
-    for layer in map["layers"].as_array().into_iter().flatten() {
-        layer_properties(layer, url, &mut issues).await;
+    let mut layers = Vec::new();
+    collect_layers(map, "", &mut layers);
+    if !layers.iter().any(|(name, layer)| is_start(name, layer)) {
+        issues.push(json!({"type":"warning","message":r#"Could not find a layer whose name is "start"."#,
+            "details":r#"WorkAdventure uses this "start" layer as a starting position for incoming players. Without a "start" layer, players will appear in the middle of the map."#,
+            "link":"https://workadventu.re/map-building/entry-exit#defining-a-default-entry-point"}));
+    }
+    for (name, layer) in layers {
+        layer_properties(&name, layer, url, &mut issues).await;
     }
     if !issues.is_empty() {
         if let Some(list) = errors["layers"].as_array_mut() {
@@ -236,8 +266,8 @@ pub(super) fn rules(map: &Value, diagnostics: bool, has_image: impl Fn(&str) -> 
     if map["orientation"] != "orthogonal" {
         root.push(json!({"type":"error","message":"The orientation of your map must be orthogonal.","details":""}));
     }
-    if diagnostics && (map["tileheight"] != 32 || map["tilewidth"] != 32) {
-        let size = |key: &str| map.get(key).map_or_else(|| "undefined".to_owned(), Value::to_string);
+    if diagnostics && (map["tileheight"].as_f64() != Some(32.0) || map["tilewidth"].as_f64() != Some(32.0)) {
+        let size = |key: &str| map[key].as_f64().map_or_else(|| "undefined".to_owned(), |n| n.to_string());
         let details = format!(
             "Your tiles are {}x{} pixels wide, but characters in WorkAdventure are 32x32 pixels. The characters will appear larger or smaller than your tiles. We recommend using tiles of 32x32 pixels.",
             size("tileheight"),
@@ -256,30 +286,32 @@ pub(super) fn rules(map: &Value, diagnostics: bool, has_image: impl Fn(&str) -> 
             "details":"","link":MAP_RULES}),
         );
     }
-    if diagnostics && !layers.iter().any(|l| l["name"] == "start") {
-        issues.push(json!({"type":"warning","message":r#"Could not find a layer whose name is "start"."#,
-            "details":r#"WorkAdventure uses this "start" layer as a starting position for incoming players. Without a "start" layer, players will appear in the middle of the map."#,
-            "link":"https://workadventu.re/map-building/entry-exit#defining-a-default-entry-point"}));
-    }
     if !issues.is_empty() {
         errors["layers"] = Value::Array(issues);
     }
-    if let Some(property) = map["properties"].as_array().into_iter().flatten().find(|p| p["name"] == "entities")
-        && !property["value"].as_array().is_some_and(|entities| {
-            entities.iter().all(|entity| wa_core::wam_properties::check_tiled_entity(entity).is_ok())
-        })
-    {
-        errors["entities"] =
-            json!([{"type":"error","message":"Your map file contains invalid entities.","details":""}]);
+    if let Some(property) = map["properties"].as_array().into_iter().flatten().find(|p| p["name"] == "entities") {
+        let issues: Vec<_> = match property["value"].as_array() {
+            Some(entities) => entities
+                .iter()
+                .enumerate()
+                .filter_map(|(i, entity)| wa_core::wam_properties::check_tiled_entity_at(entity, i).err())
+                .collect(),
+            None => vec![String::new()],
+        };
+        if !issues.is_empty() {
+            errors["entities"] = json!([{"type":"error","message":"Your map file contains invalid entities.","details":issues.join("\n")}]);
+        }
     }
     let mut external = Vec::new();
     let mut tilesets = Vec::new();
     for tile in map["tilesets"].as_array().unwrap() {
-        if let Some(source) = tile["source"].as_str() {
-            external.push(source);
+        // The schema tries embedded tilesets first and discards unknown exporter metadata.
+        let Some(name) = tile["name"].as_str() else {
+            if let Some(source) = tile["source"].as_str() {
+                external.push(source);
+            }
             continue;
-        }
-        let name = tile["name"].as_str().unwrap_or_default();
+        };
         if let Some(image) = tile["image"].as_str() {
             if !has_image(image) {
                 let message = format!(r#"Image of the tileset "{name}": "{image}" is not loadable."#);
@@ -333,6 +365,43 @@ mod tests {
         let value: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"]["map"][0]["type"], "warning");
+    }
+
+    #[tokio::test]
+    async fn grouped_start_layers_and_decimal_tile_sizes_match_the_browser() {
+        let url = Url::parse("https://maps.invalid/scene.tmj").unwrap();
+        let mut map = json!({"type":"map","tiledversion":"1.10","orientation":"orthogonal",
+        "tilewidth":32.0,"tileheight":32.0,"tilesets":[], "layers":[
+            {"name":"group","type":"group","opacity":1,"visible":true,"layers":[
+                {"name":"start","type":"tilelayer","width":1,"height":1,"data":[1],"id":1,"opacity":1,"visible":true}
+            ]},
+            {"name":"floorLayer","type":"objectgroup","objects":[],"opacity":1,"visible":true}
+        ]});
+        assert_eq!(inspect(&map, &url).await, json!({}));
+        map["tilewidth"] = json!(31.5);
+        let start = &mut map["layers"][0]["layers"][0];
+        start["name"] = json!("entry");
+        start["properties"] = json!([
+            {"name":"startLayer","type":"bool","value":true},
+            {"name":"exitUrl","type":"string"},
+            {"name":"playAudio","type":"string","value":""}
+        ]);
+        let errors = inspect(&map, &url).await;
+        assert!(errors["map"][0]["details"].as_str().unwrap().contains("32x31.5"));
+        let warnings = errors["layers"].as_array().unwrap();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0]["message"], r#"Property "exitUrl" of layer "group/entry" is empty."#);
+        assert_eq!(warnings[1]["message"], r#"Property "playAudio" of layer "group/entry" is empty."#);
+    }
+
+    #[test]
+    fn embedded_tilesets_take_precedence_over_exporter_source_metadata() {
+        let map = json!({"type":"map","tiledversion":"1.10","orientation":"orthogonal",
+            "layers":[{"name":"floorLayer","type":"objectgroup","objects":[],"opacity":1,"visible":true}],
+            "tilesets":[{"name":"floor","firstgid":1,"image":"floor.png","source":"original.tsj"}]});
+        assert!(structure(&map).is_none());
+        assert_eq!(rules(&map, false, |name| name == "floor.png"), json!({}));
+        assert!(rules(&map, false, |_| false)["tilesets"][0]["message"].as_str().unwrap().contains("floor.png"));
     }
 
     #[tokio::test]

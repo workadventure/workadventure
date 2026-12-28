@@ -260,14 +260,13 @@ fn check_fields(p: &Value, what: &str, fields: Fields) -> Result<(), String> {
     Ok(())
 }
 
+const ENTITY_POSITION: Fields = &[("x", Num, true), ("y", Num, true), ("name", Str, false)];
+const PREFAB_REF: Fields = &[("collectionName", Str, true), ("id", Str, true)];
+
 /// Fields shared by WAMEntityData and the full Tiled EntityData.
 pub(crate) fn check_entity(entity: &Value, path: &str) -> Result<(), String> {
-    check_fields(entity, path, &[("x", Num, true), ("y", Num, true), ("name", Str, false)])?;
-    check_fields(
-        &entity["prefabRef"],
-        &format!("{path}.prefabRef"),
-        &[("id", Str, true), ("collectionName", Str, true)],
-    )?;
+    check_fields(entity, path, ENTITY_POSITION)?;
+    check_fields(&entity["prefabRef"], &format!("{path}.prefabRef"), PREFAB_REF)?;
     if let Some(properties) = entity.get("properties") {
         for (i, p) in
             properties.as_array().ok_or_else(|| format!("{path}.properties must be an array"))?.iter().enumerate()
@@ -278,31 +277,120 @@ pub(crate) fn check_entity(entity: &Value, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Tiled stores the entire prefab alongside the reference.
+/// MapValidator groups all field errors by entity index.
+#[derive(Default)]
+struct EntityIssues(Vec<String>);
+
+impl EntityIssues {
+    fn report(&mut self, path: &str, reason: &str) {
+        self.0.push(format!(r#"For field "{path}": {reason}"#));
+    }
+
+    fn object(&mut self, path: &str, value: Option<&Value>, validate: impl FnOnce(&mut Self, &Value)) {
+        match value {
+            None => self.report(path, "Required"),
+            Some(v) if !v.is_object() => self.report(path, &expected("object", v)),
+            Some(v) => validate(self, v),
+        }
+    }
+
+    fn items(&mut self, path: &str, value: &Value, mut validate: impl FnMut(&mut Self, &str, &Value)) {
+        let Some(items) = value.as_array() else {
+            self.report(path, &expected("array", value));
+            return;
+        };
+        for (i, item) in items.iter().enumerate() {
+            validate(self, &format!("{path}.{i}"), item);
+        }
+    }
+
+    fn fields(&mut self, path: &str, object: &Value, fields: Fields) {
+        for &(name, kind, required) in fields {
+            let field = format!("{path}.{name}");
+            match object.get(name) {
+                None if required => self.report(&field, "Required"),
+                Some(value) if !fits(value, kind) => match kind {
+                    Num => self.report(&field, &expected("number", value)),
+                    Str => self.report(&field, &expected("string", value)),
+                    Strs => self.items(&field, value, |issues, key, tag| {
+                        if !tag.is_string() {
+                            issues.report(key, &expected("string", tag));
+                        }
+                    }),
+                    _ => self.report(&field, "Invalid input"),
+                },
+                _ => {}
+            }
+        }
+    }
+
+    fn prefab(&mut self, path: &str, prefab: &Value) {
+        self.fields(
+            path,
+            prefab,
+            &[("id", Str, true), ("name", Str, true), ("tags", Strs, true), ("imagePath", Str, true)],
+        );
+        const DIRECTIONS: &str = "'Left' | 'Up' | 'Down' | 'Right'";
+        let direction = format!("{path}.direction");
+        match prefab.get("direction") {
+            None => self.report(&direction, "Required"),
+            Some(Value::String(v)) if matches!(v.as_str(), "Left" | "Up" | "Down" | "Right") => {}
+            Some(Value::String(v)) => {
+                self.report(&direction, &format!("Invalid enum value. Expected {DIRECTIONS}, received '{v}'"))
+            }
+            Some(v) => self.report(&direction, &expected(DIRECTIONS, v)),
+        }
+        self.fields(path, prefab, &[("color", Str, true)]);
+        if let Some(grid) = prefab.get("collisionGrid") {
+            self.items(&format!("{path}.collisionGrid"), grid, |issues, key, row| {
+                issues.items(key, row, |issues, key, cell| {
+                    if !cell.is_number() {
+                        issues.report(key, &expected("number", cell));
+                    }
+                });
+            });
+        }
+        self.fields(path, prefab, &[("depthOffset", Num, false), ("ownerId", Str, false)]);
+    }
+
+    fn entity(&mut self, path: &str, entity: &Value) {
+        self.fields(path, entity, &[("id", Str, true)]);
+        self.fields(path, entity, ENTITY_POSITION);
+        if let Some(properties) = entity.get("properties") {
+            self.items(&format!("{path}.properties"), properties, |issues, key, property| {
+                if check(property, true, "property").is_err() {
+                    issues.report(key, "Invalid input");
+                }
+            });
+        }
+        let prefab = format!("{path}.prefab");
+        self.object(&prefab, entity.get("prefab"), |issues, v| issues.prefab(&prefab, v));
+        let reference = format!("{path}.prefabRef");
+        self.object(&reference, entity.get("prefabRef"), |issues, v| issues.fields(&reference, v, PREFAB_REF));
+    }
+}
+
+pub fn check_tiled_entity_at(entity: &Value, index: usize) -> Result<(), String> {
+    let mut issues = EntityIssues::default();
+    let path = index.to_string();
+    issues.object(&path, Some(entity), |issues, v| issues.entity(&path, v));
+    if issues.0.is_empty() { Ok(()) } else { Err(issues.0.join(",")) }
+}
+
+fn expected(kind: &str, value: &Value) -> String {
+    let actual = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    format!("Expected {kind}, received {actual}")
+}
+
 pub fn check_tiled_entity(entity: &Value) -> Result<(), String> {
-    check_entity(entity, "entity")?;
-    check_fields(entity, "entity", &[("id", Str, true)])?;
-    let prefab = &entity["prefab"];
-    check_fields(
-        prefab,
-        "prefab",
-        &[
-            ("id", Str, true),
-            ("name", Str, true),
-            ("tags", Strs, true),
-            ("imagePath", Str, true),
-            ("color", Str, true),
-            ("depthOffset", Num, false),
-            ("ownerId", Str, false),
-        ],
-    )?;
-    if !matches!(prefab["direction"].as_str(), Some("Left" | "Up" | "Down" | "Right")) {
-        return Err("prefab.direction is invalid".into());
-    }
-    if let Some(grid) = prefab.get("collisionGrid") {
-        check_collision_grid(grid)?;
-    }
-    Ok(())
+    check_tiled_entity_at(entity, 0)
 }
 
 /// CollisionGrid in the map editor is an array of rows of numbers.

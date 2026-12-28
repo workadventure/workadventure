@@ -275,6 +275,18 @@ fn tiled_entities_require_full_prefabs_and_valid_references() {
         *invalid.pointer_mut(path).unwrap() = Value::Null;
         assert!(check_tiled_entity(&invalid).is_err(), "{path}");
     }
+    let mut invalid = valid;
+    invalid["prefab"]["tags"] = json!(["chair", null]);
+    invalid["prefab"]["direction"] = json!("Sideways");
+    invalid["prefab"]["collisionGrid"] = json!([[true]]);
+    assert_eq!(
+        wa_core::wam_properties::check_tiled_entity_at(&invalid, 2).unwrap_err(),
+        concat!(
+            r#"For field "2.prefab.tags.1": Expected string, received null,"#,
+            r#"For field "2.prefab.direction": Invalid enum value. Expected 'Left' | 'Up' | 'Down' | 'Right', received 'Sideways',"#,
+            r#"For field "2.prefab.collisionGrid.0.0": Expected number, received boolean"#,
+        )
+    );
 }
 
 #[test]
