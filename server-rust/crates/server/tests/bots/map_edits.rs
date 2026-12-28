@@ -782,18 +782,18 @@ async fn stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file() {
         r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
     )
     .unwrap();
-    let server = start_with(&[
+    let (server, _, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_MAP_EDITOR", "true"),
     ])
-    .await
-    .0;
+    .await;
     let (mut alice, mut ia) = bot(&server, "http://play.test/~/maps/t.wam", "Alice", 100, 100).await;
     let (mut bob, mut ib) = bot(&server, "http://play.test/~/maps/t.wam?tenant=one", "Bob", 100, 100).await;
     let area =
         |id: &str| pb::CreateAreaMessage { id: id.into(), x: 32, y: 64, width: 96, height: 64, ..Default::default() };
 
+    let held = state.storage.hold_writes().await;
     alice.send(edit("cmd-base-area", E::CreateAreaMessage(area("area-base")))).await.unwrap();
     ia.expect(WAIT, |message| edit_echo(message).filter(|command| command.id == "cmd-base-area").map(|_| ()))
         .await
@@ -813,17 +813,10 @@ async fn stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file() {
     assert_eq!(refusal, "The map changed while you were editing it. Try again.");
 
     let wam_path = dir.join("maps/t.wam");
-    tokio::time::timeout(WAIT, async {
-        loop {
-            let wam: serde_json::Value = serde_json::from_slice(&std::fs::read(&wam_path).unwrap()).unwrap();
-            if wam["areas"].as_array().is_some_and(|areas| areas.iter().any(|area| area["id"] == "area-base")) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    ib.expect(WAIT, |message| matches!(message, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(()))
+        .await
+        .expect("a stale alias can reload the acknowledged edit before the disk write finishes");
+    assert!(ib.seen().iter().all(|message| edit_echo(message).is_none_or(|cmd| cmd.id != "cmd-base-area")));
 
     bob.send(edit("cmd-same-room-retry", E::CreateAreaMessage(area("area-same-room-retry")))).await.unwrap();
     let retry_result = ib
@@ -838,6 +831,9 @@ async fn stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file() {
         .await
         .unwrap();
     assert_eq!(retry_result, Ok(()), "a stale room should accept an edit after reloading the shared WAM");
+    let before: serde_json::Value = serde_json::from_slice(&std::fs::read(&wam_path).unwrap()).unwrap();
+    assert!(before["areas"].as_array().unwrap().is_empty());
+    drop(held);
     let replay = replay_edits(&server, "http://play.test/~/maps/t.wam", Some("cmd-base-area")).await;
     assert_eq!(replay.iter().map(|command| command.id.as_str()).collect::<Vec<_>>(), ["cmd-same-room-retry"]);
 

@@ -1,6 +1,7 @@
 //! The WAM file of a room: edits in order, I/O in tasks, versioned writes.
 
 use super::*;
+use crate::map_storage::WamSnapshot;
 
 /// The WAM file of a map-storage room (back's WamManager + map-storage's MapsManager): edits apply here, in the
 /// order they came, and a task of its own writes the newest version to disk. The file I/O an edit needs (custom
@@ -17,7 +18,7 @@ pub(super) struct MapFile {
     /// Counts the changes to the WAM; each save carries it, so an older one never lands after a newer one.
     pub(super) revision: u64,
     pub(super) history: crate::map_storage::SharedHistory,
-    pub(super) saves: tokio::sync::watch::Sender<Option<(u64, u64, Vec<u8>)>>,
+    pub(super) saves: tokio::sync::watch::Sender<Option<WamSnapshot>>,
     /// Waiting for the I/O in flight to finish, in order.
     pub(super) queue: VecDeque<Pending>,
     /// At most one task: the I/O in flight.
@@ -129,12 +130,14 @@ impl MapFile {
         let hooks = resource_url::ResourceUrl::new(app.clone());
         let slot: MapSlot = storage.map_slot(&map_ref);
         let rel = map_ref.path;
-        let (saves, mut pending) = tokio::sync::watch::channel(None::<(u64, u64, Vec<u8>)>);
+        let (saves, mut pending) = tokio::sync::watch::channel(None::<WamSnapshot>);
         let (app, path) = (app.clone(), rel.clone());
         // Writes the newest version only; ends after the last one once the room is gone.
         tokio::spawn(async move {
             while pending.changed().await.is_ok() {
-                let Some((generation, revision, bytes)) = pending.borrow_and_update().clone() else { continue };
+                let Some(WamSnapshot { generation, revision, bytes }) = pending.borrow_and_update().clone() else {
+                    continue;
+                };
                 if app.storage.save(&path, generation, revision, bytes).await
                     && let Some(domain) = &domain
                 {
@@ -508,6 +511,7 @@ impl MapFile {
             }
             None => return Err("Empty map edit".into()),
         };
+        let now = SystemClock.monotonic_ms();
         if wam_changed {
             let claim = claim.ok_or("WAM edit completed without a revision claim")?;
             if let Some(M::ModifyAreaMessage(update)) =
@@ -522,12 +526,13 @@ impl MapFile {
             ) {
                 claim.mark_listing_change();
             }
-            claim.commit();
-        }
-        // Publish to reconnecting aliases before the save task can complete or roll back this revision.
-        self.history.lock().record(self.generation, SystemClock.monotonic_ms(), command.clone());
-        if wam_changed {
-            self.saves.send_replace(Some((self.generation, self.revision, wam.to_json())));
+            let Some(snapshot) = claim.publish(wam.to_json(), now, command.clone()) else {
+                self.queue.push_front(Pending::Load { refresh: None });
+                return Err("The map changed while you were editing it. Try again.".into());
+            };
+            self.saves.send_replace(Some(snapshot));
+        } else {
+            self.history.lock().record(self.generation, now, command.clone());
         }
         Ok(command)
     }

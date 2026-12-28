@@ -19,14 +19,15 @@ mod validate;
 mod versions;
 
 use objects::Objects;
-pub(crate) use versions::RevisionClaim;
 pub use versions::SharedHistory;
 use versions::Versions;
+pub(crate) use versions::{RevisionClaim, WamSnapshot};
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -153,7 +154,8 @@ impl Storage {
         }
     }
 
-    async fn store(&self, rel: &str, bytes: Vec<u8>) -> std::io::Result<()> {
+    async fn store(&self, rel: &str, bytes: impl Into<Bytes>) -> std::io::Result<()> {
+        let bytes = bytes.into();
         let path = self.path(rel).ok_or(std::io::ErrorKind::InvalidInput)?;
         match &self.objects {
             Some(objects) => objects.put(rel, bytes).await,
@@ -205,9 +207,14 @@ impl Storage {
         Some(RevisionClaim { storage: self.clone(), rel: key, generation, base, revision, committed: false })
     }
 
-    /// Reads a WAM together with its storage generation and persisted revision.
-    pub async fn read_versioned(&self, rel: &str) -> (u64, u64, Option<Vec<u8>>) {
+    /// Rooms may use an acknowledged edit while disk or S3 is still saving it.
+    /// HTTP file reads continue to serve only persisted content.
+    pub async fn read_versioned(&self, rel: &str) -> (u64, u64, Option<Bytes>) {
         let key = rel.trim_start_matches('/');
+        let pending = || self.versions.lock().revisions.get(key)?.pending.clone();
+        if let Some(edit) = pending() {
+            return (edit.generation, edit.revision, Some(edit.bytes));
+        }
         let (generation, revision) = {
             let _guard = self.write.lock().await;
             let mut versions = self.versions.lock();
@@ -215,14 +222,17 @@ impl Storage {
             let revision = versions.revisions.get(key).map_or(0, |state| state.written);
             (generation, revision)
         };
-        // Atomic file replacement keeps the bytes whole. A concurrent newer save may make this snapshot stale,
-        // but its lower revision makes the next edit fail its claim instead of overwriting that save.
-        (generation, revision, self.read(rel).await)
+        let bytes = self.read(rel).await;
+        // An edit can be accepted while this read waits for storage.
+        if let Some(edit) = pending() {
+            return (edit.generation, edit.revision, Some(edit.bytes));
+        }
+        (generation, revision, bytes.map(Bytes::from))
     }
 
     /// Writes a claimed revision only if the file generation is unchanged and no newer claim superseded it.
     /// Returns true when this write made an editor change to the map list visible.
-    pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: Vec<u8>) -> bool {
+    pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: impl Into<Bytes>) -> bool {
         let _guard = self.write.lock().await;
         let key = rel.trim_start_matches('/');
         let accepted = {
@@ -244,6 +254,7 @@ impl Storage {
             match result {
                 Ok(()) => {
                     state.written = revision;
+                    state.pending.take_if(|edit| edit.revision <= revision);
                     state.failed_revision = None;
                     state.listing_revision.take_if(|changed| *changed <= revision).is_some()
                 }
@@ -974,6 +985,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saving_an_older_revision_keeps_the_newer_accepted_map_visible_to_rooms() {
+        let dir = std::env::temp_dir().join(format!("wa-pending-{}", uuid::Uuid::new_v4()));
+        let storage = Arc::new(Storage::new(&dir));
+        let key = "room.wam";
+        let generation = storage.generation(key);
+        let history = storage.map_history(key);
+        let edit = |base, id: &str| {
+            storage
+                .claim(key, generation, base)
+                .unwrap()
+                .publish(
+                    id.as_bytes().to_vec(),
+                    base,
+                    wa_proto::messages::EditMapCommandMessage { id: id.to_owned(), ..Default::default() },
+                )
+                .unwrap()
+        };
+        let first = edit(0, "first");
+        let second = edit(1, "second");
+        storage.save(key, generation, first.revision, first.bytes).await;
+        assert_eq!(storage.read(key).await.unwrap(), b"first");
+        let (current, revision, bytes) = storage.read_versioned(key).await;
+        assert_eq!((current, revision), (generation, second.revision));
+        assert_eq!(bytes.unwrap(), second.bytes);
+        let replay = history.lock().after(2, None);
+        assert_eq!(replay.iter().map(|cmd| cmd.id.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+        storage.save(key, generation, second.revision, second.bytes).await;
+        assert!(storage.versions.lock().revisions[key].pending.is_none());
+        assert_eq!(storage.read(key).await.unwrap(), b"second");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn failed_room_snapshot_cannot_overwrite_an_alias_reusing_the_same_revision() {
         let dir = std::env::temp_dir().join(format!("wa-rollback-{}", uuid::Uuid::new_v4()));
         let key = "office.wam";
@@ -984,8 +1028,9 @@ mod tests {
         let stale = storage.generation(key);
         let edit = storage.claim(key, stale, 0).unwrap();
         let revision = edit.revision();
-        edit.commit();
-        storage.save(key, stale, revision, b"failed".to_vec()).await;
+        let snapshot = edit.publish(b"failed".to_vec(), 0, Default::default()).unwrap();
+        assert_eq!(storage.read_versioned(key).await.2.as_deref(), Some(b"failed".as_slice()));
+        storage.save(key, stale, revision, snapshot.bytes).await;
         std::fs::remove_dir(blocker).unwrap();
 
         let (fresh, base, bytes) = storage.read_versioned(key).await;
@@ -1063,8 +1108,9 @@ mod tests {
         // Files replaced over HTTP: a save from before is dropped, whatever its revision.
         let pending = storage.claim(rel, generation, revision_2).unwrap();
         pending.mark_listing_change();
-        pending.commit();
+        pending.publish(b"stale".to_vec(), 0, Default::default()).unwrap();
         storage.change_if(&["maps"], |_| (), |_| true).await;
+        assert_eq!(storage.read_versioned(rel).await.2.as_deref(), Some(b"v12".as_slice()));
         assert!(!storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await);
         assert_eq!(read(), "v12");
         let new_generation = storage.generation(rel);

@@ -6,8 +6,17 @@ use wa_proto::messages::EditMapCommandMessage;
 
 use super::Storage;
 
-#[derive(Clone, Copy, Default)]
+/// Shared between the save queue and readers until this revision reaches storage.
+#[derive(Clone)]
+pub(crate) struct WamSnapshot {
+    pub generation: u64,
+    pub revision: u64,
+    pub bytes: axum::body::Bytes,
+}
+
+#[derive(Default)]
 pub(super) struct RevisionState {
+    pub(super) pending: Option<WamSnapshot>,
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
@@ -88,6 +97,7 @@ impl Versions {
         *generation += 1;
         if let Some(state) = self.revisions.get_mut(key) {
             state.claimed = state.written;
+            state.pending = None;
             state.failed_revision = None;
             state.listing_revision = None;
         }
@@ -135,6 +145,23 @@ impl RevisionClaim {
         {
             state.listing_revision = Some(self.revision);
         }
+    }
+
+    /// Record replay before exposing the revision to the next writer.
+    pub(crate) fn publish(self, bytes: Vec<u8>, now: u64, command: EditMapCommandMessage) -> Option<WamSnapshot> {
+        let snapshot = WamSnapshot { generation: self.generation, revision: self.revision, bytes: bytes.into() };
+        {
+            let mut versions = self.storage.versions.lock();
+            if versions.generations.get(&self.rel) != Some(&self.generation) {
+                return None;
+            }
+            if let Some(history) = versions.histories.get(&self.rel).and_then(Weak::upgrade) {
+                history.lock().record(self.generation, now, command);
+            }
+            versions.revisions.get_mut(&self.rel)?.pending = Some(snapshot.clone());
+        }
+        self.commit();
+        Some(snapshot)
     }
 
     pub(crate) fn commit(mut self) {

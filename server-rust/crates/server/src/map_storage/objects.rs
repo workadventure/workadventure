@@ -136,7 +136,7 @@ impl Objects {
         self.writes.load(Ordering::Relaxed)
     }
 
-    pub(super) async fn put(&self, path: &str, bytes: Vec<u8>) -> io::Result<()> {
+    pub(super) async fn put(&self, path: &str, bytes: impl Into<axum::body::Bytes>) -> io::Result<()> {
         let key = key(path)?;
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
@@ -146,7 +146,7 @@ impl Objects {
             .bucket(&self.bucket)
             .content_type(super::read::content_type(&key))
             .key(key)
-            .body(bytes.into())
+            .body(aws_sdk_s3::primitives::ByteStream::from(bytes.into()))
             .send()
             .await
             .map(drop)
