@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WamFile, EntityDataProperties } from "@workadventure/map-editor";
+import { WamFile, type EntityDataProperties } from "@workadventure/map-editor";
 import { Subject } from "rxjs";
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import type { GameScene } from "../GameScene";
 import type { EntitiesManager } from "../GameMap/EntitiesManager";
 import type { RoomConnection } from "../../../Connection/RoomConnection";
+import type { GameMapFrontWrapper } from "../GameMap/GameMapFrontWrapper";
+import type { AreaEditorTool } from "./Tools/AreaEditorTool";
+import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
 import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 import { MapEditorModeManager } from "./MapEditorModeManager";
 import type { FrontCommand } from "./Commands/FrontCommand";
@@ -27,16 +30,15 @@ vi.mock("./Tools/WAMSettingsEditorTool", () => ({}));
 vi.mock("./Tools/TrashEditorTool", () => ({}));
 vi.mock("./Tools/ExplorerTool", () => ({}));
 vi.mock("./Tools/CloseTool", () => ({}));
-vi.mock("./Commands/Area/UpdateAreaFrontCommand", () => ({ UpdateAreaFrontCommand: class {} }));
 
-function setup() {
+function setup(connection = {}) {
     const manager: MapEditorModeManager = Object.create(MapEditorModeManager.prototype);
     const messages = new Subject<EditMapCommandMessage>();
     const handleIncomingCommandMessage = vi.fn();
     const updateLastCommandIdProperty = vi.fn();
     Object.assign(manager, {
         editorTools: { AreaEditor: { handleIncomingCommandMessage } },
-        scene: { connection: {}, getGameMap: () => ({ getWamFile: () => ({ updateLastCommandIdProperty }) }) },
+        scene: { connection, getGameMap: () => ({ getWamFile: () => ({ updateLastCommandIdProperty }) }) },
         localCommandsHistory: [],
         pendingCommands: [],
         currentCommandIndex: -1,
@@ -116,6 +118,81 @@ describe("pending map editor commands", () => {
         expect(updateLastCommandIdProperty).toHaveBeenCalledWith("remote");
     });
 
+    it("keeps source links for redo while applying Matrix and file acknowledgements to the live area", async () => {
+        const emitMapEditorModifyArea = vi.fn<RoomConnection["emitMapEditorModifyArea"]>();
+        const { manager, messages, updateLastCommandIdProperty } = setup({ emitMapEditorModifyArea });
+        const area = { id: "lobby", name: "Lobby", x: 0, y: 0, width: 32, height: 32, visible: true, properties: [] };
+        const wam = new WamFile({
+            version: "1.0.0",
+            mapUrl: "http://play.test/map.tmj",
+            entityCollections: [],
+            entities: {},
+            areas: [area],
+        });
+        const file = {
+            type: "openFile" as const,
+            id: "doc",
+            name: "report.pdf",
+            link: "source",
+            newTab: false,
+            hideUrl: false,
+        };
+        const chat = {
+            type: "matrixRoomPropertyData" as const,
+            id: "chat",
+            displayName: "Lobby",
+            shouldOpenAutomatically: false,
+        };
+        const command = new UpdateAreaFrontCommand(
+            wam,
+            { id: area.id, properties: [file, chat] },
+            "attach",
+            undefined,
+            { handleAreaUpdate: vi.fn() } as unknown as AreaEditorTool,
+            { recomputeAreasCollisionGrid: vi.fn() } as unknown as GameMapFrontWrapper,
+        );
+        const areas = wam.getGameMapAreas();
+        async function confirm(index: number, copy: string) {
+            const [id] = emitMapEditorModifyArea.mock.calls[index];
+            messages.next({
+                id,
+                editMapMessage: {
+                    message: {
+                        $case: "modifyAreaMessage",
+                        modifyAreaMessage: {
+                            id: area.id,
+                            modifyProperties: true,
+                            modifyServerData: true,
+                            properties: [
+                                { ...file, link: copy },
+                                { ...chat, serverData: { matrixRoomId: copy } },
+                            ],
+                        },
+                    },
+                },
+            });
+            await vi.waitFor(() => expect(updateLastCommandIdProperty).toHaveBeenLastCalledWith(id));
+        }
+        await manager.executeCommand(command);
+        areas.updateArea({ id: area.id, properties: [{ ...file, newTab: true }, chat] });
+        await confirm(0, "first");
+        expect(areas.getArea(area.id)?.properties).toMatchObject([
+            { link: "first", newTab: true },
+            { serverData: { matrixRoomId: "first" } },
+        ]);
+        await manager.undoCommand();
+        messages.next({ id: emitMapEditorModifyArea.mock.calls[1][0], editMapMessage: undefined });
+        await vi.waitFor(() => expect(manager["pendingCommands"]).toHaveLength(0));
+        expect(areas.getArea(area.id)?.properties).toEqual([]);
+        await manager.redoCommand();
+        expect(emitMapEditorModifyArea.mock.calls[2][1].properties).toEqual([file, chat]);
+        await confirm(2, "second");
+        expect(areas.getArea(area.id)?.properties).toMatchObject([
+            { link: "second" },
+            { serverData: { matrixRoomId: "second" } },
+        ]);
+    });
+
     it("applies copied file links to the sender without replaying stale edits", async () => {
         const { manager, messages } = setup();
         const file = {
@@ -176,6 +253,9 @@ describe("pending map editor commands", () => {
             { ...audio, audioLink: "newer" },
         ]);
         expect(emit).toHaveBeenCalledOnce();
+        await command.getUndoCommand().execute();
+        await command.execute();
+        expect(entity.properties).toEqual([file, audio]);
     });
 
     it("removes a rejected execute and restores its redo tail", async () => {

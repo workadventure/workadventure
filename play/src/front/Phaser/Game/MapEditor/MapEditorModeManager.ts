@@ -380,8 +380,7 @@ export class MapEditorModeManager {
                             message.$case === "modifyAreaMessage" &&
                             message.modifyAreaMessage.modifyServerData === true
                         ) {
-                            command.setNewConfig(message.modifyAreaMessage);
-                            await command.execute();
+                            await command.applyServerProperties(message.modifyAreaMessage.properties);
                         } else if (
                             command instanceof UpdateEntityFrontCommand &&
                             message?.$case === "modifyEntityMessage" &&
