@@ -493,6 +493,7 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
     let (server, _) = start_with(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.to_str().unwrap())]).await;
     let room = "http://play.test/~/maps/m.wam";
     let space = wa_core::wam::slugify_jitsi_room_name("Board", room);
+    let other = format!("other.{space}");
     let token = |tag: &str| {
         Some(wa_server::jwt::create(
             "test",
@@ -521,7 +522,7 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
     let (mut bob, sb) = connect("Bob", token("other"), 3000).await.unwrap();
     let (mut ic, mut ib) = (Inbox::spawn(sc), Inbox::spawn(sb));
     for (bot, inbox) in [(&mut chair, &mut ic), (&mut bob, &mut ib)] {
-        for name in [space.as_str(), "elsewhere"] {
+        for name in [space.as_str(), "elsewhere", &other] {
             let q = bot.join_space(name, &[]).await.unwrap();
             inbox.expect(WAIT, answer_to(q)).await.unwrap();
         }
@@ -534,13 +535,47 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
         })
     };
     let mute = |force| P::MuteAudio(pb::MuteAudioPrivateMessage { force });
-    // Outside its meeting room, the tag is nobody's moderator: a request.
-    chair.send(private("elsewhere", bob.space_user_id(), mute(true))).await.unwrap();
-    let outside = ib.expect(WAIT, |m| match private_event(m) {
-        Some((_, P::MuteAudio(a))) => Some(a.force),
-        _ => None,
-    });
-    assert!(!outside.await.unwrap());
+    use pb::space_event::Event as E;
+    let public = |space: &str, event| {
+        pb::client_to_server_message::Message::PublicEvent(pb::PublicEventFrontToPusher {
+            space_name: space.into(),
+            space_event: Some(pb::SpaceEvent { event: Some(event) }),
+        })
+    };
+    let audio = E::MuteAudioForEverybody(pb::MuteAudioForEverybodyPublicMessage {});
+    let video = E::MuteVideoForEverybody(pb::MuteVideoForEverybodyPublicMessage {});
+    // The actor receives a local name. A different space with the same suffix is still independent.
+    for outside in ["elsewhere", &other] {
+        ib.clear();
+        chair.send(public(outside, audio.clone())).await.unwrap();
+        chair.send(private(outside, bob.space_user_id(), mute(true))).await.unwrap();
+        let forced = ib
+            .expect(WAIT, |m| {
+                if matches!(m, Incoming::Sub(Sub::PublicEvent(_))) {
+                    return Some(true);
+                }
+                match private_event(m) {
+                    Some((_, P::MuteAudio(a))) => Some(a.force),
+                    _ => None,
+                }
+            })
+            .await
+            .unwrap();
+        assert!(!forced, "unexpected moderation in {outside}");
+    }
+    for event in [audio, video] {
+        chair.send(public(&space, event.clone())).await.unwrap();
+        ib.expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::PublicEvent(e))
+                if e.space_name == space && e.space_event.as_ref()?.event.as_ref() == Some(&event) =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    }
     // In it: the mute is forced and the removal reaches Bob.
     chair.send(private(&space, bob.space_user_id(), mute(false))).await.unwrap();
     chair.send(private(&space, bob.space_user_id(), P::KickOffUser(pb::KickOffUserPrivateMessage {}))).await.unwrap();

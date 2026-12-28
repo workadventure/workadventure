@@ -12,7 +12,8 @@ impl Logic {
             return true;
         }
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let space = local.rsplit('.').next().unwrap_or(local).to_owned();
+        // This name already excludes the world prefix. Dots belong to the space itself.
+        let space = local.to_owned();
         self.to_room(RoomCmd::ModeratorTag { space, reply }).await;
         matches!(answer.await, Ok(Some(tag)) if tags.contains(&tag))
     }
