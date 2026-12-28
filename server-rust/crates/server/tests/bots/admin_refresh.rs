@@ -1367,6 +1367,8 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     let (requests, mut posted) = tokio::sync::mpsc::unbounded_channel();
     let bans = Arc::new(parking_lot::Mutex::new(HashSet::<String>::new()));
     let recorded = bans.clone();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
     let admin = Router::new()
         .route("/api/map", get(|| async { Json(json!({"group":"world","mapUrl":"http://127.0.0.1/m.tmj"})) }))
         .route(
@@ -1387,8 +1389,11 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
             post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
                 let uuid = body["uuidToBan"].as_str().unwrap().to_owned();
                 requests.send((headers, body)).unwrap();
+                if uuid.starts_with("delayed-") {
+                    gate.notified().await;
+                }
                 let response = match uuid.as_str() {
-                    "empty" => StatusCode::NO_CONTENT.into_response(),
+                    "empty" | "delayed-empty" => StatusCode::NO_CONTENT.into_response(),
                     "text" => "saved".into_response(),
                     "json" => Json(json!({})).into_response(),
                     "refused" => return Json(json!({"status":"error"})).into_response(),
@@ -1403,7 +1408,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     let mut state = AppState::new(config);
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "fixture", json!({}), reqwest::Client::new()));
-    let server = serve(router(state)).await;
+    let server = serve(router(state.clone())).await;
     let room = "http://play.test/@/org/world/lobby";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
     let (mut moderator, _inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "mod", "mod").await;
@@ -1463,5 +1468,49 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         } else {
             assert_eq!(access["status"], "ok");
         }
+    }
+
+    // A moderator may leave while Admin is deciding whether the ban was stored.
+    moderator.close().await;
+    let (_blocked, _mailbox) = {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        (state.rooms.get_or_spawn("http://other.test/lobby", || tx), rx)
+    };
+    for (uuid, expected) in [("delayed-empty", "banned"), ("delayed-unavailable", "kicked")] {
+        let (mut admin, _admin_inbox) =
+            bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), uuid, "mod").await;
+        let (_target, mut inbox) = bot_with_ids(&server, room, "User", 100, 100, token(uuid), "target", uuid).await;
+        admin
+            .send(pb::client_to_server_message::Message::BanPlayerMessage(pb::BanPlayerMessage {
+                ban_user_uuid: uuid.into(),
+                reason: "spam".into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let (_, body) = tokio::time::timeout(WAIT, posted.recv()).await.unwrap().unwrap();
+        assert_eq!(body["uuidToBan"], uuid);
+        admin.close().await;
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let users = wa_server::room_actor::world_users(&state, "http://play.test/@/org/world/").await.unwrap();
+                if users.len() == 1 && users[0].uuid == uuid {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        release.notify_one();
+        let notice = inbox
+            .expect(WAIT, |event| match event {
+                Incoming::Top(Top::BanUserMessage(message)) => Some(message.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(notice.r#type, expected);
+        assert_eq!(notice.message, "spam");
     }
 }

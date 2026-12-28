@@ -15,7 +15,7 @@ impl Logic {
                 }
                 let reason = m.reason.trim().to_owned();
                 let (Some(admin), false) = (self.app.admin.clone(), m.kick) else {
-                    self.social(Social::Kick { uuid: m.ban_user_uuid, reason, banned: false }).await;
+                    self.to_room(RoomCmd::Kick { uuid: m.ban_user_uuid, reason, banned: false }).await;
                     return;
                 };
                 // A7: stored by the admin, which refuses the user from then on (A3); kicked anyway if it fails.
@@ -52,8 +52,7 @@ impl Logic {
                             tracing::warn!(%error, "could not record the ban, kicking the user");
                             false
                         });
-                    let act = Social::Kick { uuid: m.ban_user_uuid, reason, banned };
-                    let _ = room.send(RoomCmd::Social { session, act }).await;
+                    let _ = room.send(RoomCmd::Kick { uuid: m.ban_user_uuid, reason, banned }).await;
                 });
             }
             // emitPlayGlobalMessage: admins only, to the room or to every room of the world.

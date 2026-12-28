@@ -53,7 +53,11 @@ impl<C> ActorRegistry<C> {
 
     /// Every actor alive now. The handles are collected first: no shard lock outlives this call.
     pub fn live(&self) -> Vec<mpsc::Sender<C>> {
-        self.map.iter().filter_map(|e| e.value().upgrade()).collect()
+        self.live_with_prefix("")
+    }
+
+    pub fn live_with_prefix(&self, prefix: &str) -> Vec<mpsc::Sender<C>> {
+        self.map.iter().filter(|entry| entry.key().starts_with(prefix)).filter_map(|e| e.value().upgrade()).collect()
     }
 
     pub fn count(&self) -> usize {

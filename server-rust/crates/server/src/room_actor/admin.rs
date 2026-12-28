@@ -39,8 +39,8 @@ impl RoomActor {
                     self.admins.push(AdminListener { tx, overflow });
                 }
             }
-            RoomCmd::AdminBan { uuid, reason } => {
-                self.kick_sessions(&uuid, "banned", &reason);
+            RoomCmd::Kick { uuid, reason, banned } => {
+                self.kick_sessions(&uuid, if banned { "banned" } else { "kicked" }, &reason);
             }
             RoomCmd::Refresh => self.request_refresh(),
             RoomCmd::AdminMessage(message) => {

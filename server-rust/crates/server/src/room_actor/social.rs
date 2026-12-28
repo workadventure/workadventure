@@ -87,10 +87,6 @@ impl RoomActor {
                     );
                 }
             }
-            Social::Kick { uuid, reason, banned } => {
-                // SocketManager.banUser: out of the room, told why, then the connection ends (4000).
-                self.kick_sessions(&uuid, if banned { "banned" } else { "kicked" }, &reason);
-            }
         }
     }
 }

@@ -105,7 +105,7 @@ async fn handle_incoming_message(
         let reason = message["message"]["message"].as_str().unwrap_or_default().to_owned();
         for room_id in authorized.iter().filter(|r| r.split('/').nth(5) == Some(world)) {
             if let Some(room) = state.rooms.get(room_id) {
-                let _ = room.send(RoomCmd::AdminBan { uuid: uuid.clone(), reason: reason.clone() }).await;
+                let _ = room.send(RoomCmd::Kick { banned: true, uuid: uuid.clone(), reason: reason.clone() }).await;
             }
         }
     }

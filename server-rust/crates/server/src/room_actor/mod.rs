@@ -143,8 +143,9 @@ pub enum RoomCmd {
         tx: tokio::sync::mpsc::Sender<String>,
         overflow: tokio::sync::watch::Sender<()>,
     },
-    /// A ban from the admin socket: everyone of that player is sent away, as banned.
-    AdminBan {
+    /// Already authorized. Apply the result even if the moderator left during the Admin request.
+    Kick {
+        banned: bool,
         uuid: String,
         reason: String,
     },
@@ -189,12 +190,6 @@ pub enum Social {
     Item(pb::ItemEventMessage),
     InvitationRequest(pb::MeetingInvitationRequestMessage),
     InvitationResponse(pb::MeetingInvitationResponseMessage),
-    /// banPlayerMessage with kick, from an admin (checked by the caller): every connection of that player.
-    Kick {
-        uuid: String,
-        reason: String,
-        banned: bool,
-    },
 }
 
 pub type RoomHandle = tokio::sync::mpsc::Sender<RoomCmd>;
@@ -470,17 +465,17 @@ pub struct WorldUser {
 /// Every user in a room of the world (a room whose URL starts with it). None when a room does not answer
 /// within a second: a partial list would hide users.
 pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> {
-    let asks = app.rooms.live().into_iter().map(|room| async move {
+    let asks = app.rooms.live_with_prefix(world).into_iter().map(|room| async move {
         let (tx, rx) = tokio::sync::oneshot::channel();
         room.send(RoomCmd::Users(tx)).await.ok()?;
-        tokio::time::timeout(std::time::Duration::from_secs(1), rx).await.ok()?.ok()
+        let (_, users) = rx.await.ok()?;
+        Some(users)
     });
+    let replies =
+        tokio::time::timeout(std::time::Duration::from_secs(1), futures_util::future::join_all(asks)).await.ok()?;
     let mut users = Vec::new();
-    for answer in futures_util::future::join_all(asks).await {
-        let (url, mut list) = answer?;
-        if url.starts_with(world) {
-            users.append(&mut list);
-        }
+    for reply in replies {
+        users.extend(reply?);
     }
     Some(users)
 }
@@ -786,7 +781,7 @@ impl RoomActor {
             RoomCmd::Social { session, act } => self.social(session, act).await,
             cmd @ (RoomCmd::Api(_)
             | RoomCmd::AdminListen { .. }
-            | RoomCmd::AdminBan { .. }
+            | RoomCmd::Kick { .. }
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
             | RoomCmd::PlayerVariableGroup(_)
