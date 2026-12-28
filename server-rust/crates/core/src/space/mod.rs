@@ -307,7 +307,7 @@ impl Space {
     }
 
     /// Tells each watcher what the change of `before` means for its user list: an update, an arrival or a
-    /// departure, judged with the watcher's role as it is now (the user itself included, as the pusher does).
+    /// departure. When the watcher is also the target, both roles change together.
     /// A watcher whose own role changed also gains or loses the users it now sees or no longer sees.
     /// Returns who started or stopped seeing whom: (watcher, member, sees now).
     fn notify_updated(
@@ -321,7 +321,8 @@ impl Space {
         let (mut updated, mut added, mut removed) = (Vec::new(), Vec::new(), Vec::new());
         let mut seen = Vec::new();
         for w in self.members.iter().filter(|m| self.watchers.contains(&m.space_user_id)) {
-            match (self.sees(w, before), self.sees(w, user)) {
+            let observer_before = if w.space_user_id == id { before } else { w };
+            match (self.sees(observer_before, before), self.sees(w, user)) {
                 (true, true) => updated.push(w.space_user_id.as_str()),
                 (false, true) => added.push(w.space_user_id.as_str()),
                 (true, false) => removed.push(w.space_user_id.as_str()),
@@ -333,8 +334,11 @@ impl Space {
         emit(sink, &removed, SpaceEvent::UserRemoved(id));
         seen.extend(added.iter().map(|w| (w.to_string(), id.to_owned(), true)));
         seen.extend(removed.iter().map(|w| (w.to_string(), id.to_owned(), false)));
-        if self.filter == FilterType::LiveStreamingUsersWithFeedback && self.watchers.contains(id) {
-            for other in &self.members {
+        if self.filter == FilterType::LiveStreamingUsersWithFeedback
+            && before.megaphone_state != user.megaphone_state
+            && self.watchers.contains(id)
+        {
+            for other in self.members.iter().filter(|m| m.space_user_id != id) {
                 let o = other.space_user_id.as_str();
                 match (self.sees(before, other), self.sees(user, other)) {
                     (false, true) => emit(sink, &[id], SpaceEvent::UserAdded(other)),

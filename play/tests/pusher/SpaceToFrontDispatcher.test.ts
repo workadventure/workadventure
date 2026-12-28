@@ -13,15 +13,15 @@ import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket"
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 
-function connectedSpace() {
-    const emitInBatch = vi.fn();
+function connectedSpace(filterType = FilterType.ALL_USERS) {
+    const emitInBatch = vi.fn<(message: SubMessage) => void>();
     const socket = mock<PusherWebSocket>({ emitInBatch });
     const member = { ...SpaceUser.fromPartial({ spaceUserId: "local", name: "Alice" }), lowercaseName: "alice" };
     const space = new Space(
         "world.hall",
         "hall",
         new EventProcessor(),
-        FilterType.ALL_USERS,
+        filterType,
         vi.fn(),
         mock<SpaceConnectionInterface>(),
         "world",
@@ -32,6 +32,88 @@ function connectedSpace() {
     space._localWatchers.add("local");
     return { dispatcher: space.dispatcher, space, socket, emitInBatch };
 }
+
+describe("live streaming with audience feedback", () => {
+    it("keeps role changes consistent with a fresh participant list", () => {
+        const { space, dispatcher, emitInBatch, socket } = connectedSpace(
+            FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK,
+        );
+        const local = space.users.get("local");
+        if (!local) throw new Error("missing observer");
+        local.attendeesState = true;
+        const listener = SpaceUser.fromPartial({ spaceUserId: "listener", attendeesState: true });
+        const host = SpaceUser.fromPartial({ spaceUserId: "host", megaphoneState: true });
+        space.users.set("listener", { ...listener, lowercaseName: "listener" });
+        space.users.set("host", { ...host, lowercaseName: "host" });
+
+        const expectList = (ids: string[]) => {
+            dispatcher.notifyMeInit(socket);
+            expect(emitInBatch.mock.lastCall?.[0]).toMatchObject({
+                message: {
+                    initSpaceUsersMessage: { users: ids.map((spaceUserId) => ({ spaceUserId })) },
+                },
+            });
+            emitInBatch.mockClear();
+        };
+        const expectChange = (action: "add" | "remove") => {
+            const emitted = emitInBatch.mock.calls.map(([entry]) => {
+                const message = entry.message;
+                if (message?.$case === "addSpaceUserMessage")
+                    return ["add", message.addSpaceUserMessage.user?.spaceUserId];
+                if (message?.$case === "removeSpaceUserMessage")
+                    return ["remove", message.removeSpaceUserMessage.spaceUserId];
+                return [message?.$case];
+            });
+            expect(emitted).toEqual([
+                [action, "local"],
+                [action, "listener"],
+            ]);
+            emitInBatch.mockClear();
+        };
+        const setSpeaker = (megaphoneState: boolean) => {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "updateSpaceUserMessage",
+                    updateSpaceUserMessage: {
+                        spaceName: space.name,
+                        user: SpaceUser.fromPartial({ spaceUserId: "local", megaphoneState }),
+                        updateMask: ["megaphoneState"],
+                    },
+                },
+            });
+        };
+
+        expectList(["host"]);
+        setSpeaker(true);
+        expectChange("add");
+        expectList(["local", "listener", "host"]);
+        setSpeaker(false);
+        expectChange("remove");
+        expectList(["host"]);
+        setSpeaker(true);
+        expectChange("add");
+        dispatcher.handleMessage({
+            message: {
+                $case: "removeSpaceUserMessage",
+                removeSpaceUserMessage: { spaceName: space.name, spaceUserId: "local" },
+            },
+        });
+        expectChange("remove");
+        expectList(["host"]);
+
+        dispatcher.handleMessage({
+            message: {
+                $case: "addSpaceUserMessage",
+                addSpaceUserMessage: {
+                    spaceName: space.name,
+                    user: SpaceUser.fromPartial({ spaceUserId: "local", megaphoneState: true }),
+                },
+            },
+        });
+        expectChange("add");
+        expectList(["listener", "host", "local"]);
+    });
+});
 
 describe("late and invalid space events", () => {
     const remote = SpaceUser.fromPartial({ spaceUserId: "remote", name: "Bob" });

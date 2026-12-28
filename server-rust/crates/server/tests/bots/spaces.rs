@@ -155,6 +155,71 @@ async fn busy_spaces_do_not_delay_room_details_or_receive_empty_updates() {
 }
 
 #[tokio::test]
+async fn feedback_viewer_receives_one_self_add_and_one_self_removal_on_stage_changes() {
+    use pb::client_to_server_message::Message as M;
+
+    let server = start().await;
+    let (mut viewer, mut inbox) = bot(&server, "http://play.test/stage", "Viewer", 100, 100).await;
+    let name = "stage";
+    let id = viewer.space_user_id();
+    let join = viewer
+        .query(pb::query_message::Query::JoinSpaceQuery(pb::JoinSpaceQuery {
+            space_name: name.into(),
+            filter_type: pb::FilterType::LiveStreamingUsersWithFeedback as i32,
+            properties_to_sync: vec!["megaphoneState".into(), "attendeesState".into()],
+        }))
+        .await
+        .unwrap();
+    inbox.expect(WAIT, answer_to(join)).await.unwrap();
+    let role = |speaker| {
+        M::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+            space_name: name.into(),
+            user: Some(pb::SpaceUser { attendees_state: true, megaphone_state: speaker, ..Default::default() }),
+            update_mask: Some(prost_types::FieldMask { paths: vec!["attendeesState".into(), "megaphoneState".into()] }),
+        })
+    };
+    viewer.send(role(false)).await.unwrap();
+    viewer.watch_space(name).await.unwrap();
+    let initial = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::InitSpaceUsersMessage(m)) => Some(m.users.len()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(initial, 0);
+
+    for (speaker, expected) in [(true, "add"), (false, "remove")] {
+        inbox.clear();
+        viewer.send(role(speaker)).await.unwrap();
+        // Bound the role notifications with the next write on the same connection.
+        viewer
+            .send(M::UpdateSpaceMetadataMessage(pb::UpdateSpaceMetadataMessage {
+                space_name: name.into(),
+                metadata: serde_json::json!({"speaker":speaker}).to_string(),
+            }))
+            .await
+            .unwrap();
+        inbox
+            .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::UpdateSpaceMetadataMessage(_))).then_some(()))
+            .await
+            .unwrap();
+        let changes: Vec<_> = inbox
+            .seen()
+            .iter()
+            .filter_map(|m| match m {
+                Incoming::Sub(Sub::AddSpaceUserMessage(m)) => Some(("add", &m.user.as_ref().unwrap().space_user_id)),
+                Incoming::Sub(Sub::RemoveSpaceUserMessage(m)) => Some(("remove", &m.space_user_id)),
+                Incoming::Sub(Sub::UpdateSpaceUserMessage(_)) => panic!("viewer was absent from one roster"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changes, [(expected, &id)]);
+    }
+    viewer.close().await;
+}
+
+#[tokio::test]
 async fn space_metadata_reaches_members_and_each_new_watch_gets_one_current_snapshot() {
     use pb::client_to_server_message::Message as M;
     use serde_json::{Value, json};

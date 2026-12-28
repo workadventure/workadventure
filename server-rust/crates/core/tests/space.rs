@@ -347,18 +347,30 @@ fn with_feedback_the_audience_only_sees_the_speakers() {
         ]
     );
 
-    // l2 goes on stage: everyone now sees it, and it now sees the audience. About itself it gets an update: like
-    // the pusher, the change is judged with the watcher's role as it is now.
+    // Only the speaker already had l2 in its list. Everyone else, including l2, needs a full add.
     l2.megaphone_state = true;
     s.update_from_client("l2", &client_patch(&[(ClientField::MegaphoneState, l2.megaphone_state)]), &mut r);
     assert_eq!(
         r.take(),
         vec![
-            (to(&["l2", "s"]), "update l2".to_owned()),
-            (to(&["l1", "off"]), "add l2".to_owned()),
+            (to(&["s"]), "update l2".to_owned()),
+            (to(&["l1", "l2", "off"]), "add l2".to_owned()),
             (to(&["l2"]), "add l1".to_owned()),
         ]
     );
+
+    // A demoted speaker loses itself and the other attendee exactly once.
+    s.update_from_client("l2", &client_patch(&[(ClientField::MegaphoneState, false)]), &mut r);
+    assert_eq!(
+        r.take(),
+        vec![
+            (to(&["s"]), "update l2".to_owned()),
+            (to(&["l1", "l2", "off"]), "remove l2".to_owned()),
+            (to(&["l2"]), "remove l1".to_owned()),
+        ]
+    );
+    s.update_from_client("l2", &client_patch(&[(ClientField::MegaphoneState, true)]), &mut r);
+    r.take();
 
     // A listener leaving is only news to the speakers.
     s.leave("l1", &mut r);
