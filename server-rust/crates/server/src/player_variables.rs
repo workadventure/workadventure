@@ -2,8 +2,8 @@
 //! `pr_<uuid>_|@|_<roomUrl>`, each value `"<expiry ms or empty>:<1|0 public>:<json>"`
 //! (RedisPlayersVariablesRepository). Anonymous players keep theirs in the browser.
 //!
-//! The world scope is `pw_<uuid>_|@|_<group>`, the group of the map details (the admin's world): without one,
-//! world variables fall back to the room, as in the back.
+//! The world key is `pw_<uuid>_|@|_<world>`. Local storage maps share their play origin.
+//! External Admin maps use the supplied group. Ungrouped rooms use only the room key.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

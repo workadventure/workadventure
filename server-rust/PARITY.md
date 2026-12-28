@@ -463,7 +463,7 @@ A backward clock adjustment cannot produce a negative duration.
 |---|---|---|---|---|
 | Fichiers de carte et WAM | disque (`STORAGE_DIRECTORY`) ou S3 | `partiel` | disque `validé` ; S3 tested with the HTTP fixture and an isolated SeaweedFS 4.59 server ; écriture versionnée (une sauvegarde en retard n'écrase ni une plus récente ni un changement HTTP : test `a_save_that_finishes_late_never_overwrites…`) | Tester le fournisseur S3 de production dans un bucket isolé. |
 | Variables de room `persist` | Redis HGETALL, HSET and HDEL | `validé` (isolated Redis) | The client observed a write while Redis was unavailable. The test verified the actual Redis field and both new server IDs. A separate bot test recovers failed initial reads without replacing newer writes or exposing restricted values. | Verify operational behavior with the deployed Redis configuration. |
-| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. `world_variables` covers Admin group resolution, room overrides, refreshes, isolation and local fallback with a loopback Admin. | parcours SaaS |
+| Variables de joueur | Redis `pr_<uuid>_\|@\|_<roomUrl>`, `pw_<uuid>_\|@\|_<worldUrl>` | `partiel` | `pr_` and `pw_` verified against Redis 7.0.15. `world_variables` covers Admin group resolution, room overrides, refreshes, isolation and local origin sharing with Redis and a loopback Admin. | parcours SaaS |
 | Variables de zone | mémoire | `validé` | — | — |
 | Bans | admin | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` checks A7 responses and subsequent access against a loopback Admin. | Verify A3 and A7 with SaaS. |
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
@@ -656,6 +656,12 @@ The isolated Redis tests exercise a failed read of either hash, recovery and mix
 If a same-map refresh cannot read Redis, unchanged persisted declarations retain their last
 known values. Recovery applies newer saved values and resets deleted fields to the map
 default or to undefined. A changed declaration does not inherit a provisional value.
+
+Local storage rooms (`/~/`) share player world variables within the same play origin
+(scheme, host and effective port), matching browser storage for the local `default` group.
+External rooms (`/_/`) remain room-scoped even when their map URL contains `/~/`.
+Existing room hashes contain no scope marker. Their fields remain room overrides until
+deleted or expired and are never copied into the world hash.
 
 Guests in grouped rooms use the same visibility rules as signed-in players without loading
 stored player data. A room value overrides a world value, including when only the world

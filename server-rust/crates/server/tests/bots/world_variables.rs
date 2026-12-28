@@ -273,10 +273,16 @@ async fn guest_tabs_restore_their_own_public_world_values_after_a_shared_room_de
 
 #[tokio::test]
 async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
-    let server = guest_server().await;
-    for (room, grouped) in [(LOBBY, true), ("http://play.test/@/org/world/ungrouped", false)] {
-        let (mut guest, _) = bot(&server, room, "Guest", 50, 50).await;
-        let (_watcher, mut live) = bot(&server, room, "Watcher", 200, 50).await;
+    let admin = guest_server().await;
+    let local = start().await;
+    for (server, room, grouped) in [
+        (&admin, LOBBY, true),
+        (&admin, "http://play.test/@/org/world/ungrouped", false),
+        (&local, "http://play.test/~/guest.wam", true),
+        (&local, "http://play.test/_/global/127.0.0.1:1/guest.tmj", false),
+    ] {
+        let (mut guest, _) = bot(server, room, "Guest", 50, 50).await;
+        let (_watcher, mut live) = bot(server, room, "Watcher", 200, 50).await;
         for (name, public, color) in [("badge", false, 101), ("theme", true, 102)] {
             for (scope, public, value) in [(Scope::Room, public, "3"), (Scope::World, true, "7")] {
                 guest
@@ -307,7 +313,7 @@ async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
                 .unwrap();
             assert_eq!(update.set_variable.as_ref().map(|v| v.value.as_str()), (!grouped).then_some("7"));
         }
-        let (_late, mut late) = bot(&server, room, "Late", 350, 50).await;
+        let (_late, mut late) = bot(server, room, "Late", 350, 50).await;
         let visible = late
             .expect(WAIT, |m| match m {
                 Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == guest.user_id => Some(u.variables.clone()),
@@ -659,7 +665,7 @@ async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_th
 
 #[tokio::test]
 #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
-async fn local_wam_world_variables_fall_back_to_the_room() {
+async fn local_wam_world_variables_follow_the_player_only_within_the_storage_origin() {
     let id = uuid::Uuid::new_v4().to_string();
     let state = AppState::new(config());
     let mut redis = redis_store::connect(&state.config, None).unwrap();
@@ -669,12 +675,42 @@ async fn local_wam_world_variables_fall_back_to_the_room() {
     let room = "http://play.test/~/maps/t.wam";
     let (mut author, _) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
     save(&mut author, Scope::World, "shared", "1").await;
+    save(&mut author, Scope::Room, "shared", "2").await;
     let room_key = format!("pr_{id}_|@|_{room}");
-    persisted(&mut redis, &room_key, "shared", "1").await;
-    let (other, _) =
-        bot_with_ids(&server, "http://play.test/~/maps/next.wam", "Alice", 50, 50, token, "two", "second").await;
-    assert_eq!(value(&other, "shared"), None);
-    let _: usize = redis.del(&room_key).await.unwrap();
+    let world_key = format!("pw_{id}_|@|_http://play.test");
+    persisted(&mut redis, &room_key, "shared", "2").await;
+    persisted(&mut redis, &world_key, "shared", "1").await;
+
+    // Pre-upgrade room hashes do not carry a scope marker. Never promote their fields.
+    let _: usize = redis.hset(&room_key, "legacy", ":0:4").await.unwrap();
+    let fresh = serve(router(AppState::new(config()))).await;
+    let external = "http://play.test/_/global/127.0.0.1:1/external.tmj";
+    for (index, (url, expected)) in [
+        (room, Some("2")),
+        ("http://play.test/~/other/next.wam", Some("1")),
+        ("http://play.test/~/alias.json", Some("1")),
+        ("http://play.test:80/~/other/default-port.wam", Some("1")),
+        ("http://play.test:8080/~/maps/t.wam", None),
+        ("http://other.test/~/maps/t.wam", None),
+        ("https://play.test/~/maps/t.wam", None),
+        (external, None),
+        ("http://play.test/_/global/127.0.0.1:1/~/nested.wam", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tab = format!("tab-{index}");
+        let (peer, _) = bot_with_ids(&fresh, url, "Alice", 50, 50, token.clone(), &tab, &tab).await;
+        assert_eq!(value(&peer, "shared"), expected, "{url}");
+        assert_eq!(value(&peer, "legacy"), (url == room).then_some("4"), "{url}");
+        peer.close().await;
+    }
+    let (mut visitor, _) = bot_with_ids(&fresh, external, "Alice", 50, 50, token, "outside", "outside").await;
+    save(&mut visitor, Scope::World, "shared", "3").await;
+    let external_key = format!("pr_{id}_|@|_{external}");
+    persisted(&mut redis, &external_key, "shared", "3").await;
+    persisted(&mut redis, &world_key, "shared", "1").await;
+    let _: usize = redis.del(&[room_key, world_key, external_key]).await.unwrap();
 }
 
 #[tokio::test]

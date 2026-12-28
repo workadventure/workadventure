@@ -167,7 +167,7 @@ impl RoomActor {
                 if self.install_variables(reload) {
                     // Pin the first successful group for this actor's lifetime.
                     if self.player_variable_scope == PlayerVariableScope::Unresolved {
-                        self.player_variable_scope = PlayerVariableScope::from_details(&self.app, &details);
+                        self.player_variable_scope = PlayerVariableScope::resolve(&self.app, &self.url, &details);
                     }
                     self.details = details;
                     self.version += 1;

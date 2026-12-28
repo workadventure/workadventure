@@ -118,7 +118,9 @@ fn path_of(url: &str) -> &str {
 }
 
 fn storage_room(path: &str) -> Option<&str> {
-    path.split_once("/~/").map(|(_, rest)| rest).filter(|rest| !rest.is_empty())
+    // A /~/ segment inside an external map's path belongs to that map's URL.
+    let (prefix, rest) = path.split_once("/~/")?;
+    (!rest.is_empty() && !prefix.split('/').any(|part| part == "_")).then_some(rest)
 }
 
 // Encode the URL path without normalizing dot segments or escaping existing percent sequences.
@@ -444,6 +446,13 @@ mod tests {
         }
         let d = map_details(&c, "http://play.localhost/_/global/maps.localhost/tests/E2E/empty.json?x=1");
         assert_eq!(d["mapUrl"], "http://maps.localhost/tests/E2E/empty.json");
+        let nested = "https://play.test/_/global/maps.test/~/outside.wam";
+        let external = map_details(&c, nested);
+        assert_eq!(external["mapUrl"], "https://maps.test/~/outside.wam");
+        assert!(external["group"].is_null());
+        assert!(!is_storage_room(nested));
+        assert_eq!(wam_path(nested), None);
+        assert!(is_storage_room("https://play.test/base/~/maps/_/local.wam"));
         assert_eq!(d["opidUsernamePolicy"], "user_input");
         assert!(d.get("wamUrl").is_none());
         assert_eq!(

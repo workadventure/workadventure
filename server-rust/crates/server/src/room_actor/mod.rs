@@ -53,9 +53,15 @@ pub enum PlayerVariableScope {
 }
 
 impl PlayerVariableScope {
-    fn from_details(app: &AppState, details: &serde_json::Value) -> Self {
-        // LocalAdmin presents local WAMs as group "default" only to the pusher.
+    fn resolve(app: &AppState, room_url: &str, details: &serde_json::Value) -> Self {
         if app.admin.is_none() {
+            // The browser scopes LocalAdmin's "default" group by origin. Redis must do the same.
+            if crate::local_admin::is_storage_room(room_url)
+                && details["group"] == "default"
+                && let Some(origin) = crate::local_admin::world_of(room_url)
+            {
+                return Self::World(origin);
+            }
             return Self::Room;
         }
         use serde::Deserialize;
@@ -556,7 +562,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     METRICS.nb_rooms.inc();
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
-    let player_variable_scope = PlayerVariableScope::from_details(&app, &details);
+    let player_variable_scope = PlayerVariableScope::resolve(&app, &url, &details);
     let map = match room_map::map_ref(&app, &url, &details) {
         Some(map) => Some(MapFile::open(&app, map, &details).await),
         None => None,
