@@ -25,6 +25,29 @@ describe("Matrix area membership", () => {
         }
     });
 
+    it("restores a failed temporary grant before inviting the account again", async () => {
+        const { manager, socket } = setup();
+        const restore = vi
+            .fn()
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue(undefined);
+        matrix.promoteUserToModerator.mockResolvedValueOnce(restore);
+        await manager.handleEnterChatRoomAreaQuery(socket, "!retry:d");
+        await manager.leaveChatRoomArea(socket);
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledOnce();
+
+        const next = setup();
+        next.data.tags = [];
+        await expect(manager.handleEnterChatRoomAreaQuery(next.socket, "!retry:d")).rejects.toThrow("offline");
+        expect(matrix.inviteUserToRoom).toHaveBeenCalledOnce();
+        await manager.handleEnterChatRoomAreaQuery(next.socket, "!retry:d");
+        expect(restore).toHaveBeenCalledTimes(3);
+        expect(matrix.inviteUserToRoom).toHaveBeenCalledTimes(2);
+        await manager.leaveChatRoomArea(next.socket);
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps the account joined until the last tab leaves", async () => {
         const { manager, socket } = setup();
         const restore = vi.fn().mockResolvedValue(undefined);

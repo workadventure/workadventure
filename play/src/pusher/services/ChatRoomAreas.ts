@@ -22,7 +22,14 @@ export class ChatRoomAreas {
                     throw new Error("Chat session closed");
                 }
                 let presence = members.get(chatID);
-                if (!presence) {
+                // A failed restore survives the last tab. Never invite with a stale grant.
+                if (presence && !presence.moderators && presence.restorePower) {
+                    await presence.restorePower();
+                    presence.restorePower = undefined;
+                    if (!presence.tabs) members.delete(chatID);
+                    if (this.closed) throw new Error("Chat session closed");
+                }
+                if (!presence?.tabs) {
                     await matrixProvider.inviteUserToRoom(chatID, roomID);
                     presence = { tabs: 0, moderators: 0 };
                     members.set(chatID, presence);
@@ -74,7 +81,7 @@ export class ChatRoomAreas {
                 }
             }
             if (!presence.tabs) {
-                members.delete(chatID);
+                if (!presence.restorePower) members.delete(chatID);
                 await matrixProvider.kickUserFromRoom(chatID, roomID).catch((error) => console.error(error));
             }
         });
