@@ -147,6 +147,10 @@ When a leader enters Do Not Disturb, followers stay connected without shifting t
 away from the remaining speakers. If everyone left in the bubble is following someone, the
 center uses all members. Disconnecting the leader checks the distance again immediately.
 
+A rejected join releases its space when that client has no other pending or accepted join.
+Cancelling a state query while a space awaits its first LiveKit credentials leaves the join intact
+and skips the state change. Once processing starts, the command runs to completion.
+
 Space file offers use the sender’s current name and character textures. A delayed WebRTC restart
 does not reconnect a viewer who stopped watching a live stream. The regression tests are
 `file_offers_use_the_senders_name_and_avatar` and `a_late_restart_cannot_resubscribe_a_viewer`.
@@ -227,7 +231,10 @@ A backward clock adjustment cannot produce a negative duration.
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
 This also covers readers started after the writer timed out. The writer handles both retention
 expiry and socket replacement. A successful resume cancels the old deadline. A failed replay
-leaves it in place.
+leaves it in place. The previous reader stops on replacement, including while waiting for inbox
+capacity. A client nonce advances only when its message can enter the inbox. A queued replacement
+takes priority over the next direct frame. Each session uses its own `SOCKET_IDLE_TIMER` in seconds.
+Zero disables idle expiry. Disconnect retention still applies when the socket closes.
 
 ### Admin socket limits
 
@@ -305,6 +312,9 @@ remaining instances. The two-map test in `tests/bots/map_edits.rs` also checks g
 
 A reconnect replays the commands after the client's last known edit, including asset uploads that
 leave the WAM unchanged. The queue expires commands after 30 seconds, including in idle rooms.
+Room URLs that resolve to the same tenant and file share replay history even while a save is pending.
+Their local room locks stay independent. File replacement and rollback of the latest failed save clear
+the file’s replay history, so clients cannot receive commands from a discarded revision.
 Resource hooks can update a property only when the returned ID matches the original. Authenticated
 PATCH and DELETE requests for an area without a Matrix room ID succeed without contacting Synapse.
 
