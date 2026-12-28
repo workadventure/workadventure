@@ -36,7 +36,7 @@ pub fn from_tmj(map: &Value) -> Vec<VariableDef> {
                         };
                         out.push(VariableDef {
                             name: o["name"].as_str().unwrap_or_default().to_owned(),
-                            default: prop("default").map(|v| v.to_string()),
+                            default: prop("default").map(|v| default_json(&v)),
                             persist: prop("persist").and_then(|v| v.as_bool()).unwrap_or(false),
                             readable_by: text("readableBy"),
                             writable_by: text("writableBy"),
@@ -50,6 +50,14 @@ pub fn from_tmj(map: &Value) -> Vec<VariableDef> {
     let mut out = Vec::new();
     walk(&map["layers"], &mut out);
     out
+}
+
+/// Match the Room API's integer spelling so writing a Tiled float like 1.0 is a no-op.
+fn default_json(value: &Value) -> String {
+    match value.as_f64() {
+        Some(n) if n.fract() == 0.0 && n.abs() < 9e15 => (n as i64).to_string(),
+        _ => value.to_string(),
+    }
 }
 
 /// A refused write (VariableError): the map may have changed since it was read.
@@ -86,12 +94,11 @@ pub struct RoomVariables {
 
 impl RoomVariables {
     pub fn new(defs: Option<Vec<VariableDef>>) -> Self {
-        let values = defs.iter().flatten().filter_map(|d| Some((d.name.clone(), d.default.clone()?))).collect();
-        Self {
-            defs: defs.map(|d| d.into_iter().map(|d| (d.name.clone(), d)).collect()),
-            values,
-            written: HashSet::new(),
-        }
+        let Some(defs) = defs else { return Self::default() };
+        // The last declaration replaces the entire definition, including an omitted default.
+        let defs: HashMap<_, _> = defs.into_iter().map(|d| (d.name.clone(), d)).collect();
+        let values = defs.values().filter_map(|d| Some((d.name.clone(), d.default.clone()?))).collect();
+        Self { defs: Some(defs), values, written: HashSet::new() }
     }
 
     /// Saved values, kept when the variable still exists and persists.
@@ -224,6 +231,31 @@ mod tests {
             ]}]},
             {"type": "tilelayer"}
         ]})
+    }
+
+    #[test]
+    fn a_later_declaration_without_a_default_clears_the_previous_default() {
+        let map = json!({"layers": [{"type": "objectgroup", "objects": [
+            {"name": "score", "class": "variable", "properties": [
+                {"name": "default", "value": 42}, {"name": "readableBy", "value": "vip"}
+            ]},
+            {"name": "score", "class": "variable"}
+        ]}]});
+        let vars = RoomVariables::new(Some(from_tmj(&map)));
+        assert_eq!(vars.get("score"), None);
+        assert!(vars.readable(&[]).is_empty());
+    }
+
+    #[test]
+    fn saving_an_integral_float_default_via_the_room_api_is_a_no_op() {
+        let map = json!({"layers": [{"type": "objectgroup", "objects": [
+            {"name": "score", "class": "variable", "properties": [
+                {"name": "default", "type": "float", "value": 1.0}, {"name": "persist", "value": true}
+            ]}
+        ]}]});
+        let mut vars = RoomVariables::new(Some(from_tmj(&map)));
+        assert_eq!(vars.set("score", "1", Writer::RoomApi), Ok(None));
+        assert_eq!(vars.set("score", "2", Writer::RoomApi), Ok(Some(Changed { readable_by: None, persist: true })));
     }
 
     #[test]
