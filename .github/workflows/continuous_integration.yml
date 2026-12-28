@@ -514,9 +514,7 @@ jobs:
       - name: "Licences, advisories, duplicates"
         run: cargo deny check
 
-      # The Rust protobuf code is generated at build time from messages/protos (crates/proto/build.rs): it cannot
-      # drift. What is generated and committed comes from the TypeScript sources: the analytics catalog and the
-      # OpenAPI documents. Both are regenerated and compared.
+      # Protobuf is generated at build time. Regenerate the committed TypeScript-derived artifacts here.
       - name: "Setup NodeJS"
         uses: actions/setup-node@v4
         with:
@@ -543,7 +541,9 @@ jobs:
           ./tools/gen-analytics-catalog.sh
           ./tools/gen-openapi.sh
           ./tools/gen-admin-types.sh
-          git diff --exit-code -- crates/server/analytics-catalog.json crates/server/openapi crates/server/src/admin_types
+          ./tools/gen-space-state.sh
+          git diff --exit-code -- crates/server/analytics-catalog.json crates/server/openapi crates/server/src/admin_types \
+            tools/space-state.schema.json crates/core/src/space_state/generated.rs
 
   continuous-integration-end-to-end-tests:
     name: "Continuous Integration checking End To End tests"
