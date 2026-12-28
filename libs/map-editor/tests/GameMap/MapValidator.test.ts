@@ -198,6 +198,29 @@ describe("Map validator", () => {
         expect(errors.layers[0].type).toBe("error");
     });
 
+    it("uses the browser's grouped start layer and reports nested properties by their full name", async () => {
+        const source = new URL("../../../../maps/tests/StartExit/start_in_group.json", import.meta.url);
+        const map = JSON.parse(fs.readFileSync(source, "utf8"));
+        const validator = new MapValidator("warning", { fileExists: async () => true });
+        expect((await validator.validateMap(map)).ok).toBe(true);
+
+        const start = map.layers[1].layers[0];
+        start.name = "entry";
+        start.properties = [
+            { name: "startLayer", type: "bool", value: true },
+            { name: "exitUrl", type: "string" },
+            { name: "playAudio", type: "string", value: "" },
+        ];
+        const result = await validator.validateMap(map);
+        if (!isFailure(result)) {
+            throw new Error("Expected empty property warnings");
+        }
+        expect(result.error.layers?.map((issue) => issue.message)).toEqual([
+            'Property "exitUrl" of layer "group/entry" is empty.',
+            'Property "playAudio" of layer "group/entry" is empty.',
+        ]);
+    });
+
     it("should detect missing start layer", async () => {
         const result = await loadMap(
             fileURLToPath(new URL("../../../../maps/tests/Validation/start.json", import.meta.url)),
