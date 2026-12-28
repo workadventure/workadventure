@@ -2077,4 +2077,14 @@ async fn map_validation_distinguishes_missing_empty_and_repeated_urls_after_auth
         assert_eq!(response.status(), 400);
         assert_eq!(response.text().await.unwrap(), format!(r#"For field "mapUrl": {reason}"#), "{query}");
     }
+    for url in ["relative.tmj", "file:///map.tmj", "https://user:example@localhost/map.tmj"] {
+        let response = client.get(&endpoint).bearer_auth("test-token").query(&[("mapUrl", url)]).send().await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap(),
+            serde_json::json!({
+                "ok":false,"error":{"map":[{"type":"error","message":"Invalid map URL.","details":""}]}
+            })
+        );
+    }
 }

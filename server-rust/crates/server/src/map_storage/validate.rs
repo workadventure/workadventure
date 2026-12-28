@@ -38,15 +38,15 @@ pub(super) async fn handle(request: Request) -> Response {
         .unwrap_or_else(|_| invalid(validation_error("map", "Map validation timed out.", "")))
 }
 
-async fn public(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && !is_local(url.as_str()).await
+fn is_web_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()
 }
 
 async fn validate(url: Url) -> Response {
-    if !public(&url).await {
+    if !is_web_url(&url) {
+        return invalid(validation_error("map", "Invalid map URL.", ""));
+    }
+    if is_local(url.as_str()).await {
         return invalid(
             json!({"map": [{"type": "warning", "message":"Unable to validate map: Cannot access local URL.",
             "details": format!(r#"URL for map "{url}" targets a local map"#)}]}),
@@ -64,7 +64,8 @@ async fn validate(url: Url) -> Response {
 
 async fn exists(base: &Url, path: &str) -> bool {
     let Ok(url) = base.join(path) else { return false };
-    public(&url).await
+    is_web_url(&url)
+        && !is_local(url.as_str()).await
         && PUBLIC_HTTP.head(url).timeout(Duration::from_secs(10)).send().await.is_ok_and(|r| r.status().is_success())
 }
 
