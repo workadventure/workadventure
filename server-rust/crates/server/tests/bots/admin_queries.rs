@@ -789,3 +789,56 @@ async fn same_world_wam_url_may_be_omitted_but_not_null() {
         }
     }
 }
+
+#[tokio::test]
+async fn application_defaults_match_on_profile_and_room_join() {
+    let access = get(|uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| async move {
+        let no_apps = query.get("playUri").is_some_and(|room| room == HALL);
+        let Json(mut body) = admin(uri, headers, query).await.unwrap();
+        body["applications"] = if no_apps {
+            Value::Null
+        } else {
+            json!([
+                {"name":"Youtube"},
+                {"name":"Calendar","enabled":true,"default":true,"forceNewTab":true,"allowAPI":true}
+            ])
+        };
+        Json(body)
+    });
+    let url = serve(Router::new().route("/api/room/access", access).route("/{*path}", get(admin))).await;
+    let config = Config::load(Env::new(
+        [("SECRET_KEY".into(), "test".into()), ("YOUTUBE_ENABLED".into(), "true".into())].into_iter().collect(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", json!({}), reqwest::Client::new()));
+    let endpoint = serve(router(state)).await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let client = reqwest::Client::new();
+    let profile = async |room: &str| {
+        client
+            .get(format!("{endpoint}/me"))
+            .query(&[("token", token.as_str()), ("playUri", room)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    assert_eq!(profile(HALL).await.get("applications"), Some(&Value::Null));
+    let (bob, _) = bot(&endpoint, HALL, "Bob", 100, 100).await;
+    assert!(bob.joined.applications.is_empty());
+    let profile = profile(LOBBY).await;
+    let (alice, _) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    for (i, expected) in [false, true].into_iter().enumerate() {
+        for key in ["enabled", "default", "forceNewTab", "allowAPI"] {
+            assert_eq!(profile["applications"][i][key], expected, "{key}");
+        }
+        let app = &alice.joined.applications[i];
+        assert_eq!([app.enabled, app.default, app.force_new_tab, app.allow_api], [Some(expected); 4]);
+    }
+}

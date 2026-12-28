@@ -44,14 +44,15 @@ fn map_fields(raw: &Value) -> Option<Value> {
     let mut result = serde_json::to_value(map).ok()?;
     // Generated Option and Vec fields can lose explicit nulls and empty arrays.
     // Use the same checked-in Zod schema to distinguish omission from these values.
-    static SCHEMA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-        let mut schema: Value = serde_json::from_str(include_str!("../../../../tools/admin-answers.schema.json"))
-            .expect("valid generated Admin schema");
-        schema["definitions"]["MapDetailsData"].take()
-    });
-    restore_explicit_fields(raw, &mut result, &SCHEMA)?;
+    restore_explicit_fields(raw, &mut result, &SCHEMAS["MapDetailsData"])?;
     Some(result)
 }
+
+static SCHEMAS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    let mut schema: Value = serde_json::from_str(include_str!("../../../../tools/admin-answers.schema.json"))
+        .expect("valid generated Admin schema");
+    schema["definitions"].take()
+});
 
 fn restore_explicit_fields(raw: &Value, parsed: &mut Value, schema: &Value) -> Option<()> {
     let variants = schema["anyOf"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -87,18 +88,16 @@ fn restore_explicit_fields(raw: &Value, parsed: &mut Value, schema: &Value) -> O
 
 /// A3's generated union is untagged and its literal discriminators became strings.
 /// An error body must never authorize a join just because its status says "ok".
-pub(crate) fn fits_room_access(v: &Value) -> bool {
-    match v["status"].as_str() {
-        Some("ok") => {
-            // Serde Option also accepts null for fields that Zod only allows to be omitted.
-            ["userRoomToken", "chatID", "canRecord", "analyticsEventsEnabled"]
-                .iter()
-                .all(|key| !v.get(*key).is_some_and(Value::is_null))
-                && matches!(RoomAccess::deserialize(v), Ok(RoomAccess::Variant0 { .. }))
-        }
-        Some("error") => error_answer(v).is_some(),
-        _ => false,
+pub(crate) fn room_access_answer(raw: &Value) -> Option<Value> {
+    match raw["status"].as_str() {
+        Some("error") => return error_answer(raw),
+        Some("ok") => {}
+        _ => return None,
     }
+    let access @ RoomAccess::Variant0 { .. } = RoomAccess::deserialize(raw).ok()? else { return None };
+    let mut answer = serde_json::to_value(access).ok()?;
+    restore_explicit_fields(raw, &mut answer, &SCHEMAS["RoomAccess"]["oneOf"][0])?;
+    Some(answer)
 }
 
 /// Project only the fields declared by the corresponding ErrorApiData variant.
@@ -171,6 +170,10 @@ mod tests {
         assert_eq!(map_answer(&json!({"redirectUrl":"","ignored":1})), Some(json!({"redirectUrl":""})));
     }
 
+    fn fits_room_access(raw: &Value) -> bool {
+        room_access_answer(raw).is_some()
+    }
+
     #[test]
     fn room_access_errors_require_their_own_fields() {
         let mut error = json!({"status":"error","type":"unauthorized","code":"LOGIN","title":"Login",
@@ -197,6 +200,9 @@ mod tests {
             "messages": [], "anotherFieldTheAdminAdded": 1,
         });
         assert!(fits_room_access(&access), "{:?}", serde_json::from_value::<RoomAccess>(access.clone()).err());
+        let projected = room_access_answer(&access).unwrap();
+        assert!(projected.get("anotherFieldTheAdminAdded").is_none());
+        assert!(projected.get("applications").is_none());
         let error = json!({"status": "error", "type": "error", "code": "USER_BANNED", "title": "Banned",
             "subtitle": "", "details": "You were banned", "image": ""});
         assert!(fits_room_access(&error) && fits::<ErrorApiData>(&error));
@@ -225,10 +231,19 @@ mod tests {
             "isCharacterTexturesValid": true, "characterTextures": [], "isCompanionTextureValid": true,
             "world": "acme", "userRoomToken": "", "canEdit": false});
         assert!(fits_room_access(&minimal));
-        for key in ["userRoomToken", "chatID", "canRecord", "analyticsEventsEnabled", "canEdit", "username"] {
+        for key in
+            ["userRoomToken", "chatID", "canRecord", "analyticsEventsEnabled", "applications", "canEdit", "username"]
+        {
             let mut answer = minimal.clone();
             answer[key] = Value::Null;
-            assert_eq!(fits_room_access(&answer), matches!(key, "canEdit" | "username"), "{key}");
+            assert_eq!(fits_room_access(&answer), matches!(key, "canEdit" | "username" | "applications"), "{key}");
+        }
+        let mut app = minimal.clone();
+        app["applications"] = Value::Null;
+        assert_eq!(room_access_answer(&app).unwrap().get("applications"), Some(&Value::Null));
+        for key in ["script", "doc", "image", "description", "regexUrl", "targetUrl", "policy"] {
+            app["applications"] = json!([{"name":"Youtube",(key):null}]);
+            assert!(!fits_room_access(&app), "{key}");
         }
         let mut absent = minimal;
         absent.as_object_mut().unwrap().remove("visitCardUrl");
