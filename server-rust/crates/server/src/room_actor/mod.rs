@@ -890,11 +890,15 @@ impl RoomActor {
     fn handle_join(
         &mut self,
         session: Arc<Session>,
-        request: wa_core::room::JoinRequest,
+        mut request: wa_core::room::JoinRequest,
         player_variables: Vec<pb::VariableMessage>,
     ) {
         if session.is_disconnecting() || self.player_variable_scope == PlayerVariableScope::Unresolved {
             return;
+        }
+        // Guests skip Redis, but room overrides still take precedence over world variables.
+        if !session.info.is_logged && matches!(self.player_variable_scope, PlayerVariableScope::World(_)) {
+            request.variables = wa_core::user::VisibleVariables::new(Default::default(), Some(Default::default()));
         }
         let at = (f64::from(request.position.x), f64::from(request.position.y));
         let from =

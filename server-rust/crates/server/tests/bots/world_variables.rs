@@ -139,6 +139,74 @@ async fn failed_admin_lookup_refuses_connection_until_the_room_recovers() {
 }
 
 #[tokio::test]
+async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
+    let admin =
+        Router::new()
+            .route(
+                "/api/room/access",
+                get(|Query(query): Query<HashMap<String, String>>| async move {
+                    Json(access_for(&query["userIdentifier"]))
+                }),
+            )
+            .route(
+                "/api/map",
+                get(|Query(query): Query<HashMap<String, String>>| async move {
+                    let group = query["playUri"].ends_with("/lobby").then_some("office");
+                    Json(json!({"group":group,"mapUrl":"http://127.0.0.1/m.tmj"}))
+                }),
+            );
+    let config = Config::load(Env::new(HashMap::from([("SECRET_KEY".into(), "test".into())]))).unwrap();
+    let mut state = AppState::new(config);
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
+    let server = serve(router(state)).await;
+    for (room, grouped) in [(LOBBY, true), ("http://play.test/@/org/world/ungrouped", false)] {
+        let (mut guest, _) = bot(&server, room, "Guest", 50, 50).await;
+        let (_watcher, mut live) = bot(&server, room, "Watcher", 200, 50).await;
+        for (name, public, color) in [("badge", false, 101), ("theme", true, 102)] {
+            for (scope, public, value) in [(Scope::Room, public, "3"), (Scope::World, true, "7")] {
+                guest
+                    .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                        set_variable: Some(pb::SetPlayerVariableMessage {
+                            scope: scope as i32,
+                            name: name.into(),
+                            value: value.into(),
+                            public,
+                            persist: true,
+                            ..Default::default()
+                        }),
+                        // The outline acknowledges even a suppressed WORLD update.
+                        outline_color: (scope == Scope::World).then_some(color),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap();
+            }
+            let update = live
+                .expect(WAIT, |m| match m {
+                    Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == guest.user_id => {
+                        d.details.clone().filter(|details| details.outline_color == Some(color))
+                    }
+                    _ => None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(update.set_variable.as_ref().map(|v| v.value.as_str()), (!grouped).then_some("7"));
+        }
+        let (_late, mut late) = bot(&server, room, "Late", 350, 50).await;
+        let visible = late
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == guest.user_id => Some(u.variables.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(visible.get("badge").map(String::as_str), (!grouped).then_some("7"));
+        assert_eq!(visible["theme"], if grouped { "3" } else { "7" });
+    }
+}
+
+#[tokio::test]
 async fn persisted_player_visibility_follows_each_tab_for_current_and_late_observers() {
     let server = start().await;
     let room = "http://play.test/~/maps/tabs.wam";
