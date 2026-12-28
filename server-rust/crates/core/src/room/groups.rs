@@ -299,7 +299,8 @@ impl Room {
     /// around the top-left corner of the map (a unit mix-up); this searches the players actually around the
     /// bubble.
     pub(super) fn search_for_nearby_users(&mut self, g: GroupId, sink: &mut impl Sink) {
-        if self.groups[&g].locked || self.groups[&g].zone.is_none() {
+        // A distant follower hides the bubble, but its leader can still approach another player.
+        if self.groups[&g].locked {
             return;
         }
         let (x, y) = (self.groups[&g].x, self.groups[&g].y);

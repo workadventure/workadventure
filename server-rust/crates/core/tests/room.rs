@@ -697,6 +697,26 @@ fn a_locked_bubble_lets_nobody_in_until_it_is_unlocked() {
 }
 
 #[test]
+fn a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked() {
+    for locked in [false, true] {
+        let mut room = room();
+        let mut log = Log::default();
+        let leader = join(&mut room, &mut log, "leader", at(100, 100));
+        let follower = join(&mut room, &mut log, "follower", at(130, 100));
+        let nearby = join(&mut room, &mut log, "nearby", at(300, 100));
+        let group = room.user(leader).unwrap().group.unwrap();
+        room.confirm_follow(follower, leader);
+        room.lock_group(leader, locked, &mut log);
+        log.take();
+        room.move_user(leader, at(280, 100), &mut log);
+        assert_eq!(room.user(nearby).unwrap().group, (!locked).then_some(group));
+        assert_eq!(room.user(leader).unwrap().group, Some(group));
+        assert_eq!(room.user(follower).unwrap().group, Some(group));
+        assert_eq!(log.for_user(nearby).iter().any(|e| e.starts_with("groupUpdated")), !locked);
+    }
+}
+
+#[test]
 fn a_distant_follower_keeps_audio_and_the_bubble_reappears_at_the_leader() {
     let mut room = room();
     let mut log = Log::default();
