@@ -111,7 +111,11 @@ export class UserDescriptor {
         }
         const setVariable = playerDetails.setVariable;
         if (setVariable) {
-            this.variables[setVariable.name] = setVariable.value;
+            if (setVariable.value === "") {
+                delete this.variables[setVariable.name];
+            } else {
+                this.variables[setVariable.name] = setVariable.value;
+            }
         }
         const sayMessage = playerDetails.sayMessage;
         if (sayMessage) {

@@ -310,6 +310,20 @@ describe("zone fan-out", () => {
         ]);
     });
 
+    it("omits a cleared public variable from later join snapshots", () => {
+        const { zone } = zoneWithTwoWatchers();
+        zone.handleUserJoinedZone(userJoins(MOVER_ID, 10, 20));
+        zone.handlePlayerDetailsUpdated(
+            PlayerDetailsUpdatedMessage.fromPartial({
+                userId: MOVER_ID,
+                details: { setVariable: { name: "mood", value: "", public: true } },
+            }),
+        );
+        const [joined] = toldToALateWatcher(zone);
+        if (joined?.$case !== "userJoinedMessage") throw new Error("Missing join snapshot");
+        expect(joined.userJoinedMessage.variables).toEqual({});
+    });
+
     it("restores active speech after the cached join until an explicit stop", () => {
         const { zone } = zoneWithTwoWatchers();
         zone.handleUserJoinedZone(userJoins(MOVER_ID, 10, 20));
