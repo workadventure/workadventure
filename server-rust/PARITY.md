@@ -343,6 +343,13 @@ it directly to the public service because it has no internal pusher-to-back gRPC
 The codec tests exercise a request exactly at the limit, rejection before event delivery
 and a variable response that exceeds the limit.
 
+With a local key, an absolute `FRONT_URL` restricts rooms to the same origin
+and the configured path or its descendants. The comparison uses normalized URLs,
+including default ports, and respects path segment boundaries. A path-only prefix
+such as `/team` accepts room paths under that prefix. An empty setting or `/` keeps
+the existing unrestricted room scope. `local_event_dispatch_respects_the_front_origin_and_path`
+checks delivery and rejection. With an Admin, A25 decides which rooms the key can access.
+
 An Admin HTTP 403 denies Room API event dispatch even when the response body is empty.
 Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty body as
 `INTERNAL`. The loopback test checks the gRPC error and the room mailbox.

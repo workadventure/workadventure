@@ -31,6 +31,30 @@ pub struct Api {
     state: AppState,
 }
 
+fn room_under_front(front: &str, room: &str) -> bool {
+    if matches!(front, "" | "/") {
+        return true;
+    }
+
+    // Path-only deployments have no configured origin. Resolve both paths against
+    // the same base for URL normalization without admitting an absolute room URL.
+    let (front, room) = if front.starts_with('/') {
+        if !room.starts_with('/') {
+            return false;
+        }
+        let base = reqwest::Url::parse("https://local.invalid/").expect("valid base URL");
+        (base.join(front), base.join(room))
+    } else {
+        (reqwest::Url::parse(front), reqwest::Url::parse(room))
+    };
+    let (Ok(front), Ok(room)) = (front, room) else {
+        return false;
+    };
+    let prefix = front.path().strip_suffix('/').unwrap_or(front.path());
+    front.origin() == room.origin()
+        && room.path().strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 impl Api {
     /// AuthenticationGuard.
     async fn authorize<T>(&self, request: &Request<T>, room: &str) -> Result<(), Status> {
@@ -45,7 +69,7 @@ impl Api {
         if config.raw.get("ROOM_API_SECRET_KEY").map(String::as_str) != Some(key) {
             return Err(Status::unauthenticated("Wrong API key"));
         }
-        if config.front_url != "/" && !room.starts_with(&config.front_url) {
+        if !room_under_front(&config.front_url, room) {
             return Err(Status::permission_denied("You cannot interact with this room!"));
         }
         Ok(())

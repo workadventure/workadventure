@@ -12,12 +12,16 @@ fn server() -> Api {
 }
 
 fn server_with_retention(retention: &str) -> Api {
+    local_server(retention, "http://play.test/")
+}
+
+fn local_server(retention: &str, front: &str) -> Api {
     let config = Config::load(Env::new(
         [
             ("SECRET_KEY", "test"),
             ("ROOM_API_SECRET_KEY", "fixture"),
             ("CLIENT_DISCONNECTION_RETENTION_MS", retention),
-            ("FRONT_URL", "http://play.test/"),
+            ("FRONT_URL", front),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -47,6 +51,37 @@ async fn broadcast(server: &Api, data: usize, targets: Vec<i32>) {
         }))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn local_event_dispatch_respects_the_front_origin_and_path() {
+    for (front, room, allowed) in [
+        ("", ROOM, true),
+        ("/", ROOM, true),
+        ("http://play.test", ROOM, true),
+        ("http://play.test", "http://play.test:8080/~/maps/a.wam", false),
+        ("https://play.test:443/team", "https://play.test/team/~/maps/a.wam", true),
+        ("https://play.test/team", "https://play.test/teams/~/maps/a.wam", false),
+        ("https://play.test/team/", "https://play.test/team/../other/a.wam", false),
+        ("/team", "/team/~/maps/a.wam", true),
+        ("/team", "/teams/~/maps/a.wam", false),
+        ("/team", "https://play.test/team/~/maps/a.wam", false),
+        ("https://play.test/team", "https://play.test/team", true),
+        ("https://play.test/team", "invalid room", false),
+    ] {
+        let server = local_server("0", front);
+        let (tx, mut mailbox) = mpsc::channel(1);
+        let _room = server.state.rooms.get_or_spawn(room, || tx);
+        let event = api::DispatchEventRequest { room: room.into(), name: "notice".into(), ..Default::default() };
+        let result = server.broadcast_event(request(event)).await;
+        if allowed {
+            result.unwrap();
+            assert!(matches!(mailbox.try_recv(), Ok(RoomCmd::Event { .. })));
+        } else {
+            assert_eq!(result.unwrap_err().code(), tonic::Code::PermissionDenied, "{front} {room}");
+            assert!(matches!(mailbox.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        }
+    }
 }
 
 #[tokio::test]
