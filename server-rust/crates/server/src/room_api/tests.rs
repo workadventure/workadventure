@@ -50,6 +50,25 @@ async fn broadcast(server: &Api, data: usize, targets: Vec<i32>) {
 }
 
 #[tokio::test]
+async fn an_empty_admin_forbidden_response_still_denies_event_dispatch() {
+    let app = axum::Router::new()
+        .route("/api/room-api/authorization", axum::routing::get(|| async { axum::http::StatusCode::FORBIDDEN }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(axum::serve(listener, app).into_future());
+    let mut server = server();
+    server.state.admin = Some(crate::admin_api::AdminApi::with(&base, "test", json!({}), reqwest::Client::new()));
+    let (room, mut mailbox) = mpsc::channel(1);
+    let _handle = server.state.rooms.get_or_spawn(ROOM, || room);
+    let event = api::DispatchEventRequest { room: ROOM.into(), name: "notice".into(), ..Default::default() };
+    let err = server.broadcast_event(request(event)).await.unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
+    assert_eq!(err.message(), "Room authorization failed");
+    assert!(matches!(mailbox.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+    task.abort();
+}
+
+#[tokio::test]
 async fn event_stream_excludes_targeted_events_and_preserves_the_sender() {
     let server = server();
     let mut stream = server.listen_to_event(events()).await.unwrap().into_inner();
