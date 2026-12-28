@@ -418,6 +418,13 @@ fn player<'a>(room: &'a Room, session: &'a Session) -> Writer<'a> {
     }
 }
 
+fn room_variable_frame(name: &str, value: &str) -> Frame {
+    wire::sub(pb::sub_message::Message::VariableMessage(pb::VariableMessage {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    }))
+}
+
 fn publish_variable(
     sessions: &Sessions,
     listeners: &mut Listeners<String>,
@@ -426,10 +433,7 @@ fn publish_variable(
     value: &str,
 ) {
     listeners.send(name, value.to_owned());
-    let frame = wire::sub(pb::sub_message::Message::VariableMessage(pb::VariableMessage {
-        name: name.to_owned(),
-        value: value.to_owned(),
-    }));
+    let frame = room_variable_frame(name, value);
     for s in sessions.values() {
         if readable_by.is_none_or(|tag| s.info.tags.contains(tag)) {
             s.push(frame.clone());
@@ -649,9 +653,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
             Some(result) = a.map_reload.join_next(), if !a.map_reload.is_empty() => {
                 match result {
                     Ok(reload) => {
-                        if apply_variable_reload(
-                            a.map_epoch, &mut a.meeting_tags, &mut a.variable_source, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
-                        ) {
+                        if a.install_variables(reload) {
                             a.vars_loaded = std::time::Instant::now();
                             a.flush_retries();
                         } else if a.map_reload.is_empty()

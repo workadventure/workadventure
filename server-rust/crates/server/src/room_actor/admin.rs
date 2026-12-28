@@ -159,15 +159,7 @@ impl RoomActor {
                 }
             }
             Ok(RefreshStep::Metadata { details, reload }) => {
-                if apply_variable_reload(
-                    self.map_epoch,
-                    &mut self.meeting_tags,
-                    &mut self.variable_source,
-                    &mut self.room_vars,
-                    &mut self.map_warning,
-                    &mut self.redis_recovery,
-                    reload,
-                ) {
+                if self.install_variables(reload) {
                     // Pin the first successful group for this actor's lifetime.
                     if self.player_variable_scope == PlayerVariableScope::Unresolved {
                         self.player_variable_scope = PlayerVariableScope::from_details(&self.app, &details);

@@ -10,6 +10,49 @@ pub(super) enum PendingVariable {
 }
 
 impl RoomActor {
+    /// Publish definition changes to clients that already joined. A revoked value is
+    /// cleared only for clients that could read it before the refresh.
+    pub(super) fn install_variables(&mut self, reload: VariableReload) -> bool {
+        let before = self.room_vars.published();
+        if !apply_variable_reload(
+            self.map_epoch,
+            &mut self.meeting_tags,
+            &mut self.variable_source,
+            &mut self.room_vars,
+            &mut self.map_warning,
+            &mut self.redis_recovery,
+            reload,
+        ) {
+            return false;
+        }
+        let after = self.room_vars.published();
+        for name in before.keys().chain(after.keys().filter(|name| !before.contains_key(*name))) {
+            let old = before.get(name);
+            let new = after.get(name);
+            if old == new {
+                continue;
+            }
+            let value = new.map_or("", |var| var.value.as_str());
+            let changed = old.map(|var| &var.value) != new.map(|var| &var.value);
+            if changed {
+                self.var_listeners.send(name, value.to_owned());
+            }
+            let update = room_variable_frame(name, value);
+            let clear = room_variable_frame(name, "");
+            for session in self.sessions.values() {
+                let tags = &session.info.tags;
+                let was_visible = old.is_some_and(|var| var.visible_to(tags));
+                let visible = new.is_some_and(|var| var.visible_to(tags));
+                if visible && (changed || !was_visible) {
+                    session.push(update.clone());
+                } else if !visible && was_visible {
+                    session.push(clear.clone());
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn read_variable(&mut self, name: String, reply: tokio::sync::oneshot::Sender<Option<String>>) {
         if !self.retries.is_empty() {
             self.retries.push(PendingVariable::Read(name, reply));

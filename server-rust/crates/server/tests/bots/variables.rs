@@ -633,12 +633,25 @@ async fn refreshing_the_same_map_preserves_transient_room_variables() {
 
     let maps = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let room = format!("http://play.test/_/variables/{}/map.json", maps.local_addr().unwrap());
+    let initial = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let app = axum::Router::new().route(
         "/map.json",
-        axum::routing::get(|| async {
-            axum::Json(serde_json::json!({"layers": [{"type":"objectgroup","objects":[
-                {"class":"variable","name":"score","properties":[{"name":"default","value":0}]}
-            ]}]}))
+        axum::routing::get(move || {
+            let first = initial.swap(false, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                let variable = |name: &str, value: i32, restricted: bool| {
+                    serde_json::json!({
+                        "class":"variable","name":name,"properties":[
+                            {"name":"default","value":value},
+                            {"name":"readableBy","value":if restricted {"vip"} else {""}}
+                        ]
+                    })
+                };
+                axum::Json(serde_json::json!({"layers": [{"type":"objectgroup","objects":[
+                    variable("score",0,false), variable("granted",42,first),
+                    variable("revoked", if first {1} else {99},!first), variable("hidden",if first {2} else {3},true)
+                ]}]}))
+            }
         }),
     );
     tokio::spawn(async move { axum::serve(maps, app).await });
@@ -660,9 +673,25 @@ async fn refreshing_the_same_map_preserves_transient_room_variables() {
         .unwrap();
 
     let (tx, mut updates) = tokio::sync::mpsc::channel(4);
-    actor.send(RoomCmd::Api(RoomApiCmd::ListenVariable { name: "score".into(), tx })).await.unwrap();
+    for name in ["score", "granted"] {
+        actor.send(RoomCmd::Api(RoomApiCmd::ListenVariable { name: name.into(), tx: tx.clone() })).await.unwrap();
+    }
+    inbox.clear();
     actor.send(RoomCmd::Refresh).await.unwrap();
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    for (key, expected) in [("granted", "42"), ("revoked", "")] {
+        let actual = inbox
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::VariableMessage(v)) if v.name == key => Some(v.value.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+    assert!(inbox.seen().iter().all(
+        |m| !matches!(m,Incoming::Sub(Sub::VariableMessage(v)) if v.name=="hidden" || v.value=="99" || v.name=="score")
+    ));
 
     let (reply, answer) = tokio::sync::oneshot::channel();
     actor.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
@@ -726,6 +755,14 @@ async fn check_updated_map_write(via_api: bool) {
     let (alice, mut ia) = bot(&server, &room, "Alice", 100, 100).await;
     assert_eq!(alice.joined.variable[0].name, "old");
 
+    let (tx, mut updates) = tokio::sync::mpsc::channel(4);
+    state
+        .rooms
+        .get(&room)
+        .unwrap()
+        .send(RoomCmd::Api(RoomApiCmd::ListenVariable { name: "version".into(), tx }))
+        .await
+        .unwrap();
     // The room caches its definitions for ten seconds, even when a second user joins.
     tokio::time::sleep(std::time::Duration::from_millis(10_100)).await;
     let (mut bob, mut ib) = bot(&server, &room, "Bob", 200, 200).await;
@@ -770,10 +807,23 @@ async fn check_updated_map_write(via_api: bool) {
         assert_eq!(joined("old"), None);
         assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().as_deref(), Some("2"));
     }
+    assert!(matches!(updates.try_recv(), Ok(wa_server::room_actor::ListenerItem::Update(value)) if value == "2"));
     for inbox in [&mut ia, &mut ib] {
+        for (name, expected) in [("version", "2"), ("old", "")] {
+            let current = inbox
+                .expect(WAIT, |m| match m {
+                    Incoming::Sub(Sub::VariableMessage(v)) if v.name == name => Some(v.value.clone()),
+                    _ => None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(current, expected);
+        }
         let received = inbox
             .expect(WAIT, |message| match message {
-                Incoming::Sub(Sub::VariableMessage(v)) if v.name == "myvar" => Some(v.value.clone()),
+                Incoming::Sub(Sub::VariableMessage(v)) if v.name == "myvar" && v.value == value => {
+                    Some(v.value.clone())
+                }
                 _ => None,
             })
             .await

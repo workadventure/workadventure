@@ -100,6 +100,19 @@ pub struct Changed {
     pub persist: bool,
 }
 
+/// The effective value and who can see it, independent of its persistence policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedVariable {
+    pub value: String,
+    readable_by: Option<String>,
+}
+
+impl PublishedVariable {
+    pub fn visible_to(&self, tags: &[String]) -> bool {
+        self.readable_by.as_ref().is_none_or(|tag| tags.contains(tag))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct RoomVariables {
     /// None: the map could not be read; anything goes and nothing is saved (map=null on the back).
@@ -159,6 +172,18 @@ impl RoomVariables {
             }
         }
         changes
+    }
+
+    pub fn published(&self) -> std::collections::BTreeMap<String, PublishedVariable> {
+        self.values
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    PublishedVariable { value: value.clone(), readable_by: self.readable_by(name).map(str::to_owned) },
+                )
+            })
+            .collect()
     }
 
     /// What `roomJoinedMessage.variable` carries for these tags.
