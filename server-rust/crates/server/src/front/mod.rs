@@ -223,6 +223,7 @@ mod tests {
             [
                 ("SECRET_KEY", "s"),
                 ("BYPASS_PWA", "true"),
+                ("PUBLIC_MAP_STORAGE_URL", "https://maps.test/assets/../my maps/?v=2#foo"),
                 ("ONBOARDING_START_DELAY", "0"),
                 ("DESKTOP_APP_DOWNLOAD_URL", "https://dl.test/wa"),
             ]
@@ -233,6 +234,7 @@ mod tests {
         .unwrap();
         let app_env = front_env(&app_cfg);
         assert_eq!(app_env["BYPASS_APP"], json!(true));
+        assert_eq!(app_env["PUBLIC_MAP_STORAGE_PREFIX"], "/my%20maps/");
         assert_eq!(app_env["ONBOARDING_START_DELAY"], json!(0));
         assert_eq!(app_env["DESKTOP_APP_DOWNLOAD_URL"], json!("https://dl.test/wa"));
         assert!(script(&c, None).starts_with("window.env = {"));
