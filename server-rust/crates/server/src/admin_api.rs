@@ -81,6 +81,7 @@ fn redact(text: String, token: Option<&str>) -> String {
 pub(crate) enum SaveError {
     Request,
     UnexpectedStatus,
+    Empty(reqwest::StatusCode),
     Refused { status: reqwest::StatusCode, public_error: Option<Value> },
 }
 
@@ -334,7 +335,16 @@ impl AdminApi {
         if !status.is_client_error() && !status.is_server_error() {
             return Err(SaveError::UnexpectedStatus);
         }
-        let public_error = response.json::<Value>().await.ok().and_then(|body| crate::admin_types::error_answer(&body));
+        let bytes = response.bytes().await.map_err(|_| SaveError::Request)?;
+        let body = serde_json::from_slice::<Value>(&bytes).ok();
+        // GlobalErrorHandler falls back to the HTTP reason phrase for an empty or falsy body.
+        if bytes.is_empty()
+            || matches!(&body, Some(Value::Null | Value::Bool(false)))
+            || body.as_ref().is_some_and(|v| v.as_str() == Some("") || v.as_f64() == Some(0.0))
+        {
+            return Err(SaveError::Empty(status));
+        }
+        let public_error = body.as_ref().and_then(crate::admin_types::error_answer);
         Err(SaveError::Refused { status, public_error })
     }
 

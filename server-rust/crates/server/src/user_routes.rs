@@ -103,12 +103,13 @@ fn type_error(field: &str, expected: &str, value: &Value) -> String {
     format!("Parameter {field}: Expected {expected}, received {received}")
 }
 
-fn choice_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, serde_json::Error> {
-    let form = headers.get(header::CONTENT_TYPE).and_then(|h| h.to_str().ok()).is_some_and(|h| {
-        h.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/x-www-form-urlencoded")
-    });
-    if !form {
-        return serde_json::from_slice(bytes);
+fn choice_body(headers: &HeaderMap, bytes: &[u8]) -> Option<Value> {
+    let media_type = headers.get(header::CONTENT_TYPE)?.to_str().ok()?.split(';').next()?.trim();
+    if media_type.eq_ignore_ascii_case("application/json") {
+        return serde_json::from_slice(bytes).ok();
+    }
+    if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        return None;
     }
     let mut body = json!({});
     for (key, value) in form_urlencoded::parse(bytes) {
@@ -120,12 +121,13 @@ fn choice_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, serde_json::E
             _ => *field = Value::Array(vec![field.take(), next]),
         }
     }
-    Ok(body)
+    Some(body)
 }
 
 fn save_failure(path: &str, error: SaveError) -> Response {
     let response = match error {
         SaveError::Refused { status, public_error: Some(body) } => (status, axum::Json(body)).into_response(),
+        SaveError::Empty(status) => (status, format!("An error occurred: {status}")).into_response(),
         SaveError::Refused { status, public_error: None } => {
             let code = status.as_u16();
             (status, format!("An error occurred: {code} Request failed with status code {code}")).into_response()
@@ -145,7 +147,7 @@ async fn save(state: &AppState, headers: &HeaderMap, bytes: &[u8], choice: Choic
         Ok(who) => who,
         Err(refused) => return (StatusCode::UNAUTHORIZED, refused).into_response(),
     };
-    let Ok(body) = choice_body(headers, bytes) else {
+    let Some(body) = choice_body(headers, bytes) else {
         return (StatusCode::BAD_REQUEST, "Invalid body").into_response();
     };
     let errors = choice.validate(&body);

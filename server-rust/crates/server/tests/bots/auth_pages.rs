@@ -325,6 +325,8 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
                     )
                         .into_response(),
                     Some("missing") => (StatusCode::NOT_FOUND, "internal diagnostics").into_response(),
+                    Some("empty") => StatusCode::NOT_FOUND.into_response(),
+                    Some("false") => (StatusCode::NOT_FOUND, axum::Json(false)).into_response(),
                     Some("unexpected") => StatusCode::OK.into_response(),
                     _ => {
                         tx.send((action, headers["authorization"].clone(), body)).unwrap();
@@ -368,6 +370,11 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
         let (_, _, body) = calls.try_recv().unwrap();
         assert_eq!(body, json!({"playUri":room,"userIdentifier":"alice",(field):expected}));
     }
+    for request in [request("save-name"), request("save-name").header("content-type", "text/plain")] {
+        let body = json!({"roomUrl":room,"name":"ignored"}).to_string();
+        assert_eq!(request.body(body).send().await.unwrap().status(), 400);
+        assert!(calls.try_recv().is_err());
+    }
     let bad = request("save-textures").json(&json!({"textures":["blue",false]})).send().await.unwrap();
     assert_eq!(bad.status(), 400);
     assert_eq!(
@@ -384,6 +391,11 @@ async fn user_choices_validate_types_and_forward_only_logged_in_users_to_admin()
             "subtitle":"Choose another name","details":"Try again"
         })
     );
+    for name in ["empty", "false"] {
+        let response = save(name).send().await.unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(response.text().await.unwrap(), "An error occurred: 404 Not Found");
+    }
     let missing = save("missing").send().await.unwrap();
     assert_eq!(missing.status(), 404);
     assert_eq!(missing.text().await.unwrap(), "An error occurred: 404 Request failed with status code 404");
