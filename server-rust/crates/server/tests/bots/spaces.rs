@@ -328,6 +328,51 @@ async fn space_metadata_reaches_members_and_each_new_watch_gets_one_current_snap
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn later_spaces_receive_the_latest_display_chat_id() {
+    use pb::client_to_server_message::Message as M;
+
+    let server = start().await;
+    let (mut alice, mut inbox) = bot(&server, "http://play.test/chat-on-join", "Alice", 100, 100).await;
+    for (name, expected) in [("display", "@display:d"), ("empty", ""), ("account", "@account:d")] {
+        let message = if name == "account" {
+            M::UpdateChatIdMessage(pb::UpdateChatIdMessage { email: "alice@test".into(), chat_id: expected.into() })
+        } else {
+            M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                chat_id: Some(expected.into()),
+                ..Default::default()
+            })
+        };
+        alice.send(message).await.unwrap();
+        alice
+            .send(M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                show_voice_indicator: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let join = alice.join_space(name, &["chatID"]).await.unwrap();
+        assert!(matches!(
+            inbox.expect(WAIT, answer_to(join)).await.unwrap(),
+            pb::answer_message::Answer::JoinSpaceAnswer(_)
+        ));
+        alice.watch_space(name).await.unwrap();
+        let id = inbox
+            .expect(WAIT, |event| match event {
+                Incoming::Sub(Sub::InitSpaceUsersMessage(m)) if m.space_name == name => m
+                    .users
+                    .iter()
+                    .find(|user| user.space_user_id == alice.space_user_id())
+                    .map(|user| user.chat_id.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(id.as_deref(), Some(expected), "{name}");
+    }
+    alice.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn later_spaces_receive_the_current_voice_indicator_only_when_requested() {
     use pb::client_to_server_message::Message as M;
 
@@ -1134,6 +1179,14 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         .await
         .unwrap();
     expect_chat_id("@a:d").await;
+    // A presence change must not redirect the area invitation or moderator rights.
+    alice
+        .send(M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            chat_id: Some("@display:d".into()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
     let q = alice
         .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {
             room_id: "!area:d".into(),

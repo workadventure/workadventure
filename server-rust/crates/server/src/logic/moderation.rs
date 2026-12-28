@@ -105,7 +105,8 @@ impl Logic {
                 }
             }
             M::UpdateChatIdMessage(m) => {
-                self.chat_id = Some(m.chat_id.clone());
+                self.matrix_chat_id = Some(m.chat_id.clone());
+                self.display_chat_id = None;
                 if let Some(admin) = self.app.admin.clone() {
                     tokio::spawn(async move {
                         if let Err(e) = admin.update_chat_id(&m.email, &m.chat_id, &session.info.room_id).await {

@@ -42,7 +42,9 @@ struct Logic {
     name: String,
     availability: Availability,
     show_voice_indicator: bool,
-    chat_id: Option<String>,
+    matrix_chat_id: Option<String>,
+    // A presence update changes snapshots, never the account used for Matrix actions.
+    display_chat_id: Option<String>,
     textures: Vec<Texture>,
     avatar: AvatarSlot,
     chat_areas: Option<chat::AreaQueue>,
@@ -72,7 +74,8 @@ pub async fn run(parts: SessionParts, app: AppState) {
     let room = room_actor::get_or_spawn(&app, &session.info.room_id);
     let _ = room.send(RoomCmd::Connect { session: session.clone() }).await;
     let mut logic = Logic {
-        chat_id: session.info.chat_id.clone(),
+        matrix_chat_id: session.info.chat_id.clone(),
+        display_chat_id: None,
         textures: session.info.initial_textures.clone(),
         avatar: AvatarSlot::default(),
         chat_areas: None,
@@ -259,7 +262,7 @@ impl Logic {
             visit_card_url: info.visit_card_url.clone(),
             tags: info.tags.clone(),
             uuid: info.user_uuid.clone(),
-            chat_id: self.chat_id.clone(),
+            chat_id: self.display_chat_id.as_ref().or(self.matrix_chat_id.as_ref()).cloned(),
             ..SpaceUser::default()
         }
     }
@@ -326,7 +329,7 @@ impl Logic {
                     position: wire::position_from(&position),
                     availability: self.availability,
                     viewport: wire::viewport_from(&viewport),
-                    chat_id: self.chat_id.clone(),
+                    chat_id: self.matrix_chat_id.clone(),
                     variables: Default::default(),
                 };
                 let join = RoomCmd::Join { session: session.clone(), request, player_variables };
@@ -404,7 +407,7 @@ impl Logic {
                     self.show_voice_indicator = show;
                 }
                 if let Some(chat_id) = &change.chat_id {
-                    self.chat_id = Some(chat_id.clone());
+                    self.display_chat_id = Some(chat_id.clone());
                 }
                 let update = DetailsUpdate::from(&change);
                 self.publish_details(RoomCmd::Details { user, change }, space_user_id, update).await;

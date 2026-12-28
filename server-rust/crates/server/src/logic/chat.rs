@@ -52,7 +52,8 @@ impl AreaQueue {
 impl Logic {
     pub(super) fn enter_chat_room_area(&mut self, id: i32, room: String) {
         let session = &self.parts_session;
-        let (Some(chat_id), Some(matrix)) = (self.chat_id.clone().filter(|c| !c.is_empty()), &self.app.matrix) else {
+        let (Some(chat_id), Some(matrix)) = (self.matrix_chat_id.clone().filter(|c| !c.is_empty()), &self.app.matrix)
+        else {
             session.push(wire::answer_error(id, ENTRY_ERROR));
             return;
         };
