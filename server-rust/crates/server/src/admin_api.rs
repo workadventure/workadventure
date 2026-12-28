@@ -380,7 +380,16 @@ impl AdminApi {
     pub async fn ice_servers(&self, room: &str, user: &str) -> Result<Vec<IceServer>, String> {
         let url = format!("{}/api/ice-servers", self.public);
         let builder = self.request(reqwest::Method::GET, url).query(&[("roomUrl", room), ("userIdentifier", user)]);
-        Self::typed(builder, "/api/ice-servers").await
+        let data = Self::json(builder).await?;
+        // IceServer.ts allows these strings to be absent, but rejects explicit nulls.
+        for server in data.as_array().into_iter().flatten() {
+            for field in ["username", "credential", "credentialType"] {
+                if server.get(field).is_some_and(Value::is_null) {
+                    return Err(format!("Invalid answer from the admin to /api/ice-servers: {field} must be a string"));
+                }
+            }
+        }
+        crate::admin_types::parse("/api/ice-servers", data)
     }
 
     /// A19, A20: the wokas or companions offered in a room.

@@ -45,7 +45,7 @@ pub fn handles(q: &Q, admin: &AdminApi) -> bool {
         | Q::SearchMemberQuery(_)
         | Q::GetMemberQuery(_)
         | Q::OauthRefreshTokenQuery(_) => true,
-        Q::IceServersQuery(_) => admin.has("api/ice-servers"),
+        Q::IceServersQuery(_) => admin.capabilities["api/ice-servers"].is_string(),
         _ => false,
     }
 }

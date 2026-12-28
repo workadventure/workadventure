@@ -151,6 +151,142 @@ async fn ask(client: &mut Bot, inbox: &mut Inbox, query: Q) -> Answer {
     inbox.expect(WAIT, answer_to(id)).await.unwrap()
 }
 
+async fn ice_server(capabilities: Value) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    let internal = serve(
+        Router::new()
+            .route("/api/capabilities", get(move || async move { Json(capabilities) }))
+            .route("/{*path}", get(admin)),
+    )
+    .await;
+    let (calls, received) = tokio::sync::mpsc::unbounded_channel();
+    let ice = get(move |headers: HeaderMap, Query(params): Query<HashMap<String, String>>| {
+        let calls = calls.clone();
+        async move {
+            let room = params.get("roomUrl").ok_or(StatusCode::BAD_REQUEST)?;
+            calls.send(room.clone()).unwrap();
+            if headers.get(header::AUTHORIZATION).is_none_or(|v| v != "admin-test")
+                || params.len() != 2
+                || !params.contains_key("userIdentifier")
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            Ok(Json(match room.as_str() {
+                HALL => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                STAGE => json!([{"urls":["turn:relay.test"],"username":null}]),
+                "http://play.test/invalid" => json!([{"urls":[],"credentialType":"invalid"}]),
+                LOBBY if params["userIdentifier"] == "alice" => json!([
+                    {"urls":["stun:one.test","stun:two.test"]},
+                    {"urls":["turn:relay.test"],"username":"u","credential":"fixture","credentialType":"password"},
+                    {"urls":["turns:relay.test"],"credentialType":"oauth"}
+                ]),
+                _ => return Err(StatusCode::NOT_FOUND),
+            }))
+        }
+    });
+    let public = serve(Router::new().route("/api/ice-servers", ice)).await;
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("ADMIN_API_URL".into(), internal),
+            ("ADMIN_URL".into(), public),
+            ("ADMIN_API_TOKEN".into(), "admin-test".into()),
+            ("STUN_SERVER".into(), "stun:local.test".into()),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin =
+        tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()))
+            .await
+            .unwrap();
+    (serve(router(state)).await, received)
+}
+
+fn ice_query() -> Q {
+    Q::IceServersQuery(pb::IceServersQuery {})
+}
+
+#[tokio::test]
+async fn ice_servers_use_the_public_admin_and_the_room_member_uuid() {
+    let (server, mut calls) = ice_server(json!({"api/ice-servers":"v1"})).await;
+    let (mut client, mut inbox) = bot(&server, LOBBY, "Alice", 100, 100).await;
+    let answer = ask(&mut client, &mut inbox, ice_query()).await;
+    assert_eq!(calls.try_recv().unwrap(), LOBBY);
+    assert_eq!(
+        answer,
+        Answer::IceServersAnswer(pb::IceServersAnswer {
+            ice_servers: vec![
+                pb::IceServer { urls: vec!["stun:one.test".into(), "stun:two.test".into()], ..Default::default() },
+                pb::IceServer {
+                    urls: vec!["turn:relay.test".into()],
+                    username: Some("u".into()),
+                    credential: Some("fixture".into()),
+                    credential_type: Some("password".into())
+                },
+                pb::IceServer {
+                    urls: vec!["turns:relay.test".into()],
+                    credential_type: Some("oauth".into()),
+                    ..Default::default()
+                },
+            ]
+        })
+    );
+}
+
+#[tokio::test]
+async fn ice_servers_fall_back_locally_only_when_the_capability_is_absent() {
+    let (server, mut calls) = ice_server(json!({})).await;
+    let (mut client, mut inbox) = bot(&server, LOBBY, "Alice", 100, 100).await;
+    assert_eq!(
+        ask(&mut client, &mut inbox, ice_query()).await,
+        Answer::IceServersAnswer(pb::IceServersAnswer {
+            ice_servers: vec![pb::IceServer { urls: vec!["stun:local.test".into()], ..Default::default() }]
+        })
+    );
+    assert!(calls.try_recv().is_err());
+
+    let (server, mut calls) = ice_server(json!({"api/ice-servers":"v2"})).await;
+    for (room, error) in [(HALL, "503"), (STAGE, "Invalid answer"), ("http://play.test/invalid", "Invalid answer")] {
+        let (mut client, mut inbox) = bot(&server, room, "Bob", 100, 100).await;
+        let answer = ask(&mut client, &mut inbox, ice_query()).await;
+        assert_eq!(calls.try_recv().unwrap(), room);
+        assert!(matches!(answer, Answer::Error(e) if e.message.contains(error)));
+    }
+}
+
+#[tokio::test]
+async fn ice_servers_require_a_room_user_id_before_contacting_admin() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (server, mut calls) = ice_server(json!({"api/ice-servers":"v1"})).await;
+    let ws = server.replacen("http", "ws", 1);
+    let token = wa_server::jwt::create(
+        "test",
+        wa_server::jwt::Claims { identifier: "alice-login".into(), ..Default::default() },
+    );
+    let mut request = format!("{ws}/ws/room?roomId={LOBBY}&characterTextureIds=male1&version=dev&chatID=&roomName=&cameraState=false&microphoneState=false&tabId=ice")
+        .into_client_request().unwrap();
+    request.headers_mut().insert("Sec-WebSocket-Protocol", token.parse().unwrap());
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (mut sink, stream) = socket.split();
+    let mut inbox = Inbox::spawn(stream);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomConnectedMessage(_))).then_some(())).await.unwrap();
+    let query = pb::QueryMessage { id: 42, query: Some(ice_query()) };
+    let frame = pb::FrontToPusherWebSocketMessage {
+        nonce: 1,
+        message: Some(pb::ClientToServerMessage {
+            message: Some(pb::client_to_server_message::Message::QueryMessage(query)),
+        }),
+    };
+    sink.send(Message::Binary(frame.encode_to_vec().into())).await.unwrap();
+    let answer = inbox.expect(WAIT, answer_to(42)).await.unwrap();
+    assert!(matches!(answer, Answer::Error(e) if e.message == "User id not found"));
+    assert!(calls.try_recv().is_err());
+}
+
 async fn announce(alice: &mut Bot) {
     let message = pb::PlayGlobalMessage {
         r#type: "message".into(),

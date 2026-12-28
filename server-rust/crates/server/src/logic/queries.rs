@@ -79,7 +79,19 @@ impl Logic {
             }
             return;
         }
-        if let Some(admin) = self.app.admin.clone().filter(|a| crate::admin_queries::handles(&q, a)) {
+        let admin = self.app.admin.as_ref().filter(|a| crate::admin_queries::handles(&q, a));
+        if matches!(q, Q::IceServersQuery(_)) {
+            let Some(user) = session.user_id() else {
+                session.push(wire::answer_error(id, "User id not found"));
+                return;
+            };
+            if admin.is_none() {
+                let ice_servers = local_admin::ice_servers(&self.app.config, user);
+                session.push(wire::answer(id, A::IceServersAnswer(pb::IceServersAnswer { ice_servers })));
+                return;
+            }
+        }
+        if let Some(admin) = admin.cloned() {
             let task_session = session.clone();
             if !try_spawn_query_task(&mut self.query_tasks, async move {
                 task_session.push(match crate::admin_queries::answer(&admin, &task_session.info, q).await {
@@ -128,15 +140,6 @@ impl Logic {
             return;
         }
         let answer = match q {
-            Q::IceServersQuery(_) => match session.user_id() {
-                Some(user) => A::IceServersAnswer(pb::IceServersAnswer {
-                    ice_servers: local_admin::ice_servers(&self.app.config, user),
-                }),
-                None => {
-                    session.push(wire::answer_error(id, "Not joined yet"));
-                    return;
-                }
-            },
             Q::JoinSpaceQuery(join) => {
                 let Some(space_user_id) = session.space_user_id() else {
                     session.push(wire::answer_error(id, "Space user id not found"));
