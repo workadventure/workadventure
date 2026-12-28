@@ -677,6 +677,24 @@ A second run sent 20 edits during the pause. Both runs preserved the full sequen
 in the browser and the stored WAM, including the last command ID (4 and 23 areas).
 This check used a socket adapter and did not render the Phaser scene.
 
+Nine additional runs used the production Phaser client in Chromium 153 against Rust
+with disk storage. Desktop Canvas, desktop WebGL and Canvas on an emulated Pixel 5
+each covered an unrestricted start, a restriction added during replay and a restriction
+removed during replay. The guest had no editor rights. The WebSocket join coordinates
+matched `WA.player.getPosition()` in all nine runs. The client selected the default
+tile at (16, 144) when access was denied and the requested start area in the other
+cases. The WAM retained the latest edit ID.
+Deleting an area during replay produced no spurious missing-area error.
+
+To reproduce the timing, use a copy of `map-storage/tests/assets/maps/empty.wam` with
+a chair from the furniture collection and a named start area away from the default
+tile. Hold the guest's WAM response while a second client creates an unrelated area.
+Deliver the original response and delay `FurnitureCollection.json` so the guest cannot
+finish initializing the chair. Wait for `RoomConnected` with the first edit, then
+create an unrestricted area, add a staff-only area covering the start, or remove an
+existing staff-only area. Release the collection after the guest receives the live
+edit. Compare the join frame, scripting API position and stored command cursor.
+
 Each room URL holds its own WAM cache for the current physical path. A second URL
 can use the same file during an Admin refresh. Both rooms share edit history and
 revision checks. Live edit messages stay in the originating room. A stale editor
