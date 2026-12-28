@@ -17,6 +17,7 @@ vi.hoisted(() => {
     process.env.MAP_STORAGE_API_TOKEN = "token";
     process.env.PUSHER_URL = "http://play.test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "true";
+    process.env.PATH_PREFIX = "/maps///";
 });
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: Request, _res: Response, next: NextFunction) => next(),
@@ -160,6 +161,14 @@ async function withStorage(
 }
 
 const headers = { "x-map-storage-host": "tenant.test" };
+
+it("redirects to the public UI with a single slash after the mount", async () => {
+    await withStorage(async (base) => {
+        const response = await fetch(base, { redirect: "manual" });
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("/maps/ui/");
+    });
+});
 
 it("pairs maps by relative path and preserves edits under a directory containing .wam", async () => {
     await withStorage(async (base, _files, office) => {

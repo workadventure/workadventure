@@ -80,10 +80,8 @@ export function mapPathUsingUrl(url: URL): string {
 }
 
 export function mapPathUsingDomainWithPrefix(filePath: string, domain: string): string {
-    if (PATH_PREFIX) {
-        if (filePath.startsWith(PATH_PREFIX)) {
-            filePath = filePath.replace(PATH_PREFIX, "");
-        }
+    if (PATH_PREFIX && (filePath === PATH_PREFIX || filePath.startsWith(PATH_PREFIX + "/"))) {
+        filePath = filePath.slice(PATH_PREFIX.length);
     }
     return mapPathUsingDomain(filePath, domain);
 }

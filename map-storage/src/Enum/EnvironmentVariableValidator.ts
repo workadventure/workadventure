@@ -66,7 +66,7 @@ export const EnvironmentVariables = z.object({
         .describe(
             "The prefix to strip if a reverse proxy is proxying calls to the map-storage from a path, e.g. /map-storage",
         )
-        .transform(emptyStringToUndefined),
+        .transform((value) => value?.replace(/\/+$/, "") || undefined),
     GRPC_BIND_HOST: z
         .string()
         .optional()

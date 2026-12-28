@@ -28,6 +28,7 @@ import {
     DIRECT_UPLOAD_URL,
     ENTITY_COLLECTION_URLS,
     MAX_UNCOMPRESSED_SIZE,
+    PATH_PREFIX,
     WAM_TEMPLATE_URL,
 } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
@@ -91,7 +92,7 @@ export class UploadController {
 
     private index() {
         this.app.get("/", passportAuthenticator, (req, res) => {
-            res.redirect(`${process.env.PATH_PREFIX || ""}/ui/`);
+            res.redirect(`${PATH_PREFIX ?? ""}/ui/`);
         });
     }
 
