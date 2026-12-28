@@ -235,6 +235,7 @@ pub fn normalize_area_update(properties: &mut Vec<Value>) {
     ];
     let mut seen = [false; SINGLETONS.len()];
     properties.retain_mut(|property| {
+        crate::wam_properties::apply_property_defaults(property);
         // The frontend sends a localized label on revoke. The personal property schema omits it.
         if property["type"] == "personalAreaPropertyData"
             && let Some(fields) = property.as_object_mut()

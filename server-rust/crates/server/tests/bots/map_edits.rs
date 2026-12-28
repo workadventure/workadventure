@@ -2347,6 +2347,9 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
     let (_bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
     property["serverData"] = json!({});
+    let highlight = json!({"id":"h","type":"highlight"});
+    let resolved =
+        json!({"id":"h","type":"highlight","opacity":0.6,"gradientWidth":10,"duration":250,"color":"#000000"});
     let mut expected = Vec::new();
     for id in ["active", "deleted"] {
         if id == "deleted" {
@@ -2358,7 +2361,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         let update = pb::ModifyAreaMessage {
             id: id.into(),
             modify_properties: Some(true),
-            properties: vec![json_to(&property), json_to(&duplicate)],
+            properties: vec![json_to(&property), json_to(&duplicate), json_to(&highlight)],
             ..Default::default()
         };
         alice.send(edit(id, E::ModifyAreaMessage(update))).await.unwrap();
@@ -2370,7 +2373,8 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         };
         if id == "active" {
             assert_eq!(area.modify_server_data, Some(true));
-            assert_eq!(area.properties.len(), 1);
+            assert_eq!(area.properties.len(), 2);
+            assert_eq!(json_from(&area.properties[1]), resolved);
             assert_eq!(area.name.as_deref(), Some("Lobby"));
             assert_eq!((area.x, area.y, area.width, area.height), (None, Some(3), Some(32), None));
             assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!saved:d");
@@ -2385,6 +2389,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
             let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             if doc["lastCommandId"] == "deleted" {
                 assert_eq!(doc["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!saved:d");
+                assert_eq!(doc["areas"][0]["properties"][1], resolved);
                 assert_eq!(doc["areas"][0]["x"], 2.5);
                 assert_eq!(doc["areas"][0]["height"], 32.25);
                 break;
