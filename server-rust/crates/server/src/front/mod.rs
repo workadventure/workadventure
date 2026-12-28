@@ -50,6 +50,25 @@ impl<'a> ScalarQuery<'a> {
         Some(first)
     }
 
+    pub(crate) fn optional_true(&mut self, key: &str) -> bool {
+        let mut values = self.pairs.iter().filter(|(name, _)| name == key);
+        let Some((_, value)) = values.next() else { return false };
+        if value != "true" || values.next().is_some() {
+            self.errors.push(format!(r#"Parameter {key}: Invalid literal value, expected "true""#));
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn optional_bounded(&mut self, key: &str, max: usize) -> Option<&'a str> {
+        let previous = self.errors.len();
+        let value = self.optional(key)?;
+        if self.errors.len() == previous && value.encode_utf16().count() > max {
+            self.errors.push(format!("Parameter {key}: String must contain at most {max} character(s)"));
+        }
+        Some(value)
+    }
+
     pub(crate) fn required(&mut self, key: &str) -> &'a str {
         self.optional(key).unwrap_or_else(|| {
             self.errors.push(format!("Parameter {key}: Required"));

@@ -656,6 +656,62 @@ async fn local_front_serves_versioned_pages_and_cached_files_without_a_proxy() {
 }
 
 #[tokio::test]
+async fn authentication_routes_report_all_invalid_fields_before_contacting_the_provider() {
+    let server = start().await;
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    // Zod measures strings in UTF-16 code units. The final emoji occupies two.
+    let long_hint =
+        format!("login-screen?login_hint={}%F0%9F%98%80&desktopCallbackUrl=a&desktopCallbackUrl=b", "a".repeat(319));
+    for (path, expected) in [
+        (
+            "login-screen?desktop=no&manuallyTriggered=true&manuallyTriggered=true&providerId=a&providerId=b&login_hint=a&login_hint=b",
+            serde_json::json!([
+                "Parameter playUri: Required",
+                "Parameter manuallyTriggered: Invalid literal value, expected \"true\"",
+                "Parameter providerId: Expected string, received array",
+                "Parameter login_hint: Expected string, received array",
+                "Parameter desktop: Invalid literal value, expected \"true\""
+            ]),
+        ),
+        (
+            "matrix-callback?loginToken=a&loginToken=b&localpart=x&localpart=y&chatRoomId=1&chatRoomId=2",
+            serde_json::json!([
+                "Parameter loginToken: Expected string, received array",
+                "Parameter chatRoomId: Expected string, received array",
+                "Parameter localpart: Expected string, received array"
+            ]),
+        ),
+        (
+            "logout?redirect=a&redirect=b&desktop=false&desktopCallbackUrl=a&desktopCallbackUrl=b",
+            serde_json::json!([
+                "Parameter playUri: Required",
+                "Parameter token: Required",
+                "Parameter redirect: Expected string, received array",
+                "Parameter desktop: Invalid literal value, expected \"true\"",
+                "Parameter desktopCallbackUrl: Expected string, received array"
+            ]),
+        ),
+        (
+            "profile-callback?token=a&token=b",
+            serde_json::json!(["Parameter token: Expected string, received array", "Parameter playUri: Required"]),
+        ),
+        (
+            long_hint.as_str(),
+            serde_json::json!([
+                "Parameter playUri: Required",
+                "Parameter login_hint: String must contain at most 320 character(s)",
+                "Parameter desktopCallbackUrl: Expected string, received array"
+            ]),
+        ),
+    ] {
+        let response = http.get(format!("{server}/{path}")).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST, "{path}");
+        assert!(!response.headers().contains_key("set-cookie"));
+        assert_eq!(response.json::<serde_json::Value>().await.unwrap(), expected, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn me_and_map_report_missing_and_repeated_scalar_parameters_before_login() {
     use reqwest::StatusCode;
     use serde_json::json;

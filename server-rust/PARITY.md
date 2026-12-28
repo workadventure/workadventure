@@ -336,6 +336,16 @@ ordinary page. Chromium checked both destinations with an encoded key, a languag
 entry parameter and a fragment. The return URL excludes the key. The browser test
 intercepted the destination before leaving the test environment.
 
+Authentication query validation returns HTTP 400 with every error in schema order
+before issuing cookies. For each scalar field, the comparison against the
+`AuthenticateController.ts` schemas at `4db52edbb` tried omission, one value and
+two values. The Rust HTTP responses matched all 2,389 invalid combinations
+(`/login-screen` 2,123, `/matrix-callback` 23, `/logout` 235, `/profile-callback` 8).
+`authentication_routes_report_all_invalid_fields_before_contacting_the_provider`
+also checks the UTF-16 length limit for `login_hint`. The comparison excludes the
+list-valued `providerScopes`. Rust continues to accept one scope, as sent by the
+browser when a provider needs only one.
+
 In `openid_failures_report_the_stage_without_the_sign_in_session`, an incomplete token
 response and a rejected identity token produce distinct Sentry messages. Both preserve
 the browser's HTTP 500 response. An expired session returns HTTP 400 without a report.

@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorReport};
-use crate::front::query_pairs;
+use crate::front::{ScalarQuery, query_pairs};
 use crate::html::escape_html;
 use crate::jwt::{self, Claims};
 
@@ -129,33 +129,22 @@ async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: 
 
 async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-    let Some(play_uri) = get("playUri") else {
-        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter playUri: Required"])))
-            .into_response();
-    };
-    let login_hint = get("login_hint");
-    if login_hint.as_ref().is_some_and(|hint| hint.encode_utf16().count() > 320) {
-        return (
-            StatusCode::BAD_REQUEST,
-            axum::Json(serde_json::json!(["Parameter login_hint: String must contain at most 320 character(s)"])),
-        )
-            .into_response();
+    let mut query = ScalarQuery::new(&pairs);
+    let play_uri = query.required("playUri");
+    let manual = query.optional_true("manuallyTriggered");
+    let room = query.optional("chatRoomId");
+    let provider_id = query.optional("providerId");
+    let login_hint = query.optional_bounded("login_hint", 320);
+    let desktop = query.optional_true("desktop");
+    let desktop_url = query.optional("desktopCallbackUrl");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
-    for key in ["desktop", "manuallyTriggered"] {
-        if get(key).is_some_and(|v| v != "true") {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(serde_json::json!([format!("Parameter {key}: Expected true")])),
-            )
-                .into_response();
-        }
-    }
-    if !same_domain(&state, &play_uri).await {
+    if !same_domain(&state, play_uri).await {
         return (StatusCode::FORBIDDEN, "Unauthorized domain in playUri").into_response();
     }
-    let desktop_callback = if get("desktop").is_some() {
-        let Some(callback) = get("desktopCallbackUrl").as_deref().and_then(normalize_desktop_callback_url) else {
+    let desktop_callback = if desktop {
+        let Some(callback) = desktop_url.and_then(normalize_desktop_callback_url) else {
             return (StatusCode::BAD_REQUEST, "Invalid desktopCallbackUrl").into_response();
         };
         Some(callback)
@@ -180,24 +169,22 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
         .append_pair("redirect_uri", &oidc.redirect_url)
         .append_pair("state", &oidc_state)
         .append_pair("nonce", &nonce)
-        .append_pair("playUri", &play_uri);
-    let prompt = if get("manuallyTriggered").as_deref() == Some("true") {
-        Some(oidc.login_button_prompt.as_str())
-    } else {
-        oidc.prompt.as_deref()
-    };
+        .append_pair("playUri", play_uri);
+    let prompt = if manual { Some(oidc.login_button_prompt.as_str()) } else { oidc.prompt.as_deref() };
     if let Some(prompt) = prompt {
         params.append_pair("prompt", prompt);
     }
     if let Some(access_type) = &oidc.access_type {
         params.append_pair("access_type", access_type);
     }
-    if let Some(hint) = login_hint {
-        params.append_pair("login_hint", &hint);
-    }
-    for k in ["manuallyTriggered", "chatRoomId", "providerId"] {
-        if let Some(v) = get(k) {
-            params.append_pair(k, &v);
+    for (key, value) in [
+        ("login_hint", login_hint),
+        ("manuallyTriggered", manual.then_some("true")),
+        ("chatRoomId", room),
+        ("providerId", provider_id),
+    ] {
+        if let Some(value) = value {
+            params.append_pair(key, value);
         }
     }
     let scopes: Vec<&str> = pairs
@@ -227,7 +214,7 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
             ),
             desktop_cookie,
             set_cookie("oidc_state", &oidc_state),
-            set_cookie("playUri", &play_uri),
+            set_cookie("playUri", play_uri),
         ],
     )
 }
@@ -480,14 +467,15 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
 
 async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-    let Some(login_token) = get("loginToken") else {
-        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter loginToken: Required"])))
-            .into_response();
-    };
-    let local = get("localpart");
-    let mut params = vec![("matrixLoginToken", login_token.as_str())];
-    if let Some(name) = local.as_deref().filter(|name| !name.is_empty()) {
+    let mut query = ScalarQuery::new(&pairs);
+    let login_token = query.required("loginToken");
+    let room = query.optional("chatRoomId");
+    let local = query.optional("localpart");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
+    let mut params = vec![("matrixLoginToken", login_token)];
+    if let Some(name) = local.filter(|name| !name.is_empty()) {
         params.push(("matrixLocalPart", name));
     }
     if let Some(sealed) = cookie(&headers, "desktopMatrix") {
@@ -502,8 +490,7 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     let Some(play_uri) = cookie(&headers, "playUri") else {
         return (StatusCode::BAD_REQUEST, "Missing playUri in cookies").into_response();
     };
-    let room = get("chatRoomId");
-    if let Some(room) = room.as_deref().filter(|room| !room.is_empty()) {
+    if let Some(room) = room.filter(|room| !room.is_empty()) {
         params.push(("chatRoomId", room));
     }
     let Some(play) = http_url_with_params(&play_uri, &params) else {
@@ -554,19 +541,21 @@ async fn after_logout_url(state: &AppState, play_uri: &str) -> Option<String> {
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-    let (Some(play_uri), Some(token)) = (get("playUri"), get("token")) else {
-        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!(["Parameter playUri or token: Required"])))
-            .into_response();
-    };
-    if !same_domain(&state, &play_uri).await {
+    let mut query = ScalarQuery::new(&pairs);
+    let play_uri = query.required("playUri");
+    let token = query.required("token");
+    let sign_out_url = query.optional("redirect");
+    let is_desktop = query.optional_true("desktop");
+    let desktop_callback_url = query.optional("desktopCallbackUrl");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
+    if !same_domain(&state, play_uri).await {
         return (StatusCode::FORBIDDEN, "Unauthorized domain in playUri").into_response();
     }
     // An expired token still signs the user out.
-    let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, &token).ok();
+    let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, token).ok();
     let access_token = claims.as_ref().and_then(|c| c.access_token.clone()).filter(|token| !token.is_empty());
-    let is_desktop = get("desktop").as_deref() == Some("true");
-    let desktop_callback_url = get("desktopCallbackUrl");
     let fetched_provider = provider(&state).await.ok();
     if let (Some(access_token), Some(p), Some(oidc)) = (access_token, fetched_provider.as_ref(), state.oidc.as_ref())
         && let Some(revocation) = &p.revocation_endpoint
@@ -610,28 +599,28 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
         }
         if let Some(target) = http_url_with_params(end_session, &params) {
             let mut cookies = vec![
-                set_cookie("playUri", &play_uri),
+                set_cookie("playUri", play_uri),
                 set_cookie("logoutState", &logout_state),
                 clear_cookie_at(ID_TOKEN_COOKIE, &oidc.id_token_cookie_path),
             ];
             if is_desktop {
-                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
+                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.unwrap_or("")));
             } else {
                 cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
             }
             return redirect(&target, &cookies);
         }
     }
-    match get("redirect").filter(|url| !url.is_empty()) {
+    match sign_out_url.filter(|url| !url.is_empty()) {
         None => {
             let target =
-                if is_desktop { desktop_logout_redirect(desktop_callback_url.as_deref(), &play_uri) } else { play_uri };
+                if is_desktop { desktop_logout_redirect(desktop_callback_url, play_uri) } else { play_uri.to_owned() };
             redirect(&target, &[])
         }
         Some(to) => {
-            let mut cookies = vec![set_cookie("playUri", &play_uri)];
+            let mut cookies = vec![set_cookie("playUri", play_uri)];
             if is_desktop {
-                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.as_deref().unwrap_or("")));
+                cookies.push(set_cookie("desktopLogoutCallbackUrl", desktop_callback_url.unwrap_or("")));
             } else {
                 cookies.push(clear_cookie("desktopLogoutCallbackUrl"));
             }
@@ -639,7 +628,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
                 || format!("{}/logout-callback", state.config.pusher_url.trim_end_matches('/')),
                 |oidc| oidc.redirect_logout_url.clone(),
             );
-            let Some(target) = http_url_with_params(&to, &[("post_logout_redirect_uri", &callback)]) else {
+            let Some(target) = http_url_with_params(to, &[("post_logout_redirect_uri", &callback)]) else {
                 return (StatusCode::BAD_REQUEST, "Invalid logout redirect").into_response();
             };
             redirect(&target, &cookies)

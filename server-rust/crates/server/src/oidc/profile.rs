@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 
 use crate::AppState;
-use crate::front::query_pairs;
+use crate::front::{ScalarQuery, query_pairs};
 use crate::jwt;
 
 use super::{check_access_token, redirect};
@@ -29,19 +29,21 @@ fn escape_profile_html(value: &str) -> String {
 /// Open the configured profile screen once the provider has accepted the access token.
 pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    let (Some(token), Some(play_uri)) = (get("token"), get("playUri")) else {
-        return (StatusCode::BAD_REQUEST, "token and playUri are required").into_response();
-    };
+    let mut query = ScalarQuery::new(&pairs);
+    let token = query.required("token");
+    let play_uri = query.required("playUri");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
     let failed =
         || (StatusCode::INTERNAL_SERVER_ERROR, "Token cannot be checked on OpenID connect provider").into_response();
-    let Some(access_token) = jwt::verify(&state.config.secret_key, &token).ok().and_then(|c| c.access_token) else {
+    let Some(access_token) = jwt::verify(&state.config.secret_key, token).ok().and_then(|c| c.access_token) else {
         return failed();
     };
     if check_access_token(&state, &access_token).await.is_none() {
         return failed();
     }
-    let params = [("accessToken", access_token.as_str()), ("playUri", play_uri.as_str())];
+    let params = [("accessToken", access_token.as_str()), ("playUri", play_uri)];
     if state.admin.is_none() {
         let query = form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
         return redirect(&format!("/profile?{query}"), &[]);
