@@ -41,19 +41,50 @@ pub type SharedHistory = Arc<parking_lot::Mutex<MapHistory>>;
 #[derive(Default)]
 pub(super) struct Versions {
     pub(super) generations: HashMap<String, u64>,
+    // A reopened path must not reuse a generation from an evicted snapshot.
+    generation_floor: u64,
+    retained_after_sweep: usize,
     pub(super) revisions: HashMap<String, RevisionState>,
     relocating: HashSet<String>,
     histories: HashMap<String, Weak<parking_lot::Mutex<MapHistory>>>,
 }
 
 impl Versions {
+    pub(super) fn generation(&mut self, key: &str) -> u64 {
+        if let Some(&generation) = self.generations.get(key) {
+            return generation;
+        }
+        // Batch scans even when the number of active rooms exceeds the idle cache.
+        if self.generations.len() >= self.retained_after_sweep + super::MAX_CACHED_MAP_SLOTS {
+            self.sweep_idle();
+        }
+        self.generations.insert(key.to_owned(), self.generation_floor);
+        self.generation_floor
+    }
+
+    fn sweep_idle(&mut self) {
+        self.histories.retain(|_, history| history.strong_count() > 0);
+        self.generations.retain(|key, generation| {
+            if self.histories.contains_key(key)
+                || self.revisions.get(key).is_some_and(|state| state.patching || state.claimed != state.written)
+                || self.relocating.iter().any(|prefix| super::concerns(prefix, key))
+            {
+                return true;
+            }
+            self.generation_floor = self.generation_floor.max(*generation + 1);
+            self.revisions.remove(key);
+            false
+        });
+        self.retained_after_sweep = self.generations.len();
+    }
+
     pub(super) fn relocating(&self, key: &str) -> bool {
         self.relocating.iter().any(|prefix| super::concerns(prefix, key))
     }
 
     /// After a replacement or rollback, old room snapshots must stay stale even if revision numbers repeat.
     pub(super) fn advance_generation(&mut self, key: &str) {
-        let generation = self.generations.entry(key.to_owned()).or_default();
+        let generation = self.generations.get_mut(key).expect("only tracked maps can be invalidated");
         *generation += 1;
         if let Some(state) = self.revisions.get_mut(key) {
             state.claimed = state.written;
@@ -75,10 +106,7 @@ impl Storage {
         if let Some(history) = versions.histories.get(key).and_then(Weak::upgrade) {
             return history;
         }
-        if versions.histories.len() >= super::MAX_CACHED_MAP_SLOTS {
-            versions.histories.retain(|_, history| history.strong_count() > 0);
-        }
-        let generation = *versions.generations.entry(key.to_owned()).or_default();
+        let generation = versions.generation(key);
         let history = Arc::new(parking_lot::Mutex::new(MapHistory { generation, commands: History::default() }));
         versions.histories.insert(key.to_owned(), Arc::downgrade(&history));
         history
@@ -102,7 +130,7 @@ impl RevisionClaim {
 
     pub(crate) fn mark_listing_change(&self) {
         let mut versions = self.storage.versions.lock();
-        if versions.generations.get(&self.rel).copied().unwrap_or(0) == self.generation
+        if versions.generations.get(&self.rel) == Some(&self.generation)
             && let Some(state) = versions.revisions.get_mut(&self.rel)
         {
             state.listing_revision = Some(self.revision);
@@ -121,7 +149,7 @@ impl Drop for RevisionClaim {
         }
         let key = self.rel.trim_start_matches('/');
         let mut versions = self.storage.versions.lock();
-        if versions.generations.get(key).copied().unwrap_or(0) == self.generation
+        if versions.generations.get(key) == Some(&self.generation)
             && let Some(state) = versions.revisions.get_mut(key)
             && state.claimed == self.revision
             && state.written < self.revision
@@ -145,7 +173,7 @@ impl Storage {
     pub(super) fn reserve_patch<'a>(&'a self, rel: &'a str) -> Option<PatchGuard<'a>> {
         let key = rel.trim_start_matches('/');
         let mut versions = self.versions.lock();
-        versions.generations.entry(key.to_owned()).or_default();
+        versions.generation(key);
         let state = versions.revisions.entry(key.to_owned()).or_default();
         if state.patching || state.claimed != state.written {
             return None;

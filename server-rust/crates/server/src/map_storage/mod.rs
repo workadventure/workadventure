@@ -124,7 +124,7 @@ impl Storage {
     }
 
     pub fn generation(&self, rel: &str) -> u64 {
-        *self.versions.lock().generations.entry(rel.trim_start_matches('/').to_owned()).or_insert(0)
+        self.versions.lock().generation(rel.trim_start_matches('/'))
     }
 
     pub fn map_slot(&self, lock: &MapLock) -> MapSlot {
@@ -192,7 +192,7 @@ impl Storage {
         let revision = base.checked_add(1)?;
         {
             let mut versions = self.versions.lock();
-            if versions.relocating(&key) || versions.generations.get(&key).copied().unwrap_or(0) != generation {
+            if versions.relocating(&key) || versions.generation(&key) != generation {
                 return None;
             }
             let state = versions.revisions.entry(key.clone()).or_default();
@@ -210,7 +210,7 @@ impl Storage {
         let (generation, revision) = {
             let _guard = self.write.lock().await;
             let mut versions = self.versions.lock();
-            let generation = *versions.generations.entry(key.to_owned()).or_insert(0);
+            let generation = versions.generation(key);
             let revision = versions.revisions.get(key).map_or(0, |state| state.written);
             (generation, revision)
         };
@@ -226,7 +226,7 @@ impl Storage {
         let key = rel.trim_start_matches('/');
         let accepted = {
             let versions = self.versions.lock();
-            versions.generations.get(key).copied().unwrap_or(0) == generation
+            versions.generations.get(key) == Some(&generation)
                 && versions.revisions.get(key).is_some_and(|state| {
                     revision <= state.claimed
                         && revision > state.written
@@ -820,6 +820,45 @@ mod tests {
         }
         assert!(storage.maps.contains_key(&active_lock));
         assert!(storage.maps.len() <= 1_025, "idle URL slots were not reclaimed: {}", storage.maps.len());
+    }
+
+    #[tokio::test]
+    async fn version_sweeps_keep_active_maps_and_never_revive_old_writes() {
+        let dir = std::env::temp_dir().join(format!("wa-versions-{}", uuid::Uuid::new_v4()));
+        let storage = Arc::new(Storage::new(&dir));
+        let active = storage.map_history("open.wam");
+        let pending = storage.claim("pending.wam", 0, 0).unwrap();
+        let patch = storage.reserve_patch("patch.wam").unwrap();
+        let key = "reopened.wam";
+        storage.generation(key);
+        storage.invalidate(&[key]);
+        let stale = storage.generation(key);
+        for i in 0..4096 {
+            let path = format!("maps/{i}.wam");
+            let generation = storage.generation(&path);
+            drop(storage.map_history(&path));
+            drop(storage.claim(&path, generation, 0).unwrap());
+        }
+        {
+            let versions = storage.versions.lock();
+            assert!(versions.generations.len() <= 1024 + 3);
+            assert!(versions.revisions.len() <= 1024 + 3);
+        }
+        assert!(Arc::ptr_eq(&active, &storage.map_history("/open.wam")));
+        assert_eq!(storage.generation("open.wam"), 0);
+        assert_eq!(storage.latest_revision("pending.wam"), 1);
+        assert!(storage.reserve_patch("patch.wam").is_none());
+        drop(patch);
+        drop(pending);
+        let fresh = storage.generation(key);
+        assert!(fresh > stale);
+        assert!(storage.claim(key, stale, 0).is_none());
+        storage.claim(key, fresh, 0).unwrap().commit();
+        storage.save(key, stale, 1, b"old".to_vec()).await;
+        assert!(!dir.join(key).exists());
+        storage.save(key, fresh, 1, b"new".to_vec()).await;
+        assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"new");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
