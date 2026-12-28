@@ -1239,14 +1239,26 @@ async fn accepting_an_invitation_moves_only_the_winning_tab_to_the_actual_sender
     assert_eq!(first.seen().iter().filter_map(moved).collect::<Vec<_>>(), [550]);
     assert!(!sibling.seen().iter().any(|m| moved(m).is_some()));
     first.clear();
+    sibling.clear();
     alice.send(request()).await.unwrap();
     let next = first.expect(WAIT, received).await.unwrap();
+    assert_eq!(sibling.expect(WAIT, received).await.unwrap(), next);
     let departed = alice.user_id;
-    alice.close().await;
+    let closed = |m: &Incoming| match m {
+        Incoming::Top(Top::MeetingInvitationRequestClosedMessage(r)) => r.invitation_id.clone(),
+        _ => None,
+    };
+    alice.move_to(20000, 20000, false, SCREEN).await.unwrap();
     first
         .expect(WAIT, |m| matches!(m,Incoming::Sub(Sub::UserLeftMessage(u)) if u.user_id==departed).then_some(()))
         .await
         .unwrap();
+    assert!(!first.seen().iter().any(|m| closed(m).is_some()));
+    // Leaving the viewport is not a disconnect. Leaving the room closes the exact invitation on both tabs.
+    alice.close().await;
+    for inbox in [&mut first, &mut sibling] {
+        assert_eq!(inbox.expect(WAIT, closed).await.expect("sender departure must close the invitation"), next);
+    }
     bob.send(accept(Some(next))).await.unwrap();
     bob.send(barrier()).await.unwrap();
     first.expect(WAIT, seen).await.unwrap();

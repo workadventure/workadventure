@@ -3,6 +3,15 @@
 use super::*;
 
 impl RoomActor {
+    pub(super) fn close_invitation(&self, recipient: UserId, invitation_id: String) {
+        use pb::server_to_client_message::Message as Top;
+        if let Some(session) = self.sessions.get(&recipient) {
+            session.push(wire::direct(Top::MeetingInvitationRequestClosedMessage(
+                pb::MeetingInvitationRequestClosedMessage { invitation_id: Some(invitation_id) },
+            )));
+        }
+    }
+
     pub(super) async fn social(&mut self, session: Arc<Session>, act: Social) {
         use pb::server_to_client_message::Message as Top;
         let Some(me) = session.user_id().filter(|id| self.sessions.contains_key(id)) else { return };
@@ -106,13 +115,7 @@ impl RoomActor {
                     if self.invitations.dismiss_from(to, &requesters, Some(&invitation.id)).is_none() {
                         continue;
                     }
-                    direct(
-                        to,
-                        &self.sessions,
-                        Top::MeetingInvitationRequestClosedMessage(pb::MeetingInvitationRequestClosedMessage {
-                            invitation_id: Some(invitation.id.clone()),
-                        }),
-                    );
+                    self.close_invitation(to, invitation.id.clone());
                 }
             }
         }

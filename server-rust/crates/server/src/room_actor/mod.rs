@@ -733,7 +733,9 @@ impl RoomActor {
     fn remove_session(&mut self, user: UserId) -> Option<Arc<Session>> {
         let session = self.sessions.remove(&user)?;
         self.owners.remove(&user);
-        self.invitations.left(user);
+        for (recipient, invitation_id) in self.invitations.left(user) {
+            self.close_invitation(recipient, invitation_id);
+        }
         METRICS.room_client_left(&self.url);
         tell_admins(
             &mut self.admins,

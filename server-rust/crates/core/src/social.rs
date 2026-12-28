@@ -151,8 +151,13 @@ impl Invitations {
         self.visible.remove(&recipient)
     }
 
-    pub fn left(&mut self, recipient: UserId) {
-        self.visible.remove(&recipient);
+    /// Only invitations still visible from this exact sending tab need a close message.
+    pub fn left(&mut self, user: UserId) -> Vec<(UserId, String)> {
+        self.visible.remove(&user);
+        self.visible
+            .extract_if(|_, invite| invite.sender == user)
+            .map(|(recipient, invite)| (recipient, invite.id))
+            .collect()
     }
 
     /// Count only accepted sends. Match InviteManager's limits across all tabs in the room.
@@ -224,6 +229,20 @@ mod tests {
         assert!(!is_valid_emote("hello"));
         assert!(!is_valid_emote("👋 hi"));
         assert!(!is_valid_emote(&"👋".repeat(17)));
+    }
+
+    #[test]
+    fn leaving_closes_only_current_invitations_from_that_connection() {
+        let mut invites = Invitations::default();
+        invites.show(2, 1, "old");
+        invites.show(3, 1, "old");
+        invites.show(4, 1, "old");
+        invites.show(2, 5, "replacement");
+        assert!(invites.left(4).is_empty());
+        assert_eq!(invites.left(1), [(3, "old".to_string())]);
+        assert!(invites.dismiss_from(3, &[1], Some("old")).is_none());
+        assert!(invites.dismiss_from(2, &[5], Some("replacement")).is_some());
+        assert!(invites.left(1).is_empty());
     }
 
     #[test]
