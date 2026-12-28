@@ -197,7 +197,12 @@ async fn drain_on_shutdown(
         }
     };
     if tokio::time::timeout_at(deadline, async {
-        tokio::join!(flush_telemetry, drain_analytics, finish_services);
+        // Requests and storage hooks can finish after the shutdown signal flushed telemetry.
+        let finish_and_flush = async {
+            finish_services.await;
+            observability.flush().await;
+        };
+        tokio::join!(flush_telemetry, drain_analytics, finish_and_flush);
         // Redis writes run throughout shutdown. Include writes queued while other drains were active.
         redis.drain().await;
     })
@@ -299,6 +304,42 @@ mod shutdown_tests {
         assert_eq!(reports.len(), 1, "the startup panic should produce one captured report");
         let diagnostic = reports[0]["batch"][0]["properties"]["$exception_list"][0]["value"].as_str().unwrap();
         assert!(!diagnostic.contains("t0k"), "the panic report leaked the credential-shaped value: {diagnostic}");
+    }
+
+    #[tokio::test]
+    async fn shutdown_flushes_errors_from_the_last_service_after_the_first_flush() {
+        let captures = PanicCaptures::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let sink = Router::new().route("/batch/", post(capture_posthog)).with_state(captures.clone());
+        tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("POSTHOG_API_KEY".into(), "phc-test-project".into()),
+                ("POSTHOG_URL".into(), format!("http://{address}/")),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let state = AppState::new(config);
+        let telemetry = state.observability.clone();
+        let initial = telemetry.clone().spawn(state.shutdown.subscribe());
+        state.shutdown.send_replace(true);
+        let (done, first_flush) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            initial.await.unwrap();
+            done.send(()).unwrap();
+        });
+        let finish = async {
+            first_flush.await.unwrap();
+            telemetry.capture(ErrorReport::new("LateError", "last request failed", "pusher.error"));
+        };
+        drain_on_shutdown(task, state.observability, None, finish, state.redis, std::time::Duration::from_secs(2))
+            .await;
+        let received = captures.0.lock().unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0]["batch"][0]["properties"]["$exception_list"][0]["value"], "last request failed");
     }
 
     #[tokio::test]

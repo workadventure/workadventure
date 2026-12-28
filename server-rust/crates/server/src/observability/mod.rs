@@ -29,18 +29,35 @@ enum Service {
     MapStorage,
 }
 
+#[derive(Clone, Copy)]
+enum Batch {
+    Errors,
+    Transactions,
+}
+
 struct QueueState {
     pending: VecDeque<(Service, ErrorReport)>,
     map_transactions: Vec<Value>,
     seen: HashSet<Uuid>,
     seen_order: VecDeque<Uuid>,
     dropped: u64,
-    backlog_flusher: Option<tokio::task::JoinHandle<()>>,
+    error_flusher: Option<tokio::task::JoinHandle<()>>,
+    transaction_flusher: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl QueueState {
-    fn ready(&self) -> bool {
-        self.pending.len() + self.map_transactions.len() >= FLUSH_AT
+    fn ready(&self, batch: Batch) -> bool {
+        match batch {
+            Batch::Errors => self.pending.len() >= FLUSH_AT,
+            Batch::Transactions => self.map_transactions.len() >= FLUSH_AT,
+        }
+    }
+
+    fn flusher(&mut self, batch: Batch) -> &mut Option<tokio::task::JoinHandle<()>> {
+        match batch {
+            Batch::Errors => &mut self.error_flusher,
+            Batch::Transactions => &mut self.transaction_flusher,
+        }
     }
 }
 
@@ -59,7 +76,8 @@ pub struct Observability {
     pub enabled: bool,
     pub sample_rate: f64,
     queue: Mutex<QueueState>,
-    flush_lock: tokio::sync::Mutex<()>,
+    error_flush_lock: tokio::sync::Mutex<()>,
+    transaction_flush_lock: tokio::sync::Mutex<()>,
 }
 
 impl Observability {
@@ -106,9 +124,11 @@ impl Observability {
                 seen: HashSet::new(),
                 seen_order: VecDeque::new(),
                 dropped: 0,
-                backlog_flusher: None,
+                error_flusher: None,
+                transaction_flusher: None,
             }),
-            flush_lock: tokio::sync::Mutex::new(()),
+            error_flush_lock: tokio::sync::Mutex::new(()),
+            transaction_flush_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -137,7 +157,7 @@ impl Observability {
             return;
         }
         queue.map_transactions.push(event);
-        self.schedule_flush(&mut queue);
+        self.schedule_flush(&mut queue, Batch::Transactions);
     }
 
     fn enqueue(self: &Arc<Self>, service: Service, report: ErrorReport) {
@@ -156,34 +176,37 @@ impl Observability {
             queue.dropped = queue.dropped.saturating_add(1);
         }
         queue.pending.push_back((service, report));
-        self.schedule_flush(&mut queue);
+        self.schedule_flush(&mut queue, Batch::Errors);
     }
 
-    fn schedule_flush(self: &Arc<Self>, queue: &mut QueueState) {
-        if queue.ready()
-            && queue.backlog_flusher.is_none()
+    fn schedule_flush(self: &Arc<Self>, queue: &mut QueueState, batch: Batch) {
+        if queue.ready(batch)
+            && queue.flusher(batch).is_none()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
             let observability = Arc::clone(self);
-            queue.backlog_flusher = Some(runtime.spawn(async move { observability.flush_backlog().await }));
+            *queue.flusher(batch) = Some(runtime.spawn(async move { observability.flush_backlog(batch).await }));
         }
     }
 
-    async fn flush_backlog(self: Arc<Self>) {
+    async fn flush_backlog(self: Arc<Self>, batch: Batch) {
         loop {
-            self.flush().await;
+            self.flush_batch(batch).await;
             let mut queue = self.queue.lock();
-            if queue.ready() {
+            if queue.ready(batch) {
                 continue;
             }
-            queue.backlog_flusher = None;
+            *queue.flusher(batch) = None;
             break;
         }
     }
 
     pub async fn cancel_backlog_flush(&self) {
-        let backlog_flusher = { self.queue.lock().backlog_flusher.take() };
-        if let Some(backlog_flusher) = backlog_flusher {
+        let flushers = {
+            let mut queue = self.queue.lock();
+            [queue.error_flusher.take(), queue.transaction_flusher.take()]
+        };
+        for backlog_flusher in flushers.into_iter().flatten() {
             backlog_flusher.abort();
             if let Err(error) = backlog_flusher.await
                 && !error.is_cancelled()
@@ -193,30 +216,48 @@ impl Observability {
         }
     }
 
-    pub fn spawn(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
+    pub fn spawn(self: Arc<Self>, shutdown: watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            let interval = Duration::from_secs(10);
-            let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
-            loop {
-                tokio::select! {
-                    _ = ticker.tick() => self.flush().await,
-                    changed = shutdown.changed() => {
-                        if changed.is_err() || *shutdown.borrow() {
-                            self.flush().await;
-                            break;
-                        }
-                    }
-                }
-            }
+            tokio::join!(
+                self.run_timer(Batch::Errors, shutdown.clone()),
+                self.run_timer(Batch::Transactions, shutdown)
+            );
         })
     }
 
+    async fn run_timer(&self, batch: Batch, mut shutdown: watch::Receiver<bool>) {
+        let interval = Duration::from_secs(10);
+        let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => self.flush_batch(batch).await,
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        self.flush_batch(batch).await;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     pub async fn flush(&self) {
-        let _single_flight = self.flush_lock.lock().await;
-        let (reports, transactions, dropped) = {
+        tokio::join!(self.flush_errors(), self.flush_transactions());
+    }
+
+    async fn flush_batch(&self, batch: Batch) {
+        match batch {
+            Batch::Errors => self.flush_errors().await,
+            Batch::Transactions => self.flush_transactions().await,
+        }
+    }
+
+    async fn flush_errors(&self) {
+        let _single_flight = self.error_flush_lock.lock().await;
+        let (reports, dropped) = {
             let mut queue = self.queue.lock();
             let reports = std::mem::take(&mut queue.pending);
-            (reports, std::mem::take(&mut queue.map_transactions), std::mem::take(&mut queue.dropped))
+            (reports, std::mem::take(&mut queue.dropped))
         };
         if dropped > 0 {
             tracing::warn!(dropped, "telemetry reports were dropped after reaching the queue limit");
@@ -229,16 +270,14 @@ impl Observability {
                 Service::MapStorage => maps.push_back(report),
             }
         }
-        tokio::join!(
-            self.flush_pusher(pusher),
-            self.flush_sentry(self.map_sentry.as_ref(), &maps),
-            self.flush_transactions(transactions)
-        );
+        tokio::join!(self.flush_pusher(pusher), self.flush_sentry(self.map_sentry.as_ref(), &maps));
     }
 
-    async fn flush_transactions(&self, transactions: Vec<Value>) {
+    async fn flush_transactions(&self) {
         use futures_util::StreamExt;
         let Some(sentry) = &self.map_sentry else { return };
+        let _single_flight = self.transaction_flush_lock.lock().await;
+        let transactions = std::mem::take(&mut self.queue.lock().map_transactions);
         futures_util::stream::iter(transactions)
             .for_each_concurrent(8, |event| self.send_envelope(sentry, "transaction", event))
             .await;
@@ -431,6 +470,54 @@ mod tests {
         assert_eq!(queue.pending.len(), 1);
         assert_eq!(queue.map_transactions.len(), super::MAX_PENDING_REPORTS);
         assert_eq!(queue.dropped, 1);
+    }
+
+    #[tokio::test]
+    async fn slow_transactions_do_not_hold_up_new_error_reports() {
+        use axum::{Router, routing::post};
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::Notify;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let reported = Arc::new(Notify::new());
+        let sink = Router::new().route(
+            "/api/73/envelope/",
+            post({
+                let (started, release, reported) = (started.clone(), release.clone(), reported.clone());
+                move |body: String| {
+                    let (started, release, reported) = (started.clone(), release.clone(), reported.clone());
+                    async move {
+                        let item: serde_json::Value = serde_json::from_str(body.lines().nth(1).unwrap()).unwrap();
+                        match item["type"].as_str().unwrap() {
+                            "transaction" => {
+                                started.notify_one();
+                                release.notified().await;
+                            }
+                            "event" => reported.notify_one(),
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+        let config = raw(&[("SENTRY_DSN", &format!("http://maps@{address}/73"))]);
+        let telemetry = Arc::new(Observability::new(&config, reqwest::Client::new()));
+        telemetry.capture_map_transaction(serde_json::json!({"event_id":uuid::Uuid::new_v4().simple().to_string()}));
+        let flushing = telemetry.clone();
+        let first = tokio::spawn(async move { flushing.flush().await });
+        tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
+        telemetry.capture_map_error(super::ErrorReport::new("HttpError", "HTTP 500 response", "map-storage.http"));
+        let second = tokio::spawn(async move { telemetry.flush().await });
+        let delivered = tokio::time::timeout(Duration::from_secs(1), reported.notified()).await;
+        release.notify_one();
+        first.await.unwrap();
+        second.await.unwrap();
+        delivered.expect("errors must reach Sentry before the slow transaction returns");
     }
 
     #[test]

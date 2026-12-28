@@ -1461,6 +1461,13 @@ A separate queue holds up to 100 transactions. The loopback test
 `map_transactions_sample_routes_without_sending_private_request_data` checks envelope types,
 timing, trace IDs and isolation. Live ingestion and distributed tracing remain unverified.
 
+Errors and sampled transactions flush independently at 20 items or every 10 seconds.
+`slow_transactions_do_not_hold_up_new_error_reports` holds a transaction response open
+while the same Sentry project receives an error. Shutdown flushes again when listeners,
+recording tasks and storage hooks finish. The second pass shares the original
+`DRAIN_TIMEOUT_MS` deadline. `shutdown_flushes_errors_from_the_last_service_after_the_first_flush`
+checks that a late error reaches the collector exactly once.
+
 The first pending room snapshot counts toward shared memory usage. Its bytes alone do
 not classify a new player as a slow consumer. Viewport updates still use the normal
 queue limits. Lagging queues reserve additional bytes atomically, including when a larger
