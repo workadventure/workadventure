@@ -83,13 +83,13 @@ jobs:
       - name: Replace version string
         if: ${{ github.event_name == 'release' }}
         run: |
-          if [[ "${{ github.ref }}" == "refs/tags/"* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             sed -i "s/\"dev\"/\"${GITHUB_REF_NAME}\"/" back/src/Services/version.ts play/src/pusher/version.ts
           fi
 
       - name: Get previous commit SHA
         id: prev-commit
-        run: echo "PREV_SHA=$(git rev-parse HEAD^1)" >> $GITHUB_ENV
+        run: echo "PREV_SHA=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
 
       - name: Export the map storage UI
         if: inputs.short_name == 'server-rust'
@@ -101,6 +101,7 @@ jobs:
           outputs: type=local,dest=server-rust/target/map-ui
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ${{ inputs.context }}
@@ -129,9 +130,26 @@ jobs:
             "SENTRY_ORG=${{ secrets.SENTRY_ORG }}"
             "SENTRY_ENVIRONMENT=${{ github.event_name == 'release' && 'production' || env.GITHUB_REF_NAME == 'master' && 'staging' || null }}"
             "SENTRY_RELEASE=${{ github.event_name == 'release' && env.GITHUB_REF_NAME || format('{0}@{1}', env.GITHUB_REF_NAME_SLUG, env.GITHUB_SHA) }}"
-          outputs: ${{ inputs.push-to-registry != true && inputs.platform == 'amd64' && format('type=docker,dest=/tmp/{0}.tar', inputs.short_name) || '' }}
+          outputs: ${{ !inputs.push-to-registry && (inputs.platform == 'amd64' || inputs.short_name == 'server-rust') && format('type=docker,dest=/tmp/{0}.tar', inputs.short_name) || '' }}
           provenance: false # Disable provenance attestation generation to not generate a manifest list (so we can merge later)
           sbom: false # Disable SBOM generation to not generate a manifest list (so we can merge later)
+
+      - name: Check the Rust runtime on the native runner
+        if: inputs.short_name == 'server-rust'
+        env:
+          IMAGE: ${{ inputs.image-name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ inputs.platform }}
+          PUSHED: ${{ inputs.push-to-registry }}
+        run: |
+          if [[ "$PUSHED" == true ]]; then
+            ref="$IMAGE@$DIGEST"
+            docker pull "$ref"
+          else
+            docker load -i /tmp/server-rust.tar
+            ref="$IMAGE:$ARCH-$GITHUB_SHA"
+          fi
+          server-rust/tools/check-image.sh "$ref" "$ARCH"
 
       - name: Zip image
         if: ${{ inputs.push-to-registry != true && inputs.platform == 'amd64' }}
