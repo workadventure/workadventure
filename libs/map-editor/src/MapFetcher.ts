@@ -1,7 +1,9 @@
 import dnsPromises from "dns/promises";
+import http from "http";
+import https from "https";
 import path from "path";
 import ipaddr from "ipaddr.js";
-import axios from "axios";
+import axios, { type AxiosResponse } from "axios";
 import { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import { LocalUrlError } from "./LocalUrlError";
 import { WAMFileFormat } from "./types";
@@ -84,14 +86,7 @@ class MapFetcher {
         // We can deem this problem not that important because:
         // - We make sure we are only passing "GET" requests
         // - The result of the query is never displayed to the end user
-        if (
-            internalUrl === undefined &&
-            (await this.isLocalUrl(url)) &&
-            !storeVariableForLocalMaps &&
-            !canLoadLocalUrl
-        ) {
-            throw new LocalUrlError('URL for map "' + url + '" targets a local map');
-        }
+        const enforcePublicUrl = internalUrl === undefined && !storeVariableForLocalMaps && !canLoadLocalUrl;
 
         const headers: Record<string, string> = {};
         if (internalUrl) {
@@ -112,11 +107,127 @@ class MapFetcher {
             url = internalUrl + path + urlObj.search;
         }
 
-        return await axios.get<unknown>(url, {
-            maxContentLength: 50 * 1024 * 1024, // Max content length: 50MB. Maps should not be bigger
-            timeout: 10000, // Timeout after 10 seconds
-            headers,
-        });
+        if (!enforcePublicUrl) {
+            return await axios.get<unknown>(url, {
+                maxContentLength: 50 * 1024 * 1024, // Max content length: 50MB. Maps should not be bigger
+                timeout: 10000, // Timeout after 10 seconds
+                headers,
+            });
+        }
+
+        // Re-validate every hop before following redirects so a public URL cannot 302 into an internal host.
+        return await this.fetchPublicWithRedirects(url, headers, 5);
+    }
+
+    private async fetchPublicWithRedirects(
+        currentUrl: string,
+        headers: Record<string, string>,
+        remainingRedirects: number,
+    ): Promise<AxiosResponse<unknown>> {
+        const parsed = new URL(currentUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new LocalUrlError('URL for map "' + currentUrl + '" uses an unsupported protocol');
+        }
+        const pinned = await this.resolvePublicAddress(currentUrl);
+        const pinnedLookup: http.AgentOptions["lookup"] = pinned
+            ? (_hostname, options, callback) => {
+                  const cb = typeof options === "function" ? options : callback;
+                  if (!cb) {
+                      return;
+                  }
+                  if (typeof options === "object" && options !== null && "all" in options && options.all) {
+                      cb(null, [{ address: pinned.address, family: pinned.family }]);
+                      return;
+                  }
+                  (cb as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+                      null,
+                      pinned.address,
+                      pinned.family,
+                  );
+              }
+            : undefined;
+
+        const httpAgent = pinnedLookup ? new http.Agent({ lookup: pinnedLookup, keepAlive: false }) : undefined;
+        const httpsAgent = pinnedLookup ? new https.Agent({ lookup: pinnedLookup, keepAlive: false }) : undefined;
+
+        let response: AxiosResponse<unknown>;
+        try {
+            response = await axios.get<unknown>(currentUrl, {
+                maxContentLength: 50 * 1024 * 1024, // Max content length: 50MB. Maps should not be bigger
+                timeout: 10000, // Timeout after 10 seconds
+                headers,
+                maxRedirects: 0,
+                validateStatus: (status) => status >= 200 && status < 400,
+                ...(httpAgent && httpsAgent ? { httpAgent, httpsAgent } : {}),
+            });
+        } finally {
+            httpAgent?.destroy();
+            httpsAgent?.destroy();
+        }
+
+        if (response.status >= 300 && response.status < 400) {
+            if (remainingRedirects <= 0) {
+                throw new Error(`Too many redirects while fetching "${currentUrl}"`);
+            }
+            const locationHeader: unknown = response.headers?.location;
+            if (typeof locationHeader !== "string" || locationHeader.length === 0) {
+                throw new Error(`Redirect without Location header while fetching "${currentUrl}"`);
+            }
+            const nextUrl = new URL(locationHeader, currentUrl).toString();
+            return await this.fetchPublicWithRedirects(nextUrl, headers, remainingRedirects - 1);
+        }
+
+        return response;
+    }
+
+    private async resolvePublicAddress(url: string): Promise<{ address: string; family: 4 | 6 } | undefined> {
+        if (
+            [
+                "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
+                "http://maps.workadventure.localhost/tests/Properties/mapProperties.json",
+                "http://play.workadventure.localhost/~/maps/areas.wam",
+            ].includes(url)
+        ) {
+            return undefined;
+        }
+
+        const urlObj = new URL(url);
+        if (urlObj.hostname === "localhost" || urlObj.hostname.endsWith(".localhost")) {
+            throw new LocalUrlError('URL for map "' + url + '" targets a local map');
+        }
+
+        let addresses: string[] = [];
+        if (urlObj.hostname.startsWith("[") && urlObj.hostname.endsWith("]")) {
+            addresses = [urlObj.hostname.slice(1, -1)];
+        } else if (!ipaddr.isValid(urlObj.hostname)) {
+            addresses = (await dnsPromises.lookup(urlObj.hostname, { all: true })).map((x) => x.address);
+        } else {
+            addresses = [urlObj.hostname];
+        }
+
+        if (addresses.length === 0) {
+            throw new LocalUrlError('URL for map "' + url + '" could not be resolved');
+        }
+
+        let firstParsed: ipaddr.IPv4 | ipaddr.IPv6 | undefined;
+        for (const address of addresses) {
+            const addr = ipaddr.parse(address);
+            if (addr.range() !== "unicast") {
+                throw new LocalUrlError('URL for map "' + url + '" targets a local map');
+            }
+            if (!firstParsed) {
+                firstParsed = addr;
+            }
+        }
+
+        if (!firstParsed) {
+            throw new LocalUrlError('URL for map "' + url + '" could not be resolved');
+        }
+
+        return {
+            address: firstParsed.toString(),
+            family: firstParsed.kind() === "ipv6" ? 6 : 4,
+        };
     }
 
     /**
@@ -126,40 +237,15 @@ class MapFetcher {
      * @private
      */
     async isLocalUrl(url: string): Promise<boolean> {
-        if (
-            [
-                "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
-                "http://maps.workadventure.localhost/tests/Properties/mapProperties.json",
-                "http://play.workadventure.localhost/~/maps/areas.wam",
-            ].includes(url)
-        ) {
-            // This is an ugly exception case needed for the E2E test at "tests/tests/variables.spec.ts"
-            // Otherwise, we cannot test locally maps that are... not local.
+        try {
+            await this.resolvePublicAddress(url);
             return false;
-        }
-
-        const urlObj = new URL(url);
-        if (urlObj.hostname === "localhost" || urlObj.hostname.endsWith(".localhost")) {
-            return true;
-        }
-
-        let addresses = [];
-        if (urlObj.hostname.startsWith("[") && urlObj.hostname.endsWith("]")) {
-            addresses = [urlObj.hostname.slice(1, -1)];
-        } else if (!ipaddr.isValid(urlObj.hostname)) {
-            addresses = (await dnsPromises.lookup(urlObj.hostname, { all: true })).map((x) => x.address);
-        } else {
-            addresses = [urlObj.hostname];
-        }
-
-        for (const address of addresses) {
-            const addr = ipaddr.parse(address);
-            if (addr.range() !== "unicast") {
+        } catch (err) {
+            if (err instanceof LocalUrlError) {
                 return true;
             }
+            throw err;
         }
-
-        return false;
     }
 }
 
