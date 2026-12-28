@@ -53,7 +53,7 @@ export interface ICommunicationState {
     shutdown(): void;
     destroy(): void;
     shouldSynchronizeMediaState(): boolean;
-    dispatchStream(mediaStream: MediaStream): void;
+    dispatchStream(mediaStream: MediaStream | undefined): void;
     /**
      * Retries all failed connections
      */
@@ -87,7 +87,7 @@ export type ForceFirstPeerUnilateralDestroyResult = {
 export interface SimplePeerConnectionInterface {
     blockedFromRemotePlayer(userId: string): void;
     destroy(): void;
-    dispatchStream(mediaStream: MediaStream): void;
+    dispatchStream(mediaStream: MediaStream | undefined): void;
 
     /**
      * Starts the shutdown process of the communication state. It does not remove all video peers immediately,
@@ -700,12 +700,13 @@ export class SpacePeerManager {
                 bufferSource.start(0);
                 bufferSource.connect(destination);
                 bufferSource.onended = () => {
+                    this.stopStream(destination.stream);
                     nbSoundPlayedInBubbleStore.soundEnded();
                     resolve();
                 };
                 nbSoundPlayedInBubbleStore.soundStarted();
 
-                return this._communicationState.dispatchStream(destination.stream);
+                this.dispatchStream(destination.stream);
             })().catch(reject);
         });
     }
@@ -715,6 +716,15 @@ export class SpacePeerManager {
     dispatchStream(mediaStream: MediaStream): void {
         this.currentMediaStream = mediaStream;
         this._communicationState.dispatchStream(mediaStream);
+    }
+
+    stopStream(mediaStream: MediaStream): void {
+        if (this.currentMediaStream !== mediaStream) {
+            return;
+        }
+        this.currentMediaStream = undefined;
+        this._communicationState.dispatchStream(undefined);
+        this._toFinalizeState?.dispatchStream(undefined);
     }
 
     getVideoForUser(spaceUserId: string): Streamable | undefined {

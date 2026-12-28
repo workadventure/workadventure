@@ -15,7 +15,7 @@ export class DefaultCommunicationState implements ICommunicationState {
         return false;
     }
 
-    dispatchStream(mediaStream: MediaStream): void {}
+    dispatchStream(mediaStream: MediaStream | undefined): void {}
 
     shutdown(): void {
         return;

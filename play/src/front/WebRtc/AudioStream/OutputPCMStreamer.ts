@@ -20,24 +20,20 @@ export class OutputPCMStreamer {
     // Initialize the AudioWorklet and load the processor script
     public async initWorklet() {
         if (!this.isWorkletLoaded) {
-            try {
-                await this.audioContext.resume();
-                await this.audioContext.audioWorklet.addModule(audioWorkletProcessorUrl);
-                this.workletNode = new AudioWorkletNode(this.audioContext, "output-pcm-worklet-processor");
-                this.workletNode.connect(this.mediaStreamDestination);
+            await this.audioContext.resume();
+            await this.audioContext.audioWorklet.addModule(audioWorkletProcessorUrl);
+            this.workletNode = new AudioWorkletNode(this.audioContext, "output-pcm-worklet-processor");
+            this.workletNode.connect(this.mediaStreamDestination);
 
-                this.workletNode.port.onmessage = (event: MessageEvent) => {
-                    if (event.data.playedId !== undefined) {
-                        const deferred = this.audioSentPromises.get(event.data.playedId);
-                        deferred?.resolve();
-                        this.audioSentPromises.delete(event.data.playedId);
-                    }
-                };
+            this.workletNode.port.onmessage = (event: MessageEvent) => {
+                if (event.data.playedId !== undefined) {
+                    const deferred = this.audioSentPromises.get(event.data.playedId);
+                    deferred?.resolve();
+                    this.audioSentPromises.delete(event.data.playedId);
+                }
+            };
 
-                this.isWorkletLoaded = true;
-            } catch (err) {
-                console.error("Failed to load AudioWorkletProcessor:", err);
-            }
+            this.isWorkletLoaded = true;
         }
     }
 

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { evaluateScript } from "./utils/scripting";
 import Map from "./utils/map";
-import { publicTestMapUrl } from "./utils/urls";
+import { maps_test_url, publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobile } from "./utils/isMobile";
 import Menu from "./utils/menu";
@@ -130,12 +130,12 @@ test.describe("Scripting audio streams @nomobile @nofirefox @nowebkit", () => {
         await aliceProximityChatPromise;
         await bobProximityChatPromise;
 
-        //await expect(alice.getByTestId('screenShareButton')).toBeVisible({ timeout: 120_000 }); // Wait for the audio stream to be ready
-        //await expect(page.getByTestId('screenShareButton')).toBeVisible({ timeout: 120_000 }); // Wait for the audio stream to be ready
-
         await playAudioStream(page, 440);
+        await hasAudioStream(alice);
 
-        // Test listen to sound scripting
+        // A camera update must not silence the script while the microphone is muted.
+        await Menu.turnOffCamera(page);
+        await Menu.turnOnCamera(page);
         await hasAudioStream(alice);
 
         await expect.poll(() => evaluateScript(page, () => window.streamInterrupted)).toBe(false);
@@ -230,11 +230,15 @@ test.describe("Scripting audio streams @nomobile @nofirefox @nowebkit", () => {
         await expect(alice.getByTestId("screenShareButton")).toBeVisible({ timeout: 120_000 }); // Wait for the audio stream to be ready
 
         // Test play sound scripting
-        await evaluateScript(bob, async () => {
-            window.meeting.playSound("http://maps.workadventure.localhost/tests/Audience.mp3").catch((err) => {
-                console.error(err);
-            });
-        });
+        await evaluateScript(
+            bob,
+            async (url) => {
+                window.meeting.playSound(url).catch((err) => {
+                    console.error(err);
+                });
+            },
+            new URL("Audience.mp3", maps_test_url).href,
+        );
 
         // Test listen to sound scripting
         await hasAudioStream(alice, 0.2);

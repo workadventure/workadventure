@@ -33,7 +33,7 @@ export class LivekitState implements ICommunicationState {
         return true;
     }
 
-    dispatchStream(mediaStream: MediaStream): void {
+    dispatchStream(mediaStream: MediaStream | undefined): void {
         this.livekitConnection.dispatchStream(mediaStream).catch((err) => {
             console.error("An error occurred in dispatchStream", err);
             Sentry.captureException(err);

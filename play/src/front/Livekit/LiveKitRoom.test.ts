@@ -454,6 +454,31 @@ describe("LiveKitRoom", () => {
         expect(publishTrack).toHaveBeenCalledWith(audioTrack, expect.objectContaining({ name: expect.any(String) }));
     });
 
+    it("cancels pending scripting audio and serializes stop with publication", async () => {
+        const room = createLiveKitRoom({
+            screenSharingLocalStreamStore: writable(undefined),
+            shouldPublishScreenShareStore: writable(false),
+        });
+        const publishTrack = vi.fn().mockResolvedValue(undefined);
+        const unpublishTrack = vi.fn().mockResolvedValue(undefined);
+        const sdkRoom = { state: ConnectionState.Reconnecting };
+        room["room"] = sdkRoom as never;
+        room["localParticipant"] = { publishTrack, unpublishTrack } as never;
+        const audioTrack = { id: "scripting-track", kind: "audio" };
+        const stream = { getAudioTracks: () => [audioTrack] } as unknown as MediaStream;
+
+        await room.dispatchStream(stream);
+        await room.dispatchStream(undefined);
+        sdkRoom.state = ConnectionState.Connected;
+        room["handleReconnected"]();
+        await room["scriptingUpdateQueue"];
+        expect(publishTrack).not.toHaveBeenCalled();
+
+        await Promise.all([room.dispatchStream(stream), room.dispatchStream(undefined)]);
+        expect(publishTrack).toHaveBeenCalledOnce();
+        expect(unpublishTrack).toHaveBeenCalledWith(audioTrack, false);
+    });
+
     describe("handleDisconnected", () => {
         function createDisconnectedRoom() {
             const decrement = vi.fn();

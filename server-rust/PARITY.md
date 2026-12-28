@@ -31,7 +31,7 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | Historical Chromium run | [JOURNAL.md](JOURNAL.md) at `f40a6b41a` records 71 passed, 1 skipped (Klaxoon), 0 failed. The TS reference passed 67. | `map_editor_open_website:29` passed twice on replay. The original cause remains unknown. | See the focused editor replay below. The full historical batch was not repeated. |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` across runs | 38/39 in the original run (metadata 2/2 after correction), then `report_issue:7` passed separately. TS reference had 35 passes and 7 known failures. | The report button requires `SENTRY_DSN_FRONT`. | See the focused browser checks below. |
 | variables.spec | Persisted variables and changed maps | `validé` (Chromium, isolated Compose) | Alice and Bob saw the new variable after the map changed. Both server recreations loaded the value stored before restart. | The browser runner used a restricted command bridge to the isolated stack. | Run the GitHub Actions stack with its regular Compose overrides. |
-| J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | Partial | Chromium : livekit 5/5, map_editor_livekit 4/4 in a separate run (originally 2/3), screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 1/2 originally, with two later passes of the failed case ; réf. TS 19/20 | `scripting_audio_stream:101` remains intermittent ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
+| J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | Partial | Chromium : livekit 5/5, map_editor_livekit 4/4 in a separate run (originally 2/3), screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 2/2 after the camera regression fix ; réf. TS 19/20 | Earlier initial audio timeout unexplained ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
 | Médias côté front : adaptive_streaming, background_effects, media_devices, instant_unmute, noise_suppression, p2p_mute_keeps_sender, picture_in_picture, video_layout, webrtc_codecs, webrtc_cpu_limitation | P2P et réglages locaux | `partiel` | Chromium passed adaptive streaming, both blur cases, the six-video layout limit, CPU-triggered LiveKit switching, all four media device cases, noise suppression, unmute on P2P and LiveKit, sender retention, VP9 negotiation between Chromium peers and picture-in-picture. | Fake cameras and microphones. | Check other browsers. |
 | Front seul : browser_not_supported, translate, pwa_install_menu, responsive_actionbar, cowebsite_resize, chat/chatIme | pages et UI | `validé` (Chromium) | Chromium passed Japanese IME composition, unsupported browser, French settings, action bar resizing with OpenID enabled, cowebsite resizing and the desktop installation menu. Mobile Chromium passed the simulated install prompt. The manifest from the compiled HTML preserved the port, encoded slash and nested query parameters. | Mobile and desktop use different installation flows. | Check installation on a physical device. |
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
@@ -69,6 +69,21 @@ passed against `bae0a2250` with `MAX_USERS_FOR_WEBRTC=3` and cached browser prof
 Both exercised the four-person switch to LiveKit, buffer interruption, stream restart
 and return to peer-to-peer audio. The initial timeout occurred before LiveKit opened.
 Its cause remains unknown.
+
+A separate regression was reproducible on the client at `2d798e361` with the Rust
+server. Alice heard Bob's scripted audio with his microphone muted, then lost it
+when he turned his camera off and on. The new check in
+`scripting_audio_stream.spec.ts:101` failed on the second listen. WebRTC now keeps
+the script's audio track independent of camera changes and restores the current
+microphone when the script stops. LiveKit serializes publication and removal, and
+discards a stopped stream before reconnecting. The focused unit suite passed 68
+tests, including worklet startup failure, restart and cancellation during reconnect.
+
+Both scripting audio tests passed in Chromium with the rebuilt client, Rust server
+and LiveKit 1.13.11. They covered the camera toggle, switching to LiveKit and back,
+buffer interruption, restart and MP3 playback. Before the LiveKit cleanup change,
+both instant unmute cases, sender retention and both WebRTC reconnection cases
+also passed with the WebRTC fix.
 
 ### Focused browser checks on Rust (2026-12-28)
 

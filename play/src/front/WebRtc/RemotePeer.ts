@@ -1103,24 +1103,6 @@ export class RemotePeer extends Peer implements Streamable {
     }
 
     /**
-     * Sends the given media stream to the peer.
-     * Will also dispatch the correct constraint message.
-     */
-    public dispatchStream(mediaStream: MediaStream): void {
-        if (this.localStream) {
-            if (this.localStream === mediaStream) {
-                console.warn("RemotePeer::dispatchStream called with the same MediaStream as already set. Ignoring.");
-                return;
-            }
-            this.removePausedAudioSender();
-            this.removeStream(this.localStream);
-        }
-        this.localStream = mediaStream;
-
-        this.addStream(mediaStream);
-    }
-
-    /**
      * This function is called when the RemotePeer video is replaced by a Livekit video.
      * We don't close the remote peer immediately, because we are sending data to the peer and the peer might
      * still need to receive the data while it is switching to Livekit.

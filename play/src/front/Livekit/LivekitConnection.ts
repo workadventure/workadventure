@@ -114,7 +114,7 @@ export class LivekitConnection {
         );
     }
 
-    async dispatchStream(mediaStream: MediaStream): Promise<void> {
+    async dispatchStream(mediaStream: MediaStream | undefined): Promise<void> {
         this.lastDispatchedStream = mediaStream;
         if (!this.livekitRoom) {
             return;
