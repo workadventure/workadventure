@@ -167,9 +167,12 @@ async fn me_from_admin(
     if body["status"] != "ok" {
         return body;
     }
+    // An explicit null from Admin clears an older name stored in the login token.
+    if body.get("username").is_none() {
+        body["username"] = json!(claims.username);
+    }
     for (k, v) in [
         ("authToken", json!(token)),
-        ("username", json!(claims.username)),
         ("locale", json!(claims.locale)),
         ("matrixUserId", json!(claims.matrix_user_id)),
         ("matrixServerUrl", json!(state.config.raw.get("MATRIX_PUBLIC_URI"))),

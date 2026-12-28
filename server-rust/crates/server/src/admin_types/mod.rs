@@ -27,7 +27,13 @@ pub fn fits<T: DeserializeOwned>(v: &Value) -> bool {
 /// An error body must never authorize a join just because its status says "ok".
 pub(crate) fn fits_room_access(v: &Value) -> bool {
     match v["status"].as_str() {
-        Some("ok") => matches!(RoomAccess::deserialize(v), Ok(RoomAccess::Variant0 { .. })),
+        Some("ok") => {
+            // Serde Option also accepts null for fields that Zod only allows to be omitted.
+            ["userRoomToken", "chatID", "canRecord", "analyticsEventsEnabled"]
+                .iter()
+                .all(|key| !v.get(*key).is_some_and(Value::is_null))
+                && matches!(RoomAccess::deserialize(v), Ok(RoomAccess::Variant0 { .. }))
+        }
         Some("error") => match v["type"].as_str() {
             Some("redirect") => v["urlToRedirect"].is_string(),
             Some(kind @ ("error" | "unauthorized" | "retry")) => {
@@ -100,7 +106,12 @@ mod tests {
         let minimal = json!({"status": "ok", "email": null, "visitCardUrl": null, "userUuid": "uuid-a", "tags": ["member"],
             "isCharacterTexturesValid": true, "characterTextures": [], "isCompanionTextureValid": true,
             "world": "acme", "userRoomToken": "", "canEdit": false});
-        assert!(fits::<RoomAccess>(&minimal), "{:?}", serde_json::from_value::<RoomAccess>(minimal.clone()).err());
+        assert!(fits_room_access(&minimal));
+        for key in ["userRoomToken", "chatID", "canRecord", "analyticsEventsEnabled", "canEdit", "username"] {
+            let mut answer = minimal.clone();
+            answer[key] = Value::Null;
+            assert_eq!(fits_room_access(&answer), matches!(key, "canEdit" | "username"), "{key}");
+        }
         let mut absent = minimal;
         absent.as_object_mut().unwrap().remove("visitCardUrl");
         assert!(!fits::<RoomAccess>(&absent));

@@ -146,6 +146,37 @@ async fn me_forwards_the_optional_chat_id_to_room_access() {
     }
 }
 
+#[tokio::test]
+async fn me_uses_the_token_name_only_when_admin_omits_the_name() {
+    let claims = wa_server::jwt::Claims {
+        identifier: "alice-login".into(),
+        username: Some("Previous name".into()),
+        ..Default::default()
+    };
+    let token = wa_server::jwt::create("test", claims);
+    for name in [Some(json!("Current name")), Some(Value::Null), None] {
+        let expected = name.clone().unwrap_or_else(|| json!("Previous name"));
+        let access = get(move |uri: Uri, headers: HeaderMap, query: Query<HashMap<String, String>>| async move {
+            let Json(mut member) = admin(uri, headers, query).await?;
+            if let Some(value) = name {
+                member["username"] = value;
+            }
+            Ok::<_, StatusCode>(Json(member))
+        });
+        let endpoint = serve_with_admin(Router::new().route("/api/room/access", access)).await;
+        let profile: Value = reqwest::Client::new()
+            .get(format!("{endpoint}/me"))
+            .query(&[("token", token.as_str()), ("playUri", LOBBY)])
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(profile.get("username"), Some(&expected));
+    }
+}
+
 async fn ask(client: &mut Bot, inbox: &mut Inbox, query: Q) -> Answer {
     let id = client.query(query).await.unwrap();
     inbox.expect(WAIT, answer_to(id)).await.unwrap()
