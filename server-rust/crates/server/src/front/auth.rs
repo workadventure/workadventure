@@ -51,11 +51,9 @@ pub(super) async fn anonym_login(State(state): State<AppState>) -> Response {
 }
 
 fn character_texture_ids(pairs: &[(String, String)]) -> Vec<String> {
-    pairs
-        .iter()
-        .filter(|(key, _)| key == "localStorageCharacterTextureIds[]" || key == "localStorageCharacterTextureIds")
-        .map(|(_, id)| id.clone())
-        .collect()
+    const ARRAY: &str = "localStorageCharacterTextureIds[]";
+    let field = if pairs.iter().any(|(key, _)| key == ARRAY) { ARRAY } else { "localStorageCharacterTextureIds" };
+    pairs.iter().filter(|(key, _)| key == field).map(|(_, id)| id.clone()).collect()
 }
 
 /// Resolve the current member and validate the locally stored avatar and companion.

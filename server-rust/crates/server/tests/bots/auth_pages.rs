@@ -734,6 +734,38 @@ async fn authentication_routes_report_all_invalid_fields_before_contacting_the_p
 }
 
 #[tokio::test]
+async fn me_prefers_the_saved_avatar_array_over_the_legacy_alias() {
+    let server = start().await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let array = ("localStorageCharacterTextureIds[]", "male1");
+    let alias = ("localStorageCharacterTextureIds", "male1");
+    for (textures, valid) in [
+        (vec![array], true),
+        (vec![alias], true),
+        (vec![("localStorageCharacterTextureIds", "stale"), array], true),
+        (vec![array, alias], true),
+        (vec![array, array], false),
+    ] {
+        let response = http
+            .get(format!("{server}/me"))
+            .query(&[("token", token.as_str()), ("playUri", "http://play.test/_/global/example.test/map.json")])
+            .query(&textures)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(body["isCharacterTexturesValid"], valid, "{textures:?}");
+        if valid {
+            assert_eq!(body["characterTextures"][0]["id"], "male1");
+        }
+    }
+}
+
+#[tokio::test]
 async fn me_and_map_report_missing_and_repeated_scalar_parameters_before_login() {
     use reqwest::StatusCode;
     use serde_json::json;
