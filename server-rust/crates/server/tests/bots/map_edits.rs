@@ -287,6 +287,52 @@ async fn redo_replays_another_editors_entity_before_its_move() {
 }
 
 #[tokio::test]
+async fn private_documents_follow_the_public_mount_and_tenant_read_tags() {
+    let root = std::env::temp_dir().join(format!("wa-docs-{}", uuid::Uuid::new_v4()));
+    let team = root.join("team.test");
+    std::fs::create_dir_all(team.join("private/files")).unwrap();
+    std::fs::write(team.join("private/files/team notes.pdf"), b"team notes").unwrap();
+    let wam = serde_json::json!({"areas":[{"properties":[
+        {"type":"openFile","link":"https://team.test/storage/private/files/team%20notes.pdf"},
+        {"type":"restrictedRightsPropertyData","readTags":["member"]}
+    ]}]});
+    std::fs::write(team.join("main.wam"), wam.to_string()).unwrap();
+    let client = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for prefix in ["/storage", ""] {
+        let (_, maps) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+            ("USE_DOMAIN_NAME_IN_PATH", "true"),
+            ("PATH_PREFIX", prefix),
+            ("PUBLIC_MAP_STORAGE_URL", "https://team.test/storage"),
+        ])
+        .await;
+        let get = |mount: &str, domain: &str, tag: &str| {
+            let token = wa_server::jwt::sign(
+                "test",
+                &serde_json::json!({
+                    "wamUrl":"https://team.test/storage/main.wam","tags":[tag],"exp":wa_server::jwt::now_secs()+60
+                }),
+            );
+            client
+                .get(format!("{maps}{mount}/private/files/team%20notes.pdf"))
+                .header("x-forwarded-host", domain)
+                .query(&[("token", token)])
+                .send()
+        };
+        for mount in ["", prefix] {
+            let response = get(mount, "team.test", "member").await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::OK);
+            assert_eq!(response.bytes().await.unwrap().as_ref(), b"team notes");
+        }
+        for (domain, tag) in [("team.test", "guest"), ("other.test", "member")] {
+            assert_eq!(get("", domain, tag).await.unwrap().status(), reqwest::StatusCode::FORBIDDEN);
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn post_to_a_private_file_requires_authentication() {
     let dir = std::env::temp_dir().join(format!("wa-rust-private-post-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

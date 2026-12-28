@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::files::{WAM_VERSION_HASH, decode};
-use crate::custom_entities::link_path;
 use crate::map_storage::unauthorized;
 use crate::{AppState, jwt};
 
@@ -353,8 +352,14 @@ fn refused(status: StatusCode, message: &str) -> Response {
 }
 
 /// The openFile property pointing to `path`, and the read tags of the area it is in (none: no restriction).
-fn find_file(wam: &Value, path: &str) -> Option<Vec<String>> {
-    let points_here = |p: &Value| p["type"] == "openFile" && p["link"].as_str().is_some_and(|l| link_path(l) == path);
+fn find_file(wam: &Value, origin: &reqwest::Url, path: &str) -> Option<Vec<String>> {
+    let points_here = |p: &Value| {
+        p["type"] == "openFile"
+            && p["link"]
+                .as_str()
+                .and_then(|link| origin.join(link).ok())
+                .is_some_and(|url| url.origin() == origin.origin() && decode(url.path()).as_deref() == Some(path))
+    };
     for area in wam["areas"].as_array().into_iter().flatten() {
         let props = area["properties"].as_array().map_or(&[][..], Vec::as_slice);
         if props.iter().any(points_here) {
@@ -388,25 +393,43 @@ pub(in crate::map_storage) async fn private_file(
     let Ok(claims) = jwt::open(&state.config.secret_key, &token) else {
         return refused(StatusCode::FORBIDDEN, "Invalid token");
     };
-    let (Some(wam_url), Some(tags)) = (claims["wamUrl"].as_str(), claims["tags"].as_array()) else {
+    #[derive(serde::Deserialize)]
+    struct FileAccess {
+        #[serde(rename = "wamUrl")]
+        wam_url: String,
+        #[serde(default)]
+        tags: Vec<String>,
+    }
+    let Ok(FileAccess { wam_url, tags }) = serde_json::from_value(claims) else {
         return refused(StatusCode::BAD_REQUEST, "Invalid token content");
     };
-    let tags: Vec<&str> = tags.iter().filter_map(Value::as_str).collect();
+    let wam_url = wam_url.as_str();
     // The map the token was made for decides the tenant folder.
     let Some(wam_rel) = crate::map_storage::wam_key_of_url(&state.config, wam_url) else {
         return refused(StatusCode::BAD_REQUEST, "Invalid token content");
     };
     let dir = crate::map_storage::world_folder(&state.config, wam_url);
+    if super::domain_dir(&state, request.headers(), false).as_ref() != Some(&dir) {
+        return refused(StatusCode::FORBIDDEN, "The token was issued for another world");
+    }
+    let Ok(origin) = reqwest::Url::parse(wam_url) else {
+        return refused(StatusCode::BAD_REQUEST, "Invalid token content");
+    };
+    let Some(prefix) = super::url_prefix(&state.config, &origin) else {
+        return refused(StatusCode::BAD_REQUEST, "Invalid map prefix");
+    };
     let raw = request.uri().path().to_owned();
     let Some(path) = decode(&raw) else { return refused(StatusCode::BAD_REQUEST, "Invalid path") };
+    let public_path = format!("{prefix}{path}");
+    let key = format!("{dir}{}", path.trim_start_matches('/'));
     for _ in 0..32 {
         let wam: Value =
             state.storage.read(&wam_rel).await.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        if let Some(read_tags) = find_file(&wam, &path) {
-            if !read_tags.is_empty() && !read_tags.iter().any(|t| tags.contains(&t.as_str())) {
+        if let Some(read_tags) = find_file(&wam, &origin, &public_path) {
+            if !read_tags.is_empty() && !read_tags.iter().any(|t| tags.contains(t)) {
                 return refused(StatusCode::FORBIDDEN, "You are not allowed to access this file");
             }
-            return serve(&state, &format!("{dir}{path}"), &raw, request.method(), request.headers()).await;
+            return serve(&state, &key, &raw, request.method(), request.headers()).await;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -644,9 +667,12 @@ mod tests {
             {"type": "openFile", "link": "http://maps.test:8880/private/files/a%20b-1.pdf"},
             {"type": "restrictedRightsPropertyData", "readTags": ["admin"], "writeTags": []}
         ]}], "entities": {"e": {"properties": [{"type": "openFile", "link": "http://maps.test/private/files/c.pdf"}]}}});
-        assert_eq!(find_file(&wam, "/private/files/a b-1.pdf"), Some(vec!["admin".to_owned()]));
-        assert_eq!(find_file(&wam, "/private/files/c.pdf"), Some(vec![]));
-        assert_eq!(find_file(&wam, "/private/files/x.pdf"), None);
+        let origin = reqwest::Url::parse("http://maps.test:8880/main.wam").unwrap();
+        assert_eq!(find_file(&wam, &origin, "/private/files/c.pdf"), None);
+        assert_eq!(find_file(&wam, &origin, "/private/files/a b-1.pdf"), Some(vec!["admin".to_owned()]));
+        let origin = reqwest::Url::parse("http://maps.test/main.wam").unwrap();
+        assert_eq!(find_file(&wam, &origin, "/private/files/c.pdf"), Some(vec![]));
+        assert_eq!(find_file(&wam, &origin, "/private/files/x.pdf"), None);
     }
 
     #[tokio::test]
