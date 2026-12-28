@@ -38,4 +38,16 @@ describe("UIWebsite", () => {
             data: { id: "website-id", size: { height: "30px", width: "40px" } },
         });
     });
+
+    it.each(["top", "bottom", "left", "right"] as const)("keeps the other margins when %s changes", (side) => {
+        createWebsite().margin[side] = "50px";
+
+        expect(sendToWorkadventure).toHaveBeenCalledExactlyOnceWith({
+            type: "modifyUIWebsite",
+            data: {
+                id: "website-id",
+                margin: { top: "1px", bottom: "2px", left: "3px", right: "4px", [side]: "50px" },
+            },
+        });
+    });
 });
