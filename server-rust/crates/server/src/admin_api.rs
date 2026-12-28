@@ -89,19 +89,9 @@ pub fn error_data(code: &str, title: &str, details: &str) -> Value {
     })
 }
 
-fn error_without_access_token(mut error: reqwest::Error) -> String {
-    if let Some(url) = error.url_mut() {
-        let query = url
-            .query_pairs()
-            .filter(|(key, _)| !key.eq_ignore_ascii_case("accessToken"))
-            .map(|(key, value)| (key.into_owned(), value.into_owned()))
-            .collect::<Vec<_>>();
-        url.set_query(None);
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query);
-        }
-    }
-    error.to_string()
+// Both query parameters and member paths can contain private identifiers.
+fn request_error(error: reqwest::Error) -> String {
+    error.without_url().to_string()
 }
 
 fn room_access_error(code: &str, title: &str, details: &str) -> Value {
@@ -193,7 +183,7 @@ impl AdminApi {
     }
 
     async fn response(builder: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
-        let r = builder.send().await.map_err(error_without_access_token)?;
+        let r = builder.send().await.map_err(request_error)?;
         let status = r.status();
         if !status.is_success() {
             return Err(format!("Request failed with status code {}", status.as_u16()));
@@ -202,7 +192,7 @@ impl AdminApi {
     }
 
     async fn json(builder: reqwest::RequestBuilder) -> Result<Value, String> {
-        Self::response(builder).await?.json::<Value>().await.map_err(error_without_access_token)
+        Self::response(builder).await?.json::<Value>().await.map_err(request_error)
     }
 
     /// An answer in the contract's type (`what` names it in the logs).
@@ -268,7 +258,7 @@ impl AdminApi {
         };
         let bytes = match response.bytes().await {
             Ok(bytes) => bytes,
-            Err(e) => return connection_error(&error_without_access_token(e)),
+            Err(e) => return connection_error(&request_error(e)),
         };
         // Axios passes malformed JSON on successful HTTP responses to schema validation.
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -353,14 +343,13 @@ impl AdminApi {
         if let Some(ip) = ip {
             body["ipAddress"] = ip.into();
         }
-        let response =
-            self.api(reqwest::Method::POST, "/api/ban").json(&body).send().await.map_err(error_without_access_token)?;
+        let response = self.api(reqwest::Method::POST, "/api/ban").json(&body).send().await.map_err(request_error)?;
         if !response.status().is_success() {
             return Err(format!("Ban request failed with status {}", response.status()));
         }
         // A7 accepts any successful body, including 204 or plain text. Only an
         // explicit error status denotes a refusal, regardless of the other fields.
-        let bytes = response.bytes().await.map_err(error_without_access_token)?;
+        let bytes = response.bytes().await.map_err(request_error)?;
         if serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["status"] == "error") {
             tracing::warn!(user = %uuid, "the admin refused the ban");
             return Ok(false);
@@ -434,12 +423,8 @@ impl AdminApi {
     /// A16: the Matrix id of a member (on ADMIN_URL).
     pub async fn update_chat_id(&self, email: &str, chat_id: &str, room: &str) -> Result<(), String> {
         let body = json!({"chatId": chat_id, "userIdentifier": email, "roomUrl": room});
-        let r = self
-            .request(reqwest::Method::PUT, member_url(&self.public, email, Some("chatId"))?)
-            .json(&body)
-            .send()
-            .await;
-        r.map_err(|e| e.to_string())?.error_for_status().map(drop).map_err(|e| e.to_string())
+        let url = member_url(&self.public, email, Some("chatId"))?;
+        Self::response(self.request(reqwest::Method::PUT, url).json(&body)).await.map(drop)
     }
 
     /// A17: a third-party token refreshed (on ADMIN_URL).

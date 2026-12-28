@@ -559,7 +559,7 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let wam = r#"{"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(dir.join("maps/room.tmj"), r#"{"properties":[]}"#).unwrap();
-    for name in ["stage", "lobby"] {
+    for name in ["stage", "lobby", "Lobby(2)"] {
         std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
     }
     let (server, _) = start_with(&[
@@ -575,9 +575,23 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     let stage = "http://play.test/~/maps/stage.wam";
     let (mut alice, mut inbox) = bot_with_ids(&server, stage, "Alice", 100, 100, token, "tab", "connection").await;
     let (_bob, mut lobby) = bot(&server, "http://play.test/~/maps/lobby.wam", "Bob", 100, 100).await;
+    let (_carol, mut literal) = bot(&server, "http://play.test/~/maps/Lobby(2).wam", "Carol", 100, 100).await;
+    let (_dave, mut encoded) = bot(&server, "http://play.test/~/maps/Lobby%282%29.wam", "Dave", 100, 100).await;
+    let (_eve, mut other) = bot(&server, "http://other.test/~/maps/Lobby(2).wam", "Eve", 100, 100).await;
     announce(&mut alice).await;
     expect_announcement(&mut lobby, stage).await;
     expect_announcement(&mut inbox, stage).await;
+    expect_announcement(&mut literal, stage).await;
+    expect_announcement(&mut encoded, stage).await;
+    assert!(
+        other
+            .expect(std::time::Duration::from_millis(200), |m| match m {
+                Incoming::Top(Top::SendUserMessage(_)) => Some(()),
+                _ => None,
+            })
+            .await
+            .is_err()
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1116,4 +1130,46 @@ async fn local_profile_and_room_share_the_ordered_editor_applications() {
         assert_eq!(entry["allowAPI"].as_bool(), joined.allow_api);
     }
     alice.close().await;
+}
+
+#[tokio::test]
+async fn failed_chat_id_updates_report_the_status_without_disclosing_the_member_url() {
+    let endpoint = serve_with_admin(
+        Router::new().route("/api/members/{id}/chatId", axum::routing::put(|| async { StatusCode::FORBIDDEN })),
+    )
+    .await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    alice
+        .send(pb::client_to_server_message::Message::UpdateChatIdMessage(pb::UpdateChatIdMessage {
+            email: "alice@example.test".into(),
+            chat_id: "@alice:example.test".into(),
+        }))
+        .await
+        .unwrap();
+    let error = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Top(Top::ErrorMessage(error)) => Some(error.message.clone()),
+            Incoming::Sub(pb::sub_message::Message::ErrorMessage(error)) if error.message.contains("403") => {
+                panic!("expected a top-level error")
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(error, "An error occurred in pusher: Request failed with status code 403");
+    let tags = ask(&mut alice, &mut inbox, Q::RoomTagsQuery(pb::RoomTagsQuery {})).await;
+    assert!(matches!(tags, Answer::RoomTagsAnswer(_)));
+}
+
+#[tokio::test]
+async fn a_chat_id_transport_error_omits_the_destination_and_member_identifier() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let disconnect = tokio::spawn(async move {
+        drop(listener.accept().await.unwrap());
+    });
+    let admin = wa_server::admin_api::AdminApi::with(&base, "test", json!({}), reqwest::Client::new());
+    let error = admin.update_chat_id("alice@example.test", "@alice:example.test", LOBBY).await.unwrap_err();
+    disconnect.await.unwrap();
+    assert!(!error.contains("alice") && !error.contains(&base));
 }

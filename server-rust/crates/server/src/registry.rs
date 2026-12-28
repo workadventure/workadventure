@@ -60,6 +60,10 @@ impl<C> ActorRegistry<C> {
         self.map.iter().filter(|entry| entry.key().starts_with(prefix)).filter_map(|e| e.value().upgrade()).collect()
     }
 
+    pub(crate) fn live_keys(&self) -> Vec<String> {
+        self.map.iter().filter(|entry| entry.value().strong_count() > 0).map(|entry| entry.key().clone()).collect()
+    }
+
     pub fn count(&self) -> usize {
         self.map.len()
     }

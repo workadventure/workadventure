@@ -113,9 +113,9 @@ impl Logic {
                     tokio::spawn(async move {
                         if let Err(e) = admin.update_chat_id(&m.email, &m.chat_id, &session.info.room_id).await {
                             tracing::warn!(error = %e, "the admin did not take a chat id");
-                            session.push(wire::sub(pb::sub_message::Message::ErrorMessage(pb::ErrorMessage {
-                                message: e,
-                            })));
+                            session.push(wire::direct(pb::server_to_client_message::Message::ErrorMessage(
+                                pb::ErrorMessage { message: format!("An error occurred in pusher: {e}") },
+                            )));
                         }
                     });
                 }
@@ -133,8 +133,23 @@ async fn world_targets(app: &AppState, sender: &str) -> Result<Vec<String>, Stri
         let rooms = admin.rooms_from_same_world(sender, &[], true).await?;
         rooms.into_iter().map(|r| resolve(r.room_url)).collect()
     } else {
-        let rooms = queries::local_world_rooms(app, sender).await?;
-        rooms.into_iter().map(|r| resolve(r.room_url)).collect()
+        // The picker percent-encodes paths. Browsers can also join the same WAM
+        // with literal punctuation. Match each active room once by its storage key.
+        let maps: std::collections::HashSet<_> = queries::local_world_rooms(app, sender)
+            .await?
+            .into_iter()
+            .filter_map(|room| local_admin::wam_path(&room.room_url))
+            .collect();
+        let origin = base.origin().ascii_serialization();
+        Ok(app
+            .rooms
+            .live_keys()
+            .into_iter()
+            .filter(|url| {
+                local_admin::world_of(url).as_deref() == Some(origin.as_str())
+                    && local_admin::wam_path(url).is_some_and(|key| maps.contains(&key))
+            })
+            .collect())
     }
 }
 
