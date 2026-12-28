@@ -54,14 +54,14 @@ export class Space {
 
                     for (const key in event.data.data.changes) {
                         // We allow ourselves a not 100% exact type cast here.
-                        // Technically, newData could contain any key, not only keys part of SpaceUser type (because additional keys
+                        // Technically, the changes could contain any key, not only keys part of SpaceUser type (because additional keys
                         // are allowed in Javascript objects)
-                        // However, we know for sure that the keys of newData are part of SpaceUser type, so we can safely cast them.
+                        // However, we know for sure that the keys of the changes are part of SpaceUser type, so we can safely cast them.
                         const castKey = key as keyof Omit<SpaceUser, "spaceUserId">;
                         // Out of security, we add a runtime check to ensure that the key is part of SpaceUser type
                         if (castKey in user) {
                             // Finally, we cast the "Observable" to "Subject" to be able to update the value. We know for sure it is
-                            // writable because the only place that can create a "ReactiveSpaceUser" is the "extendSpaceUser" method.
+                            // writable because the only place that can create a "ReactiveSpaceUser" is the "createReactiveUser" method.
                             const subject = user.reactiveUser[castKey];
                             if (subject instanceof Subject) {
                                 subject.next(user[castKey]);

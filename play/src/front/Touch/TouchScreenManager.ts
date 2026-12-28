@@ -17,10 +17,7 @@ class TouchScreenManager {
      * and not a computer with touch capability
      */
     detectPrimaryTouchDevice(): boolean {
-        // First check if the device has touch capability
-        const hasTouchCapability = "ontouchstart" in window || navigator.maxTouchPoints > 0;
-
-        if (!hasTouchCapability) return false;
+        if (!this.detectTouchscreen()) return false;
 
         // Detect if the primary pointer is touch
         return window.matchMedia("(pointer: coarse)").matches;

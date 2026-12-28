@@ -5,6 +5,6 @@ export const isPlaySoundInBubbleEvent = z.object({
 });
 
 /**
- * A message sent from the iFrame to the game to play a message to all players in a bubble.
+ * A message sent from the iFrame to the game to play a sound to all players in a bubble.
  */
 export type PlaySoundInBubbleEvent = z.infer<typeof isPlaySoundInBubbleEvent>;

@@ -1,14 +1,8 @@
+import { v4 as uuid } from "uuid";
 import type { ActionMessageType } from "../../Events/Ui/TriggerActionMessageEvent";
 import { removeActionMessage, triggerActionMessage } from "../../Events/Ui/TriggerActionMessageEvent";
 import { queryWorkadventure } from "../IframeApiContribution";
 import type { ActionMessageOptions } from "../ui";
-function uuidv4() {
-    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0,
-            v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-    });
-}
 
 export class ActionMessage {
     public readonly uuid: string;
@@ -20,7 +14,7 @@ export class ActionMessage {
         actionMessageOptions: ActionMessageOptions,
         private onRemove: () => void,
     ) {
-        this.uuid = uuidv4();
+        this.uuid = uuid();
         this.message = actionMessageOptions.message;
         this.type = actionMessageOptions.type ?? "message";
         this.callback = actionMessageOptions.callback ?? (() => {});

@@ -5,20 +5,14 @@ export class EmbeddedWebsite {
     public readonly name: string;
     private _url: string;
     private _visible: boolean;
-    // private _allow: string;
-    // private _allowApi: boolean;
     private _position: Rectangle;
-    //private readonly origin: "map" | "player" | undefined;
     private _scale: number;
 
     constructor(private config: CreateEmbeddedWebsiteEvent) {
         this.name = config.name;
         this._url = config.url;
         this._visible = config.visible ?? true;
-        // this._allow = config.allow ?? "";
-        // this._allowApi = config.allowApi ?? false;
         this._position = config.position;
-        //this.origin = config.origin;
         this._scale = config.scale ?? 1;
     }
 
