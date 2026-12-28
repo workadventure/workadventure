@@ -181,6 +181,15 @@ The space tests cover both boundaries.
 
 ## 6. Intégrations SaaS
 
+Room access (A3) uses the generated application defaults for both `/me` and WebSocket joins.
+An omitted flag becomes false. A null application list stays null in the profile and yields no
+applications on join. The schema accepts omitted optional application strings and rejects nulls.
+
+Video sample IDs (A22) use the user UUID, stream ID and sequence number, including zero. Only
+legacy samples without a sequence use the timestamp. IDs over 255 UTF-16 units keep the Rust
+hash fallback. The server owns the connection interval and ignores client attempts to close it.
+A backward clock adjustment cannot produce a negative duration.
+
 | Domaine | Contrat | État | Écart | Prochaine action |
 |---|---|---|---|---|
 | Admin distante (`ADMIN_API_URL`, `ADMIN_API_TOKEN`, `ADMIN_URL`) | les 31 appels de `dev/contracts/admin-api.md` (A1-A31) et les appels entrants | `partiel` | HTTP and WebSocket fixtures exercise map selection (A2), room access (A3), profile saves (A9–A11), member queries, the Admin socket, analytics, announcements and ban previews. The Laravel rehearsal remains outstanding. | parcours SaaS (`dev/saas`, branche à part) |
@@ -189,8 +198,8 @@ The space tests cover both boundaries.
 | Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Orphaned credentials expire after one hour in memory. | parcours SaaS |
 | Matrix (`MATRIX_*`) | session admin (jeton en Redis, verrou, renouvellement sur 401 / `M_UNKNOWN_TOKEN`, limite de débit levée), salles des zones, invitations, modérateurs, hooks `resourceUrl` de map-storage (`modifyServerData` dans l'écho), SSO | `validé` | specs Matrix ci-dessus | Setup honors `retry_after_ms`, then numeric `Retry-After` seconds, then linear backoff. A loopback Synapse test verifies the ten-attempt limit. Redis token invalidation uses atomic compare-and-delete. | — |
 | Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket client and simulated BBB server | Verify against real providers. |
-| Analytics admin (A22) | file bornée, lots, reprises, 422 découpé événement par événement, vidage à l'arrêt (`DRAIN_TIMEOUT_MS`) ; événements du front (catalogue de 180 noms, source vérifiée), intervalles (`timed_event.open/close`, `user.connected/disconnected`), `media.video_quality.sample`, réunions (`meeting.participation.ended`, `meeting.ended`) | `partiel` (contrat du batch vidéo validé) | `analytics_reach_the_admin…`, `a_bubble_opens_with_two…`, `a_megaphone_counts_speakers…` ; `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie l'enveloppe complète et les IDs ; schémas de propriétés non vérifiés par la vraie admin ; independent backend and pusher queues verified by `meeting_batches_drain_independently_of_the_pusher_capability`. Only the pusher requires the v1 capability. The backend uses `back:<host>` and its own limits. Both drains wait for in-flight requests under one shutdown deadline | parcours SaaS |
-| Réglage et taille de capture des vidéos envoyées (`qualitySetting`, `captureWidth`/`captureHeight` sur `media.video_quality.sample`, sortie seulement ; taille au-delà de 65535 écartée ; réglage inconnu écarté) ; `media.codec.probed` (catalogue régénéré) | front `3cad972f14` (#6944), `58b75bb60f` (#6946) ; AnalyticsEventsQueue.ts | porté | `video_sample` : test `a_senders_setup_is_reported_only_on_its_outbound_samples` (analytics.rs) ; catalogue régénéré depuis `AnalyticsEventCatalog.ts` (`analytics-catalog.json`, 180 noms) | — | — |
+| Analytics admin (A22) | file bornée, lots, reprises, 422 découpé événement par événement, vidage à l'arrêt (`DRAIN_TIMEOUT_MS`) ; événements du front (catalogue de 185 noms, source vérifiée), intervalles (`timed_event.open/close`, `user.connected/disconnected`), `media.video_quality.sample`, réunions (`meeting.participation.ended`, `meeting.ended`) | `partiel` (contrat du batch vidéo validé) | `analytics_reach_the_admin…`, `a_bubble_opens_with_two…`, `a_megaphone_counts_speakers…` ; `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie l'enveloppe complète et les IDs ; schémas de propriétés non vérifiés par la vraie admin ; independent backend and pusher queues verified by `meeting_batches_drain_independently_of_the_pusher_capability`. Only the pusher requires the v1 capability. The backend uses `back:<host>` and its own limits. Both drains wait for in-flight requests under one shutdown deadline | parcours SaaS |
+| Réglage et taille de capture des vidéos envoyées (`qualitySetting`, `captureWidth`/`captureHeight` sur `media.video_quality.sample`, sortie seulement ; taille au-delà de 65535 écartée ; réglage inconnu écarté) ; `media.codec.probed` (catalogue régénéré) | front `3cad972f14` (#6944), `58b75bb60f` (#6946) ; AnalyticsEventsQueue.ts | porté | `video_sample` : test `a_senders_setup_is_reported_only_on_its_outbound_samples` (analytics.rs) ; catalogue régénéré depuis `AnalyticsEventCatalog.ts` (`analytics-catalog.json`, 185 noms) | — | — |
 | Télémétrie (`OBSERVABILITY_*`), PostHog, Sentry et cible OTLP | panics ; réponses HTTP 5xx capturées par statut ; rapport détaillé via `ApiError` ; sanitisation, déduplication, transports, flush 20/10 s et résolution OTLP | `partiel` | `http_errors_and_unhandled_panics_reach_telemetry_without_changing_responses` vérifie réponses typed et 5xx brutes sans modifier statut/corps, ainsi que sinks, déduplication et flush. `catalog_failures_reach_sentry_without_credentials_or_room_details` exercises the production router. Invalid tokens, failed catalog requests and invalid catalog schemas have distinct reports. Missing credentials stay silent. Other untyped 5xx responses retain the generic fallback. Sentry utilise l'enveloppe directe `reqwest` ; OTLP exporte activement les logs par HTTP vers la cible configurée, avec clé Bearer facultative | propager les erreurs sources dans `ApiError` quand les handlers seront migrés |
 
 ## 7. Persistance
@@ -232,6 +241,11 @@ only the current public values. Other public fields in the same update still rea
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Editor reconnects and property hooks
+
+Deleting a WAM takes the resource list from the version actually removed. The server releases
+the storage lock before notifying rooms and running up to ten cleanup requests concurrently.
+HTTP 204 waits for all attempts, including failed calls. A failed local WAM deletion preserves
+pending edits. Dropping the HTTP response does not cancel an accepted deletion.
 
 Multipart map uploads reject duplicate file or directory fields before replacing any files.
 The HTTP test checks that both the root and the requested subdirectory survive an ambiguous upload.
@@ -282,6 +296,10 @@ SeaweedFS 4.59 on loopback accepted PUT, GET, copy, move and delete with literal
 S3 lists exclude keys whose normalized form would address a different object. For example, a legacy `world//a.tmj` stays untouched when the server replaces `world/a.tmj`. A missing copy or move source returns 404 on disk and S3.
 
 ### LiveKit signaling and recording
+
+Removing a WebRTC filter disconnects active peers so a new subscription starts fresh links.
+A speaker who stops watching keeps broadcasting to viewer-only peers. Changes to the speaker
+list cannot start WebRTC links while LiveKit is active.
 
 Recording discovery strips the owner prefix before parsing filenames. The S3 fixture in
 `tests/bots/s3_maps.rs` covers owner IDs containing filename markers, thumbnail order and
