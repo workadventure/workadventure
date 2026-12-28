@@ -177,28 +177,31 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
     if ["x", "y", "width", "height"].iter().any(|k| fields.get(*k).is_some_and(|v| num(v) != num(&area[*k]))) {
         return false;
     }
-    // A reorder must not promote a different singleton when the update is normalized.
+    // All properties are checked by ID below. Also preserve which rights rule takes precedence.
+    fn first_rights_id(properties: &[Value]) -> Option<&Value> {
+        first_property(properties, "restrictedRightsPropertyData").map(|p| &p["id"])
+    }
     if new_props.len() != old.len()
         || existing["id"] != new_personal["id"]
-        || first_property(old, "restrictedRightsPropertyData")
-            != first_property(new_props, "restrictedRightsPropertyData")
+        || first_rights_id(old) != first_rights_id(new_props)
     {
         return false;
     }
-    let without_owner = |p: &Value| {
-        let mut p = p.clone();
-        if let Some(m) = p.as_object_mut() {
-            m.remove("ownerId");
-            m.remove("name");
-            // PersonalAreaPropertyData defaults omitted tags to an empty list.
-            m.entry("allowedTags").or_insert_with(|| json!([]));
+    let comparable = |property: &Value| {
+        let mut p = property.clone();
+        crate::wam_properties::apply_property_defaults(&mut p);
+        if p["id"] == existing["id"]
+            && let Some(fields) = p.as_object_mut()
+        {
+            fields.remove("ownerId");
+            fields.remove("name");
         }
         p
     };
     let mut by_id: HashMap<_, _> = new_props.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
     old.iter().all(|o| {
         let Some(n) = o["id"].as_str().and_then(|id| by_id.remove(id)) else { return false };
-        if o["id"] == existing["id"] { without_owner(n) == without_owner(o) } else { n == o }
+        n == o || comparable(n) == comparable(o)
     })
 }
 
@@ -317,11 +320,16 @@ impl Wam {
                 *value = json!({});
             }
         }
+        let apply_defaults = |item: &mut Value| {
+            if let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) {
+                properties.iter_mut().for_each(crate::wam_properties::apply_property_defaults);
+            }
+        };
         if let Some(areas) = self.doc.get_mut("areas").and_then(Value::as_array_mut) {
-            areas.iter_mut().for_each(crate::wam_properties::apply_patch_defaults);
+            areas.iter_mut().for_each(apply_defaults);
         }
         if let Some(entities) = self.doc.get_mut("entities").and_then(Value::as_object_mut) {
-            entities.values_mut().for_each(crate::wam_properties::apply_patch_defaults);
+            entities.values_mut().for_each(apply_defaults);
         }
         Value::Object(self.doc)
     }

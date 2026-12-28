@@ -397,3 +397,31 @@ fn only_someone_who_edits_somewhere_may_upload() {
     assert!(w.has_editor_access(Editor { uuid: "bob", tags: &[], can_edit: false }));
     assert!(!w.has_editor_access(Editor { uuid: "vera", tags: &[], can_edit: false }));
 }
+
+#[test]
+fn a_desk_claim_compares_livekit_and_access_defaults_without_changing_permissions() {
+    let mut original = doc(&office());
+    let properties = original["areas"][1]["properties"].as_array_mut().unwrap();
+    properties.push(json!({"id":"rights","type":"restrictedRightsPropertyData","writeTags":["staff"]}));
+    properties.push(json!({"id":"call","type":"livekitRoomProperty","roomName":"Desk",
+        "livekitRoomConfig":{"startWithAudioMuted":false,"startWithVideoMuted":false}}));
+    let mut submitted = properties.clone();
+    submitted[0]["ownerId"] = json!("alice");
+    submitted[1]["readTags"] = json!([]);
+    submitted[2]["livekitRoomConfig"]["disableChat"] = json!(false);
+    submitted[2]["livekitRoomConfig"]["raiseHandEnabled"] = json!(true);
+    let mut w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    let alice = Editor { uuid: "alice", tags: &[], can_edit: false };
+    let edit = |properties| Edit::ModifyArea { id: "desk".into(), fields: Map::new(), properties: Some(properties) };
+    for value in [json!(false), Value::Null] {
+        let mut changed = submitted.clone();
+        changed[2]["livekitRoomConfig"]["raiseHandEnabled"] = value;
+        assert!(w.authorize(&edit(changed), alice).is_err());
+    }
+    let mut changed = submitted.clone();
+    changed[1]["writeTags"] = json!(["visitor"]);
+    assert!(w.authorize(&edit(changed), alice).is_err());
+    assert_eq!(doc(&w), original);
+    w.apply("claim", edit(submitted), alice).unwrap();
+    assert_eq!(w.areas()[1]["properties"][0]["ownerId"], "alice");
+}
