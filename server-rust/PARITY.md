@@ -1529,7 +1529,7 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Sujet | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | The ARM64 release binary passed under QEMU. Verify native ARM64 on the next multi-arch build. |
-| Mêmes noms de variables que TS | `partiel` | `config.rs` | variables des fonctions absentes non lues |
+| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. | This comparison covers browser settings. Server-only variables need separate checks. |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. A disposable registry retained both original platform digests in the assembled manifest after both architecture tags were replaced. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
 | Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. The opt-in test `sustained_room_joins_release_session_and_resume_budgets` also passed 64 cycles in each of four rooms. Each observer received movement and departure events. Both queue budgets returned to zero after all 260 players left. |
@@ -1552,6 +1552,8 @@ Empty settings remain unset. The internal URL defaults to the public one.
 
 When configured, `PUBLIC_MAP_STORAGE_URL`, `DIRECT_UPLOAD_URL`, `WAM_TEMPLATE_URL` and
 `AWS_URL` require absolute HTTP(S) URLs. The public map base rejects credentials.
+Both servers treat an empty public map base as unset and discard the query and
+fragment before building map URLs. They preserve the path prefix and nondefault port.
 A WAM template takes precedence over `ENTITY_COLLECTION_URLS`. Without a template,
 each nonempty comma-separated entry is checked at startup. Errors identify the entry
 by zero-based index. Generated WAMs preserve the order of the collections.
@@ -1563,7 +1565,8 @@ and `SENTRY_RELEASE`. The integration tests check the JSON envelope header, even
 payload byte count and isolation between collectors. The repository's `@sentry/core`
 parser also read five pusher and two map-storage events from the HTTP fixtures.
 With a map-storage DSN, `SENTRY_TRACES_SAMPLE_RATE` samples HTTP transactions independently
-of error reports. The default is 0.1. Zero or a value outside [0, 1] disables sampling.
+of error reports. The browser and map storage default to 0.1 for an absent or empty
+setting. Zero, invalid numbers and values outside [0, 1] disable sampling.
 Health probes are excluded. Transactions measure time until the handler returns a response
 and identify the method and route template, omitting file names, query strings and headers.
 A separate queue holds up to 100 transactions. The loopback test
