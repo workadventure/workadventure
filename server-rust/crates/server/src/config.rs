@@ -14,6 +14,31 @@ use crate::outbox::BatchTiming;
 pub(crate) const DEFAULT_FS_READS: usize = 100;
 
 #[derive(Clone)]
+pub(crate) enum WamTemplate {
+    Admin(reqwest::Url),
+    Collections(Vec<String>),
+}
+
+impl WamTemplate {
+    fn load(env: &mut Env) -> Self {
+        if let Some(url) = env.http_url("WAM_TEMPLATE_URL") {
+            return Self::Admin(url);
+        }
+        let list = env.str("ENTITY_COLLECTION_URLS").unwrap_or_default();
+        let mut collections = Vec::new();
+        for (index, value) in list.split(',').map(str::trim).enumerate() {
+            if !value.is_empty() {
+                let name = format!("ENTITY_COLLECTION_URLS[{index}]");
+                if let Some(url) = env.parse_http_url(&name, value) {
+                    collections.push(url.to_string());
+                }
+            }
+        }
+        Self::Collections(collections)
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct AnalyticsSettings {
     pub flush_interval: Option<Duration>,
     pub timeout: Duration,
@@ -83,6 +108,7 @@ pub struct Config {
     /// PATH_PREFIX: where map-storage is mounted (`/map-storage` in single-domain).
     pub map_storage_prefix: String,
     pub public_map_storage_url: Option<reqwest::Url>,
+    pub(crate) wam_template: WamTemplate,
     pub map_auth: MapAuth,
     /// USE_DOMAIN_NAME_IN_PATH: each tenant's maps under the folder of its domain (SaaS).
     pub use_domain_name_in_path: bool,
@@ -155,7 +181,11 @@ impl Env {
 
     fn http_url(&mut self, name: &str) -> Option<reqwest::Url> {
         let value = self.str(name)?;
-        match reqwest::Url::parse(&value) {
+        self.parse_http_url(name, &value)
+    }
+
+    fn parse_http_url(&mut self, name: &str, value: &str) -> Option<reqwest::Url> {
+        match reqwest::Url::parse(value) {
             Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
             _ => {
                 self.errors.push(format!("{name}: expected an HTTP or HTTPS URL"));
@@ -491,7 +521,6 @@ impl Config {
             url.set_fragment(None);
         }
         env.http_url("DIRECT_UPLOAD_URL");
-        env.http_url("WAM_TEMPLATE_URL");
         env.http_url("AWS_URL");
         env.http_url("BBB_URL");
         env.http_url("LIVEKIT_RECORDING_S3_ENDPOINT");
@@ -594,6 +623,7 @@ impl Config {
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
             map_auth: MapAuth::load(&mut env),
             public_map_storage_url,
+            wam_template: WamTemplate::load(&mut env),
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
             use_domain_name_in_path: env.bool("USE_DOMAIN_NAME_IN_PATH", false),
             ws_port: env.number("PUSHER_WS_PORT", 3001),
@@ -697,6 +727,22 @@ mod tests {
                 assert_eq!(load(invalid).unwrap_err(), [format!("{name}: expected an HTTP or HTTPS URL")]);
             }
         }
+    }
+
+    #[test]
+    fn a_template_takes_precedence_over_the_collection_list() {
+        let load = |template| {
+            Config::load(env(&[
+                ("SECRET_KEY", "test"),
+                ("WAM_TEMPLATE_URL", template),
+                ("ENTITY_COLLECTION_URLS", "https://maps.test/one.json,invalid"),
+            ]))
+        };
+        assert_eq!(load("").unwrap_err(), ["ENTITY_COLLECTION_URLS[1]: expected an HTTP or HTTPS URL"]);
+        assert!(matches!(load("https://maps.test/template").unwrap().wam_template, WamTemplate::Admin(_)));
+        let error = Config::load(env(&[("SECRET_KEY", "test"), ("PUBLIC_MAP_STORAGE_URL", "https://user@maps.test")]))
+            .unwrap_err();
+        assert_eq!(error, ["PUBLIC_MAP_STORAGE_URL: credentials are not allowed in a public URL"]);
     }
 
     #[test]

@@ -129,17 +129,10 @@ enum Template {
 /// Only newly generated WAMs depend on the template service. Validate the response before
 /// replacing any files, including on disk where an invalid template would otherwise lose edits.
 async fn upload_template(state: &AppState, directory: &str, files: &[(String, Vec<u8>)]) -> Result<Template, Refusal> {
-    let Some(url) = state.config.raw.get("WAM_TEMPLATE_URL").filter(|url| !url.is_empty()) else {
-        let urls = state
-            .config
-            .raw
-            .get("ENTITY_COLLECTION_URLS")
-            .into_iter()
-            .flat_map(|v| v.split(','))
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-            .collect();
-        return Ok(Template::Default(urls));
+    use crate::config::WamTemplate;
+    let url = match &state.config.wam_template {
+        WamTemplate::Admin(url) => url,
+        WamTemplate::Collections(urls) => return Ok(Template::Default(urls.clone())),
     };
     let names: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     // A template can assign map-specific vendor data. Fetch in sequence, keyed by the full archive path.
@@ -167,7 +160,7 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
         let failed = |_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not get the WAM template".to_owned());
         let bytes = state
             .http
-            .get(url)
+            .get(url.clone())
             .timeout(std::time::Duration::from_secs(10))
             .send()
             .await
@@ -686,8 +679,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn object_upload_preserves_only_matching_edits_and_generates_missing_wams_per_directory() {
+    #[tokio::test]
+    async fn object_upload_preserves_only_matching_edits_and_generates_missing_wams_per_directory() {
         let existing = ["world/a/map.wam", "world/b/map.wam", "world/gone.wam", "world/old.png", "world2/map.wam"]
             .map(str::to_owned)
             .to_vec();
@@ -697,7 +690,14 @@ mod tests {
             ("b/map.wam".into(), b"provided".to_vec()),
             ("c/map.tmj".into(), b"{}".to_vec()),
         ];
-        let plan = plan_upload("world/", existing, files, &Template::Default(vec!["tiles.json".into()])).unwrap();
+        let vars = [
+            ("SECRET_KEY".into(), "test".into()),
+            ("ENTITY_COLLECTION_URLS".into(), "https://maps.test/tiles.json,, https://maps.test/desks.json,".into()),
+        ]
+        .into();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let template = upload_template(&state, "world/", &files).await.unwrap();
+        let plan = plan_upload("world/", existing, files, &template).unwrap();
         assert_eq!(plan.deletes, ["world/gone.wam", "world/old.png"]);
         assert_eq!(plan.writes.len(), 5);
         let writes: std::collections::HashMap<_, _> = plan.writes.into_iter().collect();
@@ -705,7 +705,13 @@ mod tests {
         assert_eq!(writes["b/map.wam"].as_slice(), b"provided");
         let fresh: Value = serde_json::from_slice(&writes["c/map.wam"]).unwrap();
         assert_eq!(fresh["mapUrl"], "./map.tmj");
-        assert_eq!(fresh["entityCollections"], serde_json::json!([{"url":"tiles.json","type":"file"}]));
+        assert_eq!(
+            fresh["entityCollections"],
+            serde_json::json!([
+                {"url":"https://maps.test/tiles.json","type":"file"},
+                {"url":"https://maps.test/desks.json","type":"file"}
+            ])
+        );
     }
 
     #[test]
