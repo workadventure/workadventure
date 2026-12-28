@@ -1,8 +1,6 @@
 import { fileURLToPath } from "url";
 import { execFileSync, execSync } from "child_process";
-import type { APIRequestContext, APIResponse } from "@playwright/test";
 import Dockerode from "dockerode";
-import { play_url } from "./urls";
 
 /**
  * Execute Docker compose, passing the correct host directory
@@ -101,7 +99,7 @@ export async function rebootBack(): Promise<void> {
         execSync(process.env.DEV_REBOOT_BACK);
         return;
     }
-    dockerCompose(`up --force-recreate -d --wait ${backService()}`);
+    dockerCompose(`up --force-recreate --no-deps -d --wait ${backService()}`);
 }
 
 export function rebootTraefik(): void {
@@ -122,20 +120,12 @@ export function startTraefik(): void {
     }
 }
 
-export async function rebootPlay(request: APIRequestContext): Promise<void> {
+export function rebootPlay(): void {
     if (process.env.DEV_REBOOT_PLAY) {
         execSync(process.env.DEV_REBOOT_PLAY);
-    } else {
-        dockerCompose("up --force-recreate -d play");
+        return;
     }
-    let response: APIResponse;
-    do {
-        // wait for 1 second
-        // eslint-disable-next-line no-promise-executor-return
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        const targetUrl = new URL("ping", play_url).toString();
-        response = await request.get(targetUrl);
-    } while (!response.ok());
+    dockerCompose("up --force-recreate --no-deps -d --wait play");
 }
 
 export function upPlay(): void {
@@ -145,21 +135,6 @@ export function upPlay(): void {
 export function upMapStorage(): void {
     dockerCompose("up -d map-storage");
 }
-
-/*export async function gotoWait200(page: Page, url: string): Promise<void> {
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const targetUrl = new URL(url, play_url).toString();
-    const response = await page.goto(targetUrl);
-    // Because we just rebooted play, we might get HTTP 502 errors from Traefik.
-    // Let's wait for a correct answer.
-    if (response.ok()) {
-      break;
-    }
-    // eslint-disable-next-line playwright/no-wait-for-timeout
-    await page.waitForTimeout(1_000);
-  }
-}*/
 
 export async function stopPlay(): Promise<void> {
     dockerCompose("stop play");

@@ -59,6 +59,9 @@ async function expectStored(room: string, value: string) {
 
 async function expectRoom(request: APIRequestContext, room: string, present: boolean) {
     await expect(async () => {
+        // The process can answer /ping before it has the template needed to reopen the room.
+        const ready = await request.get(new URL("/ready", play_url).href, { timeout: 5_000 });
+        expect(ready.ok()).toBe(true);
         const response = await getPusherRooms(request);
         expect(response.ok()).toBe(true);
         const rooms: Record<string, number> = await response.json();
@@ -140,7 +143,7 @@ test.describe("Variables @nomobile", () => {
         await openRoom(afterBack);
         await page.goto(maps_test_url);
         const previousPlay = composeContainerId("play");
-        await rebootPlay(request);
+        rebootPlay();
         expect(composeContainerId("play")).not.toBe(previousPlay);
         await expectRoom(request, roomId, false);
         await openRoom(afterBack);

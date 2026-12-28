@@ -230,8 +230,6 @@ jobs:
         run: npm run test -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.nbShards }} --grep-invert "@slow${{ matrix.ignoreTags && matrix.ignoreTags != '' && format('|{0}', matrix.ignoreTags) || '' }}"
         working-directory: tests
         env:
-          # The "back" no longer exists on its own: restarting it means restarting the server (the play service).
-          DEV_REBOOT_BACK: cd .. && docker compose $COMPOSE_FILES up --force-recreate -d --wait play
           RENDERER_MODE: ${{ matrix.renderer || 'auto' }}
           # Playwright's --shard balances by TEST COUNT, which left shards 3.5x apart in wall time
           # (1249s vs 362s on chromium 4-way). PWTEST_SHARD_WEIGHTS sets each shard's test count
