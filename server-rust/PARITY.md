@@ -110,7 +110,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `setPlayerDetailsMessage` | `partiel` | disponibilité, statut (J1) | `setVariable` (variables de joueur) : J3b |
 | `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | contrôle admin de `muteAudioForEverybody` / `muteVideoForEverybody` / `kickOffUser` à vérifier (moderation.spec, J3b) |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
-| `queryMessage`, `abortQueryMessage` | `partiel` | voir §4 | — |
+| `queryMessage`, `abortQueryMessage` | `partiel` | §4 and `only_the_current_join_can_abort_space_membership` | Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs` and `following_respects_silence_and_stops_distant_audio_on_abort` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. |
@@ -121,13 +121,17 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Cleanup targets the invited identity. A refused invite returns an error and skips promotion. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
 
+Space file offers use the sender’s current name and character textures. A delayed WebRTC restart
+does not reconnect a viewer who stopped watching a live stream. The regression tests are
+`file_offers_use_the_senders_name_and_avatar` and `a_late_restart_cannot_resubscribe_a_viewer`.
+
 ## 4. Queries
 
 | Query | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | `joinSpaceQuery`, `leaveSpaceQuery`, `spaceStateQuery` (main levée, parole, sondages, Q&R, `setKind`) | `validé` | specs J2, `space.rs` | `startRecording`/`stopRecording` : J3c |
 | `iceServersQuery` | `validé` (local), A18 `partiel` | J1 and `admin_queries::ice_servers_` exercise public Admin routing, membership, credentials, error handling and local fallback over WebSocket. | Verify TURN with SaaS. |
-| `embeddableWebsiteQuery`, `roomsFromSameWorldQuery`, `mapStorageJwtQuery` | `validé` | specs J3a | admin (A6, A2) `implémenté non vérifié` |
+| `embeddableWebsiteQuery`, `roomsFromSameWorldQuery`, `mapStorageJwtQuery` | `validé` | J3a and `admin_queries` cover malformed URLs, local addresses, optional WAM URLs (A6) and a delayed token lookup (A2). | Verify the private file flow against SaaS. |
 | `roomTagsQuery`, `searchTagsQuery`, `chatMembersQuery` | `partiel` : vide sans admin, comme LocalAdmin ; Admin (A8, A14, A12) | `admin_queries` tests WebSocket queries with a loopback Admin, including malformed responses | parcours SaaS |
 | `getMemberQuery`, `searchMemberQuery`, `oauthRefreshTokenQuery` | Admin (A15, A13, A17) `partiel` | `admin_queries` covers member summaries, full and partial member cards, missing IDs and users and OAuth refresh with optional fields omitted or supplied. | parcours SaaS |
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` (liste après arrêt) ; tests `recordings_and_thumbnails…`, signature S3 (exemple AWS) | S3 SigV4 écrit ici ; dossier `<uuid>/` seul | — |
@@ -198,6 +202,11 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation.
+
+An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
+For an existing area, the sender, peers and reconnecting clients receive the stored properties, including
+server-managed Matrix room IDs. The echo omits fractional coordinates that the integer wire fields cannot
+represent. The saved WAM retains their original values.
 
 ### Map validation
 
