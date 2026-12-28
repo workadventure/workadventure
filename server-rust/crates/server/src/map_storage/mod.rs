@@ -182,7 +182,7 @@ impl Storage {
                 return None;
             }
             let state = versions.revisions.entry(key.clone()).or_default();
-            if state.claimed != base {
+            if state.patching || state.claimed != base {
                 return None;
             }
             state.claimed = revision;
@@ -762,6 +762,22 @@ mod tests {
         accepted.commit();
         assert_eq!(storage.latest_revision(rel), 1);
         assert_eq!(storage.revision(rel), 0);
+    }
+
+    #[tokio::test]
+    async fn a_patch_excludes_the_stale_revision_of_a_failed_save() {
+        let file = std::env::current_exe().unwrap();
+        let storage = Arc::new(Storage::new(file));
+        let key = "office.wam";
+        let generation = storage.generation(key);
+        storage.claim(key, generation, 0).unwrap().commit();
+        storage.save(key, generation, 1, vec![]).await;
+        assert_eq!(storage.latest_revision(key), 0);
+        let guard = storage.reserve_patch(key).unwrap();
+        assert!(storage.claim(key, generation, 1).is_none());
+        assert!(storage.claim(key, generation, 0).is_none());
+        drop(guard);
+        assert!(storage.claim(key, generation, 0).is_some());
     }
 
     #[tokio::test]

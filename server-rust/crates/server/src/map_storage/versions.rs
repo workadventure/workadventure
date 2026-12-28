@@ -7,6 +7,7 @@ use super::Storage;
 pub(super) struct RevisionState {
     pub(super) claimed: u64,
     pub(super) written: u64,
+    pub(super) patching: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +50,34 @@ impl Drop for RevisionClaim {
         {
             state.claimed = self.base;
             drop(versions);
+        }
+    }
+}
+
+// A patch must exclude every room revision, including a rolled-back save's old number.
+pub(super) struct PatchGuard<'a> {
+    storage: &'a Storage,
+    key: &'a str,
+}
+
+impl Storage {
+    pub(super) fn reserve_patch<'a>(&'a self, rel: &'a str) -> Option<PatchGuard<'a>> {
+        let key = rel.trim_start_matches('/');
+        let mut versions = self.versions.lock();
+        versions.generations.entry(key.to_owned()).or_default();
+        let state = versions.revisions.entry(key.to_owned()).or_default();
+        if state.patching || state.claimed != state.written {
+            return None;
+        }
+        state.patching = true;
+        Some(PatchGuard { storage: self, key })
+    }
+}
+
+impl Drop for PatchGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(state) = self.storage.versions.lock().revisions.get_mut(self.key) {
+            state.patching = false;
         }
     }
 }

@@ -155,6 +155,13 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         let refusal = json!({"patch": "Invalid patch: expected an array of operations"});
         return (StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response();
     };
+    // Finish the write, invalidation and notifications even when the HTTP client disconnects.
+    tokio::spawn(apply_patch(state, path, domain, ops))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Value>) -> Response {
     let read_failed = |error: std::io::Error| {
         if error.kind() != std::io::ErrorKind::NotFound {
             tracing::warn!(%error, "could not read a storage file");
@@ -167,19 +174,18 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
         .storage
         .change_objects(&[&key], async {
             let current = state.storage.load(&key).await.map_err(read_failed)?;
-            // The write lock serializes storage I/O, but rooms can still acknowledge edits.
-            // Claim the persisted revision and hold it until change_objects invalidates the old generation.
             let storage = &state.storage;
-            let claim = storage
-                .claim(&key, storage.generation(&key), storage.revision(&key))
+            let guard = storage
+                .reserve_patch(&key)
                 .ok_or_else(|| (StatusCode::CONFLICT, "Map edit pending. Retry the patch.".to_owned()))?;
             let bytes = tokio::task::spawn_blocking(move || patch_document(&current, &ops))
                 .await
                 .map_err(|e| io_failure(std::io::Error::other(e)))??;
             storage.store(&key, bytes).await.map_err(write_failed)?;
-            Ok(claim)
+            Ok(guard)
         })
-        .await;
+        .await
+        .map(drop);
     if let Err((status, message)) = patched {
         if status == StatusCode::BAD_REQUEST {
             return (status, [(header::CONTENT_TYPE, "application/json")], message).into_response();
