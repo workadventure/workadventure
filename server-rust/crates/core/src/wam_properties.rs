@@ -189,7 +189,7 @@ fn fits(v: &Value, kind: Kind) -> bool {
 }
 
 /// Zod 3 leaves an outer optional field absent, even if its inner type has a default.
-pub(crate) fn apply_property_defaults(property: &mut Value) {
+pub fn apply_property_defaults(property: &mut Value) {
     let Some(fields) = property.as_object_mut() else { return };
     match fields.get("type").and_then(Value::as_str) {
         Some("livekitRoomProperty") => {

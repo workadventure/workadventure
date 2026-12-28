@@ -96,10 +96,11 @@ impl ResourceUrl {
 
     async fn answered(&self, method: Method, property: Value) -> Value {
         match self.call(method, &property).await {
-            Some(answer)
+            Some(mut answer)
                 if answer["id"] == property["id"]
                     && wa_core::wam_properties::check(&answer, false, "answer").is_ok() =>
             {
+                wa_core::wam_properties::apply_property_defaults(&mut answer);
                 answer
             }
             _ => property,

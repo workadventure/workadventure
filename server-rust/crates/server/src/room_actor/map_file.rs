@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::map_storage::WamSnapshot;
+use wa_core::wam_properties::apply_property_defaults;
 
 /// The WAM file of a map-storage room (back's WamManager + map-storage's MapsManager): edits apply here, in the
 /// order they came, and a task of its own writes the newest version to disk. The file I/O an edit needs (custom
@@ -331,6 +332,7 @@ impl MapFile {
             self.io.spawn(async move {
                 let mut stored = sent.clone();
                 for p in &mut stored {
+                    apply_property_defaults(p);
                     if area && p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty()) {
                         *p = hooks.added(p.clone()).await;
                     }
@@ -339,7 +341,7 @@ impl MapFile {
                     }
                 }
                 if stored != sent {
-                    // The client that created it does not know what the hooks changed: modifyServerData.
+                    // The creator needs to merge defaults and hook results into its local copy.
                     let properties = stored.iter().map(wire::json_to).collect();
                     match command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
                         Some(M::CreateAreaMessage(m)) => {
@@ -384,6 +386,7 @@ impl MapFile {
                 wa_core::wam::normalize_area_update(&mut new);
                 resource_url::diff(old, &new)
             } else {
+                new.iter_mut().for_each(apply_property_defaults);
                 Default::default()
             };
             let copies: Vec<_> = new
@@ -395,6 +398,11 @@ impl MapFile {
                 })
                 .collect();
             if added.is_empty() && changed.is_empty() && removed.is_empty() && copies.is_empty() {
+                if let Some(M::ModifyEntityMessage(m)) =
+                    command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
+                {
+                    m.properties = new.iter().map(wire::json_to).collect();
+                }
                 return Some(self.complete(session, command, Ok(()), claim));
             }
             let hooks = self.hooks.clone();

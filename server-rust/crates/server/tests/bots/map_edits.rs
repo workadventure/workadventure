@@ -330,6 +330,105 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
 }
 
 #[tokio::test]
+async fn live_edits_apply_editor_defaults_before_delivery_replay_and_save() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    use wa_server::wire::{json_from, json_to};
+
+    // The resource receives resolved defaults but returns only its own changes and required fields.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resource = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(|axum::Json(property): axum::Json<serde_json::Value>| async move {
+            axum::Json(json!({
+                "type":"listenerMegaphone", "id":"listen", "speakerZoneName":"host",
+                "serverData":{"hand":property["raiseHandEnabled"]}
+            }))
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-defaults-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let path = dir.join("maps/t.wam");
+    std::fs::write(&path, wa_core::wam::Wam::fresh("./t.tmj", b"{}").to_json()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ("WHITELISTED_RESOURCE_URLS", &resource),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
+    let area = E::CreateAreaMessage(pb::CreateAreaMessage {
+        id: "stage".into(),
+        width: 32,
+        height: 32,
+        properties: vec![json_to(
+            &json!({"type":"listenerMegaphone","id":"listen","speakerZoneName":"host","resourceUrl":format!("{resource}/hook")}),
+        )],
+        ..Default::default()
+    });
+    let desk = E::CreateEntityMessage(pb::CreateEntityMessage {
+        id: "desk".into(),
+        prefab_id: "desk".into(),
+        collection_name: "office".into(),
+        properties: vec![json_to(&json!({"type":"openWebsite","id":"link","link":null,"newTab":true}))],
+        ..Default::default()
+    });
+    let update = E::ModifyEntityMessage(pb::ModifyEntityMessage {
+        id: "desk".into(),
+        modify_properties: Some(true),
+        properties: vec![json_to(&json!({"type":"livekitRoomProperty","id":"call","roomName":"desk",
+          "livekitRoomConfig":{"startWithAudioMuted":true,"startWithVideoMuted":false,"raiseHandEnabled":false}}))],
+        ..Default::default()
+    });
+    let listener = json!({"type":"listenerMegaphone","id":"listen","speakerZoneName":"host","chatEnabled":false,"allowTalking":false,"raiseHandEnabled":true,"serverData":{"hand":true}});
+    let website = json!({"type":"openWebsite","id":"link","link":null,"newTab":true,"application":"website","forceNewTab":false,"hideUrl":false});
+    let call = json!({"type":"livekitRoomProperty","id":"call","roomName":"desk",
+        "livekitRoomConfig":{"startWithAudioMuted":true,"startWithVideoMuted":false,"raiseHandEnabled":false,"disableChat":false}});
+    let mut history = Vec::new();
+    for (id, message, expected) in [("area", area, &listener), ("desk", desk, &website), ("call", update, &call)] {
+        alice.send(edit(id, message)).await.unwrap();
+        let echo = |m: &Incoming| edit_echo(m).filter(|cmd| cmd.id == id).cloned();
+        let command = a.expect(WAIT, echo).await.unwrap();
+        assert_eq!(b.expect(WAIT, echo).await.unwrap(), command);
+        let properties = match command.edit_map_message.as_ref().unwrap().message.as_ref().unwrap() {
+            E::CreateAreaMessage(m) => {
+                assert_eq!(m.modify_server_data, Some(true));
+                &m.properties
+            }
+            E::CreateEntityMessage(m) => {
+                assert_eq!(m.modify_server_data, Some(true));
+                &m.properties
+            }
+            E::ModifyEntityMessage(m) => &m.properties,
+            other => panic!("unexpected edit {other:?}"),
+        };
+        assert_eq!(&json_from(&properties[0]), expected);
+        history.push(command);
+    }
+    assert_eq!(replay_edits(&server, room, None).await, history);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if doc["lastCommandId"] == "call" {
+                assert_eq!(doc["areas"][0]["properties"][0], listener);
+                assert_eq!(doc["entities"]["desk"]["properties"][0], call);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn redo_replays_another_editors_entity_before_its_move() {
     use pb::edit_map_message::Message as E;
 
