@@ -143,12 +143,23 @@ pub async fn tmj_of_page(
 ) -> Option<serde_json::Value> {
     // The page already fetched Admin details. A failed lookup must not fall back to another tenant.
     let local;
-    let details = match map_details {
-        Some(details) => details,
+    let (room_url, details) = match map_details {
+        Some(details) => (room_url, details),
         None if app.admin.is_some() => return None,
         None => {
-            local = local_admin::map_details(&app.config, room_url);
-            &local
+            // Local navigation can redirect twice, from / to the start room and from .tmj to .wam.
+            let mut target = room_url.to_owned();
+            let mut details = local_admin::map_details(&app.config, &target);
+            for _ in 0..2 {
+                let Some(next) = details["redirectUrl"].as_str() else { break };
+                if next == target {
+                    return None;
+                }
+                target = next.to_owned();
+                details = local_admin::map_details(&app.config, &target);
+            }
+            local = (target, details);
+            (local.0.as_str(), &local.1)
         }
     };
     if details["mapUrl"].is_string() {

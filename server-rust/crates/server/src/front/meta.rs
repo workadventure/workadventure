@@ -230,6 +230,34 @@ mod tests {
     use crate::config::{Config, Env};
 
     #[tokio::test]
+    async fn local_preview_follows_start_room_and_tmj_redirects() {
+        let root = std::env::temp_dir().join(format!("wa-preview-{}", uuid::Uuid::new_v4()));
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("START_ROOM_URL".into(), "/~/maps/Main Hall.tmj".into()),
+                ("STORAGE_DIRECTORY".into(), root.to_string_lossy().into_owned()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let app = AppState::new(config);
+        let wam = wa_core::wam::Wam::fresh("hall.tmj", b"{}");
+        app.storage.put_asset("maps/Main Hall.wam".into(), wam.to_json()).await.unwrap();
+        let map = json!({"properties":[{"name":"mapName", "value":"Main Hall"}]});
+        app.storage.put_asset("maps/hall.tmj".into(), map.to_string().into_bytes()).await.unwrap();
+        for room in [
+            "https://play.test/~/maps/Main%20Hall.wam",
+            "https://play.test/~/maps/Main%20Hall.tmj",
+            "https://play.test/?entry=lobby",
+        ] {
+            assert_eq!(meta_tags(&app, room, None, "Slackbot").await["title"], "WorkAdventure - Main Hall", "{room}");
+            assert_eq!(meta_tags(&app, room, None, "Mozilla").await["title"], default_meta()["title"]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn bot_preview_reuses_admin_details_and_resolves_tenant_wam_metadata() {
         let root = std::env::temp_dir().join(format!("wa-preview-{}", uuid::Uuid::new_v4()));
         let config = Config::load(Env::new(
