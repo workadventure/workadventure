@@ -503,9 +503,21 @@ pub(super) async fn download(
         }
     };
     let base = directory.rsplit('/').find(|part| !part.is_empty() && *part != ".").unwrap_or("map");
-    let disposition = format!("attachment; filename=\"{base}.zip\"");
+    let disposition = archive_disposition(base);
     ([(header::CONTENT_TYPE, "application/zip".to_owned()), (header::CONTENT_DISPOSITION, disposition)], body)
         .into_response()
+}
+
+fn archive_disposition(base: &str) -> String {
+    // Quoted filenames need escaping. Send the exact UTF-8 name separately when
+    // the ASCII fallback is lossy or a browser might decode literal percent escapes.
+    let fallback = base.replace(|c: char| !c.is_ascii() || c.is_ascii_control(), "?");
+    let quoted = fallback.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut disposition = format!("attachment; filename=\"{quoted}.zip\"");
+    if fallback != base || base.contains('%') {
+        disposition.push_str(&format!("; filename*=UTF-8''{}.zip", super::encode_path(base)));
+    }
+    disposition
 }
 
 fn archive_name<'a>(prefix: &str, key: &'a str) -> Option<&'a str> {

@@ -2442,3 +2442,39 @@ async fn map_validation_distinguishes_missing_empty_and_repeated_urls_after_auth
         );
     }
 }
+
+#[tokio::test]
+async fn download_names_preserve_quoted_and_unicode_directories() {
+    let root = std::env::temp_dir().join(format!("wa-download-{}", uuid::Uuid::new_v4()));
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    for (directory, expected) in [
+        ("", r#"attachment; filename="map.zip""#),
+        (r#"Team "A""#, r#"attachment; filename="Team \"A\".zip""#),
+        ("100%20", r#"attachment; filename="100%20.zip"; filename*=UTF-8''100%2520.zip"#),
+        ("東京", r#"attachment; filename="??.zip"; filename*=UTF-8''%E6%9D%B1%E4%BA%AC.zip"#),
+    ] {
+        let path = root.join(directory);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("scene.tmj"), directory).unwrap();
+        let response = http
+            .get(format!("{maps}/download"))
+            .query(&[("directory", directory)])
+            .bearer_auth("token")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(response.headers()["content-disposition"], expected);
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(response.bytes().await.unwrap())).unwrap();
+        assert_eq!(std::io::read_to_string(zip.by_name("scene.tmj").unwrap()).unwrap(), directory);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
