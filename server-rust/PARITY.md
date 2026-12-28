@@ -590,7 +590,8 @@ by reordering duplicate properties is refused during a claim.
 
 Personal area claims compare stored and submitted properties with the same defaults as JSON Patch.
 An older desk can be claimed when the editor supplies missing LiveKit options or empty tag lists.
-Changing an option or a write tag still fails. Update commands keep the first
+Numeric properties compare by value, so a browser sending `5000` for a stored tooltip duration
+of `5000.0` can claim the desk. Changing the duration, an option or a write tag still fails. Update commands keep the first
 singleton property before calling resource hooks. Adding a copied document or sound to an existing
 area or entity gives it a separate file. The live map receives the rewritten link. Redo
 keeps the original source so it can request a new copy after undo deletes the previous one.
@@ -657,11 +658,17 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 
 ### Room aliases and private documents
 
+The server starts forwarding map changes immediately after sending the history in
+`RoomConnected`. While the client loads, it can receive edits, reloads and deletions.
+Joining the simulation transfers the connection to the active players in the same actor turn.
+The WebSocket test `map_edits_continue_between_room_connected_and_join_without_duplicates`
+checks the edit sequence across this transition.
+
 Each room URL holds its own WAM cache for the current physical path. A second URL
 can use the same file during an Admin refresh. Both rooms share edit history and
 revision checks. Live edit messages stay in the originating room. A stale editor
 receives a refusal, reloads the accepted WAM and can retry while the write is still
-pending. The Jitsi moderator lookup uses that same revision across room URLs.
+pending. Jitsi and LiveKit moderator lookups use that same revision across room URLs.
 HTTP reads continue to serve the persisted file. If a write fails without a newer
 revision to save, or storage replaces the file, the pending snapshot is discarded.
 This in-memory snapshot does not provide crash recovery.
@@ -680,6 +687,8 @@ forwarded and stripped mounts with a signed fixture token.
 
 Disk-backed GET and HEAD requests evaluate `If-None-Match` before `If-Modified-Since` and before byte ranges.
 Matching requests return 304 with cache validators. HEAD computes range headers without reading file contents.
+A byte suffix longer than a nonempty file returns 206 with the entire file. An unsatisfiable
+range returns 416 with `Cache-Control: no-store`, even for immutable assets.
 
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
