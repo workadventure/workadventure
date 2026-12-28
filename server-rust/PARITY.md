@@ -309,7 +309,7 @@ viewport re-entry. The movement test clears the first message before checking th
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
-| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
+| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures and Synapse 1.140.0) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
 
 When a leader enters Do Not Disturb, followers stay connected without shifting the bubble
@@ -723,7 +723,7 @@ If Redis reports `WRONGTYPE`, the worker keeps the failed write queued and conti
 the remaining fields. The affected key needs to be repaired before its writes can succeed.
 
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
-Redis and LiveKit services on random loopback ports and supplies synthetic AWS credentials to
+Redis, LiveKit and Synapse services on random loopback ports and supplies synthetic AWS credentials to
 the opt-in tests.
 
 A hash read includes local writes queued before or during the Redis request, even if
@@ -866,6 +866,14 @@ Area folder creation requires a 404 from the alias lookup. A 409 during creation
 a fresh lookup. Area deletion removes joined, invited and knocking members, skips departed
 and banned accounts, and keeps the admin until all removals succeed. A Matrix client
 limits concurrent removals to ten across deletions.
+
+`synapse_keeps_the_other_tab_until_its_last_area_exit` runs two WebSocket tabs
+against Synapse 1.140.0. Closing the moderator's area leaves the account joined
+for the second tab and restores its prior power level. Disconnecting the last tab
+removes the account. The test also deletes a room while disconnect cleanup runs.
+Both servers serialize membership and power changes per room within one process.
+Tabs on different server replicas do not share these counts. The browser delegates
+the final leave to the server and ignores delayed invitations after leaving the area.
 
 The Rust bot test uses a Synapse fixture for refusal, re-entry and partial deletion.
 A separate HTTP check against Synapse 1.140.0 confirmed that inviting a joined user

@@ -499,7 +499,7 @@ jobs:
       - name: "Test"
         run: cargo test --locked
 
-      - name: "Test Redis persistence and LiveKit signaling"
+      - name: "Test Redis persistence, LiveKit signaling and Matrix area membership"
         run: ./tools/check-services.sh
 
       - name: "Coverage of the core"

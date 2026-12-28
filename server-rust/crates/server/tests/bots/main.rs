@@ -14,5 +14,6 @@ mod movement;
 mod recording;
 mod s3_maps;
 mod spaces;
+mod synapse;
 mod variables;
 mod world_variables;

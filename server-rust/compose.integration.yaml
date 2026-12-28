@@ -21,3 +21,23 @@ services:
       interval: 1s
       timeout: 2s
       retries: 20
+  synapse:
+    image: matrixdotorg/synapse:v1.140.0
+    init: true
+    environment:
+      SYNAPSE_SERVER_NAME: matrix.test
+      SYNAPSE_REPORT_STATS: "no"
+    tmpfs:
+      - /data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        /start.py generate
+        exec /start.py
+    ports:
+      - "127.0.0.1::8008"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8008/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 40
