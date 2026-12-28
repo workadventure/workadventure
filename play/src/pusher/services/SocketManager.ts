@@ -109,6 +109,19 @@ export function sameOriginJoinUrl(joinUrl: string, senderRoomUrl: string): strin
     }
 }
 
+// A ban targets an account, not one tab. Back response order must not select a network.
+function uniqueUserIp(users: WorldUser[], uuid: string): string | undefined {
+    let address: string | undefined;
+    for (const user of users) {
+        if (user.uuid !== uuid) continue;
+        if (!user.ipAddress || (address !== undefined && address !== user.ipAddress)) {
+            throw new Error("Cannot confirm a single address for this account");
+        }
+        address = user.ipAddress;
+    }
+    return address;
+}
+
 export class SocketManager implements ZoneEventListener {
     private static readonly RECORDING_QUERY_TIMEOUT_MS = 60_000;
     private rooms: Map<string, PusherRoom> = new Map<string, PusherRoom>();
@@ -802,12 +815,9 @@ export class SocketManager implements ZoneEventListener {
             let ipAddress: string | undefined;
             if (banPlayerMessage.byIp) {
                 try {
-                    const bannedUser = (await this.getWorldUsers(socketData.world)).find(
-                        (user) => user.uuid === banPlayerMessage.banUserUuid,
-                    );
-                    if (bannedUser?.ipAddress && bannedUser.ipAddress !== socketData.ipAddress) {
-                        ipAddress = bannedUser.ipAddress;
-                    }
+                    const users = await this.getWorldUsers(socketData.world);
+                    const address = uniqueUserIp(users, banPlayerMessage.banUserUuid);
+                    if (address !== socketData.ipAddress) ipAddress = address;
                 } catch (e) {
                     console.warn(`Could not find the IP of the banned user, banning their account only: ${e}`);
                 }
@@ -1008,7 +1018,7 @@ export class SocketManager implements ZoneEventListener {
             throw new Error("Only an admin of the world can preview a ban");
         }
         const worldUsers = await this.getWorldUsers(world);
-        const bannedIp = worldUsers.find((user) => user.uuid === banIpPreviewQuery.banUserUuid)?.ipAddress;
+        const bannedIp = uniqueUserIp(worldUsers, banIpPreviewQuery.banUserUuid);
         if (!bannedIp) {
             return { ipKnown: false, includesModerator: false, users: [] };
         }
