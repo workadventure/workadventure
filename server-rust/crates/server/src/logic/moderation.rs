@@ -72,21 +72,22 @@ impl Logic {
                     join_url: same_origin_join_url(&m.join_url, &session.info.room_id),
                 };
                 tokio::spawn(async move {
-                    let rooms = match (&app.admin, m.broadcast_to_world) {
-                        (Some(admin), true) => {
-                            match admin.rooms_from_same_world(&session.info.room_id, &[], true).await {
-                                Ok(list) => list.into_iter().map(|r| r.room_url).collect(),
-                                Err(e) => {
-                                    tracing::warn!(error = %e, "the admin did not list the rooms of the world");
-                                    return;
-                                }
+                    let sender = &session.info.room_id;
+                    let rooms = if m.broadcast_to_world {
+                        match world_targets(&app, sender).await {
+                            Ok(rooms) => rooms,
+                            Err(error) => {
+                                tracing::warn!(%error, "could not list the rooms of the world");
+                                return;
                             }
                         }
-                        _ => vec![session.info.room_id.clone()],
+                    } else {
+                        vec![sender.clone()]
                     };
                     for url in rooms {
-                        let room = room_actor::get_or_spawn(&app, &url);
-                        let _ = room.send(RoomCmd::AdminMessage(announcement.clone())).await;
+                        if let Some(room) = app.rooms.get(&url) {
+                            let _ = room.send(RoomCmd::AdminMessage(announcement.clone())).await;
+                        }
                     }
                 });
             }
@@ -122,6 +123,19 @@ impl Logic {
             }
             _ => {}
         }
+    }
+}
+
+/// The room registry uses absolute URLs. Resolve the entire list before sending, as SocketManager does.
+async fn world_targets(app: &AppState, sender: &str) -> Result<Vec<String>, String> {
+    let base = reqwest::Url::parse(sender).map_err(|e| e.to_string())?;
+    let resolve = |room: String| base.join(&room).map(String::from).map_err(|e| e.to_string());
+    if let Some(admin) = &app.admin {
+        let rooms = admin.rooms_from_same_world(sender, &[], true).await?;
+        rooms.into_iter().map(|r| resolve(r.room_url)).collect()
+    } else {
+        let rooms = queries::local_world_rooms(app, sender).await?;
+        rooms.into_iter().map(|r| resolve(r.room_url)).collect()
     }
 }
 

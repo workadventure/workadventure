@@ -16,6 +16,41 @@ fn try_spawn_query_task(
     true
 }
 
+/// LocalAdmin lists the same map-storage rooms for the room picker and world announcements.
+pub(super) async fn local_world_rooms(
+    app: &AppState,
+    room: &str,
+) -> Result<Vec<pb::RoomShortDescription>, &'static str> {
+    if local_admin::wam_path(room).is_none() {
+        return Err("No admin backoffice set!");
+    }
+    let base = app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();
+    let base = base.trim_end_matches('/');
+    let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+    let prefix = crate::map_storage::world_folder(&app.config, base);
+    if app.config.use_domain_name_in_path && prefix.is_empty() {
+        return Err("Invalid map storage domain");
+    }
+    let Ok(maps) = app.storage.wam_list(&prefix).await else {
+        return Err("Could not list maps");
+    };
+    let rooms = maps.into_iter().map(|(key, entry)| {
+        let path = key.strip_prefix(&prefix).unwrap_or(&key).to_owned();
+        let m = &entry["metadata"];
+        pb::RoomShortDescription {
+            name: text(&m["name"]).unwrap_or_else(|| path.clone()),
+            room_url: format!("/~/{path}"),
+            wam_url: Some(format!("{base}/{path}")),
+            description: text(&m["description"]),
+            copyright: text(&m["copyright"]),
+            thumbnail: text(&m["thumbnail"]),
+            areas_searchable: m["areasSearchable"].as_i64().map(|n| n as i32),
+            entities_searchable: m["entitiesSearchable"].as_i64().map(|n| n as i32),
+        }
+    });
+    Ok(rooms.collect())
+}
+
 impl Logic {
     pub(super) async fn query(&mut self, query: pb::QueryMessage) {
         use pb::answer_message::Answer as A;
@@ -239,40 +274,15 @@ impl Logic {
                 }
                 return;
             }
-            // LocalAdmin.getUrlRoomsFromSameWorld: the maps of the map-storage, for a map-storage room.
-            Q::RoomsFromSameWorldQuery(_) => {
-                if crate::local_admin::wam_path(&self.parts_session.info.room_id).is_none() {
-                    session.push(wire::answer_error(id, "No admin backoffice set!"));
+            Q::RoomsFromSameWorldQuery(_) => match local_world_rooms(&self.app, &session.info.room_id).await {
+                Ok(room_descriptions) => {
+                    A::RoomsFromSameWorldAnswer(pb::RoomsFromSameWorldAnswer { room_descriptions })
+                }
+                Err(error) => {
+                    session.push(wire::answer_error(id, error));
                     return;
                 }
-                let base = self.app.config.raw.get("PUBLIC_MAP_STORAGE_URL").cloned().unwrap_or_default();
-                let base = base.trim_end_matches('/');
-                let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
-                let prefix = crate::map_storage::world_folder(&self.app.config, base);
-                if self.app.config.use_domain_name_in_path && prefix.is_empty() {
-                    session.push(wire::answer_error(id, "Invalid map storage domain"));
-                    return;
-                }
-                let Ok(maps) = self.app.storage.wam_list(&prefix).await else {
-                    session.push(wire::answer_error(id, "Could not list maps"));
-                    return;
-                };
-                let rooms = maps.into_iter().map(|(key, entry)| {
-                    let path = key.strip_prefix(&prefix).unwrap_or(&key).to_owned();
-                    let m = &entry["metadata"];
-                    pb::RoomShortDescription {
-                        name: text(&m["name"]).unwrap_or_else(|| path.clone()),
-                        room_url: format!("/~/{path}"),
-                        wam_url: Some(format!("{base}/{path}")),
-                        description: text(&m["description"]),
-                        copyright: text(&m["copyright"]),
-                        thumbnail: text(&m["thumbnail"]),
-                        areas_searchable: m["areasSearchable"].as_i64().map(|n| n as i32),
-                        entities_searchable: m["entitiesSearchable"].as_i64().map(|n| n as i32),
-                    }
-                });
-                A::RoomsFromSameWorldAnswer(pb::RoomsFromSameWorldAnswer { room_descriptions: rooms.collect() })
-            }
+            },
             // The token map-storage asks for a private file (pusher handleMapStorageJwtQuery): valid 1 h.
             Q::MapStorageJwtQuery(_) => {
                 let info = &self.parts_session.info;

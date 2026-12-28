@@ -59,8 +59,7 @@ pub async fn answer(admin: &AdminApi, info: &SessionInfo, q: Q) -> Result<A, Str
             let rooms = list.into_iter().map(|r| pb::RoomShortDescription {
                 name: r.name.unwrap_or_default(),
                 room_url: r.room_url,
-                // Not in the contract's schema: zod drops it, as here.
-                wam_url: None,
+                wam_url: r.wam_url,
                 description: r.description,
                 copyright: r.copyright,
                 thumbnail: r.thumbnail,

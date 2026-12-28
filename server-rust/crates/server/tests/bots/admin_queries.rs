@@ -5,14 +5,15 @@ use axum::extract::Query;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::{Json, Router, routing::get};
 use serde_json::{Value, json};
-use wa_bot::{Bot, Inbox};
+use wa_bot::{Bot, Inbox, Incoming, Top};
 use wa_proto::messages::{self as pb, answer_message::Answer, query_message::Query as Q};
 use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
-use crate::harness::{WAIT, answer_to, bot};
+use crate::harness::{WAIT, answer_to, bot, bot_with_ids, start_with};
 
 const LOBBY: &str = "http://play.test/@/acme/world/lobby";
+const STAGE: &str = "http://play.test/@/acme/world/stage";
 const HALL: &str = "http://play.test/@/acme/world/hall";
 const SEARCH: &str = "ação + @team&role=guest";
 
@@ -26,13 +27,34 @@ async fn admin(
     }
     let room = params.get("playUri").map(String::as_str);
     let text = params.get("searchText").map(String::as_str);
+    let user = match room {
+        Some(LOBBY) => "alice",
+        Some(STAGE) => "presenter",
+        _ => "bob",
+    };
     Ok(Json(match uri.path() {
         "/api/room/access" => json!({
-            "status": "ok", "email": null, "userUuid": if room == Some(LOBBY) { "alice" } else { "bob" },
-            "tags": ["member"], "visitCardUrl": null, "isCharacterTexturesValid": true, "characterTextures": [],
+            "status": "ok", "email": null, "userUuid": user,
+            "tags": if room == Some(STAGE) { ["admin"] } else { ["member"] },
+            "visitCardUrl": null, "isCharacterTexturesValid": true, "characterTextures": [],
             "isCompanionTextureValid": true, "world": "acme", "userRoomToken": "", "canEdit": false
         }),
         "/api/map" => json!({"group":"acme","mapUrl":"http://maps.test/m.json"}),
+        "/api/room/sameWorld" => {
+            let bypass = params.get("bypassTagFilter").map(String::as_str);
+            let tags = params.get("tags").map(String::as_str);
+            if headers.get(header::ACCEPT_LANGUAGE).is_none_or(|v| v != "en")
+                || params.get("roomUrl").is_none_or(|url| url != STAGE)
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let lobby = json!({"roomUrl":"./lobby","name":"Lobby","wamUrl":"https://maps.test/lobby.wam"});
+            match (bypass, tags) {
+                (Some("true"), Some("")) => json!([lobby, {"roomUrl":HALL,"name":"Hall"}]),
+                (Some("false"), Some("admin")) => json!([lobby]),
+                _ => return Err(StatusCode::BAD_REQUEST),
+            }
+        }
         "/api/room/tags" if params.len() == 1 => match params.get("roomUrl").map(String::as_str) {
             Some(LOBBY) => json!(["team", "member"]),
             Some(HALL) => return Err(StatusCode::SERVICE_UNAVAILABLE),
@@ -87,10 +109,11 @@ async fn serve(app: Router) -> String {
 }
 
 async fn server() -> String {
-    let url = serve(
-        Router::new().route("/api/oauth/refreshtoken", axum::routing::post(refresh)).route("/{*path}", get(admin)),
-    )
-    .await;
+    serve_with_admin(Router::new().route("/api/oauth/refreshtoken", axum::routing::post(refresh))).await
+}
+
+async fn serve_with_admin(routes: Router) -> String {
+    let url = serve(routes.route("/{*path}", get(admin))).await;
     let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into_iter().collect())).unwrap();
     let mut state = AppState::new(config);
     state.admin = Some(wa_server::admin_api::AdminApi::with(&url, "admin-test", json!({}), reqwest::Client::new()));
@@ -100,6 +123,104 @@ async fn server() -> String {
 async fn ask(client: &mut Bot, inbox: &mut Inbox, query: Q) -> Answer {
     let id = client.query(query).await.unwrap();
     inbox.expect(WAIT, answer_to(id)).await.unwrap()
+}
+
+async fn announce(alice: &mut Bot) {
+    let message = pb::PlayGlobalMessage {
+        r#type: "message".into(),
+        content: "Meet on stage".into(),
+        broadcast_to_world: true,
+        join_url: "#moveTo=stage".into(),
+    };
+    alice.send(pb::client_to_server_message::Message::PlayGlobalMessage(message)).await.unwrap();
+}
+
+async fn expect_announcement(inbox: &mut Inbox, sender_room: &str) {
+    let announcement = inbox
+        .expect(WAIT, |message| match message {
+            Incoming::Top(Top::SendUserMessage(m)) if m.message == "Meet on stage" => Some(m.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert!(announcement.broadcast_to_world);
+    assert_eq!(announcement.sender_name, "Alice");
+    assert_eq!(announcement.join_url, format!("{sender_room}#moveTo=stage"));
+}
+
+#[tokio::test]
+async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
+    let endpoint = server().await;
+    let (mut alice, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+    let (_bob, mut lobby) = bot(&endpoint, LOBBY, "Bob", 100, 100).await;
+    let (_carol, mut hall) = bot(&endpoint, HALL, "Carol", 100, 100).await;
+    let query = Q::RoomsFromSameWorldQuery(pb::RoomsFromSameWorldQuery {});
+    let Answer::RoomsFromSameWorldAnswer(rooms) = ask(&mut alice, &mut inbox, query).await else {
+        panic!("expected the room list");
+    };
+    assert_eq!(rooms.room_descriptions.len(), 1);
+    let first = &rooms.room_descriptions[0];
+    assert_eq!(first.room_url, "./lobby");
+    assert_eq!(first.wam_url.as_deref(), Some("https://maps.test/lobby.wam"));
+
+    announce(&mut alice).await;
+    expect_announcement(&mut lobby, STAGE).await;
+    expect_announcement(&mut hall, STAGE).await;
+}
+
+#[tokio::test]
+async fn world_announcements_reach_other_local_map_storage_rooms() {
+    let dir = std::env::temp_dir().join(format!("wa-announcement-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    std::fs::write(dir.join("maps/room.tmj"), r#"{"properties":[]}"#).unwrap();
+    for name in ["stage", "lobby"] {
+        std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
+    }
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("PUBLIC_MAP_STORAGE_URL", "http://maps.test"),
+    ])
+    .await;
+    let token = wa_server::jwt::create(
+        "test",
+        wa_server::jwt::Claims { identifier: "alice".into(), tags: Some(vec!["admin".into()]), ..Default::default() },
+    );
+    let stage = "http://play.test/~/maps/stage.wam";
+    let (mut alice, mut inbox) = bot_with_ids(&server, stage, "Alice", 100, 100, token, "tab", "connection").await;
+    let (_bob, mut lobby) = bot(&server, "http://play.test/~/maps/lobby.wam", "Bob", 100, 100).await;
+    announce(&mut alice).await;
+    expect_announcement(&mut lobby, stage).await;
+    expect_announcement(&mut inbox, stage).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn player_reports_forward_the_session_identity_and_survive_admin_failure() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let report = axum::routing::post(move |headers: HeaderMap, Json(body): Json<Value>| {
+        let tx = tx.clone();
+        async move {
+            tx.send((headers, body)).await.unwrap();
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    });
+    let endpoint = serve_with_admin(Router::new().route("/api/report", report)).await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    let message = pb::ReportPlayerMessage { reported_user_uuid: "bob".into(), report_comment: "Spamming".into() };
+    alice.send(pb::client_to_server_message::Message::ReportPlayerMessage(message)).await.unwrap();
+    let (headers, body) = tokio::time::timeout(WAIT, rx.recv()).await.unwrap().unwrap();
+    assert_eq!(headers[header::AUTHORIZATION], "admin-test");
+    assert_eq!(headers[header::ACCEPT_LANGUAGE], "en");
+    assert_eq!(
+        body,
+        json!({
+            "reportedUserUuid":"bob","reportedUserComment":"Spamming","reporterUserUuid":"alice","reportWorldSlug":LOBBY
+        })
+    );
+    let tags = ask(&mut alice, &mut inbox, Q::RoomTagsQuery(pb::RoomTagsQuery {})).await;
+    assert!(matches!(tags, Answer::RoomTagsAnswer(_)));
 }
 
 fn search_tags(text: &str) -> Q {
