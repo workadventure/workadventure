@@ -199,7 +199,18 @@ viewport re-entry. The movement test clears the first message before checking th
 
 When a leader enters Do Not Disturb, followers stay connected without shifting the bubble
 away from the remaining speakers. If everyone left in the bubble is following someone, the
-center uses all members. Disconnecting the leader checks the distance again immediately.
+center uses all members. A leader leaving or handing leadership to someone else triggers
+a distance check for former followers. In `a_departing_leader_ends_distant_audio_for_both_remaining_clients`,
+three WebSocket clients share a bubble. The two distant clients receive requests to leave
+the same audio space after the leader disconnects, without moving again.
+
+Each tab tracks the sender of its latest invitation. Accepting or declining an older
+invitation from another sender leaves the new popup open. Responses identify the sender
+by UUID, so successive invitations from the same account remain indistinguishable.
+
+On the client, concurrent calls to leave the same space share one operation.
+After a rejoin, a delayed leave for the previous instance is ignored.
+`SpaceRegistryLifecycle.test.ts` tests registration and teardown with a mock media space.
 
 A rejected join releases its space when that client has no other pending or accepted join.
 Cancelling a state query while a space awaits its first LiveKit credentials leaves the join intact
