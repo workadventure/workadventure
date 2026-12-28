@@ -14,7 +14,9 @@ data:
   PUSHER_URL: {{ include "workadventure.pusherUrl" . | quote }}
   FRONT_URL: {{ include "workadventure.playUrl" . | quote }}
   {{- if .Values.front.enabled }}
+  {{- if not .Values.singleDomain }}
   ASSETS_URL: {{ include "workadventure.assetsUrl" . | quote }}
+  {{- end }}
   ASSETS_INTERNAL_URL: "http://{{ include "workadventure.fullname" . }}-front:{{ .Values.front.service.port }}"
   {{- end }}
   # The PUBLIC_MAP_STORAGE_URL is only used when no admin is connected

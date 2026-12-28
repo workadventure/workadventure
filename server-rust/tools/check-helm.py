@@ -72,7 +72,40 @@ def check(rust, persistent, livekit):
         assert ("PersistentVolumeClaim", PREFIX + "mapstorage") not in docs
 
 
+def check_front(single_domain):
+    print(f"server=True front=True singleDomain={single_domain}", flush=True)
+    tag = "sha-" + "a" * 40
+    docs = render(**{
+        "appVersion": tag,
+        "server.enabled": True,
+        "front.enabled": True,
+        "front.service.port": 18908,
+        "play.service.port": 18900,
+        "play.image.repository": "thecodingmachine/workadventure-server-rust",
+        "maps.enabled": True,
+        "ingress.enabled": True,
+        "singleDomain": single_domain,
+    })
+    for role in ("front", "play", "maps"):
+        container = docs["Deployment", PREFIX + role]["spec"]["template"]["spec"]["containers"][0]
+        assert container["image"].endswith(":" + tag), container["image"]
+    env = docs["ConfigMap", PREFIX + "env-play"]["data"]
+    service = docs["Service", PREFIX + "front"]["spec"]
+    assert service["type"] == "ClusterIP" and service["ports"][0]["port"] == 18908
+    assert env["ASSETS_INTERNAL_URL"] == f"http://{PREFIX}front:18908"
+    if single_domain:
+        assert "ASSETS_URL" not in env and ("Ingress", PREFIX + "front") not in docs
+        paths = docs["Ingress", PREFIX + "path"]["spec"]["rules"][0]["http"]["paths"]
+        api = next(p for p in paths if p["path"].startswith("/api"))
+        assert api["backend"]["service"] == {"name": PREFIX + "play", "port": {"number": 18900}}
+    else:
+        host = docs["Ingress", PREFIX + "front"]["spec"]["rules"][0]["host"]
+        assert env["ASSETS_URL"] == f"https://{host}"
+
+
 if __name__ == "__main__":
+    for single_domain in (True, False):
+        check_front(single_domain)
     for case in product((True, False), (True, False), ("off", "generated", "configured")):
         check(*case)
     custom = render(**{

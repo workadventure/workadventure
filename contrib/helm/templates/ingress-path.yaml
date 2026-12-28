@@ -28,9 +28,9 @@ spec:
             pathType: {{ .Values.ingress.pathType }}
             backend:
               service:
-                name: {{ include "workadventure.fullname" . }}-back
+                name: {{ $fullName }}-{{ ternary "play" "back" .Values.server.enabled }}
                 port:
-                  number: {{ .Values.back.service.port }}
+                  number: {{ ternary .Values.play.service.port .Values.back.service.port .Values.server.enabled }}
           - path: /icon{{ .Values.ingress.rewritePathSuffix }}
             pathType: {{ .Values.ingress.pathType }}
             backend:

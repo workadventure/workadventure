@@ -340,7 +340,7 @@ play:
 # When enabled, the JS/CSS assets are served by a dedicated nginx container on their own domain
 # (assets.<domainName> by default) instead of the play container. The front can then be upgraded
 # alone (by changing front.image.tag), without restarting play and dropping everybody's connection.
-# Not supported in singleDomain mode.
+# In singleDomain mode this requires server.enabled. The Rust server proxies the private front Service.
 front:
   enabled: false
   replicaCount: 1

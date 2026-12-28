@@ -1,6 +1,6 @@
 {{- if .Values.front.enabled }}
-{{- if .Values.singleDomain }}
-{{- fail "front.enabled is not supported in singleDomain mode" }}
+{{- if and .Values.singleDomain (not .Values.server.enabled) }}
+{{- fail "front.enabled in singleDomain mode requires server.enabled" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
