@@ -225,7 +225,9 @@ A backward clock adjustment cannot produce a negative duration.
 | Sessions, reprise | mémoire (`CLIENT_DISCONNECTION_RETENTION_MS`) | `validé` | `reconnect.spec`, `webrtc_reconnection.spec`, `invalid_frames_close_only_the_transport_and_keep_space_membership` | Malformed protobuf and missing envelopes close the transport with 1003. Reconnecting within retention preserves the user, space membership and queued messages. |
 
 When the session writer ends, its readers stop even if a peer stays idle or the inbox is full.
-This also covers readers started after the writer timed out.
+This also covers readers started after the writer timed out. The writer handles both retention
+expiry and socket replacement. A successful resume cancels the old deadline. A failed replay
+leaves it in place.
 
 ### Admin socket limits
 
@@ -273,10 +275,12 @@ Editor changes to map metadata and entity updates notify the configured map webh
 the new WAM is readable. Coalesced saves retain the pending notification. Failed or superseded
 writes cannot publish it.
 
-Rooms and link previews resolve Tiled references against the stored WAM, decode each path
-segment once and ignore query strings and fragments. Relative and same-origin absolute paths
-stay within the tenant. A stored WAM cannot switch the reader to another origin. Admin
-metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
+Rooms and link previews resolve Tiled references against the stored WAM. Same-origin paths
+stay within the tenant, decode each segment once and ignore query strings and fragments.
+External HTTP(S) maps keep the query string and use the same network policy as standalone maps.
+They never select a different tenant's storage directory. Private networks require
+`STORE_VARIABLES_FOR_LOCAL_MAPS`. The 50 MiB limit applies while streaming, even without
+a content length. Admin metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
 links encode physical names such as `Café + #1%20.tmj` so the browser opens the original file.
 
 A localized personal desk label is discarded on release. Each overlapping area independently
@@ -426,6 +430,10 @@ Rust builds may already have sorted entity keys. Recovering their original order
 
 ### Runtime configuration and compatibility
 
+Desktop version settings accept exact stable releases in `X.Y.Z` format. The recommended
+version must be at least the minimum. Setting either requires `DESKTOP_APP_DOWNLOAD_URL`
+with HTTPS and no embedded credentials. Invalid settings stop startup.
+
 - OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
   Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
   With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
@@ -539,6 +547,10 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `f1d775ce4` | map-storage 404 responses (`serve` and `PATCH`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
 
 ## Screen annotations (`efb70df99d`)
+
+When a speaker stops broadcasting and sharing or leaves, remaining members receive the
+floor patch first and the annotation patch second. Filtered watchers then receive the
+speaker removal. The `broadcast_cleanup_patches` test covers both transitions.
 
 The Chromium suite ran against the Rust server and the compiled frontend with a fixture Admin,
 two players in a P2P bubble and a synthetic shared screen. It verified that both participants
