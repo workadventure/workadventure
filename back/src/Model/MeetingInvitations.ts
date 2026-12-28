@@ -10,12 +10,21 @@ type Invitation = { id: string; senderId: number };
 
 export class MeetingInvitations {
     private readonly visible = new Map<number, Invitation>();
+    private lastSweepMs = 0;
     private readonly sent = new Map<string, { at: number; recipient: string }[]>();
 
     public create(sender: Pick<User, "id" | "uuid" | "tags">, recipient: string, tabs: Set<Tab>): string | undefined {
         if (!sender.tags.includes("admin")) {
             const now = Date.now();
-            const recent = (this.sent.get(sender.uuid) ?? []).filter(({ at }) => now - at < WINDOW_MS);
+            const cutoff = now - WINDOW_MS;
+            // A sender may never return. Sweep idle senders at most once per window.
+            if (this.lastSweepMs <= cutoff) {
+                for (const [uuid, log] of this.sent) {
+                    if (log[log.length - 1].at <= cutoff) this.sent.delete(uuid);
+                }
+                this.lastSweepMs = now;
+            }
+            const recent = (this.sent.get(sender.uuid) ?? []).filter(({ at }) => at > cutoff);
             if (
                 recent.length >= MAX_PER_SENDER ||
                 recent.filter((entry) => entry.recipient === recipient).length >= MAX_PER_RECIPIENT

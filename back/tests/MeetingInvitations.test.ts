@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MeetingInvitations } from "../src/Model/MeetingInvitations";
 
 describe("meeting invitations", () => {
@@ -46,6 +46,28 @@ describe("meeting invitations", () => {
         expect(invites.create(other, "bob", tabs)).toBeUndefined();
         expect(invites.respond(bob, senders, response)).toBeDefined();
         expect(invites.create(other, "bob", tabs)).toBeDefined();
+    });
+
+    it("reclaims idle senders without resetting recent limits", () => {
+        const invites = new MeetingInvitations();
+        const windowMs = 10 * 60 * 1000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+        try {
+            for (let i = 0; i < 100; i++) invites.create({ ...alice, uuid: String(i) }, "bob", tabs);
+            clock.mockReturnValue(1);
+            for (let i = 0; i < 3; i++) expect(invites.create(alice, "bob", tabs)).toBeDefined();
+            clock.mockReturnValue(windowMs);
+            invites.create({ ...alice, uuid: "carol" }, "bob", tabs);
+            expect(invites["sent"].size).toBe(2);
+            expect(invites.create(alice, "bob", tabs)).toBeUndefined();
+            clock.mockReturnValue(windowMs + 1);
+            expect(invites.create(alice, "bob", tabs)).toBeDefined();
+            clock.mockReturnValue(2 * windowMs + 1);
+            invites.create({ ...alice, uuid: "dave" }, "bob", tabs);
+            expect(invites["sent"].size).toBe(1);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     it("allows fifty requests in total and exempts admins", () => {
