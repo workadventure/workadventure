@@ -15,6 +15,12 @@ pub struct Recording {
     stop_after_start: bool,
 }
 
+impl Recording {
+    pub fn needs_stop_on_start(&self) -> bool {
+        self.status == RecordingStatus::Starting && self.stop_after_start
+    }
+}
+
 /// What to start: the egress of this space's room, into the recorder's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartEgress {

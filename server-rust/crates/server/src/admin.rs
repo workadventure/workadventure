@@ -337,27 +337,43 @@ mod tests {
         space.join(FilterType::AllUsers, recorder, &mut sink).unwrap();
         space.after_join("space-user", &mut sink);
         space.start_recording("space-user", "session-1".into(), &mut sink).unwrap();
-        space.stop_recording("space-user", &mut sink).unwrap();
         space
     }
 
     #[tokio::test]
     async fn recording_ended_after_space_teardown_reaches_admin() {
+        for start_before_detach in [false, true] {
+            check_detached_recording(start_before_detach).await;
+        }
+    }
+
+    async fn check_detached_recording(start_before_detach: bool) {
         const SECRET: &str = "test-livekit-secret-32-bytes-long";
         const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":"space-1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"}]}}"#;
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(1);
-        let admin_app = axum::Router::new().route(
-            "/api/recordings/events",
-            post(move |axum::Json(event): axum::Json<serde_json::Value>| {
-                let event_tx = event_tx.clone();
-                async move {
-                    let (ack, response) = tokio::sync::oneshot::channel();
-                    event_tx.send((event, ack)).await.unwrap();
-                    response.await.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
-                }
-            }),
-        );
+        let (stops, mut stopped_ids) = tokio::sync::mpsc::unbounded_channel();
+        let admin_app = axum::Router::new()
+            .route(
+                "/twirp/livekit.Egress/StopEgress",
+                post(move |body: axum::body::Bytes| async move {
+                    use prost::Message;
+                    let request = livekit_protocol::StopEgressRequest::decode(body).unwrap();
+                    stops.send(request.egress_id).unwrap();
+                    ([(header::CONTENT_TYPE, "application/protobuf")], Vec::<u8>::new())
+                }),
+            )
+            .route(
+                "/api/recordings/events",
+                post(move |axum::Json(event): axum::Json<serde_json::Value>| {
+                    let event_tx = event_tx.clone();
+                    async move {
+                        let (ack, response) = tokio::sync::oneshot::channel();
+                        event_tx.send((event, ack)).await.unwrap();
+                        response.await.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                    }
+                }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let admin_url = format!("http://{}", listener.local_addr().unwrap());
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -382,13 +398,21 @@ mod tests {
             serde_json::json!({"api/recordings/events": "v1"}),
             reqwest::Client::new(),
         ));
-        let livekit =
-            crate::livekit::Livekit { host: "http://livekit.test".into(), key: "devkey".into(), secret: SECRET.into() };
-        let active_space = recording_space();
+        let livekit = crate::livekit::Livekit { host: admin_url, key: "devkey".into(), secret: SECRET.into() };
+        let mut active_space = recording_space();
         crate::space_actor::retain_pending_recording(&state, "space-1", &active_space, Some(&livekit));
         crate::space_actor::retain_pending_recording(&state, "expired", &active_space, Some(&livekit));
-        crate::space_actor::expire_orphaned_recording(&state, "expired", "session-1", Duration::ZERO).await.unwrap();
+        crate::space_actor::detach_recording(
+            &state,
+            "expired",
+            active_space.recording_session().unwrap(),
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.recording_webhooks.len(), 1);
+        active_space.stop_recording("space-user", &mut SilentSink).unwrap();
+        let recording = active_space.recording_session().unwrap().clone();
         drop(active_space);
         let state_after_webhook = state.clone();
 
@@ -407,7 +431,15 @@ mod tests {
         let started = text.replace("egress_ended", "egress_started");
         let send = |body: &[u8]| recording_webhook(&state, "space-1", "session-1", &sign(body), body);
         assert!(matches!(send(started.replace("space-1", "").as_bytes()), Err(StatusCode::BAD_REQUEST)));
-        assert!(matches!(send(started.as_bytes()), Ok(EgressChange::Started(id)) if id == "EG_1"));
+        let start = || assert!(matches!(send(started.as_bytes()), Ok(EgressChange::Started(id)) if id == "EG_1"));
+        if start_before_detach {
+            start();
+        }
+        crate::space_actor::detach_recording(&state, "space-1", &recording, Duration::from_secs(3600));
+        start();
+        start();
+        let stopped = tokio::time::timeout(Duration::from_secs(2), stopped_ids.recv()).await.unwrap();
+        assert_eq!(stopped.as_deref(), Some("EG_1"));
         assert!(matches!(send(started.replace("EG_1", "EG_2").as_bytes()), Ok(EgressChange::Ignored)));
         for wrong in [text.replace("space-1", "space-2"), text.replace("EG_1", "EG_2")] {
             let bytes = wrong.as_bytes();
@@ -460,6 +492,7 @@ mod tests {
         ack.send(StatusCode::ACCEPTED).unwrap();
         tokio::time::timeout(Duration::from_secs(2), drain).await.unwrap();
         assert!(event_rx.try_recv().is_err());
+        assert!(stopped_ids.try_recv().is_err());
         let _ = shutdown.send(());
         admin_server.await.unwrap();
     }

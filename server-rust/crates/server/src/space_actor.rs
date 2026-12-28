@@ -231,6 +231,18 @@ pub type SpaceHandle = tokio::sync::mpsc::Sender<SpaceCmd>;
 pub(crate) struct PendingRecording {
     pub recording: wa_core::space::Recording,
     pub livekit: Livekit,
+    start_confirmed: bool,
+    stop_on_start: bool,
+}
+
+impl PendingRecording {
+    // A signed start can race the actor's final handoff. An RPC ID alone is not a start.
+    fn stop_if_ready(&mut self, app: &AppState) {
+        if self.start_confirmed && std::mem::take(&mut self.stop_on_start) {
+            let id = self.recording.egress_id.clone().expect("confirmed start has an egress ID");
+            app.spawn_recording_task(stop_egress(Some(self.livekit.clone()), id, None));
+        }
+    }
 }
 
 pub(crate) fn retain_pending_recording(
@@ -240,20 +252,28 @@ pub(crate) fn retain_pending_recording(
     livekit: Option<&Livekit>,
 ) {
     if let (Some(recording), Some(livekit)) = (space.recording_session().cloned(), livekit.cloned()) {
-        app.recording_webhooks
-            .insert((key.to_owned(), recording.session_id.clone()), PendingRecording { recording, livekit });
+        app.recording_webhooks.insert(
+            (key.to_owned(), recording.session_id.clone()),
+            PendingRecording { recording, livekit, start_confirmed: false, stop_on_start: false },
+        );
     }
 }
 
 /// A detached recording can still report its final files. Bound the lifetime
 /// of its per-world credentials if the worker never reports completion.
-pub(crate) fn expire_orphaned_recording(
+pub(crate) fn detach_recording(
     app: &AppState,
     key: &str,
-    session_id: &str,
+    recording: &wa_core::space::Recording,
     delay: std::time::Duration,
 ) -> tokio::task::JoinHandle<()> {
-    let index = (key.to_owned(), session_id.to_owned());
+    let index = (key.to_owned(), recording.session_id.clone());
+    if recording.needs_stop_on_start()
+        && let Some(mut pending) = app.recording_webhooks.get_mut(&index)
+    {
+        pending.stop_on_start = true;
+        pending.stop_if_ready(app);
+    }
     let registry = Arc::downgrade(&app.recording_webhooks);
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;
@@ -318,6 +338,8 @@ pub(crate) fn recording_webhook(
     }
     if !ended {
         *expected = Some(id.to_owned());
+        pending.get_mut().start_confirmed = true;
+        pending.get_mut().stop_if_ready(app);
         return Ok(EgressChange::Started(id.to_owned()));
     }
     let recording = pending.remove().recording;
@@ -379,25 +401,23 @@ async fn request_egress_stop(livekit: &Livekit, egress_id: &str) -> Result<(), S
 impl Media {
     /// stopEgress, off the actor; a recording that already ended is not an error.
     fn stop_egress(&self, egress_id: &str) {
-        let lk = self.livekit.clone();
-        let replies = self.replies.upgrade();
-        let egress_id = egress_id.to_owned();
-        tokio::spawn(async move {
-            let success = match lk {
-                Some(lk) => matches!(
-                    tokio::time::timeout(std::time::Duration::from_secs(60), request_egress_stop(&lk, &egress_id))
-                        .await,
-                    Ok(Ok(()))
-                ),
-                None => false,
-            };
-            if !success {
-                tracing::warn!(%egress_id, "could not stop a recording");
-            }
-            if let Some(tx) = replies {
-                let _ = tx.send(SpaceCmd::EgressStopAnswer { egress_id, success }).await;
-            }
-        });
+        tokio::spawn(stop_egress(self.livekit.clone(), egress_id.to_owned(), self.replies.upgrade()));
+    }
+}
+
+async fn stop_egress(lk: Option<Livekit>, egress_id: String, replies: Option<SpaceHandle>) {
+    let success = match lk {
+        Some(lk) => matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(60), request_egress_stop(&lk, &egress_id)).await,
+            Ok(Ok(()))
+        ),
+        None => false,
+    };
+    if !success {
+        tracing::warn!(%egress_id, "could not stop a recording");
+    }
+    if let Some(tx) = replies {
+        let _ = tx.send(SpaceCmd::EgressStopAnswer { egress_id, success }).await;
     }
 }
 
@@ -1108,7 +1128,7 @@ async fn run(
         a.meeting_rows(&world, m.take_rows());
     }
     if let Some(recording) = space.as_ref().and_then(Space::recording_session) {
-        expire_orphaned_recording(&app, &key, &recording.session_id, std::time::Duration::from_secs(3600));
+        detach_recording(&app, &key, recording, std::time::Duration::from_secs(3600));
     }
     registry.forget_dead(&key);
 }
