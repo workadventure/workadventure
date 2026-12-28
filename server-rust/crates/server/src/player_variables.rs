@@ -73,20 +73,12 @@ impl Mine {
     pub fn save(&mut self, redis: &RedisStore, name: &str, value: &str, public: bool, ttl: Option<i64>) {
         self.saved.retain(|(n, _)| n != name);
         if value.is_empty() {
-            redis.delete(&self.key, name);
+            redis.save_player_variable(&self.key, name, None);
         } else {
             let saved =
                 Saved { value: value.to_owned(), public, expires: ttl.map(|t| now_ms() + t.max(0) as u64 * 1000) };
-            if saved.expires.is_none() {
-                redis.set_permanent(&self.key, name, &encode(&saved));
-            } else {
-                redis.set(&self.key, name, &encode(&saved));
-            }
+            redis.save_player_variable(&self.key, name, Some(encode(&saved)));
             self.saved.push((name.to_owned(), saved));
-        }
-        let expiries: Option<Vec<u64>> = self.saved.iter().map(|(_, s)| s.expires).collect();
-        if let Some(last) = expiries.and_then(|e| e.into_iter().max()) {
-            redis.expire_at(&self.key, last);
         }
     }
 }

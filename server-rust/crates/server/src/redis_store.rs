@@ -18,18 +18,11 @@ use crate::config::Config;
 
 #[derive(Clone, PartialEq)]
 enum Write {
-    Set(String),
-    SetPermanent(String),
-    Delete,
+    Room(String),
+    Player(Option<String>),
 }
 
-#[derive(Default)]
-struct Pending {
-    /// (key, field) -> what to do.
-    fields: HashMap<(String, String), Write>,
-    /// key -> when it expires (Unix ms).
-    expires: HashMap<String, u64>,
-}
+type Pending = HashMap<(String, String), Write>;
 
 pub struct RedisStore {
     conn: Option<ConnectionManager>,
@@ -84,11 +77,11 @@ impl RedisStore {
             tracing::error!(%key, error = %e, "could not read from Redis");
             HashMap::new()
         });
-        for ((k, field), write) in self.pending.lock().fields.iter() {
+        for ((k, field), write) in self.pending.lock().iter() {
             if k == key {
                 match write {
-                    Write::Set(v) | Write::SetPermanent(v) => saved.insert(field.clone(), v.clone()),
-                    Write::Delete => saved.remove(field),
+                    Write::Room(v) | Write::Player(Some(v)) => saved.insert(field.clone(), v.clone()),
+                    Write::Player(None) => saved.remove(field),
                 };
             }
         }
@@ -99,35 +92,12 @@ impl RedisStore {
         if self.conn.is_none() {
             return;
         }
-        let mut pending = self.pending.lock();
-        if matches!(write, Write::SetPermanent(_)) {
-            pending.expires.remove(key);
-        }
-        pending.fields.insert((key.to_owned(), field.to_owned()), write);
-        drop(pending);
+        self.pending.lock().insert((key.to_owned(), field.to_owned()), write);
         self.wake.notify_one();
     }
 
-    pub fn set(&self, key: &str, field: &str, value: &str) {
-        self.queue(key, field, Write::Set(value.to_owned()));
-    }
-
-    /// HSET alone keeps the old hash TTL, even when the player variable becomes permanent.
-    pub(crate) fn set_permanent(&self, key: &str, field: &str, value: &str) {
-        self.queue(key, field, Write::SetPermanent(value.to_owned()));
-    }
-
-    pub fn delete(&self, key: &str, field: &str) {
-        self.queue(key, field, Write::Delete);
-    }
-
-    /// The whole hash goes at `at_ms` (EXPIRE, sent after the writes before it).
-    pub fn expire_at(&self, key: &str, at_ms: u64) {
-        if self.conn.is_none() {
-            return;
-        }
-        self.pending.lock().expires.insert(key.to_owned(), at_ms);
-        self.wake.notify_one();
+    pub(crate) fn save_player_variable(&self, key: &str, name: &str, value: Option<String>) {
+        self.queue(key, name, Write::Player(value));
     }
 
     pub async fn room_variables(&self, room: &str) -> Vec<(String, String)> {
@@ -135,7 +105,7 @@ impl RedisStore {
     }
 
     pub fn save_room_variable(&self, room: &str, name: &str, value: &str) {
-        self.set(room, name, value);
+        self.queue(room, name, Write::Room(value.to_owned()));
     }
 }
 
@@ -176,29 +146,42 @@ pub async fn release_lease(conn: &mut ConnectionManager, lock_key: &str, owner: 
     let _: Result<i64, _> = release_lease_cmd(lock_key, owner).query_async(conn).await;
 }
 
-async fn flush_fields(
-    store: &RedisStore,
-    conn: &mut ConnectionManager,
-    fields: Vec<((String, String), Write)>,
-) -> bool {
+// Each session sees only a snapshot. Update the field and compute the hash deadline from
+// Redis in one operation so a stale session cannot expire another room's permanent data.
+// The value format is "<absolute expiry in ms or empty>:<visibility>:<json>".
+const SAVE_PLAYER_VARIABLE: &str = r#"
+local key = KEYS[1]
+if ARGV[2] == '' then
+    redis.call('HDEL', key, ARGV[1])
+else
+    redis.call('HSET', key, ARGV[1], ARGV[2])
+    if string.sub(ARGV[2], 1, 1) == ':' then
+        return redis.call('PERSIST', key)
+    end
+end
+local deadline = 0
+for _, value in ipairs(redis.call('HVALS', key)) do
+    local expires = tonumber(string.match(value, '^(%d+):'))
+    if not expires then return redis.call('PERSIST', key) end
+    deadline = math.max(deadline, expires)
+end
+return redis.call('PEXPIREAT', key, deadline)
+"#;
+
+async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: Pending) -> bool {
     for ((key, field), write) in fields {
         let sent: redis::RedisResult<()> = match &write {
-            Write::Set(v) => conn.hset(&key, &field, v).await,
-            Write::SetPermanent(v) => {
-                redis::pipe()
-                    .atomic()
-                    .cmd("HSET")
+            Write::Room(v) => conn.hset(&key, &field, v).await,
+            Write::Player(value) => {
+                redis::cmd("EVAL")
+                    .arg(SAVE_PLAYER_VARIABLE)
+                    .arg(1)
                     .arg(&key)
                     .arg(&field)
-                    .arg(v)
-                    .ignore()
-                    .cmd("PERSIST")
-                    .arg(&key)
-                    .ignore()
+                    .arg(value.as_deref().unwrap_or_default())
                     .query_async(conn)
                     .await
             }
-            Write::Delete => conn.hdel(&key, &field).await,
         };
         if let Err(e) = sent {
             tracing::error!(%key, %field, error = %e, "could not write to Redis, retrying");
@@ -206,23 +189,8 @@ async fn flush_fields(
         }
         let mut p = store.pending.lock();
         // Unless it changed meanwhile: then the newer one goes next round.
-        if p.fields.get(&(key.clone(), field.clone())) == Some(&write) {
-            p.fields.remove(&(key, field));
-        }
-    }
-    true
-}
-
-async fn flush_expires(store: &RedisStore, conn: &mut ConnectionManager, expires: Vec<(String, u64)>) -> bool {
-    for (key, at) in expires {
-        let secs = at.saturating_sub(now_ms()).div_ceil(1000).max(1) as i64;
-        if let Err(e) = conn.expire::<_, ()>(&key, secs).await {
-            tracing::error!(%key, error = %e, "could not set an expiry in Redis, retrying");
-            return false;
-        }
-        let mut p = store.pending.lock();
-        if p.expires.get(&key) == Some(&at) {
-            p.expires.remove(&key);
+        if p.get(&(key.clone(), field.clone())) == Some(&write) {
+            p.remove(&(key, field));
         }
     }
     true
@@ -232,19 +200,12 @@ async fn writer(store: Arc<RedisStore>) {
     let Some(mut conn) = store.conn.clone() else { return };
     let mut delay = Duration::from_millis(250);
     loop {
-        let (fields, expires): (Vec<_>, Vec<_>) = {
-            let p = store.pending.lock();
-            (
-                p.fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                p.expires.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-            )
-        };
-        if fields.is_empty() && expires.is_empty() {
+        let fields = store.pending.lock().clone();
+        if fields.is_empty() {
             store.wake.notified().await;
             continue;
         }
-        let ok = flush_fields(&store, &mut conn, fields).await && flush_expires(&store, &mut conn, expires).await;
-        if ok {
+        if flush_fields(&store, &mut conn, fields).await {
             delay = Duration::from_millis(250);
         } else {
             tokio::time::sleep(delay).await;
@@ -262,7 +223,7 @@ mod tests {
             loop {
                 {
                     let pending = store.pending.lock();
-                    if pending.fields.is_empty() && pending.expires.is_empty() {
+                    if pending.is_empty() {
                         break;
                     }
                 }
@@ -292,6 +253,7 @@ mod tests {
         let id = format!("wa-test-{}-{}", std::process::id(), now_ms());
         let room = format!("https://maps.invalid/{id}");
         let mut player = Mine::load(&writer, key(&id, &room)).await;
+        let mut other_session = Mine::load(&reader, player.key.clone()).await;
         let mut world = Mine::load(&writer, world_key(&id, "world")).await;
         writer.save_room_variable(&room, "value", "1");
         writer.save_room_variable(&room, "value", "2");
@@ -315,6 +277,18 @@ mod tests {
         drain(&writer).await;
         assert_eq!(connection.ttl::<_, i64>(&player.key).await.unwrap(), -1);
         assert_eq!(reader.hash(&player.key).await["value"], ":1:7");
+        // Other rooms may have loaded this world hash before the permanent value existed.
+        other_session.save(&reader, "temporary", "8", false, Some(60));
+        drain(&reader).await;
+        assert_eq!(connection.ttl::<_, i64>(&player.key).await.unwrap(), -1);
+        player.save(&writer, "value", "", false, None);
+        drain(&writer).await;
+        assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 0);
+        player.save(&writer, "long", "9", true, Some(3600));
+        drain(&writer).await;
+        other_session.save(&reader, "temporary", "10", false, Some(10));
+        drain(&reader).await;
+        assert!(connection.ttl::<_, i64>(&player.key).await.unwrap() > 3500);
         let _: usize = connection.del(&[room, player.key, world.key]).await.unwrap();
         assert_eq!(ttl, -1, "permanent player data must outlive a previous TTL");
     }
@@ -326,12 +300,10 @@ mod tests {
             pending: parking_lot::Mutex::new(Pending::default()),
             wake: tokio::sync::Notify::new(),
         };
-        store.set("room", "k", "v");
-        store.delete("room", "k");
-        store.expire_at("room", now_ms() + 1000);
+        store.save_room_variable("room", "k", "v");
+        store.save_player_variable("player", "k", None);
         assert!(store.hash("room").await.is_empty());
-        assert!(store.pending.lock().fields.is_empty());
-        assert!(store.pending.lock().expires.is_empty());
+        assert!(store.pending.lock().is_empty());
     }
 
     #[tokio::test]
