@@ -120,11 +120,29 @@ const INVITATIONS_IN_ALL: usize = 50;
 
 #[derive(Debug, Default)]
 pub struct Invitations {
+    /// Each tab displays at most one invitation, from a specific room user.
+    visible: HashMap<UserId, UserId>,
     /// sender uuid -> (when, receiver uuid), oldest first.
     sent: HashMap<String, VecDeque<(u64, String)>>,
 }
 
 impl Invitations {
+    pub fn show(&mut self, recipient: UserId, sender: UserId) {
+        self.visible.insert(recipient, sender);
+    }
+
+    pub fn dismiss_from(&mut self, recipient: UserId, senders: &[UserId]) -> bool {
+        if self.visible.get(&recipient).is_some_and(|sender| senders.contains(sender)) {
+            self.visible.remove(&recipient);
+            return true;
+        }
+        false
+    }
+
+    pub fn left(&mut self, recipient: UserId) {
+        self.visible.remove(&recipient);
+    }
+
     /// Count only accepted sends. Match InviteManager's limits across all tabs in the room.
     pub fn try_send(&mut self, now_ms: u64, sender: &str, receiver: &str) -> bool {
         let log = self.sent.entry(sender.to_owned()).or_default();

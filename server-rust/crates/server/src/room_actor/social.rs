@@ -72,17 +72,20 @@ impl RoomActor {
                         sender_name: sender_name.clone(),
                         sender_user_id: Some(me),
                     };
+                    self.invitations.show(to, me);
                     direct(to, &self.sessions, Top::MeetingInvitationRequestReceivedMessage(received));
                 }
             }
             Social::InvitationResponse(m) => {
                 let requesters = self.room.ids_of(&m.request_sender_user_uuid);
                 if requesters.is_empty() {
-                    // A late response must not dismiss a newer invitation in the responder's other tabs.
                     return;
                 }
                 let responder_name = self.room.user(me).map(|u| u.profile.name.clone()).unwrap_or_default();
-                for to in requesters.into_iter().filter(|u| *u != me) {
+                for &to in &requesters {
+                    if to == me {
+                        continue;
+                    }
                     let received = pb::MeetingInvitationResponseReceivedMessage {
                         accepted: m.accept,
                         responder_name: responder_name.clone(),
@@ -92,8 +95,11 @@ impl RoomActor {
                 if m.accept {
                     self.invitations.clear(&m.request_sender_user_uuid);
                 }
-                // The responder's other tabs close their popup.
-                for to in self.room.ids_of(&session.info.user_uuid).into_iter().filter(|u| *u != me) {
+                // The close message carries no sender, so never send it for a superseded popup.
+                for to in self.room.ids_of(&session.info.user_uuid) {
+                    if !self.invitations.dismiss_from(to, &requesters) || to == me {
+                        continue;
+                    }
                     direct(
                         to,
                         &self.sessions,

@@ -1042,6 +1042,7 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
     let room = "http://play.test/_/global/maps.test/invitations.json";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
     let (mut sender, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
+    let (mut carol, _carol_inbox) = bot_with_ids(&server, room, "Carol", 150, 50, token("carol"), "d", "4").await;
     let (mut bob, _inbox) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "b", "2").await;
     let (_other, mut sibling) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
     let request = || {
@@ -1062,19 +1063,28 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
             accept: true,
         })
     };
-    bob.send(response("departed")).await.unwrap();
-    // A later message from the same socket marks the end of processing the stale response.
-    bob.send(request()).await.unwrap();
-    let still_open = sibling
-        .expect(WAIT, |m| match m {
-            Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_)) => Some(false),
-            Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(r)) if r.sender_user_uuid == "bob" => Some(true),
-            _ => None,
+    carol.send(request()).await.unwrap();
+    sibling
+        .expect(WAIT, |m| {
+            matches!(m, Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(r)) if r.sender_user_uuid == "carol")
+                .then_some(())
         })
         .await
         .unwrap();
-    assert!(still_open);
+    sibling.clear();
+    bob.send(response("departed")).await.unwrap();
     bob.send(response("alice")).await.unwrap();
+    // An unrelated room command marks both responses without replacing Carol's invitation.
+    bob.send(M::ItemEventMessage(pb::ItemEventMessage { item_id: 7, state_json: "true".into(), ..Default::default() }))
+        .await
+        .unwrap();
+    sibling
+        .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==7).then_some(()))
+        .await
+        .unwrap();
+    assert!(!sibling.seen().iter().any(|m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_)))));
+    sibling.clear();
+    bob.send(response("carol")).await.unwrap();
     sibling
         .expect(WAIT, |m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestClosedMessage(_))).then_some(()))
         .await
