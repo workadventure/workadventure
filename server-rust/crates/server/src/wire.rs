@@ -71,7 +71,9 @@ fn sub_metadata(message: &pb::sub_message::Message) -> (&'static str, SubCue) {
 
 /// A top-level `ServerToClientMessage`.
 pub fn direct(message: pb::server_to_client_message::Message) -> Frame {
-    Frame::Direct(pb::ServerToClientMessage { message: Some(message) }.encode_to_vec().into())
+    let join = matches!(message, pb::server_to_client_message::Message::RoomJoinedMessage(_));
+    let bytes = pb::ServerToClientMessage { message: Some(message) }.encode_to_vec().into();
+    if join { Frame::RoomSnapshot(bytes) } else { Frame::Direct(bytes) }
 }
 
 pub fn answer(id: i32, answer: pb::answer_message::Answer) -> Frame {

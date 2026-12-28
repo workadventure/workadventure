@@ -3,6 +3,59 @@ use wa_bot::{Incoming, Sub, Top};
 use wa_proto::messages as pb;
 
 #[tokio::test]
+async fn a_large_room_snapshot_precedes_the_visible_peer_without_disconnect() {
+    let dir = std::env::temp_dir().join(format!("wa-large-join-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..4 {
+        std::fs::write(
+            dir.join(format!("large{i}.wam")),
+            r#"{"version":"1.0.0","mapUrl":"./large.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
+        )
+        .unwrap();
+    }
+    let value = "x".repeat(2 * 1024 * 1024 + 1);
+    let tmj = serde_json::json!({"layers":[{"type":"objectgroup","objects":[{
+        "name":"board","class":"variable","properties":[{"name":"default","value":value}]
+    }]}]});
+    std::fs::write(dir.join("large.tmj"), tmj.to_string()).unwrap();
+    let (server, _maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("SERVER_OUTBOX_BUDGET_MB", "1"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+    ])
+    .await;
+    let join_pair = async |index| {
+        let url = format!("http://play.test/~/large{index}.wam");
+        let room = url.as_str();
+        let (alice, _alice_inbox) = bot(&server, room, "Alice", 100, 100).await;
+        let (mut bob, mut inbox) = bot(&server, room, "Bob", 300, 300).await;
+        assert_eq!(bob.joined.variable[0].value.len(), value.len() + 2);
+        inbox
+            .expect(WAIT, |message| {
+                matches!(message, Incoming::Sub(Sub::UserJoinedMessage(user)) if user.user_id == alice.user_id)
+                    .then_some(())
+            })
+            .await
+            .unwrap();
+        bob.send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+            name: "board".into(),
+            value: "true".into(),
+        }))
+        .await
+        .unwrap();
+        inbox
+            .expect(WAIT, |message| {
+                matches!(message, Incoming::Sub(Sub::VariableMessage(v)) if v.name=="board" && v.value=="true")
+                    .then_some(())
+            })
+            .await
+            .unwrap();
+    };
+    tokio::join!(join_pair(0), join_pair(1), join_pair(2), join_pair(3));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn an_external_tiled_map_supplies_variables_only_when_the_network_policy_allows_it() {
     use axum::{Json, Router, extract::OriginalUri, routing::get};
     use serde_json::json;

@@ -31,8 +31,39 @@ impl Budget {
         self.used() > self.max
     }
 
-    /// Would `n` more bytes go over the budget?
-    pub fn would_exceed(&self, n: usize) -> bool {
-        self.used() + n > self.max
+    /// Check and charge in a single operation across concurrent producers.
+    pub fn try_add(&self, n: usize) -> bool {
+        self.used
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(n).filter(|&total| total <= self.max)
+            })
+            .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_producer_can_claim_the_last_bytes() {
+        let budget = Budget::new(100);
+        budget.add(90);
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        budget.try_add(10)
+                    })
+                })
+                .collect();
+            assert_eq!(workers.into_iter().map(|h| h.join().unwrap()).filter(|&ok| ok).count(), 1);
+        });
+        assert_eq!(budget.used(), 100);
+        assert!(!budget.try_add(usize::MAX));
+        budget.sub(100);
+        assert_eq!(budget.used(), 0);
     }
 }

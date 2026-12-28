@@ -373,7 +373,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
         for frame in drained.frames {
             match frame {
                 Frame::Sub(entry) => subs.push(entry),
-                Frame::Direct(body) => {
+                Frame::Direct(body) | Frame::RoomSnapshot(body) => {
                     if !subs.is_empty() {
                         let entries = std::mem::take(&mut subs);
                         METRICS.record_sub_messages(&entries);

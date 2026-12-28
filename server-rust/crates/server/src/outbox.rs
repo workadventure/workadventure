@@ -104,13 +104,15 @@ pub enum Frame {
     Sub(Sub),
     /// A whole `ServerToClientMessage`, sent as is, right away.
     Direct(Bytes),
+    /// Initial state is charged globally but does not imply a slow writer.
+    RoomSnapshot(Bytes),
 }
 
 impl Frame {
     fn len(&self) -> usize {
         match self {
             Frame::Sub(sub) => sub.bytes.len(),
-            Frame::Direct(bytes) => bytes.len(),
+            Frame::Direct(bytes) | Frame::RoomSnapshot(bytes) => bytes.len(),
         }
     }
 }
@@ -210,6 +212,7 @@ impl Seq {
 struct State {
     frames: VecDeque<Frame>,
     bytes: usize,
+    snapshot_bytes: usize,
     /// Sequence number of `frames[0]`.
     head_seq: Seq,
     /// Pending position update of each mover since the last barrier, by sequence number.
@@ -256,7 +259,7 @@ impl Outbox {
             return Err(Closed);
         }
         st.moves.clear();
-        let direct = matches!(&frame, Frame::Direct(_));
+        let direct = !matches!(&frame, Frame::Sub(_));
         if direct {
             st.groups.clear();
         }
@@ -339,44 +342,58 @@ impl Outbox {
         Ok(())
     }
 
+    fn reserve_growth(&self, st: &mut State, growth: usize) -> Result<(), Closed> {
+        let backlog = st.bytes - st.snapshot_bytes;
+        let fits = backlog.checked_add(growth).is_some_and(|n| n <= self.limits.max_bytes);
+        if st.frames.is_empty() || (fits && backlog <= LAGGING_BYTES) {
+            self.budget.add(growth);
+            return Ok(());
+        }
+        if fits && self.budget.try_add(growth) {
+            return Ok(());
+        }
+        self.reject_slow(st)
+    }
+
+    fn reject_slow(&self, st: &mut State) -> Result<(), Closed> {
+        self.close_locked(st, CloseReason::SlowConsumer);
+        self.notify.notify_one();
+        Err(Closed)
+    }
+
     fn replace_pending(&self, st: &mut State, idx: usize, frame: Frame) -> Result<(), Closed> {
         let old_len = st.frames.get(idx).ok_or(Closed)?.len();
         let new_len = frame.len();
-        let bytes_without_old = st.bytes - old_len;
-        let over_own = bytes_without_old.checked_add(new_len).is_none_or(|bytes| bytes > self.limits.max_bytes);
-        let over_shared =
-            bytes_without_old > LAGGING_BYTES && new_len > old_len && self.budget.would_exceed(new_len - old_len);
-        if over_own || over_shared {
-            self.close_locked(st, CloseReason::SlowConsumer);
-            self.notify.notify_one();
-            return Err(Closed);
+        if new_len > old_len {
+            self.reserve_growth(st, new_len - old_len)?;
+        } else if old_len > new_len {
+            self.budget.sub(old_len - new_len);
         }
-        st.bytes = bytes_without_old + new_len;
-        self.budget.sub(old_len);
-        self.budget.add(new_len);
-        *st.frames.get_mut(idx).ok_or(Closed)? = frame;
+        st.bytes = st.bytes - old_len + new_len;
+        st.frames[idx] = frame;
         Ok(())
     }
 
     fn append(&self, st: &mut State, frame: Frame) -> Result<(), Closed> {
         let len = frame.len();
-        let over_own = st.frames.len() >= self.limits.max_frames || st.bytes + len > self.limits.max_bytes;
-        let over_shared = st.bytes > LAGGING_BYTES && self.budget.would_exceed(len);
-        if !st.frames.is_empty() && (over_own || over_shared) {
-            self.close_locked(st, CloseReason::SlowConsumer);
-            self.notify.notify_one();
-            return Err(Closed);
+        if !st.frames.is_empty() && st.frames.len() >= self.limits.max_frames {
+            return self.reject_slow(st);
+        }
+        if matches!(frame, Frame::RoomSnapshot(_)) && st.snapshot_bytes == 0 {
+            st.snapshot_bytes = len;
+            self.budget.add(len);
+        } else {
+            self.reserve_growth(st, len)?;
         }
         let group_update = match &frame {
             Frame::Sub(sub) => match sub.cue {
                 SubCue::GroupUpdate(group) => Some(group),
                 SubCue::Plain | SubCue::Urgent | SubCue::GroupBoundary(_) => None,
             },
-            Frame::Direct(_) => None,
+            Frame::Direct(_) | Frame::RoomSnapshot(_) => None,
         };
         let seq = st.head_seq.advance(st.frames.len());
         st.bytes += len;
-        self.budget.add(len);
         st.frames.push_back(frame);
         if let Some(group) = group_update {
             st.groups.insert(group, seq);
@@ -393,6 +410,7 @@ impl Outbox {
         st.frames = VecDeque::new();
         self.budget.sub(st.bytes);
         st.bytes = 0;
+        st.snapshot_bytes = 0;
         st.moves.clear();
         st.groups.clear();
         st.schedule.flushed(self.timing, Instant::now(), false);
@@ -438,6 +456,7 @@ impl Outbox {
         st.head_seq = st.head_seq.advance(st.frames.len());
         self.budget.sub(st.bytes);
         st.bytes = 0;
+        st.snapshot_bytes = 0;
         st.moves.clear();
         st.groups.clear();
         st.has_direct = false;
@@ -712,6 +731,34 @@ mod tests {
         }
         active.push(Frame::Direct(b("next"))).unwrap();
         assert_eq!(active.drain().frames.len(), 2);
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn a_large_join_snapshot_leaves_room_for_the_viewport_only_until_drain() {
+        let budget = Arc::new(Budget::new(LAGGING_BYTES));
+        let queue = Outbox::new(Limits { max_bytes: 10, max_frames: 4 }, budget.clone(), BatchTiming::DEFAULT);
+        let snapshot = Frame::RoomSnapshot(Bytes::from(vec![0; 2 * 1024 * 1024 + 1]));
+        let peer = Frame::Sub(entry("peer"));
+        queue.push(snapshot.clone()).unwrap();
+        queue.push(peer.clone()).unwrap();
+        assert_eq!(budget.used(), snapshot.len() + peer.len());
+        assert_eq!(queue.drain().frames, [snapshot, peer]);
+        assert_eq!(budget.used(), 0);
+        queue.push(Frame::Direct(b("1234567890"))).unwrap();
+        assert_eq!(queue.push(Frame::Sub(entry("x"))), Err(Closed));
+        assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn a_lagging_queue_can_shrink_but_cannot_grow_a_pending_frame_over_budget() {
+        let budget = Arc::new(Budget::new(LAGGING_BYTES + 1));
+        let queue = Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
+        let update = |len| queue.push_move(1, raw_entry(Bytes::from(vec![0; len])));
+        update(LAGGING_BYTES + 2).unwrap();
+        update(LAGGING_BYTES + 1).unwrap();
+        assert_eq!(budget.used(), LAGGING_BYTES + 1);
+        assert_eq!(update(LAGGING_BYTES + 2), Err(Closed));
         assert_eq!(budget.used(), 0);
     }
 
