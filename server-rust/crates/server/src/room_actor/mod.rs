@@ -915,11 +915,10 @@ impl RoomActor {
         if change.variable.as_ref().is_some_and(|v| v.persist)
             && let Some(uuid) = self.room.user(user).map(|u| u.profile.uuid.clone())
         {
-            let update = pb::SetPlayerDetailsMessage {
-                set_variable: wire::details_to(&change).set_variable,
-                ..Default::default()
-            };
+            let shared = wa_core::user::DetailsChange { variable: change.variable.clone(), ..Default::default() };
+            let update = wire::details_to(&shared);
             for brother in self.room.ids_of(&uuid).into_iter().filter(|b| *b != user) {
+                self.room.update_details(brother, shared.clone(), &mut Fanout::new(&mut self.sessions));
                 if let Some(s) = self.sessions.get(&brother) {
                     s.push(wire::sub(pb::sub_message::Message::PlayerDetailsUpdatedMessage(
                         pb::PlayerDetailsUpdatedMessage { user_id: brother, details: Some(update.clone()) },

@@ -139,36 +139,89 @@ async fn failed_admin_lookup_refuses_connection_until_the_room_recovers() {
 }
 
 #[tokio::test]
-async fn unknown_scope_drops_only_the_variable_from_a_mixed_player_update() {
+async fn persisted_player_visibility_follows_each_tab_for_current_and_late_observers() {
+    let server = start().await;
+    let room = "http://play.test/~/maps/tabs.wam";
+    let token = create("test", Claims { identifier: "same-player".into(), ..Default::default() });
+    let (mut first, _) = bot_with_ids(&server, room, "First", 50, 50, token.clone(), "a", "first").await;
+    let (second, mut sibling) = bot_with_ids(&server, room, "Second", 180, 50, token, "b", "second").await;
+    let (_watcher, mut live) = bot(&server, room, "Watcher", 350, 50).await;
+    for (public, value, visible) in [(true, "7", Some("7")), (false, "9", None)] {
+        first
+            .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                set_variable: Some(pb::SetPlayerVariableMessage {
+                    name: "badge".into(),
+                    value: value.into(),
+                    public,
+                    persist: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let update = |id, expected: &'static str| {
+            move |m: &Incoming| match m {
+                Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == id => {
+                    let var = d.details.as_ref()?.set_variable.as_ref()?;
+                    (var.name == "badge" && var.value == expected).then_some(var.public)
+                }
+                _ => None,
+            }
+        };
+        assert_eq!(sibling.expect(WAIT, update(second.user_id, value)).await.unwrap(), public);
+        let (_late, mut late) = bot(&server, room, if public { "Before" } else { "After" }, 550, 50).await;
+        for id in [first.user_id, second.user_id] {
+            let snapshot = late
+                .expect(WAIT, |m| match m {
+                    Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == id => {
+                        Some(u.variables.get("badge").cloned())
+                    }
+                    _ => None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(snapshot.as_deref(), visible);
+            assert!(live.expect(WAIT, update(id, visible.unwrap_or_default())).await.unwrap());
+        }
+        assert!(!live.seen().iter().any(|m| matches!(m,Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d))
+            if d.details.as_ref().and_then(|d|d.set_variable.as_ref()).is_some_and(|v|v.value=="9"))));
+    }
+}
+
+#[tokio::test]
+async fn hidden_or_unknown_variables_do_not_suppress_public_player_changes() {
     let server = start().await;
     let room = "http://play.test/~/maps/scope.wam";
     let (mut alice, _) = bot(&server, room, "Alice", 50, 50).await;
     let (_bob, mut inbox) = bot(&server, room, "Bob", 150, 150).await;
-    alice
-        .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
-            set_variable: Some(pb::SetPlayerVariableMessage {
-                name: "unknown".into(),
-                value: "1".into(),
-                scope: 99,
-                public: true,
-                persist: true,
+    for (scope, public, color) in [(99, true, 1234), (Scope::Room as i32, false, 4321)] {
+        alice
+            .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+                set_variable: Some(pb::SetPlayerVariableMessage {
+                    name: "unknown".into(),
+                    value: "1".into(),
+                    scope,
+                    public,
+                    persist: true,
+                    ..Default::default()
+                }),
+                outline_color: Some(color),
                 ..Default::default()
-            }),
-            outline_color: Some(1234),
-            ..Default::default()
-        }))
-        .await
-        .unwrap();
-    let update = inbox
-        .expect(WAIT, |message| match message {
-            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == alice.user_id => {
-                update.details.clone().filter(|d| d.outline_color == Some(1234))
-            }
-            _ => None,
-        })
-        .await
-        .unwrap();
-    assert!(update.set_variable.is_none());
+            }))
+            .await
+            .unwrap();
+        let update = inbox
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == alice.user_id => {
+                    update.details.clone().filter(|d| d.outline_color == Some(color))
+                }
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert!(update.set_variable.is_none());
+    }
 }
 
 #[tokio::test]

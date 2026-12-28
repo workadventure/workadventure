@@ -501,9 +501,13 @@ impl Room {
         if let Some(say) = &change.say {
             a.say = (!say.message.is_empty()).then(|| say.clone());
         }
-        let notify = change.variable.as_mut().is_none_or(|v| a.variables.apply(v));
+        if let Some(variable) = &mut change.variable
+            && !a.variables.apply(variable)
+        {
+            change.variable = None;
+        }
         let is_silent = a.availability.is_silent();
-        if notify {
+        if change != DetailsChange::default() {
             let to = self.known_watchers(id, self.users[&id].zone);
             emit(sink, &to, Event::DetailsUpdated(id, &change));
         }
