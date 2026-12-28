@@ -756,6 +756,18 @@ HTTPS scheme. Two hosts on port 8443 stored distinct WAMs at the same path.
 Each returned its own file, map index, upload URL and relative manifest start
 path. A third host received 404. This check used local Admin and HTTP on loopback.
 
+The TypeScript server also passed discovery, ZIP upload, room notification URL
+and map listing checks through two loopback HTTP proxies forwarding HTTPS on
+port 8443. This test used local disk, a real map cache and stubbed authentication
+and room delivery. A separate signed-token test covered linked private files.
+
+With `USE_DOMAIN_NAME_IN_PATH`, both servers use the lowercase hostname without
+the port for storage. The TypeScript cache serializes updates to the same file
+even when callers use different ports. Before upgrading, check for old directories
+or object prefixes containing uppercase hosts, explicit ports or proxy lists.
+Existing files are not moved automatically. Resolve conflicting names and confirm
+world ownership before migrating data to the canonical folder.
+
 ### Analytics events and delivery
 
 The generated catalog includes field rules for 172 client events and seven
