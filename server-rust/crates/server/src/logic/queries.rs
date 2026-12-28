@@ -277,15 +277,14 @@ impl Logic {
                 session.push(wire::answer_error(id, "You are not part of this space"));
                 return;
             }
-            Q::SendEventQuery(e) => {
-                self.to_room(RoomCmd::Event {
-                    sender: session.user_id(),
-                    name: e.name,
-                    data: e.data,
-                    targets: e.target_user_ids,
-                })
-                .await;
-                A::SendEventAnswer(pb::SendEventAnswer {})
+            Q::SendEventQuery(event) => {
+                if !self.joined {
+                    session.push(wire::answer_error(id, "Not joined"));
+                    return;
+                }
+                // The room may still be processing Join. Resolve the sender there.
+                self.to_room(RoomCmd::PlayerEvent { session, query_id: id, event }).await;
+                return;
             }
             Q::RoomTagsQuery(_) => A::RoomTagsAnswer(pb::RoomTagsAnswer::default()),
             Q::SearchTagsQuery(_) => A::SearchTagsAnswer(pb::SearchTagsAnswer::default()),

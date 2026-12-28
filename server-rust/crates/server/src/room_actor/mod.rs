@@ -124,8 +124,13 @@ pub enum RoomCmd {
         session: Arc<Session>,
         variable: pb::SetAreaPropertyVariableMessage,
     },
-    /// sendEventQuery (sender set) or the admin's global event: receivedEventMessage to every user, the sender
-    /// included, or to the targets only (GameRoom.dispatchEvent).
+    /// A player query must resolve to a joined user before dispatch.
+    PlayerEvent {
+        session: Arc<Session>,
+        query_id: i32,
+        event: pb::SendEventQuery,
+    },
+    /// Events from the Room API or admin carry no player id.
     Event {
         sender: Option<UserId>,
         name: String,
@@ -737,6 +742,13 @@ impl RoomActor {
             cmd @ (RoomCmd::SetAreaVariable { .. } | RoomCmd::Event { .. } | RoomCmd::Variable { .. }) => {
                 self.variables(cmd).await
             }
+            RoomCmd::PlayerEvent { session, query_id, event } => {
+                if session.user_id().is_none() && !self.retries.is_empty() {
+                    self.retries.push(variables::PendingVariable::PlayerEvent(session, query_id, event));
+                } else {
+                    self.player_event(session, query_id, event);
+                }
+            }
             RoomCmd::Social { session, act } => self.social(session, act).await,
             cmd @ (RoomCmd::Api(_)
             | RoomCmd::AdminListen(_)
@@ -932,7 +944,10 @@ impl RoomActor {
         if let Some(user) = session.user_id() {
             self.leave_session(user);
         } else {
-            self.retries.retain(|request| !matches!(request, variables::PendingVariable::Join(waiting, ..) if Arc::ptr_eq(waiting, &session)));
+            use variables::PendingVariable::{Join, PlayerEvent};
+            self.retries.retain(|request| {
+                !matches!(request, Join(waiting, ..) | PlayerEvent(waiting, ..) if Arc::ptr_eq(waiting, &session))
+            });
         }
     }
 

@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) enum PendingVariable {
     Join(Arc<Session>, Box<JoinRequest>, Vec<pb::VariableMessage>),
+    PlayerEvent(Arc<Session>, i32, pb::SendEventQuery),
     Read(String, tokio::sync::oneshot::Sender<Option<String>>),
     Write(VariableSource, String, String),
 }
@@ -29,26 +30,43 @@ impl RoomActor {
                         .each_all(&variable_frame((v.area_id, v.property_id, v.key), v.value));
                 }
             }
-            RoomCmd::Event { sender, name, data, targets } => {
-                if targets.is_empty() {
-                    self.event_listeners.send(&name, (data.clone(), sender));
-                }
-                let frame = wire::sub(pb::sub_message::Message::ReceivedEventMessage(pb::ReceivedEventMessage {
-                    name,
-                    data,
-                    sender_id: sender,
-                }));
-                let out = Fanout::new(&mut self.sessions);
-                if targets.is_empty() {
-                    out.each_all(&frame);
-                } else {
-                    out.each(&targets, &frame);
-                }
-            }
+            RoomCmd::Event { sender, name, data, targets } => self.dispatch_event(sender, name, data, targets),
             RoomCmd::Variable { session, name, value } => {
                 self.write_variable(VariableSource::Player(session), name, value);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn player_event(&mut self, session: Arc<Session>, query_id: i32, event: pb::SendEventQuery) {
+        let Some(sender) = session.user_id().filter(|id| self.sessions.contains_key(id)) else {
+            session.push(wire::answer_error(query_id, "Not joined"));
+            return;
+        };
+        self.dispatch_event(Some(sender), event.name, event.data, event.target_user_ids);
+        session.push(wire::answer(query_id, pb::answer_message::Answer::SendEventAnswer(pb::SendEventAnswer {})));
+    }
+
+    fn dispatch_event(
+        &mut self,
+        sender: Option<UserId>,
+        name: String,
+        data: Option<prost_types::Value>,
+        targets: Vec<UserId>,
+    ) {
+        if targets.is_empty() {
+            self.event_listeners.send(&name, (data.clone(), sender));
+        }
+        let frame = wire::sub(pb::sub_message::Message::ReceivedEventMessage(pb::ReceivedEventMessage {
+            name,
+            data,
+            sender_id: sender,
+        }));
+        let out = Fanout::new(&mut self.sessions);
+        if targets.is_empty() {
+            out.each_all(&frame);
+        } else {
+            out.each(&targets, &frame);
         }
     }
 
@@ -74,6 +92,7 @@ impl RoomActor {
                 PendingVariable::Join(session, request, player_variables) => {
                     self.handle_join(session, *request, player_variables);
                 }
+                PendingVariable::PlayerEvent(session, query_id, event) => self.player_event(session, query_id, event),
                 PendingVariable::Read(name, reply) => self.read_variable(name, reply),
                 PendingVariable::Write(source, name, value) => {
                     let result = self.try_write_variable(&source, &name, &value);

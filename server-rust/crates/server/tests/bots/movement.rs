@@ -578,6 +578,74 @@ fn resume_request(server: &str) -> impl Fn(Option<u32>) -> tokio_tungstenite::tu
 }
 
 #[tokio::test]
+async fn player_events_require_a_join_and_never_impersonate_the_room_api() {
+    use futures_util::{SinkExt, StreamExt};
+    use pb::{answer_message::Answer, client_to_server_message::Message as M};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let server = start().await;
+    let (_observer, mut observer) = bot(&server, RESUME_ROOM, "Observer", 300, 100).await;
+    let (socket, _) = tokio_tungstenite::connect_async(resume_request(&server)(None)).await.unwrap();
+    let (mut sink, stream) = socket.split();
+    let mut inbox = wa_bot::Inbox::spawn(stream);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomConnectedMessage(_))).then_some(())).await.unwrap();
+    let event = |id, name: &str| {
+        M::QueryMessage(pb::QueryMessage {
+            id,
+            query: Some(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+                name: name.into(),
+                ..Default::default()
+            })),
+        })
+    };
+    let frame = |nonce, message| {
+        Ws::Binary(
+            pb::FrontToPusherWebSocketMessage {
+                nonce,
+                message: Some(pb::ClientToServerMessage { message: Some(message) }),
+            }
+            .encode_to_vec()
+            .into(),
+        )
+    };
+    sink.send(frame(1, event(1, "before"))).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(1)).await.unwrap(), Answer::Error(_)));
+
+    // Pipeline Join and the next event without waiting for RoomJoined.
+    sink.feed(frame(
+        2,
+        M::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
+            position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
+            viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
+            name: "Alice".into(),
+            availability_status: 1,
+        }),
+    ))
+    .await
+    .unwrap();
+    sink.send(frame(3, event(2, "after"))).await.unwrap();
+    let sender = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Top(Top::RoomJoinedMessage(join)) => Some(join.current_user_id),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(2)).await.unwrap(), Answer::SendEventAnswer(_)));
+    for recipient in [&mut inbox, &mut observer] {
+        let first = recipient
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::ReceivedEventMessage(e)) => Some((e.name.clone(), e.sender_id)),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(first, ("after".into(), Some(sender)));
+    }
+}
+
+#[tokio::test]
 async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
     use futures_util::{SinkExt, StreamExt};
     use pb::client_to_server_message::Message as M;
