@@ -10,8 +10,10 @@ import {
     MATRIX_ADMIN_USER,
     MATRIX_API_URI,
     MATRIX_DOMAIN,
+    REDIS_HOST,
 } from "../enums/EnvironmentVariable";
 import type { RedisClient } from "./RedisClient";
+import { SharedMatrixAreas } from "./SharedMatrixAreas";
 import { updateAreaRoom } from "./MatrixAreaRooms";
 import { getRedisClient } from "./RedisClient";
 
@@ -35,7 +37,13 @@ type MatrixRequestConfig = InternalAxiosRequestConfig & {
     _matrixTokenRetried?: boolean;
 };
 
+type PowerLevels = { users?: Record<string, number>; users_default?: number };
+
 class MatrixProvider {
+    readonly sharedAreas =
+        REDIS_HOST !== undefined && MATRIX_DOMAIN && MATRIX_API_URI
+            ? new SharedMatrixAreas(MATRIX_DOMAIN, this)
+            : undefined;
     private accessToken: string | undefined;
     private accessTokenPromise: Promise<string> | undefined;
     private roomAreaFolderName = slugify("current visited room");
@@ -289,48 +297,70 @@ class MatrixProvider {
         }
     }
 
-    async promoteUserToModerator(userID: string, roomID: string): Promise<(() => Promise<void>) | undefined> {
+    private async readLevels(client: AxiosInstance, path: string): Promise<PowerLevels> {
+        const { data } = await client.get<PowerLevels>(path);
+        if (
+            !data ||
+            typeof data !== "object" ||
+            Array.isArray(data) ||
+            (data.users != null && (typeof data.users !== "object" || Array.isArray(data.users)))
+        ) {
+            throw new Error("Invalid Matrix power levels");
+        }
+        return data;
+    }
+
+    async preparePromotion(userID: string, roomID: string) {
         await this.ensureAdminRateLimitOverridden();
         const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
-        type PowerLevels = { users?: Record<string, number>; users_default?: number };
-        const readLevels = async (client: AxiosInstance): Promise<PowerLevels> => {
-            const { data } = await client.get<PowerLevels>(path);
-            if (
-                !data ||
-                typeof data !== "object" ||
-                Array.isArray(data) ||
-                (data.users != null && (typeof data.users !== "object" || Array.isArray(data.users)))
-            ) {
-                throw new Error("Invalid Matrix power levels");
-            }
-            return data;
-        };
         const client = await this.getAxios();
-        const data = await readLevels(client);
-        const previous = data.users?.[userID];
+        const data = await this.readLevels(client, path);
+        const previous = data.users?.[userID] ?? null;
         if ((previous ?? data.users_default ?? 0) >= 50) return undefined;
-        try {
-            await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
-        } catch (error) {
-            if (!axios.isAxiosError(error)) throw error;
-            const status = error.response?.status;
-            if (status && status < 500 && status !== 408) throw error;
-            // The server may have committed the PUT before the connection failed.
-            console.warn("Matrix promotion outcome unknown, retaining the previous power level");
-        }
-
-        return async () => {
-            const current = await this.getAxios();
-            const levels = await readLevels(current);
-            if (levels.users?.[userID] !== 50) return;
-            const users = { ...levels.users };
-            if (previous === undefined) {
-                delete users[userID];
-            } else {
-                users[userID] = previous;
-            }
-            await current.put(path, { ...levels, users });
+        return {
+            previous,
+            apply: async () => {
+                try {
+                    await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
+                } catch (error) {
+                    if (!axios.isAxiosError(error)) throw error;
+                    const status = error.response?.status;
+                    if (status && status < 500 && status !== 408) throw error;
+                    console.warn("Matrix promotion outcome unknown, retaining the previous power level");
+                }
+            },
         };
+    }
+
+    async promoteUserToModerator(userID: string, roomID: string): Promise<(() => Promise<void>) | undefined> {
+        const promotion = await this.preparePromotion(userID, roomID);
+        if (!promotion) return undefined;
+        await promotion.apply();
+        return () => this.restorePower(userID, roomID, promotion.previous);
+    }
+
+    async restorePower(userID: string, roomID: string, previous: number | null, check?: () => Promise<void>) {
+        await this.ensureAdminRateLimitOverridden();
+        const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
+        const client = await this.getAxios();
+        const levels = await this.readLevels(client, path);
+        if (levels.users?.[userID] !== 50) return;
+        const users = { ...levels.users };
+        if (previous === null) {
+            delete users[userID];
+        } else {
+            users[userID] = previous;
+        }
+        await check?.();
+        await client.put(path, { ...levels, users });
+    }
+
+    async membershipState(userID: string, roomID: string) {
+        const client = await this.getAxios();
+        const member = await client.get<{ membership: string }>(
+            `_matrix/client/r0/rooms/${roomID}/state/m.room.member/${encodeURIComponent(userID)}`,
+        );
+        return member.data.membership;
     }
 
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
@@ -347,10 +377,7 @@ class MatrixProvider {
         );
         if (response.status === 403) {
             // Another tab may already have joined. A refusal alone does not establish membership.
-            const member = await axiosInstance.get<{ membership: string }>(
-                `${room}/state/m.room.member/${encodeURIComponent(userID)}`,
-            );
-            if (member.data.membership !== "join") {
+            if ((await this.membershipState(userID, roomID)) !== "join") {
                 throw new Error("Matrix room invitation refused");
             }
         }
@@ -529,9 +556,13 @@ class MatrixProvider {
     }
 
     async deleteRoom(roomID: string): Promise<void> {
-        await updateAreaRoom(roomID, async (members) => {
+        const remove = async () => {
             await this.kickAllUsersFromRoom(roomID);
             await this.kickUserFromRoom(ADMIN_CHAT_ID, roomID);
+        };
+        if (this.sharedAreas) return this.sharedAreas.deleteRoom(roomID, remove);
+        await updateAreaRoom(roomID, async (members) => {
+            await remove();
             members.clear();
         });
     }

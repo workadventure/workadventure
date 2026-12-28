@@ -84,6 +84,27 @@ async fn expire(room: &str, moderator: bool) {
         .unwrap();
 }
 
+// Optional peer running play/tests/pusher/SharedMatrixAreas.test.ts on the same disposable Redis.
+async fn typescript_tab(channel: &str, room: &str, action: &str) {
+    use redis::AsyncCommands;
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
+    let client = redis::Client::open(format!("redis://127.0.0.1:{port}")).unwrap();
+    let mut redis = client.get_multiplexed_async_connection().await.unwrap();
+    redis.rpush::<_, _, ()>(channel, json!({ "action": action, "room": room }).to_string()).await.unwrap();
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let answer: Option<String> = redis.lpop(format!("{channel}:ack"), None).await.unwrap();
+            if let Some(answer) = answer {
+                return answer;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("TypeScript peer did not respond");
+    assert_eq!(reply, action);
+}
+
 async fn exercise_membership(deployment: Deployment) {
     let replicated = !matches!(deployment, Deployment::Local);
     let port: u16 = std::env::var("WA_TEST_SYNAPSE_PORT").unwrap().parse().unwrap();
@@ -176,7 +197,11 @@ async fn exercise_membership(deployment: Deployment) {
         assert_eq!(power().await, 0);
         expire(&room, false).await;
     } else {
-        let third = if replicated {
+        let peer = std::env::var("WA_TEST_MATRIX_PEER").ok().filter(|_| replicated);
+        if let Some(channel) = &peer {
+            typescript_tab(channel, &room, "enter").await;
+        }
+        let third = if replicated && peer.is_none() {
             let mut admin = tab(&other, true).await;
             enter(&mut admin, &room).await;
             Some(admin)
@@ -188,6 +213,21 @@ async fn exercise_membership(deployment: Deployment) {
         // This answer travels through the same queue as the preceding leave.
         enter(&mut first, &barrier).await;
         assert!(joined().await, "the first exit removed the second tab");
+        if let Some(channel) = &peer {
+            assert_eq!(power().await, 50, "TypeScript moderator is still present");
+            typescript_tab(channel, &room, "leave").await;
+            assert_eq!(power().await, 0, "TypeScript must restore the Rust grant");
+            assert!(joined().await);
+            typescript_tab(channel, &room, "enter").await;
+            assert_eq!(power().await, 50, "TypeScript must grant moderation");
+            let mut admin = tab(&other, true).await;
+            enter(&mut admin, &room).await;
+            typescript_tab(channel, &room, "close").await;
+            assert_eq!(power().await, 50, "Rust moderator is still present");
+            admin.0.send(leave()).await.unwrap();
+            enter(&mut admin, &barrier).await;
+            admin.0.close().await;
+        }
         if let Some(mut admin) = third {
             assert_eq!(power().await, 50, "another moderator is still present");
             admin.0.send(leave()).await.unwrap();

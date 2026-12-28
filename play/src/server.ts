@@ -4,7 +4,8 @@ import * as Sentry from "@sentry/node";
 import { Server, ServerCredentials } from "@grpc/grpc-js";
 import { RoomApiService } from "@workadventure/messages/src/ts-proto-generated/room-api";
 import { setErrorHandler } from "@workadventure/shared-utils";
-import { runDrains } from "@workadventure/shared-utils";
+import { registerDrainableService, runDrains } from "@workadventure/shared-utils";
+import { matrixProvider } from "./pusher/services/MatrixProvider";
 import app from "./pusher/app";
 import {
     PUSHER_HTTP_PORT,
@@ -53,6 +54,15 @@ if (SENTRY_DSN != undefined) {
 
 (async () => {
     await app.init();
+    const areas = matrixProvider.sharedAreas;
+    if (areas) {
+        areas.start();
+        registerDrainableService({
+            name: "Matrix area cleanup",
+            drain: (timeoutMs) => areas.drain(timeoutMs),
+            stop: () => areas.stop(),
+        });
+    }
 
     await Promise.race([
         app

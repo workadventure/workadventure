@@ -21,7 +21,10 @@ function retryRestore(roomID: string, chatID: string, restore: () => Promise<voi
 /** One logical socket keeps its memberships across transport replacement. */
 export class ChatRoomAreas {
     private readonly run = pLimit(1);
-    private readonly invited = new Map<string, { chatID: string; moderator: boolean }>();
+    private readonly invited = new Map<
+        string,
+        { chatID: string; moderator: boolean } | { chatID: string; leave: () => Promise<void> }
+    >();
     private closed = false;
 
     enter(roomID: string, chatID: string, admin: boolean): Promise<void> {
@@ -33,6 +36,11 @@ export class ChatRoomAreas {
                 return;
             }
             await this.remove(roomID);
+            if (matrixProvider.sharedAreas) {
+                const leave = await matrixProvider.sharedAreas.enter(roomID, chatID, admin, () => this.closed);
+                this.invited.set(roomID, { chatID, leave });
+                return;
+            }
             await updateAreaRoom(roomID, async (members) => {
                 if (this.closed) {
                     throw new Error("Chat session closed");
@@ -82,6 +90,7 @@ export class ChatRoomAreas {
         const membership = this.invited.get(roomID);
         if (!membership) return;
         this.invited.delete(roomID);
+        if ("leave" in membership) return membership.leave();
         const { chatID, moderator } = membership;
         await updateAreaRoom(roomID, async (members) => {
             const presence = members.get(chatID);
