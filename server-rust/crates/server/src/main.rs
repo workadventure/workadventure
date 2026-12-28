@@ -147,6 +147,7 @@ async fn serve(config: Config) {
         stopping.observability.clone(),
         stopping.analytics.clone(),
         stopping.drain_recordings(),
+        stopping.redis.clone(),
         std::time::Duration::from_millis(drain_ms),
     )
     .await;
@@ -157,6 +158,7 @@ async fn drain_on_shutdown(
     observability: std::sync::Arc<wa_server::observability::Observability>,
     analytics: Option<std::sync::Arc<wa_server::analytics::Analytics>>,
     drain_recordings: impl Future<Output = ()>,
+    redis: std::sync::Arc<wa_server::redis_store::RedisStore>,
     drain_timeout: std::time::Duration,
 ) {
     let deadline = tokio::time::Instant::now() + drain_timeout;
@@ -172,9 +174,13 @@ async fn drain_on_shutdown(
             analytics.drain_until(analytics_deadline).await;
         }
     };
-    if tokio::time::timeout_at(deadline, async { tokio::join!(flush_telemetry, drain_analytics, drain_recordings) })
-        .await
-        .is_err()
+    if tokio::time::timeout_at(deadline, async {
+        tokio::join!(flush_telemetry, drain_analytics, drain_recordings);
+        // Redis writes run throughout shutdown. Include writes queued while other drains were active.
+        redis.drain().await;
+    })
+    .await
+    .is_err()
     {
         if !telemetry_finished {
             observability_task.abort();
@@ -274,6 +280,28 @@ mod shutdown_tests {
     }
 
     #[tokio::test]
+    async fn shutdown_waits_for_queued_writes_even_during_an_outage() {
+        use std::time::Duration;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = Config::load(Env::new(std::collections::HashMap::from([
+            ("SECRET_KEY".into(), "test".into()),
+            ("REDIS_HOST".into(), "127.0.0.1".into()),
+            ("REDIS_PORT".into(), listener.local_addr().unwrap().port().to_string()),
+        ])))
+        .unwrap();
+        let store = wa_server::redis_store::RedisStore::new(&config);
+        store.drain().await;
+        store.save_room_variable("room", "door", "true");
+        let observability = Arc::new(wa_server::observability::Observability::new(&config.raw, reqwest::Client::new()));
+        let limit = Duration::from_millis(100);
+        let started = tokio::time::Instant::now();
+        let draining =
+            drain_on_shutdown(tokio::spawn(async {}), observability, None, std::future::ready(()), store, limit);
+        tokio::time::timeout(Duration::from_secs(2), draining).await.expect("Redis must respect the shutdown deadline");
+        assert!(started.elapsed() >= limit, "shutdown dropped unacknowledged writes");
+    }
+
+    #[tokio::test]
     async fn telemetry_analytics_and_recordings_share_one_shutdown_deadline() {
         let requests = ShutdownRequests {
             telemetry_started: Arc::new(Notify::new()),
@@ -319,6 +347,7 @@ mod shutdown_tests {
             observability.clone(),
             Some(analytics),
             std::future::pending(),
+            wa_server::redis_store::RedisStore::new(&config),
             std::time::Duration::from_millis(500),
         ));
 

@@ -34,6 +34,7 @@ pub struct RedisStore {
     conn: Option<ConnectionManager>,
     pending: parking_lot::Mutex<Pending>,
     wake: tokio::sync::Notify,
+    drained: tokio::sync::Notify,
 }
 
 fn connection_info(config: &Config, db: Option<&str>) -> Option<redis::ConnectionInfo> {
@@ -81,6 +82,7 @@ impl RedisStore {
             conn,
             pending: parking_lot::Mutex::new(Pending::default()),
             wake: tokio::sync::Notify::new(),
+            drained: tokio::sync::Notify::new(),
         });
         if store.conn.is_some() {
             tokio::spawn(writer(store.clone()));
@@ -166,6 +168,18 @@ impl RedisStore {
                 tracing::warn!("could not remove expired player variables");
             }
         });
+    }
+
+    /// The writer keeps fields pending until Redis acknowledges their latest value.
+    /// Shutdown supplies the deadline, including when Redis remains unavailable.
+    pub async fn drain(&self) {
+        loop {
+            let drained = self.drained.notified();
+            if self.pending.lock().is_empty() {
+                return;
+            }
+            drained.await;
+        }
     }
 
     fn queue(&self, key: &str, field: &str, write: Write) {
@@ -272,6 +286,9 @@ async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: 
         // Unless it changed meanwhile: then the newer one goes next round.
         if p.get(&(key.clone(), field.clone())) == Some(&write) {
             p.remove(&(key, field));
+            if p.is_empty() {
+                store.drained.notify_waiters();
+            }
         }
     }
     true
@@ -317,19 +334,9 @@ mod tests {
     }
 
     async fn drain(store: &RedisStore) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                {
-                    let pending = store.pending.lock();
-                    if pending.is_empty() {
-                        break;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("Redis did not acknowledge queued writes");
+        tokio::time::timeout(Duration::from_secs(5), store.drain())
+            .await
+            .expect("Redis did not acknowledge queued writes");
     }
 
     #[tokio::test]
@@ -399,6 +406,7 @@ mod tests {
             conn: None,
             pending: parking_lot::Mutex::new(Pending::default()),
             wake: tokio::sync::Notify::new(),
+            drained: tokio::sync::Notify::new(),
         };
         store.save_room_variable("room", "k", "v");
         store.save_player_variable("player", "k", None);
