@@ -607,31 +607,38 @@ class LocalUserStore {
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
         const prefix = userProperties + "_" + context + "__|__";
-        const now = Date.now();
         const result = new Map<string, PlayerVariable>();
         // Snapshot keys so deleting an expired entry cannot skip the following room override.
         for (const key of Object.keys(localStorage)) {
             if (!key.startsWith(prefix)) continue;
-            const stored = localStorage.getItem(key);
-            if (!stored) continue;
-            const [expiry, visibility, ...encoded] = stored.split(":");
-            if (visibility !== "0" && visibility !== "1") continue;
-            if (expiry !== "") {
-                const deadline = Number(expiry);
-                if (!Number.isFinite(deadline)) continue;
-                if (deadline <= now) {
-                    localStorage.removeItem(key);
-                    continue;
-                }
-            }
-            try {
-                const value: unknown = JSON.parse(encoded.join(":"));
-                result.set(key.slice(prefix.length), { value, isPublic: visibility === "1" });
-            } catch {
-                console.warn("Ignoring an invalid player variable in local storage");
-            }
+            const name = key.slice(prefix.length);
+            const variable = this.getUserProperty(name, context);
+            if (variable) result.set(name, variable);
         }
         return result;
+    }
+
+    getUserProperty(name: string, context: string): PlayerVariable | undefined {
+        const key = userProperties + "_" + context + "__|__" + name;
+        const stored = localStorage.getItem(key);
+        if (!stored) return undefined;
+        const [expiry, visibility, ...encoded] = stored.split(":");
+        if (visibility !== "0" && visibility !== "1") return undefined;
+        if (expiry !== "") {
+            const deadline = Number(expiry);
+            if (!Number.isFinite(deadline)) return undefined;
+            if (deadline <= Date.now()) {
+                localStorage.removeItem(key);
+                return undefined;
+            }
+        }
+        try {
+            const value: unknown = JSON.parse(encoded.join(":"));
+            return { value, isPublic: visibility === "1" };
+        } catch {
+            console.warn("Ignoring an invalid player variable in local storage");
+            return undefined;
+        }
     }
 
     setUserProperty(

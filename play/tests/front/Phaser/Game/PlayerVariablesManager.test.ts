@@ -152,6 +152,54 @@ describe("player variable scopes", () => {
         ]);
     });
 
+    it.each([8, undefined])(
+        "refreshes a hidden persisted world value of %s before revealing it in both tabs",
+        (value) => {
+            localUserStore.setUserProperty("badge", 7, "world", true, undefined);
+            localUserStore.setUserProperty("badge", 3, "room", true, undefined);
+            const author = join("world");
+            const sibling = join("world");
+            author.setVariableFromApp("badge", value, { scope: "world", public: false });
+            expect(sibling.variables.get("badge")).toBe(3);
+            emitPlayerSetVariable.mockClear();
+
+            author.setVariableFromApp("badge", undefined, { scope: "room" });
+            sibling.updateVariable({
+                name: "badge",
+                value: "",
+                scope: 0,
+                public: false,
+                persist: true,
+                ttl: undefined,
+            });
+            expect(author.variables.get("badge")).toBe(value);
+            expect(sibling.variables.get("badge")).toBe(value);
+            expect(emitPlayerSetVariable.mock.calls.some(([event]) => event.public)).toBe(false);
+        },
+    );
+
+    it("does not republish a world value that expired behind a room override", () => {
+        localUserStore.setUserProperty("badge", 7, "world", true, undefined);
+        localUserStore.setUserProperty("badge", 3, "room", true, undefined);
+        const player = join("world");
+        localUserStore.setUserProperty("badge", 7, "world", true, Date.now() - 1);
+        emitPlayerSetVariable.mockClear();
+
+        player.setVariableFromApp("badge", undefined, { scope: "room" });
+        expect(player.variables.get("badge")).toBeUndefined();
+        expect(emitPlayerSetVariable.mock.calls.some(([event]) => event.public)).toBe(false);
+    });
+
+    it("keeps a transient world fallback local when another guest tab changes storage", () => {
+        localUserStore.setUserProperty("badge", 3, "room", true, undefined);
+        const author = join("world");
+        const sibling = join("world");
+        sibling.setVariableFromApp("badge", 9, { scope: "world", persist: false });
+        author.setVariableFromApp("badge", 8, { scope: "world" });
+        sibling.setVariableFromApp("badge", undefined, { scope: "room" });
+        expect(sibling.variables.get("badge")).toBe(9);
+    });
+
     it("accepts the authenticated owner's correction without writing it back", () => {
         vi.spyOn(localUserStore, "isLogged").mockReturnValue(true);
         const player = join("world");

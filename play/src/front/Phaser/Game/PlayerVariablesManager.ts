@@ -10,7 +10,10 @@ import type { PlayerVariable } from "../../Connection/LocalUserStore";
  * Stores variables and provides a bridge between scripts and the pusher server.
  */
 export class PlayerVariablesManager {
-    private readonly guest?: { room: Map<string, PlayerVariable>; world: Map<string, PlayerVariable> };
+    private readonly guest?: {
+        room: Map<string, PlayerVariable>;
+        worldOverrides: Map<string, PlayerVariable | undefined>;
+    };
 
     constructor(
         private roomConnection: Pick<RoomConnection, "emitPlayerSetVariable">,
@@ -21,7 +24,7 @@ export class PlayerVariablesManager {
         if (!localUserStore.isLogged()) {
             const room = localUserStore.getAllUserProperties(roomId);
             const world = worldId ? localUserStore.getAllUserProperties(worldId) : new Map<string, PlayerVariable>();
-            this.guest = { room, world };
+            this.guest = { room, worldOverrides: new Map() };
             // Resolve both scopes before broadcasting anything, including on reconnect.
             for (const [key, variable] of new Map([...world, ...room])) {
                 this._variables.set(key, variable.value);
@@ -44,9 +47,15 @@ export class PlayerVariablesManager {
         let effective = value;
         if (this.guest) {
             const world = event.scope === "world" ? this.worldId : undefined;
-            const scope = world ? this.guest.world : this.guest.room;
-            if (value === undefined) scope.delete(key);
-            else scope.set(key, { value, isPublic: event.public });
+            const variable = value === undefined ? undefined : { value, isPublic: event.public };
+            if (world) {
+                if (event.persist) this.guest.worldOverrides.delete(key);
+                else this.guest.worldOverrides.set(key, variable);
+            } else if (variable) {
+                this.guest.room.set(key, variable);
+            } else {
+                this.guest.room.delete(key);
+            }
             if (event.persist) {
                 const expire = event.ttl === undefined ? undefined : Date.now() + event.ttl * 1000;
                 localUserStore.setUserProperty(key, value, world || this.roomId, event.public, expire);
@@ -58,7 +67,7 @@ export class PlayerVariablesManager {
             }
             if (event.scope === "room" && value === undefined && this.worldId) {
                 // Replace a stale public world value before removing the room override.
-                const fallback = this.guest.world.get(key);
+                const fallback = this.worldFallback(key);
                 effective = fallback?.value;
                 if (source && fallback) iframeListener.correctPlayerVariable(source, key, effective);
                 this.publishWorldFallback(key, fallback);
@@ -68,6 +77,12 @@ export class PlayerVariablesManager {
         // A visibility, scope or TTL change must reach the server even for an identical value.
         this.roomConnection.emitPlayerSetVariable(event);
         this.applyValue(key, effective, source);
+    }
+
+    private worldFallback(key: string): PlayerVariable | undefined {
+        // A hidden write in another tab changes storage without sending a room message.
+        if (this.guest?.worldOverrides.has(key)) return this.guest.worldOverrides.get(key);
+        return this.worldId ? localUserStore.getUserProperty(key, this.worldId) : undefined;
     }
 
     private publishWorldFallback(key: string, fallback: PlayerVariable | undefined): void {
@@ -91,19 +106,24 @@ export class PlayerVariablesManager {
         const value = RoomConnection.unserializeVariable(setVariable.value);
         if (this.guest && setVariable.persist) {
             // Guest tabs receive raw writes. Authenticated tabs receive the server's resolved value.
-            const world = this.worldId && setVariable.scope === SetPlayerVariableMessage_Scope.WORLD;
-            const scope = world ? this.guest.world : this.guest.room;
-            if (value === undefined) {
-                const removed = scope.delete(key);
-                if (removed && !world && this.worldId) {
-                    // On restore only the room override reached the server. Reveal this tab's own fallback.
-                    this.publishWorldFallback(key, this.guest.world.get(key));
+            const variable = value === undefined ? undefined : { value, isPublic: setVariable.public };
+            if (this.worldId && setVariable.scope === SetPlayerVariableMessage_Scope.WORLD) {
+                // A connected guest outside this storage context can also send a world value.
+                if (variable && !localUserStore.getUserProperty(key, this.worldId)) {
+                    this.guest.worldOverrides.set(key, variable);
+                } else {
+                    this.guest.worldOverrides.delete(key);
                 }
+                this.applyValue(key, (this.guest.room.get(key) ?? variable)?.value, null);
+            } else if (variable) {
+                this.guest.room.set(key, variable);
+                this.applyValue(key, value, null);
             } else {
-                scope.set(key, { value, isPublic: setVariable.public });
+                const removed = this.guest.room.delete(key);
+                const fallback = this.worldFallback(key);
+                if (removed && this.worldId) this.publishWorldFallback(key, fallback);
+                this.applyValue(key, fallback?.value, null);
             }
-            const effective = this.guest.room.get(key) ?? this.guest.world.get(key);
-            this.applyValue(key, effective?.value, null);
             return;
         }
         this.applyValue(key, value, null);
