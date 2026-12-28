@@ -508,6 +508,15 @@ async fn an_upload_without_editor_access_is_refused_to_its_sender_only_and_write
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
+    rejected_area_edit_has_no_side_effects(false).await;
+}
+
+#[tokio::test]
+async fn an_invalid_area_edit_neither_calls_its_resource_url_nor_copies_files() {
+    rejected_area_edit_has_no_side_effects(true).await;
+}
+
+async fn rejected_area_edit_has_no_side_effects(can_edit: bool) {
     use pb::edit_map_message::Message as E;
 
     let calls = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
@@ -527,7 +536,7 @@ async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
         axum::serve(listener, app).await.unwrap();
     });
 
-    let dir = std::env::temp_dir().join(format!("wa-rust-area-rights-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wa-rust-area-rights-{}", uuid::Uuid::new_v4()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::create_dir_all(dir.join("private/files")).unwrap();
@@ -541,7 +550,7 @@ async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_MAP_EDITOR", "true"),
-        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", if can_edit { "true" } else { "false" }),
         ("WHITELISTED_RESOURCE_URLS", &resource_base),
     ])
     .await;
@@ -561,11 +570,11 @@ async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
         "link": "http://maps.test/private/files/doc-original.pdf",
         "newTab": true
     });
-    let area = pb::CreateAreaMessage {
-        id: "unauthorized-area".into(),
-        properties: vec![wa_server::wire::json_to(&property), wa_server::wire::json_to(&copied_file)],
-        ..Default::default()
-    };
+    let mut properties = vec![wa_server::wire::json_to(&property), wa_server::wire::json_to(&copied_file)];
+    if can_edit {
+        properties.push(wa_server::wire::json_to(&serde_json::json!({"id":"invalid","type":"unknownProperty"})));
+    }
+    let area = pb::CreateAreaMessage { id: "rejected-area".into(), properties, ..Default::default() };
 
     alice.send(edit("cmd-denied-area", E::CreateAreaMessage(area))).await.unwrap();
     let reason = inbox
@@ -579,9 +588,15 @@ async fn an_unauthorized_area_edit_does_not_call_its_resource_url() {
         })
         .await
         .unwrap();
-    assert!(reason.contains("not allowed to edit the map"), "{reason}");
-    assert!(calls.lock().is_empty(), "external resource calls: {:?}", *calls.lock());
-    assert!(!dir.join("private/files/doc-copy.pdf").exists());
+    if can_edit {
+        assert!(reason.contains("properties"), "{reason}");
+    } else {
+        assert!(reason.contains("not allowed to edit the map"), "{reason}");
+    }
+    let copied = dir.join("private/files/doc-copy.pdf").exists();
+    let requests = calls.lock().clone();
+    assert!(!copied && requests.is_empty(), "file copied: {copied}, external requests: {requests:?}");
+    assert!(replay_edits(&server, "http://play.test/~/maps/t.wam", None).await.is_empty());
 
     alice.close().await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -1800,7 +1815,8 @@ async fn a_copied_area_gets_its_own_uploaded_file() {
     };
     let mut expected = Vec::new();
     for (id, message) in [
-        ("desk", E::CreateEntityMessage(entity)),
+        ("desk", E::CreateEntityMessage(entity.clone())),
+        ("duplicate", E::CreateEntityMessage(pb::CreateEntityMessage { properties: vec![file("ignored")], ..entity })),
         ("attach", E::ModifyEntityMessage(modify)),
         ("add", E::ModifyAreaMessage(update)),
     ] {
@@ -1820,6 +1836,7 @@ async fn a_copied_area_gets_its_own_uploaded_file() {
         assert_eq!(wa_server::wire::json_from(&properties[0])["link"], format!("http://maps.test/{path}"));
         assert_eq!(std::fs::read(dir.join(&path)).unwrap(), b"pdf");
     }
+    assert!(!dir.join("private/files/report-ignored.pdf").exists());
     assert_eq!(replay_edits(&server, "http://play.test/~/maps/c.wam", Some("cmd-copy")).await, expected);
     assert_eq!(std::fs::read(dir.join("private/files/report-attached.pdf")).unwrap(), b"pdf");
     let _ = std::fs::remove_dir_all(dir);

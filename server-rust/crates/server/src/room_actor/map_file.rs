@@ -258,7 +258,7 @@ impl MapFile {
         let Some(wam) = self.wam.as_ref() else {
             return Some("This map cannot be edited".into());
         };
-        wam.authorize(&edit, editor).err()
+        wam.preflight(&command.id, edit, editor).err()
     }
 
     /// Starts the I/O of an editor command (MapStorageServer.handleEditMapCommandWithKeyMessage), or applies it
@@ -315,7 +315,12 @@ impl MapFile {
         // area or entity first. A copy gets its own chat room and its own copy of an uploaded file.
         let created = match command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()) {
             Some(M::CreateAreaMessage(m)) => Some((true, &m.properties)),
-            Some(M::CreateEntityMessage(m)) => Some((false, &m.properties)),
+            // Wam ignores an existing entity ID. Its attachments must stay untouched too.
+            Some(M::CreateEntityMessage(m))
+                if self.wam.as_ref().is_some_and(|wam| wam.entity_properties(&m.id).is_none()) =>
+            {
+                Some((false, &m.properties))
+            }
             _ => None,
         };
         if let Some((area, properties)) = created

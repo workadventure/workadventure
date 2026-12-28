@@ -841,6 +841,14 @@ They release the lock before notifying rooms and running up to ten cleanup reque
 concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the
 HTTP response does not cancel an accepted deletion.
 
+Before running attachment or resource hooks, TypeScript validates the incoming
+property list as a batch. Rust checks permissions and previews edits that can run
+hooks against a copy of the WAM. Both implementations skip file copies for
+duplicate entity IDs. Rust validates the resulting map again after hooks run.
+See `an_invalid_area_edit_neither_calls_its_resource_url_nor_copies_files`,
+`a_copied_area_gets_its_own_uploaded_file` and the invalid property batch tests
+in `map-storage/src/tests/MapStorageServer.test.ts`.
+
 Rust queues document and sound removals with the WAM revision that dropped them.
 After a successful save, it checks saved and pending WAMs in the same tenant for
 references in both areas and entities. A replacement upload cancels a pending

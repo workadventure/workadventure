@@ -437,18 +437,37 @@ impl Wam {
 
     /// Applies an editor command, with map-storage's rights. A refused or invalid command changes nothing.
     pub fn apply(&mut self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
+        self.authorize(&edit, editor)?;
         let before = self.doc.clone();
-        let result = self.apply_inner(command_id, edit, editor).and_then(|applied| {
-            self.check()?;
-            Ok(applied)
-        });
+        let result = self.apply_authorized(command_id, edit);
         if result.is_err() {
             self.doc = before;
         }
         result
     }
 
-    /// Check permissions and area ID conflicts before any external property hooks run.
+    /// Check the proposed WAM before a hook can touch an external resource.
+    /// The final apply checks the hook's output as well.
+    pub fn preflight(&self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<(), String> {
+        self.authorize(&edit, editor)?;
+        match edit {
+            Edit::CreateArea(ref data) | Edit::CreateEntity { entity: ref data, .. }
+                if data.get("properties").and_then(Value::as_array).is_none_or(Vec::is_empty) =>
+            {
+                Ok(())
+            }
+            Edit::CreateArea(_)
+            | Edit::CreateEntity { .. }
+            | Edit::DeleteArea(_)
+            | Edit::DeleteCustomEntity(_)
+            | Edit::ModifyArea { properties: Some(_), .. }
+            | Edit::ModifyEntity { properties: Some(_), .. } => {
+                self.clone().apply_authorized(command_id, edit).map(|_| ())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn authorize(&self, edit: &Edit, editor: Editor<'_>) -> Result<(), String> {
         let refused = || Err(format!("User {} is not allowed to edit the map", editor.uuid));
         match edit {
@@ -509,8 +528,7 @@ impl Wam {
         }
     }
 
-    fn apply_inner(&mut self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
-        self.authorize(&edit, editor)?;
+    fn apply_authorized(&mut self, command_id: &str, edit: Edit) -> Result<Applied, String> {
         let mut applied = Applied::default();
         match edit {
             Edit::CreateArea(mut area) => {
@@ -542,6 +560,7 @@ impl Wam {
             Edit::Metadata { fields, tags } => self.apply_metadata(fields, tags),
         }
         self.doc.insert("lastCommandId".into(), command_id.into());
+        self.check()?;
         Ok(applied)
     }
 
