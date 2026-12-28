@@ -113,6 +113,37 @@ function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    it("closes an invitation on both remote tabs only when its sending tab leaves", async () => {
+        const room = await createWorld();
+        const sender = await room.join(
+            createMockUserSocket().socket,
+            createJoinRoomMessage("alice", 5000, 100, "sender"),
+        );
+        const sibling = await room.join(
+            createMockUserSocket().socket,
+            createJoinRoomMessage("alice", 9000, 100, "other"),
+        );
+        const first = createMockUserSocket();
+        const second = createMockUserSocket();
+        const bob = await room.join(first.socket, createJoinRoomMessage("bob", 100, 100, "first"));
+        const other = await room.join(second.socket, createJoinRoomMessage("bob", 2000, 100, "second"));
+        for (const user of [sender, sibling, bob, other]) flushPendingMessages(user);
+        const invitationId = room.meetingInvitations.create(sender, "bob", room.getUsersByUuid("bob"));
+        expect(invitationId).toBeDefined();
+        room.leave(sibling);
+        for (const socket of [first, second])
+            expect(getWrittenMessageCases(socket)).not.toContain("meetingInvitationRequestClosedMessage");
+        room.leave(sender);
+        for (const socket of [first, second]) {
+            expect(socket.write.mock.calls.map((call): unknown => call[0])).toContainEqual({
+                message: {
+                    $case: "meetingInvitationRequestClosedMessage",
+                    meetingInvitationRequestClosedMessage: { invitationId },
+                },
+            });
+        }
+    });
+
     it("cancels a follow request once per confirmed and pending player", async () => {
         const world = await createWorld();
         const leader = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));

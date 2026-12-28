@@ -384,6 +384,12 @@ export class GameRoom implements BrothersFinder {
         }
 
         this.users.delete(user.id);
+        for (const [recipientId, invitationId] of this.meetingInvitations.leave(user)) {
+            this.users.get(recipientId)?.write({
+                $case: "meetingInvitationRequestClosedMessage",
+                meetingInvitationRequestClosedMessage: { invitationId },
+            });
+        }
 
         const set = this.usersByUuid.get(user.uuid);
         if (set !== undefined) {

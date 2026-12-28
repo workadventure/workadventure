@@ -25,6 +25,19 @@ describe("meeting invitations", () => {
         expect(invites.respond(sibling, senders, { ...response, invitationId: next })).toBeUndefined();
     });
 
+    it("closes only current invitations from the departing tab and forgets departed recipients", () => {
+        const invites = new MeetingInvitations();
+        const first = invites.create(alice, "bob", tabs);
+        const other = { ...alice, id: 4 };
+        const next = invites.create(other, "bob", new Set([bob]));
+        expect(invites.leave(alice)).toEqual(new Map([[sibling.id, first]]));
+        expect(invites.respond(bob, new Set([other]), response)?.id).toBe(next);
+        invites.create(other, "bob", tabs);
+        invites.leave(bob);
+        invites.leave(sibling);
+        expect(invites.leave(other).size).toBe(0);
+    });
+
     it("keeps the quota across tabs and clears it only for a valid acceptance", () => {
         const invites = new MeetingInvitations();
         for (let i = 0; i < 3; i++) expect(invites.create(alice, "bob", tabs)).toBeDefined();
