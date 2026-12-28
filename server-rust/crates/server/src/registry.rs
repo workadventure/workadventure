@@ -19,15 +19,20 @@ impl<C> ActorRegistry<C> {
         Self { map: DashMap::new() }
     }
 
+    // A session can still hold a sender after the actor has dropped its receiver.
+    fn live_sender(handle: &mpsc::WeakSender<C>) -> Option<mpsc::Sender<C>> {
+        handle.upgrade().filter(|tx| !tx.is_closed())
+    }
+
     /// The actor for `key`, spawned by `spawn` if there is none alive. `spawn` runs under the shard lock: it
     /// must only create the channel and spawn the task.
     pub fn get_or_spawn(&self, key: &str, spawn: impl FnOnce() -> mpsc::Sender<C>) -> mpsc::Sender<C> {
-        if let Some(tx) = self.map.get(key).and_then(|w| w.upgrade()) {
+        if let Some(tx) = self.get(key) {
             return tx;
         }
         match self.map.entry(key.to_owned()) {
             Entry::Occupied(mut e) => {
-                if let Some(tx) = e.get().upgrade() {
+                if let Some(tx) = Self::live_sender(e.get()) {
                     return tx;
                 }
                 let tx = spawn();
@@ -43,12 +48,12 @@ impl<C> ActorRegistry<C> {
     }
 
     pub fn get(&self, key: &str) -> Option<mpsc::Sender<C>> {
-        self.map.get(key).and_then(|w| w.upgrade())
+        self.map.get(key).and_then(|w| Self::live_sender(&w))
     }
 
     /// Called by an actor that stopped: forgets its entry unless a successor already took it.
     pub fn forget_dead(&self, key: &str) {
-        self.map.remove_if(key, |_, w| w.upgrade().is_none());
+        self.map.remove_if(key, |_, w| Self::live_sender(w).is_none());
     }
 
     /// Every actor alive now. The handles are collected first: no shard lock outlives this call.
@@ -57,11 +62,19 @@ impl<C> ActorRegistry<C> {
     }
 
     pub fn live_with_prefix(&self, prefix: &str) -> Vec<mpsc::Sender<C>> {
-        self.map.iter().filter(|entry| entry.key().starts_with(prefix)).filter_map(|e| e.value().upgrade()).collect()
+        self.map
+            .iter()
+            .filter(|entry| entry.key().starts_with(prefix))
+            .filter_map(|e| Self::live_sender(e.value()))
+            .collect()
     }
 
     pub(crate) fn live_keys(&self) -> Vec<String> {
-        self.map.iter().filter(|entry| entry.value().strong_count() > 0).map(|entry| entry.key().clone()).collect()
+        self.map
+            .iter()
+            .filter(|entry| Self::live_sender(entry.value()).is_some())
+            .map(|entry| entry.key().clone())
+            .collect()
     }
 
     pub fn count(&self) -> usize {
@@ -101,6 +114,25 @@ mod tests {
         let senders: Vec<_> = futures_util::future::join_all(handles).await.into_iter().map(Result::unwrap).collect();
         assert_eq!(spawned.load(Ordering::SeqCst), 1);
         drop(senders);
+    }
+
+    #[test]
+    fn a_closed_mailbox_is_replaced_even_while_a_session_holds_the_sender() {
+        let reg = ActorRegistry::<u32>::new();
+        let (tx, rx) = mpsc::channel(1);
+        let stale = reg.get_or_spawn("room", || tx);
+        drop(rx);
+        assert!(stale.is_closed());
+        assert!(reg.get("room").is_none());
+        assert!(reg.live().is_empty());
+        assert!(reg.live_keys().is_empty());
+
+        let (tx, mut rx) = mpsc::channel(1);
+        let next = reg.get_or_spawn("room", || tx);
+        reg.forget_dead("room");
+        assert!(reg.get("room").unwrap().same_channel(&next));
+        next.try_send(42).unwrap();
+        assert_eq!(rx.try_recv(), Ok(42));
     }
 
     #[test]

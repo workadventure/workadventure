@@ -866,6 +866,53 @@ async fn losing_the_room_during_join_ends_the_session() {
 }
 
 #[tokio::test]
+async fn losing_the_room_after_join_invalidates_a_retained_session() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("CLIENT_DISCONNECTION_RETENTION_MS", "60000")]).await;
+    // Forward the handshake to a real actor, then close the mailbox seen by the session.
+    let actor = wa_server::room_actor::get_or_spawn(&state, "http://play.test/_/global/maps.test/other.json");
+    let (sender, mut mailbox) = tokio::sync::mpsc::channel(4);
+    let _room = state.rooms.get_or_spawn(RESUME_ROOM, || sender);
+    let request = resume_request(&server);
+    let (mut socket, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
+    let frame = pb::FrontToPusherWebSocketMessage {
+        nonce: 1,
+        message: Some(pb::ClientToServerMessage { message: Some(resume_join()) }),
+    };
+    socket.send(Ws::Binary(frame.encode_to_vec().into())).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        let last = loop {
+            tokio::select! {
+                cmd = mailbox.recv() => actor.send(cmd.unwrap()).await.unwrap(),
+                frame = socket.next() => {
+                    if let Ws::Binary(bytes) = frame.unwrap().unwrap() {
+                        let env = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
+                        if matches!(env.message.and_then(|m| m.message), Some(Top::RoomJoinedMessage(_))) {
+                            break env.nonce;
+                        }
+                    }
+                }
+            }
+        };
+        drop(socket);
+        assert!(state.sessions.contains_key(RESUME_ID));
+        drop(mailbox);
+        while state.sessions.contains_key(RESUME_ID) {
+            tokio::task::yield_now().await;
+        }
+        let (mut resumed, _) = tokio_tungstenite::connect_async(request(Some(last))).await.unwrap();
+        let Ws::Close(Some(close)) = resumed.next().await.unwrap().unwrap() else { panic!("expected refusal") };
+        assert_eq!(u16::from(close.code), 1008);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
     use futures_util::{SinkExt, StreamExt};
     use pb::client_to_server_message::Message as M;

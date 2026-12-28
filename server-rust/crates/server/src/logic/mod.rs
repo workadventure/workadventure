@@ -94,7 +94,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
                 logic.end_intervals("pusher_shutdown");
                 producer.take();
             }
-            _ = logic.room.closed(), if logic.membership == RoomMembership::Joining => {
+            _ = logic.room.closed() => {
                 session.end();
                 break;
             }
