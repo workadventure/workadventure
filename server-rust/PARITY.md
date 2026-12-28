@@ -393,7 +393,9 @@ closed mailbox while old senders still exist. See
 ### Variable updates during a room session
 
 Clients may queue room and area writes immediately after a join. Earlier writes
-are ignored. A map reload sends changed defaults and deletions to existing players
+are ignored. A Tiled default property without a value leaves the variable unset.
+An explicit JSON null reaches joining players and Room API readers as null.
+A map reload sends changed defaults and deletions to existing players
 and Room API subscribers. Players losing read access receive an empty value.
 Players gaining read access receive the current value. A permission-only change
 does not notify the Room API. The tests cover both explicit refreshes and
@@ -412,7 +414,11 @@ even when the JSON value stays equal. Only effective value changes notify other
 iframes. A guest script that optimistically sets a hidden world value or deletes
 a room override receives the effective value directly. Other guest tabs apply
 incoming persisted updates to their own room and world values before notifying
-scripts. The focused browser tests use jsdom and a mocked connection.
+scripts. When another tab removes a room override, each guest tab republishes
+its own public world value without persistence. A private fallback sends only a
+clear operation. The jsdom tests check emitted messages. The WebSocket test
+`guest_tabs_restore_their_own_public_world_values_after_a_shared_room_deletion`
+checks live observers and later join snapshots.
 
 For authenticated players, the room actor queues each persisted write to Redis
 once, in the same order it processes live updates. Each tab in that room keeps
@@ -507,6 +513,11 @@ the remaining fields. The affected key needs to be repaired before its writes ca
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
 Redis and LiveKit services on random loopback ports and supplies synthetic AWS credentials to
 the opt-in tests.
+
+A hash read includes local writes queued before or during the Redis request, even if
+the writer drains before the reader resumes. The server releases the per-read changes
+on completion or cancellation. This guarantee is local to one server process. See
+`a_suspended_hash_read_observes_writes_acknowledged_before_it_resumes`.
 
 A raw empty room variable deletes the Redis field. The JSON string `""` remains a stored value.
 Room API reads and subscriptions return an empty protobuf Value for deletion, an explicit
@@ -934,6 +945,8 @@ with HTTPS and no embedded credentials. Invalid settings stop startup.
   Local recording also requires a nonempty token, unlike the TypeScript presence check. Remote Admin decisions still use `canRecord`.
 - OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
   Desktop callbacks replace stale login, Matrix and logout parameters while preserving app state. A failed sign-in clears any previous code so Electron cannot mistake the error for success.
+  The Matrix desktop handoff uses its sealed loopback destination even if the browser's
+  `playUri` cookie is missing. A browser callback without a destination returns HTTP 400.
   Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
   With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
   `OPID_PROFILE_SCREEN_PROVIDER`, then `ADMIN_URL` with `/profile` appended. Local profiles use `/profile`.
