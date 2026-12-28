@@ -38,16 +38,70 @@ async fn enter((bot, inbox): &mut (Bot, Inbox), room: &str) {
 #[tokio::test]
 #[ignore = "requires disposable Synapse accounts from tools/check-services.sh"]
 async fn synapse_keeps_the_other_tab_until_its_last_area_exit() {
+    exercise_membership(Deployment::Local).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Redis and Synapse from tools/check-services.sh"]
+async fn synapse_keeps_tabs_on_other_replicas_until_the_final_exit() {
+    exercise_membership(Deployment::Replicated).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Redis and Synapse from tools/check-services.sh"]
+async fn synapse_recovers_expired_visits_without_new_area_events() {
+    exercise_membership(Deployment::Expired).await;
+}
+
+enum Deployment {
+    Local,
+    Replicated,
+    Expired,
+}
+
+// Advance only the fixture visits instead of waiting for their 90-second lifetime.
+async fn expire(room: &str, moderator: bool) {
+    use redis::AsyncCommands;
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
+    let client = redis::Client::open(format!("redis://127.0.0.1:{port}")).unwrap();
+    let mut redis = client.get_multiplexed_async_connection().await.unwrap();
+    let prefix = "wa:matrix:v1:{matrix.test}";
+    let key = format!("{prefix}:room:{room}");
+    let raw: String = redis.get(&key).await.unwrap();
+    let mut state: Value = serde_json::from_str(&raw).unwrap();
+    let tabs = state[ALICE]["tabs"].as_object_mut().unwrap();
+    assert_eq!(tabs.len(), if moderator { 2 } else { 1 });
+    let tab = tabs.values_mut().find(|tab| tab["moderator"] == moderator).unwrap();
+    tab["until"] = json!(0);
+    redis::pipe()
+        .atomic()
+        .set(&key, state.to_string())
+        .ignore()
+        .zadd(format!("{prefix}:due"), room, 0)
+        .ignore()
+        .query_async::<()>(&mut redis)
+        .await
+        .unwrap();
+}
+
+async fn exercise_membership(deployment: Deployment) {
+    let replicated = !matches!(deployment, Deployment::Local);
     let port: u16 = std::env::var("WA_TEST_SYNAPSE_PORT").unwrap().parse().unwrap();
     let base = format!("http://127.0.0.1:{port}");
-    let (server, _, state) = start_state(&[
+    let mut settings = vec![
         ("SECRET_KEY", "test"),
         ("MATRIX_DOMAIN", "matrix.test"),
-        ("MATRIX_API_URI", &base),
+        ("MATRIX_API_URI", base.as_str()),
         ("MATRIX_ADMIN_USER", "admin"),
         ("MATRIX_ADMIN_PASSWORD", "area-fixture"),
-    ])
-    .await;
+    ];
+    let redis_port;
+    if replicated {
+        redis_port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
+        settings.extend([("REDIS_HOST", "127.0.0.1"), ("REDIS_PORT", redis_port.as_str())]);
+    }
+    let (server, _, state) = start_state(&settings).await;
+    let other = if replicated { start_state(&settings).await.0 } else { server.clone() };
     let matrix = state.matrix.unwrap();
     let room = matrix.create_room_for_area().await.unwrap();
     let barrier = matrix.create_room_for_area().await.unwrap();
@@ -95,7 +149,7 @@ async fn synapse_keeps_the_other_tab_until_its_last_area_exit() {
     };
 
     let mut first = tab(&server, true).await;
-    let mut second = tab(&server, false).await;
+    let mut second = tab(&other, false).await;
     enter(&mut first, &room).await;
     client
         .post(format!("{api}/join/{room}"))
@@ -109,17 +163,41 @@ async fn synapse_keeps_the_other_tab_until_its_last_area_exit() {
     assert!(joined().await);
     assert_eq!(power().await, 50);
     enter(&mut second, &room).await;
-    first
-        .0
-        .send(Message::LeaveChatRoomAreaMessage(pb::LeaveChatRoomAreaMessage { room_id: room.clone() }))
+    if matches!(deployment, Deployment::Expired) {
+        expire(&room, true).await;
+        tokio::time::timeout(WAIT * 2, async {
+            while power().await == 50 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await
+            }
+        })
         .await
         .unwrap();
-    // This answer travels through the same queue as the preceding leave.
-    enter(&mut first, &barrier).await;
-    assert!(joined().await, "the first exit removed the second tab");
-    assert_eq!(power().await, 0, "the remaining tab is not a moderator");
-    second.0.close().await;
-    tokio::time::timeout(WAIT, async {
+        assert!(joined().await);
+        assert_eq!(power().await, 0);
+        expire(&room, false).await;
+    } else {
+        let third = if replicated {
+            let mut admin = tab(&other, true).await;
+            enter(&mut admin, &room).await;
+            Some(admin)
+        } else {
+            None
+        };
+        let leave = || Message::LeaveChatRoomAreaMessage(pb::LeaveChatRoomAreaMessage { room_id: room.clone() });
+        first.0.send(leave()).await.unwrap();
+        // This answer travels through the same queue as the preceding leave.
+        enter(&mut first, &barrier).await;
+        assert!(joined().await, "the first exit removed the second tab");
+        if let Some(mut admin) = third {
+            assert_eq!(power().await, 50, "another moderator is still present");
+            admin.0.send(leave()).await.unwrap();
+            enter(&mut admin, &barrier).await;
+            admin.0.close().await;
+        }
+        assert_eq!(power().await, 0, "the remaining tab is not a moderator");
+        second.0.close().await;
+    }
+    tokio::time::timeout(WAIT * 2, async {
         while joined().await {
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }

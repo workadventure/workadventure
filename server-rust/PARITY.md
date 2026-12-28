@@ -873,8 +873,8 @@ Concurrent callers share a Matrix admin setup attempt, including failures. The n
 can retry. Setup stops on a rejected password. For temporary login failures, Synapse's
 `retry_after_ms` takes precedence over the HTTP `Retry-After` delay in seconds.
 
-Area folder creation requires a 404 from the alias lookup. A 409 during creation triggers
-a fresh lookup. Area deletion removes joined, invited and knocking members, skips departed
+Area folder creation requires a 404 from the alias lookup. On a 400 or 409 during
+creation, both servers look up the alias again and require a room ID before continuing. Area deletion removes joined, invited and knocking members, skips departed
 and banned accounts, and keeps the admin until all removals succeed. A Matrix client
 limits concurrent removals to ten across deletions.
 
@@ -887,14 +887,26 @@ After an ambiguous promotion (a lost response, HTTP 408 or a server error), both
 servers retain the previous power level. Restoration rereads the room state and
 only replaces level 50. A different level set by an administrator is preserved.
 
-When the last moderator leaves and a regular tab stays, failed restores retry
-after one second, doubling the delay up to 30 seconds. Each retry checks that
-the same grant is still pending and no moderator has returned. Closing the last
-tab still triggers removal. The next entry retries any pending restore before
-inviting the account. A failed retry rejects entry. Recovery state lives in
-memory and is lost on restart.
-Tabs on different server replicas do not share these counts. The browser delegates
-the final leave to the server and ignores delayed invitations after leaving the area.
+In TypeScript and in Rust without Redis, counts and pending restores live in
+one process. When the last moderator leaves and a regular tab stays, failed
+restores retry after one second, doubling the delay up to 30 seconds. Each retry
+checks that the same grant is still pending and no moderator has returned.
+Closing the last tab still triggers removal. The next entry retries any pending
+restore before inviting the account. A failed retry rejects entry.
+
+Rust replicas configured with the same Redis database and Matrix domain share
+visits and pending restores under `wa:matrix:v1:{<domain>}`. A room lock lasts
+30 seconds and renews every 10 seconds. Each visit renews every 20 seconds
+and expires after 90 seconds on the Redis clock. Workers check for expired
+visits and pending cleanup every three seconds, including after a server
+restart if Redis retained the state. Admission requires Redis when configured.
+Redis data loss or an outage longer than the visit lifetime can disrupt active
+visits. Avoid splitting the same room across shared and process-local servers.
+
+The replicated Synapse tests exercise three tabs on two Rust servers and
+simulate a lost heartbeat by expiring fixture visits in Redis. The browser
+delegates the final leave to the server and ignores delayed invitations after
+leaving the area.
 
 The Rust bot test uses a Synapse fixture for refusal, re-entry and partial deletion.
 A separate HTTP check against Synapse 1.140.0 confirmed that inviting a joined user

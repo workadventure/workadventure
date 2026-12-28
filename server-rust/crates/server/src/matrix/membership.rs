@@ -1,5 +1,7 @@
 //! Synapse has one membership per account. Serialize changes per room because a
 //! power-level update replaces the whole room event, including other accounts.
+mod shared;
+
 use super::Matrix;
 use crate::session::Session;
 use serde_json::{Value, json};
@@ -31,18 +33,30 @@ struct Presence {
     grant: Option<Arc<TemporaryGrant>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TemporaryGrant {
     previous: Option<Value>,
 }
 
 pub(crate) struct Membership {
     pub(crate) user: String,
-    room: Arc<Room>,
-    moderator: bool,
+    source: Source,
+}
+
+enum Source {
+    Local { room: Arc<Room>, moderator: bool },
+    Shared(shared::Visit),
+}
+
+pub(super) fn start(matrix: &Arc<Matrix>) {
+    shared::start(matrix)
 }
 
 impl Matrix {
     pub async fn delete_room(&self, room: &str) -> Result<(), String> {
+        if self.shared_areas {
+            return shared::delete(self, room).await;
+        }
         let members = self.rooms.get(room);
         let mut users = members.lock().await;
         self.remove_all_members(room).await?;
@@ -50,7 +64,16 @@ impl Matrix {
         Ok(())
     }
 
-    pub(crate) async fn enter_area(&self, room: &str, user: String, session: &Session) -> Result<Membership, String> {
+    pub(crate) async fn enter_area(
+        self: &Arc<Self>,
+        room: &str,
+        user: String,
+        session: &Session,
+    ) -> Result<Membership, String> {
+        if self.shared_areas {
+            let visit = shared::enter(self, room, &user, session).await?;
+            return Ok(Membership { user, source: Source::Shared(visit) });
+        }
         let members = self.rooms.get(room);
         let mut users = members.lock().await;
         if session.is_disconnecting() {
@@ -85,15 +108,19 @@ impl Matrix {
             }
         }
         drop(users);
-        Ok(Membership { user, room: members, moderator })
+        Ok(Membership { user, source: Source::Local { room: members, moderator } })
     }
 
     pub(crate) async fn leave_area(self: &Arc<Self>, room: &str, member: Membership) {
-        let mut users = member.room.lock().await;
         let user = &member.user;
+        let (members, moderator) = match member.source {
+            Source::Shared(visit) => return shared::leave(self, room, user, visit).await,
+            Source::Local { room, moderator } => (room, moderator),
+        };
+        let mut users = members.lock().await;
         let Some(presence) = users.get_mut(user) else { return };
         presence.tabs -= 1;
-        if member.moderator {
+        if moderator {
             presence.moderators -= 1;
         }
         if presence.moderators == 0
@@ -103,8 +130,8 @@ impl Matrix {
                 Ok(()) => presence.grant = None,
                 Err(error) => {
                     tracing::warn!(%room, %error, "could not restore area permissions");
-                    if member.moderator && presence.tabs > 0 {
-                        self.retry_restore(room, &member, grant);
+                    if moderator && presence.tabs > 0 {
+                        self.retry_restore(room, &members, user, grant);
                     }
                 }
             }
@@ -119,12 +146,12 @@ impl Matrix {
         }
     }
 
-    fn retry_restore(self: &Arc<Self>, room: &str, member: &Membership, grant: &Arc<TemporaryGrant>) {
+    fn retry_restore(self: &Arc<Self>, room: &str, members: &Arc<Room>, user: &str, grant: &Arc<TemporaryGrant>) {
         let matrix = Arc::downgrade(self);
-        let users = Arc::downgrade(&member.room);
+        let users = Arc::downgrade(members);
         let grant = Arc::downgrade(grant);
         let room = room.to_owned();
-        let user = member.user.clone();
+        let user = user.to_owned();
         tokio::spawn(async move {
             let mut delay = 1;
             loop {
@@ -162,6 +189,12 @@ impl Matrix {
     }
 
     async fn grant_moderator(&self, room: &str, user: &str) -> Result<Option<Arc<TemporaryGrant>>, String> {
+        let Some((grant, levels)) = self.prepare_promotion(room, user).await? else { return Ok(None) };
+        self.put_promotion(room, &levels).await?;
+        Ok(Some(Arc::new(grant)))
+    }
+
+    async fn prepare_promotion(&self, room: &str, user: &str) -> Result<Option<(TemporaryGrant, Value)>, String> {
         let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
         let mut levels = self.power_levels(&path).await?;
         let previous = levels["users"].get(user).cloned();
@@ -169,14 +202,19 @@ impl Matrix {
             return Ok(None);
         }
         levels["users"][user] = json!(50);
-        if let Err(error) = self.call(reqwest::Method::PUT, &path, Some(&levels)).await {
+        Ok(Some((TemporaryGrant { previous }, levels)))
+    }
+
+    async fn put_promotion(&self, room: &str, levels: &Value) -> Result<(), String> {
+        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
+        if let Err(error) = self.call(reqwest::Method::PUT, &path, Some(levels)).await {
             if error.status.is_some_and(|status| status < 500 && status != 408) {
                 return Err(error.message);
             }
             // A lost response does not establish whether Synapse applied the promotion.
             tracing::warn!(%room, "Matrix promotion outcome unknown, retaining previous power level");
         }
-        Ok(Some(Arc::new(TemporaryGrant { previous })))
+        Ok(())
     }
 
     async fn restore_power(&self, room: &str, user: &str, grant: &TemporaryGrant) -> Result<(), String> {
@@ -251,7 +289,12 @@ mod tests {
             "alice".into(),
             Presence { tabs: 2, moderators: 1, grant: Some(TemporaryGrant { previous: Some(json!(15)) }.into()) },
         );
-        matrix.leave_area("!area:d", Membership { user: "alice".into(), room: room.clone(), moderator: true }).await;
+        matrix
+            .leave_area(
+                "!area:d",
+                Membership { user: "alice".into(), source: Source::Local { room: room.clone(), moderator: true } },
+            )
+            .await;
         for _ in 0..2 {
             let update = tokio::time::timeout(Duration::from_secs(4), writes.recv()).await.unwrap().unwrap();
             assert_eq!(update, json!({"users":{"alice":15,"bob":75}}));

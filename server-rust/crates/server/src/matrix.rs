@@ -56,6 +56,7 @@ type SetupAttempt = Arc<tokio::sync::OnceCell<Result<(), String>>>;
 
 pub struct Matrix {
     rooms: membership::Rooms,
+    shared_areas: bool,
     cleanup_slots: tokio::sync::Semaphore,
     /// MATRIX_API_URI, ending with exactly one `/`.
     api: String,
@@ -85,7 +86,8 @@ impl Matrix {
         if password.is_none() && configured_token.is_none() {
             return None;
         }
-        Some(Arc::new(Self {
+        let matrix = Arc::new(Self {
+            shared_areas: config.redis_host.is_some(),
             api: format!("{}/", get("MATRIX_API_URI")?.trim_end_matches('/')),
             domain: get("MATRIX_DOMAIN")?,
             user: get("MATRIX_ADMIN_USER")?,
@@ -98,7 +100,11 @@ impl Matrix {
             rooms: Default::default(),
             cleanup_slots: tokio::sync::Semaphore::new(10),
             folder: Default::default(),
-        }))
+        });
+        if matrix.shared_areas {
+            membership::start(&matrix);
+        }
+        Some(matrix)
     }
 
     /// `@<MATRIX_ADMIN_USER>:<MATRIX_DOMAIN>`.
@@ -277,7 +283,9 @@ impl Matrix {
                         match self.call(reqwest::Method::POST, "_matrix/client/r0/createRoom", Some(&body)).await {
                             Ok(created) => created,
                             // Another server may have registered the alias between lookup and creation.
-                            Err(error) if error.status == Some(409) => lookup().await.map_err(|e| e.message)?,
+                            Err(error) if matches!(error.status, Some(400 | 409)) => {
+                                lookup().await.map_err(|_| error.message)?
+                            }
                             Err(error) => return Err(error.message),
                         }
                     }
@@ -317,17 +325,18 @@ impl Matrix {
         let Err(error) = self.call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await else {
             return Ok(());
         };
-        if error.status == Some(403) {
-            // Another tab may have joined before this invitation.
-            let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
-            let member = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
-            if let Ok(state) = self.admin_call(reqwest::Method::GET, &member, None).await
-                && state["membership"] == "join"
-            {
-                return Ok(());
-            }
+        // Another tab may have joined before this invitation.
+        if error.status == Some(403) && self.membership_state(room, user).await.as_deref() == Some("join") {
+            return Ok(());
         }
         Err(error.message)
+    }
+
+    async fn membership_state(&self, room: &str, user: &str) -> Option<String> {
+        let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
+        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
+        let state = self.admin_call(reqwest::Method::GET, &path, None).await.ok()?;
+        state["membership"].as_str().map(str::to_owned)
     }
 
     pub async fn kick(&self, user: &str, room: &str) -> Result<(), String> {
@@ -602,27 +611,29 @@ mod tests {
     async fn folder_creation_requires_a_missing_alias_and_recovers_from_a_race() {
         use axum::http::StatusCode;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let calls = Arc::new(AtomicUsize::new(0));
-        let count = calls.clone();
-        let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
-            let step = count.fetch_add(1, Ordering::Relaxed);
-            async move {
-                let (status, body) = match (step, uri.path().ends_with("/createRoom")) {
-                    (0, false) => (StatusCode::SERVICE_UNAVAILABLE, json!({})),
-                    (1, false) => (StatusCode::NOT_FOUND, json!({"errcode":"M_NOT_FOUND"})),
-                    (2, true) => (StatusCode::CONFLICT, json!({"errcode":"M_ROOM_IN_USE"})),
-                    (3, false) => (StatusCode::OK, json!({"room_id":"!winner:d"})),
-                    _ => (StatusCode::BAD_REQUEST, json!({})),
-                };
-                (status, axum::Json(body))
-            }
-        }))
-        .await;
-        assert!(matrix.folder().await.unwrap_err().contains("503"));
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
-        assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        for conflict in [StatusCode::BAD_REQUEST, StatusCode::CONFLICT] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
+                let step = count.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    let (status, body) = match (step, uri.path().ends_with("/createRoom")) {
+                        (0, false) => (StatusCode::SERVICE_UNAVAILABLE, json!({})),
+                        (1, false) => (StatusCode::NOT_FOUND, json!({"errcode":"M_NOT_FOUND"})),
+                        (2, true) => (conflict, json!({"errcode":"M_ROOM_IN_USE"})),
+                        (3, false) => (StatusCode::OK, json!({"room_id":"!winner:d"})),
+                        _ => (StatusCode::BAD_REQUEST, json!({})),
+                    };
+                    (status, axum::Json(body))
+                }
+            }))
+            .await;
+            assert!(matrix.folder().await.unwrap_err().contains("503"));
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
+            assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
+            assert_eq!(calls.load(Ordering::Relaxed), 4);
+        }
     }
 
     #[tokio::test]
