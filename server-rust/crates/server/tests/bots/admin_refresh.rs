@@ -1022,9 +1022,13 @@ async fn the_debug_routes_of_the_back_answer_with_its_token() {
     let http = reqwest::Client::new();
     let dump = http.get(format!("{server}/dump?token=t")).send().await.unwrap().text().await.unwrap();
     assert!(dump.contains("\"name\":\"Alice\"") && dump.contains("\"roomUrl\""), "{dump}");
-    assert_eq!(http.get(format!("{server}/dump?token=no")).send().await.unwrap().status(), 401);
+    for query in ["token=no", "token=t&token=t", "token=t&token=no", "token=no&token=t"] {
+        assert_eq!(http.get(format!("{server}/dump?{query}")).send().await.unwrap().status(), 401);
+    }
     let close = |q: &str| http.post(format!("{server}/debug/close-space-connection?token=t{q}")).send();
+    assert_eq!(close("&token=t").await.unwrap().status(), 401);
     assert_eq!(close("").await.unwrap().status(), 400);
+    assert_eq!(close("&spaceName=one&spaceName=two").await.unwrap().status(), 400);
     assert_eq!(close("&spaceName=nowhere.none").await.unwrap().status(), 500);
 }
 
@@ -1409,12 +1413,64 @@ async fn map_deleted_clears_pending_refresh_load_and_triggers_queued_refresh() {
 }
 
 #[tokio::test]
+async fn debug_dump_tracks_space_membership_per_tab_without_exposing_session_data() {
+    use serde_json::{Value, json};
+    let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;
+    let room = "http://play.test/meeting";
+    let (mut alice, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let (bob, _) = bot(&server, room, "Bob", 500, 100).await;
+    let http = reqwest::Client::new();
+    let dump = async || {
+        let response = http.get(format!("{server}/dump?token=t")).send().await.unwrap();
+        assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
+        let rooms = response.json::<Value>().await.unwrap();
+        assert_eq!(rooms[0]["spacesComplete"], true);
+        let mut users = rooms[0]["users"].as_array().unwrap().clone();
+        users.sort_by_key(|u| u["name"].as_str().unwrap().to_owned());
+        assert_eq!(users.len(), 2);
+        for user in &users {
+            assert!(
+                user.as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "uuid" | "name" | "spaceUserId" | "spaces"))
+            );
+        }
+        users
+    };
+    for name in ["stage", "hall"] {
+        let query = alice.join_space(name, &[]).await.unwrap();
+        assert!(matches!(
+            inbox.expect(WAIT, answer_to(query)).await.unwrap(),
+            pb::answer_message::Answer::JoinSpaceAnswer(_)
+        ));
+    }
+    let users = dump().await;
+    assert_eq!(users[0]["spaceUserId"], alice.space_user_id());
+    assert_eq!(users[0]["spaces"], json!(["http://play.test.hall", "http://play.test.stage"]));
+    assert_eq!(users[1]["spaceUserId"], bob.space_user_id());
+    assert_eq!(users[1]["spaces"], json!([]));
+    let query = alice
+        .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "stage".into() }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        inbox.expect(WAIT, answer_to(query)).await.unwrap(),
+        pb::answer_message::Answer::LeaveSpaceAnswer(_)
+    ));
+    assert_eq!(dump().await[0]["spaces"], json!(["http://play.test.hall"]));
+}
+
+#[tokio::test]
 async fn global_admin_requests_share_one_deadline_across_full_room_mailboxes() {
     use serde_json::{Value, json};
     use wa_server::room_actor::RoomCmd;
     let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
     let room = "http://play.test/available";
     let (_player, mut inbox) = bot(&server, room, "Available", 100, 100).await;
+    let (full, _space_inbox) = tokio::sync::mpsc::channel(1);
+    let busy_space = state.spaces.get_or_spawn("busy", || full);
+    assert!(busy_space.try_send(wa_server::space_actor::SpaceCmd::Watch { id: "busy".into() }).is_ok());
     let mut stalled = Vec::new();
     for index in 0..3 {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -1440,6 +1496,8 @@ async fn global_admin_requests_share_one_deadline_across_full_room_mailboxes() {
     let users = users.unwrap().json::<Value>().await.unwrap();
     assert_eq!(users.as_array().unwrap().len(), 1);
     assert_eq!(users[0]["users"][0]["name"], "Available");
+    assert_eq!(users[0]["spacesComplete"], false);
+    assert_eq!(busy_space.capacity(), 0);
     let event = inbox
         .expect(WAIT, |m| match m {
             Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name == "notice" => Some(e.clone()),

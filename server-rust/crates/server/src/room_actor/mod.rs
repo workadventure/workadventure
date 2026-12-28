@@ -493,6 +493,7 @@ fn refuse(session: &Session, e: impl std::fmt::Display) {
 }
 
 pub struct WorldUser {
+    pub space_user_id: Option<String>,
     pub uuid: String,
     pub name: String,
     pub ip: String,

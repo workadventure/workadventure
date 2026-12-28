@@ -10,7 +10,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
+use crate::front::ScalarQuery;
 use crate::room_actor::RoomCmd;
+use crate::space_actor::SpaceCmd;
 use crate::{
     AppState,
     request_body::{Posted, type_error},
@@ -40,13 +42,13 @@ fn expected_admin_token(state: &AppState) -> Result<&str, Box<Response>> {
 }
 
 /// The back's DebugController token: `?token=` must be ADMIN_API_TOKEN.
-fn refused_query(state: &AppState, query: &Option<String>) -> Option<Response> {
+fn refused_query(state: &AppState, pairs: &[(String, String)]) -> Option<Response> {
     let expected = match expected_admin_token(state) {
         Ok(t) => t,
         Err(r) => return Some(*r),
     };
-    let pairs = crate::front::query_pairs(query.as_deref());
-    if !pairs.iter().any(|(k, v)| k == "token" && v == expected) {
+    let mut query = ScalarQuery::new(pairs);
+    if query.required("token") != expected || query.finish().is_err() {
         return Some((StatusCode::UNAUTHORIZED, "Invalid token sent!").into_response());
     }
     None
@@ -55,32 +57,55 @@ fn refused_query(state: &AppState, query: &Option<String>) -> Option<Response> {
 const ROOM_DEADLINE: Duration = Duration::from_secs(1);
 
 /// Waiting for capacity and receiving the answer share a single deadline across rooms.
-async fn room_snapshots<T>(state: &AppState, command: fn(oneshot::Sender<T>) -> RoomCmd) -> Vec<T> {
-    let deadline = Instant::now() + ROOM_DEADLINE;
-    let asks = state.rooms.live().into_iter().map(|room| async move {
+async fn snapshots<C, T>(
+    actors: Vec<tokio::sync::mpsc::Sender<C>>,
+    deadline: Instant,
+    command: fn(oneshot::Sender<T>) -> C,
+) -> Vec<T> {
+    let asks = actors.into_iter().map(|actor| async move {
         let (tx, rx) = oneshot::channel();
-        timeout_at(deadline, room.send(command(tx))).await.ok()?.ok()?;
+        timeout_at(deadline, actor.send(command(tx))).await.ok()?.ok()?;
         timeout_at(deadline, rx).await.ok()?.ok()
     });
     futures_util::future::join_all(asks).await.into_iter().flatten().collect()
 }
 
-/// `GET /dump?token=`: the rooms and who is in them, `[{roomUrl, users: [{uuid, name}]}]` (the back dumps its
-/// whole memory; the specs only look for names in it).
+/// Only expose public player identifiers and live memberships, never the backing session.
 async fn dump(State(state): State<AppState>, axum::extract::RawQuery(q): axum::extract::RawQuery) -> Response {
-    if let Some(r) = refused_query(&state, &q) {
+    let pairs = crate::front::query_pairs(q.as_deref());
+    if let Some(r) = refused_query(&state, &pairs) {
         return r;
     }
-    let rooms: Vec<serde_json::Value> = room_snapshots(&state, RoomCmd::Users)
-        .await
-        .into_iter()
-        .map(|(url, users)| {
-            let users: Vec<_> =
-                users.into_iter().map(|u| serde_json::json!({"uuid": u.uuid, "name": u.name})).collect();
-            serde_json::json!({"roomUrl": url, "users": users})
-        })
-        .collect();
-    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], serde_json::Value::from(rooms).to_string()).into_response()
+    let deadline = Instant::now() + ROOM_DEADLINE;
+    let spaces = state.spaces.live();
+    let count = spaces.len();
+    let (rooms, spaces) = tokio::join!(
+        snapshots(state.rooms.live(), deadline, RoomCmd::Users),
+        snapshots(spaces, deadline, SpaceCmd::Members)
+    );
+    let complete = spaces.len() == count;
+    let mut memberships = std::collections::HashMap::<&str, Vec<&str>>::new();
+    for (key, members) in &spaces {
+        for id in members {
+            memberships.entry(id).or_default().push(key);
+        }
+    }
+    let mut result = Vec::with_capacity(rooms.len());
+    for (url, users) in rooms {
+        let mut players = Vec::with_capacity(users.len());
+        for user in users {
+            let mut spaces = user.space_user_id.as_deref().and_then(|id| memberships.remove(id)).unwrap_or_default();
+            spaces.sort_unstable();
+            players.push(serde_json::json!({
+                "uuid": user.uuid,
+                "name": user.name,
+                "spaceUserId": user.space_user_id,
+                "spaces": spaces,
+            }));
+        }
+        result.push(serde_json::json!({"roomUrl": url, "users": players, "spacesComplete": complete}));
+    }
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], serde_json::Value::from(result).to_string()).into_response()
 }
 
 /// `POST /debug/close-space-connection?spaceName=&token=`: on the back, cuts the pusher's link to that space,
@@ -89,16 +114,17 @@ async fn close_space_connection(
     State(state): State<AppState>,
     axum::extract::RawQuery(q): axum::extract::RawQuery,
 ) -> Response {
-    if let Some(r) = refused_query(&state, &q) {
+    let pairs = crate::front::query_pairs(q.as_deref());
+    if let Some(r) = refused_query(&state, &pairs) {
         return r;
     }
-    let pairs = crate::front::query_pairs(q.as_deref());
-    let Some(name) = pairs.iter().find(|(k, _)| k == "spaceName").map(|(_, v)| v.clone()).filter(|n| !n.is_empty())
-    else {
+    let mut query = ScalarQuery::new(&pairs);
+    let name = query.required("spaceName");
+    if name.is_empty() || query.finish().is_err() {
         return (StatusCode::BAD_REQUEST, "Space name is required!").into_response();
-    };
+    }
     let failed = (StatusCode::INTERNAL_SERVER_ERROR, "Error closing space connection");
-    let Some(space) = state.spaces.get(&name) else {
+    let Some(space) = state.spaces.get(name) else {
         return failed.into_response();
     };
     let (reply, closed) = oneshot::channel();
@@ -314,11 +340,12 @@ async fn rooms(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let rooms: serde_json::Map<String, serde_json::Value> = room_snapshots(&state, |reply| RoomCmd::Describe { reply })
-        .await
-        .into_iter()
-        .map(|(url, n)| (url, n.into()))
-        .collect();
+    let rooms: serde_json::Map<String, serde_json::Value> =
+        snapshots(state.rooms.live(), Instant::now() + ROOM_DEADLINE, |reply| RoomCmd::Describe { reply })
+            .await
+            .into_iter()
+            .map(|(url, n)| (url, n.into()))
+            .collect();
     axum::Json(rooms).into_response()
 }
 

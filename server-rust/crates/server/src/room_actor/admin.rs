@@ -102,6 +102,7 @@ impl RoomActor {
                     .sessions
                     .iter()
                     .map(|(id, s)| WorldUser {
+                        space_user_id: s.space_user_id(),
                         uuid: s.info.user_uuid.clone(),
                         name: self.room.user(*id).map(|u| u.profile.name.clone()).unwrap_or_default(),
                         ip: s.info.ip_address.clone(),

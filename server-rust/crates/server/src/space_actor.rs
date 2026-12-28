@@ -70,6 +70,7 @@ impl JoinAttempts {
 }
 
 pub enum SpaceCmd {
+    Members(tokio::sync::oneshot::Sender<(String, Vec<String>)>),
     CloseConnection(tokio::sync::oneshot::Sender<()>),
     RoomReady {
         revision: u64,
@@ -721,6 +722,10 @@ async fn run(
                 }
             }
         };
+        if let SpaceCmd::Members(reply) = cmd {
+            let _ = reply.send((key.clone(), sessions.keys().cloned().collect()));
+            continue;
+        }
         if active_space.is_none()
             && let Some(pending) = awaiting_credentials.as_mut()
         {
@@ -1067,7 +1072,7 @@ async fn run(
                 }
                 stops.finish(&egress_id, (!success).then_some("Failed to stop recording"));
             }
-            SpaceCmd::Egress { .. } => unreachable!("handled before space initialization"),
+            SpaceCmd::Egress { .. } | SpaceCmd::Members(_) => unreachable!("handled before space initialization"),
             SpaceCmd::Public { id, mut event, moderator } => {
                 use pb::space_event::Event as E;
                 let Some(sender) = space.member(&id) else { continue };
