@@ -19,7 +19,7 @@ impl Logic {
                     return;
                 };
                 // A7: stored by the admin, which refuses the user from then on (A3); kicked anyway if it fails.
-                let Some(room) = self.room.clone() else { return };
+                let room = self.room.clone();
                 let app = self.app.clone();
                 tokio::spawn(async move {
                     // byIp: the address the server sees for the user, unless the moderator shares it.

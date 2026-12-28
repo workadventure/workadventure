@@ -27,11 +27,18 @@ mod moderation;
 mod queries;
 mod spaces;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoomMembership {
+    Connected,
+    Joining,
+    Joined,
+}
+
 struct Logic {
     parts_session: std::sync::Arc<crate::session::Session>,
     app: AppState,
-    room: Option<RoomHandle>,
-    joined: bool,
+    room: RoomHandle,
+    membership: RoomMembership,
     name: String,
     availability: Availability,
     chat_id: Option<String>,
@@ -70,8 +77,8 @@ pub async fn run(parts: SessionParts, app: AppState) {
         chat_areas: None,
         parts_session: session.clone(),
         app: app.clone(),
-        room: Some(room),
-        joined: false,
+        room,
+        membership: RoomMembership::Connected,
         name: String::new(),
         availability: Availability::ONLINE,
         spaces: HashMap::new(),
@@ -87,15 +94,24 @@ pub async fn run(parts: SessionParts, app: AppState) {
                 logic.end_intervals("pusher_shutdown");
                 producer.take();
             }
-            _ = session.joined.notified(), if producer.is_some() => logic.analytics_connected(),
+            _ = logic.room.closed(), if logic.membership == RoomMembership::Joining => {
+                session.end();
+                break;
+            }
+            _ = session.joined.notified(), if logic.membership == RoomMembership::Joining => {
+                logic.membership = RoomMembership::Joined;
+                if producer.is_some() {
+                    logic.analytics_connected();
+                }
+            }
             _ = logic.query_tasks.reap(), if !logic.query_tasks.is_empty() => {}
             result = logic.avatar.settled(), if logic.avatar.is_pending() => {
                 if let Some(result) = result {
                     logic.finish_avatar(result).await;
                 }
             }
-            // Client messages remain FIFO within the inbox; completed tasks are reaped between them.
-            message = inbox.recv() => match message {
+            // Leave pipelined frames in the bounded inbox until the room has assigned the user ID.
+            message = inbox.recv(), if logic.membership != RoomMembership::Joining => match message {
                 Some(m) => logic.handle(m).await,
                 None => break,
             },
@@ -120,9 +136,7 @@ impl Logic {
     }
 
     async fn to_room(&self, cmd: RoomCmd) {
-        if let Some(room) = &self.room {
-            let _ = room.send(cmd).await;
-        }
+        let _ = self.room.send(cmd).await;
     }
 
     async fn to_space(&self, local: &str, cmd: SpaceCmd) {
@@ -143,7 +157,7 @@ impl Logic {
         if self.parts_session.is_ended() {
             return;
         }
-        if !self.joined || self.parts_session.user_id().is_none() {
+        if self.membership != RoomMembership::Joined {
             self.avatar_ack(&request_id, None);
             return;
         }
@@ -160,7 +174,7 @@ impl Logic {
         if session.is_ended() {
             return;
         }
-        let Some(user) = session.user_id().filter(|_| self.joined) else {
+        let Some(user) = session.user_id() else {
             self.avatar_ack(&result.request_id, None);
             return;
         };
@@ -237,7 +251,7 @@ impl Logic {
         let Some(message) = message.message else { return };
         match message {
             M::JoinRoomFrontMessage(join) => {
-                if self.joined {
+                if self.membership != RoomMembership::Connected {
                     return;
                 }
                 let (Some(position), Some(viewport)) = (join.position_message, join.viewport_message) else {
@@ -290,20 +304,22 @@ impl Logic {
                     chat_id: self.chat_id.clone(),
                     variables: Default::default(),
                 };
-                self.joined = true;
-                self.to_room(RoomCmd::Join { session: session.clone(), request, player_variables }).await;
+                let join = RoomCmd::Join { session: session.clone(), request, player_variables };
+                if self.room.send(join).await.is_ok() {
+                    self.membership = RoomMembership::Joining;
+                } else {
+                    session.end();
+                }
             }
             M::EditMapCommandMessage(command) => self.to_room(RoomCmd::Edit { session, command }).await,
-            M::SetAreaPropertyVariableMessage(_) | M::VariableMessage(_) if !self.joined => {}
+            M::SetAreaPropertyVariableMessage(_) | M::VariableMessage(_)
+                if self.membership != RoomMembership::Joined => {}
             M::SetAreaPropertyVariableMessage(variable) => {
                 self.to_room(RoomCmd::SetAreaVariable { session, variable }).await;
             }
             M::VariableMessage(v) => {
-                if let Some(room) = &self.room {
-                    let _ = room
-                        .send(RoomCmd::Variable { session, room: room.clone(), name: v.name, value: v.value })
-                        .await;
-                }
+                self.to_room(RoomCmd::Variable { session, room: self.room.clone(), name: v.name, value: v.value })
+                    .await;
             }
             M::FollowRequestMessage(m) => self.social(Social::FollowRequest(m)).await,
             M::FollowConfirmationMessage(m) => self.social(Social::FollowConfirmation(m)).await,
@@ -421,6 +437,5 @@ impl Logic {
                 let _ = space.send(SpaceCmd::Leave { session: session.clone(), id: id.clone(), query_id: None }).await;
             }
         }
-        self.room = None;
     }
 }

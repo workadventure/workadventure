@@ -165,11 +165,13 @@ impl Session {
         self.user_id.get().copied()
     }
 
-    /// Set once, by the room, when the user joined.
-    pub fn set_user_id(&self, id: UserId) {
+    /// Publish the room snapshot before the logic task can answer the next client frame.
+    pub(crate) fn complete_join(&self, id: UserId, snapshot: Frame) {
         let _ = self.user_id.set(id);
-        let _ = self.joined_at.set(crate::redis_store::now_ms());
-        self.joined.notify_one();
+        if self.outbox.push(snapshot).is_ok() {
+            let _ = self.joined_at.set(crate::redis_store::now_ms());
+            self.joined.notify_one();
+        }
     }
 
     pub fn joined_at(&self) -> Option<u64> {
@@ -654,6 +656,18 @@ mod tests {
             resume_budget,
         });
         (session, writer_rx, ended_rx)
+    }
+
+    #[test]
+    fn a_rejected_room_snapshot_preserves_the_leave_id_without_completing_the_join() {
+        use futures_util::FutureExt;
+
+        let (session, _commands, _ended) = test_session(BatchTiming::DEFAULT);
+        session.end();
+        session.complete_join(42, Frame::RoomSnapshot(Bytes::new()));
+        assert_eq!(session.user_id(), Some(42));
+        assert!(session.joined_at().is_none());
+        assert!(session.joined.notified().now_or_never().is_none());
     }
 
     fn recording_sink() -> (WsSink, mpsc::UnboundedReceiver<Message>) {

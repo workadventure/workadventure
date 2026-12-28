@@ -819,6 +819,52 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn resume_join() -> pb::client_to_server_message::Message {
+    pb::client_to_server_message::Message::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
+        position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
+        viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
+        name: "Alice".into(),
+        availability_status: 1,
+    })
+}
+
+#[tokio::test]
+async fn losing_the_room_during_join_ends_the_session() {
+    use futures_util::{SinkExt, StreamExt};
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+    use wa_server::room_actor::{PlayerVariableScope, RoomCmd};
+
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let (sender, mut mailbox) = tokio::sync::mpsc::channel(4);
+    let _room = state.rooms.get_or_spawn(RESUME_ROOM, || sender);
+    let (mut socket, _) = tokio_tungstenite::connect_async(resume_request(&server)(None)).await.unwrap();
+    let frame = pb::FrontToPusherWebSocketMessage {
+        nonce: 1,
+        message: Some(pb::ClientToServerMessage { message: Some(resume_join()) }),
+    };
+    socket.send(Ws::Binary(frame.encode_to_vec().into())).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match mailbox.recv().await.unwrap() {
+                RoomCmd::Connect { .. } => {}
+                RoomCmd::PlayerVariableGroup(reply) => reply.send(PlayerVariableScope::Room).unwrap(),
+                RoomCmd::Join { .. } => break,
+                _ => panic!("unexpected command before join"),
+            }
+        }
+        drop(mailbox);
+        loop {
+            if let Ws::Close(Some(close)) = socket.next().await.unwrap().unwrap() {
+                assert_eq!(u16::from(close.code), wa_server::session::CLOSE_SESSION_DESTROYED);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
     use futures_util::{SinkExt, StreamExt};
@@ -840,18 +886,8 @@ async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
             .into(),
         )
     };
-    socket
-        .send(frame(
-            1,
-            M::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
-                position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
-                viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
-                name: "Alice".into(),
-                availability_status: 1,
-            }),
-        ))
-        .await
-        .unwrap();
+    // Flush both frames together so the space request can arrive before the room task runs.
+    socket.feed(frame(1, resume_join())).await.unwrap();
     socket
         .send(frame(
             2,
@@ -875,7 +911,11 @@ async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
                 match env.message.and_then(|m| m.message) {
                     Some(Top::RoomJoinedMessage(join)) => user = Some(join.current_user_id),
                     Some(Top::AnswerMessage(answer)) => {
-                        assert!(matches!(answer.answer, Some(pb::answer_message::Answer::JoinSpaceAnswer(_))));
+                        let Some(pb::answer_message::Answer::JoinSpaceAnswer(join)) = answer.answer else {
+                            panic!("pipelined space join failed");
+                        };
+                        let id = user.expect("room snapshot must precede the space answer");
+                        assert_eq!(join.space_user_id, format!("{RESUME_ROOM}_{id}"));
                         break;
                     }
                     _ => {}

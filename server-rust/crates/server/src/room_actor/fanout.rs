@@ -65,24 +65,26 @@ impl Sink for Fanout<'_> {
         let frame = match event {
             Event::RoomJoined(user) => {
                 if let Some(session) = self.joining.take() {
-                    session.set_user_id(user.id);
-                    session.push(wire::direct(Top::RoomJoinedMessage(pb::RoomJoinedMessage {
-                        current_user_id: user.id,
-                        character_textures: wire::textures_to(&user.profile.textures),
-                        companion_texture: user
-                            .profile
-                            .companion
-                            .as_ref()
-                            .map(|c| pb::CompanionTextureMessage { url: c.url.clone(), id: c.id.clone() }),
-                        can_edit: user.profile.can_edit,
-                        activated_invite_user: session.info.activated_invite_user,
-                        user_room_token: session.info.user_room_token.clone(),
-                        area_property_variable: std::mem::take(&mut self.variables),
-                        variable: std::mem::take(&mut self.room_variables),
-                        item: std::mem::take(&mut self.items),
-                        player_variable: std::mem::take(&mut self.player_variables),
-                        applications: session.info.applications.clone(),
-                    })));
+                    session.complete_join(
+                        user.id,
+                        wire::direct(Top::RoomJoinedMessage(pb::RoomJoinedMessage {
+                            current_user_id: user.id,
+                            character_textures: wire::textures_to(&user.profile.textures),
+                            companion_texture: user
+                                .profile
+                                .companion
+                                .as_ref()
+                                .map(|c| pb::CompanionTextureMessage { url: c.url.clone(), id: c.id.clone() }),
+                            can_edit: user.profile.can_edit,
+                            activated_invite_user: session.info.activated_invite_user,
+                            user_room_token: session.info.user_room_token.clone(),
+                            area_property_variable: std::mem::take(&mut self.variables),
+                            variable: std::mem::take(&mut self.room_variables),
+                            item: std::mem::take(&mut self.items),
+                            player_variable: std::mem::take(&mut self.player_variables),
+                            applications: session.info.applications.clone(),
+                        })),
+                    );
                     self.sessions.insert(user.id, session);
                 }
                 return;

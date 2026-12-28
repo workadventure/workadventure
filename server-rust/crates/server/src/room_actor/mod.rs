@@ -939,7 +939,11 @@ impl RoomActor {
         mut request: wa_core::room::JoinRequest,
         player_variables: Option<Box<OwnerVariables>>,
     ) {
-        if session.is_disconnecting() || self.player_variable_scope == PlayerVariableScope::Unresolved {
+        if session.is_disconnecting() {
+            return;
+        }
+        if self.player_variable_scope == PlayerVariableScope::Unresolved {
+            refuse(&session, "Could not load room map details");
             return;
         }
         let snapshot = if let Some(owner) = &player_variables {
