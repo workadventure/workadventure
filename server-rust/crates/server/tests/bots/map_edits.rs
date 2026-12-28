@@ -2285,6 +2285,37 @@ async fn upload_archive_files(http: &reqwest::Client, maps: &str, files: &[(&str
 }
 
 #[tokio::test]
+async fn zip_pairs_wams_by_relative_path_and_encodes_generated_map_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("old.wam")).unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./floor.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    std::fs::write(root.join("old.wam/floor.wam"), wam).unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let files = [
+        ("old.wam/floor.tmj", TILED_MAP),
+        ("new.tmj/floor.tmj", TILED_MAP),
+        ("other/floor.wam", wam),
+        ("café #1.tmj", TILED_MAP),
+    ];
+    upload_archive_files(&reqwest::Client::new(), &maps, &files).await.error_for_status().unwrap();
+    for path in ["old.wam/floor.wam", "other/floor.wam"] {
+        assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), wam);
+    }
+    for (file, url) in [("new.tmj/floor.wam", "./floor.tmj"), ("café #1.wam", "./caf%C3%A9%20%231.tmj")] {
+        let bytes = std::fs::read(root.join(file)).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(doc["mapUrl"], url);
+    }
+}
+
+#[tokio::test]
 async fn zip_replacement_rejects_empty_or_ambiguous_archives_before_touching_maps() {
     let dir = std::env::temp_dir().join(format!("wa-zip-paths-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
