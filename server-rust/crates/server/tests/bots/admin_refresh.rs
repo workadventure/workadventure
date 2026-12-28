@@ -290,6 +290,7 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
         })
         .await
         .unwrap();
+    assert_eq!(same_path_version, 2);
     assert_eq!(group(&actor).await.as_deref(), Some("same-path-world"));
     assert_eq!(moderator_tag(&actor, meeting.clone()).await.as_deref(), Some("same-path-chair"));
 
@@ -1047,8 +1048,8 @@ async fn map_replaced_load_does_not_steal_pending_refresh_load() {
         .collect();
     assert_eq!(
         refreshes,
-        [(0, Some(30)), (1, None)],
-        "MapChange::Replaced load must emit Outcome::Reloaded before admin refresh emits version 1"
+        [(0, Some(30)), (2, None)],
+        "MapChange::Replaced load must emit Outcome::Reloaded before admin refresh emits version 2"
     );
     assert_eq!(group(&actor).await.as_deref(), Some("refreshed-world"));
     let meeting = wa_core::wam::slugify_jitsi_room_name("Board", room_url);
@@ -1250,4 +1251,96 @@ async fn map_deleted_clears_pending_refresh_load_and_triggers_queued_refresh() {
     play_server.await.unwrap();
     admin_server.await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_legacy_token() {
+    use serde_json::json;
+    let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;
+    let room = "http://play.test/~/maps/first.wam";
+    let other = "http://play.test/~/maps/second.wam";
+    let (_alice, mut first) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut second) = bot(&server, other, "Bob", 100, 100).await;
+    let http = reqwest::Client::new();
+    let post = |legacy: &str| {
+        http.post(format!("{server}/message")).header("Authorization", "t").header("admin-token", legacy)
+    };
+    let rejected = json!({"text":"unwanted","type":"message","targets":[room, 42]});
+    assert_eq!(post("").json(&rejected).send().await.unwrap().status(), 500);
+
+    let capacity = json!({"text":"","type":"capacity","targets":[room, "http://play.test/~/maps/empty.wam", other]});
+    assert_eq!(post("wrong").json(&capacity).send().await.unwrap().status(), 401);
+    let accepted = post("").json(&capacity).send().await.unwrap();
+    assert_eq!(accepted.status(), 200);
+    assert_eq!(accepted.text().await.unwrap(), "ok");
+    for inbox in [&mut first, &mut second] {
+        inbox
+            .expect(WAIT, |m| matches!(m, Incoming::Top(Top::WorldFullWarningMessage(_))).then_some(()))
+            .await
+            .unwrap();
+        assert!(!inbox.seen().iter().any(|m| matches!(m, Incoming::Top(Top::SendUserMessage(_)))));
+    }
+}
+
+#[tokio::test]
+async fn external_module_events_preserve_json_and_reach_only_recipient_tabs_in_the_target_room() {
+    use serde_json::json;
+    use wa_server::jwt::{Claims, create};
+    let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;
+    let room = "http://play.test/~/maps/first.wam";
+    let other = "http://play.test/~/maps/second.wam";
+    let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
+    let (_alice, mut first) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
+    let (_tab, mut second) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "two", "second").await;
+    let (_away, mut elsewhere) = bot_with_ids(&server, other, "Alice", 50, 50, token, "three", "third").await;
+    let (_bob, mut bystander) = bot(&server, room, "Bob", 50, 50).await;
+    let http = reqwest::Client::new();
+    let post = || http.post(format!("{server}/external-module/event")).header("admin-token", "t");
+    let mut body = json!({"data":{"roomId":room,"moduleId":"notes","recipientUuid":"alice"}});
+    assert_eq!(post().json(&body).send().await.unwrap().status(), 500);
+    body["data"]["message"] = json!("invalid");
+    assert_eq!(post().json(&body).send().await.unwrap().status(), 500);
+
+    let payloads = [json!({"title":"draft"}), json!([1, {"flags":[true, null]}]), json!(null)];
+    for payload in &payloads {
+        body["data"]["message"] = payload.clone();
+        let response = post().json(&body).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), "ok");
+    }
+
+    // An ordered room message lets every tab observe all previous deliveries.
+    let marker = http
+        .post(format!("{server}/message"))
+        .header("Authorization", "t")
+        .json(&json!({"text":"done","type":"message","targets":[room, other]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(marker.status(), 200);
+    for (inbox, targeted) in [(&mut first, true), (&mut second, true), (&mut elsewhere, false), (&mut bystander, false)]
+    {
+        inbox
+            .expect(WAIT, |m| matches!(m, Incoming::Top(Top::SendUserMessage(s)) if s.message == "done").then_some(()))
+            .await
+            .unwrap();
+        let received: Vec<_> = inbox
+            .seen()
+            .iter()
+            .filter_map(|m| match m {
+                Incoming::Top(Top::ExternalModuleMessage(event)) => {
+                    assert_eq!(event.module_id, "notes");
+                    assert_eq!(event.recipient_uuid.as_deref(), Some("alice"));
+                    assert_eq!(event.room_id.as_deref(), Some(room));
+                    Some(wa_server::wire::json_from(event.message.as_ref().expect("explicit protobuf Value")))
+                }
+                _ => None,
+            })
+            .collect();
+        if targeted {
+            assert_eq!(received, payloads);
+        } else {
+            assert!(received.is_empty());
+        }
+    }
 }

@@ -464,8 +464,8 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     let mut variables = AreaVariables::default();
     // The admin sockets watching this room.
     let admins: Vec<AdminListener> = Vec::new();
-    // incrementVersion: each admin refresh of the room.
-    let version = 0i32;
+    // GameRoom starts at version 1 and increments before notifying users.
+    let version = 1i32;
     let invitations = Invitations::default();
     // itemEventMessage: the last state of each item, for those who join later.
     let items: std::collections::BTreeMap<i32, String> = std::collections::BTreeMap::new();
@@ -1020,7 +1020,7 @@ mod refresh_load_tests {
             event_listeners: Listeners::default(),
             variables: AreaVariables::default(),
             admins: Vec::new(),
-            version: 0,
+            version: 1,
             invitations: Invitations::default(),
             items: std::collections::BTreeMap::new(),
             sessions: Sessions::default(),

@@ -97,7 +97,11 @@ fn refused(state: &AppState, headers: &HeaderMap) -> Option<Response> {
         Ok(t) => t,
         Err(r) => return Some(*r),
     };
-    let token = headers.get("admin-token").or_else(|| headers.get(header::AUTHORIZATION)).and_then(|v| v.to_str().ok());
+    let token = headers
+        .get("admin-token")
+        .filter(|value| !value.is_empty())
+        .or_else(|| headers.get(header::AUTHORIZATION))
+        .and_then(|v| v.to_str().ok());
     if token != Some(expected) {
         tracing::error!("admin access refused");
         return Some((StatusCode::UNAUTHORIZED, "Incorrect token").into_response());
@@ -169,7 +173,11 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, body: axum::
     if kind != "message" && kind != "capacity" {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect type parameter").into_response();
     }
-    for room in targets.iter().filter_map(|t| t.as_str()) {
+    // Validate the entire list before dispatching to any room.
+    let Some(rooms) = targets.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect targets parameter").into_response();
+    };
+    for room in rooms {
         let cmd = if kind == "message" {
             // "message" is the only type the front displays. Not sent by a player: no sender, no place.
             RoomCmd::AdminMessage(pb::SendUserMessage {
@@ -200,18 +208,20 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
         return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({"cause": "Incorrect parameters"})))
             .into_response();
     };
-    if !d["message"].is_object() {
+    // AdminController accepts JS objects, including arrays and explicit null.
+    // A missing field is distinct from a protobuf Value carrying null.
+    let Some(payload) = d.get("message").filter(|v| v.is_object() || v.is_array() || v.is_null()) else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(serde_json::json!({"cause": "Incorrect message parameter"})),
         )
             .into_response();
-    }
+    };
     let message = wa_proto::messages::ExternalModuleMessage {
         module_id: module.to_owned(),
         recipient_uuid: Some(recipient.to_owned()),
         room_id: Some(room.to_owned()),
-        message: Some(crate::wire::json_to(&d["message"])),
+        message: Some(crate::wire::json_to(payload)),
     };
     to_room(&state, room, RoomCmd::ExternalModule(message)).await;
     "ok".into_response()
