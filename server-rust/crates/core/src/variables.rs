@@ -76,6 +76,15 @@ fn default_json(value: &Value) -> String {
     }
 }
 
+// Protobuf Struct does not preserve key order, and Value represents every number as a double.
+// Keep the original bytes for no-op writes. Empty strings are deletions, distinct from JSON null.
+fn same_api_value(current: &str, incoming: &str) -> bool {
+    let (Ok(old), Ok(new)) = (serde_json::from_str(current), serde_json::from_str(incoming)) else {
+        return false;
+    };
+    crate::json::equal(&old, &new)
+}
+
 /// A refused write (VariableError): the map may have changed since it was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VariableError(pub String);
@@ -296,7 +305,10 @@ impl RoomVariables {
         }
         let changed =
             Changed { readable_by: def.and_then(|d| d.readable_by.clone()), persist: def.is_some_and(|d| d.persist) };
-        if self.values.get(name).map(String::as_str) == Some(value) {
+        if self
+            .get(name)
+            .is_some_and(|old| old == value || matches!(writer, Writer::RoomApi) && same_api_value(old, value))
+        {
             return Ok(None);
         }
         if changed.persist {
@@ -375,6 +387,25 @@ mod tests {
         let mut vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
         assert_eq!(vars.set("score", "1", Writer::RoomApi), Ok(None));
         assert_eq!(vars.set("score", "2", Writer::RoomApi), Ok(Some(Changed { readable_by: None, persist: true })));
+    }
+
+    #[test]
+    fn structured_variables_compare_by_json_value_before_persisting() {
+        let map = json!({"layers": [{"type": "objectgroup", "objects": [
+            {"name": "state", "class": "variable", "properties": [
+                {"name": "default", "type": "class", "value": {"level":1.0,"steps":[2.0,2.5]}},
+                {"name": "persist", "value": true}
+            ]}
+        ]}]});
+        let mut vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
+        let original = vars.get("state").unwrap().to_owned();
+        assert_eq!(vars.set("state", r#"{"steps":[2,2.5],"level":1}"#, Writer::RoomApi), Ok(None));
+        assert_eq!(vars.get("state"), Some(original.as_str()));
+        let changed = r#"{"steps":[2,3],"level":1}"#;
+        assert!(vars.set("state", changed, Writer::RoomApi).unwrap().unwrap().persist);
+        assert_eq!(vars.set("state", r#"{"level":1,"steps":[2,3]}"#, Writer::RoomApi), Ok(None));
+        assert_eq!(vars.get("state"), Some(changed));
+        assert!(vars.set("state", r#"{"level":1,"steps":[3,2]}"#, Writer::RoomApi).unwrap().is_some());
     }
 
     #[test]

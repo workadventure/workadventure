@@ -220,6 +220,26 @@ async fn rpc_status(state: AppState, method: &str, message: impl prost::Message)
 }
 
 #[tokio::test]
+async fn grpc_distinguishes_an_undeclared_variable_from_a_missing_room_reply() {
+    for (refused, expected) in [(true, tonic::Code::Unknown), (false, tonic::Code::Internal)] {
+        let state = limited_server(256);
+        let (tx, mut mailbox) = mpsc::channel(1);
+        let _room = state.rooms.get_or_spawn(ROOM, || tx);
+        let save = api::SaveVariableRequest { room: ROOM.into(), name: "undeclared".into(), value: None };
+        let task = tokio::spawn(rpc_status(state, "saveVariable", save));
+        let Some(RoomCmd::Api(RoomApiCmd::Save { reply, .. })) = timeout(WAIT, mailbox.recv()).await.unwrap() else {
+            panic!("expected a variable write");
+        };
+        if refused {
+            reply.send(Err("Variable is not defined in the map".into())).unwrap();
+        } else {
+            drop(reply);
+        }
+        assert_eq!(timeout(WAIT, task).await.unwrap().unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn grpc_request_limit_counts_only_the_protobuf_payload() {
     use prost::Message;
     let event = api::DispatchEventRequest { room: ROOM.into(), name: "notice".into(), ..Default::default() };
@@ -244,6 +264,36 @@ async fn grpc_response_limit_applies_to_room_variable_values() {
     };
     reply.send(Some(json!("x".repeat(128)).to_string())).unwrap();
     assert_eq!(task.await.unwrap(), tonic::Code::OutOfRange);
+}
+
+#[tokio::test]
+async fn reading_and_saving_a_structured_variable_does_not_echo_an_update() {
+    let server = server();
+    let state = || request(api::VariableRequest { room: ROOM.into(), name: "state".into() });
+    let mut stream = server.listen_variable(state()).await.unwrap().into_inner();
+    server
+        .ask(ROOM, |reply| RoomApiCmd::Save {
+            name: "state".into(),
+            value: r#"{"level":1.0,"steps":[2.0,2.5]}"#.into(),
+            reply,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let current = server.read_variable(state()).await.unwrap().into_inner();
+    assert_eq!(timeout(WAIT, stream.next()).await.unwrap().unwrap().unwrap(), current);
+    let next = wire::json_to(&json!({"level":1,"steps":[2,3]}));
+    for value in [current, next.clone()] {
+        server
+            .save_variable(request(api::SaveVariableRequest {
+                name: "state".into(),
+                room: ROOM.into(),
+                value: Some(value),
+            }))
+            .await
+            .unwrap();
+    }
+    assert_eq!(timeout(WAIT, stream.next()).await.unwrap().unwrap().unwrap(), next);
 }
 
 #[tokio::test]

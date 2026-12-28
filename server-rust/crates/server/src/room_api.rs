@@ -157,7 +157,8 @@ impl RoomApi for Api {
         let value = r.value.as_ref().map(|v| wire::json_from(v).to_string()).unwrap_or_default();
         self.ask(&r.room, |reply| RoomApiCmd::Save { name: r.name.clone(), value, reply })
             .await?
-            .map_err(Status::internal)?;
+            // grpc-js forwards the back's ordinary VariableError as UNKNOWN.
+            .map_err(Status::unknown)?;
         Ok(Response::new(()))
     }
 
