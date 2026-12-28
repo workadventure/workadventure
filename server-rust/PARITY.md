@@ -1002,6 +1002,12 @@ A failed WAM save advances the file generation on rollback, so an old room snaps
 overwrite another room's retry with the same revision number. A later queued edit may still
 save both changes. Rejecting that queued edit releases the pending revision and permits PATCH.
 
+Changing a resource URL while keeping the property ID starts a new resource with a POST
+that omits the old server data. When replacing a saved Matrix room, Rust rejects an answer
+without a room ID or with a different property type or URL. The previous room enters
+reference-checked cleanup only after the replacement is saved. See
+`changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_saved_one`.
+
 The editor checks duplicate area IDs before creating external resources. Local Matrix hooks
 have the same 15-second timeout as HTTP hooks. A timed-out copy discards the original chat ID.
 Resource hooks can update a property only when the returned ID matches the original. Authenticated

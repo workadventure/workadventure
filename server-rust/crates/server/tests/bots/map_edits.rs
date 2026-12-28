@@ -2969,3 +2969,74 @@ async fn editor_releases_a_shared_matrix_room_only_after_the_last_copy_is_saved(
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn changing_a_matrix_endpoint_creates_a_new_room_before_releasing_the_saved_one() {
+    use axum::{Json, extract::OriginalUri, http::Method};
+    use pb::edit_map_message::Message as E;
+    use serde_json::{Value, json};
+    use wa_server::wire::{json_from, json_to};
+
+    let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let hook =
+        axum::Router::new().fallback(move |method: Method, OriginalUri(uri): OriginalUri, Json(mut p): Json<Value>| {
+            tx.send((method, uri.path().to_owned(), p.get("serverData").cloned())).unwrap();
+            async move {
+                if uri.path() == "/new" {
+                    p["serverData"] = json!({"matrixRoomId":"!new:d"});
+                }
+                Json(p)
+            }
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+
+    let dir = std::env::temp_dir().join(format!("wa-room-switch-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("map.wam");
+    let mut wam = wa_core::wam::Wam::fresh("./t.tmj", b"{}").into_document();
+    let mut chat = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat",
+        "shouldOpenAutomatically":true,"resourceUrl":format!("{endpoint}/old"),"serverData":{"matrixRoomId":"!old:d"}});
+    wam["areas"] =
+        json!([{"id":"area","name":"Lobby","x":1,"y":2,"width":32,"height":32,"visible":true,"properties":[chat]}]);
+    std::fs::write(&path, wam.to_string()).unwrap();
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+        ("WHITELISTED_RESOURCE_URLS", &endpoint),
+    ])
+    .await;
+    let room = "http://play.test/~/map.wam";
+    let (mut alice, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let guard = state.storage.hold_writes().await;
+    for route in ["missing", "new"] {
+        chat["resourceUrl"] = format!("{endpoint}/{route}").into();
+        let update = pb::ModifyAreaMessage {
+            id: "area".into(),
+            modify_properties: Some(true),
+            properties: vec![json_to(&chat)],
+            ..Default::default()
+        };
+        alice.send(edit(route, E::ModifyAreaMessage(update))).await.unwrap();
+        let command = inbox.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == route).cloned()).await.unwrap();
+        assert_eq!(requests.try_recv().unwrap(), (Method::POST, format!("/{route}"), None));
+        let message = command.edit_map_message.unwrap().message.unwrap();
+        if route == "missing" {
+            assert!(matches!(message, E::ErrorCommandMessage(_)));
+        } else {
+            let E::ModifyAreaMessage(area) = message else { panic!("expected area update") };
+            assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!new:d");
+        }
+        assert!(requests.try_recv().is_err());
+    }
+    drop(guard);
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!new:d");
+    assert_eq!(requests.try_recv().unwrap(), (Method::DELETE, "/old".into(), Some(json!({"matrixRoomId":"!old:d"}))));
+    assert!(requests.try_recv().is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -108,16 +108,19 @@ impl ResourceUrl {
     }
 }
 
-/// The properties with a resourceUrl that an area's change adds, changes (new value, position in `new`) and
-/// removes, compared by id (UpdateAreaMapStorageCommand).
+pub(super) fn has_matrix_room(property: &Value) -> bool {
+    property["serverData"]["matrixRoomId"].as_str().is_some_and(|id| !id.is_empty())
+}
+
+/// A property ID identifies a resource only at its own endpoint. A different
+/// endpoint needs a POST without data from the former service.
 pub(crate) fn diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<usize>, Vec<Value>) {
     let has_url = |p: &Value| p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty());
-    fn id(property: &Value) -> Option<&str> {
-        property["id"].as_str()
-    }
+    let same_resource =
+        |a: &Value, b: &Value| a["id"].is_string() && a["id"] == b["id"] && a["resourceUrl"] == b["resourceUrl"];
     let (mut added, mut changed) = (Vec::new(), Vec::new());
     for (i, p) in new.iter().enumerate() {
-        match old.iter().find(|o| id(o).is_some() && id(o) == id(p)) {
+        match old.iter().find(|o| same_resource(o, p)) {
             None if has_url(p) => added.push(i),
             Some(o) if has_url(p) && o != p => {
                 // Older maps can omit defaults already filled in on the incoming edit.
@@ -130,7 +133,7 @@ pub(crate) fn diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<usize>, Vec
             _ => {}
         }
     }
-    let removed = old.iter().filter(|o| has_url(o) && !new.iter().any(|p| id(p) == id(o))).cloned().collect();
+    let removed = old.iter().filter(|o| has_url(o) && !new.iter().any(|p| same_resource(o, p))).cloned().collect();
     (added, changed, removed)
 }
 
