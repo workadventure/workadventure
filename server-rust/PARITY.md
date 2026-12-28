@@ -342,6 +342,9 @@ reloads triggered by a refused write.
 WAM edits recalculate area capacity for stationary occupants. Numeric limits
 such as `1.0` and `1.5` use the same entry and exit thresholds as the TypeScript
 manager. Removing a limit drops its full flag from subsequent join snapshots.
+Deleting an area or replacing its lock clears the old lock from join snapshots
+and tells connected clients when it unlocks. Undoing a deletion restores the
+geometry without reviving the old lock. Unrelated edits preserve an active lock.
 
 Guests resolve room overrides before replaying public world variables from
 browser storage. Changes to persistence, visibility, scope or TTL reach the server
@@ -588,6 +591,11 @@ ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full
 path distinguishes maps with the same filename in different directories. Supplied and retained
 WAMs need no template. If any template request fails, storage stays unchanged and the Admin
 receives no update webhook (A27).
+
+Generated WAMs include editor defaults for area and entity properties before
+the first PATCH. Explicit template values take precedence. JSON PUT and PATCH
+requests share `BODY_PARSER_JSON_SIZE_LIMIT`. Oversized JSON returns 413 before
+storage changes. Binary and multipart uploads keep their own size limit.
 
 With webhooks enabled, the first nonempty `GET /maps` listing of a storage directory
 triggers one A27 update unless a write has already announced that directory. Concurrent
