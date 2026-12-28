@@ -3,19 +3,69 @@
 //! message}, jwt}` in; `MemberJoin`, `MemberLeave` and `Error` out. The JWT, signed with ADMIN_SOCKETS_TOKEN,
 //! lists the rooms it may watch (`authorizedRoomIds`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::time::timeout;
 
 use crate::AppState;
 use crate::jwt;
 use crate::room_actor::{self, RoomCmd, RoomHandle};
+
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+type QueuedEvent = (String, OwnedSemaphorePermit);
+
+/// All rooms watched by one connection share both limits. The permit travels
+/// with the frame until the socket sends it or the queue is dropped.
+#[derive(Clone)]
+pub struct AdminListener {
+    tx: mpsc::Sender<QueuedEvent>,
+    immediate: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+    overflow: watch::Sender<()>,
+}
+
+impl AdminListener {
+    fn channel(limit: usize) -> (Self, mpsc::Receiver<QueuedEvent>, watch::Receiver<()>) {
+        let (tx, events) = mpsc::channel(1000);
+        let (overflow, overflowed) = watch::channel(());
+        (
+            Self { tx, immediate: Arc::new(Semaphore::new(1)), bytes: Arc::new(Semaphore::new(limit)), overflow },
+            events,
+            overflowed,
+        )
+    }
+
+    pub(crate) fn is_other_active_socket(&self, other: &Self) -> bool {
+        !self.tx.is_closed() && !self.tx.same_channel(&other.tx)
+    }
+
+    pub(crate) fn send(&self, event: String) -> bool {
+        // The first frame can go straight to the writer, even with a small queue limit.
+        let permit = self.immediate.clone().try_acquire_owned().ok().or_else(|| {
+            let size = u32::try_from(event.len()).ok()?;
+            self.bytes.clone().try_acquire_many_owned(size).ok()
+        });
+        if let Some(permit) = permit {
+            match self.tx.try_send((event, permit)) {
+                Ok(()) => return true,
+                Err(mpsc::error::TrySendError::Closed(_)) => return false,
+                Err(mpsc::error::TrySendError::Full(_)) => {}
+            }
+        }
+        self.overflow.send_replace(());
+        false
+    }
+}
 
 pub async fn ws_admin_rooms(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     let Some(secret) = state.config.raw.get("ADMIN_SOCKETS_TOKEN").filter(|v| !v.is_empty()).cloned() else {
@@ -25,8 +75,12 @@ pub async fn ws_admin_rooms(ws: WebSocketUpgrade, State(state): State<AppState>)
 }
 
 async fn close(socket: &mut WebSocket, code: u16, error: &str, reason: &'static str) {
-    let _ = socket.send(Message::Text(json!({"type": "Error", "data": {"message": error}}).to_string().into())).await;
-    let _ = socket.send(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
+    let _ = timeout(DRAIN_TIMEOUT, async {
+        let _ =
+            socket.send(Message::Text(json!({"type": "Error", "data": {"message": error}}).to_string().into())).await;
+        socket.send(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await
+    })
+    .await;
 }
 
 struct CloseError {
@@ -62,13 +116,30 @@ struct AdminClaims {
     authorized_room_ids: Vec<String>,
 }
 
-async fn handle_incoming_message(
+/// The futures hold the watched rooms alive. Losing any stream requires a new snapshot.
+#[derive(Default)]
+struct Subscriptions {
+    ids: HashSet<String>,
+    closed: FuturesUnordered<BoxFuture<'static, ()>>,
+    pending: FuturesUnordered<BoxFuture<'static, bool>>,
+}
+
+impl Subscriptions {
+    // Keep the writer and room-loss monitoring responsive when one mailbox is full.
+    // Finish one command across all rooms before reading the next command.
+    fn dispatch(&mut self, room: RoomHandle, command: RoomCmd) {
+        if let Err(mpsc::error::TrySendError::Full(command)) = room.try_send(command) {
+            self.pending.push(Box::pin(async move { timeout(DRAIN_TIMEOUT, room.send(command)).await.is_ok() }));
+        }
+    }
+}
+
+fn handle_incoming_message(
     incoming: Option<Result<Message, axum::Error>>,
     state: &AppState,
     secret: &str,
-    tx: &mpsc::Sender<String>,
-    overflow: &watch::Sender<()>,
-    rooms: &mut HashMap<String, RoomHandle>,
+    listener: &AdminListener,
+    rooms: &mut Subscriptions,
 ) -> ControlFlow<Option<CloseError>> {
     let text = match incoming {
         Some(Ok(Message::Text(t))) => t.to_string(),
@@ -106,8 +177,11 @@ async fn handle_incoming_message(
             }
             let mut seen = HashSet::new();
             for id in room_ids.iter().filter(|id| seen.insert(*id)) {
-                let room = rooms.entry(id.clone()).or_insert_with(|| room_actor::get_or_spawn(state, id));
-                let _ = room.send(RoomCmd::AdminListen { tx: tx.clone(), overflow: overflow.clone() }).await;
+                let room = room_actor::get_or_spawn(state, id);
+                rooms.dispatch(room.clone(), RoomCmd::AdminListen(listener.clone()));
+                if rooms.ids.insert(id.clone()) {
+                    rooms.closed.push(Box::pin(async move { room.closed().await }));
+                }
             }
         }
         Action::Banned { world, message } => {
@@ -115,13 +189,14 @@ async fn handle_incoming_message(
                 if id.split('/').nth(5) == Some(&world)
                     && let Some(room) = state.rooms.get(&id)
                 {
-                    let _ = room
-                        .send(RoomCmd::Kick {
+                    rooms.dispatch(
+                        room,
+                        RoomCmd::Kick {
                             banned: true,
                             uuid: message.user_uuid.clone(),
                             reason: message.message.clone(),
-                        })
-                        .await;
+                        },
+                    );
                 }
             }
         }
@@ -130,33 +205,77 @@ async fn handle_incoming_message(
 }
 
 async fn run(mut socket: WebSocket, state: AppState, secret: String) {
-    let (tx, mut events) = mpsc::channel::<String>(1000);
-    let (overflow, mut overflowed) = watch::channel(());
-    // The rooms watched, kept alive while the socket is.
-    let mut rooms = HashMap::new();
+    let (listener, mut events, mut overflowed) = AdminListener::channel(state.config.admin_ws_max_backpressure_bytes);
+    let mut rooms = Subscriptions::default();
     loop {
         tokio::select! {
-            incoming = socket.recv() => {
-                match handle_incoming_message(incoming, &state, &secret, &tx, &overflow, &mut rooms).await {
+            Some(delivered) = rooms.pending.next() => {
+                if !delivered {break;}
+            }
+            incoming = socket.recv(), if rooms.pending.is_empty() => {
+                match handle_incoming_message(incoming, &state, &secret, &listener, &mut rooms) {
                     ControlFlow::Continue(()) => {}
                     ControlFlow::Break(Some(err)) => return close(&mut socket, err.code, &err.error, err.reason).await,
                     ControlFlow::Break(None) => return,
                 }
             }
-            Some(event) = events.recv() => {
-                if socket.send(Message::Text(event.into())).await.is_err() {
-                    return;
+            Some((event, _permit)) = events.recv() => {
+                match timeout(DRAIN_TIMEOUT, socket.send(Message::Text(event.into()))).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return,
+                    Err(_) => break,
                 }
             }
-            _ = overflowed.changed() => {
-                return close(
-                    &mut socket,
-                    1013,
-                    "Admin socket fell behind and missed room updates. The connection has been closed.",
-                    "Admin socket fell behind",
-                )
-                .await;
+            Some(()) = rooms.closed.next() => {
+                let frame = CloseFrame { code: 1011, reason: "Admin Connection lost to back server".into() };
+                let _ = timeout(DRAIN_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
+                return;
             }
+            _ = overflowed.changed() => break,
         }
+    }
+    close(
+        &mut socket,
+        1013,
+        "Admin socket fell behind and missed room updates. The connection has been closed.",
+        "Backpressure limit exceeded",
+    )
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_overflowed_admin_snapshot_signals_that_the_socket_must_close() {
+        let (listener, mut events, overflowed) = AdminListener::channel(4096);
+        assert!(listener.send("first".into()));
+        let _in_flight = events.try_recv().unwrap();
+        for _ in 0..1000 {
+            assert!(listener.send("x".into()));
+        }
+        assert!(!listener.send("snapshot member".into()));
+        assert!(overflowed.has_changed().unwrap());
+        assert_eq!(events.try_recv().unwrap().0, "x");
+        assert_eq!(listener.bytes.available_permits(), 4096 - 999);
+    }
+
+    #[test]
+    fn different_rooms_share_the_socket_byte_limit_until_delivery() {
+        let (listener, mut events, overflowed) = AdminListener::channel(4);
+        let other_room = listener.clone();
+        assert!(listener.send("immediate".into()));
+        let _in_flight = events.try_recv().unwrap();
+        assert!(listener.send("é".into()));
+        let pending = events.try_recv().unwrap();
+        assert!(other_room.send("ab".into()));
+        assert!(!listener.send("x".into()));
+        assert!(overflowed.has_changed().unwrap());
+        drop(pending);
+        assert_eq!(other_room.bytes.available_permits(), 2);
+        drop(events);
+        assert_eq!(listener.bytes.available_permits(), 4);
+        assert!(!listener.send("x".into()));
     }
 }

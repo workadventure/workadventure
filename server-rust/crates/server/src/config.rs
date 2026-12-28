@@ -40,6 +40,7 @@ pub struct Config {
     /// SERVER_RESUME_BUDGET_MB: what all the resume buffers may hold together (new, default 256).
     pub resume_budget: usize,
     pub resume_store_max_messages: Option<usize>,
+    pub admin_ws_max_backpressure_bytes: usize,
     pub resume_store_max_bytes: Option<usize>,
 
     // --- Proximity (back) ---
@@ -336,6 +337,9 @@ impl Config {
             outbox_budget: env.number::<usize>("SERVER_OUTBOX_BUDGET_MB", 256) * 1024 * 1024,
             resume_budget: env.number::<usize>("SERVER_RESUME_BUDGET_MB", 256) * 1024 * 1024,
             resume_store_max_messages,
+            admin_ws_max_backpressure_bytes: env
+                .saturating_digits("PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES", 1024 * 1024)
+                .min(tokio::sync::Semaphore::MAX_PERMITS as u64) as usize,
             resume_store_max_bytes,
             minimum_distance: env.number("MINIMUM_DISTANCE", 64.0),
             group_radius: env.number("GROUP_RADIUS", 48.0),
@@ -487,6 +491,13 @@ mod tests {
         let ipv4 = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "0.0.0.0")])).unwrap();
         assert_eq!(ipv4.grpc_bind_host, "0.0.0.0".parse::<std::net::IpAddr>().unwrap());
         assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "not-an-ip")])).is_err());
+    }
+
+    #[test]
+    fn admin_socket_byte_limit_defaults_to_one_mib_and_rejects_invalid_settings() {
+        let defaults = Config::load(env(&[("SECRET_KEY", "s")])).unwrap();
+        assert_eq!(defaults.admin_ws_max_backpressure_bytes, 1024 * 1024);
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES", "-1")])).is_err());
     }
 
     #[test]

@@ -18,6 +18,7 @@ use wa_core::wam::{Edit, Editor, History, Wam};
 use wa_proto::messages as pb;
 
 use crate::AppState;
+use crate::admin_socket::AdminListener;
 use crate::custom_entities;
 use crate::map_storage::{CachedMap, MapChange, MapSlot, Storage};
 use crate::metrics::METRICS;
@@ -139,10 +140,7 @@ pub enum RoomCmd {
     /// From the Room API.
     Api(RoomApiCmd),
     /// The admin socket watches this room: who is here now, then who comes and goes.
-    AdminListen {
-        tx: tokio::sync::mpsc::Sender<String>,
-        overflow: tokio::sync::watch::Sender<()>,
-    },
+    AdminListen(AdminListener),
     /// Already authorized. Apply the result even if the moderator left during the Admin request.
     Kick {
         banned: bool,
@@ -399,37 +397,8 @@ fn member_join(info: &SessionInfo, name: &str, room: &str) -> String {
     serde_json::json!({"type": "MemberJoin", "data": {"uuid": info.user_uuid, "name": name, "ipAddress": info.ip_address, "roomId": room}}).to_string()
 }
 
-struct AdminListener {
-    tx: tokio::sync::mpsc::Sender<String>,
-    overflow: tokio::sync::watch::Sender<()>,
-}
-
-fn send_admin_event(
-    tx: &tokio::sync::mpsc::Sender<String>,
-    overflow: &tokio::sync::watch::Sender<()>,
-    event: String,
-) -> bool {
-    match tx.try_send(event) {
-        Ok(()) => true,
-        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-            overflow.send_replace(());
-            false
-        }
-        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
-    }
-}
-
-fn send_admin_events(
-    tx: &tokio::sync::mpsc::Sender<String>,
-    overflow: &tokio::sync::watch::Sender<()>,
-    events: impl IntoIterator<Item = String>,
-) -> bool {
-    events.into_iter().all(|event| send_admin_event(tx, overflow, event))
-}
-
-/// A socket that cannot keep up is told to close, rather than staying connected after it misses an event.
 fn tell_admins(admins: &mut Vec<AdminListener>, event: &str) {
-    admins.retain(|listener| send_admin_event(&listener.tx, &listener.overflow, event.to_owned()));
+    admins.retain(|listener| listener.send(event.to_owned()));
 }
 
 fn send_follow(messages: Vec<FollowMsg>, sessions: &Sessions) {
@@ -780,7 +749,7 @@ impl RoomActor {
             }
             RoomCmd::Social { session, act } => self.social(session, act).await,
             cmd @ (RoomCmd::Api(_)
-            | RoomCmd::AdminListen { .. }
+            | RoomCmd::AdminListen(_)
             | RoomCmd::Kick { .. }
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
@@ -1013,25 +982,6 @@ impl RoomActor {
             }
             self.group_gauge = groups;
         }
-    }
-}
-
-#[cfg(test)]
-mod admin_listener_tests {
-    use super::*;
-
-    #[test]
-    fn an_overflowed_admin_snapshot_signals_that_the_socket_must_close() {
-        let (tx, mut events) = tokio::sync::mpsc::channel(1);
-        tx.try_send("already queued".to_owned()).unwrap();
-        let (overflow, overflowed) = tokio::sync::watch::channel(());
-
-        let sent = send_admin_events(&tx, &overflow, ["snapshot member".to_owned()]);
-
-        assert!(!sent, "a partial snapshot must not register as a live listener");
-        assert!(overflowed.has_changed().unwrap(), "the socket must learn that its snapshot was incomplete");
-        assert_eq!(events.try_recv().unwrap(), "already queued");
-        assert!(events.try_recv().is_err());
     }
 }
 

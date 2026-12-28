@@ -26,10 +26,10 @@ impl RoomActor {
                     self.event_listeners.prune(&name);
                 }
             },
-            RoomCmd::AdminListen { tx, overflow } => {
+            RoomCmd::AdminListen(listener) => {
                 // Re-listening refreshes the snapshot and replaces this socket's previous subscription.
-                self.admins.retain(|listener| !listener.tx.is_closed() && !listener.tx.same_channel(&tx));
-                let snapshot = self.sessions.values().map(|s| {
+                self.admins.retain(|existing| existing.is_other_active_socket(&listener));
+                let mut snapshot = self.sessions.values().map(|s| {
                     let name = s
                         .user_id()
                         .and_then(|id| self.room.user(id))
@@ -37,8 +37,8 @@ impl RoomActor {
                         .unwrap_or_default();
                     member_join(&s.info, &name, &self.url)
                 });
-                if send_admin_events(&tx, &overflow, snapshot) {
-                    self.admins.push(AdminListener { tx, overflow });
+                if snapshot.all(|event| listener.send(event)) {
+                    self.admins.push(listener);
                 }
             }
             RoomCmd::Kick { uuid, reason, banned } => {

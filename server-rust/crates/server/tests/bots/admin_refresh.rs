@@ -676,6 +676,66 @@ async fn each_tenant_has_its_own_maps_under_the_same_paths() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+async fn watch_rooms(
+    server: &str,
+    rooms: &[&str],
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let url = format!("{}/ws/admin/rooms", server.replacen("http", "ws", 1));
+    let (mut admin, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let jwt = wa_server::jwt::sign("sockets-secret", &serde_json::json!({"authorizedRoomIds":rooms}));
+    let listen = serde_json::json!({"event":"listen","roomIds":rooms,"jwt":jwt});
+    admin.send(Message::Text(listen.to_string().into())).await.unwrap();
+    admin
+}
+
+#[tokio::test]
+async fn admin_socket_requires_a_fresh_snapshot_after_losing_a_room() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_SOCKETS_TOKEN", "sockets-secret")]).await;
+    let room = "http://play.test/@/acme/world/lobby";
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let _room = state.rooms.get_or_spawn(room, || tx);
+    let busy = "http://play.test/@/acme/world/busy";
+    let (busy_tx, _busy_rx) = tokio::sync::mpsc::channel(1);
+    busy_tx.try_send(wa_server::room_actor::RoomCmd::Refresh).unwrap();
+    let _busy_room = state.rooms.get_or_spawn(busy, || busy_tx);
+    let mut admin = watch_rooms(&server, &[busy, room]).await;
+    let _subscription = tokio::time::timeout(WAIT, rx.recv()).await.unwrap().unwrap();
+    drop(rx);
+    let close = tokio::time::timeout(WAIT, admin.next()).await.unwrap();
+    assert!(matches!(close, Some(Ok(Message::Close(Some(f)))) if u16::from(f.code) == 1011));
+}
+
+#[tokio::test]
+async fn admin_socket_closes_when_a_snapshot_exceeds_the_byte_limit() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let server = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("ADMIN_SOCKETS_TOKEN", "sockets-secret"),
+        ("PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES", "16"),
+    ])
+    .await
+    .0;
+    let room = "http://play.test/@/acme/world/lobby";
+    let (_alice, _inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let mut healthy = watch_rooms(&server, &[room]).await;
+    assert_eq!(next(&mut healthy).await["type"], "MemberJoin");
+    let (_bob, _bob_inbox) = bot(&server, room, "Bob", 300, 300).await;
+    assert_eq!(next(&mut healthy).await["data"]["name"], "Bob");
+    let mut admin = watch_rooms(&server, &[room]).await;
+    let mut event = next(&mut admin).await;
+    if event["type"] == "MemberJoin" {
+        event = next(&mut admin).await;
+    }
+    assert_eq!(event["type"], "Error");
+    let close = tokio::time::timeout(WAIT, admin.next()).await.unwrap();
+    assert!(matches!(close, Some(Ok(Message::Close(Some(f)))) if u16::from(f.code) == 1013));
+}
+
 #[tokio::test]
 async fn admin_socket_rejects_incomplete_commands_and_invalid_room_claims() {
     use futures_util::{SinkExt, StreamExt};
@@ -698,7 +758,7 @@ async fn admin_socket_rejects_incomplete_commands_and_invalid_room_claims() {
         admin.send(Message::Text(command.to_string().into())).await.unwrap();
         assert_eq!(next(&mut admin).await["type"], "Error");
         let close = tokio::time::timeout(WAIT, admin.next()).await.unwrap();
-        assert!(matches!(close,Some(Ok(Message::Close(Some(f)))) if u16::from(f.code)==code));
+        assert!(matches!(close, Some(Ok(Message::Close(Some(f)))) if u16::from(f.code) == code));
     }
 }
 
