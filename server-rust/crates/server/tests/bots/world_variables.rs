@@ -143,8 +143,7 @@ async fn failed_admin_lookup_refuses_connection_until_the_room_recovers() {
     let (_joined, _) = bot(&server, room, "Alice", 50, 50).await;
 }
 
-#[tokio::test]
-async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
+async fn guest_server() -> String {
     let admin =
         Router::new()
             .route(
@@ -164,7 +163,68 @@ async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
     let mut state = AppState::new(config);
     state.admin =
         Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
-    let server = serve(router(state)).await;
+    serve(router(state)).await
+}
+
+#[tokio::test]
+async fn guest_tabs_restore_their_own_public_world_values_after_a_shared_room_deletion() {
+    let server = guest_server().await;
+    let token = create("test", Claims { identifier: "guest".into(), ..Default::default() });
+    let (mut a, _) = bot_with_ids(&server, LOBBY, "First", 50, 50, token.clone(), "a", "first").await;
+    let (mut b, mut sibling) = bot_with_ids(&server, LOBBY, "Second", 180, 50, token, "b", "second").await;
+    let (_watcher, mut live) = bot(&server, LOBBY, "Watcher", 350, 50).await;
+    let publish = |scope: Scope, value: &str| {
+        pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            set_variable: Some(pb::SetPlayerVariableMessage {
+                name: "badge".into(),
+                value: value.into(),
+                public: true,
+                scope: scope as i32,
+                persist: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+    let update = |id, expected: &'static str| {
+        move |m: &Incoming| match m {
+            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == id => {
+                let var = d.details.as_ref()?.set_variable.as_ref()?;
+                (var.name == "badge" && var.value == expected).then_some(var.clone())
+            }
+            _ => None,
+        }
+    };
+    for tab in [&mut a, &mut b] {
+        tab.send(publish(Scope::Room, "3")).await.unwrap();
+        assert!(live.expect(WAIT, update(tab.user_id, "3")).await.unwrap().public);
+    }
+    a.send(publish(Scope::World, "7")).await.unwrap();
+    save(&mut a, Scope::Room, "badge", "").await;
+    let deletion = sibling.expect(WAIT, update(b.user_id, "")).await.unwrap();
+    assert!(deletion.persist);
+    assert_eq!(deletion.scope(), Scope::Room);
+    // As in PlayerVariablesManager, the sibling reveals its own fallback without writing it to other tabs.
+    b.send(publish(Scope::World, "8")).await.unwrap();
+    for (id, expected) in [(a.user_id, "7"), (b.user_id, "8")] {
+        assert!(live.expect(WAIT, update(id, expected)).await.unwrap().public);
+    }
+    let (_late, mut late) = bot(&server, LOBBY, "Late", 550, 50).await;
+    for (id, expected) in [(a.user_id, "7"), (b.user_id, "8")] {
+        let snapshot = late
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == id => Some(u.variables.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(snapshot["badge"], expected);
+    }
+}
+
+#[tokio::test]
+async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
+    let server = guest_server().await;
     for (room, grouped) in [(LOBBY, true), ("http://play.test/@/org/world/ungrouped", false)] {
         let (mut guest, _) = bot(&server, room, "Guest", 50, 50).await;
         let (_watcher, mut live) = bot(&server, room, "Watcher", 200, 50).await;

@@ -61,19 +61,23 @@ export class PlayerVariablesManager {
                 const fallback = this.guest.world.get(key);
                 effective = fallback?.value;
                 if (source && fallback) iframeListener.correctPlayerVariable(source, key, effective);
-                this.roomConnection.emitPlayerSetVariable({
-                    key,
-                    value: fallback?.isPublic ? effective : undefined,
-                    public: !!fallback?.isPublic,
-                    persist: false,
-                    scope: "world",
-                });
+                this.publishWorldFallback(key, fallback);
             }
         }
 
         // A visibility, scope or TTL change must reach the server even for an identical value.
         this.roomConnection.emitPlayerSetVariable(event);
         this.applyValue(key, effective, source);
+    }
+
+    private publishWorldFallback(key: string, fallback: PlayerVariable | undefined): void {
+        this.roomConnection.emitPlayerSetVariable({
+            key,
+            value: fallback?.isPublic ? fallback.value : undefined,
+            public: !!fallback?.isPublic,
+            persist: false,
+            scope: "world",
+        });
     }
 
     private applyValue(key: string, value: unknown, source: MessageEventSource | null): void {
@@ -89,8 +93,15 @@ export class PlayerVariablesManager {
             // Guest tabs receive raw writes. Authenticated tabs receive the server's resolved value.
             const world = this.worldId && setVariable.scope === SetPlayerVariableMessage_Scope.WORLD;
             const scope = world ? this.guest.world : this.guest.room;
-            if (value === undefined) scope.delete(key);
-            else scope.set(key, { value, isPublic: setVariable.public });
+            if (value === undefined) {
+                const removed = scope.delete(key);
+                if (removed && !world && this.worldId) {
+                    // On restore only the room override reached the server. Reveal this tab's own fallback.
+                    this.publishWorldFallback(key, this.guest.world.get(key));
+                }
+            } else {
+                scope.set(key, { value, isPublic: setVariable.public });
+            }
             const effective = this.guest.room.get(key) ?? this.guest.world.get(key);
             this.applyValue(key, effective?.value, null);
             return;

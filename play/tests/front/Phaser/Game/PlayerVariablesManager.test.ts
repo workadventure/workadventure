@@ -1,19 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localUserStore } from "../../../../src/front/Connection/LocalUserStore";
-import { iframeListener } from "../../../../src/front/Api/IframeListener";
 import { PlayerVariablesManager } from "../../../../src/front/Phaser/Game/PlayerVariablesManager";
 
-const register = vi.hoisted(() => vi.fn());
-vi.mock("@workadventure/messages", () => ({ SetPlayerVariableMessage_Scope: { ROOM: 0, WORLD: 1 } }));
-vi.mock("../../../../src/front/Api/IframeListener", () => ({
-    iframeListener: {
-        registerAnswerer: register,
-        correctPlayerVariable: vi.fn(),
-        unregisterAnswerer: vi.fn(),
-        dispatchPlayerVariableToOtherIframes: vi.fn(),
-    },
+const iframeListener = vi.hoisted(() => ({
+    registerAnswerer: vi.fn(),
+    correctPlayerVariable: vi.fn(),
+    unregisterAnswerer: vi.fn(),
+    dispatchPlayerVariableToOtherIframes: vi.fn(),
 }));
+vi.mock("@workadventure/messages", () => ({ SetPlayerVariableMessage_Scope: { ROOM: 0, WORLD: 1 } }));
+vi.mock("../../../../src/front/Api/IframeListener", () => ({ iframeListener }));
 vi.mock("../../../../src/front/Connection/RoomConnection", () => ({
     RoomConnection: { unserializeVariable: (raw: string) => (raw ? JSON.parse(raw) : undefined) },
 }));
@@ -113,7 +110,7 @@ describe("player variable scopes", () => {
     it("corrects only the initiating script when a room override hides its optimistic write", () => {
         localUserStore.setUserProperty("badge", 3, "room", false, undefined);
         join("world");
-        const save = register.mock.calls[0][1];
+        const save = iframeListener.registerAnswerer.mock.calls[0][1];
         save({ key: "badge", value: 7, public: true, persist: true, scope: "world" }, window);
         expect(iframeListener.correctPlayerVariable).toHaveBeenCalledWith(window, "badge", 3);
         expect(iframeListener.dispatchPlayerVariableToOtherIframes).not.toHaveBeenCalled();
@@ -130,7 +127,29 @@ describe("player variable scopes", () => {
         expect(player.variables.get("badge")).toBe(3);
         player.updateVariable({ name: "badge", value: "", scope: 0, public: false, persist: true, ttl: undefined });
         expect(player.variables.get("badge")).toBe(7);
-        expect(emitPlayerSetVariable).not.toHaveBeenCalled();
+        expect(emitPlayerSetVariable).toHaveBeenCalledTimes(1);
+        expect(emitPlayerSetVariable).toHaveBeenCalledWith({
+            key: "badge",
+            value: 7,
+            public: true,
+            persist: false,
+            scope: "world",
+        });
+    });
+
+    it.each([true, false])("restores a sibling tab's own world fallback with public=%s", (isPublic) => {
+        localUserStore.setUserProperty("badge", 7, "world", isPublic, undefined);
+        localUserStore.setUserProperty("badge", 3, "room", true, undefined);
+        const player = join("world");
+        emitPlayerSetVariable.mockClear();
+
+        const deletion = { name: "badge", value: "", scope: 0, public: false, persist: true, ttl: undefined };
+        player.updateVariable(deletion);
+        player.updateVariable(deletion);
+        expect(player.variables.get("badge")).toBe(7);
+        expect(emitPlayerSetVariable.mock.calls).toEqual([
+            [{ key: "badge", value: isPublic ? 7 : undefined, public: isPublic, persist: false, scope: "world" }],
+        ]);
     });
 
     it("accepts the authenticated owner's correction without writing it back", () => {
