@@ -1691,7 +1691,16 @@ async fn invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors() {
     .await;
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
-    map["properties"] = serde_json::json!([{"type":"class","name":"entities","value":[{},null]}]);
+    let entity = serde_json::json!({
+        "id":"desk","x":1,"y":2,
+        "prefabRef":{"collectionName":"office","id":"desk"},
+        "prefab":{"id":"desk","name":"Desk","imagePath":"desk.png","tags":[],"color":"blue","direction":"Left"},
+        "properties":[
+            {"type":"jitsiRoomProperty","id":5,"roomName":null,"width":101,"jitsiRoomConfig":{"startWithVideoMuted":1}},
+            {"type":"livekitRoomProperty","id":"call","roomName":"team","livekitRoomConfig":{"startWithAudioMuted":true,"disableChat":null}}
+        ]
+    });
+    map["properties"] = serde_json::json!([{"type":"class","name":"entities","value":[{},null,entity]}]);
     let before = state.storage.generation("scene.tmj");
     let put = http.put(format!("{maps}/scene.tmj")).bearer_auth("t").json(&map).send().await.unwrap();
     assert_eq!(put.status(), 400);
@@ -1704,6 +1713,13 @@ async fn invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors() {
             r#"For field "0.prefab": Required,For field "0.prefabRef": Required"#,
             "\n",
             r#"For field "1": Expected object, received null"#,
+            "\n",
+            r#"For field "2.properties.0.id": Expected string, received number,"#,
+            r#"For field "2.properties.0.roomName": Expected string, received null,"#,
+            r#"For field "2.properties.0.width": Number must be less than or equal to 100,"#,
+            r#"For field "2.properties.0.jitsiRoomConfig.startWithVideoMuted": Expected boolean, received number,"#,
+            r#"For field "2.properties.1.livekitRoomConfig.startWithVideoMuted": Required,"#,
+            r#"For field "2.properties.1.livekitRoomConfig.disableChat": Expected boolean, received null"#,
         )
     );
 

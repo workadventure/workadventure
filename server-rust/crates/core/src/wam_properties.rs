@@ -19,12 +19,7 @@ enum Kind {
     Strs,
     Trigger,
     ClaimMode,
-    /// jitsiRoomConfig: optional booleans.
-    JitsiConfig,
-    /// livekitRoomConfig: two booleans, two optional ones.
-    LivekitConfig,
-    /// matrixRoomPropertyData.serverData: an optional `matrixRoomId` string.
-    MatrixServerData,
+    Object(Fields),
     /// z.unknown().
     Any,
 }
@@ -36,6 +31,16 @@ const INF: f64 = f64::INFINITY;
 /// (field, kind, required).
 type Fields = &'static [(&'static str, Kind, bool)];
 
+const PROPERTY_BASE: Fields =
+    &[("buttonLabel", Str, false), ("hideButtonLabel", Bool, false), ("resourceUrl", Str, false)];
+const JITSI_CONFIG: Kind = Object(&[("startWithAudioMuted", Bool, false), ("startWithVideoMuted", Bool, false)]);
+const LIVEKIT_CONFIG: Kind = Object(&[
+    ("startWithAudioMuted", Bool, true),
+    ("startWithVideoMuted", Bool, true),
+    ("disableChat", Bool, false),
+    ("raiseHandEnabled", Bool, false),
+]);
+const MATRIX_SERVER_DATA: Kind = Object(&[("matrixRoomId", Str, false)]);
 const DESCRIPTION: Fields = &[("description", Str, false), ("searchable", Bool, false)];
 const JITSI: Fields = &[
     ("roomName", Str, true),
@@ -46,7 +51,7 @@ const JITSI: Fields = &[
     ("noPrefix", Bool, false),
     ("width", Range(1.0, 100.0), false),
     ("jitsiRoomAdminTag", Str, false),
-    ("jitsiRoomConfig", JitsiConfig, true),
+    ("jitsiRoomConfig", JITSI_CONFIG, true),
 ];
 const PLAY_AUDIO: Fields = &[
     ("audioLink", Str, true),
@@ -92,25 +97,27 @@ const OPEN_FILE: Fields = &[
 const LIVEKIT: Fields = &[
     ("roomName", Str, true),
     ("triggerMessage", Str, false),
-    ("livekitRoomConfig", LivekitConfig, false),
+    ("livekitRoomConfig", LIVEKIT_CONFIG, false),
     ("livekitRoomAdminTag", Str, false),
 ];
 
-/// The fields of a property type, for an area or an entity; None if that type is not allowed there.
+// EntityDataProperty order also determines Zod's list of accepted discriminators.
+const ENTITY_PROPERTIES: &[(&str, Fields)] = &[
+    ("jitsiRoomProperty", JITSI),
+    ("playAudio", PLAY_AUDIO),
+    ("openWebsite", OPEN_WEBSITE),
+    ("openFile", OPEN_FILE),
+    ("entityDescriptionProperties", DESCRIPTION),
+    ("livekitRoomProperty", LIVEKIT),
+];
+
+/// Every entity property except its description is also available on areas.
 fn fields(kind: &str, entity: bool) -> Option<Fields> {
-    let both = match kind {
-        "jitsiRoomProperty" => Some(JITSI),
-        "playAudio" => Some(PLAY_AUDIO),
-        "openWebsite" => Some(OPEN_WEBSITE),
-        "openFile" => Some(OPEN_FILE),
-        "livekitRoomProperty" => Some(LIVEKIT),
-        _ => None,
-    };
-    if both.is_some() {
-        return both;
+    if let Some((_, schema)) = ENTITY_PROPERTIES.iter().find(|(name, _)| *name == kind) {
+        return (entity || kind != "entityDescriptionProperties").then_some(*schema);
     }
     if entity {
-        return (kind == "entityDescriptionProperties").then_some(DESCRIPTION);
+        return None;
     }
     Some(match kind {
         "start" => &[("isDefault", Bool, false)],
@@ -140,7 +147,7 @@ fn fields(kind: &str, entity: bool) -> Option<Fields> {
         "matrixRoomPropertyData" => &[
             ("shouldOpenAutomatically", Bool, true),
             ("displayName", Str, true),
-            ("serverData", MatrixServerData, false),
+            ("serverData", MATRIX_SERVER_DATA, false),
         ],
         "tooltipPropertyData" => &[("content", Str, true), ("duration", Num, false)],
         "maxUsersInAreaPropertyData" => &[("maxUsers", RangeOrNull(0.0, INF), false)],
@@ -150,7 +157,6 @@ fn fields(kind: &str, entity: bool) -> Option<Fields> {
 }
 
 fn fits(v: &Value, kind: Kind) -> bool {
-    let optional_bool = |key: &str| v.get(key).is_none_or(Value::is_boolean);
     match kind {
         Str => v.is_string(),
         StrOrNull => v.is_string() || v.is_null(),
@@ -161,14 +167,10 @@ fn fits(v: &Value, kind: Kind) -> bool {
         Strs => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         Trigger => matches!(v.as_str(), Some("onenter" | "onaction" | "onicon")),
         ClaimMode => matches!(v.as_str(), Some("dynamic" | "static")),
-        JitsiConfig => v.is_object() && ["startWithAudioMuted", "startWithVideoMuted"].into_iter().all(optional_bool),
-        LivekitConfig => {
+        Object(fields) => {
             v.is_object()
-                && v["startWithAudioMuted"].is_boolean()
-                && v["startWithVideoMuted"].is_boolean()
-                && ["disableChat", "raiseHandEnabled"].into_iter().all(optional_bool)
+                && fields.iter().all(|&(key, kind, required)| v.get(key).map_or(!required, |value| fits(value, kind)))
         }
-        MatrixServerData => v.is_object() && v.get("matrixRoomId").is_none_or(Value::is_string),
         Any => true,
     }
 }
@@ -233,8 +235,7 @@ pub fn check(p: &Value, entity: bool, what: &str) -> Result<(), String> {
     let fields = fields(kind, entity).ok_or_else(|| {
         format!("{what}: \"{kind}\" is not a property of an {}", if entity { "entity" } else { "area" })
     })?;
-    let base: Fields = &[("buttonLabel", Str, false), ("hideButtonLabel", Bool, false), ("resourceUrl", Str, false)];
-    check_fields(p, what, base)?;
+    check_fields(p, what, PROPERTY_BASE)?;
     check_fields(p, what, fields)
 }
 
@@ -306,20 +307,34 @@ impl EntityIssues {
 
     fn fields(&mut self, path: &str, object: &Value, fields: Fields) {
         for &(name, kind, required) in fields {
+            let Some(value) = object.get(name) else {
+                if required {
+                    self.report(&format!("{path}.{name}"), "Required");
+                }
+                continue;
+            };
+            if fits(value, kind) {
+                continue;
+            }
             let field = format!("{path}.{name}");
-            match object.get(name) {
-                None if required => self.report(&field, "Required"),
-                Some(value) if !fits(value, kind) => match kind {
-                    Num => self.report(&field, &expected("number", value)),
-                    Str => self.report(&field, &expected("string", value)),
-                    Strs => self.items(&field, value, |issues, key, tag| {
-                        if !tag.is_string() {
-                            issues.report(key, &expected("string", tag));
-                        }
-                    }),
-                    _ => self.report(&field, "Invalid input"),
+            match kind {
+                Num => self.report(&field, &expected("number", value)),
+                Str | StrOrNull => self.report(&field, &expected("string", value)),
+                Bool => self.report(&field, &expected("boolean", value)),
+                Range(min, max) | RangeOrNull(min, max) => match value.as_f64() {
+                    None => self.report(&field, &expected("number", value)),
+                    Some(n) if n < min => {
+                        self.report(&field, &format!("Number must be greater than or equal to {min}"))
+                    }
+                    Some(_) => self.report(&field, &format!("Number must be less than or equal to {max}")),
                 },
-                _ => {}
+                Object(nested) => self.object(&field, Some(value), |issues, v| issues.fields(&field, v, nested)),
+                Strs => self.items(&field, value, |issues, key, tag| {
+                    if !tag.is_string() {
+                        issues.report(key, &expected("string", tag));
+                    }
+                }),
+                _ => self.report(&field, "Invalid input"),
             }
         }
     }
@@ -353,14 +368,23 @@ impl EntityIssues {
         self.fields(path, prefab, &[("depthOffset", Num, false), ("ownerId", Str, false)]);
     }
 
+    fn property(&mut self, path: &str, property: &Value) {
+        let Some(schema) = property["type"].as_str().and_then(|kind| fields(kind, true)) else {
+            let choices = ENTITY_PROPERTIES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("' | '");
+            self.report(&format!("{path}.type"), &format!("Invalid discriminator value. Expected '{choices}'"));
+            return;
+        };
+        self.fields(path, property, &[("id", Str, true)]);
+        self.fields(path, property, PROPERTY_BASE);
+        self.fields(path, property, schema);
+    }
+
     fn entity(&mut self, path: &str, entity: &Value) {
         self.fields(path, entity, &[("id", Str, true)]);
         self.fields(path, entity, ENTITY_POSITION);
         if let Some(properties) = entity.get("properties") {
             self.items(&format!("{path}.properties"), properties, |issues, key, property| {
-                if check(property, true, "property").is_err() {
-                    issues.report(key, "Invalid input");
-                }
+                issues.object(key, Some(property), |issues, p| issues.property(key, p));
             });
         }
         let prefab = format!("{path}.prefab");
@@ -456,14 +480,14 @@ mod tests {
     #[test]
     fn optional_room_fields_can_be_missing_but_not_null() {
         for key in ["startWithAudioMuted", "startWithVideoMuted"] {
-            assert!(!fits(&json!({(key):null}), JitsiConfig));
+            assert!(!fits(&json!({(key):null}), JITSI_CONFIG));
         }
         for key in ["disableChat", "raiseHandEnabled"] {
             let config = json!({"startWithAudioMuted":true,"startWithVideoMuted":false,(key):null});
-            assert!(!fits(&config, LivekitConfig));
+            assert!(!fits(&config, LIVEKIT_CONFIG));
         }
-        assert!(fits(&json!({}), MatrixServerData));
-        assert!(!fits(&json!({"matrixRoomId":null}), MatrixServerData));
+        assert!(fits(&json!({}), MATRIX_SERVER_DATA));
+        assert!(!fits(&json!({"matrixRoomId":null}), MATRIX_SERVER_DATA));
     }
 
     #[test]
