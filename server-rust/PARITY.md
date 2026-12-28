@@ -205,6 +205,11 @@ See `live_avatar_changes_use_the_same_account_as_the_catalog`.
 
 ## 3. Messages WebSocket client → serveur
 
+Player details and avatar changes reach the room and joined spaces concurrently.
+Room-only changes such as outlines skip space queues. The session waits for all
+relevant queues before processing the next change, preserving delivery order.
+See `busy_spaces_do_not_delay_room_details_or_receive_empty_updates`.
+
 Room snapshots include the Matrix ID from the WebSocket handshake on first sight and on
 viewport re-entry. The movement test clears the first message before checking the second.
 

@@ -141,6 +141,22 @@ impl Logic {
         let _ = self.room.send(cmd).await;
     }
 
+    async fn publish_details(&self, room: RoomCmd, id: Option<String>, update: DetailsUpdate) {
+        let Some(id) = id.filter(|_| update != DetailsUpdate::default()) else {
+            return self.to_room(room).await;
+        };
+        // Queue independently, then wait for every destination to preserve session order.
+        let sends = self.spaces.values().filter_map(JoinAttempts::handle).map(|space| {
+            let (id, update) = (&id, &update);
+            async move {
+                if let Ok(slot) = space.reserve().await {
+                    slot.send(SpaceCmd::Details { id: id.clone(), update: update.clone() });
+                }
+            }
+        });
+        tokio::join!(self.to_room(room), futures_util::future::join_all(sends));
+    }
+
     async fn to_space(&self, local: &str, cmd: SpaceCmd) {
         if let Some(space) = self.spaces.get(local).and_then(JoinAttempts::handle) {
             let _ = space.send(cmd).await;
@@ -185,13 +201,9 @@ impl Logic {
             return;
         };
         self.textures = textures.to_vec();
-        self.to_room(RoomCmd::Avatar { user, textures: textures.clone() }).await;
-        if let Some(id) = session.space_user_id() {
-            let update = DetailsUpdate { textures: Some(textures.clone()), ..DetailsUpdate::default() };
-            for space in self.spaces.values().filter_map(JoinAttempts::handle) {
-                let _ = space.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
-            }
-        }
+        let update = DetailsUpdate { textures: Some(textures.clone()), ..DetailsUpdate::default() };
+        self.publish_details(RoomCmd::Avatar { user, textures: textures.clone() }, session.space_user_id(), update)
+            .await;
         self.avatar_ack(&result.request_id, Some(&textures));
     }
 
@@ -384,13 +396,8 @@ impl Logic {
                 if let Some(chat_id) = &change.chat_id {
                     self.chat_id = Some(chat_id.clone());
                 }
-                if let Some(id) = &space_user_id {
-                    let update = DetailsUpdate::from(&change);
-                    for space in self.spaces.values().filter_map(JoinAttempts::handle) {
-                        let _ = space.send(SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
-                    }
-                }
-                self.to_room(RoomCmd::Details { user, change }).await;
+                let update = DetailsUpdate::from(&change);
+                self.publish_details(RoomCmd::Details { user, change }, space_user_id, update).await;
             }
             M::QueryMessage(query) => self.query(query).await,
             M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),

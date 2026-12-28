@@ -5,6 +5,51 @@ use wa_proto::messages as pb;
 use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
+#[tokio::test]
+async fn busy_spaces_do_not_delay_room_details_or_receive_empty_updates() {
+    use wa_proto::messages::client_to_server_message::Message as M;
+    use wa_server::space_actor::SpaceCmd;
+
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let room = "http://play.test/details";
+    let (mut alice, _alice_inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut observer) = bot(&server, room, "Bob", 200, 100).await;
+    let mut mailboxes = Vec::new();
+    for name in ["stage", "lobby"] {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let handle = state.spaces.get_or_spawn(&format!("http://play.test.{name}"), || tx);
+        let query = alice.join_space(name, &["showVoiceIndicator"]).await.unwrap();
+        mailboxes.push((handle, rx, query));
+    }
+
+    // Each pending join occupies its space's only slot.
+    for details in [
+        pb::SetPlayerDetailsMessage { outline_color: Some(123), ..Default::default() },
+        pb::SetPlayerDetailsMessage { show_voice_indicator: Some(true), ..Default::default() },
+    ] {
+        alice.send(M::SetPlayerDetailsMessage(details.clone())).await.unwrap();
+        observer
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == alice.user_id => {
+                    (update.details.as_ref() == Some(&details)).then_some(())
+                }
+                _ => None,
+            })
+            .await
+            .unwrap();
+    }
+
+    // Free just one queue at a time. The first space need not wait for the other.
+    for (_handle, mut rx, query) in mailboxes {
+        assert!(matches!(rx.try_recv(), Ok(SpaceCmd::Join { query_id, .. }) if query_id == query));
+        let Some(SpaceCmd::Details { id, update }) = tokio::time::timeout(WAIT, rx.recv()).await.unwrap() else {
+            panic!("missing voice indicator");
+        };
+        assert_eq!(id, alice.space_user_id());
+        assert_eq!(update.show_voice_indicator, Some(true));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn later_spaces_receive_the_current_voice_indicator_only_when_requested() {
     use pb::client_to_server_message::Message as M;
