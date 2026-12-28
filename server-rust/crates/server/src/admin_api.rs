@@ -6,8 +6,8 @@
 //! ErrorApiData built here for A2 and A3, and errors for the others.
 
 use crate::admin_types::{
-    ErrorApiData, IceServer, LivekitCredentials, MapDetailsData, MemberData, OauthRefreshToken, RoomRedirect,
-    ShortMapDescriptionListItem, fits,
+    ErrorApiData, IceServer, LivekitCredentials, MapDetailsData, MapDetailsDataMetatags, MemberData, OauthRefreshToken,
+    RoomRedirect, ShortMapDescriptionListItem, fits,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -77,6 +77,22 @@ fn redact(text: String, token: Option<&str>) -> String {
     let Some(token) = token.filter(|t| !t.is_empty()) else { return text };
     let encoded: String = form_urlencoded::byte_serialize(token.as_bytes()).collect();
     text.replace(token, "[redacted]").replace(&encoded, "[redacted]")
+}
+
+/// Zod supplies these fields only inside a present metatags object. Keep explicit values and empty icon lists.
+fn with_metatag_defaults(mut details: Value) -> Value {
+    if let Some(tags) = details.get_mut("metatags").and_then(Value::as_object_mut) {
+        let defaults = MapDetailsDataMetatags::default();
+        for (field, value) in [
+            ("title", defaults.title),
+            ("description", defaults.description),
+            ("author", defaults.author),
+            ("provider", defaults.provider),
+        ] {
+            tags.entry(field).or_insert(Value::String(value));
+        }
+    }
+    details
 }
 
 /// Who asks A3 (fetchMemberDataByUuid).
@@ -169,7 +185,8 @@ impl AdminApi {
             self.api(reqwest::Method::GET, "/api/map").query(&query).header("Accept-Language", locale.unwrap_or("en"));
         match Self::json(builder).await {
             // As the pusher tries them: map details, then a redirection, then an error.
-            Ok(v) if fits::<MapDetailsData>(&v) || fits::<RoomRedirect>(&v) || fits::<ErrorApiData>(&v) => v,
+            Ok(v) if fits::<MapDetailsData>(&v) => with_metatag_defaults(v),
+            Ok(v) if fits::<RoomRedirect>(&v) || fits::<ErrorApiData>(&v) => v,
             Ok(v) => {
                 let details = redact(v.to_string(), user.and_then(|(_, token)| token));
                 tracing::error!(%details, "unexpected answer of the admin to /api/map");
@@ -455,6 +472,21 @@ impl AdminApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metatag_defaults_preserve_absent_null_and_explicit_values() {
+        for details in [
+            json!({"group":"acme"}),
+            json!({"metatags":null}),
+            json!({"metatags":{
+                "title":"Acme", "description":"", "author":"Team", "provider":"Studio",
+                "favIcons":[], "manifestIcons":[]
+            }}),
+        ] {
+            assert_eq!(with_metatag_defaults(details.clone()), details);
+        }
+        assert_eq!(with_metatag_defaults(json!({"metatags":{}}))["metatags"]["title"], "WorkAdventure");
+    }
 
     #[tokio::test]
     async fn map_access_errors_do_not_expose_the_access_token() {

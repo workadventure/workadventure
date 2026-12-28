@@ -80,6 +80,65 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn partial_admin_metatags_share_defaults_across_map_page_and_manifest() {
+        let admin = Router::new().route(
+            "/api/map",
+            get(|| async {
+                axum::Json(json!({
+                    "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": "Acme"}
+                }))
+            }),
+        );
+        let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", admin_listener.local_addr().unwrap());
+        let admin_task = tokio::spawn(async move { axum::serve(admin_listener, admin).await.unwrap() });
+
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let mut state = AppState::new(config);
+        let client = reqwest::Client::new();
+        state.admin = Some(crate::admin_api::AdminApi::with(&base, "test", json!({}), client.clone()));
+        *state.front.template.write() = Some(Template::parse("<title>{{ title }}</title>{{ description }}").unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+
+        let room = format!("{server}/@/acme/world/lobby");
+        let description = "Create your own digital office, Metaverse and meet online with the world.";
+        let map: Value = client
+            .get(format!("{server}/map"))
+            .query(&[("playUri", &room)])
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            map["metatags"],
+            json!({
+                "title":"Acme", "description":description, "author":"WorkAdventure team", "provider":"WorkAdventure"
+            })
+        );
+        let page = client.get(&room).send().await.unwrap().text().await.unwrap();
+        assert_eq!(page, format!("<title>Acme</title>{description}"));
+        let manifest: Value = client
+            .get(format!("{server}/manifest.json"))
+            .query(&[("url", &room)])
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(manifest["name"], "Acme");
+        assert_eq!(manifest["description"], description);
+        assert_eq!(manifest["shortcuts"][0]["description"], description);
+        assert_eq!(manifest["icons"], default_meta()["manifestIcons"]);
+        task.abort();
+        admin_task.abort();
+    }
+
     #[test]
     fn only_the_manifest_link_uses_the_encoded_room_url() {
         let html = r#"<meta property="og:url" content="{{ url }}"><link href="/manifest.json?url={{url}}">"#;
