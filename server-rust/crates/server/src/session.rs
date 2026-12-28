@@ -7,7 +7,7 @@
 //! - one **logic** task per session (`logic.rs`): handles client messages one at a time, in order;
 //! - one **reader** per transport: decodes envelopes, drops replayed nonces, feeds the logic task.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -99,10 +99,11 @@ pub struct Session {
     /// When the room said the user joined (ms), for the connection's analytics session.
     joined_at: OnceLock<u64>,
     last_client_nonce: AtomicU32,
-    generation: AtomicU64,
+    generation: watch::Sender<u64>,
     writer: mpsc::Sender<WriterCmd>,
     inbox: mpsc::Sender<pb::ClientToServerMessage>,
     ended: watch::Sender<bool>,
+    idle_timer: Duration,
     resume_limits: ResumeLimits,
     resume_budget: Arc<Budget>,
 }
@@ -126,6 +127,7 @@ impl Session {
     pub fn start(
         info: SessionInfo,
         socket: WebSocket,
+        idle_timer: Duration,
         resume_limits: ResumeLimits,
         timing: BatchTiming,
         budgets: &Budgets,
@@ -141,10 +143,11 @@ impl Session {
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             last_client_nonce: AtomicU32::new(0),
-            generation: AtomicU64::new(0),
+            generation: watch::Sender::new(0),
             writer: writer_tx,
             inbox: inbox_tx,
             ended: ended_tx,
+            idle_timer,
             resume_limits,
             resume_budget: budgets.resume.clone(),
         });
@@ -279,7 +282,9 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
         if retention_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             session.end();
         }
-        if !session.outbox.has_direct() && !session.outbox.is_closed() {
+        // A queued replacement owns the next frame. Continuous direct traffic must
+        // not starve attach/detach or send another frame to an obsolete sink.
+        if !session.outbox.is_closed() && (!commands.is_empty() || !session.outbox.has_direct()) {
             let deadline = session.outbox.deadline().map(Instant::from_std).into_iter().chain(retention_deadline).min();
             let wait_deadline = async {
                 match deadline {
@@ -309,7 +314,8 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                 continue;
                             }
                             retention_deadline = None;
-                            let generation = session.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                            session.generation.send_modify(|generation| *generation += 1);
+                            let generation = *session.generation.borrow();
                             if let Some(previous) = sink.replace(new) {
                                 spawn_close(
                                     previous,
@@ -325,7 +331,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                             }
                         }
                         WriterCmd::Detach { generation, reason } => {
-                            if session.generation.load(Ordering::SeqCst) == generation {
+                            if *session.generation.borrow() == generation {
                                 if let Some(old) = sink.take()
                                     && matches!(reason, Disconnect::InvalidPayload)
                                 {
@@ -413,26 +419,36 @@ fn close(code: u16, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame { code, reason: reason.into() }))
 }
 
-async fn reader(session: Arc<Session>, stream: WsStream, generation: u64) {
+async fn reader(
+    session: Arc<Session>,
+    stream: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+    generation: u64,
+) {
     // A timed-out writer has dropped its sink without sending a close frame. Release the
     // other half even if the peer is idle or the inbox is full. Only the writer ends a session.
     let mut ended = session.ended.subscribe();
+    let mut current = session.generation.subscribe();
     tokio::select! {
         biased;
         _ = ended.wait_for(|done| *done) => {}
+        _ = current.wait_for(|active| *active != generation) => {}
         _ = read_transport(&session, stream, generation) => {}
     }
 }
 
-async fn read_transport(session: &Session, mut stream: WsStream, generation: u64) {
-    let idle = session_idle_timer();
+async fn read_transport(
+    session: &Session,
+    mut stream: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+    generation: u64,
+) {
     let reason = loop {
-        let next = match timeout(idle, stream.next()).await {
-            Err(_) => break Disconnect::Closed(None), // idle: like uWS idleTimeout
-            Ok(None) | Ok(Some(Err(_))) => break Disconnect::Closed(None),
-            Ok(Some(Ok(m))) => m,
+        let next = if session.idle_timer.is_zero() {
+            stream.next().await
+        } else {
+            timeout(session.idle_timer, stream.next()).await.unwrap_or(None)
         };
-        if session.generation.load(Ordering::SeqCst) != generation {
+        let Some(Ok(next)) = next else { break Disconnect::Closed(None) };
+        if *session.generation.borrow() != generation {
             return;
         }
         match next {
@@ -443,29 +459,24 @@ async fn read_transport(session: &Session, mut stream: WsStream, generation: u64
                     break Disconnect::InvalidPayload;
                 };
                 // A resumed transport re-sends its last frames: drop what was already handled.
-                if session.last_client_nonce.fetch_max(nonce, Ordering::SeqCst) >= nonce {
+                if session.last_client_nonce.load(Ordering::SeqCst) >= nonce {
                     continue;
                 }
-                if session.inbox.send(message).await.is_err() {
-                    return; // The session is over.
+                let Ok(permit) = session.inbox.reserve().await else { return };
+                // Replacement cancels a waiting reservation. Commit the nonce and message
+                // together under the generation read lock, with no await between them.
+                let active = session.generation.borrow();
+                if *active != generation {
+                    return;
                 }
+                session.last_client_nonce.store(nonce, Ordering::SeqCst);
+                permit.send(message);
             }
             Message::Close(frame) => break Disconnect::Closed(Some(frame.map_or(1005, |f| f.code))),
             Message::Text(_) | Message::Ping(_) | Message::Pong(_) => {}
         }
     };
     let _ = session.writer.send(WriterCmd::Detach { generation, reason }).await;
-}
-
-static IDLE_TIMER: OnceLock<Duration> = OnceLock::new();
-
-/// SOCKET_IDLE_TIMER, set once at startup.
-pub fn set_idle_timer(d: Duration) {
-    let _ = IDLE_TIMER.set(d);
-}
-
-fn session_idle_timer() -> Duration {
-    *IDLE_TIMER.get().unwrap_or(&Duration::from_secs(120))
 }
 
 /// Upgrades that are refused still get a WebSocket: one message, then a normal close (the front reads the
@@ -525,10 +536,11 @@ mod tests {
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             last_client_nonce: AtomicU32::new(0),
-            generation: AtomicU64::new(0),
+            generation: watch::Sender::new(0),
             writer,
             inbox,
             ended,
+            idle_timer: Duration::from_secs(120),
             resume_limits: ResumeLimits { retention: Duration::ZERO, max_frames: None, max_bytes: None },
             resume_budget,
         };
@@ -603,10 +615,11 @@ mod tests {
             user_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             last_client_nonce: AtomicU32::new(0),
-            generation: AtomicU64::new(0),
+            generation: watch::Sender::new(0),
             writer: writer_tx,
             inbox,
             ended,
+            idle_timer: Duration::from_secs(120),
             resume_limits: ResumeLimits { retention: Duration::from_secs(30), max_frames: None, max_bytes: None },
             resume_budget,
         });
@@ -624,6 +637,20 @@ mod tests {
             ws_ping_every: Duration::from_secs(3600),
             app_ping_every: Duration::from_secs(3600),
         }
+    }
+
+    #[tokio::test]
+    async fn a_pending_resume_takes_over_before_the_next_direct_frame() {
+        let (session, commands, _) = test_session(BatchTiming::DEFAULT);
+        let (new, mut messages) = recording_sink();
+        let (reply, attached) = oneshot::channel();
+        session.writer.send(WriterCmd::Attach { sink: new, last_received: 0, reply }).await.unwrap();
+        session.push(Frame::Direct(Bytes::from_static(b"pending")));
+        let task = tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        assert_eq!(timeout(Duration::from_secs(1), attached).await.unwrap().unwrap(), Some(1));
+        assert!(matches!(timeout(Duration::from_secs(1), messages.recv()).await.unwrap(), Some(Message::Binary(_))));
+        session.end();
+        task.await.unwrap();
     }
 
     #[tokio::test]
@@ -680,7 +707,7 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(100), started).await.unwrap().unwrap();
         session.writer.send(WriterCmd::Detach { generation: 0, reason: Disconnect::InvalidPayload }).await.unwrap();
         assert_eq!(tokio::time::timeout(Duration::from_millis(100), attached).await.unwrap().unwrap(), Some(1));
-        assert_eq!(session.generation.load(Ordering::SeqCst), 1);
+        assert_eq!(*session.generation.borrow(), 1);
 
         session.push(Frame::Direct(Bytes::from_static(b"after-attach")));
         assert!(matches!(
@@ -740,27 +767,65 @@ mod tests {
         assert!(matches!(next, None | Some(Err(_))));
     }
 
+    fn incoming(nonces: &[u32]) -> impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin {
+        futures_util::stream::iter(nonces.iter().map(|&nonce| {
+            let frame = pb::FrontToPusherWebSocketMessage { nonce, message: Some(Default::default()) };
+            Ok(Message::Binary(frame.encode_to_vec().into()))
+        }))
+    }
+
+    #[tokio::test]
+    async fn each_session_uses_its_own_idle_timer_and_zero_disables_it() {
+        let (mut unlimited, live, _) = test_session(BatchTiming::DEFAULT);
+        let (mut expiring, mut idle, _) = test_session(BatchTiming::DEFAULT);
+        Arc::get_mut(&mut unlimited).unwrap().idle_timer = Duration::ZERO;
+        Arc::get_mut(&mut expiring).unwrap().idle_timer = Duration::from_millis(10);
+        let retained = tokio::spawn(reader(unlimited.clone(), futures_util::stream::pending(), 0));
+        let expired = tokio::spawn(reader(expiring, futures_util::stream::pending(), 0));
+        timeout(Duration::from_secs(1), expired).await.unwrap().unwrap();
+        assert!(matches!(idle.try_recv(), Ok(WriterCmd::Detach { reason: Disconnect::Closed(None), .. })));
+        assert!(live.is_empty() && !retained.is_finished());
+        unlimited.ended.send_replace(true);
+        retained.await.unwrap();
+    }
+
     #[tokio::test]
     async fn session_end_interrupts_a_reader_waiting_for_inbox_capacity() {
-        use tokio_tungstenite::tungstenite::Message as WsMsg;
-        let (socket, mut client) = pair().await;
-        let (_, stream) = socket.split();
         let (mut session, _commands, _ended) = test_session(BatchTiming::DEFAULT);
         let (inbox, _full) = mpsc::channel(1);
         inbox.try_send(pb::ClientToServerMessage::default()).unwrap();
         Arc::get_mut(&mut session).unwrap().inbox = inbox;
-        let task = tokio::spawn(reader(session.clone(), stream, 0));
-        let frame = pb::FrontToPusherWebSocketMessage { nonce: 1, message: Some(Default::default()) };
-        client.send(WsMsg::Binary(frame.encode_to_vec().into())).await.unwrap();
-        timeout(Duration::from_secs(2), async {
-            while session.last_client_nonce.load(Ordering::SeqCst) == 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        let task = reader(session.clone(), incoming(&[1]), 0);
+        tokio::pin!(task);
+        assert!(futures_util::FutureExt::now_or_never(task.as_mut()).is_none());
         session.ended.send_replace(true);
-        timeout(Duration::from_secs(2), task).await.expect("reader blocked on full inbox").unwrap();
+        timeout(Duration::from_secs(2), task).await.expect("reader blocked on full inbox");
+    }
+
+    #[tokio::test]
+    async fn replacement_releases_a_blocked_reader_without_losing_the_replayed_message() {
+        let (mut session, commands, _ended) = test_session(BatchTiming::DEFAULT);
+        let (inbox, mut messages) = mpsc::channel(1);
+        Arc::get_mut(&mut session).unwrap().inbox = inbox;
+        let old = reader(session.clone(), incoming(&[1, 2]), 0);
+        tokio::pin!(old);
+        assert!(futures_util::FutureExt::now_or_never(old.as_mut()).is_none());
+        assert_eq!(messages.len(), 1);
+
+        let (sink, _writes) = recording_sink();
+        let task = tokio::spawn(writer(session.clone(), sink, commands, short_timing()));
+        let (sink, _new_writes) = recording_sink();
+        let (reply, attached) = oneshot::channel();
+        session.writer.send(WriterCmd::Attach { sink, last_received: 0, reply }).await.unwrap();
+        let generation = attached.await.unwrap().unwrap();
+        assert!(futures_util::FutureExt::now_or_never(old.as_mut()).is_some(), "the previous reader is still blocked");
+        assert_eq!(session.last_client_nonce.load(Ordering::SeqCst), 1);
+        messages.try_recv().unwrap();
+        reader(session.clone(), incoming(&[1, 2, 2]), generation).await;
+        assert_eq!(messages.len(), 1);
+        assert_eq!(session.last_client_nonce.load(Ordering::SeqCst), 2);
+        session.end();
+        task.await.unwrap();
     }
 
     #[tokio::test]
@@ -858,7 +923,7 @@ mod tests {
             Budgets { outboxes: Arc::new(Budget::new(usize::MAX)), resume: Arc::new(Budget::new(usize::MAX)) };
         let info = SessionInfo { connection_id: Some("c".into()), ..Default::default() };
         let limits = ResumeLimits { retention: Duration::from_secs(60), max_frames: None, max_bytes: None };
-        Session::start(info, socket, limits, BatchTiming::DEFAULT, &budgets)
+        Session::start(info, socket, Duration::from_secs(120), limits, BatchTiming::DEFAULT, &budgets)
     }
 
     async fn close_code(client: &mut Client) -> Option<u16> {

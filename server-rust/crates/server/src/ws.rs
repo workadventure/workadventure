@@ -355,6 +355,7 @@ pub async fn ws_room(
             let parts = Session::start(
                 *info,
                 socket,
+                state.config.socket_idle_timer,
                 crate::resume::ResumeLimits {
                     retention: state.config.client_disconnection_retention,
                     max_frames: state.config.resume_store_max_messages,

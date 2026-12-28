@@ -119,7 +119,6 @@ impl AppState {
         http: reqwest::Client,
     ) -> Self {
         install_jwt_crypto();
-        session::set_idle_timer(config.socket_idle_timer);
         Self {
             cpu: Arc::new(cpu::CpuTracker::default()),
             room_config: RoomConfig {
