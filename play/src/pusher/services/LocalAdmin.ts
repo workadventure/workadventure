@@ -1,4 +1,3 @@
-import path from "path";
 import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import type {
     CompanionDetail,
@@ -13,6 +12,7 @@ import type {
 import { OpidWokaNamePolicy } from "@workadventure/messages";
 import axios from "axios";
 import { MapsCacheFileFormat } from "@workadventure/map-editor";
+import { encodeMapPath } from "../../common/encodeMapPath";
 import {
     CARDS_ENABLED,
     DISABLE_ANONYMOUS,
@@ -76,9 +76,8 @@ const isRecordingConfigured = !!(
     LIVEKIT_RECORDING_S3_REGION
 );
 
-/**
- * A local class mocking a real admin if no admin is configured.
- */
+const storageBase = PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "");
+
 class LocalAdmin implements AdminInterface {
     async fetchMemberDataByUuid(
         userIdentifier: string,
@@ -281,12 +280,13 @@ class LocalAdmin implements AdminInterface {
 
         const storagePath = localStorageRoomPath(roomUrl);
         if (storagePath) {
-            if (path.extname(roomUrl.pathname) === ".tmj") {
+            if (storagePath.endsWith(".tmj")) {
+                roomUrl.pathname = roomUrl.pathname.slice(0, -4) + ".wam";
                 return Promise.resolve({
-                    redirectUrl: roomUrl.toString().replace(".tmj", ".wam"),
+                    redirectUrl: roomUrl.toString(),
                 });
             }
-            wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${storagePath}`;
+            wamUrl = `${storageBase}/${storagePath}`;
             canEdit = ENABLE_MAP_EDITOR;
         } else {
             const match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
@@ -373,15 +373,12 @@ class LocalAdmin implements AdminInterface {
 
             const mapDescriptions: ShortMapDescription[] = [];
             for (const [path, value] of Object.entries(maps.maps)) {
-                let publicMapStorageUrl = PUBLIC_MAP_STORAGE_URL;
-                if (!publicMapStorageUrl.endsWith("/")) {
-                    publicMapStorageUrl += "/";
-                }
-                const wamUrl = new URL(path, publicMapStorageUrl).toString();
+                const encoded = encodeMapPath(path);
+                const wamUrl = `${storageBase}/${encoded}`;
                 const name = value?.metadata?.name ?? path;
                 mapDescriptions.push({
                     name,
-                    roomUrl: "/~/" + path,
+                    roomUrl: "/~/" + encoded,
                     wamUrl,
                     ...value?.metadata,
                 });

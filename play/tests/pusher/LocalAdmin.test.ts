@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import axios from "axios";
 import { localAdmin } from "../../src/pusher/services/LocalAdmin";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
@@ -7,9 +8,35 @@ vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
     DEFAULT_MICROPHONE_PRIVACY_SETTINGS: undefined,
     ONBOARDING_URL: undefined,
     ENABLE_MAP_EDITOR: true,
+    PUBLIC_MAP_STORAGE_URL: "https://storage.test/files/",
+    INTERNAL_MAP_STORAGE_URL: "http://storage.test",
 }));
 
 describe("local map routing", () => {
+    it("redirects only the file extension and keeps the entry parameters", async () => {
+        const room = "https://play.test/~/v.tmj/Office%20A.tmj?next=b.tmj#floor";
+        expect(await localAdmin.fetchMapDetails(room)).toEqual({
+            redirectUrl: "https://play.test/~/v.tmj/Office%20A.wam?next=b.tmj#floor",
+        });
+    });
+
+    it("encodes physical file names once for both the room and its WAM", async () => {
+        const name = "floor/Café + #1%20 (A)!.wam";
+        const encoded = "floor/Caf%C3%A9%20%2B%20%231%2520%20%28A%29%21.wam";
+        const get = vi.spyOn(axios, "get").mockResolvedValue({
+            data: { version: "1", maps: { [name]: { mapUrl: "./office.tmj" } } },
+        });
+        try {
+            const rooms = await localAdmin.getUrlRoomsFromSameWorld("https://play.test/~/entry.wam");
+            const wamUrl = "https://storage.test/files/" + encoded;
+            expect(rooms).toEqual([{ name, roomUrl: "/~/" + encoded, wamUrl }]);
+            const target = new URL(rooms[0].roomUrl, "https://play.test");
+            expect(await localAdmin.fetchMapDetails(target.href)).toMatchObject({ wamUrl });
+        } finally {
+            get.mockRestore();
+        }
+    });
+
     it("keeps a storage marker in an external map URL outside the local world", async () => {
         const room = "https://play.test/_/global/maps.test/~/outside.wam";
         expect(await localAdmin.fetchMapDetails(room)).toMatchObject({

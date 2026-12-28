@@ -5,6 +5,7 @@
     import { WAMFileFormat } from "@workadventure/map-editor";
     import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
     import axios from "axios";
+    import { encodeMapPath } from "../../../../common/encodeMapPath";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -29,9 +30,7 @@
             return url;
         }
         // Older local exits stored raw file names. Match the storage path without rewriting the saved URL.
-        const encoded = encodeURIComponent(url)
-            .replaceAll("%2F", "/")
-            .replace(/[!'()*]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+        const encoded = encodeMapPath(url);
         return mapsUrl.has(encoded) ? encoded : url;
     }
 
