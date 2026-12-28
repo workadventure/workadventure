@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import type { SpaceUser } from "@workadventure/messages";
+import { Deferred } from "@workadventure/shared-utils";
 import * as Sentry from "@sentry/node";
 import type { ICommunicationSpace } from "./Interfaces/ICommunicationSpace";
 import type { ICommunicationState, IRecordableState } from "./Interfaces/ICommunicationState";
@@ -18,9 +19,9 @@ interface RecordingSession {
     expectedRoomName: string;
     recorder: SpaceUser;
     recordingSessionId: string;
-    startPromise: Promise<void> | null;
+    pendingStart: Deferred<void> | null;
     status: Exclude<RecordingStatus, "idle">;
-    stopAfterStartRequested: boolean;
+    queuedStop?: Deferred<SpaceUser | null>;
     stopPromise: Promise<SpaceUser | null> | null;
 }
 
@@ -88,8 +89,8 @@ export class RecordingManager implements IRecordingManager {
 
         switch (primarySession.status) {
             case "starting":
-                if (primarySession.startPromise) {
-                    return primarySession.startPromise;
+                if (primarySession.pendingStart) {
+                    return primarySession.pendingStart.promise;
                 }
                 throw new Error("Recording is already starting");
             case "recording":
@@ -182,11 +183,21 @@ export class RecordingManager implements IRecordingManager {
         session.status = "recording";
         this.publishState();
 
-        if (session.stopAfterStartRequested) {
-            this.runStop(session).catch((error) => {
-                console.error("Error stopping recording after LiveKit start confirmation:", error);
-                Sentry.captureException(error);
-            });
+        const pendingStart = session.pendingStart;
+        session.pendingStart = null;
+        pendingStart?.resolve();
+        if (session.queuedStop) {
+            const stop = this.runStop(session);
+            if (pendingStart) {
+                session.queuedStop.resolve(stop);
+            } else {
+                // The start RPC already acknowledged the queued request.
+                stop.catch((error) => {
+                    console.error("Error stopping recording after LiveKit start confirmation:", error);
+                    Sentry.captureException(error);
+                });
+            }
+            session.queuedStop = undefined;
         }
 
         return true;
@@ -211,8 +222,7 @@ export class RecordingManager implements IRecordingManager {
             };
         }
 
-        const unexpected =
-            session.status !== "stopping" && !(session.status === "starting" && session.stopAfterStartRequested);
+        const unexpected = session.status !== "stopping" && !(session.status === "starting" && session.queuedStop);
         const recorder = session.recorder;
         this.deleteSession(recordingSessionId);
         this.publishState();
@@ -231,9 +241,8 @@ export class RecordingManager implements IRecordingManager {
             expectedRoomName: getLivekitRoomName(this._space.getSpaceName()),
             recorder,
             recordingSessionId: randomUUID(),
-            startPromise: null,
+            pendingStart: null,
             status: "starting",
-            stopAfterStartRequested: false,
             stopPromise: null,
         };
 
@@ -272,22 +281,28 @@ export class RecordingManager implements IRecordingManager {
         this.getPrimarySession();
     }
 
-    private async runStart(session: RecordingSession): Promise<void> {
-        const promise = this.performStart(session);
-        session.startPromise = promise;
-
-        try {
-            await promise;
-        } finally {
-            if (session.startPromise === promise) {
-                session.startPromise = null;
-            }
-        }
+    private runStart(session: RecordingSession): Promise<void> {
+        const start = new Deferred<void>();
+        session.pendingStart = start;
+        this.performStart(session).then(
+            () => {
+                if (session.pendingStart) {
+                    session.pendingStart = null;
+                    start.resolve();
+                    session.queuedStop?.resolve(session.recorder);
+                }
+            },
+            (error) => {
+                session.pendingStart = null;
+                start.reject(error);
+                session.queuedStop?.reject(error);
+            },
+        );
+        return start.promise;
     }
 
     private async performStart(session: RecordingSession): Promise<void> {
         session.status = "starting";
-        session.stopAfterStartRequested = false;
         session.egressId = undefined;
         session.expectedRoomName = getLivekitRoomName(this._space.getSpaceName());
         this.publishState();
@@ -333,26 +348,11 @@ export class RecordingManager implements IRecordingManager {
     }
 
     private async requestStopAfterStart(session: RecordingSession): Promise<SpaceUser | null> {
-        session.stopAfterStartRequested = true;
-
-        if (session.startPromise) {
-            await session.startPromise;
+        session.queuedStop ??= new Deferred<SpaceUser | null>();
+        if (!session.pendingStart) {
+            session.queuedStop.resolve(session.recorder);
         }
-
-        const refreshedSession = this.sessions.get(session.recordingSessionId);
-        if (!refreshedSession) {
-            return session.recorder;
-        }
-
-        if (refreshedSession.status === "recording") {
-            return this.runStop(refreshedSession);
-        }
-
-        if (refreshedSession.status === "stopping" && refreshedSession.stopPromise) {
-            return refreshedSession.stopPromise;
-        }
-
-        return session.recorder;
+        return session.queuedStop.promise;
     }
 
     private async runStop(session: RecordingSession): Promise<SpaceUser | null> {

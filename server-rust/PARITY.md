@@ -1530,6 +1530,11 @@ The WebSocket test `a_stop_during_start_waits_for_its_own_result_when_the_webhoo
 holds the start RPC open while a signed webhook confirms the start. Both pending
 stop queries receive the failure from one StopEgress call. The successful start
 answer goes only to the start caller.
+The TypeScript recording manager also settles both start callers and both
+queued stops before the delayed start RPC returns. Its regression test checks
+that a late timeout cannot retry the failed stop. The recorder can explicitly
+retry it. If the start RPC fails before confirmation, both the start and
+queued stop reject without calling StopEgress.
 Queued start and stop requests keep the space available for the recording task's reply
 even if the last member leaves. The actor tests queue a start alone and a start followed
 by a stop before leaving. Both cases verify delivery of the failed start result and

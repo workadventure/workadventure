@@ -1,6 +1,7 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { FilterType, SpaceUser } from "@workadventure/messages";
-import { emptySpaceState } from "@workadventure/shared-utils";
+import { Deferred, emptySpaceState } from "@workadventure/shared-utils";
 import { RecordingManager } from "../src/Model/RecordingManager";
 import type { ICommunicationSpace } from "../src/Model/Interfaces/ICommunicationSpace";
 import type { IRecordableState } from "../src/Model/Interfaces/ICommunicationState";
@@ -146,13 +147,8 @@ describe("RecordingManager", () => {
 
     it("accepts a started webhook before the LiveKit start call resolves", async () => {
         const { state, mocks } = createRecordableState();
-        let resolveStart: ((startInfo: { egressId: string; roomName: string }) => void) | undefined;
-        mocks.handleStartRecording.mockImplementation(
-            () =>
-                new Promise<{ egressId: string; roomName: string }>((resolve) => {
-                    resolveStart = resolve;
-                }),
-        );
+        const rpc = new Deferred<{ egressId: string; roomName: string }>();
+        mocks.handleStartRecording.mockReturnValueOnce(rpc.promise);
         const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
         const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
         const user = createUser("user-1");
@@ -163,7 +159,7 @@ describe("RecordingManager", () => {
         const recordingSessionId = getRecordingSessionId(mocks.handleStartRecording);
         expect(manager.confirmRecordingStartedByWebhook(recordingSessionId, "egress-1", "test-space")).toBe(true);
 
-        resolveStart?.({ egressId: "egress-1", roomName: "test-space" });
+        rpc.resolve({ egressId: "egress-1", roomName: "test-space" });
         await startPromise;
 
         expect(manager.getRecordingState().status).toBe("recording");
@@ -292,13 +288,17 @@ describe("RecordingManager", () => {
         expect(manager.onSessionRemoved).toHaveBeenCalledWith(recordingSessionId);
     });
 
-    it("rolls back to idle when start fails", async () => {
+    it("rejects the start and queued stop and rolls back to idle when start fails", async () => {
         const { state, mocks } = createRecordableState();
         mocks.handleStartRecording.mockRejectedValueOnce(new Error("boom"));
         const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
         const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
 
-        await expect(manager.startRecording(createUser("user-1"))).rejects.toThrow("boom");
+        const user = createUser("user-1");
+        const start = manager.startRecording(user);
+        const stop = manager.stopRecording(user);
+        await Promise.all([expect(start).rejects.toThrow("boom"), expect(stop).rejects.toThrow("boom")]);
+        expect(mocks.handleStopRecording).not.toHaveBeenCalled();
 
         expect(publishState).toHaveBeenNthCalledWith(1, {
             recording: {
@@ -318,13 +318,8 @@ describe("RecordingManager", () => {
 
     it("deduplicates duplicate start requests from the same owner", async () => {
         const { state, mocks } = createRecordableState();
-        let resolveStart: ((startInfo: { egressId: string; roomName: string }) => void) | undefined;
-        mocks.handleStartRecording.mockImplementation(
-            () =>
-                new Promise<{ egressId: string; roomName: string }>((resolve) => {
-                    resolveStart = resolve;
-                }),
-        );
+        const rpc = new Deferred<{ egressId: string; roomName: string }>();
+        mocks.handleStartRecording.mockReturnValueOnce(rpc.promise);
         const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
         const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
         const user = createUser("user-1");
@@ -333,7 +328,7 @@ describe("RecordingManager", () => {
         const secondStart = manager.startRecording(user);
 
         expect(mocks.handleStartRecording).toHaveBeenCalledTimes(1);
-        resolveStart?.({ egressId: "egress-1", roomName: "test-space" });
+        rpc.resolve({ egressId: "egress-1", roomName: "test-space" });
         await Promise.all([firstStart, secondStart]);
 
         expect(publishState).toHaveBeenCalledTimes(1);
@@ -356,13 +351,8 @@ describe("RecordingManager", () => {
 
     it("stops automatically after start completes when the owner leaves during starting", async () => {
         const { state, mocks } = createRecordableState();
-        let resolveStart: ((startInfo: { egressId: string; roomName: string }) => void) | undefined;
-        mocks.handleStartRecording.mockImplementation(
-            () =>
-                new Promise<{ egressId: string; roomName: string }>((resolve) => {
-                    resolveStart = resolve;
-                }),
-        );
+        const rpc = new Deferred<{ egressId: string; roomName: string }>();
+        mocks.handleStartRecording.mockReturnValueOnce(rpc.promise);
         const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
         const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
         const user = createUser("user-1");
@@ -371,7 +361,7 @@ describe("RecordingManager", () => {
         const recordingSessionId = getRecordingSessionId(mocks.handleStartRecording);
         const leavePromise = manager.stopRecordingIfRecorderMatches("user-1");
 
-        resolveStart?.({ egressId: "egress-1", roomName: "test-space" });
+        rpc.resolve({ egressId: "egress-1", roomName: "test-space" });
 
         await startPromise;
         await expect(leavePromise).resolves.toEqual(user);
@@ -415,6 +405,37 @@ describe("RecordingManager", () => {
                 status: "idle",
             },
         });
+    });
+
+    it("settles queued stops from one failed stop even while the start RPC is pending", async () => {
+        const { state, mocks } = createRecordableState();
+        const rpc = new Deferred<{ egressId: string; roomName: string }>();
+        mocks.handleStartRecording.mockReturnValueOnce(rpc.promise);
+        const failure = new Error("stop failed");
+        mocks.handleStopRecording.mockRejectedValueOnce(failure);
+        const { space, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        const user = createUser("user-1");
+
+        const starts = Promise.all([manager.startRecording(user), manager.startRecording(user)]);
+        const stops = Promise.allSettled([manager.stopRecording(user), manager.stopRecordingByServer()]);
+        const sessionId = getRecordingSessionId(mocks.handleStartRecording);
+        expect(manager.confirmRecordingStartedByWebhook(sessionId, "egress-1", "test-space")).toBe(true);
+
+        const replies = Promise.all([starts, stops]);
+        const beforeStartResponse = await Promise.race([replies, setImmediate()]);
+        rpc.reject(new Error("late timeout"));
+        await replies;
+        expect(mocks.handleStopRecording).toHaveBeenCalledTimes(1);
+        const rejected = { status: "rejected", reason: failure };
+        expect(beforeStartResponse).toEqual([
+            [undefined, undefined],
+            [rejected, rejected],
+        ]);
+        expect(manager.getRecordingState().status).toBe("recording");
+
+        await manager.stopRecording(user);
+        expect(mocks.handleStopRecording).toHaveBeenCalledTimes(2);
     });
 
     it("rolls back to recording when stop fails", async () => {
