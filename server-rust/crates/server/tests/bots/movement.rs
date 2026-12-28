@@ -632,10 +632,15 @@ const RESUME_ROOM: &str = "http://play.test/_/global/maps.test/resume.json";
 const RESUME_ID: &str = "resume-connection";
 
 fn resume_request(server: &str) -> impl Fn(Option<u32>) -> tokio_tungstenite::tungstenite::http::Request<()> + '_ {
+    room_request(server, RESUME_ROOM)
+}
+
+fn room_request<'a>(
+    server: &'a str,
+    room: &'a str,
+) -> impl Fn(Option<u32>) -> tokio_tungstenite::tungstenite::http::Request<()> + 'a {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::http::HeaderValue;
-
-    let room = RESUME_ROOM;
     let connection_id = RESUME_ID;
     let token = wa_server::jwt::create(
         "test",
@@ -671,10 +676,19 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
     use prost::Message as _;
     use tokio_tungstenite::tungstenite::Message as Ws;
 
-    let (server, _) =
-        start_with(&[("SECRET_KEY", "test"), ("JITSI_URL", "meet.test"), ("SECRET_JITSI_KEY", "conference")]).await;
-    let (_observer, mut observer) = bot(&server, RESUME_ROOM, "Observer", 300, 100).await;
-    let (socket, _) = tokio_tungstenite::connect_async(resume_request(&server)(None)).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("wa-join-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(dir.join("maps/entry.wam"),r#"{"version":"2.1.0","mapUrl":"./entry.tmj","areas":[{"id":"a","x":0,"y":0,"width":20,"height":20,"name":"A","properties":[{"id":"door","type":"lockableAreaPropertyData","allowedTags":[]}]}],"entities":{},"entityCollections":[]}"#).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("JITSI_URL", "meet.test"),
+        ("SECRET_JITSI_KEY", "conference"),
+    ])
+    .await;
+    let room = "http://play.test/~/maps/entry.wam";
+    let (_observer, mut observer) = bot(&server, room, "Observer", 300, 100).await;
+    let (socket, _) = tokio_tungstenite::connect_async(room_request(&server, room)(None)).await.unwrap();
     let (mut sink, stream) = socket.split();
     let mut inbox = wa_bot::Inbox::spawn(stream);
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RoomConnectedMessage(_))).then_some(())).await.unwrap();
@@ -709,9 +723,20 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
     sink.send(frame(2, conference(3))).await.unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(3)).await.unwrap(), Answer::Error(_)));
 
-    // Pipeline Join and both queries without waiting for RoomJoined.
+    let write = |value: &str| M::VariableMessage(pb::VariableMessage { name: "score".into(), value: value.into() });
+    let lock = |value: &str| {
+        M::SetAreaPropertyVariableMessage(pb::SetAreaPropertyVariableMessage {
+            area_id: "a".into(),
+            property_id: "door".into(),
+            key: "lock".into(),
+            value: value.into(),
+        })
+    };
+    sink.feed(frame(3, write("1"))).await.unwrap();
+    sink.feed(frame(4, lock("true"))).await.unwrap();
+    // Pipeline Join and the next commands without waiting for RoomJoined.
     sink.feed(frame(
-        3,
+        5,
         M::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
             position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
             viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
@@ -721,8 +746,10 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
     ))
     .await
     .unwrap();
-    sink.feed(frame(4, conference(4))).await.unwrap();
-    sink.send(frame(5, event(2, "after"))).await.unwrap();
+    sink.feed(frame(6, write("2"))).await.unwrap();
+    sink.feed(frame(7, lock("false"))).await.unwrap();
+    sink.feed(frame(8, conference(4))).await.unwrap();
+    sink.send(frame(9, event(2, "after"))).await.unwrap();
     let sender = inbox
         .expect(WAIT, |m| match m {
             Incoming::Top(Top::RoomJoinedMessage(join)) => Some(join.current_user_id),
@@ -738,6 +765,22 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
     assert_eq!(claims["context"]["user"]["id"], sender);
     assert_eq!(claims["context"]["user"]["name"], "Alice");
     for recipient in [&mut inbox, &mut observer] {
+        let score = recipient
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::VariableMessage(v)) if v.name == "score" => Some(v.value.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(score, "2");
+        let state = recipient
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::AreaPropertyVariableMessage(v)) if v.property_id == "door" => Some(v.value.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(state, "false");
         let first = recipient
             .expect(WAIT, |m| match m {
                 Incoming::Sub(Sub::ReceivedEventMessage(e)) => Some((e.name.clone(), e.sender_id)),
@@ -747,6 +790,7 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
             .unwrap();
         assert_eq!(first, ("after".into(), Some(sender)));
     }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

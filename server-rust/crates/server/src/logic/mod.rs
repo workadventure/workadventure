@@ -317,6 +317,7 @@ impl Logic {
                 self.to_room(RoomCmd::Join { session: session.clone(), request, player_variables }).await;
             }
             M::EditMapCommandMessage(command) => self.to_room(RoomCmd::Edit { session, command }).await,
+            M::SetAreaPropertyVariableMessage(_) | M::VariableMessage(_) if !self.joined => {}
             M::SetAreaPropertyVariableMessage(variable) => {
                 self.to_room(RoomCmd::SetAreaVariable { session, variable }).await;
             }
