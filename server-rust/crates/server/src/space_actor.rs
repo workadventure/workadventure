@@ -1198,16 +1198,19 @@ pub(crate) fn recording_event(
     egress_id: &str,
     info: &serde_json::Value,
 ) -> serde_json::Value {
-    let f = |k: &str, s: &str| livekit::field(info, k, s).clone();
     let ns = |v: &serde_json::Value| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
-    let iso = |v: serde_json::Value| -> serde_json::Value {
-        let ms = ns(&v) / 1_000_000;
+    let iso = |v: &serde_json::Value| -> serde_json::Value {
+        let ms = ns(v) / 1_000_000;
         if ms <= 0 { serde_json::Value::Null } else { crate::clock::iso_at(ms as u64).into() }
     };
-    let files: Vec<serde_json::Value> = f("fileResults", "file_results")
-        .as_array()
-        .into_iter()
-        .flatten()
+    // Older LiveKit workers use the single file result instead of fileResults.
+    let results = match livekit::field(info, "fileResults", "file_results").as_array() {
+        Some(files) if !files.is_empty() => files.as_slice(),
+        _ if info["file"].is_object() => std::slice::from_ref(&info["file"]),
+        _ => &[],
+    };
+    let files: Vec<serde_json::Value> = results
+        .iter()
         .map(|file| {
             serde_json::json!({
                 "filename": file["filename"],
@@ -1216,7 +1219,7 @@ pub(crate) fn recording_event(
             })
         })
         .collect();
-    let error = f("error", "error");
+    let error = info["error"].as_str().filter(|e| !e.is_empty());
     let status = &info["status"];
     let status = status.as_str().or_else(|| {
         let code = i32::try_from(status.as_i64()?).ok()?;
@@ -1229,9 +1232,9 @@ pub(crate) fn recording_event(
         "recordingSessionId": r.session_id,
         "playUri": r.play_uri,
         "recorder": {"uuid": r.recorder_uuid, "spaceUserId": r.recorder},
-        "startedAt": iso(f("startedAt", "started_at")),
-        "endedAt": iso(f("endedAt", "ended_at")),
-        "error": if error.as_str().is_some_and(|e| !e.is_empty()) { error } else { serde_json::Value::Null },
+        "startedAt": iso(livekit::field(info, "startedAt", "started_at")),
+        "endedAt": iso(livekit::field(info, "endedAt", "ended_at")),
+        "error": error,
         "files": files,
     })
 }

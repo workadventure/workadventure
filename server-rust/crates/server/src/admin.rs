@@ -390,6 +390,26 @@ mod tests {
     }
 
     #[test]
+    fn admin_receives_legacy_egress_files_only_when_the_current_list_is_empty() {
+        use serde_json::json;
+
+        let space = recording_space();
+        let files = |info| {
+            crate::space_actor::recording_event(space.recording_session().unwrap(), "EG_1", &info)["files"].clone()
+        };
+        let legacy = json!({"filename":"legacy.mp4", "size":"150", "duration":"2500000000"});
+        let expected = json!([{"filename":"legacy.mp4", "sizeBytes":150, "durationSeconds":3}]);
+        assert_eq!(files(json!({"file":legacy})), expected);
+        assert_eq!(files(json!({"fileResults":[], "file":legacy})), expected);
+        assert_eq!(files(json!({"file":null})), json!([]));
+        let current = json!({"filename":"current.mp4", "size":200, "duration":1000000000});
+        assert_eq!(
+            files(json!({"file_results":[current], "file":legacy})),
+            json!([{"filename":"current.mp4", "sizeBytes":200, "durationSeconds":1}])
+        );
+    }
+
+    #[test]
     fn admin_receives_the_same_status_for_both_livekit_enum_encodings() {
         let space = recording_space();
         for status in [serde_json::json!("EGRESS_COMPLETE"), serde_json::json!(3)] {
@@ -538,6 +558,10 @@ mod tests {
             .expect("the admin should receive the completed recording event")
             .expect("the admin event channel should remain open");
         assert_eq!(event["phase"], "ended");
+        assert_eq!(
+            event["files"],
+            serde_json::json!([{"filename":"recording.mp4","sizeBytes":100,"durationSeconds":5}])
+        );
         assert_eq!(event["recordingSessionId"], "session-1");
         assert_eq!(event["playUri"], "http://play.test/@/world/room");
         assert_eq!(event["recorder"], serde_json::json!({"uuid": "recorder-uuid", "spaceUserId": "space-user"}));

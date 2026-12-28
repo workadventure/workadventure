@@ -1382,7 +1382,11 @@ one deferred stop even when the callback repeats. Mismatched rooms and egress ID
 ignored. A repeated completion does not enqueue another event. Shutdown waits for
 in-flight handlers and an Admin retry after HTTP 503 within the existing drain deadline.
 The queue is in memory and cannot survive a process crash. Admin receives the same
-status name for numeric and named LiveKit enum values.
+status name for numeric and named LiveKit enum values. The end event uses LiveKit's
+`fileResults` or `file_results` list. When the list is absent or empty, the legacy
+`file` object supplies the filename, byte count and rounded duration in seconds.
+`admin_receives_legacy_egress_files_only_when_the_current_list_is_empty` checks that
+a worker sending both formats contributes only the current list.
 
 Within one space actor, reopening a meeting in the same millisecond or after a clock
 rollback adds a sequence suffix to the event ID input. Recording folders and analytics
