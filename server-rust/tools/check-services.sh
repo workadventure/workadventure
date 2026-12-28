@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project="wa-rust-test-$$"
+unset WA_TEST_MATRIX_PEER
 compose() { docker compose -p "$project" -f compose.integration.yaml "$@"; }
 trap 'compose down --volumes' EXIT
 compose up -d --wait --wait-timeout 60
@@ -17,6 +18,19 @@ for account in admin alice; do
         -u "$account" -p area-fixture "$role" http://127.0.0.1:8008 </dev/null
 done
 export WA_TEST_REDIS_PORT="${redis##*:}" WA_TEST_LIVEKIT_PORT="${livekit##*:}"
+if [[ ${1:-} == --mixed-matrix ]]; then
+    # Compile before either peer starts its 30-second wait. Each run has a fresh Synapse login budget.
+    cargo test --locked -p wa-server --test bots --no-run
+    export WA_TEST_MATRIX_PEER="$project:matrix"
+    (cd ../play && npm test -- --run tests/pusher/SharedMatrixAreas.test.ts) &
+    peer=$!
+    status=0
+    cargo test --locked -p wa-server --test bots -- --ignored --exact \
+        synapse::synapse_keeps_tabs_on_other_replicas_until_the_final_exit || status=$?
+    wait "$peer" || status=$?
+    exit "$status"
+fi
+
 # The manifest writer must resolve fixture credentials without consulting a host profile or metadata.
 AWS_ACCESS_KEY_ID=manifest-fixture AWS_SECRET_ACCESS_KEY=fixture AWS_SESSION_TOKEN=fixture \
     AWS_EC2_METADATA_DISABLED=true cargo test --locked -p wa-server --lib --test bots --test livekit_server -- --ignored

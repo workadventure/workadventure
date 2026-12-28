@@ -918,11 +918,11 @@ visits. Avoid splitting the same room across shared and process-local servers.
 
 The replicated Synapse tests exercise three tabs on two Rust servers and
 simulate a lost heartbeat by expiring fixture visits in Redis.
-For a mixed run, set the same unique `WA_TEST_MATRIX_PEER` channel and
-`WA_TEST_REDIS_PORT`, `WA_TEST_SYNAPSE_PORT` from the disposable services
-in both processes. Run `npm test -- --run tests/pusher/SharedMatrixAreas.test.ts`
-in `play/` alongside the compiled Rust bots test with
-`--ignored synapse::synapse_keeps_tabs_on_other_replicas_until_the_final_exit`.
+After installing the play dependencies and generating the protobuf bindings, run
+`./tools/check-services.sh --mixed-matrix` from `server-rust/`. CI uses a separate
+disposable Synapse instance for this run to avoid exhausting the login rate limit.
+The script compiles the Rust bot before starting the two peers, shares their Redis
+channel and service ports, and checks both exit statuses.
 The TypeScript chat service and Rust WebSocket bots take turns promoting and
 restoring Alice, checking actual membership and power levels on Synapse.
 

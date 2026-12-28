@@ -533,6 +533,9 @@ jobs:
         run: npm run ts-proto
         working-directory: "messages"
 
+      - name: "Test Matrix moderation across Rust and TypeScript"
+        run: ./tools/check-services.sh --mixed-matrix
+
       - name: "Install cargo-typify"
         run: cargo install --locked cargo-typify --version 0.8.0
 
