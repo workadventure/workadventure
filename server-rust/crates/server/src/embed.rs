@@ -14,16 +14,8 @@ use std::time::Duration;
 use reqwest::header::HeaderMap;
 use wa_proto::messages as pb;
 
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host.split(':').next()?;
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
-}
-
-fn whitelisted(url: &str, whitelist: &str) -> bool {
-    let Some(host) = host_of(url) else { return false };
+fn whitelisted(url: &reqwest::Url, whitelist: &str) -> bool {
+    let Some(host) = url.host_str() else { return false };
     whitelist
         .split(',')
         .map(|d| d.trim().to_ascii_lowercase())
@@ -38,7 +30,8 @@ fn frameable(headers: &HeaderMap, own_origin: &str) -> bool {
     if let Some(ancestors) =
         csp.split(';').map(|d| d.trim().to_ascii_lowercase()).find(|d| d.starts_with("frame-ancestors"))
     {
-        let own = host_of(own_origin).unwrap_or_default();
+        let origin = reqwest::Url::parse(own_origin).ok();
+        let own = origin.as_ref().and_then(reqwest::Url::host_str).unwrap_or_default();
         return ancestors.split_whitespace().skip(1).any(|source| {
             let host = source.split_once("://").map_or(source, |(_, h)| h);
             source == "*" || source == "https:" || host == own || (host.starts_with("*.") && own.ends_with(&host[1..]))
@@ -97,10 +90,12 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
         embeddable,
         message: message.map(str::to_owned),
     };
-    if !reqwest::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host()) {
+    let Some(parsed) =
+        reqwest::Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+    else {
         return answer(false, false, Some("URL is not reachable"));
-    }
-    if whitelisted(&url, whitelist) {
+    };
+    if whitelisted(&parsed, whitelist) {
         return answer(true, true, None);
     }
     if crate::room_map::is_local(&url).await {
@@ -108,9 +103,9 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
     }
     let http = &*PUBLIC_HTTP;
     let timeout = Duration::from_secs(5);
-    let mut response = http.head(&url).timeout(timeout).send().await;
+    let mut response = http.head(parsed.clone()).timeout(timeout).send().await;
     if response.as_ref().is_ok_and(|r| r.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED) {
-        response = http.get(&url).timeout(timeout).send().await;
+        response = http.get(parsed).timeout(timeout).send().await;
     }
     match response {
         Ok(r) if r.status().is_success() || r.status().is_redirection() => {
@@ -129,9 +124,14 @@ mod tests {
 
     #[test]
     fn whitelist_and_frame_headers() {
+        let whitelisted = |url: &str, list: &str| super::whitelisted(&reqwest::Url::parse(url).unwrap(), list);
         assert!(whitelisted("https://docs.google.com/x", "google.com, klaxoon.com"));
         assert!(whitelisted("https://app.klaxoon.com/join", "google.com,klaxoon.com"));
         assert!(!whitelisted("https://evilgoogle.com/", "google.com"));
+        assert!(whitelisted("https://bücher.example/", "xn--bcher-kva.example"));
+        assert!(whitelisted("https://docs.bücher.example:8080/", "xn--bcher-kva.example"));
+        assert!(!whitelisted("https://bücher.example.invalid/", "xn--bcher-kva.example"));
+        assert!(whitelisted("https://[2001:db8::1]/", "[2001:db8::1]"));
         let mut h = HeaderMap::new();
         assert!(frameable(&h, "http://play.test"));
         h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));

@@ -1052,10 +1052,18 @@ async fn a_cdn_alone_signs_owned_recordings_without_enabling_storage_operations(
 
 #[tokio::test]
 async fn malformed_embeds_are_unreachable_but_local_sites_stay_client_side() {
-    let server = crate::harness::start().await;
+    let server =
+        crate::harness::start_with(&[("SECRET_KEY", "test"), ("EMBEDDED_DOMAINS_WHITELIST", "xn--bcher-kva.example")])
+            .await
+            .0;
     let (mut client, mut inbox) =
         bot(&server, "http://play.test/_/global/maps.test/embed.json", "Alice", 100, 100).await;
-    for (url, reachable) in [("not a URL", false), ("https://", false), ("http://127.0.0.1:1/", true)] {
+    for (url, reachable) in [
+        ("not a URL", false),
+        ("https://", false),
+        ("http://127.0.0.1:1/", true),
+        ("https://docs.bücher.example:8080/", true),
+    ] {
         let query = Q::EmbeddableWebsiteQuery(pb::EmbeddableWebsiteQuery { url: url.into() });
         let Answer::EmbeddableWebsiteAnswer(answer) = ask(&mut client, &mut inbox, query).await else {
             panic!("expected embed answer")
