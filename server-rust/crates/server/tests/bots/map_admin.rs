@@ -391,3 +391,68 @@ async fn room_picker_accepts_storage_aliases_but_rejects_external_or_invalid_pat
         }
     }
 }
+
+#[tokio::test]
+async fn only_production_reuses_explicit_map_grants_for_the_same_domain_and_token() {
+    for (mode, expected) in [("development", 2), ("production", 1)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let parallel = Arc::new(tokio::sync::Barrier::new(2));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let validator = format!("http://{}/authorize", listener.local_addr().unwrap());
+        let admin = Router::new().route(
+            "/authorize",
+            get(move |headers: HeaderMap| {
+                let parallel = parallel.clone();
+                counter.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let (status, policy) = match headers["x-api-key"].to_str().unwrap() {
+                        "denied" => (StatusCode::FORBIDDEN, "max-age=60"),
+                        "fresh" => {
+                            parallel.wait().await;
+                            (StatusCode::OK, "no-store, max-age=60")
+                        }
+                        _ => (StatusCode::OK, "max-age=60"),
+                    };
+                    (status, [("cache-control", policy)])
+                }
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        let (_, maps) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("NODE_ENV", mode),
+            ("ENABLE_BEARER_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_VALIDATOR_URL", &validator),
+        ])
+        .await;
+        let client = reqwest::Client::new();
+        // A missing mapUrl yields 400 only after authentication, without fetching a map.
+        let check = async |domain: &str, token: &str| {
+            client
+                .get(format!("{maps}/validate"))
+                .header("x-forwarded-host", domain)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status()
+        };
+        for _ in 0..2 {
+            assert_eq!(check("a.test", "one").await, 400);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), expected);
+        assert_eq!(check("b.test", "one").await, 400);
+        assert_eq!(check("a.test", "two").await, 400);
+        for _ in 0..2 {
+            assert_eq!(check("a.test", "denied").await, 401);
+        }
+        let pair =
+            tokio::time::timeout(WAIT, async { tokio::join!(check("a.test", "fresh"), check("a.test", "fresh")) })
+                .await
+                .unwrap();
+        assert_eq!(pair, (StatusCode::BAD_REQUEST, StatusCode::BAD_REQUEST));
+        assert_eq!(calls.load(Ordering::SeqCst), expected + 6);
+        task.abort();
+    }
+}

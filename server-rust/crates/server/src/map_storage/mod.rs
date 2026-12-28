@@ -3,6 +3,7 @@
 //! S3 bucket or the local STORAGE_DIRECTORY. It has its own listener
 //! (SERVER_MAP_STORAGE_PORT), the way the socle routes the map-storage host.
 
+mod bearer;
 mod digest;
 mod files;
 mod mutate;
@@ -67,6 +68,7 @@ pub struct MapRef {
 pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
+    grants: Option<bearer::Grants>,
     challenges: digest::Challenges,
     uploads: upload::UploadQueue,
     // One initial notification per physical map directory, shared by reads and writes.
@@ -106,6 +108,7 @@ impl Storage {
         Self {
             root,
             listing_reads: Arc::new(tokio::sync::Semaphore::new(limit)),
+            grants: None,
             challenges: digest::Challenges::default(),
             uploads: upload::UploadQueue::new(),
             announced_lists: dashmap::DashSet::new(),
@@ -118,6 +121,7 @@ impl Storage {
 
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
+            grants: config.raw.get("NODE_ENV").is_some_and(|v| v == "production").then(bearer::Grants::default),
             objects: Objects::from_config(config),
             ..Self::with_read_limit((&config.storage_directory).into(), config.max_simultaneous_fs_reads)
         }
@@ -724,18 +728,10 @@ async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, ta
             return None;
         }
         // A26: another bearer may be one the admin knows, for this domain.
-        if let Some(validator) = &bearer.validator {
-            let asked = state
-                .http
-                .get(validator.clone())
-                .query(&[("domain", request_domain(headers, true))])
-                .header("X-API-Key", token)
-                .timeout(std::time::Duration::from_secs(10))
-                .send()
-                .await;
-            if asked.is_ok_and(|r| r.status().is_success()) {
-                return None;
-            }
+        if let Some(validator) = &bearer.validator
+            && bearer::authorized(state, validator, request_domain(headers, true), token).await
+        {
+            return None;
         }
     }
     let mut response = (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
