@@ -1,4 +1,4 @@
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -110,10 +110,17 @@ const tiled = JSON.stringify({
     tilesets: [],
 });
 
-async function withStorage(run: (base: string, files: DiskFileSystem, office: string) => Promise<void>) {
+async function withStorage(
+    run: (base: string, files: DiskFileSystem, office: string, events: EventEmitter) => Promise<void>,
+) {
     const root = await mkdtemp(join(tmpdir(), "wa-zip-"));
     const app = express();
     app.use(express.json());
+    const events = new EventEmitter();
+    app.use((req, _res, next) => {
+        next();
+        if (req.method === "PATCH") setImmediate(() => events.emit("patch-dispatched"));
+    });
     const files = new DiskFileSystem(root);
     new UploadController(app, files, {
         generateCacheFile: vi.fn(),
@@ -126,6 +133,7 @@ async function withStorage(run: (base: string, files: DiskFileSystem, office: st
             "http://127.0.0.1:" + (server.address() as AddressInfo).port,
             files,
             join(root, "tenant.test/office"),
+            events,
         );
     } finally {
         server.close();
@@ -171,5 +179,39 @@ it.each(invalidArchives)("refuses empty and conflicting archives before pruning 
         const response = await fetch(base + "/upload", { method: "POST", headers, body });
         expect(response.status).toBe(400);
         expect(await readFile(join(office, "floor.wam"), "utf8")).toBe(wam);
+    });
+});
+
+it("waits for the parent ZIP upload before reading a nested WAM for PATCH", async () => {
+    await withStorage(async (base, files, office, events) => {
+        const write = files.writeFile.bind(files);
+        const order: string[] = [];
+        const read = files.readFileAsString.bind(files);
+        vi.spyOn(files, "readFileAsString").mockImplementation((key) => {
+            order.push("read");
+            return read(key);
+        });
+        vi.spyOn(files, "writeFile").mockImplementation(async (entry, key) => {
+            const dispatched = once(events, "patch-dispatched");
+            events.emit("write-started");
+            await dispatched;
+            await write(entry, key);
+            order.push("written");
+        });
+        const started = once(events, "write-started");
+        const body = await archive({ "nested/floor.wam": wam });
+        const upload = fetch(base + "/upload", { method: "POST", headers, body });
+        await started;
+        const patch = fetch(base + "/office/nested/floor.wam", {
+            method: "PATCH",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify([{ op: "add", path: "/vendor/edited", value: true }]),
+        });
+        const responses = await Promise.all([upload, patch]);
+        expect(order).toEqual(["written", "read"]);
+        expect(responses.map(({ status }) => status)).toEqual([200, 200]);
+        expect(JSON.parse(await readFile(join(office, "nested/floor.wam"), "utf8"))).toMatchObject({
+            vendor: { edited: true },
+        });
     });
 });

@@ -1295,11 +1295,14 @@ same request unsaved. Moving a key to itself preserves its position. See
 `invalid_patch_paths_leave_the_entire_wam_unchanged` and
 `map-storage/src/Upload/tests/PatchValidation.test.ts`.
 
-Within one TypeScript server, PUT and PATCH use the same queue for a resolved
-storage key, including tenant prefixes and percent-decoded filenames. Concurrent
-patches read the latest saved document. See `ConcurrentPatch.test.ts` and the Rust
-test `concurrent_wam_patches_apply_to_the_latest_file`. This queue does not
-coordinate separate server processes or lock every file under a ZIP destination.
+Within one TypeScript server, PUT, PATCH and ZIP uploads wait for earlier writes
+to the same key or an overlapping directory. Tenant prefixes and decoded filenames
+determine which paths overlap. Unrelated folders can proceed while a ZIP finishes.
+After an entry fails, the queue waits for outstanding writes before releasing the
+directory. The queue does not coordinate separate processes or roll back partial
+uploads. See `StorageWrites.test.ts`, `ConcurrentPatch.test.ts` and the Rust tests
+`concurrent_wam_patches_apply_to_the_latest_file` and
+`zip_pairs_wams_by_relative_path_and_encodes_generated_map_links`.
 
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
 For an existing area, the sender, peers and reconnecting clients receive the stored properties, including

@@ -3,8 +3,6 @@ import path from "path";
 import { z, ZodError } from "zod";
 import type { Express, Request } from "express";
 import multer from "multer";
-import type { LimitFunction } from "p-limit";
-import pLimit from "p-limit";
 import ZipStream from "zip-stream";
 import { type File, Open as UnzipperOpen } from "unzipper";
 import type { Operation } from "fast-json-patch";
@@ -29,6 +27,7 @@ import {
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
+import { StorageWrites, finishWrites } from "./StorageWrites";
 import { applyWamPatch } from "./WamPatch";
 import { deleteMaps } from "./MapDeletion";
 import type { FileSystemInterface } from "./FileSystemInterface";
@@ -64,23 +63,7 @@ function archivePaths(names: string[]): Set<string> | undefined {
 }
 
 export class UploadController {
-    private readonly uploadLimiter = new Map<string, LimitFunction>();
-
-    // PUT and PATCH must share a queue even when URLs spell the same storage key differently.
-    private async serializeWrite(storageKey: string, write: () => Promise<void>): Promise<void> {
-        let limiter = this.uploadLimiter.get(storageKey);
-        if (!limiter) {
-            limiter = pLimit(1);
-            this.uploadLimiter.set(storageKey, limiter);
-        }
-        try {
-            await limiter(write);
-        } finally {
-            if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                this.uploadLimiter.delete(storageKey);
-            }
-        }
-    }
+    private readonly writes = new StorageWrites();
 
     constructor(
         private app: Express,
@@ -148,7 +131,7 @@ export class UploadController {
                 }
 
                 const virtualDirectory = mapPath(directory, req);
-                await this.serializeWrite(virtualDirectory, async () => {
+                await this.writes.run(virtualDirectory, async () => {
                     // Read the contents of the ZIP archive
                     const zipDirectory = await UnzipperOpen.file(zipFile.path);
                     const zipEntries = zipDirectory.files.flatMap((zipEntry) => {
@@ -274,7 +257,7 @@ export class UploadController {
                         }
                     }
 
-                    await Promise.all(promises);
+                    await finishWrites(promises);
 
                     for (const wamUrl of wamToPurge) {
                         uploadDetector.refresh(wamUrl).catch((err) => {
@@ -347,7 +330,7 @@ export class UploadController {
                     }
 
                     const virtualPath = mapPath(filePath, req);
-                    await this.serializeWrite(virtualPath, async () => {
+                    await this.writes.run(virtualPath, async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`,
@@ -468,7 +451,7 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(filePath, req);
-                await this.serializeWrite(virtualPath, async () => {
+                await this.writes.run(virtualPath, async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};

@@ -1,3 +1,4 @@
+import { pipeline } from "node:stream/promises";
 import path from "path";
 import fs from "fs-extra";
 import type { NextFunction, Response } from "express";
@@ -7,6 +8,7 @@ import { MapListService } from "../Services/MapListService";
 import { mime } from "../Services/Mime";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, PrepareWamDeletion } from "./FileSystemInterface";
+import { finishWrites } from "./StorageWrites";
 import { NodeError } from "./NodeError";
 
 export class DiskFileSystem implements FileSystemInterface {
@@ -57,7 +59,7 @@ export class DiskFileSystem implements FileSystemInterface {
         const fullPath = this.getFullPath(directory);
         const files = await this.getAllFilesWithin(fullPath, fullPath);
         const obsolete = files.filter((file) => !retained.has(file.split(path.sep).join("/")));
-        await Promise.all(obsolete.map((file) => fs.promises.unlink(path.resolve(fullPath, file))));
+        await finishWrites(obsolete.map((file) => fs.promises.unlink(path.resolve(fullPath, file))));
     }
 
     async exist(virtualPath: string): Promise<boolean> {
@@ -84,12 +86,7 @@ export class DiskFileSystem implements FileSystemInterface {
         const dir = path.dirname(fullPath);
         await fs.mkdirp(dir);
 
-        const writeStream = fs.createWriteStream(fullPath, { flags: "w" });
-        zipEntry.stream().pipe(writeStream);
-        await new Promise((resolve, reject) => {
-            writeStream.on("finish", resolve);
-            writeStream.on("error", reject);
-        });
+        await pipeline(zipEntry.stream(), fs.createWriteStream(fullPath, { flags: "w" }));
     }
 
     async listFiles(virtualDirectory: string, extension?: string): Promise<string[]> {
