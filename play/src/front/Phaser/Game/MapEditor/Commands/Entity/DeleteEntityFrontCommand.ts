@@ -1,4 +1,4 @@
-import type { WamFile, WAMEntityData } from "@workadventure/map-editor";
+import type { EntityDimensions, WamFile, WAMEntityData } from "@workadventure/map-editor";
 import { DeleteEntityCommand } from "@workadventure/map-editor";
 import type { EntitiesManager } from "../../../GameMap/EntitiesManager";
 import type { FrontCommandInterface } from "../FrontCommandInterface";
@@ -9,6 +9,7 @@ import { CreateEntityFrontCommand } from "./CreateEntityFrontCommand";
 
 export class DeleteEntityFrontCommand extends DeleteEntityCommand implements FrontCommandInterface {
     private entityData: WAMEntityData | undefined;
+    private dimensions: EntityDimensions | undefined;
 
     constructor(
         wamFile: WamFile,
@@ -24,17 +25,15 @@ export class DeleteEntityFrontCommand extends DeleteEntityCommand implements Fro
         if (!entityData) {
             throw new Error("Trying to delete a non existing Entity!");
         }
+        const entity = this.entitiesManager.getEntities().get(this.entityId);
+        this.dimensions = entity && { width: entity.width, height: entity.height };
         this.entityData = structuredClone(entityData);
         this.entitiesManager.deleteEntity(this.entityId);
         return super.execute();
     }
 
     public getUndoCommand(): CreateEntityFrontCommand | VoidFrontCommand {
-        if (!this.entityData) {
-            return new VoidFrontCommand();
-        }
-        const entity = this.entitiesManager.getEntities().get(this.entityData.prefabRef.id);
-        if (!entity) {
+        if (!this.entityData || !this.dimensions) {
             return new VoidFrontCommand();
         }
         return new CreateEntityFrontCommand(
@@ -43,7 +42,7 @@ export class DeleteEntityFrontCommand extends DeleteEntityCommand implements Fro
             this.entityData,
             undefined,
             this.entitiesManager,
-            { width: entity.width, height: entity.height },
+            this.dimensions,
         );
     }
 

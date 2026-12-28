@@ -10,9 +10,11 @@ import type { GameMapFrontWrapper } from "../GameMap/GameMapFrontWrapper";
 import type { AreaEditorTool } from "./Tools/AreaEditorTool";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
 import { CreateEntityFrontCommand } from "./Commands/Entity/CreateEntityFrontCommand";
+import { DeleteEntityFrontCommand } from "./Commands/Entity/DeleteEntityFrontCommand";
 import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 import { MapEditorModeManager } from "./MapEditorModeManager";
 import type { FrontCommand } from "./Commands/FrontCommand";
+import { VoidFrontCommand } from "./Commands/VoidFrontCommand";
 
 vi.mock("../../../Stores/MapEditorStore", () => ({}));
 vi.mock("../../../Stores/MenuStore", () => ({}));
@@ -238,6 +240,55 @@ describe("pending map editor commands", () => {
             { link: "second" },
             { serverData: { matrixRoomId: "second" } },
         ]);
+    });
+
+    it("does not wait for an acknowledgement when undo sends no command", async () => {
+        const { manager, command, acknowledge, sent } = setup();
+        vi.spyOn(command, "getUndoCommand").mockReturnValue(new VoidFrontCommand());
+        await manager.executeCommand(command);
+        await acknowledge();
+        await manager.undoCommand();
+        expect(sent).toEqual([]);
+        expect(manager["pendingCommands"]).toHaveLength(0);
+        expect(manager["currentCommandIndex"]).toBe(-1);
+    });
+
+    it("recreates the deleted instance with its original dimensions on undo and rejection", async () => {
+        const emitMapEditorCreateEntity = vi.fn<RoomConnection["emitMapEditorCreateEntity"]>();
+        const emitMapEditorDeleteEntity = vi.fn<RoomConnection["emitMapEditorDeleteEntity"]>();
+        const { manager, sent, acknowledge, reject } = setup({ emitMapEditorCreateEntity, emitMapEditorDeleteEntity });
+        const data = { x: 16, y: 32, prefabRef: { id: "chair", collectionName: "office" }, properties: [] };
+        const wam = new WamFile({
+            version: "1.0.0",
+            mapUrl: "http://play.test/map.tmj",
+            entityCollections: [],
+            entities: { seat: data },
+            areas: [],
+        });
+        const dimensions = { width: 48, height: 72 };
+        const rendered = new Map([["seat", dimensions]]);
+        const entities = {
+            getEntities: () => rendered,
+            deleteEntity: (id: string) => rendered.delete(id),
+            addEntity: (id: string) => rendered.set(id, dimensions),
+        } as unknown as EntitiesManager;
+        emitMapEditorCreateEntity.mockImplementation((id) => {
+            sent.push(id);
+        });
+        emitMapEditorDeleteEntity.mockImplementation((id) => {
+            sent.push(id);
+        });
+        await manager.executeCommand(new DeleteEntityFrontCommand(wam, "seat", "delete", entities));
+        await acknowledge();
+        expect(wam.getGameMapEntities().getEntity("seat")).toBeUndefined();
+        await manager.undoCommand();
+        expect(emitMapEditorCreateEntity).toHaveBeenCalledWith(expect.any(String), "seat", data, dimensions);
+        await acknowledge();
+        await manager.redoCommand();
+        await reject();
+        expect(wam.getGameMapEntities().getEntity("seat")).toEqual(data);
+        expect(rendered.get("seat")).toEqual(dimensions);
+        expect(manager["pendingCommands"]).toHaveLength(0);
     });
 
     it("preserves later entity edits when the server acknowledges creation", async () => {

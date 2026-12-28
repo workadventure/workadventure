@@ -28,6 +28,7 @@ import { FloorEditorTool } from "./Tools/FloorEditorTool";
 import { EntityEditorTool } from "./Tools/EntityEditorTool";
 import { WAMSettingsEditorTool } from "./Tools/WAMSettingsEditorTool";
 import type { FrontCommand } from "./Commands/FrontCommand";
+import { VoidFrontCommand } from "./Commands/VoidFrontCommand";
 import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
 import { CloseTool } from "./Tools/CloseTool";
@@ -197,10 +198,15 @@ export class MapEditorModeManager {
         }
         try {
             const command = undo ? entry.getUndoCommand() : entry;
+            const step = undo ? -1 : 1;
+            if (command instanceof VoidFrontCommand) {
+                // No message will be sent, so there is no acknowledgement to wait for.
+                this.currentCommandIndex += step;
+                return;
+            }
             await command.execute();
             const id = uuidv4();
             this.emitMapEditorUpdate(command, id);
-            const step = undo ? -1 : 1;
             this.currentCommandIndex += step;
             this.pendingCommands.push({
                 id,
