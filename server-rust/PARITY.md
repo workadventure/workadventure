@@ -267,6 +267,11 @@ On the client, concurrent calls to leave the same space share one operation.
 After a rejoin, a delayed leave for the previous instance is ignored.
 `SpaceRegistryLifecycle.test.ts` tests registration and teardown with a mock media space.
 
+If a space closes before it can accept a command, leaving still succeeds. A state
+query returns `Space closed` and clears the stale membership. The same session can
+join again and retry. The two `closed_space_` tests simulate a dropped receiver
+after the join answer.
+
 A rejected join releases its space when that client has no other pending or accepted join.
 When two joins wait for LiveKit credentials, only the surviving join sets the filter
 and synchronized properties. The space tests cancel each attempt in turn and check

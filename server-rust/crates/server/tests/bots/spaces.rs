@@ -5,6 +5,60 @@ use wa_proto::messages as pb;
 use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
+async fn join_then_close_space(server: &str, state: &AppState) -> (Bot, Inbox) {
+    use pb::answer_message::Answer;
+    use wa_server::space_actor::SpaceCmd;
+
+    let (mut client, mut inbox) = bot(server, "http://play.test/closed", "Alice", 100, 100).await;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let _handle = state.spaces.get_or_spawn("http://play.test.hall", || tx);
+    let join = client.join_space("hall", &[]).await.unwrap();
+    let Some(SpaceCmd::Join { session, user, query_id, .. }) = tokio::time::timeout(WAIT, rx.recv()).await.unwrap()
+    else {
+        panic!("expected join");
+    };
+    session.push(wa_server::wire::answer(
+        query_id,
+        Answer::JoinSpaceAnswer(pb::JoinSpaceAnswer { space_user_id: user.space_user_id }),
+    ));
+    assert!(matches!(inbox.expect(WAIT, answer_to(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    drop(rx);
+    (client, inbox)
+}
+
+#[tokio::test]
+async fn closed_space_rejects_state_queries_and_allows_rejoin() {
+    use pb::answer_message::Answer;
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let (mut client, mut inbox) = join_then_close_space(&server, &state).await;
+    let hand = || state_query("hall", pb::space_state_query::Query::RaiseHand(pb::RaiseHandQuery { raised: true }));
+    for expected in ["Space closed", "You are not part of this space"] {
+        let query = client.query(hand()).await.unwrap();
+        assert!(
+            matches!(inbox.expect(WAIT, answer_to(query)).await.unwrap(), Answer::Error(e) if e.message == expected)
+        );
+    }
+
+    let join = client.join_space("hall", &[]).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let retry = client.query(hand()).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(retry)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+}
+
+#[tokio::test]
+async fn closed_space_acknowledges_leave_and_repeated_leave() {
+    use pb::answer_message::Answer;
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let (mut client, mut inbox) = join_then_close_space(&server, &state).await;
+    for _ in 0..2 {
+        let leave = client
+            .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "hall".into() }))
+            .await
+            .unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer_to(leave)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+    }
+}
+
 #[tokio::test]
 async fn disconnect_queues_all_space_leaves_before_any_busy_space_recovers() {
     use pb::client_to_server_message::Message as M;

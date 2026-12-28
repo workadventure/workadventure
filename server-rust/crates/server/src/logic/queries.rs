@@ -256,8 +256,9 @@ impl Logic {
             Q::LeaveSpaceQuery(leave) => {
                 if let (Some(space), Some(user)) =
                     (self.spaces.remove(&leave.space_name).and_then(JoinAttempts::take_handle), session.space_user_id())
+                    && let Ok(slot) = space.reserve().await
                 {
-                    let _ = space.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) }).await;
+                    slot.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) });
                     return;
                 }
                 A::LeaveSpaceAnswer(pb::LeaveSpaceAnswer {})
@@ -275,15 +276,18 @@ impl Logic {
                 if let (Some(space), Some(user)) =
                     (self.spaces.get(&state.space_name).and_then(JoinAttempts::handle), session.space_user_id())
                 {
-                    let _ = space
-                        .send(SpaceCmd::StateQuery {
-                            session,
-                            id: user,
-                            query_id: id,
-                            cancelled: self.query_tasks.track_state(id),
-                            query: state.query.and_then(|q| q.query),
-                        })
-                        .await;
+                    let Ok(slot) = space.reserve().await else {
+                        self.spaces.remove(&state.space_name);
+                        session.push(wire::answer_error(id, "Space closed"));
+                        return;
+                    };
+                    slot.send(SpaceCmd::StateQuery {
+                        session,
+                        id: user,
+                        query_id: id,
+                        cancelled: self.query_tasks.track_state(id),
+                        query: state.query.and_then(|q| q.query),
+                    });
                     return;
                 }
                 session.push(wire::answer_error(id, "You are not part of this space"));
