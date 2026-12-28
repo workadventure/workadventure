@@ -187,7 +187,18 @@ The space tests cover both boundaries.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players or listeners, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+An Admin HTTP 403 denies Room API event dispatch even when the response body is empty.
+Rust returns gRPC `PERMISSION_DENIED` in both cases. TypeScript treats an empty body as
+`INTERNAL`. The loopback test checks the gRPC error and the room mailbox.
+
 ## 6. Intégrations SaaS
+
+The page and installation manifest forward the same `Accept-Language` value to A2, defaulting
+to English. Both responses vary by language when an Admin provides branding.
+
+Member lookups (A15) and Matrix updates (A16) encode the member ID as one URL segment.
+The Admin receives the original ID, including literal percent sequences, slashes and
+email aliases containing `#`. Empty IDs and standalone dot segments are rejected.
 
 At startup the server retries A1 if a known capability has a non-string version. Unknown keys
 are ignored. For both `/me` and WebSocket joins, an invalid A3 success body yields
@@ -334,6 +345,11 @@ The `map_edits` HTTP tests cover authenticated writes and deletes on named route
 Once accepted, PUT, ZIP upload, move and copy finish even if the client disconnects. ZIP uploads
 refresh rooms whose WAMs changed, including replacements before a partial failure. Equivalent
 storage paths share a revision history. Replacing only the TMJ preserves pending WAM edits.
+
+ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full archive
+path distinguishes maps with the same filename in different directories. Supplied and retained
+WAMs need no template. If any template request fails, storage stays unchanged and the Admin
+receives no update webhook (A27).
 
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
