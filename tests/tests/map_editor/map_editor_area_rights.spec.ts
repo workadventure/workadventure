@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import Map from "../utils/map";
 import { resetWamMaps } from "../utils/map-editor/uploader";
 import MapEditor from "../utils/mapeditor";
+import { expectWebsiteOpen } from "../utils/map-editor/website";
 import Menu from "../utils/menu";
 import { map_storage_url } from "../utils/urls";
 import { oidcLogout } from "../utils/oidc";
@@ -113,7 +114,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
     });
 
     test("Area with restricted write access : Trying to just read an object", async ({ browser, request }) => {
-        // FIXME work step by step, else does not work
         await resetWamMaps(request);
         await using page = await getPage(browser, "Admin1", Map.url("empty"));
         // Add area with admin rights
@@ -127,7 +127,6 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
 
         // Expect user in other page to not have the right
         // to read the object
-        //await page.pause();
         await EntityEditor.moveAndClick(
             page2,
             AreaAccessRights.entityPositionInArea.x,
@@ -135,10 +134,10 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         );
 
         await expect(page2.getByTestId("openWebsite")).toBeHidden();
+        await expect(page2.locator("#cowebsites-container")).toBeHidden();
     });
 
     test("Area with restricted write access : Trying to read an object with read/write access", async ({
-        // FIXME same error in the test aboves
         browser,
         request,
     }) => {
@@ -166,12 +165,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
             AreaAccessRights.entityPositionInArea.y,
         );
 
-        // Check if the cowebsite is opened
-        await expect(page2.locator("#cowebsites-container")).toBeVisible();
-        // Check that the url of website is visible
-        await expect(page2.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        // Check that the iframe is visible with src https://workadventu.re/
-        expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
+        await expectWebsiteOpen(page2, "https://workadventu.re");
     });
 
     test("Area with restricted write access : Trying to just add an object", async ({ browser, request }) => {
@@ -304,6 +298,7 @@ test.describe("Map editor area with rights @oidc @nomobile @nowebkit", () => {
         );
 
         await expect(page2.getByTestId("openWebsite")).toBeHidden();
+        await expect(page2.locator("#cowebsites-container")).toBeHidden();
     });
 
     test("Area with restricted write access : Trying to remove an object outside the area", async ({
