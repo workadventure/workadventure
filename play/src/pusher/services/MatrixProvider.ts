@@ -449,29 +449,27 @@ class MatrixProvider {
     }
 
     private async createChatFolderAreaAndSetID(): Promise<string> {
-        try {
-            const folderAreaID = await this.getChatFolderAreaID();
-            if (folderAreaID) {
-                return Promise.resolve(folderAreaID);
-            }
-        } catch (error) {
-            console.info(`Failed to get chat folder area ID, creating one ${error}`);
-        }
+        const existing = await this.getChatFolderAreaID();
+        if (existing) return existing;
 
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/createRoom`, {
-            visibility: "public",
-            room_alias_name: this.roomAreaFolderName,
-            name: this.roomAreaFolderName,
-            creation_content: {
-                type: "m.space",
+        const response = await axiosInstance.post(
+            `_matrix/client/r0/createRoom`,
+            {
+                visibility: "public",
+                room_alias_name: this.roomAreaFolderName,
+                name: this.roomAreaFolderName,
+                creation_content: { type: "m.space" },
             },
-        });
+            { validateStatus: (status) => status === 200 || status === 400 || status === 409 },
+        );
         if (response.status === 200) {
             return response.data.room_id;
-        } else {
-            throw new Error("Failed with status " + response.status);
         }
+        // Synapse can return 400 when another server just registered the alias.
+        const winner = await this.getChatFolderAreaID();
+        if (winner) return winner;
+        throw new Error("Failed to create Matrix folder with status " + response.status);
     }
 
     private async getRoomAreaFolderID(): Promise<string> {
@@ -498,12 +496,12 @@ class MatrixProvider {
         const axiosInstance = await this.getAxios();
         const response = await axiosInstance.get(
             `_matrix/client/r0/directory/room/%23${this.roomAreaFolderName}:${MATRIX_DOMAIN}`,
+            { validateStatus: (status) => status === 200 || status === 404 },
         );
-        if (response.status === 200) {
-            return Promise.resolve(response.data.room_id);
-        } else {
-            return Promise.resolve(undefined);
-        }
+        if (response.status === 404) return undefined;
+        const id = response.data?.room_id;
+        if (typeof id !== "string" || !id) throw new Error("Missing Matrix folder ID");
+        return id;
     }
 
     async AddRoomToFolder(roomID: string): Promise<string> {

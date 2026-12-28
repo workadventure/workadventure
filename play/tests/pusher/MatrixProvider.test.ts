@@ -68,6 +68,36 @@ describe("MatrixProvider admin access token", () => {
         vi.doUnmock("../../src/pusher/enums/EnvironmentVariable");
     });
 
+    it.each([400, 409])("uses the winning folder after a concurrent creation (%s)", async (status) => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.get.mockResolvedValueOnce({ status: 404 }).mockResolvedValueOnce({
+            status: 200,
+            data: { room_id: "!winner:d" },
+        });
+        client.post.mockImplementation((path: string, body: { room_alias_name?: string }) =>
+            Promise.resolve(
+                path.endsWith("/createRoom") && body.room_alias_name
+                    ? { status }
+                    : { status: 200, data: { room_id: "!area:d" } },
+            ),
+        );
+        await expect(provider.createRoomForArea()).resolves.toBe("!area:d");
+        expect(client.put).toHaveBeenCalledWith("_matrix/client/r0/rooms/!winner:d/state/m.space.child/!area:d", {
+            via: ["matrix.test"],
+        });
+    });
+
+    it("does not create a folder when the directory is unavailable", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.get.mockRejectedValueOnce(new Error("directory unavailable"));
+        await expect(provider.createRoomForArea()).rejects.toThrow("directory unavailable");
+        expect(client.post.mock.calls.some(([path]) => path.endsWith("/createRoom"))).toBe(false);
+    });
+
     it.each(["join", "leave"])("checks membership after a refused invitation (%s)", async (membership) => {
         const client = fakeAxiosInstance();
         axiosMocks.create.mockReturnValue(client);
