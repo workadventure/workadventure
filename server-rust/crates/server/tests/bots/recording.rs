@@ -1,0 +1,100 @@
+use crate::harness::*;
+use axum::{Router, http::StatusCode, routing::post};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use wa_proto::messages::{answer_message::Answer, private_space_event::Event, space_state_query::Query};
+use wa_server::jwt::{Claims, create};
+
+#[tokio::test]
+async fn duplicate_starts_share_room_creation_and_the_egress_failure() {
+    let (events, mut requests) = mpsc::unbounded_channel();
+    let list = events.clone();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let release = gate.clone();
+    let fail_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let api = Router::new()
+        .route(
+            "/twirp/livekit.RoomService/ListRooms",
+            post(move || {
+                let release = release.clone();
+                let first = fail_once.swap(false, std::sync::atomic::Ordering::Relaxed);
+                list.send(if first { "list" } else { "retry" }).unwrap();
+                async move {
+                    if first {
+                        release.notified().await;
+                        StatusCode::SERVICE_UNAVAILABLE
+                    } else {
+                        StatusCode::OK
+                    }
+                }
+            }),
+        )
+        .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() }))
+        .route(
+            "/twirp/livekit.Egress/StartRoomCompositeEgress",
+            post(move || {
+                events.send("start").unwrap();
+                async { StatusCode::INTERNAL_SERVER_ERROR }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("PLAY_URL", "http://play.test"),
+        ("LIVEKIT_HOST", &host),
+        ("LIVEKIT_API_KEY", "test"),
+        ("LIVEKIT_API_SECRET", "fixture"),
+        ("LIVEKIT_RECORDING_S3_ENDPOINT", "http://store.test"),
+        ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+        ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "key"),
+        ("LIVEKIT_RECORDING_S3_SECRET_KEY", "test"),
+        ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+    ])
+    .await;
+    let token = create(
+        "test",
+        Claims { identifier: "alice".into(), access_token: Some("fixture".into()), ..Default::default() },
+    );
+    let (mut bot, mut inbox) = bot_with_ids(
+        &server,
+        "http://play.test/_/global/maps.test/space.json",
+        "Alice",
+        100,
+        100,
+        token,
+        "tab",
+        "conn",
+    )
+    .await;
+    let join = bot.join_space("hall", &MEDIA).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let start = || state_query("hall", Query::StartRecording(Default::default()));
+    let first = bot.query(start()).await.unwrap();
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("list"));
+    let second = bot.query(start()).await.unwrap();
+    // A later command proves the actor processed both queries while room creation was blocked.
+    let barrier = bot
+        .query(state_query("hall", Query::RaiseHand(wa_proto::messages::RaiseHandQuery { raised: true })))
+        .await
+        .unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(barrier)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let invitation =
+        |m: &wa_bot::Incoming| matches!(private_event(m), Some((_, Event::LivekitInvitationMessage(_)))).then_some(());
+    assert!(inbox.seen().iter().find_map(invitation).is_none());
+    for id in [first, second] {
+        assert!(inbox.seen().iter().find_map(answer_to(id)).is_none());
+    }
+    gate.notify_one();
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("retry"));
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("start"));
+    inbox.expect(WAIT, invitation).await.unwrap();
+    for id in [first, second] {
+        let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        assert!(matches!(answer, Answer::Error(ref e) if e.message.contains("Failed to start recording")));
+    }
+    assert!(requests.try_recv().is_err());
+    bot.close().await;
+    fixture.abort();
+}

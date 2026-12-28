@@ -186,6 +186,31 @@ impl Space {
         }
     }
 
+    /// The adapter holds the switch timer while room creation is in flight.
+    /// Count the grace period from delivery of the invitations.
+    pub fn livekit_room_result(&mut self, success: bool, sink: &mut impl SpaceSink) {
+        if self.comm != Comm::Livekit || !self.room_open {
+            return;
+        }
+        if success {
+            if let Some((Comm::WebRtc, deadline)) = &mut self.finalize {
+                *deadline = self.clock.now_ms() + FINALIZE_SWITCH_MS;
+            }
+        } else {
+            // Keep the existing peer links until the replacement peer graph is ready.
+            self.finalize = None;
+            self.back_to_webrtc_at = None;
+            self.room_open = false;
+            self.invited.clear();
+            self.switch_to(Comm::WebRtc, sink);
+        }
+    }
+
+    /// Only current publishers and watchers receive tokens when room creation completes.
+    pub fn livekit_invitees(&self) -> impl Iterator<Item = &super::SpaceUser> {
+        self.members.iter().filter(|m| self.comm == Comm::Livekit && self.invited.contains(&m.space_user_id))
+    }
+
     /// LivekitCommunicationStrategy: once a publisher is there the room opens, and every publisher and watcher
     /// holds an invitation; when the last publisher goes, everyone is disconnected and the room closes.
     pub(super) fn livekit_reconcile(&mut self, sink: &mut impl SpaceSink) {

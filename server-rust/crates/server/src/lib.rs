@@ -23,6 +23,7 @@ pub mod http;
 pub mod json_patch;
 pub mod jwt;
 pub mod livekit;
+mod livekit_room;
 pub mod local_admin;
 pub mod logic;
 pub mod map_storage;
@@ -70,6 +71,7 @@ pub struct AppState {
     pub room_config: RoomConfig,
     pub cpu: Arc<cpu::CpuTracker>,
     pub rooms: Arc<ActorRegistry<RoomCmd>>,
+    pub(crate) livekit_rooms: livekit_room::Rooms,
     pub spaces: Arc<ActorRegistry<SpaceCmd>>,
     /// Sessions a client may resume, by connection id.
     pub sessions: Arc<DashMap<String, Arc<Session>>>,
@@ -127,6 +129,7 @@ impl AppState {
                 viewer_budget: config.viewer_budget,
             },
             rooms: Arc::new(ActorRegistry::new()),
+            livekit_rooms: livekit_room::Rooms::default(),
             spaces: Arc::new(ActorRegistry::new()),
             sessions: Arc::new(DashMap::new()),
             front: Arc::new(FrontAssets::new(&config)),

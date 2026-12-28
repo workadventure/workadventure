@@ -943,3 +943,25 @@ fn media_counts_follow_the_filter_and_count_all_members_only_while_publishing() 
         assert_eq!(s.media_counts(), (0, 0));
     }
 }
+
+#[test]
+fn slow_livekit_setup_grants_five_seconds_after_invitations_and_failure_restores_peers() {
+    let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
+    clock.0.store(8_000, Ordering::SeqCst);
+    space.livekit_room_result(true, &mut events);
+    assert_eq!(space.next_deadline(), Some(13_000));
+    space.tick(&mut events);
+    assert!(kinds(&mut events, "finalize").is_empty());
+    clock.0.store(13_000, Ordering::SeqCst);
+    space.tick(&mut events);
+    assert_eq!(kinds(&mut events, "finalize WEBRTC").len(), 5);
+
+    let (mut space, mut events, _) = bubble(&["a", "b", "c", "d", "e"]);
+    events.take();
+    space.livekit_room_result(false, &mut events);
+    assert_eq!(space.comm(), Comm::WebRtc);
+    let messages = events.take();
+    assert_eq!(messages.iter().filter(|(_, e)| e == "switch WEBRTC").count(), 5);
+    assert!(!messages.iter().any(|(_, e)| e == "finalize WEBRTC"));
+    assert!(messages.iter().any(|(_, e)| e == "WebRtcStart"));
+}

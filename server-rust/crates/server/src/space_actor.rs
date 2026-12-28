@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::auto_recorder::AutoRecorder;
 use crate::json_patch;
 use crate::livekit::{self, Livekit};
+use crate::livekit_room::{Completion, Lease};
 use crate::metrics::METRICS;
 use crate::outbox::Frame;
 use crate::session::Session;
@@ -21,6 +22,10 @@ use crate::wire;
 pub const MAILBOX: usize = 1024;
 
 pub enum SpaceCmd {
+    RoomReady {
+        revision: u64,
+        success: bool,
+    },
     Join {
         session: Arc<Session>,
         user: SpaceUser,
@@ -279,7 +284,8 @@ pub(crate) fn recording_webhook(
 pub fn get_or_spawn(app: &AppState, key: &str, local_name: &str) -> SpaceHandle {
     app.spaces.get_or_spawn(key, || {
         let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
-        tokio::spawn(run(key.to_owned(), local_name.to_owned(), rx, tx.downgrade(), app.clone()));
+        let lease = app.livekit_rooms.claim(livekit::room_name(key));
+        tokio::spawn(run(key.to_owned(), local_name.to_owned(), rx, tx.downgrade(), lease, app.clone()));
         tx
     })
 }
@@ -296,11 +302,14 @@ fn metadata_json(entries: impl Iterator<Item = (String, String)>) -> String {
 struct Out<'a> {
     name: &'a str,
     sessions: &'a HashMap<String, Arc<Session>>,
-    media: &'a Media,
+    media: &'a mut Media,
 }
 
 /// What the media events of a space need: LiveKit, the name of the space's room there, an HTTP client.
 struct Media {
+    lease: Lease,
+    opening: Option<Completion>,
+    ready: bool,
     replies: tokio::sync::mpsc::WeakSender<SpaceCmd>,
     livekit: Option<Livekit>,
     room: String,
@@ -403,16 +412,32 @@ impl Out<'_> {
         }
     }
 
-    fn spawn_livekit_room(&self, open: bool) {
-        // Off the actor: invitations do not wait for it (the server creates a room on first join too).
+    fn change_room(&mut self, open: bool) {
         let Some(lk) = self.media.livekit.clone() else { return };
-        let room = self.media.room.clone();
+        let done = self.media.lease.change(lk, open);
+        let revision = self.media.lease.revision();
+        self.media.ready = false;
+        self.media.opening = open.then(|| done.clone());
+        let replies = self.media.replies.clone();
         tokio::spawn(async move {
-            let done = if open { lk.create_room(&room).await } else { lk.delete_room(&room).await };
-            if let Err(e) = done {
-                tracing::warn!(%room, open, error = %e, "LiveKit room call failed");
+            let success = done.await.is_ok();
+            if open && let Some(tx) = replies.upgrade() {
+                let _ = tx.send(SpaceCmd::RoomReady { revision, success }).await;
             }
         });
+    }
+
+    fn invite(&mut self, user: &SpaceUser) {
+        if !self.media.ready {
+            if self.media.opening.is_none() {
+                self.change_room(true);
+            }
+            return;
+        }
+        let Some(lk) = &self.media.livekit else { return };
+        let token = lk.participant_token(&self.media.room, &user.space_user_id, &user.name, &user.uuid);
+        let invitation = pb::LivekitInvitationMessage { token, server_url: lk.server_url() };
+        self.private(&user.space_user_id, user, pb::private_space_event::Event::LivekitInvitationMessage(invitation));
     }
 }
 
@@ -472,12 +497,7 @@ impl SpaceSink for Out<'_> {
                     P::FinalizeSwitchMessage(pb::FinalizeSwitchMessage { strategy }),
                 );
             }
-            SpaceEvent::LivekitInvite(user) => {
-                let Some(lk) = &self.media.livekit else { return };
-                let token = lk.participant_token(&self.media.room, &user.space_user_id, &user.name, &user.uuid);
-                let invitation = pb::LivekitInvitationMessage { token, server_url: lk.server_url() };
-                return self.private(&user.space_user_id, user, P::LivekitInvitationMessage(invitation));
-            }
+            SpaceEvent::LivekitInvite(user) => return self.invite(user),
             SpaceEvent::LivekitDisconnect(user) => {
                 return self.private(
                     &user.space_user_id,
@@ -490,7 +510,7 @@ impl SpaceSink for Out<'_> {
                 let stopped = P::RecordingUnexpectedlyStoppedMessage(pb::RecordingUnexpectedlyStoppedPrivateMessage {});
                 return self.private(&user.space_user_id, user, stopped);
             }
-            SpaceEvent::LivekitRoom(open) => return self.spawn_livekit_room(open),
+            SpaceEvent::LivekitRoom(open) => return self.change_room(open),
             SpaceEvent::WebRtcStart { sender, initiator, connection_id } => {
                 return self.private_all(to, sender, || {
                     P::WebRtcStartMessage(pb::WebRtcStartMessage {
@@ -515,10 +535,14 @@ async fn run(
     local_name: String,
     mut mailbox: tokio::sync::mpsc::Receiver<SpaceCmd>,
     replies: tokio::sync::mpsc::WeakSender<SpaceCmd>,
+    lease: Lease,
     app: AppState,
 ) {
     let registry = app.spaces.clone();
     let mut media = Media {
+        lease,
+        opening: None,
+        ready: false,
         replies,
         livekit: Livekit::from_config(&app.config),
         room: livekit::room_name(&key),
@@ -565,7 +589,8 @@ async fn run(
                 a.meeting_rows(&world, rows);
             }
         }
-        let deadline = space.as_ref().and_then(Space::next_deadline);
+        let pending_room = media.opening.is_some() && !media.ready;
+        let deadline = space.as_ref().filter(|_| !pending_room).and_then(Space::next_deadline);
         let queued = backlog.pop_front();
         let credentials_pending = awaiting_credentials.is_some();
         let can_receive = awaiting_credentials.as_ref().is_none_or(|pending| pending.queued.len() < MAILBOX);
@@ -600,7 +625,7 @@ async fn run(
                 },
                 () = sleep_until_ms(deadline) => {
                     if let Some(s) = &mut space {
-                        s.tick(&mut Out { name: &local_name, sessions: &sessions, media: &media });
+                        s.tick(&mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                     }
                     continue;
                 }
@@ -625,7 +650,7 @@ async fn run(
             let status = change.as_ref().err().copied().unwrap_or(StatusCode::NO_CONTENT);
             let _ = reply.send(status);
             if let (Ok(change), Some(space)) = (change, space.as_mut()) {
-                let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
+                let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 match change {
                     EgressChange::Started(id) => {
                         if let Some(stop) = space.webhook_started(&session_id, &id, out) {
@@ -633,7 +658,11 @@ async fn run(
                         }
                     }
                     EgressChange::Ended => {
-                        space.webhook_ended(&session_id, out);
+                        if let Some(recording) = space.webhook_ended(&session_id, out)
+                            && let Some(id) = recording.egress_id
+                        {
+                            stops.finish(&id, None);
+                        }
                     }
                     EgressChange::Ignored => {}
                 }
@@ -679,7 +708,7 @@ async fn run(
             SpaceCmd::Join { session, user, filter, query_id, .. } => {
                 let id = user.space_user_id.clone();
                 let joined =
-                    space.join(filter, user, &mut Out { name: &local_name, sessions: &sessions, media: &media });
+                    space.join(filter, user, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                 match joined {
                     Ok(()) => {
                         sessions.insert(id.clone(), session.clone());
@@ -687,7 +716,7 @@ async fn run(
                             query_id,
                             Answer::JoinSpaceAnswer(pb::JoinSpaceAnswer { space_user_id: id.clone() }),
                         ));
-                        space.after_join(&id, &mut Out { name: &local_name, sessions: &sessions, media: &media });
+                        space.after_join(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                     }
                     Err(e) => {
                         let message = match e {
@@ -702,34 +731,36 @@ async fn run(
                 if let Some(recorder) = &mut recorder {
                     recorder.user_left(&id);
                 }
-                space.leave(&id, &mut Out { name: &local_name, sessions: &sessions, media: &media });
+                space.leave(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                 sessions.remove(&id);
                 if let Some(q) = query_id {
                     session.push(wire::answer(q, Answer::LeaveSpaceAnswer(pb::LeaveSpaceAnswer {})));
                 }
             }
             SpaceCmd::Watch { id } => {
-                space.watch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &media });
+                space.watch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
             }
             SpaceCmd::Unwatch { id } => {
-                space.unwatch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &media })
+                space.unwatch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media })
             }
             SpaceCmd::Update { id, patch } => space.update_from_client(
                 &id,
                 &patch,
-                &mut Out { name: &local_name, sessions: &sessions, media: &media },
+                &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
             SpaceCmd::Details { id, update } => space.update_from_details(
                 &id,
                 &update,
-                &mut Out { name: &local_name, sessions: &sessions, media: &media },
+                &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
-            SpaceCmd::Metadata { id, delta } => {
-                space.update_metadata(&id, delta, &mut Out { name: &local_name, sessions: &sessions, media: &media })
-            }
+            SpaceCmd::Metadata { id, delta } => space.update_metadata(
+                &id,
+                delta,
+                &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
+            ),
             SpaceCmd::StateQuery { session, id, query_id, query } => {
                 use pb::space_state_query::Query as Q;
-                let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
+                let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 let ok = |session: &Session| {
                     session.push(wire::answer(query_id, Answer::SpaceStateAnswer(pb::SpaceStateAnswer {})))
                 };
@@ -755,15 +786,19 @@ async fn run(
                             }
                             Ok(Some(plan)) => {
                                 starts.wait(&plan.session_id, &session, query_id);
-                                retain_pending_recording(&app, &key, space, media.livekit.as_ref());
+                                retain_pending_recording(&app, &key, space, out.media.livekit.as_ref());
+                                if !out.media.ready && out.media.opening.is_none() {
+                                    out.change_room(true);
+                                }
+                                let opening = out.media.opening.clone();
                                 let (lk, me) = (media.livekit.clone(), media.replies.upgrade());
                                 let (http, room, key) = (media.http.clone(), media.room.clone(), key.clone());
                                 let webhooks = app.recording_webhooks.clone();
                                 let s3 = livekit::s3_upload(&app.config);
                                 let play_url = app.config.raw.get("PLAY_URL").cloned().unwrap_or_default();
                                 tokio::spawn(async move {
-                                    let result = match (lk, reqwest::Url::parse(&play_url)) {
-                                        (Some(lk), Ok(base)) => {
+                                    let result = match (lk, reqwest::Url::parse(&play_url), opening) {
+                                        (Some(lk), Ok(base), Some(opening)) => {
                                             let mut hook = base.join("/livekit/egress/webhook").expect("absolute path");
                                             hook.query_pairs_mut()
                                                 .append_pair("space", &key)
@@ -778,7 +813,7 @@ async fn run(
                                                 s3,
                                             );
                                             // As startRecording awaits createRoomPromise: the egress needs the room.
-                                            match lk.create_room(&room).await {
+                                            match opening.await {
                                                 Ok(()) => lk.start_composite_egress(&http, body).await,
                                                 Err(e) => Err(e),
                                             }
@@ -836,7 +871,7 @@ async fn run(
                         q,
                         now,
                         &mut || uuid::Uuid::new_v4().to_string(),
-                        &mut Out { name: &local_name, sessions: &sessions, media: &media },
+                        &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
                     )
                 });
                 // The patch was queued first, on the same queue: the sender's copy is up to date with the answer.
@@ -849,8 +884,22 @@ async fn run(
                     ),
                 });
             }
+            SpaceCmd::RoomReady { revision, success } => {
+                if media.lease.current(revision) {
+                    media.ready = success;
+                    let mut out = Out { name: &local_name, sessions: &sessions, media: &mut media };
+                    space.livekit_room_result(success, &mut out);
+                    if success {
+                        for user in space.livekit_invitees() {
+                            out.invite(user);
+                        }
+                    } else {
+                        media.opening = None;
+                    }
+                }
+            }
             SpaceCmd::EgressAnswer { session_id, result } => {
-                let out = &mut Out { name: &local_name, sessions: &sessions, media: &media };
+                let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 if let Err(e) = &result {
                     tracing::error!(error = %e, "could not start a recording");
                 }
@@ -862,7 +911,7 @@ async fn run(
                 if !success {
                     space.egress_stop_failed(
                         &egress_id,
-                        &mut Out { name: &local_name, sessions: &sessions, media: &media },
+                        &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
                     );
                 }
                 stops.finish(&egress_id, (!success).then_some("Failed to stop recording"));
@@ -916,7 +965,7 @@ async fn run(
                     continue;
                 }
                 let Some(event) = event.event else { continue };
-                Out { name: &local_name, sessions: &sessions, media: &media }.private(&receiver, sender, event);
+                Out { name: &local_name, sessions: &sessions, media: &mut media }.private(&receiver, sender, event);
             }
             SpaceCmd::MicrophonePublished { id, message } => {
                 if let (Some(recorder), Some(user)) = (&mut recorder, space.member(&id)) {
@@ -927,7 +976,7 @@ async fn run(
                 &id,
                 peer.as_deref(),
                 connection_id.as_deref(),
-                &mut Out { name: &local_name, sessions: &sessions, media: &media },
+                &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
         }
     }
@@ -1039,6 +1088,9 @@ mod tests {
                 replies: tokio::sync::mpsc::channel(1).0.downgrade(),
                 livekit: None,
                 room: "hall".into(),
+                lease: crate::livekit_room::Rooms::default().claim("hall".into()),
+                opening: None,
+                ready: false,
                 http: reqwest::Client::new(),
             };
             let mut config = MediaConfig::default();
@@ -1114,6 +1166,9 @@ mod tests {
         let media = Media {
             livekit: Some(livekit),
             room: "hall".into(),
+            lease: crate::livekit_room::Rooms::default().claim("hall".into()),
+            opening: None,
+            ready: false,
             http: reqwest::Client::new(),
             replies: tx.downgrade(),
         };
