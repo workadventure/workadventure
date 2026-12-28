@@ -93,12 +93,11 @@ describe("MapFetcher redirect SSRF (security repro)", () => {
             this: net.Socket,
             ...a: unknown[]
         ) => net.Socket;
-        vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (
-            this: net.Socket,
-            ...args: unknown[]
-        ) {
+        vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (this: net.Socket, ...args: unknown[]) {
             const normalized = Array.isArray(args[0]) ? (args[0] as unknown[]) : args;
-            const opts = normalized[0] as (net.SocketConnectOpts & { host?: string; lookup?: typeof dns.lookup }) | undefined;
+            const opts = normalized[0] as
+                | (net.SocketConnectOpts & { host?: string; lookup?: typeof dns.lookup })
+                | undefined;
             if (opts && typeof opts === "object" && opts.host === ATTACKER_HOST) {
                 const agentLookup = opts.lookup;
                 opts.lookup = ((hostname: string, lookupOpts: unknown, cb: unknown) => {

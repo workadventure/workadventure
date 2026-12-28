@@ -56,37 +56,43 @@ describe("MapFetcher DNS rebinding security repro", () => {
     });
 
     it("pins first public lookup (51.12.42.42) at socket layer even when dns.lookup would rebind to 127.0.0.1", async () => {
-        vi.spyOn(dnsPromises, "lookup").mockResolvedValue([
-            { address: "51.12.42.42", family: 4 },
-        ] as unknown as Awaited<ReturnType<typeof dnsPromises.lookup>>);
+        vi.spyOn(dnsPromises, "lookup").mockResolvedValue([{ address: "51.12.42.42", family: 4 }] as unknown as Awaited<
+            ReturnType<typeof dnsPromises.lookup>
+        >);
 
         // Spy on CJS dns.lookup (the module Node's net.Socket uses when no custom agent lookup is provided).
         // Pre-fix MapFetcher calls this on the socket phase and gets rebound to 127.0.0.1.
         // Post-fix MapFetcher passes pinnedLookup to the agent, so cjsDns.lookup is never called.
-        const dnsLookupSpy = vi.spyOn(cjsDns, "lookup").mockImplementation((_hostname: string, options: unknown, callback?: unknown) => {
-            const cb = (typeof options === "function" ? options : callback) as (
-                err: NodeJS.ErrnoException | null,
-                address: string | dns.LookupAddress[],
-                family?: number,
-            ) => void;
-            if (typeof options === "object" && options !== null && "all" in options && (options as { all?: boolean }).all) {
-                cb(null, [{ address: "127.0.0.1", family: 4 }]);
-                return;
-            }
-            cb(null, "127.0.0.1", 4);
-        });
+        const dnsLookupSpy = vi
+            .spyOn(cjsDns, "lookup")
+            .mockImplementation((_hostname: string, options: unknown, callback?: unknown) => {
+                const cb = (typeof options === "function" ? options : callback) as (
+                    err: NodeJS.ErrnoException | null,
+                    address: string | dns.LookupAddress[],
+                    family?: number,
+                ) => void;
+                if (
+                    typeof options === "object" &&
+                    options !== null &&
+                    "all" in options &&
+                    (options as { all?: boolean }).all
+                ) {
+                    cb(null, [{ address: "127.0.0.1", family: 4 }]);
+                    return;
+                }
+                cb(null, "127.0.0.1", 4);
+            });
 
         const socketResolvedIps: string[] = [];
         const origConnect = Reflect.get(net.Socket.prototype, "connect") as (
             this: net.Socket,
             ...a: unknown[]
         ) => net.Socket;
-        vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (
-            this: net.Socket,
-            ...args: unknown[]
-        ) {
+        vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (this: net.Socket, ...args: unknown[]) {
             const normalized = Array.isArray(args[0]) ? (args[0] as unknown[]) : args;
-            const opts = normalized[0] as (net.SocketConnectOpts & { host?: string; lookup?: typeof dns.lookup }) | undefined;
+            const opts = normalized[0] as
+                | (net.SocketConnectOpts & { host?: string; lookup?: typeof dns.lookup })
+                | undefined;
             if (opts && typeof opts === "object" && opts.host === "rebind.example.com") {
                 const agentLookup = opts.lookup;
                 opts.lookup = ((hostname: string, lookupOpts: unknown, cb: unknown) => {
