@@ -48,6 +48,14 @@ fn timeouts(connect: Duration, request: Duration) -> TimeoutConfig {
     TimeoutConfig::builder().connect_timeout(connect).operation_timeout(request).read_timeout(request).build()
 }
 
+/// Bound each read after S3 sends the headers. A slow consumer does not spend the next read's timeout.
+pub(super) async fn next_chunk(
+    body: &mut aws_sdk_s3::primitives::ByteStream,
+    wait: Duration,
+) -> io::Result<Option<axum::body::Bytes>> {
+    timeout(wait, body.next()).await.map_err(|_| io::ErrorKind::TimedOut)?.transpose().map_err(io::Error::other)
+}
+
 fn read_status(code: Option<u16>) -> StatusCode {
     match code {
         Some(code @ (304 | 404 | 416 | 500..=599)) => StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY),

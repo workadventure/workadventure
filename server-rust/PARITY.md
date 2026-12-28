@@ -1391,7 +1391,11 @@ The server selects S3 when `AWS_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACC
   oversized suffixes, merged and disjoint intervals and conditional reads were also checked.
   The `s3_maps` tests include a metadata-only fixture that rejects GET.
 - `GET /ping` returns 503 when the shared S3 client cannot list one object. `GET /health/live` returns 503 only when a fresh client succeeds after that failure.
-- The SDK streams downloads. The server holds a request permit until the stream ends or the client disconnects.
+- Direct downloads, range responses and ZIP exports apply `S3_REQUEST_TIMEOUT` to each
+  read from the bucket after the headers arrive. A stalled read interrupts the body
+  and releases the request permit. In `stalled_s3_download_fails_and_releases_capacity_for_the_next_request`,
+  a local S3 fixture sends one byte and stops. A second request succeeds with
+  `S3_MAX_PARALLEL_REQUESTS=1` while the failed response still exists.
 - Up to four ZIP exports compress concurrently per process. Disk and S3 ZIP exports stream compressed data through a two-chunk queue with at most 64 KiB per chunk. The ZIP directory and S3 key list still grow with the number of entries. Only regular disk files are included. A disconnected client cancels a pending object read. The S3 permit is released at the end of each object before flushing the output queue.
 - An export failure before the first chunk returns HTTP 500. After streaming begins, a read failure interrupts the body without completing the ZIP directory. Clients should discard incomplete downloads.
 - With a disposable MinIO bucket and one S3 permit, a client disconnected after four bytes and retried the download. Python's `zipfile` verified all 16 MiB byte for byte, including a name with Unicode and literal URL delimiters.

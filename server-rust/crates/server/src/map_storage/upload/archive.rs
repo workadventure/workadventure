@@ -102,13 +102,9 @@ pub(super) async fn objects(storage: Arc<Storage>, directory: &str) -> io::Resul
             })?;
             let large = object.content_length().is_some_and(|n| n >= i64::from(u32::MAX));
             zip.start_file(name, SimpleFileOptions::default().large_file(large))?;
-            while let Some(bytes) = output.wait(async {
-                tokio::time::timeout(objects.request_timeout, object.body.next())
-                    .await
-                    .map_err(|_| io::ErrorKind::TimedOut)?
-                    .transpose()
-                    .map_err(io::Error::other)
-            })? {
+            while let Some(bytes) =
+                output.wait(crate::map_storage::objects::next_chunk(&mut object.body, objects.request_timeout))?
+            {
                 zip.write_all(&bytes)?;
             }
             drop(permit);

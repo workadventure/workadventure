@@ -184,7 +184,13 @@ fn object_headers(
     h
 }
 
-fn object_response(path: &str, headers: &HeaderMap, object: GetObjectOutput, permit: OwnedSemaphorePermit) -> Response {
+fn object_response(
+    path: &str,
+    headers: &HeaderMap,
+    object: GetObjectOutput,
+    permit: OwnedSemaphorePermit,
+    wait: Duration,
+) -> Response {
     let mut response = Response::new(Body::empty());
     let h = response.headers_mut();
     *h = object_headers(path, object.e_tag(), object.expires_string(), object.last_modified(), object.content_type());
@@ -200,9 +206,9 @@ fn object_response(path: &str, headers: &HeaderMap, object: GetObjectOutput, per
         h.insert(header::CONTENT_RANGE, range);
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
-    let chunks = stream::unfold((object.body, permit), |(mut body, permit)| async move {
-        let chunk = body.next().await?;
-        Some((chunk, (body, permit)))
+    let chunks = stream::try_unfold((object.body, permit), move |(mut body, permit)| async move {
+        let chunk = super::objects::next_chunk(&mut body, wait).await?;
+        Ok::<_, std::io::Error>(chunk.map(|bytes| (bytes, (body, permit))))
     });
     *response.body_mut() = Body::from_stream(chunks);
     response
@@ -289,7 +295,7 @@ async fn serve_object(
     if let Some(range) = range {
         match objects.fetch(path, Some(range), tags.as_deref()).await {
             Ok((object, permit)) => {
-                let response = object_response(path, headers, object, permit);
+                let response = object_response(path, headers, object, permit, objects.request_timeout);
                 if response.status() != StatusCode::PARTIAL_CONTENT
                     || (requested_range(headers, response.headers()).is_some()
                         && expected_span
@@ -310,7 +316,7 @@ async fn serve_object(
         }
     }
     let (object, permit) = objects.fetch(path, None, tags.as_deref()).await?;
-    Ok(object_response(path, headers, object, permit))
+    Ok(object_response(path, headers, object, permit, objects.request_timeout))
 }
 
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Method, headers: &HeaderMap) -> Response {
@@ -554,7 +560,7 @@ mod tests {
                 .build()
         };
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/audio.custom", &HeaderMap::new(), file(), permit);
+        let response = object_response("/audio.custom", &HeaderMap::new(), file(), permit, Duration::from_secs(1));
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/example");
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
@@ -563,7 +569,7 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), 3).await.unwrap();
         assert_eq!(&bytes[..], &[1, 2, 3]);
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/scene.tmj", &HeaderMap::new(), file(), permit);
+        let response = object_response("/scene.tmj", &HeaderMap::new(), file(), permit, Duration::from_secs(1));
         assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json; charset=utf-8");
         drop(response);
         assert_eq!(capacity.available_permits(), 1);
@@ -578,12 +584,53 @@ mod tests {
         let capacity = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
         let object = GetObjectOutput::builder().e_tag(r#""current""#).content_length(12).build();
         let permit = capacity.clone().try_acquire_owned().unwrap();
-        let response = object_response("/scene.tmj", &headers, object, permit);
+        let response = object_response("/scene.tmj", &headers, object, permit, Duration::from_secs(1));
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(response.headers()[header::ETAG], r#""current""#);
         assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
         assert_eq!(capacity.available_permits(), 1);
         assert!(axum::body::to_bytes(response.into_body(), 0).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stalled_s3_download_fails_and_releases_capacity_for_the_next_request() {
+        use futures_util::StreamExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let mock = axum::Router::new()
+            .route(
+                "/maps/stalled",
+                axum::routing::get(|| async {
+                    let first = stream::once(async { Ok::<_, std::io::Error>("a") });
+                    ([(header::CONTENT_LENGTH, "2")], Body::from_stream(first.chain(stream::pending())))
+                }),
+            )
+            .route("/maps/next", axum::routing::get(|| async { "ok" }));
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_ACCESS_KEY_ID", "example"),
+            ("AWS_SECRET_ACCESS_KEY", "example"),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_URL", &endpoint),
+            ("S3_MAX_PARALLEL_REQUESTS", "1"),
+            ("S3_REQUEST_TIMEOUT", "500"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let config = crate::config::Config::load(crate::config::Env::new(vars)).unwrap();
+        let storage = super::super::objects::Objects::from_config(&config).unwrap();
+        let headers = HeaderMap::new();
+        let response = serve_object(&storage, "stalled", &Method::GET, &headers).await.unwrap();
+        let mut chunks = response.into_body().into_data_stream();
+        assert_eq!(chunks.next().await.unwrap().unwrap(), "a");
+        let error = tokio::time::timeout(Duration::from_secs(3), chunks.next()).await.unwrap().unwrap().unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+        // Keep the failed body alive. A new request must already be able to take the only slot.
+        let next = tokio::time::timeout(Duration::from_secs(3), storage.get("next")).await.unwrap().unwrap();
+        assert_eq!(next, b"ok");
+        server.abort();
     }
 
     #[tokio::test]
