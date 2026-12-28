@@ -835,3 +835,71 @@ async fn prometheus_counts_media_across_spaces_and_releases_the_world_label() {
     alice.close().await;
     check(None).await;
 }
+
+#[tokio::test]
+async fn following_respects_silence_and_stops_distant_audio_on_abort() {
+    use pb::client_to_server_message::Message as M;
+
+    async fn joined(inbox: &mut Inbox) -> String {
+        inbox
+            .expect(WAIT, |m| match m {
+                Incoming::Top(Top::JoinSpaceRequestMessage(r)) => Some(r.space_name.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn left(inbox: &mut Inbox, name: &str) {
+        inbox
+            .expect(WAIT, |m| {
+                matches!(m, Incoming::Top(Top::LeaveSpaceRequestMessage(r)) if r.space_name == name).then_some(())
+            })
+            .await
+            .unwrap();
+    }
+
+    let server = start().await;
+    let room = "http://play.test/follow-silent";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, room, "Bob", 130, 100).await;
+    let leader = alice.user_id;
+    let follower = bob.user_id;
+    let original = joined(&mut a).await;
+    assert_eq!(joined(&mut b).await, original);
+    alice.send(M::FollowRequestMessage(pb::FollowRequestMessage { leader, force_follow: false })).await.unwrap();
+    b.expect(WAIT, |m| matches!(m, Incoming::Top(Top::FollowRequestMessage(r)) if r.leader == leader).then_some(()))
+        .await
+        .unwrap();
+    bob.send(M::FollowConfirmationMessage(pb::FollowConfirmationMessage { leader, follower })).await.unwrap();
+    a.expect(WAIT, |m| {
+        matches!(m, Incoming::Top(Top::FollowConfirmationMessage(r)) if r.follower == follower).then_some(())
+    })
+    .await
+    .unwrap();
+
+    let availability = |status: pb::AvailabilityStatus| {
+        M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            availability_status: status as i32,
+            ..Default::default()
+        })
+    };
+    bob.send(availability(pb::AvailabilityStatus::Silent)).await.unwrap();
+    left(&mut a, &original).await;
+    left(&mut b, &original).await;
+    bob.send(availability(pb::AvailabilityStatus::Online)).await.unwrap();
+    let resumed = joined(&mut a).await;
+    assert_eq!(joined(&mut b).await, resumed);
+    bob.move_to(300, 100, false, SCREEN).await.unwrap();
+    a.expect(WAIT, |m| match m {
+        Incoming::Sub(Sub::UserMovedMessage(u)) if u.user_id == follower && u.position.as_ref()?.x == 300 => Some(()),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    alice.send(M::FollowAbortMessage(pb::FollowAbortMessage { leader, follower })).await.unwrap();
+    left(&mut a, &resumed).await;
+    left(&mut b, &resumed).await;
+    alice.close().await;
+    bob.close().await;
+}

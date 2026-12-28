@@ -264,8 +264,24 @@ impl Room {
         self.follows.confirm(follower, leader, &self.group_members(follower))
     }
 
-    pub fn abort_follow(&mut self, sender: UserId, leader: UserId) -> Vec<FollowMsg> {
-        self.follows.abort(sender, leader)
+    pub fn abort_follow(&mut self, sender: UserId, leader: UserId, sink: &mut impl Sink) -> Vec<FollowMsg> {
+        let Some(group) = self.users.get(&leader).and_then(|user| user.group) else {
+            return self.follows.abort(sender, leader);
+        };
+        // Followers count towards the bubble radius again as soon as following stops.
+        let affected: Vec<_> = self.groups[&group]
+            .users
+            .iter()
+            .copied()
+            .filter(|&id| (sender == leader || sender == id) && self.follows.follows(id, leader))
+            .collect();
+        let messages = self.follows.abort(sender, leader);
+        for id in affected {
+            if self.users[&id].group == Some(group) {
+                self.update_user_group(id, sink);
+            }
+        }
+        messages
     }
 
     pub fn leave(&mut self, id: UserId, sink: &mut impl Sink) {

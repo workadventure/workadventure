@@ -25,13 +25,14 @@ impl RoomActor {
                 }
             }
             Social::FollowAbort(m) => {
-                send_follow(self.room.abort_follow(me, m.leader), &self.sessions);
                 // Those who got the request and did not accept yet.
                 if me == m.leader {
                     for to in others_in_group(&self.room) {
                         direct(to, &self.sessions, Top::FollowAbortMessage(m));
                     }
                 }
+                let messages = self.room.abort_follow(me, m.leader, &mut Fanout::new(&mut self.sessions));
+                send_follow(messages, &self.sessions);
             }
             Social::LockGroup(lock) => self.room.lock_group(me, lock, &mut Fanout::new(&mut self.sessions)),
             Social::Emote(emote) => {

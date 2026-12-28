@@ -717,9 +717,31 @@ fn a_distant_follower_keeps_audio_and_the_bubble_reappears_at_the_leader() {
     assert!(log.for_user(follower).iter().any(|event| event.starts_with("groupUpdated 1")));
     assert_eq!(room.groups_created(), 1);
 
-    room.abort_follow(follower, leader);
+    room.abort_follow(follower, leader, &mut log);
+    assert_eq!(room.group_count(), 1);
     room.move_user(follower, at(100, 100), &mut log);
     assert_eq!(room.group_count(), 0);
+}
+
+#[test]
+fn either_player_can_end_distant_audio_without_moving_again() {
+    for leader_cancels in [false, true] {
+        let mut room = room();
+        let mut log = Log::default();
+        let leader = join(&mut room, &mut log, "leader", at(100, 100));
+        let follower = join(&mut room, &mut log, "follower", at(130, 100));
+        room.confirm_follow(follower, leader);
+        room.move_user(follower, at(300, 100), &mut log);
+        assert_eq!(room.group_count(), 1);
+        log.take();
+
+        let sender = if leader_cancels { leader } else { follower };
+        room.abort_follow(sender, leader, &mut log);
+        assert_eq!(room.group_count(), 0);
+        for user in [leader, follower] {
+            assert!(log.for_user(user).iter().any(|event| event.starts_with("leaveSpace")));
+        }
+    }
 }
 
 #[test]
