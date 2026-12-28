@@ -19,6 +19,26 @@ use crate::config::Config;
 /// A timeout the TS calls do not have: an admin that stops answering must not hold a page or a socket forever.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// AdminAuthenticator applies JavaScript encodeURI before serializing the query.
+fn encoded_room(room: &str) -> String {
+    use percent_encoding::{CONTROLS, utf8_percent_encode};
+    const ESCAPED: &percent_encoding::AsciiSet = &CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'%')
+        .add(b'<')
+        .add(b'>')
+        .add(b'[')
+        .add(b'\\')
+        .add(b']')
+        .add(b'^')
+        .add(b'`')
+        .add(b'{')
+        .add(b'|')
+        .add(b'}');
+    utf8_percent_encode(room, ESCAPED).to_string()
+}
+
 pub struct AdminApi {
     pub(crate) base: String,
     /// ADMIN_URL: the admin's public address.
@@ -390,7 +410,7 @@ impl AdminApi {
             .http
             .get(format!("{}/api/room-api/authorization", self.base))
             .header("X-API-Key", key)
-            .query(&[("roomUrl", room)])
+            .query(&[("roomUrl", encoded_room(room))])
             .timeout(Duration::from_secs(10))
             .send()
             .await
@@ -398,19 +418,36 @@ impl AdminApi {
                 tracing::error!(error = %e, "the admin did not answer the Room API authorization");
                 tonic::Status::internal("Internal error, please contact us!")
             })?;
-        let body: Value =
-            response.json().await.map_err(|_| tonic::Status::internal("Unexpected error! Please contact us!"))?;
-        if body["success"] == true {
-            return Ok(());
+        let status = response.status();
+        let invalid = || tonic::Status::internal("Unexpected error! Please contact us!");
+        let text = response.text().await.map_err(|_| invalid())?;
+        let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                400 => tonic::Code::Unknown,
+                403 => tonic::Code::PermissionDenied,
+                404 => tonic::Code::NotFound,
+                500.. => tonic::Code::Internal,
+                _ => tonic::Code::Unauthenticated,
+            };
+            let message = body["message"].as_str().unwrap_or_else(|| {
+                if body.is_object() || text.is_empty() { "Room authorization failed" } else { &text }
+            });
+            return Err(tonic::Status::new(code, message));
         }
-        let message = body["message"].as_str().unwrap_or_default().to_owned();
+        match body["success"].as_bool() {
+            Some(true) => return Ok(()),
+            Some(false) => {}
+            None => return Err(invalid()),
+        }
+        let message = body["message"].as_str().ok_or_else(invalid)?;
         Err(match body["error"].as_str() {
             Some("UNAUTHENTICATED") => tonic::Status::unauthenticated(message),
             Some("NOT_FOUND") => tonic::Status::not_found(message),
             Some("PERMISSION_DENIED") => tonic::Status::permission_denied(message),
             Some("INTERNAL") => tonic::Status::internal(message),
             Some("UNKNOWN") => tonic::Status::unknown(message),
-            _ => tonic::Status::internal("Unexpected error! Please contact us!"),
+            _ => invalid(),
         })
     }
 }
@@ -450,6 +487,50 @@ mod tests {
             .await;
         let details = access["details"].as_str().unwrap();
         assert!(!details.contains("secret-access-token"), "{details}");
+    }
+
+    #[tokio::test]
+    async fn room_authorization_checks_http_status_before_accepting_a_verdict() {
+        use axum::{Json, extract::Query, http::HeaderMap, response::IntoResponse};
+        use tonic::Code;
+        let app = axum::Router::new().route(
+            "/api/room-api/authorization",
+            axum::routing::get(
+                |headers: HeaderMap, Query(query): Query<std::collections::HashMap<String, String>>| async move {
+                    assert_eq!(query["roomUrl"], "https://play.test/@/caf%C3%A9%20a+b/%252F?x=1&y=2#start");
+                    match headers["x-api-key"].to_str().unwrap() {
+                        "business" => {
+                            Json(json!({"success":false,"error":"NOT_FOUND","message":"missing"})).into_response()
+                        }
+                        "no-flag" => Json(json!({"error":"NOT_FOUND","message":"missing"})).into_response(),
+                        "no-message" => Json(json!({"success":false,"error":"NOT_FOUND"})).into_response(),
+                        status => (
+                            axum::http::StatusCode::from_u16(status.parse().unwrap()).unwrap(),
+                            Json(json!({"success":true})),
+                        )
+                            .into_response(),
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let admin = AdminApi::with(&base, "test", json!({}), reqwest::Client::new());
+        for (key, code) in [
+            ("400", Code::Unknown),
+            ("401", Code::Unauthenticated),
+            ("403", Code::PermissionDenied),
+            ("404", Code::NotFound),
+            ("503", Code::Internal),
+            ("business", Code::NotFound),
+            ("no-flag", Code::Internal),
+            ("no-message", Code::Internal),
+        ] {
+            let err =
+                admin.room_api_authorize(key, "https://play.test/@/café a+b/%2F?x=1&y=2#start").await.unwrap_err();
+            assert_eq!(err.code(), code, "{key}");
+        }
     }
 
     #[tokio::test]

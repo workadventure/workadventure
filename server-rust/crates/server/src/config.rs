@@ -299,12 +299,13 @@ impl Config {
             },
             None => LocalAdminRoomMetadata::default(),
         };
-        let grpc_bind_host = match env.str("GRPC_BIND_HOST") {
+        let bind_key = if env.str("ROOM_API_BIND_HOST").is_some() { "ROOM_API_BIND_HOST" } else { "GRPC_BIND_HOST" };
+        let grpc_bind_host = match env.str(bind_key) {
             None => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
             Some(raw) => {
                 let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
                 trimmed.parse::<std::net::IpAddr>().unwrap_or_else(|_| {
-                    env.errors.push(format!("GRPC_BIND_HOST: expected an IP address, got {raw:?}"));
+                    env.errors.push(format!("{bind_key}: expected an IP address, got {raw:?}"));
                     std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
                 })
             }
@@ -460,6 +461,11 @@ mod tests {
         assert_eq!(default.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
         let empty = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "")])).unwrap();
         assert_eq!(empty.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
+        let canonical =
+            Config::load(env(&[("SECRET_KEY", "s"), ("ROOM_API_BIND_HOST", "[::1]"), ("GRPC_BIND_HOST", "0.0.0.0")]))
+                .unwrap();
+        assert_eq!(canonical.grpc_bind_host, std::net::Ipv6Addr::LOCALHOST);
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("ROOM_API_BIND_HOST", "not-an-ip")])).is_err());
         let bracketed = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "[::1]")])).unwrap();
         assert_eq!(bracketed.grpc_bind_host, "::1".parse::<std::net::IpAddr>().unwrap());
         let ipv4 = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "0.0.0.0")])).unwrap();
