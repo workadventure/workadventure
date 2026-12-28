@@ -27,8 +27,8 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Spec(s) | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | J1 + J2 : AvailabilityStatus, camera_order, error_pages, meeting, oidc, reconnect, say_bubbles, scripting_moveto, userlist, webrtc_reconnection, raise-hand, raise-hand-megaphone, map_editor_megaphone_speaker_zone, chat/proximityChatPoll, scripting_spaces | connexion, déplacements, bulles, P2P, spaces, état de space, megaphone | `validé` | non-régression J3a : 68 réussis, 2 sautés, 0 échec (`userlist` « Send Message » passe, échoue en TS) | — | rejouer à chaque tranche |
-| Area and entity properties | WAM editor schema | `partiel` | `properties_follow_the_map_editor_schemas`, `optional_room_fields_can_be_missing_but_not_null`, `patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps`, `patch_resolves_editor_defaults_before_testing_or_replacing_fields` | Compared 3,705 WAM documents against the editor's Zod 3 schema at `4db52edbb`. Acceptance and pre-PATCH defaults matched for the tested fields across 20 area and six entity property types. PATCH applies Zod 3 defaults to area and entity properties before resolving operation paths. Typed optional Jitsi, LiveKit and Matrix fields reject null. Area updates resolve property defaults before hooks, persistence, peer delivery and replay. They preserve stored server data for omitted or empty editor values. Matrix still requires an object when server data is present. | Replay J3a. |
-| J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | Historical Chromium run | [JOURNAL.md](JOURNAL.md) at `f40a6b41a` records 71 passed, 1 skipped (Klaxoon), 0 failed. The TS reference passed 67. | `map_editor_open_website:29` passed twice on replay. The original cause remains unknown. | See the focused editor replay below. The full historical batch was not repeated. |
+| Area and entity properties | WAM editor schema | `partiel` | `properties_follow_the_map_editor_schemas`, `optional_room_fields_can_be_missing_but_not_null`, `patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps`, `patch_resolves_editor_defaults_before_testing_or_replacing_fields` | Compared 3,705 WAM documents against the editor's Zod 3 schema at `4db52edbb`. Acceptance and pre-PATCH defaults matched for the tested fields across 20 area and six entity property types. PATCH applies Zod 3 defaults to area and entity properties before resolving operation paths. Typed optional Jitsi, LiveKit and Matrix fields reject null. Area updates resolve property defaults before hooks, persistence, peer delivery and replay. They preserve stored server data for omitted or empty editor values. Matrix still requires an object when server data is present. | The current J3a browser cases passed. Schema coverage outside the compared corpus remains open. |
+| J3a : areas, map_editor_*, map_storage_upload, personal_area_claim, personal_desk_spawn_on_connect | Map editor and storage | `validé` (Chromium) | 89 distinct cases in 20 files passed across focused runs and replays. See the J3a replay below. | The older run in [JOURNAL.md](JOURNAL.md) covered 72 cases. | External account access remains unverified. |
 | J3b : api_players, scripting_area, scripting_chat, scripting_enter_leave_layer, scripting_events, scripting_follow, scripting_open_cowebsite, scripting_playermessage, scripting_setStatus, scripting_startVideo, iframe_script, banner_script, buttonactionbar_script, modal_script, metadata, modules, moderation, report_issue, meeting_invitation | scripting, variables de joueur, événements, suivi, modération, invitations | `validé` across runs | 38/39 in the original run (metadata 2/2 after correction), then `report_issue:7` passed separately. TS reference had 35 passes and 7 known failures. | The report button requires `SENTRY_DSN_FRONT`. | See the focused browser checks below. |
 | variables.spec | Persisted variables and changed maps | `validé` (Chromium, isolated Compose) | Alice and Bob saw the new variable after the map changed. Both server recreations loaded the value stored before restart. | The browser runner used a restricted command bridge to the isolated stack. | Run the GitHub Actions stack with its regular Compose overrides. |
 | J3c : livekit, map_editor_livekit, recording, screensharing, room-api, swagger_doc, scripting_audio_stream | LiveKit, enregistrement, Room API, OpenAPI | Partial | Chromium : livekit 5/5, map_editor_livekit 4/4 in a separate run (originally 2/3), screensharing 1/1, recording 6/6 (`:62` et `:186` rejoués seuls 4/4), room-api 5/5, swagger_doc 1/1, scripting_audio_stream 2/2 after the camera regression fix ; réf. TS 19/20 | Earlier initial audio timeout unexplained ; sous forte charge (load 13-15), l'egress met 7 s à démarrer et un arrêt rapide l'annule (« Start signal not received ») | — |
@@ -103,6 +103,36 @@ An additional run of `reconnect:41` served the same fixture at the play origin w
 from `/map`. The case passed after Rust used the absolute play origin for local WAM
 links. Rust still requires a configured storage domain for tenant directories. The
 TypeScript regression covers both map details and room listings.
+
+### J3a replay on Rust (2026-12-28)
+
+Playwright 1.65.0 listed 89 cases in 20 files at `17071ea64`. All 89 had a passing
+result by file and test name across multiple Linux runs. The server was built from
+`0e78c4979` (API `a036c5bd`). The initial client used that revision too. The website
+cases were replayed with the rebuilt client after the iframe fix. This count includes
+22 storage API tests and counts each repeated browser case once.
+
+The stack used Chromium 158.0.8127.18 with fake media, disk storage, no Redis,
+OIDC mock 0.7.0, Synapse 1.140.0 and LiveKit 1.13.11. With `MAX_USERS_FOR_WEBRTC`
+set to 1 and then 4, the reconnection test and three speaker zone tests checked
+playing video with live, unmuted tracks. Deleting an entity after autosave returned
+404 for its unused sound and 200 for a sound still linked from an area.
+
+The test host served `maps/tests` and `maps/assets` and substituted the local frontend
+URL in `iframe.php`. Google Workspace and Klaxoon were enabled for the application
+tests. A fixture Klaxoon client ID exercised the picker popup and the iframe URL.
+Before the fix the area saved `?from=embedded` but the visitor's iframe lost it.
+The editor test explicitly selects iframe mode because external site checks can
+suggest opening a tab. These checks do not establish third-party login or playback
+of protected content. Two additional Tiled probes checked the URL for `onenter`
+and `onicon` on overlapping layers.
+
+To list or replay the same selection from `tests/` on a configured Rust stack, prepare
+the map archive as described below and run this command, adding `--list` for discovery.
+
+```sh
+npx playwright test --project=chromium --workers=1 --retries=0 tests/areas.spec.ts tests/map_editor/ tests/map_storage_upload.spec.ts tests/personal_area_claim.spec.ts tests/personal_desk_spawn_on_connect.spec.ts
+```
 
 ### Editor and sign-in checks on Rust (2026-12-28)
 
