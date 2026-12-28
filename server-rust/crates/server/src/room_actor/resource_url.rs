@@ -88,7 +88,12 @@ impl ResourceUrl {
 
     async fn answered(&self, method: Method, property: Value) -> Value {
         match self.call(method, &property).await {
-            Some(answer) if wa_core::wam_properties::check(&answer, false, "answer").is_ok() => answer,
+            Some(answer)
+                if answer["id"] == property["id"]
+                    && wa_core::wam_properties::check(&answer, false, "answer").is_ok() =>
+            {
+                answer
+            }
             _ => property,
         }
     }

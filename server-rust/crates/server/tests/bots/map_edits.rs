@@ -1423,6 +1423,84 @@ async fn replay_edits(server: &str, room: &str, known: Option<&str>) -> Vec<pb::
 }
 
 #[tokio::test]
+async fn a_resource_hook_cannot_replace_another_area_property() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::{Value, json};
+    use wa_server::wire::{json_from, json_to};
+    let (tx, mut calls) = tokio::sync::mpsc::channel(2);
+    let app = axum::Router::new().route(
+        "/hook",
+        axum::routing::any(move |method: axum::http::Method| async move {
+            tx.send(method).await.unwrap();
+            axum::Json(json!({"id":"other","type":"silent"}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resource = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = std::env::temp_dir().join(format!("wa-hook-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("map.wam");
+    std::fs::write(&path, wa_core::wam::Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("WHITELISTED_RESOURCE_URLS", &resource),
+    ])
+    .await;
+    let (mut alice, mut inbox) = bot(&server, "http://play.test/~/map.wam", "Alice", 100, 100).await;
+    for (id, method) in [("create", "POST"), ("rename", "PATCH")] {
+        let chat = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":id,
+            "shouldOpenAutomatically":true,"resourceUrl":format!("{resource}/hook")});
+        let other = json!({"id":"other","type":"silent"});
+        let properties = vec![json_to(&chat), json_to(&other)];
+        let command = if id == "create" {
+            E::CreateAreaMessage(pb::CreateAreaMessage {
+                id: "area".into(),
+                width: 32,
+                height: 32,
+                properties,
+                ..Default::default()
+            })
+        } else {
+            E::ModifyAreaMessage(pb::ModifyAreaMessage {
+                id: "area".into(),
+                modify_properties: Some(true),
+                properties,
+                ..Default::default()
+            })
+        };
+        alice.send(edit(id, command)).await.unwrap();
+        let echoed = inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).cloned()).await.unwrap();
+        assert_eq!(calls.try_recv().unwrap().as_str(), method);
+        let properties = match echoed.edit_map_message.unwrap().message.unwrap() {
+            E::CreateAreaMessage(area) => area.properties,
+            E::ModifyAreaMessage(area) => area.properties,
+            other => panic!("unexpected edit {other:?}"),
+        };
+        assert_eq!(json_from(&properties[0]), chat);
+        assert_eq!(json_from(&properties[1]), other);
+    }
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if doc["lastCommandId"] == "rename" {
+                let properties = &doc["areas"][0]["properties"];
+                assert_eq!(properties[0]["id"], "chat");
+                assert_eq!(properties[0]["displayName"], "rename");
+                assert_eq!(properties[1]["id"], "other");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_hooks() {
     use pb::edit_map_message::Message as E;
     use serde_json::json;
