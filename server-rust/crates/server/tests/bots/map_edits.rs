@@ -724,12 +724,19 @@ async fn deleting_a_directory_notifies_nested_rooms_and_cleans_up_only_removed_r
     assert_eq!(delete("office/").send().await.unwrap().status(), 204);
     assert_eq!(rooms.try_recv().unwrap(), "!gone:d");
     assert!(rooms.try_recv().is_err());
-    assert!(dir.join("office2/a.wam").exists());
+    let shared = std::fs::read(dir.join("office2/a.wam")).unwrap();
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
     assert_eq!(delete("").send().await.unwrap().status(), 204);
     assert_eq!(rooms.try_recv().unwrap(), "!shared:d");
     assert!(rooms.try_recv().is_err());
     assert!(dir.is_dir());
+
+    // The remaining WAM may also use the room. A corrupt document cannot disprove that.
+    std::fs::write(dir.join("removed.wam"), shared).unwrap();
+    std::fs::write(dir.join("survivor.wam"), b"{").unwrap();
+    assert_eq!(delete("removed.wam").send().await.unwrap().status(), 204);
+    assert!(!dir.join("removed.wam").exists());
+    assert!(rooms.try_recv().is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

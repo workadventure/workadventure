@@ -833,11 +833,11 @@ a command or autosave is pending and retries failed saves on the next 15-second 
 Cleanup uses area properties from the versions actually removed. For Matrix room IDs,
 the server checks surviving WAMs in the same tenant and queued editor snapshots to avoid
 removing rooms still used by copies. This can require reading every WAM in the tenant
-under the Rust storage write lock or the TypeScript tenant deletion lock. A read failure
-skips Matrix cleanup for that batch. TypeScript also skips this cleanup if it cannot parse
-a surviving WAM. Both servers release the lock before notifying rooms and running up to ten cleanup requests
-concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the HTTP
-response does not cancel an accepted deletion.
+under the Rust storage write lock or the TypeScript tenant deletion lock. Both servers
+skip Matrix cleanup for the batch if they cannot read a surviving WAM or parse its JSON.
+They release the lock before notifying rooms and running up to ten cleanup requests
+concurrently. HTTP 204 waits for all attempts, including failed calls. Dropping the
+HTTP response does not cancel an accepted deletion.
 
 Multipart map uploads reject duplicate file or directory fields before replacing any files.
 The HTTP test checks that both the root and the requested subdirectory survive an ambiguous upload.

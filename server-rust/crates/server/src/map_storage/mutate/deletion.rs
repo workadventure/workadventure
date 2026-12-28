@@ -48,7 +48,11 @@ impl Deletion {
     }
 
     fn preserve_shared_rooms(&mut self, bytes: &[u8]) {
-        let Some(wam) = Wam::parse(bytes) else { return };
+        let Some(wam) = Wam::parse(bytes) else {
+            tracing::warn!("Keeping Matrix rooms because a surviving WAM could not be parsed");
+            self.matrix.clear();
+            return;
+        };
         for id in properties(&wam).filter_map(room_id) {
             self.matrix.remove(id);
         }
