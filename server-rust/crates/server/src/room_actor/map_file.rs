@@ -107,10 +107,11 @@ fn echo_stored_area(wam: &Wam, update: &mut pb::ModifyAreaMessage) {
         Some(update.modify_server_data == Some(true) || server_data(&sent) != server_data(properties));
     update.properties = properties.iter().map(wire::json_to).collect();
     update.name = area["name"].as_str().map(str::to_owned);
-    update.x = area["x"].as_f64().map(|v| v as i32);
-    update.y = area["y"].as_f64().map(|v| v as i32);
-    update.width = area["width"].as_f64().map(|v| v as u32);
-    update.height = area["height"].as_f64().map(|v| v as u32);
+    // Truncation would move or resize the area on peers.
+    update.x = area["x"].as_i64().and_then(|v| i32::try_from(v).ok());
+    update.y = area["y"].as_i64().and_then(|v| i32::try_from(v).ok());
+    update.width = area["width"].as_i64().and_then(|v| u32::try_from(v).ok());
+    update.height = area["height"].as_i64().and_then(|v| u32::try_from(v).ok());
 }
 
 impl MapFile {

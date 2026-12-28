@@ -1347,7 +1347,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     let dir = std::env::temp_dir().join(format!("wa-area-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let mut property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Chat","shouldOpenAutomatically":true,"serverData":{"matrixRoomId":"!saved:d"}});
-    let doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"active","name":"Lobby","x":2,"y":3,"width":32,"height":32,"visible":true,"properties":[property]}],"entities":{},"entityCollections":[]});
+    let doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"active","name":"Lobby","x":2.5,"y":3,"width":32,"height":32.25,"visible":true,"properties":[property]}],"entities":{},"entityCollections":[]});
     let path = dir.join("maps/t.wam");
     std::fs::write(&path, doc.to_string()).unwrap();
     let (server, _) = start_with(&[
@@ -1383,6 +1383,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
         if id == "active" {
             assert_eq!(area.modify_server_data, Some(true));
             assert_eq!(area.name.as_deref(), Some("Lobby"));
+            assert_eq!((area.x, area.y, area.width, area.height), (None, Some(3), Some(32), None));
             assert_eq!(json_from(&area.properties[0])["serverData"]["matrixRoomId"], "!saved:d");
         }
         assert_eq!(b.expect(WAIT, echo).await.unwrap(), command);
@@ -1395,6 +1396,8 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
             let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             if doc["lastCommandId"] == "deleted" {
                 assert_eq!(doc["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!saved:d");
+                assert_eq!(doc["areas"][0]["x"], 2.5);
+                assert_eq!(doc["areas"][0]["height"], 32.25);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
