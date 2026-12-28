@@ -281,7 +281,8 @@ async fn prepare_fresh(
                 .collect(),
             companion: texture_of(&access["companionTexture"]),
             visit_card_url: access["visitCardUrl"].as_str().map(str::to_owned),
-            chat_id: access["chatID"].as_str().map(str::to_owned).or(chat_id),
+            // The Admin profile may still refer to an earlier Matrix login.
+            chat_id,
             room_name: get("roomName").filter(|r| !r.is_empty()),
             tab_id: get("tabId").unwrap_or_default(),
             connection_id: connection_id.map(str::to_owned),

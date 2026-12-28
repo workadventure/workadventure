@@ -310,7 +310,7 @@ pub(crate) async fn fake_admin() -> (String, std::sync::Arc<parking_lot::Mutex<V
                         "status": "ok", "email": null, "userUuid": "admin-uuid-1", "tags": ["admin", "member"],
                         "visitCardUrl": "https://cards/1", "isCharacterTexturesValid": true,
                         "characterTextures": [{"id": "w1", "url": "https://wokas/w1.png"}],
-                        "isCompanionTextureValid": true, "world": "acme", "userRoomToken": "urt-1", "canEdit": true,
+                        "isCompanionTextureValid": true, "world": "acme", "chatID": "@stale:d", "userRoomToken": "urt-1", "canEdit": true,
                     }))
                 }
             }),
@@ -445,6 +445,9 @@ pub(crate) async fn fake_synapse() -> (String, std::sync::Arc<parking_lot::Mutex
                     (200, serde_json::json!({"room_id": "!folder:d"}))
                 }
                 ("POST", "/_matrix/client/r0/createRoom") => (200, serde_json::json!({"room_id": "!area:d"})),
+                ("POST", "/_matrix/client/r0/rooms/!refused:d/invite") => {
+                    (403, serde_json::json!({"errcode":"M_FORBIDDEN"}))
+                }
                 ("GET", p) if p.ends_with("/m.room.power_levels") => {
                     (200, serde_json::json!({"users": {"@admin:d": 100}}))
                 }

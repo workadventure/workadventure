@@ -528,8 +528,6 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
     assert!(kick.is_ok());
 }
 
-/// A copied area gets its own copy of the file its original uploaded (files are named after the property id), and the
-/// creation comes back with the stored properties and modifyServerData (a8fad3e5a).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     use pb::client_to_server_message::Message as M;
@@ -542,7 +540,15 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         ("MATRIX_DOMAIN", "d"),
         ("MAP_STORAGE_API_TOKEN", "ms"),
     ];
-    let server = start_with(&vars).await.0;
+    let (admin_url, _) = fake_admin().await;
+    let mut state = AppState::new(
+        Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap(),
+    );
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&admin_url, "tok", serde_json::json!({}), reqwest::Client::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
     let http = reqwest::Client::new();
     let property = serde_json::json!({"id": "p1", "type": "matrixRoomPropertyData", "shouldOpenAutomatically": true,
         "displayName": "Lobby", "resourceUrl": format!("{server}/roomArea"), "serverData": {}});
@@ -589,7 +595,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         }))
         .await
         .unwrap();
-    // Without a chat id yet: refused.
+    // Admin still has @stale:d. Only the current session can establish the Matrix login.
     let refused = ia.expect(WAIT, answer_to(q)).await.unwrap();
     assert!(
         matches!(refused, pb::answer_message::Answer::Error(ref e) if e.message.contains("try again later")),
@@ -610,6 +616,10 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     let seen = calls.lock().join("\n");
     assert!(seen.contains("POST /_matrix/client/r0/rooms/!area:d/invite {\"user_id\":\"@a:d\"}"), "{seen}");
     assert!(seen.contains("\"@a:d\":50"), "{seen}");
+    alice
+        .send(M::UpdateChatIdMessage(pb::UpdateChatIdMessage { email: "a@test".into(), chat_id: "@new:d".into() }))
+        .await
+        .unwrap();
     alice.send(M::LeaveChatRoomAreaMessage(pb::LeaveChatRoomAreaMessage { room_id: "!area:d".into() })).await.unwrap();
     let kicked = || calls.lock().iter().filter(|c| c.contains("/kick") && c.contains("@a:d")).count();
     let deadline = std::time::Instant::now() + WAIT;
@@ -617,6 +627,38 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(kicked(), 1);
+
+    let q = alice
+        .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {
+            room_id: "!refused:d".into(),
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), pb::answer_message::Answer::Error(_)));
+    let seen = calls.lock().join("\n");
+    assert!(seen.contains("!refused:d/invite {\"user_id\":\"@new:d\"}"), "{seen}");
+    assert!(!seen.contains("!refused:d/state/") && !seen.contains("@stale:d"), "{seen}");
+
+    // Disconnect without an explicit leave. Only successful invitations need cleanup.
+    let q = alice
+        .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {
+            room_id: "!second:d".into(),
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        ia.expect(WAIT, answer_to(q)).await.unwrap(),
+        pb::answer_message::Answer::EnterChatRoomAreaAnswer(_)
+    ));
+    alice.close().await;
+    tokio::time::timeout(WAIT, async {
+        while !calls.lock().iter().any(|c| c.contains("!second:d/kick") && c.contains("@new:d")) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!calls.lock().iter().any(|c| c.contains("!refused:d/kick")));
 
     // Deleting the property: the room emptied of those not joined, then of the admin.
     let r =

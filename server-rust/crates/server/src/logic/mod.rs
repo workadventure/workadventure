@@ -42,8 +42,7 @@ struct Logic {
     chat_id: Option<String>,
     textures: Vec<Texture>,
     avatar: AvatarSlot,
-    /// The area chat rooms the player was invited into (currentChatRoomArea).
-    chat_rooms: Vec<String>,
+    chat_areas: Option<tokio::sync::mpsc::Sender<chat::AreaAction>>,
     /// Joined spaces, by the name the front uses.
     spaces: HashMap<String, SpaceHandle>,
     recent_joins: HashMap<i32, (String, Instant)>,
@@ -69,7 +68,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
         chat_id: session.info.chat_id.clone(),
         textures: session.info.initial_textures.clone(),
         avatar: AvatarSlot::default(),
-        chat_rooms: Vec::new(),
+        chat_areas: None,
         parts_session: session.clone(),
         app: app.clone(),
         room: Some(room),
@@ -395,7 +394,7 @@ impl Logic {
                 self.to_room(RoomCmd::Details { user, change }).await;
             }
             M::QueryMessage(query) => self.query(query).await,
-            M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
+            M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id).await,
             M::AbortQueryMessage(abort) => {
                 if let Some((local, at)) = self.recent_joins.remove(&abort.id)
                     && at.elapsed() < ABORT_WINDOW
@@ -436,7 +435,7 @@ impl Logic {
         }
         self.query_tasks.abort_all();
         while self.query_tasks.join_next().await.is_some() {}
-        self.leave_all_chat_rooms();
+        self.chat_areas.take();
         let session = self.parts_session.clone();
         self.to_room(RoomCmd::Leave { session: session.clone() }).await;
         if let Some(id) = session.space_user_id() {
