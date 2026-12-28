@@ -17,6 +17,7 @@ jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_r
 aws-lc-rs = "1"
 # The recordings bucket, with the SDK the team knows (path-style, any S3-compatible endpoint).
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client", "sigv4a"] }
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
 # LiveKit: participant tokens, rooms, egress and webhooks, with the SDK LiveKit publishes.
 livekit-api = { version = "0.9", default-features = false, features = ["services", "access-token", "webhooks", "rustls-tls-native-roots"] }
 livekit-protocol = "0.8"

@@ -739,7 +739,8 @@ async fn run(
                     && initialized.comm() == wa_core::space::Comm::WebRtc
                     && !*shutdown.borrow()
                     && let Some(livekit) = media.livekit.clone()
-                    && let Some(bucket) = crate::s3::Bucket::for_manifest(&app.config)
+                    && let Some(bucket) =
+                        app.manifest_bucket.get_or_init(|| crate::s3::Bucket::for_manifest(&app.config)).await.clone()
                 {
                     recorder = Some(AutoRecorder::new(&app, world.clone(), media.room.clone(), livekit, bucket));
                 }

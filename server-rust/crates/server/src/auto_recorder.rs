@@ -372,7 +372,7 @@ mod tests {
         let config =
             Config::load(Env::new(settings.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())).unwrap();
         let app = AppState::new(config);
-        let bucket = Bucket::for_manifest(&app.config).unwrap();
+        let bucket = Bucket::for_manifest(&app.config).await.unwrap();
         let livekit = Livekit { host, key: "test".into(), secret: "fixture".into() };
         let recording = |id: &str, stop: JoinHandle<()>| {
             let mut recorder = AutoRecorder::new(&app, "world".into(), "room".into(), livekit.clone(), bucket.clone());

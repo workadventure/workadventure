@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use aws_config::default_provider::credentials::DefaultCredentialsChain;
+use aws_credential_types::provider::ProvideCredentials;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_s3::operation::put_object::builders::PutObjectFluentBuilder;
@@ -33,12 +35,12 @@ pub(crate) fn recording_region(config: &Config) -> &str {
     setting(config, "REGION").unwrap_or("us-east-1")
 }
 
-fn s3_client(endpoint: Option<&str>, region: &str, credentials: &Credentials) -> Client {
+fn s3_client(endpoint: Option<&str>, region: &str, credentials: impl ProvideCredentials + 'static) -> Client {
     let mut config = aws_sdk_s3::Config::builder()
         .behavior_version(BehaviorVersion::latest())
         .region(Region::new(region.to_owned()))
         .force_path_style(true)
-        .credentials_provider(credentials.clone());
+        .credentials_provider(credentials);
     if let Some(endpoint) = endpoint {
         config = config.endpoint_url(endpoint.trim_end_matches('/'));
     }
@@ -58,9 +60,17 @@ impl Bucket {
         Self::configured(config, Some(endpoint), setting(config, "REGION")?)
     }
 
-    /// AutoRecorder can use the SDK's regional AWS endpoint with explicit credentials.
-    pub fn for_manifest(config: &Config) -> Option<Self> {
-        Self::configured(config, setting(config, "ENDPOINT"), recording_region(config))
+    /// LiveKit resolves its own credentials. Only the server's manifest writer uses the AWS chain.
+    pub(crate) async fn for_manifest(config: &Config) -> Option<Self> {
+        let bucket = setting(config, "BUCKET")?.to_owned();
+        let region = recording_region(config);
+        let endpoint = setting(config, "ENDPOINT");
+        if setting(config, "ACCESS_KEY").is_some() || setting(config, "SECRET_KEY").is_some() {
+            return Self::configured(config, endpoint, region);
+        }
+        let credentials = DefaultCredentialsChain::builder().region(Region::new(region.to_owned())).build().await;
+        let client = s3_client(endpoint, region, credentials);
+        Some(Self { public: client.clone(), client, bucket })
     }
 
     fn configured(config: &Config, endpoint: Option<&str>, region: &str) -> Option<Self> {
@@ -72,9 +82,9 @@ impl Bucket {
             None,
             "LIVEKIT_RECORDING_S3",
         );
-        let client = s3_client(endpoint, region, &credentials);
+        let client = s3_client(endpoint, region, credentials.clone());
         let public = match setting(config, "CDN_ENDPOINT") {
-            Some(cdn) if Some(cdn) != endpoint => s3_client(Some(cdn), region, &credentials),
+            Some(cdn) if Some(cdn) != endpoint => s3_client(Some(cdn), region, credentials),
             _ => client.clone(),
         };
         Some(Self { client, public, bucket })
@@ -178,7 +188,7 @@ mod tests {
             assert_eq!(upload.region, region);
             assert!(upload.endpoint.is_empty() && upload.force_path_style);
             assert!(Bucket::from_config(&config).is_none());
-            let bucket = Bucket::for_manifest(&config).unwrap();
+            let bucket = Bucket::for_manifest(&config).await.unwrap();
             let signed = bucket
                 .manifest_request("session/manifest.json", &serde_json::json!({}))
                 .unwrap()
@@ -193,7 +203,39 @@ mod tests {
             );
         }
         config.raw.remove("LIVEKIT_RECORDING_S3_SECRET_KEY");
-        assert!(Bucket::for_manifest(&config).is_none());
+        assert!(Bucket::for_manifest(&config).await.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated process with synthetic AWS_ACCESS_KEY_ID=manifest-fixture and AWS_SECRET_ACCESS_KEY=fixture"]
+    async fn ambient_credentials_sign_only_the_automatic_manifest() {
+        assert!(std::env::var("AWS_SECRET_ACCESS_KEY").is_ok_and(|key| key == "fixture"));
+        assert!(std::env::var("AWS_ACCESS_KEY_ID").is_ok_and(|key| key == "manifest-fixture"));
+        let config = Config::load(crate::config::Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("LIVEKIT_RECORDING_S3_BUCKET".into(), "rec".into()),
+                ("LIVEKIT_RECORDING_S3_REGION".into(), "us-east-1".into()),
+                ("LIVEKIT_RECORDING_S3_ENDPOINT".into(), "https://storage.invalid".into()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let upload = crate::livekit::s3_upload(&config);
+        assert!(upload.access_key.is_empty() && upload.secret.is_empty() && upload.session_token.is_empty());
+        assert!(Bucket::from_config(&config).is_none());
+        assert!(Bucket::for_download(&config).is_none());
+        let bucket = Bucket::for_manifest(&config).await.unwrap();
+        let signed = bucket
+            .manifest_request("auto-recordings/session/manifest.json", &serde_json::json!({}))
+            .unwrap()
+            .presigned(PresigningConfig::expires_in(Duration::from_secs(60)).unwrap())
+            .await
+            .unwrap();
+        let url = reqwest::Url::parse(signed.uri()).unwrap();
+        assert!(
+            url.query_pairs().any(|(key, value)| key == "X-Amz-Credential" && value.starts_with("manifest-fixture/"))
+        );
     }
 
     #[tokio::test]
@@ -210,7 +252,7 @@ mod tests {
         ))
         .unwrap();
         assert!(Bucket::from_config(&config).is_none());
-        let bucket = Bucket::for_manifest(&config).unwrap();
+        let bucket = Bucket::for_manifest(&config).await.unwrap();
         let key = "auto-recordings/session/manifest.json";
         let request = bucket.manifest_request(key, &serde_json::json!({"tracks":[]})).unwrap();
         assert_eq!(request.get_bucket().as_deref(), Some("rec"));
