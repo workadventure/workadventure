@@ -73,12 +73,15 @@ fn jitsi_token(
 
 pub(super) async fn answer(
     app: &AppState,
+    room: super::RoomHandle,
     info: &SessionInfo,
     user: i32,
     name: &str,
     query: Query,
 ) -> Result<Answer, &'static str> {
-    let details = room_map::details(app, &info.room_id).await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    room.send(super::RoomCmd::MeetingDetails(tx)).await.map_err(|_| "Room closed")?;
+    let details = rx.await.map_err(|_| "Room closed")?;
     if app.admin.is_some() && details.get("group").is_none() {
         return Err("Could not load meeting settings");
     }

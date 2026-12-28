@@ -154,6 +154,7 @@ pub enum RoomCmd {
     /// a player's announcement has both.
     AdminMessage(pb::SendUserMessage),
     /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
+    MeetingDetails(tokio::sync::oneshot::Sender<serde_json::Value>),
     PlayerVariableGroup(tokio::sync::oneshot::Sender<PlayerVariableScope>),
     /// The latest group from the admin's map details, including any refresh.
     Group(tokio::sync::oneshot::Sender<Option<String>>),
@@ -753,6 +754,7 @@ impl RoomActor {
             | RoomCmd::Kick { .. }
             | RoomCmd::Refresh
             | RoomCmd::AdminMessage(_)
+            | RoomCmd::MeetingDetails(_)
             | RoomCmd::PlayerVariableGroup(_)
             | RoomCmd::Group(_)
             | RoomCmd::Users(_)

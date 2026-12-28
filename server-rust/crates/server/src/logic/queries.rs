@@ -62,7 +62,7 @@ impl Logic {
             return;
         };
         if matches!(q, Q::JitsiJwtQuery(_) | Q::JoinBbbMeetingQuery(_)) {
-            let Some(user) = session.user_id() else {
+            let (Some(user), Some(room)) = (session.user_id(), self.room.clone()) else {
                 session.push(wire::answer_error(id, "Not joined"));
                 return;
             };
@@ -70,7 +70,7 @@ impl Logic {
             let name = self.name.clone();
             let target = session.clone();
             if !try_spawn_query_task(&mut self.query_tasks, async move {
-                target.push(match meetings::answer(&app, &target.info, user, &name, q).await {
+                target.push(match meetings::answer(&app, room, &target.info, user, &name, q).await {
                     Ok(answer) => wire::answer(id, answer),
                     Err(error) => wire::answer_error(id, error),
                 });

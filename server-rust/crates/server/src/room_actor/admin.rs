@@ -49,6 +49,9 @@ impl RoomActor {
                 let frame = wire::direct(Top::SendUserMessage(message));
                 Fanout::new(&mut self.sessions).each_all(&frame);
             }
+            RoomCmd::MeetingDetails(reply) => {
+                let _ = reply.send(self.details.clone());
+            }
             RoomCmd::PlayerVariableGroup(reply) => {
                 let _ = reply.send(self.player_variable_scope.clone());
             }
