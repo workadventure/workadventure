@@ -170,6 +170,71 @@ describe("RecordingManager", () => {
         expect(publishState).toHaveBeenCalledTimes(2);
     });
 
+    it("keeps a confirmed recording when the start RPC times out", async () => {
+        const { state, mocks } = createRecordableState();
+        mocks.handleStartRecording.mockRejectedValueOnce(new Error("timeout"));
+        const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        const user = createUser("user-1");
+
+        const start = manager.startRecording(user);
+        const sessionId = getRecordingSessionId(mocks.handleStartRecording);
+        expect(manager.confirmRecordingStartedByWebhook(sessionId, "egress-1", "test-space")).toBe(true);
+        await start;
+        expect(manager.getRecordingState().status).toBe("recording");
+        expect(publishState).toHaveBeenCalledTimes(2);
+        await manager.stopRecording(user);
+        expect(mocks.handleStopRecording).toHaveBeenCalledWith("egress-1");
+    });
+
+    it("accepts an end webhook before start confirmation when a stop was requested", async () => {
+        const { state } = createRecordableState();
+        const { space, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        const user = createUser("user-1");
+
+        await manager.startRecording(user);
+        await manager.stopRecording(user);
+        const [sessionId] = manager.getRecordingSessionIds();
+        expect(manager.finishRecordingByWebhook(sessionId, "egress-1", "test-space")).toMatchObject({
+            processed: true,
+            unexpected: false,
+            hasActiveSessions: false,
+        });
+    });
+
+    it("removes the session only once when the end webhook precedes a failed start", async () => {
+        const { state, mocks } = createRecordableState();
+        mocks.handleStartRecording.mockRejectedValueOnce(new Error("start failed"));
+        const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        manager.onSessionRemoved = vi.fn();
+
+        const start = manager.startRecording(createUser("user-1"));
+        const sessionId = getRecordingSessionId(mocks.handleStartRecording);
+        expect(manager.finishRecordingByWebhook(sessionId, "egress-1", "test-space").unexpected).toBe(true);
+        await expect(start).rejects.toThrow("start failed");
+        expect(manager.onSessionRemoved).toHaveBeenCalledTimes(1);
+        expect(publishState).toHaveBeenCalledTimes(2);
+    });
+
+    it("accepts a confirmed stop even if the stop RPC later fails", async () => {
+        const { state, mocks } = createRecordableState();
+        mocks.handleStopRecording.mockRejectedValueOnce(new Error("timeout"));
+        const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        const user = createUser("user-1");
+
+        await manager.startRecording(user);
+        const sessionId = getRecordingSessionId(mocks.handleStartRecording);
+        manager.confirmRecordingStartedByWebhook(sessionId, "egress-1", "test-space");
+        const stop = manager.stopRecording(user);
+        expect(manager.finishRecordingByWebhook(sessionId, "egress-1", "test-space").processed).toBe(true);
+        expect(await stop).toBe(user);
+        expect(manager.getRecordingState().status).toBe("idle");
+        expect(publishState).toHaveBeenCalledTimes(4);
+    });
+
     it("ignores mismatched webhook events", async () => {
         const { state, mocks } = createRecordableState();
         const { space, publishState, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);

@@ -1519,6 +1519,9 @@ If the end webhook arrives before start confirmation, the recorder receives a wa
 if nobody requested a stop. The core test `a_recording_ending_before_start_confirmation_warns_only_without_a_stop_request`
 covers both outcomes.
 A failed stop restores the recording state for retry unless an end webhook already closed the session.
+`back/tests/RecordingManager.test.ts` checks the same ordering in TypeScript.
+It also verifies that an end webhook followed by a failed start removes the
+session only once and still reports the start failure to the caller.
 LiveKit errors reporting a terminal status, regardless of case, leave the recording in the stopping
 state until the end webhook arrives.
 The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure` uses a loopback

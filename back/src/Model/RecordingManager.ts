@@ -211,7 +211,8 @@ export class RecordingManager implements IRecordingManager {
             };
         }
 
-        const unexpected = session.status !== "stopping";
+        const unexpected =
+            session.status !== "stopping" && !(session.status === "starting" && session.stopAfterStartRequested);
         const recorder = session.recorder;
         this.deleteSession(recordingSessionId);
         this.publishState();
@@ -308,8 +309,14 @@ export class RecordingManager implements IRecordingManager {
                 await this.switchToLivekitAndRecord(session);
             }
         } catch (error) {
-            this.deleteSession(session.recordingSessionId);
-            this.publishState();
+            // A start webhook can confirm the recording before the RPC times out.
+            if (session.status !== "starting") {
+                return;
+            }
+            if (this.sessions.has(session.recordingSessionId)) {
+                this.deleteSession(session.recordingSessionId);
+                this.publishState();
+            }
             throw error;
         }
     }
@@ -379,6 +386,9 @@ export class RecordingManager implements IRecordingManager {
             await currentState.handleStopRecording(session.egressId);
             return session.recorder;
         } catch (error) {
+            if (!this.sessions.has(session.recordingSessionId)) {
+                return session.recorder;
+            }
             session.status = session.egressId ? "recording" : "starting";
             this.publishState();
             throw error;
