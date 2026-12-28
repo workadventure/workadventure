@@ -1365,19 +1365,13 @@ export class SocketManager {
         sender: User,
         message: MeetingInvitationRequestMessage,
     ): void {
-        const isAdmin = sender.tags.includes("admin");
-        if (!isAdmin && room.isMeetingInvitationRequestTooHigh(sender.uuid, message.receiverUserUuid)) {
+        const invitees = room.getUsersByUuid(message.receiverUserUuid);
+        const invitationId = room.meetingInvitations.create(sender, message.receiverUserUuid, invitees);
+        if (!invitationId) {
             sender.write({
                 $case: "meetingInvitationRequestTooHighMessage",
                 meetingInvitationRequestTooHighMessage: {},
             });
-            return;
-        }
-        if (!isAdmin) {
-            room.logMeetingInvitationRequest(sender.uuid, message.receiverUserUuid);
-        }
-        const invitees = room.getUsersByUuid(message.receiverUserUuid);
-        if (invitees.size === 0) {
             return;
         }
         for (const invitee of invitees) {
@@ -1387,6 +1381,7 @@ export class SocketManager {
             invitee.write({
                 $case: "meetingInvitationRequestReceivedMessage",
                 meetingInvitationRequestReceivedMessage: {
+                    invitationId,
                     senderUserUuid: sender.uuid,
                     senderPlayUri: room.roomUrl,
                     senderName: sender.name,
@@ -1402,7 +1397,8 @@ export class SocketManager {
         message: MeetingInvitationResponseMessage,
     ): void {
         const requesters = room.getUsersByUuid(message.requestSenderUserUuid);
-        if (requesters.size === 0) {
+        const invitationId = room.meetingInvitations.respond(responder, requesters, message);
+        if (!invitationId) {
             return;
         }
         for (const requester of requesters) {
@@ -1418,23 +1414,11 @@ export class SocketManager {
             });
         }
 
-        // When the invitee accepts, reset the sender's antispam counter
-        if (message.accept) {
-            room.clearMeetingInvitationRequestLog(message.requestSenderUserUuid);
-        }
-
-        // Clear the invitation if the user accepts or declines the invitation
-        const responders = room.getUsersByUuid(responder.uuid);
-        if (responders.size === 0) {
-            return;
-        }
-        for (const responder_ of responders) {
-            if (responder_.id === responder.id) {
-                continue;
-            }
+        for (const responder_ of room.getUsersByUuid(responder.uuid)) {
+            if (!room.meetingInvitations.dismiss(responder_, invitationId)) continue;
             responder_.write({
                 $case: "meetingInvitationRequestClosedMessage",
-                meetingInvitationRequestClosedMessage: {},
+                meetingInvitationRequestClosedMessage: { invitationId },
             });
         }
     }
