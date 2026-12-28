@@ -29,6 +29,52 @@ async fn admin_map() -> Json<Value> {
     }))
 }
 
+#[tokio::test]
+async fn map_errors_distinguish_unavailable_admin_from_invalid_localized_answers() {
+    let admin = Router::new().route(
+        "/api/map",
+        get(|headers: HeaderMap| async move {
+            match headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()) {
+                Some("pt-BR") => (StatusCode::OK, "not-json"),
+                Some("en") => (StatusCode::OK, "{}"),
+                Some("fr") => (StatusCode::SERVICE_UNAVAILABLE, "{}"),
+                _ => (StatusCode::BAD_REQUEST, "unexpected locale"),
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let admin_task = tokio::spawn(async move { serve(listener, admin).await.unwrap() });
+    let mut state = AppState::new(config(&[("SECRET_KEY", "test")]));
+    state.admin = Some(AdminApi::with(&base, "test", json!({}), reqwest::Client::new()));
+    let (server, task) = start(state).await;
+    let client = reqwest::Client::new();
+    for locale in [None, Some("pt-BR"), Some("fr")] {
+        let mut request = client.get(format!("{server}/map?playUri=https://play.test/room"));
+        if let Some(language) = locale {
+            request = request.header(header::ACCEPT_LANGUAGE, language);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        let (code, title, details) = if locale == Some("fr") {
+            ("ROOM_ACCESS_ERROR", "Connection error", "Request failed with status code 503")
+        } else {
+            (
+                "MAP_VALIDATION",
+                "Invalid server response",
+                "The server answered with an invalid response. The administrator has been notified.",
+            )
+        };
+        assert_eq!(
+            body,
+            json!({"status":"error","type":"error","code":code,"title":title,"subtitle":"Something wrong happened while fetching map details!","details":details})
+        );
+    }
+    task.abort();
+    admin_task.abort();
+}
+
 async fn admin_challenge(
     headers: HeaderMap,
     Query(params): Query<std::collections::HashMap<String, String>>,

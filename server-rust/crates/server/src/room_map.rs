@@ -23,7 +23,7 @@ pub type Defs = Result<Vec<VariableDef>, &'static str>;
 /// LocalAdmin derivation of the URL.
 pub async fn details(app: &AppState, room_url: &str) -> serde_json::Value {
     match &app.admin {
-        Some(admin) => admin.map_details(room_url, None, None).await,
+        Some(admin) => admin.room_map_details(room_url).await,
         None => local_admin::map_details(&app.config, room_url),
     }
 }

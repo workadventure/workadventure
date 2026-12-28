@@ -200,8 +200,23 @@ impl AdminApi {
         crate::admin_types::parse(what, Self::json(builder).await?)
     }
 
+    /// Axios passes malformed JSON on successful responses through to schema validation.
+    async fn schema_body(builder: reqwest::RequestBuilder) -> Result<Value, String> {
+        let bytes = Self::response(builder).await?.bytes().await.map_err(request_error)?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// A2 from the backend has no browser locale or player credentials.
+    pub(crate) async fn room_map_details(&self, play_uri: &str) -> Value {
+        self.fetch_map(play_uri, None, None).await
+    }
+
     /// A2: the map of a room (MapDetailsData), a redirection (RoomRedirect) or an error, never a failure.
     pub async fn map_details(&self, play_uri: &str, user: Option<(&str, Option<&str>)>, locale: Option<&str>) -> Value {
+        self.fetch_map(play_uri, user, Some(locale.unwrap_or("en"))).await
+    }
+
+    async fn fetch_map(&self, play_uri: &str, user: Option<(&str, Option<&str>)>, locale: Option<&str>) -> Value {
         let mut query = vec![("playUri", play_uri.to_owned())];
         if let Some((id, token)) = user {
             query.push(("userId", id.to_owned()));
@@ -209,22 +224,30 @@ impl AdminApi {
                 query.push(("accessToken", t.to_owned()));
             }
         }
-        let builder =
-            self.api(reqwest::Method::GET, "/api/map").query(&query).header("Accept-Language", locale.unwrap_or("en"));
-        match Self::json(builder).await {
-            Ok(v) => {
-                if let Some(answer) = map_answer(&v) {
+        let request = self.api(reqwest::Method::GET, "/api/map").query(&query);
+        let request = match locale {
+            Some(language) => request.header("Accept-Language", language),
+            None => request.header("Accept", "application/json"),
+        };
+        let mut error = match Self::schema_body(request).await {
+            Ok(body) => {
+                if let Some(answer) = map_answer(&body) {
                     return answer;
                 }
-                log_invalid_answer("/api/map", &v, user.and_then(|(_, token)| token));
+                log_invalid_answer("/api/map", &body, user.and_then(|(_, token)| token));
                 error_data(
                     "MAP_VALIDATION",
-                    "Invalid answer from the admin",
-                    "The map details sent by the admin are not valid",
+                    "Invalid server response",
+                    "The server answered with an invalid response. The administrator has been notified.",
                 )
             }
-            Err(e) => error_data("ROOM_ACCESS_ERROR", "Cannot access the room", &e),
+            Err(message) => error_data("ROOM_ACCESS_ERROR", "Connection error", &message),
+        };
+        error["subtitle"] = json!("Something wrong happened while fetching map details!");
+        if locale.is_some() {
+            error.as_object_mut().unwrap().remove("image");
         }
+        error
     }
 
     /// A3: who the user is in this room (FetchMemberDataByUuidResponse), or an ErrorApiData.
@@ -251,17 +274,10 @@ impl AdminApi {
             .api(reqwest::Method::GET, "/api/room/access")
             .query(&query)
             .header("Accept-Language", a.locale.unwrap_or("en"));
-        let connection_error = |message: &str| room_access_error("ROOM_ACCESS_ERROR", "Connection error", message);
-        let response = match Self::response(builder).await {
-            Ok(response) => response,
-            Err(e) => return connection_error(&e),
+        let body = match Self::schema_body(builder).await {
+            Ok(body) => body,
+            Err(message) => return room_access_error("ROOM_ACCESS_ERROR", "Connection error", &message),
         };
-        let bytes = match response.bytes().await {
-            Ok(bytes) => bytes,
-            Err(e) => return connection_error(&request_error(e)),
-        };
-        // Axios passes malformed JSON on successful HTTP responses to schema validation.
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         if let Some(answer) = crate::admin_types::room_access_answer(&body) {
             return answer;
         }
@@ -605,6 +621,7 @@ mod tests {
 
         let answer =
             admin.map_details("http://play.test/room", Some(("alice", Some("secret-access-token"))), None).await;
+        assert_eq!(answer["code"], "MAP_VALIDATION");
         let details = answer["details"].as_str().unwrap();
         assert!(!details.contains("secret-access-token"), "{details}");
 

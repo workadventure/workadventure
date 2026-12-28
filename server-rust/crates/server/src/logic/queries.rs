@@ -352,7 +352,10 @@ impl Logic {
                 let app = self.app.clone();
                 self.spawn_answer(id, cancellable, async move {
                     let info = &session.info;
-                    let details = crate::room_map::details(&app, &info.room_id).await;
+                    let details = match &app.admin {
+                        Some(admin) => admin.map_details(&info.room_id, None, None).await,
+                        None => crate::local_admin::map_details(&app.config, &info.room_id),
+                    };
                     let claims = serde_json::json!({
                         "wamUrl": details["wamUrl"].as_str().unwrap_or_default(),
                         "tags": info.tags,

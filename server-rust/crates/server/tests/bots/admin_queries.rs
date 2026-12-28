@@ -974,9 +974,11 @@ async fn map_storage_token_generation_does_not_hold_up_the_session() {
     let gate = release.clone();
     let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let active = hold.clone();
+    let (observed, mut lookups) = tokio::sync::mpsc::unbounded_channel();
     let endpoint = serve_with_admin(Router::new().route(
         "/api/map",
-        get(move || {
+        get(move |headers: HeaderMap| {
+            observed.send(headers).unwrap();
             let pending = pending.clone();
             let gate = gate.clone();
             let block = active.load(std::sync::atomic::Ordering::Relaxed);
@@ -993,10 +995,14 @@ async fn map_storage_token_generation_does_not_hold_up_the_session() {
     ))
     .await;
     let (mut client, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+    let initial = tokio::time::timeout(WAIT, lookups.recv()).await.unwrap().unwrap();
+    assert!(!initial.contains_key(header::ACCEPT_LANGUAGE));
+    assert_eq!(initial[header::ACCEPT], "application/json");
     hold.store(true, std::sync::atomic::Ordering::Relaxed);
     let before = wa_server::jwt::now_secs();
     let id = client.query(Q::MapStorageJwtQuery(pb::MapStorageJwtQuery {})).await.unwrap();
     tokio::time::timeout(WAIT, requested.notified()).await.unwrap();
+    assert_eq!(lookups.try_recv().unwrap()[header::ACCEPT_LANGUAGE], "en");
     let next = client.query(ice_query()).await.unwrap();
     let response = inbox.expect(std::time::Duration::from_secs(2), answer_to(next)).await;
     release.notify_one();
