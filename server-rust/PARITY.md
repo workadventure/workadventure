@@ -129,7 +129,7 @@ viewport re-entry. The movement test clears the first message before checking th
 |---|---|---|---|
 | `joinRoomFrontMessage`, `userMovesMessage`, `viewportMessage`, `pingMessage`, `askPositionMessage` | `validé` | specs J1, tests `room.rs` | — |
 | `setPlayerDetailsMessage` | `partiel` | disponibilité, statut (J1) | `setVariable` (variables de joueur) : J3b |
-| `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | contrôle admin de `muteAudioForEverybody` / `muteVideoForEverybody` / `kickOffUser` à vérifier (moderation.spec, J3b) |
+| `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | WebSocket tests cover both room-wide mutes, forced private mutes and removal. Repeat the browser moderation flow with SaaS. |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | — |
 | `queryMessage`, `abortQueryMessage` | `partiel` | §4 and `only_the_current_join_can_abort_space_membership` | Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Room API implements read, listen and save. |
@@ -142,6 +142,10 @@ viewport re-entry. The movement test clears the first message before checking th
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
 | `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Cleanup targets the invited identity. A refused invite returns an error and skips promotion. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
+
+When a leader enters Do Not Disturb, followers stay connected without shifting the bubble
+away from the remaining speakers. If everyone left in the bubble is following someone, the
+center uses all members. Disconnecting the leader checks the distance again immediately.
 
 Space file offers use the sender’s current name and character textures. A delayed WebRTC restart
 does not reconnect a viewer who stopped watching a live stream. The regression tests are
@@ -235,6 +239,11 @@ For WebSocket coverage, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa
 Room defaults follow the last declaration of each name, including its visibility and any omission
 of a previous default. Writing an integral Tiled float through the Room API leaves an equal value unchanged.
 
+A refresh keeps transient values only when the resolved map and the declaration are unchanged.
+Rust also preserves them when a refused write triggers a reload of the same map. A changed
+permission or a new map resets them. Pending Room API reads, writes and joins use the same
+queue during a variable reload. A cancelled refresh releases waiting requests.
+
 A logged-in player joins only after both configured player hashes have loaded. An unreadable room
 override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
 the reads. Cleanup removes an expired field only if its encoded value still matches the snapshot.
@@ -249,6 +258,10 @@ only the current public values. Other public fields in the same update still rea
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Editor reconnects and property hooks
+
+A localized personal desk label is discarded on release. Each overlapping area independently
+checks its first write restriction and its first personal owner. Changing the effective rights
+by reordering duplicate properties is refused during a claim.
 
 Personal area claims treat missing allowed tags as an empty list. Update commands keep the first
 singleton property before calling resource hooks. Adding a copied document or sound to an existing
@@ -365,6 +378,10 @@ Missing status or timing alone still preserves a track. Shutdown skips polling.
 The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin` covers signed callbacks, including a start that arrives before the RPC response, mismatched room and egress IDs, and repeated completion.
 
 ### Meeting moderator lookup
+
+A meeting tag applies to its exact local space. A dot inside another local name does not
+introduce a world prefix. The two-space WebSocket test checks mute requests outside the
+meeting and moderator actions inside it.
 
 Jitsi uses the last matching WAM entity and LiveKit uses the first. Numeric array indices precede
 other keys in insertion order, including after editor deletions and JSON Patch. Files saved by older
