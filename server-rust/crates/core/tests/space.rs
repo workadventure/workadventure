@@ -967,3 +967,22 @@ fn slow_livekit_setup_grants_five_seconds_after_invitations_and_failure_restores
     assert!(!messages.iter().any(|(_, e)| e == "finalize WEBRTC"));
     assert!(messages.iter().any(|(_, e)| e == "WebRtcStart"));
 }
+
+#[test]
+fn a_late_restart_cannot_resubscribe_a_viewer() {
+    let f = FilterType::LiveStreamingUsers;
+    let mut s = Space::new("stage".into(), f, vec!["cameraState".into()], "i".into());
+    let mut r = Rec::default();
+    let mut speaker = user("speaker");
+    speaker.megaphone_state = true;
+    s.join(f, speaker, &mut r).unwrap();
+    s.join(f, user("viewer"), &mut r).unwrap();
+    s.watch("viewer", &mut r);
+    assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+    s.unwatch("viewer", &mut r);
+    r.take();
+    s.restart_connection("viewer", Some("speaker"), Some("old"), &mut r);
+    assert!(kinds(&mut r, "WebRtcStart").is_empty());
+    s.watch("viewer", &mut r);
+    assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+}

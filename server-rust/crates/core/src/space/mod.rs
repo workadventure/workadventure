@@ -403,7 +403,6 @@ impl Space {
         emit(sink, &to, SpaceEvent::StatePatch { before: &before, after: &self.state });
     }
 
-    /// meetingConnectionRestartMessage: the requester becomes the initiator of a new connection.
     /// meetingConnectionRestartMessage. Peer-to-peer: the requester becomes the initiator of a new connection
     /// with `peer`. LiveKit (no peer needed): a fresh invitation.
     pub fn restart_connection(
@@ -421,16 +420,16 @@ impl Space {
             return;
         }
         let (Some(conns), Some(peer)) = (&self.connections, peer) else { return };
-        if !self.is_member(requester) || !self.is_member(peer) {
+        let (Some(user), Some(other)) = (self.member(requester), self.member(peer)) else { return };
+        if requester == peer || !self.wants_connection(user, other) {
             return;
         }
         let existing = conns
             .get(&(requester.to_owned(), peer.to_owned()))
             .or_else(|| conns.get(&(peer.to_owned(), requester.to_owned())));
         match existing {
-            None => self.establish(peer, requester, sink),
             Some(existing) if connection_id.is_some_and(|c| c != existing) => {}
-            Some(_) => self.establish(peer, requester, sink),
+            _ => self.establish(peer, requester, sink),
         }
     }
 }

@@ -154,26 +154,43 @@ impl Logic {
                         return;
                     }
                 };
+                self.spaces.retain(|_, membership| {
+                    !matches!(membership.outcome.get(), Some(Err(()))) && !membership.handle.is_closed()
+                });
+                if let Some(existing) = self.spaces.get(&join.space_name) {
+                    let error = if existing.filter == filter {
+                        "User already added in space"
+                    } else {
+                        "Error: Space filter type mismatch"
+                    };
+                    session.push(wire::answer_error(id, error));
+                    return;
+                }
                 let space = space_actor::get_or_spawn(&self.app, &self.world_key(&join.space_name), &join.space_name);
                 let user = self.space_user(space_user_id);
-                // The space answers, then sends what follows the answer.
-                let _ = space
+                let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
+                // The space starts the abort window when it answers, after the Admin lookup.
+                if space
                     .send(SpaceCmd::Join {
-                        session,
+                        session: session.clone(),
+                        outcome: outcome.clone(),
                         user,
                         filter,
                         properties_to_sync: join.properties_to_sync,
                         query_id: id,
                     })
-                    .await;
-                self.recent_joins.retain(|_, (_, at)| at.elapsed() < ABORT_WINDOW);
-                self.recent_joins.insert(id, (join.space_name.clone(), Instant::now()));
-                self.spaces.insert(join.space_name, space);
+                    .await
+                    .is_err()
+                {
+                    session.push(wire::answer_error(id, "Space closed"));
+                    return;
+                }
+                self.spaces.insert(join.space_name, Membership { handle: space, query_id: id, outcome, filter });
                 return;
             }
             Q::LeaveSpaceQuery(leave) => {
                 if let (Some(space), Some(user)) = (self.spaces.remove(&leave.space_name), session.space_user_id()) {
-                    let _ = space.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) }).await;
+                    let _ = space.handle.send(SpaceCmd::Leave { session, id: user, query_id: Some(id) }).await;
                     return;
                 }
                 A::LeaveSpaceAnswer(pb::LeaveSpaceAnswer {})
@@ -190,6 +207,7 @@ impl Logic {
                 }
                 if let (Some(space), Some(user)) = (self.spaces.get(&state.space_name), session.space_user_id()) {
                     let _ = space
+                        .handle
                         .send(SpaceCmd::StateQuery {
                             session,
                             id: user,

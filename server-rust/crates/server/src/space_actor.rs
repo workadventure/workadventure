@@ -31,6 +31,7 @@ pub enum SpaceCmd {
         user: SpaceUser,
         filter: FilterType,
         properties_to_sync: Vec<String>,
+        outcome: Arc<std::sync::OnceLock<Result<std::time::Instant, ()>>>,
         query_id: i32,
     },
     Leave {
@@ -706,10 +707,11 @@ async fn run(
             (None, _) => continue,
         };
         match cmd {
-            SpaceCmd::Join { session, user, filter, query_id, .. } => {
+            SpaceCmd::Join { session, user, filter, query_id, outcome, .. } => {
                 let id = user.space_user_id.clone();
                 let joined =
                     space.join(filter, user, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
+                let _ = outcome.set(joined.as_ref().map(|_| std::time::Instant::now()).map_err(drop));
                 match joined {
                     Ok(()) => {
                         sessions.insert(id.clone(), session.clone());
@@ -956,6 +958,10 @@ async fn run(
                 let Some(sender) = space.member(&id) else { continue };
                 // force is always overwritten: a client cannot force a mute by sending force: true itself.
                 match &mut event.event {
+                    Some(P::ProximityFileTransferOffer(offer)) => {
+                        offer.name = Some(sender.name.clone());
+                        offer.character_textures = wire::textures_to(&sender.textures);
+                    }
                     Some(P::MuteAudio(m)) => m.force = moderator,
                     Some(P::MuteVideo(m)) => m.force = moderator,
                     Some(P::KickOffUser(_)) if !moderator => continue,

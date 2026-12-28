@@ -907,3 +907,74 @@ async fn following_respects_silence_and_stops_distant_audio_on_abort() {
     alice.close().await;
     bob.close().await;
 }
+
+#[tokio::test]
+async fn file_offers_use_the_senders_name_and_avatar() {
+    use pb::private_space_event::Event::ProximityFileTransferOffer;
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/offers.json";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
+    for (client, inbox) in [(&mut alice, &mut a), (&mut bob, &mut b)] {
+        let id = client.join_space("hall", &[]).await.unwrap();
+        inbox.expect(WAIT, answer_to(id)).await.unwrap();
+    }
+    let mut offer = pb::ProximityFileTransferOfferMessage {
+        transfer_id: "transfer".into(),
+        file_name: "photo.jpg".into(),
+        mime_type: "image/jpeg".into(),
+        size: 238,
+        name: Some("Other".into()),
+        character_textures: vec![pb::CharacterTextureMessage { id: "other".into(), url: "other.png".into() }],
+    };
+    alice
+        .send(pb::client_to_server_message::Message::PrivateEvent(pb::PrivateEventFrontToPusher {
+            space_name: "hall".into(),
+            receiver_user_id: bob.space_user_id(),
+            space_event: Some(pb::PrivateSpaceEvent { event: Some(ProximityFileTransferOffer(offer.clone())) }),
+        }))
+        .await
+        .unwrap();
+    let (sender, received) = b
+        .expect(WAIT, |m| match private_event(m) {
+            Some((sender, ProximityFileTransferOffer(offer))) => Some((sender.clone(), offer.clone())),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(sender.name, "Alice");
+    offer.name = Some(sender.name);
+    offer.character_textures = sender.character_textures;
+    assert_eq!(received, offer);
+}
+
+#[tokio::test]
+async fn only_the_current_join_can_abort_space_membership() {
+    use pb::{answer_message::Answer, query_message::Query as Q};
+    let server = start().await;
+    let (mut client, mut inbox) =
+        bot(&server, "http://play.test/_/global/maps.test/rejoin.json", "Alice", 100, 100).await;
+    let first = client.join_space("hall", &[]).await.unwrap();
+    inbox.expect(WAIT, answer_to(first)).await.unwrap();
+    let leave = client.query(Q::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "hall".into() })).await.unwrap();
+    inbox.expect(WAIT, answer_to(leave)).await.unwrap();
+    let current = client.join_space("hall", &[]).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(current)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let duplicate = client.join_space("hall", &[]).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(duplicate)).await.unwrap(), Answer::Error(_)));
+    for id in [first, duplicate, current] {
+        client
+            .send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage { id }))
+            .await
+            .unwrap();
+        let probe = client
+            .query(state_query(
+                "hall",
+                pb::space_state_query::Query::RaiseHand(pb::RaiseHandQuery { raised: id == first }),
+            ))
+            .await
+            .unwrap();
+        let answer = inbox.expect(WAIT, answer_to(probe)).await.unwrap();
+        assert_eq!(matches!(answer, Answer::SpaceStateAnswer(_)), id != current, "abort {id}: {answer:?}");
+    }
+}
