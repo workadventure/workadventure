@@ -650,6 +650,7 @@ async fn run(
     let mut meetings: Option<wa_core::meetings::Meetings> = None;
     let mut producer = None;
     let mut starts = RecordingQueries::default();
+    let mut deferred_stops = RecordingQueries::default();
     let mut stops = RecordingQueries::default();
     let mut shutdown = app.shutdown.subscribe();
     let mut close_reply = None;
@@ -750,6 +751,9 @@ async fn run(
                 match change {
                     EgressChange::Started(id) => {
                         if let Some(stop) = space.webhook_started(&session_id, &id, out) {
+                            // The webhook beat the start RPC. Queued stops now depend on StopEgress.
+                            let waiting = deferred_stops.0.remove(&session_id).unwrap_or_default();
+                            stops.0.entry(stop.clone()).or_default().extend(waiting);
                             media.stop_egress(&stop);
                         }
                         starts.finish(&session_id, None);
@@ -1008,7 +1012,7 @@ async fn run(
                                 {
                                     stops.wait(id, &session, query_id);
                                 } else if let Some(r) = active.filter(|r| starts.0.contains_key(&r.session_id)) {
-                                    starts.wait(&r.session_id, &session, query_id);
+                                    deferred_stops.wait(&r.session_id, &session, query_id);
                                 } else {
                                     ok(&session);
                                 }
@@ -1061,7 +1065,9 @@ async fn run(
                     tracing::error!("could not start a recording");
                 }
                 space.egress_started(&session_id, result.map_err(drop), out);
-                starts.finish(&session_id, failed.then_some("Failed to start recording"));
+                let error = failed.then_some("Failed to start recording");
+                starts.finish(&session_id, error);
+                deferred_stops.finish(&session_id, error);
             }
             SpaceCmd::EgressStopAnswer { egress_id, success } => {
                 if !success {
@@ -1166,7 +1172,7 @@ async fn run(
                 space.leave(id, &mut out);
             }
         }
-        for pending in [&mut starts, &mut stops] {
+        for pending in [&mut starts, &mut deferred_stops, &mut stops] {
             for key in pending.0.keys().cloned().collect::<Vec<_>>() {
                 pending.finish(&key, Some("Space closed"));
             }

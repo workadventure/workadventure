@@ -37,6 +37,37 @@ async fn duplicate_starts_share_room_creation_and_the_egress_failure() {
                 async { StatusCode::INTERNAL_SERVER_ERROR }
             }),
         );
+    let (_, mut bot, mut inbox, fixture) = join_recordable_space(api).await;
+    let start = || state_query("hall", Query::StartRecording(Default::default()));
+    let first = bot.query(start()).await.unwrap();
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("list"));
+    let second = bot.query(start()).await.unwrap();
+    // A later command proves the actor processed both queries while room creation was blocked.
+    let barrier = bot
+        .query(state_query("hall", Query::RaiseHand(wa_proto::messages::RaiseHandQuery { raised: true })))
+        .await
+        .unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(barrier)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let invitation =
+        |m: &wa_bot::Incoming| matches!(private_event(m), Some((_, Event::LivekitInvitationMessage(_)))).then_some(());
+    assert!(inbox.seen().iter().find_map(invitation).is_none());
+    for id in [first, second] {
+        assert!(inbox.seen().iter().find_map(answer_to(id)).is_none());
+    }
+    gate.notify_one();
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("retry"));
+    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("start"));
+    inbox.expect(WAIT, invitation).await.unwrap();
+    for id in [first, second] {
+        let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        assert!(matches!(answer, Answer::Error(ref e) if e.message.contains("Failed to start recording")));
+    }
+    assert!(requests.try_recv().is_err());
+    bot.close().await;
+    fixture.abort();
+}
+
+async fn join_recordable_space(api: Router) -> (String, wa_bot::Bot, wa_bot::Inbox, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = format!("http://{}", listener.local_addr().unwrap());
     let fixture = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
@@ -70,31 +101,78 @@ async fn duplicate_starts_share_room_creation_and_the_egress_failure() {
     .await;
     let join = bot.join_space("hall", &MEDIA).await.unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
-    let start = || state_query("hall", Query::StartRecording(Default::default()));
-    let first = bot.query(start()).await.unwrap();
-    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("list"));
-    let second = bot.query(start()).await.unwrap();
-    // A later command proves the actor processed both queries while room creation was blocked.
-    let barrier = bot
+    (server, bot, inbox, fixture)
+}
+
+#[tokio::test]
+async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_first() {
+    use base64::Engine;
+    use prost::Message;
+    use sha2::{Digest, Sha256};
+
+    let (started, mut requests) = mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let (stopped, mut stops) = mpsc::unbounded_channel();
+    let api = Router::new()
+        .route("/twirp/livekit.RoomService/ListRooms", post(|| async { Vec::<u8>::new() }))
+        .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() }))
+        .route(
+            "/twirp/livekit.Egress/StartRoomCompositeEgress",
+            post(move |body: axum::body::Bytes| {
+                let gate = gate.clone();
+                started.send(livekit_protocol::RoomCompositeEgressRequest::decode(body).unwrap()).unwrap();
+                async move {
+                    gate.notified().await;
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            }),
+        )
+        .route(
+            "/twirp/livekit.Egress/StopEgress",
+            post(move |body: axum::body::Bytes| {
+                stopped.send(livekit_protocol::StopEgressRequest::decode(body).unwrap().egress_id).unwrap();
+                async { StatusCode::INTERNAL_SERVER_ERROR }
+            }),
+        );
+    let (server, mut bot, mut inbox, fixture) = join_recordable_space(api).await;
+    let start = bot.query(state_query("hall", Query::StartRecording(Default::default()))).await.unwrap();
+    let request = tokio::time::timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    let stop = bot.query(state_query("hall", Query::StopRecording(Default::default()))).await.unwrap();
+    let duplicate = bot.query(state_query("hall", Query::StopRecording(Default::default()))).await.unwrap();
+    let fence = bot
         .query(state_query("hall", Query::RaiseHand(wa_proto::messages::RaiseHandQuery { raised: true })))
         .await
         .unwrap();
-    assert!(matches!(inbox.expect(WAIT, answer_to(barrier)).await.unwrap(), Answer::SpaceStateAnswer(_)));
-    let invitation =
-        |m: &wa_bot::Incoming| matches!(private_event(m), Some((_, Event::LivekitInvitationMessage(_)))).then_some(());
-    assert!(inbox.seen().iter().find_map(invitation).is_none());
-    for id in [first, second] {
-        assert!(inbox.seen().iter().find_map(answer_to(id)).is_none());
+    inbox.expect(WAIT, answer_to(fence)).await.unwrap();
+    assert!(inbox.seen().iter().find_map(answer_to(stop)).is_none());
+
+    let body =
+        serde_json::json!({"event":"egress_started", "egressInfo":{"egressId":"EG_1","roomName":request.room_name}})
+            .to_string();
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
+    let token = wa_server::jwt::sign(
+        "fixture",
+        &serde_json::json!({"iss":"test","sha256":hash,"exp":wa_server::jwt::now_secs()+60,"nbf":wa_server::jwt::now_secs()}),
+    );
+    let hook = request.webhooks[0].url.replacen("http://play.test", &server, 1);
+    let response = reqwest::Client::new()
+        .post(hook)
+        .header("authorization", token)
+        .header("content-type", "application/webhook+json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(inbox.expect(WAIT, answer_to(start)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    assert_eq!(tokio::time::timeout(WAIT, stops.recv()).await.unwrap().as_deref(), Some("EG_1"));
+    release.notify_one();
+    for id in [stop, duplicate] {
+        let result = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        assert!(matches!(result, Answer::Error(ref e) if e.message.contains("Failed to stop recording")), "{result:?}");
     }
-    gate.notify_one();
-    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("retry"));
-    assert_eq!(tokio::time::timeout(WAIT, requests.recv()).await.unwrap(), Some("start"));
-    inbox.expect(WAIT, invitation).await.unwrap();
-    for id in [first, second] {
-        let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
-        assert!(matches!(answer, Answer::Error(ref e) if e.message.contains("Failed to start recording")));
-    }
-    assert!(requests.try_recv().is_err());
+    assert!(stops.try_recv().is_err());
     bot.close().await;
     fixture.abort();
 }
