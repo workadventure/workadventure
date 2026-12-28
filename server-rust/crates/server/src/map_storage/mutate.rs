@@ -39,6 +39,13 @@ fn too_large() -> Box<Response> {
 }
 
 async fn json_bytes(request: Request, limit: usize) -> Result<axum::body::Bytes, Box<Response>> {
+    let body = decoded_json_bytes(request, limit).await?;
+    // body-parser removes one leading UTF-8 BOM after enforcing the decoded byte limit.
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    Ok(if body.starts_with(BOM) { body.slice(BOM.len()..) } else { body })
+}
+
+async fn decoded_json_bytes(request: Request, limit: usize) -> Result<axum::body::Bytes, Box<Response>> {
     use std::io::Read;
 
     let mut encodings = request.headers().get_all(header::CONTENT_ENCODING).iter();

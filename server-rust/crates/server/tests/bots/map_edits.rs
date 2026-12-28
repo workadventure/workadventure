@@ -1296,7 +1296,15 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
     let patch = |ty: &'static str, body: String| {
         http.patch(format!("{maps}/m.wam")).bearer_auth("t").header("content-type", ty).body(body).send()
     };
+    let bom = '\u{feff}';
+    assert_eq!(replace("application/json", format!("{bom}{wam}")).await.unwrap().status(), 200);
+    assert_eq!(replace("application/json", format!("{bom}{bom}{wam}")).await.unwrap().status(), 400);
+    let at_limit = format!("{wam:1024}");
+    assert_eq!(replace("application/json", format!("{bom}{at_limit}")).await.unwrap().status(), 413);
     let ops = r#"[{"op":"replace","path":"/metadata/name","value":"b"}]"#.to_owned();
+    assert_eq!(patch("application/json-patch+json", format!("{bom}{ops}")).await.unwrap().status(), 200);
+    let stored: serde_json::Value = http.get(format!("{maps}/m.wam")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(stored["metadata"]["name"], "b");
     assert_eq!(patch("application/json-patch+json", ops.clone()).await.unwrap().status(), 200);
     assert_eq!(patch("application/json; charset=utf-8", ops.clone()).await.unwrap().status(), 200);
     // Another type is not read: no patch.
@@ -1317,6 +1325,10 @@ async fn wam_put_and_patch_apply_the_json_parser_limit_only_to_json_requests() {
         bytes
     };
     let rename = r#"[{"op":"replace","path":"/metadata/name","value":"compressed"}]"#;
+    let embedded = rename.replace("compressed", &format!("a{bom}b"));
+    assert_eq!(compressed("gzip", gzip(&format!("{bom}{embedded}"))).await.unwrap().status(), 200);
+    let stored: serde_json::Value = http.get(format!("{maps}/m.wam")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(stored["metadata"]["name"], format!("a{bom}b"));
     assert_eq!(compressed("gzip", gzip(rename)).await.unwrap().status(), 200);
     assert_eq!(compressed("gzip", gzip(&big)).await.unwrap().status(), 413);
     assert_eq!(compressed("gzip", vec![1, 2, 3]).await.unwrap().status(), 400);
