@@ -811,6 +811,23 @@ Rust builds may already have sorted entity keys. Recovering their original order
 
 ### Runtime configuration and compatibility
 
+Both servers enforce `MAX_PER_GROUP` before creating the first proximity pair. Zero and one
+disable bubbles. Two allows a pair and excludes a third participant. See
+`the_first_pair_obeys_the_bubble_capacity`, `a_full_bubble_lets_nobody_in` and
+`back/tests/GameRoom.test.ts`.
+
+Rust requires HTTP(S) base URLs for `ASSETS_URL` and `ASSETS_INTERNAL_URL`. Credentials,
+queries and fragments are rejected because the server appends paths to these values.
+Empty settings remain unset. The internal URL defaults to the public one.
+
+The Rust server sends pusher errors to `SENTRY_DSN_PUSHER`. Map-storage HTTP 5xx responses
+(excluding health probes) and failed map update webhooks use `SENTRY_DSN`. A webhook
+failure does not roll back the WAM write. Both destinations honor `SENTRY_ENVIRONMENT`
+and `SENTRY_RELEASE`. The integration tests check the JSON envelope header, event ID,
+payload byte count and isolation between collectors. The repository's `@sentry/core`
+parser also read five pusher and two map-storage events from the HTTP fixtures.
+Live ingestion and tracing remain unverified.
+
 The first pending room snapshot counts toward shared memory usage. Its bytes alone do
 not classify a new player as a slow consumer. Viewport updates still use the normal
 queue limits. Lagging queues reserve additional bytes atomically, including when a larger
