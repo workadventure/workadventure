@@ -132,6 +132,14 @@ Rust checks both client messages and query variants exhaustively at compile time
 Without an Admin, member search reports the missing backoffice and OAuth refresh returns the
 same generic failure as an unsuccessful provider request. The error omits the submitted token.
 
+BigBlueButton can report failure with HTTP 200. Rust issues a join link only after a successful
+HTTP response with a single XML `response/returncode` of `SUCCESS`. It rejects create responses
+larger than 256 KiB. The meeting tests use a local provider.
+
+Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
+complete Unicode scalar. Stroke widths must fit the schema after conversion from protobuf to JSON.
+The space tests cover both boundaries.
+
 | Query | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | `joinSpaceQuery`, `leaveSpaceQuery`, `spaceStateQuery` (main levée, parole, sondages, Q&R, `setKind`) | `validé` | specs J2, `space.rs` | `startRecording`/`stopRecording` : J3c |
@@ -204,6 +212,10 @@ Player storage requires Redis permission to run `EVAL`. Each player write uses a
 
 ### Editor reconnects and property hooks
 
+Custom entity uploads and edits validate collision grids before writing assets or broadcasting
+commands. When another map has already removed a shared prefab, only an editor may remove the
+remaining instances. The two-map test in `tests/bots/map_edits.rs` also checks guest refusal.
+
 A reconnect replays the commands after the client's last known edit, including asset uploads that
 leave the WAM unchanged. The queue expires commands after 30 seconds, including in idle rooms.
 Resource hooks can update a property only when the returned ID matches the original. Authenticated
@@ -246,6 +258,10 @@ SeaweedFS 4.59 on loopback accepted PUT, GET, copy, move and delete with literal
 S3 lists exclude keys whose normalized form would address a different object. For example, a legacy `world//a.tmj` stays untouched when the server replaces `world/a.tmj`. A missing copy or move source returns 404 on disk and S3.
 
 ### LiveKit signaling and recording
+
+Recording discovery strips the owner prefix before parsing filenames. The S3 fixture in
+`tests/bots/s3_maps.rs` covers owner IDs containing filename markers, thumbnail order and
+deletion with a second owner's recording at the same timestamp.
 
 Normal microphone recording finalization waits 30 seconds for LiveKit file timings. Shutdown skips
 this delay for pending and newly closing meetings. The process waits for manifest uploads alongside
