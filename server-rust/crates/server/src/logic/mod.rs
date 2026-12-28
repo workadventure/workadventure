@@ -145,12 +145,22 @@ impl Logic {
         let Some(id) = id.filter(|_| update != DetailsUpdate::default()) else {
             return self.to_room(room).await;
         };
-        // Queue independently, then wait for every destination to preserve session order.
-        let sends = self.spaces.values().filter_map(JoinAttempts::handle).map(|space| {
-            let (id, update) = (&id, &update);
+        let spaces = self.spaces.values().filter_map(JoinAttempts::handle);
+        self.publish(room, spaces, || SpaceCmd::Details { id: id.clone(), update: update.clone() }).await;
+    }
+
+    // Queue independently, then wait for every destination to preserve session order.
+    async fn publish(
+        &self,
+        room: RoomCmd,
+        spaces: impl Iterator<Item = space_actor::SpaceHandle>,
+        command: impl Fn() -> SpaceCmd,
+    ) {
+        let sends = spaces.map(|space| {
+            let command = &command;
             async move {
                 if let Ok(slot) = space.reserve().await {
-                    slot.send(SpaceCmd::Details { id: id.clone(), update: update.clone() });
+                    slot.send(command());
                 }
             }
         });
@@ -444,11 +454,12 @@ impl Logic {
         self.query_tasks.shutdown().await;
         self.chat_areas.take();
         let session = self.parts_session.clone();
-        self.to_room(RoomCmd::Leave { session: session.clone() }).await;
-        if let Some(id) = session.space_user_id() {
-            for space in self.spaces.drain().filter_map(|(_, m)| m.take_handle()) {
-                let _ = space.send(SpaceCmd::Leave { session: session.clone(), id: id.clone(), query_id: None }).await;
-            }
-        }
+        let leave = RoomCmd::Leave { session: session.clone() };
+        let Some(id) = session.space_user_id() else {
+            return self.to_room(leave).await;
+        };
+        let spaces = std::mem::take(&mut self.spaces).into_values().filter_map(JoinAttempts::take_handle);
+        self.publish(leave, spaces, || SpaceCmd::Leave { session: session.clone(), id: id.clone(), query_id: None })
+            .await;
     }
 }

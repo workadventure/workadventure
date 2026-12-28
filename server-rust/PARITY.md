@@ -576,6 +576,10 @@ A fresh connection that reuses a connection ID owns future resumes. A displaced
 transport stays usable until disconnect. Once disconnected it releases the session
 without waiting for the retention timer, even if displacement came after detach.
 
+When a session ends, it queues leave commands concurrently for the room and all
+spaces, including pending joins. Cleanup waits for all open queues. See
+`disconnect_queues_all_space_leaves_before_any_busy_space_recovers`.
+
 On shutdown, readiness and new WebSocket upgrades return 503 while reachable.
 All listeners stop accepting connections together. Outstanding HTTP requests share
 the drain deadline with map writes, recording, analytics, telemetry and Redis.

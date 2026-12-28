@@ -6,6 +6,56 @@ use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
 #[tokio::test]
+async fn disconnect_queues_all_space_leaves_before_any_busy_space_recovers() {
+    use pb::client_to_server_message::Message as M;
+    use wa_server::space_actor::SpaceCmd;
+
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let room = "http://play.test/disconnect";
+    let (mut alice, _inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut observer) = bot(&server, room, "Bob", 200, 100).await;
+    let user = alice.user_id;
+    let space_id = alice.space_user_id();
+    let mut mailboxes = Vec::new();
+    for name in ["stage", "lobby"] {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let handle = state.spaces.get_or_spawn(&format!("http://play.test.{name}"), || tx);
+        let query = alice.join_space(name, &[]).await.unwrap();
+        mailboxes.push((handle, rx, query));
+    }
+
+    // Confirm both joins have been queued before closing the transport.
+    alice
+        .send(M::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            outline_color: Some(123),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    observer
+        .expect(WAIT, |m| {
+            matches!(m, Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(u)) if u.user_id == user).then_some(())
+        })
+        .await
+        .unwrap();
+    alice.close().await;
+    observer
+        .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::UserLeftMessage(u)) if u.user_id == user).then_some(()))
+        .await
+        .unwrap();
+
+    // Don't yield between reads. Each freed slot must already have a waiting sender.
+    for (handle, rx, query) in &mut mailboxes {
+        assert!(matches!(rx.try_recv(), Ok(SpaceCmd::Join { query_id, .. }) if query_id == *query));
+        assert_eq!(handle.capacity(), 0, "leave was not queued");
+    }
+    for (_, mut rx, _) in mailboxes {
+        let leave = tokio::time::timeout(WAIT, rx.recv()).await.unwrap();
+        assert!(matches!(leave, Some(SpaceCmd::Leave { id, query_id: None, .. }) if id == space_id));
+    }
+}
+
+#[tokio::test]
 async fn busy_spaces_do_not_delay_room_details_or_receive_empty_updates() {
     use wa_proto::messages::client_to_server_message::Message as M;
     use wa_server::space_actor::SpaceCmd;
