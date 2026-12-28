@@ -104,6 +104,36 @@ pub(super) async fn local_world_rooms(
     Ok(rooms.collect())
 }
 
+/// Read tasks can release their session slot as soon as the client aborts.
+/// Space membership and state changes have their own cancellation protocol.
+fn is_cancellable_read(query: &pb::query_message::Query) -> bool {
+    use pb::query_message::Query as Q;
+    match query {
+        Q::RoomsFromSameWorldQuery(_)
+        | Q::RoomTagsQuery(_)
+        | Q::SearchTagsQuery(_)
+        | Q::ChatMembersQuery(_)
+        | Q::SearchMemberQuery(_)
+        | Q::GetMemberQuery(_)
+        | Q::BanIpPreviewQuery(_)
+        | Q::GetRecordingsQuery(_)
+        | Q::GetRecordingThumbnailsQuery(_)
+        | Q::GetSignedUrlQuery(_)
+        | Q::EmbeddableWebsiteQuery(_)
+        | Q::MapStorageJwtQuery(_)
+        | Q::IceServersQuery(_)
+        | Q::JitsiJwtQuery(_) => true,
+        Q::JoinBbbMeetingQuery(_)
+        | Q::DeleteRecordingQuery(_)
+        | Q::OauthRefreshTokenQuery(_)
+        | Q::JoinSpaceQuery(_)
+        | Q::LeaveSpaceQuery(_)
+        | Q::SpaceStateQuery(_)
+        | Q::EnterChatRoomAreaQuery(_)
+        | Q::SendEventQuery(_) => false,
+    }
+}
+
 impl Logic {
     fn spawn_answer(
         &mut self,
@@ -131,23 +161,7 @@ impl Logic {
             session.push(wire::answer_error(id, "Empty query"));
             return;
         };
-        // Only read queries can be abandoned. A timeout must not interrupt an OAuth
-        // refresh, meeting creation or recording deletion already in progress.
-        let cancellable = matches!(
-            q,
-            Q::RoomsFromSameWorldQuery(_)
-                | Q::RoomTagsQuery(_)
-                | Q::SearchTagsQuery(_)
-                | Q::ChatMembersQuery(_)
-                | Q::SearchMemberQuery(_)
-                | Q::GetMemberQuery(_)
-                | Q::BanIpPreviewQuery(_)
-                | Q::GetRecordingsQuery(_)
-                | Q::GetRecordingThumbnailsQuery(_)
-                | Q::GetSignedUrlQuery(_)
-                | Q::EmbeddableWebsiteQuery(_)
-                | Q::MapStorageJwtQuery(_)
-        );
+        let cancellable = is_cancellable_read(&q);
         let admin = self.app.admin.as_ref().filter(|a| crate::admin_queries::handles(&q, a));
         if let Some(admin) = admin.cloned() {
             if matches!(q, Q::IceServersQuery(_)) && session.user_id().is_none() {
@@ -396,6 +410,24 @@ impl Logic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn abort_releases_meeting_lookups_but_keeps_pending_writes() {
+        use pb::query_message::Query as Q;
+        for (query, cancelled) in [
+            (Q::JitsiJwtQuery(Default::default()), true),
+            (Q::IceServersQuery(Default::default()), true),
+            (Q::JoinBbbMeetingQuery(Default::default()), false),
+            (Q::OauthRefreshTokenQuery(Default::default()), false),
+            (Q::DeleteRecordingQuery(Default::default()), false),
+        ] {
+            let mut tasks = QueryTasks::default();
+            assert!(tasks.spawn(is_cancellable_read(&query).then_some(1), std::future::pending()));
+            tasks.abort(1);
+            assert_eq!(tasks.active.is_empty(), cancelled, "{query:?}");
+            tasks.shutdown().await;
+        }
+    }
 
     #[tokio::test]
     async fn query_task_limit_tracks_pending_work_and_reaps_completions() {

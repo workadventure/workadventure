@@ -15,6 +15,7 @@ use crate::harness::{WAIT, answer_to, bot, bot_with_ids, start_with};
 const LOBBY: &str = "http://play.test/@/acme/world/lobby";
 const STAGE: &str = "http://play.test/@/acme/world/stage";
 const HALL: &str = "http://play.test/@/acme/world/hall";
+const SLOW_ICE: &str = "http://play.test/@/acme/world/slow-ice";
 const SEARCH: &str = "ação + @team&role=guest";
 
 async fn admin(
@@ -468,6 +469,7 @@ async fn ice_server(capabilities: Value) -> (String, tokio::sync::mpsc::Unbounde
                 return Err(StatusCode::UNAUTHORIZED);
             }
             Ok(Json(match room.as_str() {
+                SLOW_ICE => std::future::pending().await,
                 HALL => return Err(StatusCode::SERVICE_UNAVAILABLE),
                 STAGE => json!([{"urls":["turn:relay.test"],"username":null}]),
                 "http://play.test/invalid" => json!([{"urls":[],"credentialType":"invalid"}]),
@@ -502,6 +504,30 @@ async fn ice_server(capabilities: Value) -> (String, tokio::sync::mpsc::Unbounde
 
 fn ice_query() -> Q {
     Q::IceServersQuery(pb::IceServersQuery {})
+}
+
+#[tokio::test]
+async fn aborting_an_ice_lookup_releases_one_slot_for_other_room_queries() {
+    let (server, mut calls) = ice_server(json!({"api/ice-servers":"v1"})).await;
+    let (mut client, mut inbox) = bot(&server, SLOW_ICE, "Bob", 100, 100).await;
+    let id = client.query(ice_query()).await.unwrap();
+    for _ in 1..32 {
+        client.query(ice_query()).await.unwrap();
+    }
+    tokio::time::timeout(WAIT, async {
+        for _ in 0..32 {
+            assert_eq!(calls.recv().await.as_deref(), Some(SLOW_ICE));
+        }
+    })
+    .await
+    .unwrap();
+    let member = || Q::GetMemberQuery(pb::GetMemberQuery { uuid: "one".into() });
+    assert!(matches!(ask(&mut client, &mut inbox, member()).await,
+        Answer::Error(e) if e.message == "Too many concurrent queries"));
+    client.send(pb::client_to_server_message::Message::AbortQueryMessage(pb::AbortQueryMessage { id })).await.unwrap();
+    let answer = ask(&mut client, &mut inbox, member()).await;
+    assert!(matches!(answer, Answer::GetMemberAnswer(_)), "{answer:?}");
+    client.close().await;
 }
 
 #[tokio::test]
