@@ -10,6 +10,7 @@ import {
 } from "@workadventure/messages";
 import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
+import * as environment from "../src/Enum/EnvironmentVariable";
 import type { ConnectCallback, DisconnectCallback } from "../src/Model/GameRoom";
 import { GameRoom } from "../src/Model/GameRoom";
 import { Point } from "../src/Model/Websocket/MessageUserPosition";
@@ -111,6 +112,19 @@ function createWorld(): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    it.each([0, 1, 2])("respects MAX_PER_GROUP=%i when forming the first pair", async (capacity) => {
+        const limit = vi.spyOn(environment, "MAX_PER_GROUP", "get").mockReturnValue(capacity);
+        try {
+            const world = await createWorld();
+            const a = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));
+            const b = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 101, 100));
+            expect(a.group !== undefined).toBe(capacity === 2);
+            expect(b.group).toBe(a.group);
+        } finally {
+            limit.mockRestore();
+        }
+    });
+
     it("should connect user1 and user2", async () => {
         let connectCalledNumber = 0;
         const connect: ConnectCallback = (user: User, group: Group): void => {

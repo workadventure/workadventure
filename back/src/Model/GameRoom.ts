@@ -33,6 +33,7 @@ import {
     INTERNAL_MAP_STORAGE_URL,
     JITSI_ISS,
     JITSI_URL,
+    MAX_PER_GROUP,
     PUBLIC_MAP_STORAGE_PREFIX,
     PUBLIC_MAP_STORAGE_URL,
     SECRET_JITSI_KEY,
@@ -438,22 +439,17 @@ export class GameRoom implements BrothersFinder {
     }
 
     private updateUserGroup(user: User): void {
-        if (user.silent) {
+        if (MAX_PER_GROUP < 2 || user.silent) {
             return;
         }
 
         const group = user.group;
-        const closestItem: User | Group | null = this.searchClosestAvailableUserOrGroup(user);
-
         if (group === undefined) {
-            // If the user is not part of a group:
-            //  should he join a group?
-
-            // If the user is moving, don't try to join
             if (user.getPosition().moving) {
                 return;
             }
 
+            const closestItem = this.searchClosestAvailableUserOrGroup(user);
             if (closestItem !== null) {
                 if (closestItem instanceof Group) {
                     // Let's join the group!

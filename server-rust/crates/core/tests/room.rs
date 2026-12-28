@@ -506,6 +506,20 @@ fn a_third_player_joins_the_existing_bubble() {
 }
 
 #[test]
+fn the_first_pair_obeys_the_bubble_capacity() {
+    for max_per_group in [0, 1, 2] {
+        let mut room = Room::new("r", RoomConfig { max_per_group, ..RoomConfig::default() }, Box::new(FixedClock));
+        let mut log = Log::default();
+        let a = join(&mut room, &mut log, "a", at(100, 100));
+        let b = join(&mut room, &mut log, "b", at(101, 100));
+        let expected = usize::from(max_per_group == 2);
+        assert_eq!(room.group_count(), expected, "capacity {max_per_group}");
+        assert_eq!(room.user(a).unwrap().group, room.user(b).unwrap().group);
+        assert_eq!(log.0.iter().filter(|(_, event)| event.starts_with("joinSpace ")).count(), 2 * expected);
+    }
+}
+
+#[test]
 fn a_full_bubble_lets_nobody_in() {
     let mut room = Room::new("r", RoomConfig { max_per_group: 2, ..RoomConfig::default() }, Box::new(FixedClock));
     let mut log = Log::default();

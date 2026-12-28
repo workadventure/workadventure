@@ -71,7 +71,7 @@ impl Room {
 
     /// GameRoom.updateUserGroup.
     pub(super) fn update_user_group(&mut self, id: UserId, sink: &mut impl Sink) {
-        if self.silent(id) {
+        if self.config.max_per_group < 2 || self.silent(id) {
             return;
         }
         match self.users[&id].group {
