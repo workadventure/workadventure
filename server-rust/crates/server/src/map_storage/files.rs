@@ -110,7 +110,7 @@ pub(super) async fn any(State(state): State<AppState>, request: Request) -> Resp
         }
         // `GET *.wam` has its own route, which keeps `+` (proxyFiles turns it into a space).
         Method::GET | Method::HEAD | Method::POST => {
-            let response = read::serve(&state, &scoped(&decoded), &raw, request.headers()).await;
+            let response = read::serve(&state, &scoped(&decoded), &raw, &method, request.headers()).await;
             if response.status() == StatusCode::NOT_FOUND
                 && matches!(method, Method::GET | Method::HEAD)
                 && let Some(ui) =
@@ -180,6 +180,67 @@ mod tests {
                 assert_eq!(any(State(state.clone()), request).await.status(), status);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn conditional_disk_assets_keep_validators_and_skip_ranges_for_unchanged_get_and_head() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        tokio::fs::write(dir.join("tile.png"), b"first").await.unwrap();
+        let state = test_state(&[
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+            ("PATH_PREFIX", "/storage"),
+            ("CACHE_CONTROL", "no-cache"),
+        ]);
+        let router = crate::map_storage::router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/storage/tile.png", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let http = reqwest::Client::new();
+        let original = http.get(&url).send().await.unwrap();
+        assert_eq!(original.status(), StatusCode::OK);
+        let etag = original.headers()[header::ETAG].to_str().unwrap();
+        let modified = original.headers()[header::LAST_MODIFIED].to_str().unwrap();
+        let partial = http.head(&url).header(header::RANGE, "bytes=1-3").send().await.unwrap();
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(partial.headers()[header::CONTENT_LENGTH], "3");
+        assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 1-3/5");
+        assert!(partial.bytes().await.unwrap().is_empty());
+        let strong = etag.strip_prefix("W/").unwrap();
+        for request in [
+            http.get(&url).header(header::IF_NONE_MATCH, etag).header(header::RANGE, "bytes=1-3"),
+            http.head(&url).header(header::IF_NONE_MATCH, format!(r#"W/"other", {strong}"#)),
+            http.get(&url).header(header::IF_NONE_MATCH, "*"),
+            http.get(&url).header(header::IF_MODIFIED_SINCE, modified),
+            http.head(&url).header(header::IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT"),
+        ] {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(response.headers()[header::ETAG], etag);
+            assert_eq!(response.headers()[header::LAST_MODIFIED], modified);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+            assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+            assert!(response.bytes().await.unwrap().is_empty());
+        }
+
+        for request in [
+            http.get(&url).header(header::IF_NONE_MATCH, r#""stale""#).header(header::IF_MODIFIED_SINCE, modified),
+            http.get(&url).header(header::IF_NONE_MATCH, r#""old,*,tag""#),
+            http.get(&url).header(header::IF_MODIFIED_SINCE, "Thu, 01 Jan 1970 00:00:00 GMT"),
+            http.get(&url).header(header::IF_MODIFIED_SINCE, "not a date"),
+            http.post(&url).header(header::IF_NONE_MATCH, etag),
+        ] {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.bytes().await.unwrap(), "first");
+        }
+        tokio::fs::write(dir.join("tile.png"), b"second").await.unwrap();
+        let replaced = http.get(&url).header(header::IF_NONE_MATCH, etag).send().await.unwrap();
+        assert_eq!(replaced.status(), StatusCode::OK);
+        assert_ne!(replaced.headers()[header::ETAG], etag);
+        assert_eq!(replaced.bytes().await.unwrap(), "second");
+        server.abort();
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[tokio::test]

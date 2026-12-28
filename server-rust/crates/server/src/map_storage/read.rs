@@ -5,7 +5,7 @@ use aws_sdk_s3::operation::get_object::GetObjectOutput;
 use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::stream;
 use serde_json::{Value, json};
@@ -110,25 +110,20 @@ fn requested_range<'a>(headers: &'a HeaderMap, last_modified: Option<&HeaderValu
     Some(range)
 }
 
-fn read_selected(
-    reader: &mut (impl Read + Seek),
-    range: Ranged,
-    len: usize,
-) -> std::io::Result<(StatusCode, Vec<u8>, Option<String>)> {
+fn read_selected(reader: &mut (impl Read + Seek), range: Ranged, len: usize) -> std::io::Result<Vec<u8>> {
     match range {
         Ranged::Whole => {
             let mut body = Vec::with_capacity(len);
             reader.read_to_end(&mut body)?;
-            Ok((StatusCode::OK, body, None))
+            Ok(body)
         }
         Ranged::Part(start, end) => {
-            let count = end - start + 1;
-            reader.seek(SeekFrom::Start(u64::try_from(start).unwrap_or(u64::MAX)))?;
-            let mut body = vec![0; count];
+            reader.seek(SeekFrom::Start(start as u64))?;
+            let mut body = vec![0; end - start + 1];
             reader.read_exact(&mut body)?;
-            Ok((StatusCode::PARTIAL_CONTENT, body, Some(format!("bytes {start}-{end}/{len}"))))
+            Ok(body)
         }
-        Ranged::Unsatisfiable => Ok((StatusCode::RANGE_NOT_SATISFIABLE, Vec::new(), Some(format!("bytes */{len}")))),
+        Ranged::Unsatisfiable => Ok(Vec::new()),
     }
 }
 
@@ -197,7 +192,23 @@ fn object_response(path: &str, tags: Option<&str>, object: GetObjectOutput, perm
     response
 }
 
-pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &HeaderMap) -> Response {
+/// If-None-Match takes precedence over If-Modified-Since, including when no tag matches.
+/// HTTP dates have second precision even when the filesystem records subsecond writes.
+fn disk_not_modified(headers: &HeaderMap, etag: Option<&HeaderValue>, modified: Option<std::time::SystemTime>) -> bool {
+    if headers.contains_key(header::IF_NONE_MATCH) {
+        let current = etag.and_then(|v| v.to_str().ok()).map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
+        return request_tags(headers)
+            .is_some_and(|tags| tags == "*" || tags.split(',').map(str::trim).any(|tag| Some(tag) == current));
+    }
+    let dates = headers.get_all(header::IF_MODIFIED_SINCE);
+    let mut values = dates.iter();
+    let Some(date) = values.next().and_then(|v| v.to_str().ok()) else { return false };
+    values.next().is_none()
+        && DateTime::from_str(date, DateTimeFormat::HttpDate)
+            .is_ok_and(|since| modified.is_some_and(|time| DateTime::from(time).secs() <= since.secs()))
+}
+
+pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Method, headers: &HeaderMap) -> Response {
     if path.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
@@ -254,18 +265,9 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
         .map(|time| DateTime::from_secs(DateTime::from(time).secs()))
         .and_then(|time| time.fmt(DateTimeFormat::HttpDate).ok())
         .and_then(|date| HeaderValue::from_str(&date).ok());
-    let range = requested_range(headers, last_modified.as_ref()).map_or(Ranged::Whole, |r| byte_range(r, len));
-    let mut file = file.into_std().await;
-    let read = tokio::task::spawn_blocking(move || read_selected(&mut file, range, len)).await;
-    let Ok(Ok((status, body, content_range))) = read else { return not_found() };
-    let mut response = Response::new(Body::from(body));
-    *response.status_mut() = status;
+    let mut response = Response::new(Body::empty());
     let h = response.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(path)));
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    if let Some(v) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
-        h.insert(header::CONTENT_RANGE, v);
-    }
     if let Ok(v) = HeaderValue::from_str(&cache) {
         h.insert(header::CACHE_CONTROL, v);
     }
@@ -275,6 +277,31 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, headers: &Hea
     if let Some(value) = last_modified {
         h.insert(header::LAST_MODIFIED, value);
     }
+    if matches!(*method, Method::GET | Method::HEAD) && disk_not_modified(headers, h.get(header::ETAG), modified) {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        return response;
+    }
+    let range = requested_range(headers, h.get(header::LAST_MODIFIED)).map_or(Ranged::Whole, |r| byte_range(r, len));
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(path)));
+    let (status, size, content_range) = match range {
+        Ranged::Whole => (StatusCode::OK, len, None),
+        Ranged::Part(start, end) => {
+            (StatusCode::PARTIAL_CONTENT, end - start + 1, Some(format!("bytes {start}-{end}/{len}")))
+        }
+        Ranged::Unsatisfiable => (StatusCode::RANGE_NOT_SATISFIABLE, 0, Some(format!("bytes */{len}"))),
+    };
+    if let Some(value) = content_range.and_then(|r| HeaderValue::from_str(&r).ok()) {
+        h.insert(header::CONTENT_RANGE, value);
+    }
+    if method == Method::HEAD {
+        h.insert(header::CONTENT_LENGTH, HeaderValue::from(size as u64));
+    } else if range != Ranged::Unsatisfiable {
+        let mut file = file.into_std().await;
+        let read = tokio::task::spawn_blocking(move || read_selected(&mut file, range, len)).await;
+        let Ok(Ok(body)) = read else { return not_found() };
+        *response.body_mut() = Body::from(body);
+    }
+    *response.status_mut() = status;
     response
 }
 
@@ -373,7 +400,7 @@ pub(in crate::map_storage) async fn private_file(
             if !read_tags.is_empty() && !read_tags.iter().any(|t| tags.contains(&t.as_str())) {
                 return refused(StatusCode::FORBIDDEN, "You are not allowed to access this file");
             }
-            return serve(&state, &format!("{dir}{path}"), &raw, request.headers()).await;
+            return serve(&state, &format!("{dir}{path}"), &raw, request.method(), request.headers()).await;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -454,7 +481,7 @@ mod tests {
         .collect();
         let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
         let path = "/image-12345678.png";
-        let response = serve(&state, path, path, &HeaderMap::new()).await;
+        let response = serve(&state, path, path, &Method::GET, &HeaderMap::new()).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let response = maps(State(state), HeaderMap::new()).await;
@@ -524,7 +551,7 @@ mod tests {
         let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
         let path = "clip.mp4";
         let mut headers = HeaderMap::new();
-        let response = serve(&state, path, path, &headers).await;
+        let response = serve(&state, path, path, &Method::GET, &headers).await;
         let current = response.headers()[header::LAST_MODIFIED].clone();
         let weak = response.headers()[header::ETAG].clone();
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=2-6"));
@@ -532,7 +559,7 @@ mod tests {
         headers.insert(header::IF_RANGE, current);
         assert_eq!(requested_range(&headers, None), None);
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=4-6,2-3"));
-        let partial = serve(&state, path, path, &headers).await;
+        let partial = serve(&state, path, path, &Method::GET, &headers).await;
         assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 2-6/10");
         assert_eq!(axum::body::to_bytes(partial.into_body(), 10).await.unwrap(), "23456");
@@ -543,13 +570,13 @@ mod tests {
             HeaderValue::from_static("unknown"),
         ] {
             headers.insert(header::IF_RANGE, validator);
-            let whole = serve(&state, path, path, &headers).await;
+            let whole = serve(&state, path, path, &Method::GET, &headers).await;
             assert_eq!(whole.status(), StatusCode::OK);
             assert!(!whole.headers().contains_key(header::CONTENT_RANGE));
             assert_eq!(axum::body::to_bytes(whole.into_body(), 10).await.unwrap(), "0123456789");
         }
         headers.insert(header::RANGE, HeaderValue::from_static("bytes=999-"));
-        assert_eq!(serve(&state, path, path, &headers).await.status(), StatusCode::OK);
+        assert_eq!(serve(&state, path, path, &Method::GET, &headers).await.status(), StatusCode::OK);
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
@@ -588,10 +615,8 @@ mod tests {
     #[test]
     fn range_reads_only_the_requested_bytes() {
         let mut reader = CountingReader { inner: std::io::Cursor::new(b"0123456789".to_vec()), bytes_read: 0 };
-        let (status, body, content_range) = read_selected(&mut reader, Ranged::Part(2, 4), 10).unwrap();
-        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        let body = read_selected(&mut reader, Ranged::Part(2, 4), 10).unwrap();
         assert_eq!(body, b"234");
-        assert_eq!(content_range.as_deref(), Some("bytes 2-4/10"));
         assert_eq!(reader.bytes_read, 3);
     }
 
@@ -633,6 +658,7 @@ mod tests {
             &state,
             "/img-123e4567-e89b-12d3-a456-426614174000.png",
             "/img-123e4567-e89b-12d3-a456-426614174000.png",
+            &Method::GET,
             &HeaderMap::new(),
         )
         .await;
