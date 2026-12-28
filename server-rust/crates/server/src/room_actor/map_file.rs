@@ -118,20 +118,27 @@ fn echo_stored_area(wam: &Wam, update: &mut pb::ModifyAreaMessage) {
 }
 
 impl MapFile {
-    pub(super) async fn open(
-        storage: Arc<Storage>,
-        map_ref: crate::map_storage::MapRef,
-        dir: String,
-        hooks: resource_url::ResourceUrl,
-    ) -> Self {
+    pub(super) async fn open(app: &AppState, map_ref: crate::map_storage::MapRef, details: &serde_json::Value) -> Self {
+        let wam_url = details["wamUrl"].as_str().unwrap_or_default();
+        let dir = crate::map_storage::world_folder(&app.config, wam_url);
+        let domain = reqwest::Url::parse(wam_url).ok().and_then(|url| {
+            let host = url.host_str()?;
+            Some(url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")))
+        });
+        let storage = app.storage.clone();
+        let hooks = resource_url::ResourceUrl::new(app.clone());
         let crate::map_storage::MapRef { path: rel, lock } = map_ref;
         let (saves, mut pending) = tokio::sync::watch::channel(None::<(u64, u64, Vec<u8>)>);
-        let (store, path) = (storage.clone(), rel.clone());
+        let (app, path) = (app.clone(), rel.clone());
         // Writes the newest version only; ends after the last one once the room is gone.
         tokio::spawn(async move {
             while pending.changed().await.is_ok() {
                 let Some((generation, revision, bytes)) = pending.borrow_and_update().clone() else { continue };
-                store.save(&path, generation, revision, bytes).await;
+                if app.storage.save(&path, generation, revision, bytes).await
+                    && let Some(domain) = &domain
+                {
+                    crate::map_storage::web_hook(&app, domain, Some(&path));
+                }
             }
         });
         // A room for this URL that is still ending gives it back first.
@@ -509,6 +516,12 @@ impl MapFile {
                 echo_stored_area(wam, update);
             }
             self.revision = claim.revision();
+            if matches!(
+                command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
+                Some(M::ModifiyWamMetadataMessage(_) | M::ModifyEntityMessage(_))
+            ) {
+                claim.mark_listing_change();
+            }
             claim.commit();
             self.saves.send_replace(Some((self.generation, self.revision, wam.to_json())));
         }

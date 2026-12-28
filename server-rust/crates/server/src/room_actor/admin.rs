@@ -178,17 +178,12 @@ impl RoomActor {
         } else {
             let old_map = self.map.take();
             if let Some(map_ref) = next {
-                let dir = details["wamUrl"]
-                    .as_str()
-                    .map(|url| crate::map_storage::world_folder(&self.app.config, url))
-                    .unwrap_or_default();
                 let app = self.app.clone();
                 self.refresh_task = Some(tokio::spawn(async move {
                     if let Some(mut old) = old_map {
                         old.drain().await;
                     }
-                    let map =
-                        MapFile::open(app.storage.clone(), map_ref, dir, resource_url::ResourceUrl::new(app)).await;
+                    let map = MapFile::open(&app, map_ref, &details).await;
                     RefreshStep::MapOpened { epoch, details, map: Box::new(map) }
                 }));
             } else {

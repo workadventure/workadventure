@@ -8,6 +8,8 @@ pub(super) struct RevisionState {
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
+    /// Newest edit affecting the map list. A later save may include several edits.
+    pub(super) listing_revision: Option<u64>,
 }
 
 #[derive(Default)]
@@ -29,6 +31,15 @@ pub(crate) struct RevisionClaim {
 impl RevisionClaim {
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub(crate) fn mark_listing_change(&self) {
+        let mut versions = self.storage.versions.lock();
+        if versions.generations.get(&self.rel).copied().unwrap_or(0) == self.generation
+            && let Some(state) = versions.revisions.get_mut(&self.rel)
+        {
+            state.listing_revision = Some(self.revision);
+        }
     }
 
     pub(crate) fn commit(mut self) {

@@ -18,6 +18,7 @@ use super::harness::{TILED_MAP, WAIT, start_with, zip_of};
 const WAM: &str = r#"{"version":"2.1.0","mapUrl":"./old.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{"name":"Old","description":"Old description","areasSearchable":3},"vendor":{"tags":["team"]}}"#;
 
 struct Fixture {
+    play: String,
     maps: String,
     dir: std::path::PathBuf,
     events: mpsc::UnboundedReceiver<Value>,
@@ -66,8 +67,10 @@ impl Fixture {
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, admin).await });
         let dir = std::env::temp_dir().join(format!("wa-map-admin-{}", uuid::Uuid::new_v4()));
-        let (_, maps) = start_with(&[
+        let (play, maps) = start_with(&[
             ("SECRET_KEY", "test"),
+            ("ENABLE_MAP_EDITOR", "true"),
+            ("PUBLIC_MAP_STORAGE_URL", "https://tenant.test:8443"),
             ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
             ("ENABLE_BEARER_AUTHENTICATION", "true"),
             ("AUTHENTICATION_TOKEN", "local"),
@@ -77,7 +80,7 @@ impl Fixture {
             ("WAM_TEMPLATE_URL", &format!("{base}/template")),
         ])
         .await;
-        Self { maps, dir, events, templates }
+        Self { play, maps, dir, events, templates }
     }
 
     async fn event(&mut self) -> Value {
@@ -156,4 +159,22 @@ async fn only_a_new_map_requires_the_admin_template_and_a_failed_fetch_preserves
     assert_eq!(fixture.upload(&[("other.tmj", TILED_MAP)]).await, 500);
     assert_eq!(fixture.templates.load(Ordering::SeqCst), 2);
     assert_eq!(std::fs::read(file).unwrap(), content);
+}
+
+#[tokio::test]
+async fn an_editor_rename_notifies_the_admin_after_the_new_listing_is_readable() {
+    use super::harness::{bot, edit, edit_echo};
+    use wa_proto::messages::{ModifiyWamMetadataMessage, edit_map_message::Message};
+
+    let mut fixture = Fixture::start().await;
+    std::fs::create_dir_all(fixture.dir.join("maps")).unwrap();
+    std::fs::write(fixture.dir.join("maps/main.wam"), WAM).unwrap();
+    std::fs::write(fixture.dir.join("maps/old.tmj"), TILED_MAP).unwrap();
+    let (mut editor, mut inbox) = bot(&fixture.play, "http://play.test/~/maps/main.wam", "Alice", 100, 100).await;
+    let rename = ModifiyWamMetadataMessage { name: "Library".into(), ..Default::default() };
+    editor.send(edit("rename", Message::ModifiyWamMetadataMessage(rename))).await.unwrap();
+    inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "rename").map(|_| ())).await.unwrap();
+    assert_eq!(fixture.event().await, json!({"domain":"tenant.test:8443","action":"update","mapPath":"maps/main.wam"}));
+    let listing: Value = reqwest::get(format!("{}/maps", fixture.maps)).await.unwrap().json().await.unwrap();
+    assert_eq!(listing["maps"]["maps/main.wam"]["metadata"]["name"], "Library");
 }

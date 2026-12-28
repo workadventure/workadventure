@@ -474,15 +474,14 @@ struct RoomActor {
 
 async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app: AppState) {
     let room = room;
-    let (registry, storage) = (app.rooms.clone(), app.storage.clone());
+    let registry = app.rooms.clone();
     let url = room.url().to_owned();
     METRICS.nb_rooms.inc();
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
     let player_variable_scope = PlayerVariableScope::from_details(&app, &details);
-    let dir = details["wamUrl"].as_str().map(|u| crate::map_storage::world_folder(&app.config, u)).unwrap_or_default();
     let map = match room_map::map_ref(&app, &url, &details) {
-        Some(map) => Some(MapFile::open(storage.clone(), map, dir, resource_url::ResourceUrl::new(app.clone())).await),
+        Some(map) => Some(MapFile::open(&app, map, &details).await),
         None => None,
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
@@ -1051,10 +1050,9 @@ mod refresh_load_tests {
         let url = "http://play.test/~/maps/a.wam".to_owned();
         let room = Room::new(&url, app.room_config, Box::new(SystemClock));
         let map = MapFile::open(
-            app.storage.clone(),
+            &app,
             MapRef { path: "maps/a.wam".into(), lock: MapLock::Room(url.clone()) },
-            String::new(),
-            resource_url::ResourceUrl::new(app.clone()),
+            &serde_json::Value::Null,
         )
         .await;
         RoomActor {

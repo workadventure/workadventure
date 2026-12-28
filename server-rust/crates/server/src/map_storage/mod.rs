@@ -215,7 +215,8 @@ impl Storage {
     }
 
     /// Writes a claimed revision only if the file generation is unchanged and no newer claim superseded it.
-    pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: Vec<u8>) {
+    /// Returns true when this write made an editor change to the map list visible.
+    pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: Vec<u8>) -> bool {
         let _guard = self.write.lock().await;
         let key = rel.trim_start_matches('/').to_owned();
         let accepted = {
@@ -225,19 +226,24 @@ impl Storage {
             current_generation == generation && revision <= state.claimed && state.written < revision
         };
         if !accepted {
-            return;
+            return false;
         }
         let result = self.store(rel, bytes).await;
         {
             let mut versions = self.versions.lock();
             let state = versions.revisions.entry(key).or_default();
             match result {
-                Ok(()) => state.written = state.written.max(revision),
+                Ok(()) => {
+                    state.written = revision;
+                    state.listing_revision.take_if(|changed| *changed <= revision).is_some()
+                }
                 Err(error) => {
                     tracing::error!(%rel, error = %error, "could not save the WAM file");
                     if state.claimed == revision {
                         state.claimed = state.written;
+                        state.listing_revision = None;
                     }
+                    false
                 }
             }
         }
@@ -418,6 +424,7 @@ impl Storage {
             *versions.generations.get_mut(rel).expect("generation key exists") += 1;
             if let Some(state) = versions.revisions.get_mut(rel) {
                 state.claimed = state.written;
+                state.listing_revision = None;
             }
         }
         changed
@@ -536,7 +543,7 @@ async fn notify(state: &AppState, change: MapChange) {
 }
 
 /// MapListService sends one update per cache regeneration, or a map path for a WAM PUT/PATCH.
-fn web_hook(state: &AppState, domain: &str, map: Option<&str>) {
+pub(crate) fn web_hook(state: &AppState, domain: &str, map: Option<&str>) {
     let env = |k: &str| state.config.raw.get(k).filter(|v| !v.is_empty()).cloned();
     let Some(url) = env("WEB_HOOK_URL") else { return };
     if matches!(env("ENABLE_WEB_HOOK").as_deref(), Some("false" | "0")) {
@@ -811,8 +818,10 @@ mod tests {
         let storage = Arc::new(Storage::new(file));
         let key = "office.wam";
         let generation = storage.generation(key);
-        storage.claim(key, generation, 0).unwrap().commit();
-        storage.save(key, generation, 1, vec![]).await;
+        let edit = storage.claim(key, generation, 0).unwrap();
+        edit.mark_listing_change();
+        edit.commit();
+        assert!(!storage.save(key, generation, 1, vec![]).await);
         assert_eq!(storage.latest_revision(key), 0);
         let guard = storage.reserve_patch(key).unwrap();
         assert!(storage.claim(key, generation, 1).is_none());
@@ -834,20 +843,25 @@ mod tests {
         let second = storage.claim(rel, generation, revision_1).unwrap();
         let revision_2 = second.revision();
         second.commit();
-        storage.save(rel, generation, revision_2, b"v12".to_vec()).await;
-        storage.save(rel, generation, revision_1, b"v11".to_vec()).await;
+        // The later edit includes the rename. Its save emits one listing notification.
+        assert!(storage.save(rel, generation, revision_2, b"v12".to_vec()).await);
+        assert!(!storage.save(rel, generation, revision_1, b"v11".to_vec()).await);
         assert_eq!(read(), "v12");
         assert_eq!(storage.revision(rel), revision_2);
         // Files replaced over HTTP: a save from before is dropped, whatever its revision.
         storage.change_if(&["maps"], |_| (), |_| true).await;
-        storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await;
+        assert!(!storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await);
         assert_eq!(read(), "v12");
         let new_generation = storage.generation(rel);
         let third = storage.claim(rel, new_generation, revision_2).unwrap();
         let revision_3 = third.revision();
         third.commit();
-        storage.save(rel, new_generation, revision_3, b"v13".to_vec()).await;
+        assert!(!storage.save(rel, new_generation, revision_3, b"v13".to_vec()).await);
         assert_eq!(read(), "v13");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+        first.mark_listing_change();
+        let pending = storage.claim(rel, generation, revision_2).unwrap();
+        pending.mark_listing_change();
+        pending.commit();
