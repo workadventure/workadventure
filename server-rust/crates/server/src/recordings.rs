@@ -69,7 +69,7 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
         let Some(video) = files.video else { continue };
         let thumbs = by_sequence(files.frames);
         let poster = match thumbs.get(1).or(thumbs.first()) {
-            Some(t) => bucket.presigned_get(&t.key, 3600, None).await,
+            Some(t) => bucket.presigned_get(&t.key, 3600, None).await?,
             None => String::new(),
         };
         out.push(pb::Recording {
@@ -97,7 +97,7 @@ pub async fn thumbnails(config: &Config, uuid: &str, base: &str) -> Result<Vec<S
         (time == ts).then_some((number, object))
     });
     let picked = preview_frames(by_sequence(frames.collect()));
-    Ok(futures_util::future::join_all(picked.into_iter().map(|t| bucket.presigned_get(&t.key, 3600, None))).await)
+    futures_util::future::try_join_all(picked.into_iter().map(|t| bucket.presigned_get(&t.key, 3600, None))).await
 }
 
 fn preview_frames(mut frames: Vec<&Object>) -> Vec<&Object> {
@@ -140,7 +140,7 @@ pub async fn signed_url(config: &Config, uuid: &str, key: &str) -> Result<String
     }
     let bucket = Bucket::for_download(config).ok_or("Recording storage is not configured")?;
     let name = key.rsplit('/').next().unwrap_or(key);
-    Ok(bucket.presigned_get(key, 7200, Some(name)).await)
+    bucket.presigned_get(key, 7200, Some(name)).await
 }
 
 #[cfg(test)]

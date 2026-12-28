@@ -136,22 +136,20 @@ impl Bucket {
     }
 
     /// A presigned GET of `key`, valid `expires` seconds, on the public endpoint; `download` makes it an
-    /// attachment with that file name. Empty if it cannot be signed.
-    pub async fn presigned_get(&self, key: &str, expires: u64, download: Option<&str>) -> String {
+    /// attachment with that file name.
+    pub async fn presigned_get(&self, key: &str, expires: u64, download: Option<&str>) -> Result<String, String> {
         let mut get = self.public.get_object().bucket(&self.bucket).key(key);
         if let Some(name) = download {
             get = get
                 .response_content_disposition(format!("attachment; filename=\"{name}\""))
                 .response_content_type("application/octet-stream");
         }
-        let Ok(presigning) = PresigningConfig::expires_in(Duration::from_secs(expires)) else { return String::new() };
-        match get.presigned(presigning).await {
-            Ok(r) => r.uri().to_owned(),
-            Err(e) => {
-                tracing::error!(%key, error = %aws_sdk_s3::error::DisplayErrorContext(&e), "could not presign an S3 URL");
-                String::new()
-            }
-        }
+        let presigning = PresigningConfig::expires_in(Duration::from_secs(expires))
+            .map_err(|_| "Invalid recording URL expiration")?;
+        get.presigned(presigning)
+            .await
+            .map(|request| request.uri().to_owned())
+            .map_err(|_| "Could not sign recording URL".to_owned())
     }
 }
 
@@ -240,11 +238,12 @@ mod tests {
         let b = Bucket::from_config(&config).unwrap();
         let url = b
             .presigned_get("u/recording-2026-10-17T09:15:11.mp4", 7200, Some("recording-2026-10-17T09:15:11.mp4"))
-            .await;
+            .await
+            .unwrap();
         assert!(url.starts_with("https://cdn.test/rec/u/recording-2026-10-17T09%3A15%3A11.mp4?"), "{url}");
         assert!(url.contains("X-Amz-Expires=7200") && url.contains("X-Amz-Signature="), "{url}");
         assert!(url.contains("response-content-disposition=attachment"), "{url}");
-        let poster = b.presigned_get("u/thumbnail-x_1.jpg", 3600, None).await;
+        let poster = b.presigned_get("u/thumbnail-x_1.jpg", 3600, None).await.unwrap();
         assert!(!poster.contains("response-content-disposition"), "{poster}");
     }
 }

@@ -352,18 +352,13 @@ async fn serve_bucket() -> (String, Bucket) {
     (endpoint, bucket)
 }
 
-#[tokio::test]
-async fn recording_keys_are_parsed_relative_to_their_owner() {
-    use wa_server::{
-        config::{Config, Env},
-        recordings,
-    };
-    let (endpoint, bucket) = serve_bucket().await;
-    let config = Config::load(Env::new(
+fn recording_config(endpoint: &str) -> wa_server::config::Config {
+    use wa_server::config::{Config, Env};
+    Config::load(Env::new(
         [
             ("SECRET_KEY", "test"),
             ("LIVEKIT_RECORDING_S3_BUCKET", "maps"),
-            ("LIVEKIT_RECORDING_S3_ENDPOINT", &endpoint),
+            ("LIVEKIT_RECORDING_S3_ENDPOINT", endpoint),
             ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
             ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
             ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
@@ -372,7 +367,41 @@ async fn recording_keys_are_parsed_relative_to_their_owner() {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect(),
     ))
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn recording_signing_errors_reach_callers_without_breaking_storage() {
+    use wa_server::recordings;
+
+    let (endpoint, bucket) = serve_bucket().await;
+    let mut config = recording_config(&endpoint);
+    config.raw.insert("LIVEKIT_RECORDING_S3_CDN_ENDPOINT".into(), "https://[invalid".into());
+    let user = "owner";
+    let time = "2026-10-17T09:15:11";
+    let base = format!("recording-{time}");
+    let filename = format!("{base}.mp4");
+    let video = format!("{user}/{filename}");
+    bucket.lock().insert(video.clone(), vec![1]);
+    let list = recordings::list(&config, user).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].poster_url.is_empty());
+    assert!(recordings::thumbnails(&config, user, &base).await.unwrap().is_empty());
+    bucket.lock().insert(format!("{user}/thumbnail-{time}_1.jpg"), vec![2]);
+    let failure = "Could not sign recording URL";
+    assert_eq!(recordings::list(&config, user).await.unwrap_err(), failure);
+    assert_eq!(recordings::thumbnails(&config, user, &base).await.unwrap_err(), failure);
+    assert_eq!(recordings::signed_url(&config, user, &video).await.unwrap_err(), failure);
+    assert!(recordings::delete(&config, user, &filename).await);
+    assert!(bucket.lock().is_empty());
+}
+
+#[tokio::test]
+async fn recording_keys_are_parsed_relative_to_their_owner() {
+    use wa_server::recordings;
+
+    let (endpoint, bucket) = serve_bucket().await;
+    let config = recording_config(&endpoint);
     let user = "recording-team@example.org";
     let time = "2026-10-17T09:15:11";
     let filename = format!("recording-{time}.mp4");
