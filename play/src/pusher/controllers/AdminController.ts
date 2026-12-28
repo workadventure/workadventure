@@ -1,8 +1,8 @@
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
-import type { RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import Debug from "debug";
+import { liveRoomCounts } from "../services/LiveRooms";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
@@ -210,48 +210,7 @@ export class AdminController extends BaseHttpController {
     getRoomsList(): void {
         this.app.get("/rooms", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const roomClients = await apiClientRepository.getAllClients(this.GRPC_MAX_MESSAGE_SIZE);
-
-            const promises: Promise<RoomsList>[] = [];
-            for (const roomClient of roomClients) {
-                promises.push(
-                    new Promise<RoomsList>((resolve, reject) => {
-                        roomClient.getRooms(
-                            {},
-                            new Metadata(),
-                            {
-                                deadline: Date.now() + 1000,
-                            },
-                            (error, result) => {
-                                if (error) {
-                                    reject(error);
-                                } else {
-                                    resolve(result);
-                                }
-                            },
-                        );
-                    }),
-                );
-            }
-
-            // Note: this call will take at most 1 second because we won't wait more for all the promises to resolve.
-            const roomsListsResult = await Promise.allSettled(promises);
-
-            const rooms: Record<string, number> = {};
-
-            for (const roomsListResult of roomsListsResult) {
-                if (roomsListResult.status === "fulfilled") {
-                    for (const room of roomsListResult.value.roomDescription) {
-                        rooms[room.roomId] = room.nbUsers;
-                    }
-                } else {
-                    console.warn(
-                        "One back server did not respond within one second to the call to 'getRooms': ",
-                        roomsListResult.reason,
-                    );
-                }
-            }
-
+            const rooms = Object.fromEntries(await liveRoomCounts(this.GRPC_MAX_MESSAGE_SIZE));
             res.setHeader("Content-Type", "application/json").send(JSON.stringify(rooms));
             return;
         });

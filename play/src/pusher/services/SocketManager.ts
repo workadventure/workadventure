@@ -64,7 +64,13 @@ import type { BackConnection } from "../models/Websocket/SocketData";
 
 import type { GroupDescriptor, UserDescriptor, ZoneEventListener } from "../models/Zone";
 import type { AdminConnection, AdminSocketData } from "../models/Websocket/AdminSocketData";
-import { EMBEDDED_DOMAINS_WHITELIST, FRONT_URL, GRPC_MAX_MESSAGE_SIZE, SECRET_KEY } from "../enums/EnvironmentVariable";
+import {
+    ADMIN_API_URL,
+    EMBEDDED_DOMAINS_WHITELIST,
+    FRONT_URL,
+    GRPC_MAX_MESSAGE_SIZE,
+    SECRET_KEY,
+} from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
 import { Space } from "../models/Space";
 import { SpaceConnection } from "../models/SpaceConnection";
@@ -75,6 +81,7 @@ import { WS_CLOSE_CODE_SESSION_DESTROYED } from "../../common/WebSocketCloseCode
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
+import { localWorldTargets } from "./LiveRooms";
 import { adminService } from "./AdminService";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
@@ -1172,12 +1179,10 @@ export class SocketManager implements ZoneEventListener {
 
         if (playGlobalMessageEvent.broadcastToWorld) {
             const shortDescriptions = await adminService.getUrlRoomsFromSameWorld(clientRoomUrl, "en", [], true);
-            // The back identifies rooms by their absolute URL, but LocalAdmin lists map-storage rooms
-            // as relative paths ("/~/office.wam"). Resolve them against the sender's room, or the back
-            // finds no room and the message is silently dropped. Absolute URLs are left unchanged.
-            tabUrlRooms = shortDescriptions.map((shortDescription) =>
-                new URL(shortDescription.roomUrl, clientRoomUrl).toString(),
-            );
+            const listedRooms = shortDescriptions.map(({ roomUrl }) => new URL(roomUrl, clientRoomUrl).href);
+            tabUrlRooms = ADMIN_API_URL
+                ? listedRooms
+                : await localWorldTargets(clientRoomUrl, listedRooms, GRPC_MAX_MESSAGE_SIZE);
         } else {
             tabUrlRooms = [clientRoomUrl];
         }

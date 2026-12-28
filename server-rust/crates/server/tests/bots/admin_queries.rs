@@ -585,7 +585,7 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let wam = r#"{"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(dir.join("maps/room.tmj"), r#"{"properties":[]}"#).unwrap();
-    for name in ["stage", "lobby", "Lobby(2)"] {
+    for name in ["stage", "lobby", "Lobby(2)", "Team+1"] {
         std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
     }
     let (server, _) = start_with(&[
@@ -604,20 +604,26 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     let (_carol, mut literal) = bot(&server, "http://play.test/~/maps/Lobby(2).wam", "Carol", 100, 100).await;
     let (_dave, mut encoded) = bot(&server, "http://play.test/~/maps/Lobby%282%29.wam", "Dave", 100, 100).await;
     let (_eve, mut other) = bot(&server, "http://other.test/~/maps/Lobby(2).wam", "Eve", 100, 100).await;
+    let (_frank, mut plus) = bot(&server, "http://play.test/~/maps/Team+1.wam", "Frank", 100, 100).await;
+    let (_grace, mut space) = bot(&server, "http://play.test/~/maps/Team%201.wam", "Grace", 100, 100).await;
+    let (_heidi, mut percent) = bot(&server, "http://play.test/~/maps/Lobby%25282%2529.wam", "Heidi", 100, 100).await;
     announce(&mut alice).await;
     expect_announcement(&mut lobby, stage).await;
     expect_announcement(&mut inbox, stage).await;
     expect_announcement(&mut literal, stage).await;
     expect_announcement(&mut encoded, stage).await;
-    assert!(
-        other
-            .expect(std::time::Duration::from_millis(200), |m| match m {
-                Incoming::Top(Top::SendUserMessage(_)) => Some(()),
-                _ => None,
-            })
-            .await
-            .is_err()
-    );
+    expect_announcement(&mut plus, stage).await;
+    for excluded in [&mut other, &mut space, &mut percent] {
+        assert!(
+            excluded
+                .expect(std::time::Duration::from_millis(200), |m| match m {
+                    Incoming::Top(Top::SendUserMessage(_)) => Some(()),
+                    _ => None,
+                })
+                .await
+                .is_err()
+        );
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

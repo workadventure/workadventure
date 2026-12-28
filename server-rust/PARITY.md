@@ -426,8 +426,13 @@ other rooms can receive the announcement immediately. The bot tests
 `world_announcements_reach_the_hall_while_the_lobby_is_busy` verify both deliveries.
 
 Local world announcements (A6 fallback) match active rooms by origin and decoded WAM key.
-`world_announcements_reach_other_local_map_storage_rooms` covers both literal and
-percent-encoded parentheses and verifies isolation from a second origin.
+The TypeScript pusher queries the same live room registry as `GET /rooms` with a one-second
+deadline per back. A failed back does not prevent delivery to responsive backs. External
+Admin lists continue to select the target URLs directly. A loopback check with two gRPC
+servers verified the HTTP room counts and one announcement per active alias.
+`world_announcements_reach_other_local_map_storage_rooms` and
+`SocketManagerPlayGlobalMessage.test.ts` cover literal and percent-encoded parentheses,
+distinguish plus from space, and exclude a second origin and double-encoded names.
 
 Member lookups (A15) and Matrix updates (A16) encode the member ID as one URL segment.
 The Admin receives the original ID, including literal percent sequences, slashes and
