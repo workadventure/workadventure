@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z, ZodError } from "zod";
-import type { Express, Request } from "express";
+import type { Express, Request, Response } from "express";
 import multer from "multer";
 import ZipStream from "zip-stream";
 import { type File, Open as UnzipperOpen } from "unzipper";
@@ -427,6 +427,21 @@ export class UploadController {
         );
     }
 
+    private async runEditorWrite(paths: string[], res: Response, write: () => Promise<void>) {
+        await this.writes.run(paths, async () => {
+            const release = mapsManager.reservePaths(...paths);
+            if (!release) {
+                res.status(409).send("Map edit pending. Retry the operation.");
+                return;
+            }
+            try {
+                await write();
+            } finally {
+                release();
+            }
+        });
+    }
+
     private patch() {
         /**
          * This endpoint is used to patch aany WAM file using the JSON Patch notation.
@@ -450,7 +465,7 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(filePath, req);
-                await this.writes.run(virtualPath, async () => {
+                await this.runEditorWrite([virtualPath], res, async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};
@@ -502,7 +517,11 @@ export class UploadController {
                         return;
                     }
 
-                    await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    try {
+                        await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    } finally {
+                        mapsManager.clearAfterUpload(virtualPath);
+                    }
 
                     uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
                         console.error(`[${new Date().toISOString()}]`, err);
@@ -743,30 +762,21 @@ export class UploadController {
                 }
                 const from = mapPath(source + (raw.source.endsWith("/") ? "/" : ""), req);
                 const to = mapPath(destination, req);
-                await this.writes.run([from, to], async () => {
-                    const release = mapsManager.reservePaths(from, to);
-                    if (!release) {
-                        res.status(409).send("Map edit pending. Retry the relocation.");
+                await this.runEditorWrite([from, to], res, async () => {
+                    if (await this.fileSystem.exist(to)) {
+                        res.status(409).send("Destination already exists");
+                        return;
+                    }
+                    if (!(await this.fileSystem.exist(from))) {
+                        res.status(404).send("Source not found");
                         return;
                     }
                     try {
-                        if (await this.fileSystem.exist(to)) {
-                            res.status(409).send("Destination already exists");
-                            return;
-                        }
-                        if (!(await this.fileSystem.exist(from))) {
-                            res.status(404).send("Source not found");
-                            return;
-                        }
-                        try {
-                            await this.fileSystem[operation](from, to);
-                        } finally {
-                            // Interrupted multi-object writes can still change storage.
-                            if (operation === "move") mapsManager.invalidatePaths(from, to);
-                            else mapsManager.invalidatePaths(to);
-                        }
+                        await this.fileSystem[operation](from, to);
                     } finally {
-                        release();
+                        // Interrupted multi-object writes can still change storage.
+                        if (operation === "move") mapsManager.invalidatePaths(from, to);
+                        else mapsManager.invalidatePaths(to);
                     }
                     await this.mapListService.generateCacheFile(getRequestDomain(req));
                     res.sendStatus(operation === "copy" ? 201 : 200);

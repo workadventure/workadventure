@@ -370,3 +370,35 @@ it("blocks editor commands on both trees until a failed move unwinds", async () 
         expect(await relocate(base, "move", "office", "new")).toBe(200);
     });
 });
+
+it("protects active editor changes from PATCH and drops stale state after retry", async () => {
+    await withStorage(async (base, _files, office) => {
+        const key = "tenant.test/office/floor.wam";
+        await mkdir(office, { recursive: true });
+        await writeFile(join(office, "floor.wam"), wam);
+        vi.spyOn(fileSystem, "readFileAsString").mockResolvedValue(wam);
+        const patch = async () =>
+            fetch(base + "/office/%66loor.wam", {
+                method: "PATCH",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify([{ op: "add", path: "/vendor/edited", value: true }]),
+            });
+        try {
+            const loaded = await mapsManager.loadWAMToMemory(key);
+            let status: number | undefined;
+            await mapsManager.waitForLock(key, async () => {
+                status = (await patch()).status;
+            });
+            expect(status).toBe(409);
+            expect(await readFile(join(office, "floor.wam"), "utf8")).toBe(wam);
+            expect(mapsManager.getWamFile(key)).toBe(loaded);
+            expect((await patch()).status).toBe(200);
+            expect(mapsManager.getWamFile(key)).toBeUndefined();
+            expect(JSON.parse(await readFile(join(office, "floor.wam"), "utf8"))).toMatchObject({
+                vendor: { edited: true },
+            });
+        } finally {
+            mapsManager.clearAfterUpload(key);
+        }
+    });
+});
