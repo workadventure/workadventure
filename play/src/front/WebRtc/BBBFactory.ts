@@ -13,10 +13,14 @@ class BBBFactory {
         if (signal.aborted) return;
         const attempt = Symbol();
         this.current = attempt;
-        const leave = () => {
+        const clearAvailability = () => {
             if (this.current !== attempt) return;
             this.current = undefined;
             inBbbStore.set(false);
+        };
+        const leave = () => {
+            if (this.current !== attempt) return;
+            clearAvailability();
             coWebsites.keepOnly((site) => !(site instanceof BBBCoWebsite));
         };
         signal.addEventListener("abort", leave, { once: true });
@@ -26,7 +30,7 @@ class BBBFactory {
             if (this.current !== attempt) return;
             const { clientURL } = await query(id);
             if (this.current !== attempt) return;
-            this.open(clientURL);
+            this.open(clientURL, clearAvailability);
         } catch (error) {
             if (this.current !== attempt) return;
             leave();
@@ -34,12 +38,13 @@ class BBBFactory {
         }
     }
 
-    private open(clientURL: string) {
+    private open(clientURL: string, onRemoved: () => void) {
         const coWebsite = new BBBCoWebsite(
             new URL(clientURL),
             false,
             "microphone *; camera *; display-capture *; clipboard-read *; clipboard-write *; screen-wake-lock *;  fullscreen *; geolocation *; speaker-selection *;",
         );
+        coWebsite.onRemoved = onRemoved;
         coWebsites.add(coWebsite);
     }
 

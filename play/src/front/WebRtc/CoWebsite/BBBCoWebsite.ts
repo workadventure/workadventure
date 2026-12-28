@@ -5,6 +5,8 @@ import meetingIcon from "../../Components/images/meeting.svg";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
 
 export class BBBCoWebsite extends SimpleCoWebsite {
+    public onRemoved?: () => void;
+
     constructor(
         url: URL,
         allowApi?: boolean,
