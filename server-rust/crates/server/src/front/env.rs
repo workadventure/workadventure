@@ -55,7 +55,8 @@ pub fn front_env(c: &Config) -> Value {
         "POSTHOG_URL": raw("POSTHOG_URL"),
         "DISABLE_ANONYMOUS": c.disable_anonymous,
         "ENABLE_OPENID": s("OPENID_CLIENT_ID").is_some() || s("OPID_CLIENT_ID").is_some(),
-        "OPID_PROFILE_SCREEN_PROVIDER": s("OPENID_PROFILE_SCREEN_PROVIDER").or_else(|| s("OPID_PROFILE_SCREEN_PROVIDER")),
+        // MenuStore checks whether the legacy key exists, including an explicit empty value.
+        "OPID_PROFILE_SCREEN_PROVIDER": s("OPENID_PROFILE_SCREEN_PROVIDER").or_else(|| raw("OPID_PROFILE_SCREEN_PROVIDER")),
         "OPID_WOKA_NAME_POLICY": s("OPENID_WOKA_NAME_POLICY").or_else(|| s("OPID_WOKA_NAME_POLICY")).unwrap_or_else(|| "user_input".into()),
         "ENABLE_CHAT_UPLOAD": b("ENABLE_CHAT_UPLOAD", true),
         "FALLBACK_LOCALE": raw("FALLBACK_LOCALE"),
@@ -118,9 +119,14 @@ pub fn front_env(c: &Config) -> Value {
     env
 }
 
+// HTML parses script boundaries before JavaScript interprets the JSON strings.
+fn inline_script(source: String) -> String {
+    if source.contains('<') { source.replace('<', r"\u003c") } else { source }
+}
+
 fn page_script(c: &Config, capabilities: Option<&Value>) -> String {
     let local = json!({"api/woka/list": "v1", "api/companion/list": "v1"});
-    format!("window.env = {}\nwindow.capabilities = {}", front_env(c), capabilities.unwrap_or(&local))
+    inline_script(format!("window.env = {}\nwindow.capabilities = {}", front_env(c), capabilities.unwrap_or(&local)))
 }
 
 pub fn script(config: &Config, capabilities: Option<&Value>) -> Arc<str> {
@@ -145,7 +151,7 @@ pub(super) fn posthog_browser_context(config: &Config) -> String {
     let environment = serde_json::to_string(environment).expect("serializing a string cannot fail");
     let release = serde_json::to_string(release).expect("serializing a string cannot fail");
     let serialized = format!(r#"{{"service":{service},"environment":{environment},"release":{release}}}"#);
-    serialized.replace('<', &format!("{}u003c", char::from(92)))
+    inline_script(serialized)
 }
 
 /// GenerateCustomColors.getStringPalette: `chroma.scale(["white", color, "black"]).colors(12)` as HSL CSS

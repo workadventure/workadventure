@@ -252,6 +252,43 @@ mod tests {
     }
 
     #[test]
+    fn profile_menu_distinguishes_an_empty_legacy_provider_from_an_absent_setting() {
+        for (modern, legacy, expected) in [
+            (None, None, None),
+            (Some(""), None, None),
+            (None, Some(""), Some("")),
+            (Some(""), Some("/legacy"), Some("/legacy")),
+            (Some("/current"), Some("/legacy"), Some("/current")),
+        ] {
+            let mut vars = std::collections::HashMap::from([("SECRET_KEY".to_owned(), "test".to_owned())]);
+            for (name, value) in [("OPENID_PROFILE_SCREEN_PROVIDER", modern), ("OPID_PROFILE_SCREEN_PROVIDER", legacy)]
+            {
+                if let Some(value) = value {
+                    vars.insert(name.into(), value.into());
+                }
+            }
+            let config = Config::load(Env::new(vars)).unwrap();
+            let env = front_env(&config);
+            assert_eq!(env.get("OPID_PROFILE_SCREEN_PROVIDER"), expected.map(Value::from).as_ref());
+        }
+    }
+
+    #[test]
+    fn inline_page_settings_preserve_angle_brackets_as_data() {
+        let config = Config::load(Env::new(
+            [("SECRET_KEY".into(), "test".into()), ("DEFAULT_WOKA_NAME".into(), "A < B".into())].into(),
+        ))
+        .unwrap();
+        let capabilities = json!({"api/woka/list":"v1<beta>"});
+        let page = script(&config, Some(&capabilities));
+        assert!(!page.contains('<'));
+        let (settings, versions) =
+            page.strip_prefix("window.env = ").unwrap().split_once("\nwindow.capabilities = ").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(settings).unwrap(), front_env(&config));
+        assert_eq!(serde_json::from_str::<Value>(versions).unwrap(), capabilities);
+    }
+
+    #[test]
     fn window_env_has_real_types_and_no_undefined_keys() {
         let c = Config::load(Env::new(
             [("SECRET_KEY", "s"), ("ICON_URL", "/icon")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
