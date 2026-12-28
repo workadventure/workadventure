@@ -103,6 +103,15 @@ impl RoomVariables {
         }
     }
 
+    /// A delayed snapshot may only fill persisted fields untouched by this room.
+    pub fn recover(&mut self, name: &str, value: &str) -> Option<Changed> {
+        if !self.persists(name) || self.written.contains(name) || self.get(name) == Some(value) {
+            return None;
+        }
+        self.values.insert(name.to_owned(), value.to_owned());
+        Some(Changed { readable_by: self.readable_by(name).map(str::to_owned), persist: true })
+    }
+
     /// What `roomJoinedMessage.variable` carries for these tags.
     pub fn readable(&self, tags: &[String]) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = self
@@ -200,6 +209,21 @@ mod tests {
             ]}]},
             {"type": "tilelayer"}
         ]})
+    }
+
+    #[test]
+    fn delayed_snapshot_skips_local_writes_and_obeys_current_definitions() {
+        let mut defs = from_tmj(&map());
+        defs[0].readable_by = Some("vip".into());
+        let mut vars = RoomVariables::new(Some(defs));
+        assert_eq!(vars.recover("removed", "1"), None);
+        assert_eq!(vars.recover("secret", "1"), None);
+        assert_eq!(vars.recover("doorOpen", "true"), None);
+        assert_eq!(vars.recover("doorOpen", "false").unwrap().readable_by.as_deref(), Some("vip"));
+        assert!(vars.readable(&[]).is_empty());
+        vars.set("doorOpen", "", Writer::RoomApi).unwrap();
+        assert_eq!(vars.recover("doorOpen", "true"), None);
+        assert_eq!(vars.get("doorOpen"), Some(""));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::task::JoinSet;
 
@@ -296,16 +297,40 @@ pub type EventData = (Option<prost_types::Value>, Option<UserId>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MapEpoch(u64);
 
+// Dropping the actor or replacing a map cancels its outstanding Redis read.
+type RedisRecovery = JoinSet<HashMap<String, String>>;
+
 struct VariableReload {
     epoch: MapEpoch,
     defs: room_map::Defs,
-    saved: Vec<(String, String)>,
+    saved: HashMap<String, String>,
+    redis_recovery: RedisRecovery,
 }
 
 impl VariableReload {
     async fn load(app: &AppState, url: &str, epoch: MapEpoch, defs: room_map::Defs) -> Self {
-        let saved = if defs.is_ok() { app.redis.room_variables(url).await } else { Vec::new() };
-        Self { epoch, defs, saved }
+        let snapshot = if defs.as_ref().is_ok_and(|vars| vars.iter().any(|v| v.persist)) {
+            app.redis.room_snapshot(url).await
+        } else {
+            Default::default()
+        };
+        let mut redis_recovery = RedisRecovery::new();
+        if snapshot.incomplete {
+            let redis = app.redis.clone();
+            let url = url.to_owned();
+            redis_recovery.spawn(async move {
+                let mut delay = Duration::from_millis(250);
+                loop {
+                    tokio::time::sleep(delay).await;
+                    let snapshot = redis.room_snapshot(&url).await;
+                    if !snapshot.incomplete {
+                        return snapshot.values;
+                    }
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                }
+            });
+        }
+        Self { epoch, defs, saved: snapshot.values, redis_recovery }
     }
 }
 
@@ -313,12 +338,16 @@ fn apply_variable_reload(
     current_epoch: MapEpoch,
     room_vars: &mut RoomVariables,
     map_warning: &mut Option<&'static str>,
+    redis_recovery: &mut RedisRecovery,
     reload: VariableReload,
 ) -> bool {
     if reload.epoch != current_epoch {
         return false;
     }
     *map_warning = reload.defs.as_ref().err().copied();
+    if reload.defs.is_ok() {
+        *redis_recovery = reload.redis_recovery;
+    }
     room_vars.reload(reload.defs.ok(), reload.saved);
     true
 }
@@ -345,20 +374,30 @@ fn set_variable(
     value: &str,
 ) -> Result<(), VariableError> {
     let Some(changed) = vars.set(name, value, writer)? else { return Ok(()) };
-    listeners.send(name, value.to_owned());
     if changed.persist {
         app.redis.save_room_variable(url, name, value);
     }
+    publish_variable(sessions, listeners, changed.readable_by.as_ref(), name, value);
+    Ok(())
+}
+
+fn publish_variable(
+    sessions: &Sessions,
+    listeners: &mut Listeners<String>,
+    readable_by: Option<&String>,
+    name: &str,
+    value: &str,
+) {
+    listeners.send(name, value.to_owned());
     let frame = wire::sub(pb::sub_message::Message::VariableMessage(pb::VariableMessage {
         name: name.to_owned(),
         value: value.to_owned(),
     }));
     for s in sessions.values() {
-        if changed.readable_by.as_ref().is_none_or(|tag| s.info.tags.contains(tag)) {
+        if readable_by.is_none_or(|tag| s.info.tags.contains(tag)) {
             s.push(frame.clone());
         }
     }
-    Ok(())
 }
 
 fn member_join(info: &SessionInfo, name: &str, room: &str) -> String {
@@ -457,6 +496,7 @@ struct RoomActor {
     map_warning: Option<&'static str>,
     vars_loaded: std::time::Instant,
     map_reload: JoinSet<VariableReload>,
+    redis_recovery: RedisRecovery,
     retries: Vec<(variables::VariableSource, String, String)>,
     // A standalone save would otherwise drop the last strong handle before a follow-up read.
     api_hold: Option<(RoomHandle, tokio::time::Instant)>,
@@ -498,10 +538,9 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))),
     )
     .await;
+    let VariableReload { defs, saved, redis_recovery, .. } = VariableReload::load(&app, &url, MapEpoch(0), defs).await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
-    if room_vars.has_map() {
-        room_vars.restore(app.redis.room_variables(&url).await);
-    }
+    room_vars.restore(saved);
     let map_warning = defs.err();
     let vars_loaded = std::time::Instant::now();
     // A refused write may come from a map changed since: it is read again (at most every 10 s) and the writes
@@ -535,6 +574,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         map_warning,
         vars_loaded,
         map_reload,
+        redis_recovery,
         retries,
         api_hold: None,
         var_listeners,
@@ -582,10 +622,27 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
                 a.handle_map_done(done);
                 continue;
             }
+            Some(result) = a.redis_recovery.join_next(), if !a.redis_recovery.is_empty() => {
+                match result {
+                    Ok(saved) => {
+                        for (name, value) in saved {
+                            if let Some(change) = a.room_vars.recover(&name, &value) {
+                                publish_variable(
+                                    &a.sessions, &mut a.var_listeners, change.readable_by.as_ref(), &name, &value,
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => tracing::error!(%error, room = %a.url, "Redis recovery task failed"),
+                }
+                continue;
+            }
             Some(result) = a.map_reload.join_next(), if !a.map_reload.is_empty() => {
                 match result {
                     Ok(reload) => {
-                        if apply_variable_reload(a.map_epoch, &mut a.room_vars, &mut a.map_warning, reload) {
+                        if apply_variable_reload(
+                            a.map_epoch, &mut a.room_vars, &mut a.map_warning, &mut a.redis_recovery, reload,
+                        ) {
                             a.vars_loaded = std::time::Instant::now();
                             a.flush_retries();
                         } else if a.map_reload.is_empty()
@@ -1006,7 +1063,13 @@ mod variable_reload_tests {
             MapEpoch(2),
             &mut room_vars,
             &mut map_warning,
-            VariableReload { epoch: MapEpoch(1), defs: Ok(vec![variable("staleMapOnly")]), saved: vec![] },
+            &mut RedisRecovery::new(),
+            VariableReload {
+                epoch: MapEpoch(1),
+                defs: Ok(vec![variable("staleMapOnly")]),
+                saved: HashMap::new(),
+                redis_recovery: RedisRecovery::new(),
+            },
         );
 
         assert!(!applied, "a reload from an older map must be discarded");
@@ -1058,6 +1121,7 @@ mod refresh_load_tests {
             map_warning: None,
             vars_loaded: std::time::Instant::now(),
             map_reload: JoinSet::new(),
+            redis_recovery: RedisRecovery::new(),
             retries: Vec::new(),
             api_hold: None,
             var_listeners: Listeners::default(),

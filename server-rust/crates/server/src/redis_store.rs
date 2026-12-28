@@ -18,11 +18,17 @@ use crate::config::Config;
 
 #[derive(Clone, PartialEq)]
 enum Write {
-    Room(String),
+    Room(Option<String>),
     Player(Option<String>),
 }
 
 type Pending = HashMap<(String, String), Write>;
+
+#[derive(Default)]
+pub(crate) struct HashSnapshot {
+    pub values: HashMap<String, String>,
+    pub incomplete: bool,
+}
 
 pub struct RedisStore {
     conn: Option<ConnectionManager>,
@@ -72,20 +78,49 @@ impl RedisStore {
 
     /// A hash, with the writes still waiting. If Redis cannot be read, those writes only.
     pub async fn hash(&self, key: &str) -> HashMap<String, String> {
-        let Some(mut conn) = self.conn.clone() else { return HashMap::new() };
-        let mut saved: HashMap<String, String> = conn.hgetall(key).await.unwrap_or_else(|e| {
-            tracing::error!(%key, error = %e, "could not read from Redis");
-            HashMap::new()
-        });
+        self.read_hash(key, None).await.values
+    }
+
+    fn pending_fields(&self, key: &str, fields: &mut HashMap<String, Option<String>>) {
         for ((k, field), write) in self.pending.lock().iter() {
             if k == key {
-                match write {
-                    Write::Room(v) | Write::Player(Some(v)) => saved.insert(field.clone(), v.clone()),
-                    Write::Player(None) => saved.remove(field),
-                };
+                let (Write::Room(value) | Write::Player(value)) = write;
+                fields.insert(field.clone(), value.clone());
             }
         }
-        saved
+    }
+
+    pub(crate) async fn room_snapshot(&self, key: &str) -> HashSnapshot {
+        // Bound the initial wait even while the connection manager is reconnecting.
+        self.read_hash(key, Some(Duration::from_secs(2))).await
+    }
+
+    async fn read_hash(&self, key: &str, timeout: Option<Duration>) -> HashSnapshot {
+        let Some(mut conn) = self.conn.clone() else { return HashSnapshot::default() };
+        // A queued write can finish while HGETALL is in flight.
+        let mut pending = HashMap::new();
+        self.pending_fields(key, &mut pending);
+        let read = conn.hgetall(key);
+        let result = match timeout {
+            Some(duration) => tokio::time::timeout(duration, read).await,
+            None => Ok(read.await),
+        };
+        let mut snapshot = match result {
+            Ok(Ok(values)) => HashSnapshot { values, incomplete: false },
+            failure => {
+                tracing::warn!(%key, ?failure, "could not read from Redis");
+                HashSnapshot { incomplete: true, ..Default::default() }
+            }
+        };
+        self.pending_fields(key, &mut pending);
+        for (name, value) in pending {
+            if let Some(value) = value {
+                snapshot.values.insert(name, value);
+            } else {
+                snapshot.values.remove(&name);
+            }
+        }
+        snapshot
     }
 
     fn queue(&self, key: &str, field: &str, write: Write) {
@@ -101,11 +136,11 @@ impl RedisStore {
     }
 
     pub async fn room_variables(&self, room: &str) -> Vec<(String, String)> {
-        self.hash(room).await.into_iter().collect()
+        self.room_snapshot(room).await.values.into_iter().collect()
     }
 
     pub fn save_room_variable(&self, room: &str, name: &str, value: &str) {
-        self.queue(room, name, Write::Room(value.to_owned()));
+        self.queue(room, name, Write::Room((!value.is_empty()).then(|| value.to_owned())));
     }
 }
 
@@ -171,7 +206,8 @@ return redis.call('PEXPIREAT', key, deadline)
 async fn flush_fields(store: &RedisStore, conn: &mut ConnectionManager, fields: Pending) -> bool {
     for ((key, field), write) in fields {
         let sent: redis::RedisResult<()> = match &write {
-            Write::Room(v) => conn.hset(&key, &field, v).await,
+            Write::Room(Some(v)) => conn.hset(&key, &field, v).await,
+            Write::Room(None) => conn.hdel(&key, &field).await,
             Write::Player(value) => {
                 redis::cmd("EVAL")
                     .arg(SAVE_PLAYER_VARIABLE)

@@ -527,3 +527,102 @@ async fn check_updated_map_write(via_api: bool) {
     }
     assert_eq!(requests.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn a_room_recovers_a_failed_initial_redis_read_without_losing_live_writes() {
+    use pb::client_to_server_message::Message as M;
+    use redis::AsyncCommands;
+    use serde_json::json;
+
+    let port = std::env::var("WA_TEST_REDIS_PORT").unwrap().parse::<u16>().unwrap();
+    let mut redis = redis::Client::open(format!("redis://127.0.0.1:{port}"))
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = std::env::temp_dir().join(&id);
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(
+        dir.join(format!("maps/{id}.wam")),
+        r#"{"version":"2.1.0","mapUrl":"./state.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
+    )
+    .unwrap();
+    let map = json!({"layers":[{"type":"objectgroup","objects":[
+        {"name":"door","class":"variable","properties":[{"name":"persist","value":true},{"name":"default","value":false}]},
+        {"name":"secret","class":"variable","properties":[{"name":"persist","value":true},{"name":"readableBy","value":"vip"}]},
+        {"name":"newer","class":"variable","properties":[{"name":"persist","value":true}]},
+        {"name":"clear","class":"variable","properties":[{"name":"persist","value":true}]},
+        {"name":"empty","class":"variable","properties":[{"name":"persist","value":true}]}
+    ]}]});
+    std::fs::write(dir.join("maps/state.tmj"), map.to_string()).unwrap();
+
+    // Fail HGETALL and writes for this room alone. RENAME restores the original hash atomically.
+    let room = format!("http://play.test/~/maps/{id}.wam");
+    let original = format!("{room}:original");
+    let saved = [("door", "true"), ("secret", "7"), ("newer", "1"), ("clear", "1"), ("empty", "1")];
+    for (name, value) in saved {
+        let _: () = redis.hset(&original, name, value).await.unwrap();
+    }
+    let _: () = redis.set(&room, "unavailable").await.unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("REDIS_HOST", "127.0.0.1"),
+        ("REDIS_PORT", &port.to_string()),
+    ])
+    .await;
+    let (mut alice, mut ordinary) = bot(&server, &room, "Alice", 100, 100).await;
+    assert_eq!(alice.joined.variable.len(), 1);
+    assert_eq!(alice.joined.variable[0].value, "false");
+    let token = wa_server::jwt::create(
+        "test",
+        wa_server::jwt::Claims { identifier: "vip@test".into(), tags: Some(vec!["vip".into()]), ..Default::default() },
+    );
+    let (_vip, mut privileged) =
+        bot_with_ids(&server, &room, "Vip", 200, 200, token, "vip-tab", "vip-connection").await;
+    let variable = |name: &'static str, value: &'static str| {
+        move |m: &Incoming| match m {
+            Incoming::Sub(Sub::VariableMessage(v)) if v.name == name && v.value == value => Some(()),
+            _ => None,
+        }
+    };
+    for (name, value) in [("newer", "2"), ("clear", ""), ("empty", r#""""#)] {
+        alice.send(M::VariableMessage(pb::VariableMessage { name: name.into(), value: value.into() })).await.unwrap();
+        ordinary.expect(WAIT, variable(name, value)).await.unwrap();
+    }
+    let _: () = redis.rename(&original, &room).await.unwrap();
+    privileged.expect(WAIT, variable("secret", "7")).await.unwrap();
+    ordinary.expect(WAIT, variable("door", "true")).await.unwrap();
+    // A subsequent write fences both recovered messages regardless of hash iteration order.
+    alice.send(M::VariableMessage(pb::VariableMessage { name: "door".into(), value: "false".into() })).await.unwrap();
+    ordinary.expect(WAIT, variable("door", "false")).await.unwrap();
+    assert!(
+        ordinary
+            .seen()
+            .iter()
+            .all(|m| !matches!(m, Incoming::Sub(Sub::VariableMessage(v)) if v.name == "secret" || v.value == "1"))
+    );
+    let (bob, _) = bot(&server, &room, "Bob", 300, 300).await;
+    let current: Vec<_> = bob.joined.variable.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    assert_eq!(current, [("clear", ""), ("door", "false"), ("empty", r#""""#), ("newer", "2")]);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let fields: std::collections::HashMap<String, String> = redis.hgetall(&room).await.unwrap();
+            if !fields.contains_key("clear")
+                && fields.get("empty").map(String::as_str) == Some(r#""""#)
+                && fields["newer"] == "2"
+                && fields["door"] == "false"
+                && fields["secret"] == "7"
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("expected HDEL for undefined and HSET for a JSON empty string");
+    redis.del::<_, ()>(&room).await.unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
