@@ -4,12 +4,22 @@ use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 
 use crate::AppState;
+use crate::error::{ApiError, ErrorReport};
 use crate::front::{ScalarQuery, query_pairs};
 use crate::jwt;
 
-use super::{check_access_token, redirect};
+use super::{profile_claims, redirect};
 
 const PROFILE_IMAGE_FALLBACK: &str = "/static/images/logo-WA-min.png";
+
+fn profile_error(message: &'static str, body: &'static str) -> Response {
+    let response = (StatusCode::INTERNAL_SERVER_ERROR, body).into_response();
+    ApiError::new(response, ErrorReport::new("OpenIdProfileError", message, "pusher.error")).into_response()
+}
+
+fn token_error(message: &'static str) -> Response {
+    profile_error(message, "Token cannot be checked on OpenID connect provider")
+}
 
 fn escape_profile_html(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -35,13 +45,11 @@ pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q):
     if let Err(errors) = query.finish() {
         return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
     }
-    let failed =
-        || (StatusCode::INTERNAL_SERVER_ERROR, "Token cannot be checked on OpenID connect provider").into_response();
     let Some(access_token) = jwt::verify(&state.config.secret_key, token).ok().and_then(|c| c.access_token) else {
-        return failed();
+        return token_error("Profile session invalid");
     };
-    if check_access_token(&state, &access_token).await.is_none() {
-        return failed();
+    if let Err(message) = profile_claims(&state, &access_token).await {
+        return token_error(message);
     }
     let params = [("accessToken", access_token.as_str()), ("playUri", play_uri)];
     if state.admin.is_none() {
@@ -53,7 +61,7 @@ pub(super) async fn profile_callback(State(state): State<AppState>, RawQuery(q):
         .find_map(|key| state.config.raw.get(key).filter(|s| !s.is_empty()).cloned())
         .or_else(|| state.config.admin_url.as_deref().map(|base| format!("{}/profile", base.trim_end_matches('/'))));
     let Some(target) = screen.and_then(|url| profile_target(&url, &params)) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid admin profile URL").into_response();
+        return profile_error("Profile redirect configuration invalid", "Invalid admin profile URL");
     };
     redirect(&target, &[])
 }
@@ -120,13 +128,14 @@ pub(super) fn profile_html(issuer: &str, info: &Value) -> String {
 
 pub(super) async fn profile(State(state): State<AppState>, RawQuery(q): RawQuery) -> Response {
     let pairs = query_pairs(q.as_deref());
-    let Some(access_token) = pairs.iter().find(|(name, _)| name == "accessToken").map(|(_, value)| value.clone())
-    else {
-        return (StatusCode::BAD_REQUEST, "accessToken is required").into_response();
-    };
-    let Some(info) = check_access_token(&state, &access_token).await else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Token cannot be checked on OpenID connect provider")
-            .into_response();
+    let mut query = ScalarQuery::new(&pairs);
+    let access_token = query.required("accessToken");
+    if let Err(errors) = query.finish() {
+        return (StatusCode::BAD_REQUEST, axum::Json(errors)).into_response();
+    }
+    let info = match profile_claims(&state, access_token).await {
+        Ok(info) => info,
+        Err(message) => return token_error(message),
     };
     let issuer = state.oidc.as_ref().map_or("", |oidc| oidc.issuer.as_str());
     ([(header::CONTENT_TYPE, "text/html")], profile_html(issuer, &info)).into_response()

@@ -321,6 +321,14 @@ When both servers share `SECRET_KEY`, Rust accepts the TypeScript refresh envelo
 inside a signature-verified JWT. Renewal stores the current refresh token in AES-256-GCM
 even when the provider returns no replacement. Login cookies only accept the Rust format.
 
+`GET /profile` requires exactly one `accessToken`. Missing or repeated values
+return the same JSON validation errors as the TypeScript route before provider
+discovery. The profile and callback handlers report invalid sessions, provider
+discovery errors, token refusals, userinfo failures and invalid redirect settings
+using fixed messages. The loopback Sentry test checks that invalid sessions,
+refusals and upstream failures retain their HTTP response without including
+tokens, room URLs or provider diagnostics in the event.
+
 Profile redirects support root-relative paths for the profile provider and Admin fallback.
 They retain existing parameters and fragments. With external Admin, an empty `authToken`
 on `/map` returns 401 so the browser can clear it. An omitted token allows anonymous lookup.

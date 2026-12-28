@@ -138,6 +138,17 @@ async fn openid_server() -> OpenIdServer {
     let sink = Router::new()
         .route("/api/42/envelope/", post(capture))
         .route(
+            "/userinfo",
+            get(|headers: HeaderMap| async move {
+                let status = if headers["authorization"] == "Bearer private-refused" {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                (status, "private-provider-diagnostic")
+            }),
+        )
+        .route(
             "/.well-known/openid-configuration",
             get(move || async move {
                 count.fetch_add(1, Ordering::SeqCst);
@@ -243,6 +254,40 @@ async fn logout_reports_both_refusals_without_exposing_tokens_or_interfering_wit
             "OpenID access token revocation returned HTTP 401",
             "OpenID refresh token revocation returned HTTP 502"
         ]
+    );
+}
+
+#[tokio::test]
+async fn profile_errors_distinguish_invalid_sessions_from_provider_failures_without_token_data() {
+    let OpenIdServer { server, client, captures, observability, discoveries } = openid_server().await;
+    for path in ["/profile", "/profile?accessToken=private-first&accessToken=private-second"] {
+        let response = client.get(format!("{server}{path}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(discoveries.load(Ordering::SeqCst), 0);
+    for path in [
+        "/profile-callback?token=private-session&playUri=https://private-room.test",
+        "/profile?accessToken=private-refused",
+        "/profile?accessToken=private-unavailable",
+    ] {
+        let response = client.get(format!("{server}{path}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.text().await.unwrap(), "Token cannot be checked on OpenID connect provider");
+    }
+    observability.flush().await;
+    let received = captures.0.lock().unwrap();
+    let mut messages = Vec::new();
+    for (_, envelope) in received.iter() {
+        assert!(!envelope.contains("private-"));
+        let event = sentry_event(envelope);
+        let exception = &event["exception"]["values"][0];
+        assert_eq!(exception["type"], "OpenIdProfileError");
+        messages.push(exception["value"].as_str().unwrap().to_owned());
+    }
+    messages.sort();
+    assert_eq!(
+        messages,
+        ["Profile access token refused", "Profile session invalid", "Profile userinfo request failed"]
     );
 }
 

@@ -674,8 +674,15 @@ async fn logout_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
 
 /// The provider still accepts this access token: its claims.
 pub async fn check_access_token(state: &AppState, access_token: &str) -> Option<Value> {
-    let p = provider(state).await.ok()?;
-    userinfo(state, &p, access_token, None).await.ok()
+    profile_claims(state, access_token).await.ok()
+}
+
+async fn profile_claims(state: &AppState, access_token: &str) -> Result<Value, &'static str> {
+    let p = provider(state).await.map_err(|_| "Profile provider discovery failed")?;
+    userinfo(state, &p, access_token, None).await.map_err(|error| match error {
+        UserinfoError::Refused => "Profile access token refused",
+        UserinfoError::Failed(_) => "Profile userinfo request failed",
+    })
 }
 
 /// What the provider says of an auth token's user: its claims, and the auth token's new claims when the access

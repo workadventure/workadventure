@@ -66,8 +66,15 @@ async fn profile_requires_access_token_and_safely_renders_provider_claims() {
     let app_url = format!("http://{}", app_listener.local_addr().unwrap());
     let app_task = tokio::spawn(async move { serve(app_listener, router(state)).await.unwrap() });
 
-    let missing = reqwest::get(format!("{app_url}/profile")).await.unwrap();
-    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    for (query, error) in [
+        ("", "Parameter accessToken: Required"),
+        ("?accessToken=one&accessToken=two", "Parameter accessToken: Expected string, received array"),
+    ] {
+        let response = reqwest::get(format!("{app_url}/profile{query}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!([error]));
+    }
+    assert!(captured.lock().unwrap().is_empty());
 
     let response = reqwest::Client::new()
         .get(format!("{app_url}/profile"))
