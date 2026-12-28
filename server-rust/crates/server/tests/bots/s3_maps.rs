@@ -409,6 +409,56 @@ async fn s3_zip_replacement_rejects_file_directory_conflicts_before_writing() {
 }
 
 #[tokio::test]
+async fn zip_streams_before_the_next_object_and_cancels_a_stalled_read_on_disconnect() {
+    let bucket = Bucket::default();
+    for key in ["world/a.txt", "world/b.txt", "world/c.txt"] {
+        bucket.lock().insert(key.into(), key.as_bytes().to_vec());
+    }
+    let (requested, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().fallback(s3).with_state(bucket).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let requested = requested.clone();
+            async move {
+                if let Some(name) = request.uri().path().strip_prefix("/maps/world/") {
+                    requested.send(name.to_owned()).unwrap();
+                    if name == "b.txt" {
+                        let stalled = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
+                        return Response::new(axum::body::Body::from_stream(stalled));
+                    }
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (maps, _) = map_server(&endpoint, false).await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let mut download = http.get(format!("{maps}/download?directory=world")).bearer_auth("token").send().await.unwrap();
+    assert_eq!(download.status(), 200);
+    let first = download.chunk().await.unwrap().unwrap();
+    assert!(first.starts_with(b"PK\x03\x04"));
+    assert!(first.windows(5).any(|name| name == b"a.txt"));
+    for name in ["a.txt", "b.txt"] {
+        assert_eq!(tokio::time::timeout(WAIT, reads.recv()).await.unwrap().as_deref(), Some(name));
+    }
+    drop(download);
+
+    // This GET needs the only S3 permit, well before the stalled request's two-second timeout.
+    let probe = http
+        .get(format!("{maps}/world/a.txt"))
+        .bearer_auth("token")
+        .timeout(std::time::Duration::from_secs(1))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(probe.text().await.unwrap(), "world/a.txt");
+    assert_eq!(reads.recv().await.as_deref(), Some("a.txt"));
+    assert!(reads.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     let (maps, _, bucket) = setup().await;
     bucket.lock().insert("world/a.wam".into(), WAM.as_bytes().to_vec());

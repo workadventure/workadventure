@@ -20,7 +20,7 @@ pub(crate) struct Objects {
     writes: AtomicU64,
     requests: Arc<Semaphore>,
     uploads: Semaphore,
-    request_timeout: Duration,
+    pub(super) request_timeout: Duration,
 }
 
 pub(super) fn key(path: &str) -> io::Result<String> {

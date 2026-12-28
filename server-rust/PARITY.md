@@ -951,7 +951,10 @@ The `map_storage::tiled` tests cover the schema and diagnostic paths. The `map_e
 The server selects S3 when `AWS_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set. It otherwise uses `STORAGE_DIRECTORY`. Set `AWS_DEFAULT_REGION` for the bucket and `AWS_URL` for a custom path-style endpoint. These settings are independent of the recording bucket.
 
 - `GET /ping` returns 503 when the shared S3 client cannot list one object. `GET /health/live` returns 503 only when a fresh client succeeds after that failure.
-- The SDK streams downloads. The server holds a request permit until the stream ends or the client disconnects. ZIP downloads buffer the final archive.
+- The SDK streams downloads. The server holds a request permit until the stream ends or the client disconnects.
+- Up to four ZIP exports compress concurrently per process. Disk and S3 ZIP exports stream compressed data through a two-chunk queue with at most 64 KiB per chunk. The ZIP directory and S3 key list still grow with the number of entries. Only regular disk files are included. A disconnected client cancels a pending object read. The S3 permit is released at the end of each object before flushing the output queue.
+- An export failure before the first chunk returns HTTP 500. After streaming begins, a read failure interrupts the body without completing the ZIP directory. Clients should discard incomplete downloads.
+- With a disposable MinIO bucket and one S3 permit, a client disconnected after four bytes and retried the download. Python's `zipfile` verified all 16 MiB byte for byte, including a name with Unicode and literal URL delimiters.
 - Multi-object writes are not atomic. A failed move can leave a partial destination. The server copies every object before deleting sources and invalidates affected room generations when a write is interrupted.
 - The isolated HTTP tests cover tenant boundaries, map lists, conditional reads, edits, archive replacement, copy, move and deletion. They do not exercise a real provider's IAM rules or network behavior.
 

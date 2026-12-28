@@ -1,5 +1,6 @@
 //! `POST /upload` of a zip and `GET /download` of a directory (UploadController).
 
+mod archive;
 mod publish;
 
 use publish::publish_files;
@@ -486,19 +487,16 @@ pub(super) async fn download(
         Some(dir) => normalize(&dir, &directory),
         None => return super::invalid_domain(),
     };
-    let zipped = if let Some(objects) = &state.storage.objects {
-        zip_objects(objects, &scoped).await
+    let zipped = if state.storage.objects.is_some() {
+        archive::objects(state.storage, &scoped).await
     } else {
         let Some(dir) = state.storage.path(&scoped) else {
             return (StatusCode::BAD_REQUEST, "Invalid directory").into_response();
         };
-        tokio::task::spawn_blocking(move || zip_dir(&dir))
-            .await
-            .map_err(std::io::Error::other)
-            .and_then(|result| result.map_err(std::io::Error::other))
+        archive::directory(dir).await
     };
-    let bytes = match zipped {
-        Ok(bytes) => bytes,
+    let body = match zipped {
+        Ok(body) => body,
         Err(error) => {
             tracing::warn!(%error, "Could not create the map archive");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Could not create the archive").into_response();
@@ -506,7 +504,7 @@ pub(super) async fn download(
     };
     let base = directory.rsplit('/').find(|part| !part.is_empty() && *part != ".").unwrap_or("map");
     let disposition = format!("attachment; filename=\"{base}.zip\"");
-    ([(header::CONTENT_TYPE, "application/zip".to_owned()), (header::CONTENT_DISPOSITION, disposition)], bytes)
+    ([(header::CONTENT_TYPE, "application/zip".to_owned()), (header::CONTENT_DISPOSITION, disposition)], body)
         .into_response()
 }
 
@@ -519,58 +517,6 @@ fn archive_name<'a>(prefix: &str, key: &'a str) -> Option<&'a str> {
         return None;
     }
     Some(name)
-}
-
-async fn zip_objects(objects: &super::Objects, directory: &str) -> std::io::Result<Vec<u8>> {
-    let prefix = object_prefix(directory);
-    let keys = objects.list(&prefix).await?;
-    zip_keys(&prefix, keys, |key| async move { objects.get(&key).await }).await
-}
-
-async fn zip_keys<F: Future<Output = std::io::Result<Vec<u8>>>>(
-    prefix: &str,
-    keys: Vec<String>,
-    get: impl Fn(String) -> F,
-) -> std::io::Result<Vec<u8>> {
-    // Compress off the runtime. One queued entry bounds the number of raw files in memory.
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Vec<u8>)>(1);
-    let task = tokio::task::spawn_blocking(move || {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        while let Some((name, bytes)) = rx.blocking_recv() {
-            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
-            zip.write_all(&bytes)?;
-        }
-        zip.finish().map(|cursor| cursor.into_inner())
-    });
-    for key in keys {
-        let Some(name) = archive_name(prefix, &key) else { continue };
-        let Ok(permit) = tx.reserve().await else { break };
-        permit.send((name.to_owned(), get(key).await?));
-    }
-    drop(tx);
-    task.await.map_err(std::io::Error::other)?.map_err(std::io::Error::other)
-}
-
-fn zip_dir(dir: &Path) -> zip::result::ZipResult<Vec<u8>> {
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d)?.flatten() {
-            let path = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name == "__cache.json" || name.ends_with(".tmp") {
-                continue;
-            }
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-            zip.start_file(rel, zip::write::SimpleFileOptions::default())?;
-            zip.write_all(&std::fs::read(&path)?)?;
-        }
-    }
-    Ok(zip.finish()?.into_inner())
 }
 
 #[cfg(test)]
@@ -770,6 +716,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disk_download_round_trips_a_large_file_across_bounded_chunks() {
+        use futures_util::StreamExt;
+
+        let root = temp_dir();
+        std::fs::create_dir(root.join("assets")).unwrap();
+        let data: Vec<_> = (0..100_000_u32).flat_map(u32::to_le_bytes).collect();
+        std::fs::write(root.join("assets/tiles.bin"), &data).unwrap();
+        let mut body = archive::directory(root.clone()).await.unwrap().into_data_stream();
+        let mut zip = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.unwrap();
+            assert!(chunk.len() <= 64 * 1024);
+            zip.extend_from_slice(&chunk);
+        }
+        assert!(zip.len() > 64 * 1024);
+        assert_eq!(entries(&zip, usize::MAX).unwrap(), vec![("assets/tiles.bin".to_owned(), data)]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn staged_maps_are_not_listed_downloaded_or_addressable() {
         let root = temp_dir();
         let storage = Storage::new(&root);
@@ -783,7 +749,9 @@ mod tests {
         let maps = storage.wam_list("").await.unwrap();
         assert_eq!(maps.len(), 1);
         assert_eq!(maps[0].0, "live.wam");
-        assert_eq!(entries(&zip_dir(&root).unwrap(), usize::MAX).unwrap(), vec![("live.wam".to_owned(), wam)]);
+        let body = archive::directory(root.clone()).await.unwrap();
+        let zip = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        assert_eq!(entries(&zip, usize::MAX).unwrap(), vec![("live.wam".to_owned(), wam)]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -839,39 +807,14 @@ mod tests {
         assert_eq!(object_prefix(&normalize("", "./")), "");
     }
 
-    #[tokio::test]
-    async fn object_download_fetches_only_relative_files_inside_the_scoped_directory() {
+    #[test]
+    fn only_relative_files_inside_the_scoped_directory_enter_the_archive() {
         let prefix = object_prefix(&normalize("tenant/", "/./world//"));
         assert_eq!(prefix, "tenant/world/");
-        let keys = [
-            "tenant/world/",
-            "tenant/world/__cache.json",
-            "tenant/world/../bad",
-            "tenant/world2/map.tmj",
-            "tenant/world/sub/map.tmj",
-            "tenant/world/sub/map.wam",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        let zip = zip_keys(&prefix, keys, |key| async move {
-            assert!(key.starts_with("tenant/world/sub/"));
-            Ok(key.as_bytes().to_vec())
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            entries(&zip, usize::MAX).unwrap(),
-            vec![
-                ("sub/map.tmj".into(), b"tenant/world/sub/map.tmj".to_vec()),
-                ("sub/map.wam".into(), b"tenant/world/sub/map.wam".to_vec()),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn failed_object_reads_never_return_a_partial_archive() {
-        let result = zip_keys("", vec!["map.wam".into()], |_| async { Err(std::io::ErrorKind::NotFound.into()) }).await;
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        for key in ["tenant/world/", "tenant/world/__cache.json", "tenant/world/../bad", "tenant/world2/map.tmj"] {
+            assert_eq!(archive_name(&prefix, key), None);
+        }
+        assert_eq!(archive_name(&prefix, "tenant/world/sub/map.tmj"), Some("sub/map.tmj"));
     }
 
     #[test]
