@@ -25,7 +25,16 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
             }),
         );
     tokio::spawn(async move { axum::serve(provider, app).await });
-    let vars = [("SECRET_KEY", "test"), ("OPENID_CLIENT_ID", "c"), ("OPENID_CLIENT_ISSUER", issuer.as_str())];
+    let vars = [
+        ("SECRET_KEY", "test"),
+        ("OPENID_CLIENT_ID", "c"),
+        ("OPENID_CLIENT_ISSUER", issuer.as_str()),
+        ("LIVEKIT_RECORDING_S3_ENDPOINT", "https://storage.test"),
+        ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+        ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
+        ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
+        ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
+    ];
     let server = start_with(&vars).await.0;
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
 
@@ -49,6 +58,22 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
         (r.status().as_u16(), r.headers()["location"].to_str().unwrap()),
         (302, "/profile?accessToken=good&playUri=http%3A%2F%2Fplay.test%2Fr")
     );
+    let guest =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "guest".into(), ..Default::default() });
+    for (auth, can_record) in [(&guest, false), (&token, true)] {
+        let profile = http
+            .get(format!("{server}/me"))
+            .query(&[("token", auth.as_str()), ("playUri", "http://play.test/r")])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(profile["canRecord"], can_record);
+    }
     // Provider selection is independent of the internal Admin API address.
     for (current, legacy, expected) in [
         ("https://new.test/settings?lang=fr#account", "https://old.test/user", "https://new.test/settings"),

@@ -1073,3 +1073,47 @@ async fn application_defaults_match_on_profile_and_room_join() {
         assert_eq!([app.enabled, app.default, app.force_new_tab, app.allow_api], [Some(expected); 4]);
     }
 }
+
+#[tokio::test]
+async fn local_profile_and_room_share_the_ordered_editor_applications() {
+    let (endpoint, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("EXCALIDRAW_ENABLED", "true"),
+        ("KLAXOON_ENABLED", "false"),
+        ("YOUTUBE_ENABLED", "1"),
+    ])
+    .await;
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    let room = "http://play.test/_/global/127.0.0.1/map.json";
+    let profile = reqwest::Client::new()
+        .get(format!("{endpoint}/me"))
+        .query(&[("token", token.as_str()), ("playUri", room)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let (alice, _) = bot_with_ids(&endpoint, room, "Alice", 100, 100, token, "tab", "connection").await;
+    let apps = profile["applications"].as_array().unwrap();
+    assert_eq!(apps.len(), 2);
+    assert_eq!(apps[0]["name"], "Youtube");
+    assert_eq!(apps[1]["name"], "Excalidraw");
+    assert!(apps[0]["image"].is_string());
+    assert!(apps[1].get("image").is_none());
+    assert_eq!(alice.joined.applications.len(), apps.len());
+    for (entry, joined) in apps.iter().zip(&alice.joined.applications) {
+        assert_eq!(entry["name"], joined.name);
+        assert_eq!(entry["doc"].as_str(), joined.doc.as_deref());
+        assert_eq!(entry["image"].as_str(), joined.image.as_deref());
+        assert_eq!(entry["description"].as_str(), joined.description.as_deref());
+        assert_eq!(entry["enabled"].as_bool(), joined.enabled);
+        assert_eq!(entry["default"].as_bool(), joined.default);
+        assert_eq!(entry["forceNewTab"].as_bool(), joined.force_new_tab);
+        assert_eq!(entry["allowAPI"].as_bool(), joined.allow_api);
+    }
+    alice.close().await;
+}

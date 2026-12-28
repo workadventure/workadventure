@@ -11,6 +11,7 @@ use sha1::Sha1;
 use wa_core::user::Texture;
 use wa_proto::messages as pb;
 
+use crate::admin_types::RoomAccessVariant0ApplicationsItem as Application;
 use crate::config::Config;
 
 #[derive(Debug, Clone, Default)]
@@ -270,8 +271,7 @@ fn apply_metadata_override(config: &Config, play_uri: &str, details: &mut serde_
 
 /// The third-party applications the editor offers (LocalAdmin.fetchMemberDataByUuid), from the *_ENABLED
 /// variables, in the same order.
-pub fn applications(config: &Config) -> Vec<pb::ApplicationMessage> {
-    let on = |k: &str| matches!(config.raw.get(k).map(String::as_str), Some("true" | "1"));
+pub(crate) fn application_definitions(config: &Config) -> impl Iterator<Item = Application> {
     [
         (
             "KLAXOON_ENABLED",
@@ -303,19 +303,41 @@ pub fn applications(config: &Config) -> Vec<pb::ApplicationMessage> {
         ("TLDRAW_ENABLED", "tldraw", "https://tldraw.com", None, "tldraw (White board)"),
     ]
     .into_iter()
-    .filter(|(flag, ..)| on(flag))
-    .map(|(_, name, doc, image, description)| pb::ApplicationMessage {
+    .filter(|(flag, ..)| config_flag(config, flag, false))
+    .map(|(_, name, doc, image, description)| Application {
         name: name.into(),
         doc: Some(doc.into()),
         image: image.map(Into::into),
         description: Some(description.into()),
-        enabled: Some(true),
-        default: Some(true),
-        force_new_tab: Some(false),
-        allow_api: Some(false),
-        ..<pb::ApplicationMessage as Default>::default()
+        enabled: true,
+        default: true,
+        force_new_tab: false,
+        allow_api: false,
+        policy: None,
+        regex_url: None,
+        script: None,
+        target_url: None,
     })
-    .collect()
+}
+
+pub fn applications(config: &Config) -> Vec<pb::ApplicationMessage> {
+    application_definitions(config)
+        .map(|app| pb::ApplicationMessage {
+            name: app.name,
+            doc: app.doc,
+            image: app.image,
+            description: app.description,
+            enabled: Some(app.enabled),
+            default: Some(app.default),
+            force_new_tab: Some(app.force_new_tab),
+            allow_api: Some(app.allow_api),
+            policy: app.policy,
+            regex_url: app.regex_url,
+            script: app.script,
+            target_url: app.target_url,
+            image_logo: None,
+        })
+        .collect()
 }
 
 /// IceServersService + WebRTCCredentialsService (coturn `use-auth-secret`).
