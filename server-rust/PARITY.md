@@ -668,7 +668,7 @@ This in-memory snapshot does not provide crash recovery.
 
 See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`,
 `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file` and
-`jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes`.
+`jitsi_and_livekit_roles_follow_acknowledged_edits_before_the_wam_save_finishes`.
 
 Private document requests match the public mount and the WAM origin before applying
 area read tags. The physical key omits the mount. With tenant folders enabled the
@@ -772,8 +772,8 @@ the first keeps its original filename. Subsequent files use suffixes such as `_2
 `_3.ogg`. The manifest retains each track's original speaker and timing.
 
 Normal microphone recording finalization waits 30 seconds for LiveKit file timings. Shutdown skips
-this delay for pending and newly closing meetings. The process waits for manifest uploads alongside
-analytics and telemetry within the shared `DRAIN_TIMEOUT_MS` deadline (20 seconds by default).
+this delay for pending and newly closing meetings. The process waits for in-flight egress start and
+stop requests, manifest uploads, analytics and telemetry within the shared `DRAIN_TIMEOUT_MS` deadline (20 seconds by default).
 The Rust Compose overlays allow 30 seconds before a forced stop. If the deadline expires, uploads
 can still be lost. Once LiveKit acknowledges a track, a slow stop can no longer remove it from the
 manifest. Missing egress timings use the request timestamp and a null duration.
@@ -795,9 +795,13 @@ and credentials. Ownership checks apply to both paths.
 Room creation and deletion run serially per LiveKit room. Invitations and manual recording wait for
 the same creation result. A slow opening delays WebRTC finalization until five seconds after the
 invitations. If creation fails twice, the server makes one last attempt before restoring WebRTC.
-A publisher returning during the five-second fallback interval reuses the room.
+After a failed opening, clients finalize their old WebRTC connections before receiving the
+new WebRTC switch and peer offers. They finalize LiveKit five seconds later. A publisher
+returning during the five-second fallback interval reuses the room.
 Duplicate starts share the same result. A signed start webhook takes precedence over a late RPC error.
 A failed stop restores the recording state for retry unless an end webhook already closed the session.
+LiveKit errors reporting a terminal status, regardless of case, leave the recording in the stopping
+state until the end webhook arrives.
 The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure` uses a loopback
 LiveKit API that rejects the first room lookup and the subsequent recording request.
 
@@ -861,11 +865,12 @@ meeting and moderator actions inside it.
 Meeting slugs follow JavaScript whitespace rules. A trailing byte order mark on a room
 name therefore leaves the browser and server looking up the same moderator tag.
 
-Jitsi moderator rights follow acknowledged WAM edits even while the file write is pending.
+Jitsi and LiveKit moderator rights follow acknowledged WAM edits across aliases even while the file write is pending.
 A room that cannot read the latest revision withholds map-based moderator rights until it
-catches up. The WebSocket test `jitsi_roles_follow_acknowledged_edits_before_the_wam_save_finishes`
-checks both the former and new moderator during a delayed save with the Tiled file unavailable.
-A matching tag in the current WAM takes precedence. Otherwise the server loads the Tiled map.
+catches up. The WebSocket test `jitsi_and_livekit_roles_follow_acknowledged_edits_before_the_wam_save_finishes`
+checks the Jitsi roles and the LiveKit tag of a second room while the Tiled file is unavailable.
+LiveKit uses only WAM tags. For Jitsi, a matching WAM tag takes precedence over the Tiled map.
+Without a matching tag the server loads the Tiled map.
 If that fails, the room receives one warning per provider until the next successful room refresh.
 A late failure from an earlier room version cannot consume the new version's warning.
 
