@@ -810,7 +810,10 @@ operations keep their records. Reopening an evicted path assigns a generation
 above all discarded generations, so an old save cannot overwrite the new file. Replacing only the TMJ preserves pending WAM edits.
 
 `MAX_UNCOMPRESSED_SIZE` bounds both the uploaded ZIP and the sum of extracted files.
-Multipart framing does not count toward the file size. Oversized archives return HTTP 413
+Multipart framing does not count toward the file size. ZIP entries with repeated internal
+separators use one canonical path for validation, WAM retention and writes on disk and S3.
+An empty archive, an archive with only ignored entries or a collision between normalized
+paths returns HTTP 400 before replacing any files. Oversized archives return HTTP 413
 before replacing any stored files. The test also extracts a file exactly at the limit.
 
 Each storage instance admits up to four ZIP requests before buffering their bodies.

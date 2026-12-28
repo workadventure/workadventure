@@ -239,7 +239,7 @@ async fn s3_zip_replacement_keeps_edits_and_downloads_relative_names() {
     bucket.lock().insert("world/old.png".into(), vec![1]);
     bucket.lock().insert("world2/other.png".into(), vec![2]);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
-    body.extend(zip_of(&[("a.tmj", TILED_MAP), ("nested/b.tmj", TILED_MAP), ("assets/module.wasm", EMPTY_WASM)]));
+    body.extend(zip_of(&[("a.tmj", TILED_MAP), ("nested//b.tmj", TILED_MAP), ("assets/module.wasm", EMPTY_WASM)]));
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     http.post(format!("{maps}/upload"))

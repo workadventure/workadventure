@@ -188,9 +188,15 @@ fn entries(zip: &[u8], limit: usize) -> Result<Vec<(String, Vec<u8>)>, Refusal> 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(bad)?;
         let name = entry.name().map_err(bad)?.replace('\\', "/");
-        if entry.is_dir() || name.split('/').any(|s| s.starts_with('.') || s.is_empty()) {
+        if entry.is_dir()
+            || name.is_empty()
+            || name.starts_with('/')
+            || name.ends_with('/')
+            || name.split('/').any(|s| s.starts_with('.'))
+        {
             continue;
         }
+        let name = if name.contains("//") { normalize("", &name) } else { name };
         let mut bytes = Vec::new();
         entry
             .by_ref()
@@ -216,13 +222,20 @@ struct PreparedUpload {
 
 fn prepare(zip: &[u8], limit: usize) -> Result<PreparedUpload, Refusal> {
     let files = entries(zip, limit)?;
-    let errors = validate(&files);
+    let errors = validate(&files)?;
     Ok(PreparedUpload { files, errors })
 }
 
 /// Only files in the same upload may satisfy a tileset reference.
-fn validate(files: &[(String, Vec<u8>)]) -> Map<String, Value> {
+fn validate(files: &[(String, Vec<u8>)]) -> Result<Map<String, Value>, Refusal> {
+    // Upload replaces the directory. Only plan deletions for an unambiguous set of files.
     let available: HashSet<_> = files.iter().map(|(name, _)| name.as_str()).collect();
+    if available.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No usable files in zip archive".into()));
+    }
+    if available.len() != files.len() {
+        return Err((StatusCode::BAD_REQUEST, "Duplicate file path in zip archive".into()));
+    }
     let mut errors = Map::new();
     for (name, bytes) in files {
         if name.ends_with(".json") {
@@ -247,7 +260,7 @@ fn validate(files: &[(String, Vec<u8>)]) -> Map<String, Value> {
             }
         }
     }
-    errors
+    Ok(errors)
 }
 
 /// `dir` + a relative path, with `.` and `..` resolved.
@@ -788,7 +801,7 @@ mod tests {
             ("maps/map.json".to_owned(), map("../assets/t.png")),
             ("maps/bad.wam".to_owned(), b"[]".to_vec()),
         ];
-        let errors = validate(&files);
+        let errors = validate(&files).unwrap();
         assert_eq!(errors.len(), 5, "{errors:?}");
         assert_eq!(errors["maps/directory.tmj"]["tilesets"][0]["type"], "error");
         assert_eq!(errors["maps/outside.tmj"]["tilesets"][0]["type"], "error");

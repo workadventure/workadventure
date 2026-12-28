@@ -1818,7 +1818,11 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
 }
 
 async fn upload_map_archive(http: &reqwest::Client, maps: &str, name: &str, content: &str) -> reqwest::Response {
-    let zip = zip_of(&[(name, content)]);
+    upload_archive_files(http, maps, &[(name, content)]).await
+}
+
+async fn upload_archive_files(http: &reqwest::Client, maps: &str, files: &[(&str, &str)]) -> reqwest::Response {
+    let zip = zip_of(files);
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
     body.extend_from_slice(&zip);
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
@@ -1829,6 +1833,37 @@ async fn upload_map_archive(http: &reqwest::Client, maps: &str, name: &str, cont
         .send()
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn zip_replacement_rejects_empty_or_ambiguous_archives_before_touching_maps() {
+    let dir = std::env::temp_dir().join(format!("wa-zip-paths-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let path = dir.join("maps/office.wam");
+    let original = r#"{"version":"1.0.0","mapUrl":"./office.tmj","metadata":{"name":"Edited"},"areas":[],"entities":{},"entityCollections":[]}"#;
+    std::fs::write(&path, original).unwrap();
+    let (_, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let generation = state.storage.generation("maps/office.wam");
+    for files in
+        [&[][..], &[("maps/.DS_Store", "ignored")], &[("maps//office.tmj", TILED_MAP), ("maps/office.tmj", TILED_MAP)]]
+    {
+        let response = upload_archive_files(&http, &maps, files).await;
+        assert_eq!(response.status(), 400);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!dir.join("maps/office.tmj").exists());
+        assert_eq!(state.storage.generation("maps/office.wam"), generation);
+    }
+    upload_map_archive(&http, &maps, "maps//office.tmj", TILED_MAP).await.error_for_status().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("maps/office.tmj")).unwrap(), TILED_MAP);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
