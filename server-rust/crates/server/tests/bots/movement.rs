@@ -512,42 +512,12 @@ async fn what_a_player_sent_before_leaving_is_handled_before_it_leaves() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rejected_resume_does_not_strand_the_original_transport_retention() {
     use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    use tokio_tungstenite::tungstenite::http::HeaderValue;
-
     let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("CLIENT_DISCONNECTION_RETENTION_MS", "50")]).await;
-    let room = "http://play.test/_/global/maps.test/resume.json";
-    let connection_id = "resume-connection";
-    let token = wa_server::jwt::create(
-        "test",
-        wa_server::jwt::Claims { identifier: "resume-user".into(), ..Default::default() },
-    );
-    let request = |last_received: Option<u32>| {
-        let mut url = reqwest::Url::parse(&format!("{}/ws/room", server.replacen("http", "ws", 1))).unwrap();
-        {
-            let mut query = url.query_pairs_mut();
-            query
-                .append_pair("roomId", room)
-                .append_pair("version", "dev")
-                .append_pair("chatID", "")
-                .append_pair("roomName", "")
-                .append_pair("cameraState", "false")
-                .append_pair("microphoneState", "false")
-                .append_pair("tabId", "resume-tab")
-                .append_pair("connectionId", connection_id);
-            if let Some(last_received) = last_received {
-                query.append_pair("lastReceivedNonce", &last_received.to_string());
-            }
-        }
-        let mut request = url.as_str().into_client_request().unwrap();
-        request.headers_mut().insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&token).unwrap());
-        request
-    };
-
+    let request = resume_request(&server);
     let (old_transport, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
     let session = tokio::time::timeout(WAIT, async {
         loop {
-            if let Some(session) = state.sessions.get(connection_id) {
+            if let Some(session) = state.sessions.get(RESUME_ID) {
                 break session.clone();
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -569,4 +539,157 @@ async fn rejected_resume_does_not_strand_the_original_transport_retention() {
     })
     .await
     .expect("the original transport's retention timer must still end the session");
+}
+
+const RESUME_ROOM: &str = "http://play.test/_/global/maps.test/resume.json";
+const RESUME_ID: &str = "resume-connection";
+
+fn resume_request(server: &str) -> impl Fn(Option<u32>) -> tokio_tungstenite::tungstenite::http::Request<()> + '_ {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let room = RESUME_ROOM;
+    let connection_id = RESUME_ID;
+    let token = wa_server::jwt::create(
+        "test",
+        wa_server::jwt::Claims { identifier: "resume-user".into(), ..Default::default() },
+    );
+    move |last_received: Option<u32>| {
+        let mut url = reqwest::Url::parse(&format!("{}/ws/room", server.replacen("http", "ws", 1))).unwrap();
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("roomId", room)
+                .append_pair("version", "dev")
+                .append_pair("chatID", "")
+                .append_pair("roomName", "")
+                .append_pair("cameraState", "false")
+                .append_pair("microphoneState", "false")
+                .append_pair("tabId", "resume-tab")
+                .append_pair("connectionId", connection_id);
+            if let Some(last_received) = last_received {
+                query.append_pair("lastReceivedNonce", &last_received.to_string());
+            }
+        }
+        let mut request = url.as_str().into_client_request().unwrap();
+        request.headers_mut().insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&token).unwrap());
+        request
+    }
+}
+
+#[tokio::test]
+async fn invalid_frames_close_only_the_transport_and_keep_space_membership() {
+    use futures_util::{SinkExt, StreamExt};
+    use pb::client_to_server_message::Message as M;
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("CLIENT_DISCONNECTION_RETENTION_MS", "10000")]).await;
+    let request = resume_request(&server);
+    let (mut socket, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
+    let frame = |nonce, message| {
+        Ws::Binary(
+            pb::FrontToPusherWebSocketMessage {
+                nonce,
+                message: Some(pb::ClientToServerMessage { message: Some(message) }),
+            }
+            .encode_to_vec()
+            .into(),
+        )
+    };
+    socket
+        .send(frame(
+            1,
+            M::JoinRoomFrontMessage(pb::JoinRoomFrontMessage {
+                position_message: Some(pb::PositionMessage { x: 100, y: 100, ..Default::default() }),
+                viewport_message: Some(pb::ViewportMessage { left: 0, top: 0, right: 640, bottom: 480 }),
+                name: "Alice".into(),
+                availability_status: 1,
+            }),
+        ))
+        .await
+        .unwrap();
+    socket
+        .send(frame(
+            2,
+            M::QueryMessage(pb::QueryMessage {
+                id: 1,
+                query: Some(pb::query_message::Query::JoinSpaceQuery(pb::JoinSpaceQuery {
+                    space_name: "hall".into(),
+                    ..Default::default()
+                })),
+            }),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(WAIT, async {
+        let mut user = None;
+        let mut last = 0;
+        loop {
+            if let Ws::Binary(bytes) = socket.next().await.unwrap().unwrap() {
+                let env = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
+                last = last.max(env.nonce);
+                match env.message.and_then(|m| m.message) {
+                    Some(Top::RoomJoinedMessage(join)) => user = Some(join.current_user_id),
+                    Some(Top::AnswerMessage(answer)) => {
+                        assert!(matches!(answer.answer, Some(pb::answer_message::Answer::JoinSpaceAnswer(_))));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let session = state.sessions.get(RESUME_ID).unwrap().clone();
+        assert_eq!(session.user_id(), Some(user.unwrap()));
+        for invalid in [vec![0xff; 3], vec![]] {
+            socket.send(Ws::Binary(invalid.into())).await.unwrap();
+            loop {
+                match socket.next().await.unwrap().unwrap() {
+                    Ws::Close(Some(close)) => {
+                        assert_eq!(u16::from(close.code), 1003);
+                        break;
+                    }
+                    Ws::Binary(bytes) => {
+                        last = last.max(pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap().nonce)
+                    }
+                    _ => {}
+                }
+            }
+            session.push(wa_server::wire::direct(Top::SendUserMessage(Default::default())));
+            (socket, _) = tokio_tungstenite::connect_async(request(Some(last))).await.unwrap();
+            loop {
+                if let Ws::Binary(bytes) = socket.next().await.unwrap().unwrap() {
+                    let env = pb::PusherToFrontWebSocketMessage::decode(bytes).unwrap();
+                    assert!(env.nonce > last);
+                    last = env.nonce;
+                    if matches!(env.message.and_then(|m| m.message), Some(Top::SendUserMessage(_))) {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(state.sessions.get(RESUME_ID).unwrap().user_id(), user);
+        }
+        let (mut observer, mut inbox) = bot(&server, RESUME_ROOM, "Observer", 400, 100).await;
+        let query = observer.join_space("hall", &[]).await.unwrap();
+        inbox
+            .expect(WAIT, |m| matches!(m, Incoming::Top(Top::AnswerMessage(a)) if a.id == query).then_some(()))
+            .await
+            .unwrap();
+        observer.watch_space("hall").await.unwrap();
+        let alice = session.space_user_id().unwrap();
+        let present = inbox
+            .expect(WAIT, |m| match m {
+                Incoming::Sub(Sub::InitSpaceUsersMessage(init)) if init.space_name == "hall" => {
+                    Some(init.users.iter().any(|u| u.space_user_id == alice))
+                }
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert!(present);
+        observer.close().await;
+    })
+    .await
+    .unwrap();
 }

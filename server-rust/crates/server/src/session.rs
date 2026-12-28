@@ -82,9 +82,14 @@ pub struct SessionInfo {
     pub analytics_enabled: bool,
 }
 
+enum Disconnect {
+    Closed(Option<u16>),
+    InvalidPayload,
+}
+
 enum WriterCmd {
     Attach { sink: WsSink, last_received: u32, reply: oneshot::Sender<Option<u64>> },
-    Detach { generation: u64 },
+    Detach { generation: u64, reason: Disconnect },
 }
 
 pub struct Session {
@@ -209,16 +214,15 @@ impl Session {
         true
     }
 
-    fn transport_closed(self: &Arc<Self>, generation: u64, code: Option<u16>) {
+    fn transport_closed(self: &Arc<Self>, generation: u64, reason: Disconnect) {
         if self.generation.load(Ordering::SeqCst) != generation {
             return; // An old transport, already replaced.
         }
-        let final_close = matches!(code, Some(1000 | 1001 | CLOSE_SESSION_DESTROYED));
+        let final_close = matches!(reason, Disconnect::Closed(Some(1000 | 1001 | CLOSE_SESSION_DESTROYED)));
         if final_close || self.info.connection_id.is_none() || self.resume_limits.retention.is_zero() {
             self.end();
             return;
         }
-        let _ = self.writer.try_send(WriterCmd::Detach { generation });
         let session = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(session.resume_limits.retention).await;
@@ -317,9 +321,14 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                 send_frame(&session, &mut sink, frame, timing.send_timeout).await;
                             }
                         }
-                        WriterCmd::Detach { generation } => {
+                        WriterCmd::Detach { generation, reason } => {
                             if session.generation.load(Ordering::SeqCst) == generation {
-                                sink = None;
+                                if let Some(old) = sink.take()
+                                    && matches!(reason, Disconnect::InvalidPayload)
+                                {
+                                    spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
+                                }
+                                session.transport_closed(generation, reason);
                             }
                         }
                     }
@@ -396,22 +405,21 @@ fn close(code: u16, reason: &'static str) -> Message {
 
 async fn reader(session: Arc<Session>, mut stream: WsStream, generation: u64) {
     let idle = session_idle_timer();
-    let code = loop {
+    let reason = loop {
         let next = match timeout(idle, stream.next()).await {
-            Err(_) => break None, // idle: like uWS idleTimeout
-            Ok(None) | Ok(Some(Err(_))) => break None,
+            Err(_) => break Disconnect::Closed(None), // idle: like uWS idleTimeout
+            Ok(None) | Ok(Some(Err(_))) => break Disconnect::Closed(None),
             Ok(Some(Ok(m))) => m,
         };
+        if session.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
         match next {
             Message::Binary(bytes) => {
                 METRICS.ws_messages_received.inc();
                 let decoded = pb::FrontToPusherWebSocketMessage::decode(bytes).ok();
                 let Some((nonce, message)) = decoded.and_then(|f| f.message.map(|m| (f.nonce, m))) else {
-                    // An undecodable frame is a broken client: start over. A replaced transport only goes away.
-                    if session.generation.load(Ordering::SeqCst) == generation {
-                        session.end();
-                    }
-                    return;
+                    break Disconnect::InvalidPayload;
                 };
                 // A resumed transport re-sends its last frames: drop what was already handled.
                 if session.last_client_nonce.fetch_max(nonce, Ordering::SeqCst) >= nonce {
@@ -421,11 +429,11 @@ async fn reader(session: Arc<Session>, mut stream: WsStream, generation: u64) {
                     return; // The session is over.
                 }
             }
-            Message::Close(frame) => break Some(frame.map_or(1005, |f| f.code)),
+            Message::Close(frame) => break Disconnect::Closed(Some(frame.map_or(1005, |f| f.code))),
             Message::Text(_) | Message::Ping(_) | Message::Pong(_) => {}
         }
     };
-    session.transport_closed(generation, code);
+    let _ = session.writer.send(WriterCmd::Detach { generation, reason }).await;
 }
 
 static IDLE_TIMER: OnceLock<Duration> = OnceLock::new();
@@ -608,7 +616,7 @@ mod tests {
         let (reply, attached) = oneshot::channel();
         session.writer.send(WriterCmd::Attach { sink: new_sink, last_received: 0, reply }).await.unwrap();
         tokio::time::timeout(Duration::from_millis(100), started).await.unwrap().unwrap();
-        session.writer.send(WriterCmd::Detach { generation: 0 }).await.unwrap();
+        session.writer.send(WriterCmd::Detach { generation: 0, reason: Disconnect::InvalidPayload }).await.unwrap();
         assert_eq!(tokio::time::timeout(Duration::from_millis(100), attached).await.unwrap().unwrap(), Some(1));
         assert_eq!(session.generation.load(Ordering::SeqCst), 1);
 
