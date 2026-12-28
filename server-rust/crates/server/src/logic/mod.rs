@@ -52,8 +52,15 @@ struct Logic {
 
 pub async fn run(parts: SessionParts, app: AppState) {
     let SessionParts { session, mut inbox, mut ended } = parts;
-    if let Some(cid) = &session.info.connection_id {
-        app.sessions.insert(cid.clone(), session.clone());
+    let mut shutdown = app.shutdown.subscribe();
+    if *shutdown.borrow() {
+        session.end();
+        return;
+    }
+    if let Some(cid) = &session.info.connection_id
+        && let Some(previous) = app.sessions.insert(cid.clone(), session.clone())
+    {
+        previous.displace().await;
     }
     // Like the back on connect: the room (and its map) exists from now on, and says it is ready.
     let room = room_actor::get_or_spawn(&app, &session.info.room_id);
@@ -76,7 +83,6 @@ pub async fn run(parts: SessionParts, app: AppState) {
         saved_world: None,
         timed: Some(Default::default()),
     };
-    let mut shutdown = app.shutdown.subscribe();
     loop {
         tokio::select! {
             // Reap completed work before a busy inbox can starve its task limit.

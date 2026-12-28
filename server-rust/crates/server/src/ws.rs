@@ -6,7 +6,7 @@
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use wa_proto::messages as pb;
 
 use crate::AppState;
@@ -348,13 +348,21 @@ pub async fn ws_room(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
+    if *state.shutdown.borrow() {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     // The token travels as the sub-protocol and must be echoed, or the browser fails the handshake.
     let token = headers.get(header::SEC_WEBSOCKET_PROTOCOL).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let mut ws = ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE);
     if !token.is_empty() {
         ws = ws.protocols([token.clone()]);
     }
-    match prepare(&state, query.as_deref(), &token, &headers).await {
+    let upgrade = prepare(&state, query.as_deref(), &token, &headers).await;
+    // Authorization may have been waiting on the Admin API when shutdown started.
+    if *state.shutdown.borrow() {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match upgrade {
         Upgrade::Fresh(info) => ws.on_upgrade(move |socket| async move {
             let parts = Session::start(
                 *info,
@@ -371,6 +379,9 @@ pub async fn ws_room(
             logic::run(parts, state).await;
         }),
         Upgrade::Resume(session, last) => ws.on_upgrade(move |socket| async move {
+            if *state.shutdown.borrow() {
+                return session::refuse(socket, 1001, "Server shutting down").await;
+            }
             if !session.resume(socket, last).await {
                 tracing::info!(user = %session.info.user_uuid, "transport resume refused");
             }

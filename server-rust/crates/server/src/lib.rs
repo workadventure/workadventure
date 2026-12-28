@@ -162,8 +162,9 @@ impl AppState {
 
     /// A configured frontend must have a compatible template before the server is ready.
     pub fn is_ready(&self) -> bool {
-        (self.config.assets_internal_url.is_none() && self.config.front_assets_directory.is_none())
-            || self.front.is_ready()
+        !*self.shutdown.borrow()
+            && ((self.config.assets_internal_url.is_none() && self.config.front_assets_directory.is_none())
+                || self.front.is_ready())
     }
 }
 

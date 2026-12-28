@@ -68,6 +68,8 @@ fn main() {
         .expect("tokio runtime");
     tracing::info!(workers, "starting");
     runtime.block_on(serve(config));
+    // Do not wait indefinitely for a blocking worker after the shared drain deadline.
+    runtime.shutdown_background();
 }
 
 fn initialize_runtime_state<T>(
@@ -78,6 +80,24 @@ fn initialize_runtime_state<T>(
     let observability = std::sync::Arc::new(wa_server::observability::Observability::new(&config.raw, http.clone()));
     wa_server::observability::install_panic_hook(observability.clone());
     initialize(config, observability, http)
+}
+
+fn listen(
+    servers: &mut tokio::task::JoinSet<()>,
+    state: &AppState,
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+) {
+    let mut shutdown = state.shutdown.subscribe();
+    servers.spawn(async move {
+        let stop = async move {
+            let _ = shutdown.wait_for(|stopping| *stopping).await;
+        };
+        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(stop)
+            .await
+            .expect("serve listener");
+    });
 }
 
 async fn serve(config: Config) {
@@ -101,54 +121,56 @@ async fn serve(config: Config) {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind HTTP port");
     tracing::info!(%addr, "HTTP and WebSocket server listening");
 
+    let mut servers = tokio::task::JoinSet::new();
     if state.config.prometheus_port != 0 {
         let addr = SocketAddr::from(([0, 0, 0, 0], state.config.prometheus_port));
         let listener = tokio::net::TcpListener::bind(addr).await.expect("bind PROMETHEUS_PORT");
         let app = http::prometheus_routes().with_state(state.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        listen(&mut servers, &state, listener, app);
     }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], state.config.map_storage_port));
     let maps = tokio::net::TcpListener::bind(addr).await.expect("bind SERVER_MAP_STORAGE_PORT");
     tracing::info!(%addr, dir = %state.config.storage_directory, "map-storage listening");
     let app = wa_server::map_storage::router(state.clone());
-    tokio::spawn(async move { axum::serve(maps, app).await });
+    listen(&mut servers, &state, maps, app);
 
     if wa_server::room_api::enabled(&state) {
         let addr = SocketAddr::new(state.config.grpc_bind_host, state.config.room_api_port);
         let grpc = tokio::net::TcpListener::bind(addr).await.expect("bind ROOM_API_PORT");
         tracing::info!(%addr, "Room API listening");
         let app = tonic::service::Routes::new(wa_server::room_api::service(state.clone())).into_axum_router();
-        tokio::spawn(async move { axum::serve(grpc, app).await });
+        listen(&mut servers, &state, grpc, app);
     }
 
     if state.config.ws_port != 0 && state.config.ws_port != state.config.http_port {
         let addr = SocketAddr::from(([0, 0, 0, 0], state.config.ws_port));
         let ws = tokio::net::TcpListener::bind(addr).await.expect("bind PUSHER_WS_PORT");
         tracing::info!(%addr, "WebSocket port listening");
-        let app = router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        tokio::spawn(async move { axum::serve(ws, app).await });
+        let app = router(state.clone());
+        listen(&mut servers, &state, ws, app);
     }
 
-    let stopping = state.clone();
-    axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("HTTP server");
-    // Like the pusher and the back on SIGTERM: open intervals end, then what is queued goes out.
-    stopping.shutdown.send_replace(true);
-    #[cfg(target_os = "linux")]
-    if let Err(error) = cpu_task.await {
-        tracing::warn!(%error, "CPU monitor failed");
+    listen(&mut servers, &state, listener, router(state.clone()));
+    tokio::select! {
+        _ = shutdown_signal() => {}
+        result = servers.join_next() => tracing::error!(?result, "listener stopped unexpectedly"),
     }
-    let drain_ms = stopping.config.drain_timeout_ms;
+    state.shutdown.send_replace(true);
+    let finish_services = async {
+        #[cfg(target_os = "linux")]
+        if let Err(error) = cpu_task.await {
+            tracing::warn!(%error, "CPU monitor failed");
+        }
+        tokio::join!(state.drain_recordings(), servers.join_all());
+    };
     drain_on_shutdown(
         observability_task,
-        stopping.observability.clone(),
-        stopping.analytics.clone(),
-        stopping.drain_recordings(),
-        stopping.redis.clone(),
-        std::time::Duration::from_millis(drain_ms),
+        state.observability.clone(),
+        state.analytics.clone(),
+        finish_services,
+        state.redis.clone(),
+        std::time::Duration::from_millis(state.config.drain_timeout_ms),
     )
     .await;
 }
@@ -157,7 +179,7 @@ async fn drain_on_shutdown(
     mut observability_task: tokio::task::JoinHandle<()>,
     observability: std::sync::Arc<wa_server::observability::Observability>,
     analytics: Option<std::sync::Arc<wa_server::analytics::Analytics>>,
-    drain_recordings: impl Future<Output = ()>,
+    finish_services: impl Future<Output = ()>,
     redis: std::sync::Arc<wa_server::redis_store::RedisStore>,
     drain_timeout: std::time::Duration,
 ) {
@@ -175,7 +197,7 @@ async fn drain_on_shutdown(
         }
     };
     if tokio::time::timeout_at(deadline, async {
-        tokio::join!(flush_telemetry, drain_analytics, drain_recordings);
+        tokio::join!(flush_telemetry, drain_analytics, finish_services);
         // Redis writes run throughout shutdown. Include writes queued while other drains were active.
         redis.drain().await;
     })
@@ -277,6 +299,52 @@ mod shutdown_tests {
         assert_eq!(reports.len(), 1, "the startup panic should produce one captured report");
         let diagnostic = reports[0]["batch"][0]["properties"]["$exception_list"][0]["value"].as_str().unwrap();
         assert!(!diagnostic.contains("t0k"), "the panic report leaked the credential-shaped value: {diagnostic}");
+    }
+
+    #[tokio::test]
+    async fn a_pending_request_cannot_extend_the_listener_shutdown_deadline() {
+        use std::time::Duration;
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let state = AppState::new(config);
+        let mut servers = tokio::task::JoinSet::new();
+        let primary = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = primary.local_addr().unwrap();
+        let ws_address = ws.local_addr().unwrap();
+        let started = Arc::new(Notify::new());
+        let notify = started.clone();
+        let app = Router::new().route(
+            "/hold",
+            axum::routing::get(move || async move {
+                notify.notify_one();
+                std::future::pending::<StatusCode>().await
+            }),
+        );
+        listen(&mut servers, &state, primary, app);
+        listen(&mut servers, &state, ws, router(state.clone()));
+        let request = tokio::spawn(reqwest::get(format!("http://{address}/hold")));
+        tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
+        assert_eq!(reqwest::get(format!("http://{ws_address}/ready")).await.unwrap().status(), 200);
+        let limit = Duration::from_millis(100);
+        let start = tokio::time::Instant::now();
+        state.shutdown.send_replace(true);
+        let finish = async move {
+            servers.join_all().await;
+        };
+        let drain = drain_on_shutdown(
+            tokio::spawn(async {}),
+            state.observability.clone(),
+            None,
+            finish,
+            state.redis.clone(),
+            limit,
+        );
+        tokio::time::timeout(Duration::from_secs(2), drain).await.unwrap();
+        assert!(start.elapsed() >= limit);
+        for addr in [address, ws_address] {
+            assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        }
+        request.abort();
     }
 
     #[tokio::test]

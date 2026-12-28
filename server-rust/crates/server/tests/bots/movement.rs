@@ -541,6 +541,93 @@ async fn rejected_resume_does_not_strand_the_original_transport_retention() {
     .expect("the original transport's retention timer must still end the session");
 }
 
+#[tokio::test]
+async fn only_the_current_owner_of_a_connection_id_is_retained() {
+    use tokio_tungstenite::connect_async;
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("CLIENT_DISCONNECTION_RETENTION_MS", "60000")]).await;
+    let request = resume_request(&server);
+    let (old, _) = connect_async(request(None)).await.unwrap();
+    let wait_owner = async |tab: &str| {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(session) = state.sessions.get(RESUME_ID)
+                    && session.info.tab_id == tab
+                {
+                    return session.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let previous = wait_owner("resume-tab").await;
+    let mut fresh = request(None);
+    *fresh.uri_mut() = fresh.uri().to_string().replace("resume-tab", "next-tab").parse().unwrap();
+    let (mut active, _) = connect_async(fresh).await.unwrap();
+    let current = wait_owner("next-tab").await;
+    assert!(!previous.is_ended());
+    drop(old);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !previous.is_ended() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a displaced session cannot be resumed and must not wait for retention");
+    assert!(std::sync::Arc::ptr_eq(&current, &state.sessions.get(RESUME_ID).unwrap()));
+    assert!(!current.is_ended());
+
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (resumed, _) = connect_async(request(Some(0))).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while let Some(message) = active.next().await {
+            if let Message::Close(Some(frame)) = message.unwrap() {
+                assert_eq!(frame.reason.as_str(), "Replaced by a reconnected socket");
+                return;
+            }
+        }
+        panic!("current transport did not receive a replacement close");
+    })
+    .await
+    .unwrap();
+    drop(resumed);
+    let (_replacement, _) = connect_async(request(None)).await.unwrap();
+    let replacement = wait_owner("resume-tab").await;
+    tokio::time::timeout(WAIT, async {
+        while !current.is_ended() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a displaced retention timer must end immediately");
+    assert!(!replacement.is_ended());
+}
+
+#[tokio::test]
+async fn shutdown_refuses_new_connections_and_resumes_and_removes_readiness() {
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let request = resume_request(&server);
+    let (_active, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !state.sessions.contains_key(RESUME_ID) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let ready = || reqwest::get(format!("{server}/ready"));
+    assert_eq!(ready().await.unwrap().status(), 200);
+    state.shutdown.send_replace(true);
+    assert_eq!(ready().await.unwrap().status(), 503);
+    for nonce in [None, Some(0)] {
+        let result = tokio_tungstenite::connect_async(request(nonce)).await;
+        assert!(matches!(result,Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status()==503));
+    }
+}
+
 const RESUME_ROOM: &str = "http://play.test/_/global/maps.test/resume.json";
 const RESUME_ID: &str = "resume-connection";
 

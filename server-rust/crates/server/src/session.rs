@@ -90,6 +90,7 @@ enum Disconnect {
 }
 
 enum WriterCmd {
+    Displaced,
     Attach { sink: WsSink, last_received: u32, reply: oneshot::Sender<Option<u64>> },
     Detach { generation: u64, reason: Disconnect },
 }
@@ -191,6 +192,11 @@ impl Session {
         self.outbox.close(CloseReason::Ended);
     }
 
+    /// A fresh tab claimed this connection ID. Keep the live transport, but it cannot resume.
+    pub(crate) async fn displace(&self) {
+        let _ = self.writer.send(WriterCmd::Displaced).await;
+    }
+
     pub(crate) fn end_replaced(&self) {
         self.outbox.close(CloseReason::Replaced);
     }
@@ -280,6 +286,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
     // The writer owns both expiry and replacement. A detached timer could end
     // the new transport between checking its generation and closing the outbox.
     let mut retention_deadline: Option<Instant> = None;
+    let mut displaced = false;
     let closed = loop {
         if retention_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             session.end();
@@ -299,9 +306,15 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                 biased;
                 Some(cmd) = commands.recv() => {
                     match cmd {
+                        WriterCmd::Displaced => {
+                            displaced = true;
+                            if retention_deadline.is_some() {
+                                session.end();
+                            }
+                        }
                         WriterCmd::Attach { sink: new, last_received, reply } => {
                             // Ended after the upgrade looked at it (isDisconnecting), or not replayable.
-                            let refusal = if session.outbox.is_closed()
+                            let refusal = if displaced || session.outbox.is_closed()
                                 || retention_deadline.is_some_and(|deadline| deadline <= Instant::now())
                             {
                                 Some("Cannot replace socket: previous connection not retained")
@@ -340,7 +353,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                     spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
                                 }
                                 retention_deadline = session.retention_deadline(reason);
-                                if retention_deadline.is_none() {
+                                if displaced || retention_deadline.is_none() {
                                     session.end();
                                 }
                             }
