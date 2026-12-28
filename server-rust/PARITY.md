@@ -189,6 +189,12 @@ From `server-rust`, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-ser
 
 For WebSocket coverage, run `WA_TEST_REDIS_PORT=<port> cargo test --locked -p wa-server --test bots -- variables:: world_variables:: --include-ignored` with the same isolated server.
 
+During an incomplete Redis snapshot, the first authorized write to a persisted field takes precedence
+even when it equals the provisional map default. The recovery test also opens the room on a fresh server
+and checks the restored values. In the same room, a persisted player update refreshes every tab of the
+player. Existing observers receive a removal when a public variable becomes private. New observers see
+only the current public values. Other public fields in the same update still reach observers.
+
 Player storage requires Redis permission to run `EVAL`. Each player write uses a script to update the field and its hash deadline atomically. Permanent writes clear the deadline. Expiring writes and deletions inspect the remaining hash values so an older session cannot expire data from a newer one. These operations scale with the number of fields in the player hash.
 
 ### Map authentication
@@ -201,7 +207,7 @@ The HTTP challenge uses the `Users` realm, MD5 and `qop=auth`. Use TLS. Each ins
 
 The `map_edits` HTTP tests cover authenticated writes and deletes on named routes and in private storage. Each URL segment is decoded independently. Encoded separators and parent segments are rejected. Only the private file handler can serve files under `/private`, after validating the map token and read permissions. The disk and S3 upload implementations share the same plan for replacing files and directories.
 
-A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation.
+A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
 An authorized update to an area deleted by another editor records the command ID without calling resource hooks.
 For an existing area, the sender, peers and reconnecting clients receive the stored properties, including
@@ -296,6 +302,7 @@ Rust builds may already have sorted entity keys. Recovering their original order
 ### Runtime configuration and compatibility
 
 - OpenID and Matrix callbacks preserve the room query and fragment when replacing login parameters.
+  Expired or ambiguous OpenID sessions return a 400 HTML page with restart instructions.
   With an Admin, the profile callback uses `OPENID_PROFILE_SCREEN_PROVIDER`, then the legacy
   `OPID_PROFILE_SCREEN_PROVIDER`, then `ADMIN_URL` with `/profile` appended. Local profiles use `/profile`.
 - A page request with `logrocket=true` and a configured `LOGROCKET_ID` gets a fresh identifier.
