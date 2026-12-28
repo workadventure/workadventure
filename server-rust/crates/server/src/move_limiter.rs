@@ -6,6 +6,7 @@ const MILLIS_PER_SECOND: f64 = 1000.0;
 pub enum MoveVerdict {
     Forward,
     Denied,
+    Overheated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,14 +65,26 @@ impl MoveState {
     }
 
     pub fn judge(&mut self, moving: bool, now_ms: u64) -> MoveAdmission {
+        self.judge_with_cpu(moving, now_ms, false)
+    }
+
+    pub(crate) fn judge_with_cpu(&mut self, moving: bool, now_ms: u64, overheated: bool) -> MoveAdmission {
         let transition = match (self.moving, moving) {
             (false, true) => Some(MovingTransition::Started),
             (true, false) => Some(MovingTransition::Stopped),
             _ => None,
         };
         self.moving = moving;
-        let verdict =
-            if !moving || self.limiter.try_consume(now_ms) { MoveVerdict::Forward } else { MoveVerdict::Denied };
+        // Count token bucket denials separately from CPU suppression. Both preserve the viewport.
+        let verdict = if !moving {
+            MoveVerdict::Forward
+        } else if !self.limiter.try_consume(now_ms) {
+            MoveVerdict::Denied
+        } else if overheated {
+            MoveVerdict::Overheated
+        } else {
+            MoveVerdict::Forward
+        };
         MoveAdmission { verdict, transition }
     }
 
@@ -156,6 +169,22 @@ mod tests {
         assert_eq!(stop.transition, Some(MovingTransition::Stopped));
         assert_eq!(state.judge(false, 0).transition, None);
         assert_eq!(state.judge(true, 0).verdict, MoveVerdict::Denied, "stop does not refill or consume tokens");
+    }
+
+    #[test]
+    fn cpu_suppression_keeps_stops_and_distinguishes_rate_limit_denials() {
+        let mut state = MoveState::new();
+        let first = state.judge_with_cpu(true, 0, true);
+        assert_eq!(first.transition, Some(MovingTransition::Started));
+        assert_eq!(first.verdict, MoveVerdict::Overheated);
+        for _ in 1..5 {
+            assert_eq!(state.judge_with_cpu(true, 0, true).verdict, MoveVerdict::Overheated);
+        }
+        assert_eq!(state.judge_with_cpu(true, 0, true).verdict, MoveVerdict::Denied);
+        let stop = state.judge_with_cpu(false, 0, true);
+        assert_eq!(stop.verdict, MoveVerdict::Forward);
+        assert_eq!(stop.transition, Some(MovingTransition::Stopped));
+        assert_eq!(state.judge_with_cpu(true, 100, false).verdict, MoveVerdict::Forward);
     }
 
     #[test]

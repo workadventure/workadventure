@@ -46,6 +46,7 @@ pub struct Config {
     pub minimum_distance: f64,
     pub group_radius: f64,
     pub max_per_group: usize,
+    pub cpu_overheat_threshold: u32,
 
     // --- map-storage ---
     /// SERVER_MAP_STORAGE_PORT: the socle sends the map-storage host there.
@@ -310,6 +311,10 @@ impl Config {
                 })
             }
         };
+        let cpu_overheat_threshold = env.number("CPU_OVERHEAT_THRESHOLD", 80);
+        if cpu_overheat_threshold == 0 {
+            env.errors.push("CPU_OVERHEAT_THRESHOLD: expected a positive integer".into());
+        }
         let config = Config {
             http_port,
             prometheus_port: if prometheus_port == http_port { 0 } else { prometheus_port },
@@ -335,6 +340,7 @@ impl Config {
             minimum_distance: env.number("MINIMUM_DISTANCE", 64.0),
             group_radius: env.number("GROUP_RADIUS", 48.0),
             max_per_group: env.number("MAX_PER_GROUP", 4),
+            cpu_overheat_threshold,
             map_storage_port: env.number("SERVER_MAP_STORAGE_PORT", 3002),
             map_auth: MapAuth::load(&mut env),
             map_storage_prefix: env.str("PATH_PREFIX").map(|p| p.trim_end_matches('/').to_owned()).unwrap_or_default(),
@@ -448,11 +454,21 @@ mod tests {
         assert_eq!(c.minimum_distance, 64.0);
         assert_eq!(c.group_radius, 48.0);
         assert_eq!(c.max_per_group, 4);
+        assert_eq!(c.cpu_overheat_threshold, 80);
         assert_eq!(c.socket_idle_timer, Duration::from_secs(120));
         assert_eq!(c.client_disconnection_retention, Duration::from_secs(30));
         assert_eq!(c.batch, BatchTiming::DEFAULT);
         assert_eq!(c.viewer_budget, None);
         assert_eq!(c.grpc_bind_host, std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED));
+    }
+
+    #[test]
+    fn cpu_overheat_threshold_accepts_positive_integers() {
+        let load = |value: &str| Config::load(env(&[("SECRET_KEY", "s"), ("CPU_OVERHEAT_THRESHOLD", value)]));
+        assert_eq!(load("65").unwrap().cpu_overheat_threshold, 65);
+        for value in ["0", "-1", "1.5", "invalid"] {
+            assert!(load(value).unwrap_err().iter().any(|error| error.contains("CPU_OVERHEAT_THRESHOLD")));
+        }
     }
 
     #[test]

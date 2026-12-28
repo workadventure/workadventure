@@ -13,6 +13,7 @@ pub mod budget;
 pub mod clock;
 pub mod config;
 pub mod content_encoding;
+pub mod cpu;
 pub mod custom_entities;
 pub mod embed;
 pub mod error;
@@ -67,6 +68,7 @@ use crate::space_actor::SpaceCmd;
 pub struct AppState {
     pub config: Arc<Config>,
     pub room_config: RoomConfig,
+    pub cpu: Arc<cpu::CpuTracker>,
     pub rooms: Arc<ActorRegistry<RoomCmd>>,
     pub spaces: Arc<ActorRegistry<SpaceCmd>>,
     /// Sessions a client may resume, by connection id.
@@ -117,6 +119,7 @@ impl AppState {
         install_jwt_crypto();
         session::set_idle_timer(config.socket_idle_timer);
         Self {
+            cpu: Arc::new(cpu::CpuTracker::default()),
             room_config: RoomConfig {
                 minimum_distance: config.minimum_distance,
                 group_radius: config.group_radius,

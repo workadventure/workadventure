@@ -3887,6 +3887,7 @@ dependencies = [
  "redis",
  "reqwest 0.13.5",
  "rustc-hash",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "sha1 0.11.0",

@@ -332,7 +332,8 @@ impl Logic {
                 let (Some(user), Some(position)) = (user, moves.position) else { return };
                 let position = wire::position_from(&position);
                 let viewport = moves.viewport.as_ref().map(wire::viewport_from);
-                let admission = self.moves.judge(position.moving, crate::redis_store::now_ms());
+                let admission =
+                    self.moves.judge_with_cpu(position.moving, crate::redis_store::now_ms(), self.app.cpu.overheated());
                 if let Some(transition) = admission.transition {
                     METRICS.moving_socket_changed(transition == MovingTransition::Started);
                 }
@@ -341,7 +342,7 @@ impl Logic {
                 }
                 match admission.verdict {
                     MoveVerdict::Forward => self.to_room(RoomCmd::Move { user, position, viewport }).await,
-                    MoveVerdict::Denied => {
+                    MoveVerdict::Denied | MoveVerdict::Overheated => {
                         self.to_room(RoomCmd::MoveDenied { user, origin: (position.x, position.y), viewport }).await;
                     }
                 }

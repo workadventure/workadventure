@@ -54,6 +54,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 redis = { version = "1.7.1", default-features = false, features = ["tokio-comp", "connection-manager"] }
 tonic = { version = "0.14.6", default-features = false, features = ["server", "router"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.5", features = ["time"] }
+
 [dev-dependencies]
 wa-bot = { path = "../bot" }
 tokio-tungstenite = "0.29"

@@ -81,6 +81,9 @@ fn initialize_runtime_state<T>(
 async fn serve(config: Config) {
     let mut state = initialize_runtime_state(config, AppState::with_observability);
     let observability_task = state.observability.clone().spawn(state.shutdown.subscribe());
+    #[cfg(target_os = "linux")]
+    let cpu_task =
+        tokio::spawn(state.cpu.clone().monitor(state.config.cpu_overheat_threshold, state.shutdown.subscribe()));
     // Like the pusher and the back: nothing listens before the admin gave its capabilities.
     state.admin = wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()).await;
     if let Some(admin) = &state.admin {
@@ -131,6 +134,10 @@ async fn serve(config: Config) {
         .expect("HTTP server");
     // Like the pusher and the back on SIGTERM: open intervals end, then what is queued goes out.
     stopping.shutdown.send_replace(true);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = cpu_task.await {
+        tracing::warn!(%error, "CPU monitor failed");
+    }
     let drain_ms = stopping.config.drain_timeout_ms;
     drain_on_shutdown(
         observability_task,
