@@ -65,16 +65,17 @@ impl RoomActor {
             VariableSource::Player(session) => player(&self.room, session),
             VariableSource::Api(_) => Writer::RoomApi,
         };
-        set_variable(
-            &mut self.room_vars,
-            &self.app,
-            &self.url,
-            &self.sessions,
-            &mut self.var_listeners,
-            writer,
-            name,
-            value,
-        )?;
+        let change = if self.redis_recovery.is_empty() {
+            self.room_vars.set(name, value, writer)?
+        } else {
+            self.room_vars.set_during_recovery(name, value, writer)?
+        };
+        if let Some(change) = change {
+            if change.persist {
+                self.app.redis.save_room_variable(&self.url, name, value);
+            }
+            publish_variable(&self.sessions, &mut self.var_listeners, change.readable_by.as_ref(), name, value);
+        }
         let retention = self.app.config.client_disconnection_retention;
         if matches!(source, VariableSource::Api(_))
             && !retention.is_zero()

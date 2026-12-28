@@ -354,27 +354,6 @@ fn player<'a>(room: &'a Room, session: &'a Session) -> Writer<'a> {
     }
 }
 
-/// VariablesManager.setVariable, then the room gets it (each user who may read it, the writer included) and
-/// Redis too when it persists.
-#[allow(clippy::too_many_arguments)]
-fn set_variable(
-    vars: &mut RoomVariables,
-    app: &AppState,
-    url: &str,
-    sessions: &Sessions,
-    listeners: &mut Listeners<String>,
-    writer: Writer<'_>,
-    name: &str,
-    value: &str,
-) -> Result<(), VariableError> {
-    let Some(changed) = vars.set(name, value, writer)? else { return Ok(()) };
-    if changed.persist {
-        app.redis.save_room_variable(url, name, value);
-    }
-    publish_variable(sessions, listeners, changed.readable_by.as_ref(), name, value);
-    Ok(())
-}
-
 fn publish_variable(
     sessions: &Sessions,
     listeners: &mut Listeners<String>,

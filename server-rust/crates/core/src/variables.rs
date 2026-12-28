@@ -159,6 +159,21 @@ impl RoomVariables {
         self.defs.is_some()
     }
 
+    /// While the saved snapshot is missing, even a write equal to a provisional map default
+    /// must win over the value Redis returns later. Repeated writes still coalesce.
+    pub fn set_during_recovery(
+        &mut self,
+        name: &str,
+        value: &str,
+        writer: Writer<'_>,
+    ) -> Result<Option<Changed>, VariableError> {
+        let change = self.set(name, value, writer)?;
+        if change.is_none() && self.persists(name) && self.written.insert(name.to_owned()) {
+            return Ok(Some(Changed { readable_by: self.readable_by(name).map(str::to_owned), persist: true }));
+        }
+        Ok(change)
+    }
+
     /// Sets a value (VariablesManager.setVariable). Ok(None) when the value did not change: nothing to send.
     pub fn set(&mut self, name: &str, value: &str, writer: Writer<'_>) -> Result<Option<Changed>, VariableError> {
         let def = match &self.defs {
@@ -209,6 +224,17 @@ mod tests {
             ]}]},
             {"type": "tilelayer"}
         ]})
+    }
+
+    #[test]
+    fn a_default_is_provisional_only_until_the_first_authorized_write_during_recovery() {
+        let mut vars = RoomVariables::new(Some(from_tmj(&map())));
+        assert_eq!(vars.set("doorOpen", "true", Writer::RoomApi).unwrap(), None);
+        assert!(vars.set_during_recovery("doorOpen", "true", Writer::User { name: "Alice", tags: &[] }).is_err());
+        assert!(vars.set_during_recovery("doorOpen", "true", Writer::RoomApi).unwrap().unwrap().persist);
+        assert_eq!(vars.set_during_recovery("doorOpen", "true", Writer::RoomApi).unwrap(), None);
+        assert_eq!(vars.recover("doorOpen", "false"), None);
+        assert_eq!(vars.get("doorOpen"), Some("true"));
     }
 
     #[test]
