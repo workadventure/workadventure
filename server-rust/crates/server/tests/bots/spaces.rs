@@ -1090,7 +1090,8 @@ async fn unprovisioned_area_changes_need_authentication_but_no_matrix_connection
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     use pb::client_to_server_message::Message as M;
-    let (synapse, calls) = fake_synapse().await;
+    let resume = std::sync::Arc::new(tokio::sync::Notify::new());
+    let (synapse, calls) = fake_synapse_with_pending_invite(Some(resume.clone())).await;
     let vars = [
         ("SECRET_KEY", "test"),
         ("MATRIX_API_URI", synapse.as_str()),
@@ -1107,6 +1108,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         Some(wa_server::admin_api::AdminApi::with(&admin_url, "tok", serde_json::json!({}), reqwest::Client::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
+    let sessions = state.sessions.clone();
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
     let http = reqwest::Client::new();
     let property = serde_json::json!({"id": "p1", "type": "matrixRoomPropertyData", "shouldOpenAutomatically": true,
@@ -1234,15 +1236,34 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
         ia.expect(WAIT, answer_to(q)).await.unwrap(),
         pb::answer_message::Answer::EnterChatRoomAreaAnswer(_)
     ));
+    alice
+        .query(pb::query_message::Query::EnterChatRoomAreaQuery(pb::EnterChatRoomAreaQuery {
+            room_id: "!pending:d".into(),
+        }))
+        .await
+        .unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !calls.lock().iter().any(|c| c.contains("!pending:d/invite")) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    sessions.iter().next().unwrap().value().end();
+    resume.notify_one();
     alice.close().await;
     tokio::time::timeout(WAIT, async {
-        while !calls.lock().iter().any(|c| c.contains("!second:d/kick") && c.contains("@new:d")) {
+        while !["!second:d/kick", "!pending:d/kick"]
+            .iter()
+            .all(|path| calls.lock().iter().any(|c| c.contains(path) && c.contains("@new:d")))
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
     assert!(!calls.lock().iter().any(|c| c.contains("!refused:d/kick")));
+    assert!(!calls.lock().iter().any(|c| c.contains("!pending:d/state/m.room.power_levels")));
 
     // A partial cleanup must keep the admin available for a retry.
     let mut broken = renamed.clone();

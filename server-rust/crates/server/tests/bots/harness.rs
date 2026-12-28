@@ -446,17 +446,30 @@ pub(crate) async fn expiring_provider() -> (String, std::sync::Arc<parking_lot::
 
 /// A Synapse that answers the admin's calls and keeps them, as "METHOD path [body]".
 pub(crate) async fn fake_synapse() -> (String, std::sync::Arc<parking_lot::Mutex<Vec<String>>>) {
+    fake_synapse_with_pending_invite(None).await
+}
+
+pub(crate) async fn fake_synapse_with_pending_invite(
+    resume: Option<std::sync::Arc<tokio::sync::Notify>>,
+) -> (String, std::sync::Arc<parking_lot::Mutex<Vec<String>>>) {
     use axum::extract::{OriginalUri, Request};
     let calls = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
     let log = calls.clone();
     let app = axum::Router::new().fallback(move |OriginalUri(uri): OriginalUri, req: Request| {
         let log = log.clone();
+        let resume = resume.clone();
         async move {
             let method = req.method().clone();
             let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap_or_default();
             let path = uri.path().to_owned();
             log.lock().push(format!("{method} {path} {}", String::from_utf8_lossy(&body)));
             let (status, answer) = match (method.as_str(), path.as_str()) {
+                ("POST", "/_matrix/client/r0/rooms/!pending:d/invite") => {
+                    if let Some(resume) = resume {
+                        resume.notified().await;
+                    }
+                    (200, serde_json::json!({}))
+                }
                 ("POST", "/_matrix/client/r0/login") => (200, serde_json::json!({"access_token": "admin-token"})),
                 (_, p) if p.starts_with("/_matrix/client/r0/directory/room/") => {
                     (404, serde_json::json!({"errcode": "M_NOT_FOUND"}))

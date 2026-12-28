@@ -283,6 +283,12 @@ Room-only changes such as outlines skip space queues. The session waits for all
 relevant queues before processing the next change, preserving delivery order.
 See `busy_spaces_do_not_delay_room_details_or_receive_empty_updates`.
 
+Space joins use the latest display ID from player details, including an explicit
+empty string. Only the handshake and an account update set the ID used for Matrix
+area invitations and moderator rights. An account update clears the display override
+for later joins. The Rust WebSocket test `later_spaces_receive_the_latest_display_chat_id`
+and the TypeScript `SocketManagerSetPlayerDetails` suite exercise that sequence.
+
 Room snapshots include the Matrix ID from the WebSocket handshake on first sight and on
 viewport re-entry. The movement test clears the first message before checking the second.
 
@@ -303,7 +309,7 @@ viewport re-entry. The movement test clears the first message before checking th
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. The Admin fixture receives the first forwarded IP unless the moderator shares it. Verify the deployed proxy chain. |
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
-| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Cleanup targets the invited identity. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
+| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
 
 When a leader enters Do Not Disturb, followers stay connected without shifting the bubble

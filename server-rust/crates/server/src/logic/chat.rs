@@ -87,13 +87,19 @@ async fn track_memberships(matrix: Arc<Matrix>, session: Arc<Session>, mut actio
                     if let Some(previous) = invited.remove(&room) {
                         leave(&matrix, &room, &previous).await;
                     }
+                    if session.is_disconnecting() {
+                        break;
+                    }
                     if let Err(error) = matrix.invite(&chat_id, &room).await {
                         tracing::warn!(%room, %error, "could not invite a player into an area's chat room");
                         let _ = rejected.send(());
                         session.push(wire::answer_error(id, ENTRY_ERROR));
                         continue;
                     }
-                    if admin && let Err(error) = matrix.promote(&chat_id, &room).await {
+                    if admin
+                        && !session.is_disconnecting()
+                        && let Err(error) = matrix.promote(&chat_id, &room).await
+                    {
                         tracing::warn!(%room, %error, "could not make an admin moderator of an area's chat room");
                     }
                     invited.insert(room, chat_id);
