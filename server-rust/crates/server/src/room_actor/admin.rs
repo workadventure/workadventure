@@ -192,12 +192,7 @@ impl RoomActor {
         let epoch = self.map_epoch;
         let previous = room_map::map_ref(&self.app, &self.url, &self.details);
         let next = room_map::map_ref(&self.app, &self.url, &details);
-        let same_map = match (&previous, &next) {
-            (Some(old), Some(new)) => old.path == new.path && old.lock == new.lock,
-            (None, None) => true,
-            _ => false,
-        };
-        if same_map {
+        if previous == next {
             if let Some(map) = self.map.as_mut() {
                 let outcomes = map.submit(Pending::Load { refresh: Some(epoch) });
                 deliver(outcomes, &self.map, &mut self.variables, &self.room, &mut self.sessions, &self.url);

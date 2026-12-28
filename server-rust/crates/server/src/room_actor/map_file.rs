@@ -127,7 +127,8 @@ impl MapFile {
         });
         let storage = app.storage.clone();
         let hooks = resource_url::ResourceUrl::new(app.clone());
-        let crate::map_storage::MapRef { path: rel, lock } = map_ref;
+        let slot: MapSlot = storage.map_slot(&map_ref);
+        let rel = map_ref.path;
         let (saves, mut pending) = tokio::sync::watch::channel(None::<(u64, u64, Vec<u8>)>);
         let (app, path) = (app.clone(), rel.clone());
         // Writes the newest version only; ends after the last one once the room is gone.
@@ -142,7 +143,6 @@ impl MapFile {
             }
         });
         // A room for this URL that is still ending gives it back first.
-        let slot: MapSlot = storage.map_slot(&lock);
         let mut slot = slot.lock_owned().await;
         let cached = slot.take();
         let mut map = Self {

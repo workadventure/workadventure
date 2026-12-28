@@ -1196,7 +1196,7 @@ mod variable_reload_tests {
 mod refresh_load_tests {
     use super::*;
     use crate::config::{Config, Env};
-    use crate::map_storage::{MapLock, MapRef};
+    use crate::map_storage::MapRef;
 
     async fn test_actor(dir: &std::path::Path) -> RoomActor {
         std::fs::create_dir_all(dir.join("maps")).unwrap();
@@ -1217,12 +1217,9 @@ mod refresh_load_tests {
         let app = AppState::new(config);
         let url = "http://play.test/~/maps/a.wam".to_owned();
         let room = Room::new(&url, app.room_config, Box::new(SystemClock));
-        let map = MapFile::open(
-            &app,
-            MapRef { path: "maps/a.wam".into(), lock: MapLock::Room(url.clone()) },
-            &serde_json::Value::Null,
-        )
-        .await;
+        let map =
+            MapFile::open(&app, MapRef { path: "maps/a.wam".into(), room_url: url.clone() }, &serde_json::Value::Null)
+                .await;
         RoomActor {
             room,
             registry: app.rooms.clone(),

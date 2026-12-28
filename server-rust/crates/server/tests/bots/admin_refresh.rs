@@ -361,6 +361,9 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
         "group": "new-world",
         "wamUrl": "http://maps.test/maps/b.wam",
     });
+    // The destination is already in use through another public room URL.
+    let alias = "http://office.test/@/acme/world/lobby";
+    let (bob, _alias_inbox) = bot(&server, alias, "Bob", 100, 100).await;
     let response = reqwest::Client::new()
         .post(format!("{server}/room/refresh"))
         .header("Authorization", "refresh-token")
@@ -376,6 +379,10 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
 
     assert_eq!(group(&actor).await.as_deref(), Some("new-world"));
     assert_eq!(moderator_tag(&actor, meeting).await.as_deref(), Some("new-chair"));
+    let other = state.rooms.get(alias).expect("the alias remains occupied");
+    assert_eq!(room_variable(&other, "doorOpen").await.as_deref(), Some("true"));
+    drop(other);
+    bob.close().await;
 
     drop(actor);
     alice.close().await;

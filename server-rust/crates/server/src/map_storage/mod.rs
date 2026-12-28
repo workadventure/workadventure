@@ -49,23 +49,15 @@ pub struct CachedMap {
     pub revision: u64,
 }
 
-/// The identity a room holds exclusively while it is open.
+/// Room lifetimes are independent even when two public URLs share one physical WAM.
+/// Revisions and edit history remain keyed by path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum MapLock {
-    /// Admin and domain-path rooms continue to serialize by physical file.
-    Path(String),
-    /// Local-admin rooms serialize only with the same exact room URL.
-    Room(String),
-}
-
-/// The file a room reads and writes, separate from the lock it holds.
-#[derive(Clone, Debug)]
 pub struct MapRef {
     pub path: String,
-    pub lock: MapLock,
+    pub room_url: String,
 }
 
-/// One map, owned by at most one room at a time: a room holds its lock for its whole life.
+/// A successor for the same room and WAM waits for the previous actor's cache.
 pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
@@ -81,7 +73,7 @@ pub struct Storage {
     write: tokio::sync::Mutex<()>,
     /// Per-file HTTP generations and accepted/persisted WAM revisions.
     versions: parking_lot::Mutex<Versions>,
-    maps: DashMap<MapLock, MapSlot>,
+    maps: DashMap<MapRef, MapSlot>,
 }
 
 /// An interrupted multi-key request may have already changed the bucket. Invalidate before
@@ -132,8 +124,8 @@ impl Storage {
         self.versions.lock().generation(rel.trim_start_matches('/'))
     }
 
-    pub fn map_slot(&self, lock: &MapLock) -> MapSlot {
-        let slot = self.maps.entry(lock.clone()).or_default().clone();
+    pub fn map_slot(&self, map: &MapRef) -> MapSlot {
+        let slot = self.maps.entry(map.clone()).or_default().clone();
         self.sweep_idle_map_slots();
         slot
     }
@@ -849,10 +841,13 @@ mod tests {
     #[tokio::test]
     async fn map_slots_evict_idle_url_caches_after_many_unique_rooms() {
         let storage = Storage::new(".");
-        let active_lock = MapLock::Room("http://play.test/~/active.wam".into());
+        let active_lock = MapRef { path: "active.wam".into(), room_url: "http://play.test/~/active.wam".into() };
         let _active = storage.map_slot(&active_lock).lock_owned().await;
         for index in 0..1_025 {
-            let _ = storage.map_slot(&MapLock::Room(format!("http://play.test/~/maps/{index}.wam?x={index}")));
+            let _ = storage.map_slot(&MapRef {
+                path: format!("maps/{index}.wam"),
+                room_url: format!("http://play.test/~/maps/{index}.wam?x={index}"),
+            });
         }
         assert!(storage.maps.contains_key(&active_lock));
         assert!(storage.maps.len() <= 1_025, "idle URL slots were not reclaimed: {}", storage.maps.len());
@@ -924,14 +919,15 @@ mod tests {
     }
 
     #[test]
-    fn map_slots_use_lock_identity_not_storage_path() {
+    fn map_slots_follow_both_room_url_and_physical_path() {
         let storage = Storage::new(".");
-        let path_lock = MapLock::Path("maps/t.wam".into());
-        let room_lock = MapLock::Room("http://play.test/~/maps/t.wam".into());
-        let queried_lock = MapLock::Room("http://play.test/~/maps/t.wam?tenant=one".into());
-        assert!(Arc::ptr_eq(&storage.map_slot(&path_lock), &storage.map_slot(&path_lock)));
-        assert!(!Arc::ptr_eq(&storage.map_slot(&path_lock), &storage.map_slot(&room_lock)));
-        assert!(!Arc::ptr_eq(&storage.map_slot(&room_lock), &storage.map_slot(&queried_lock)));
+        let map = MapRef { path: "maps/t.wam".into(), room_url: "https://play.test/@/world/room".into() };
+        let alias = MapRef { room_url: "https://office.test/lobby".into(), ..map.clone() };
+        let replacement = MapRef { path: "maps/new.wam".into(), ..map.clone() };
+        let slot = storage.map_slot(&map);
+        assert!(Arc::ptr_eq(&slot, &storage.map_slot(&map)));
+        assert!(!Arc::ptr_eq(&slot, &storage.map_slot(&alias)));
+        assert!(!Arc::ptr_eq(&slot, &storage.map_slot(&replacement)));
     }
 
     #[test]

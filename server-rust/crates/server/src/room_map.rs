@@ -30,17 +30,13 @@ pub async fn details(app: &AppState, room_url: &str) -> serde_json::Value {
 
 /// The room's physical WAM path and the independent key for its room-lifetime lock.
 pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> Option<crate::map_storage::MapRef> {
-    match details["wamUrl"].as_str() {
+    let path = match details["wamUrl"].as_str() {
         Some(url) if app.admin.is_some() || app.config.use_domain_name_in_path => {
-            let path = crate::map_storage::wam_key_of_url(&app.config, url)?;
-            Some(crate::map_storage::MapRef { lock: crate::map_storage::MapLock::Path(path.clone()), path })
+            crate::map_storage::wam_key_of_url(&app.config, url)?
         }
-        // Local-admin rooms share the physical path but not the exact room URL's lock.
-        _ => {
-            let path = local_admin::wam_path(room_url)?;
-            Some(crate::map_storage::MapRef { path, lock: crate::map_storage::MapLock::Room(room_url.to_owned()) })
-        }
-    }
+        _ => local_admin::wam_path(room_url)?,
+    };
+    Some(crate::map_storage::MapRef { path, room_url: room_url.to_owned() })
 }
 
 pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Defs {
