@@ -38,11 +38,19 @@ pub(super) struct DeferredCleanup {
     pub(super) rollback: tokio::sync::oneshot::Sender<ResourceRemovals>,
 }
 
+impl DeferredCleanup {
+    fn recheck(self) {
+        let _ = self.rollback.send(self.resources);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RevisionState {
     pub(super) pending: Option<PendingSave>,
     // Already committed elsewhere, but temporarily protected by this file's pending snapshot.
     pub(super) deferred: Option<DeferredCleanup>,
+    // A successful covering write transfers ownership to the map.
+    pub(super) creations: Vec<(u64, DeferredCleanup)>,
     pub(super) claimed: u64,
     pub(super) written: u64,
     pub(super) patching: bool,
@@ -133,7 +141,10 @@ impl Versions {
             state.file_changes.clear();
             state.removed_resources.clear();
             if let Some(deferred) = state.deferred.take() {
-                let _ = deferred.rollback.send(deferred.resources);
+                deferred.recheck();
+            }
+            for (_, creation) in state.creations.drain(..) {
+                creation.recheck();
             }
         }
         if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
@@ -170,6 +181,7 @@ pub(crate) struct RevisionClaim {
     pub(crate) added_files: Vec<String>,
     pub(crate) removed_files: Vec<String>,
     pub(crate) removed_resources: Vec<serde_json::Value>,
+    pub(super) created: Option<DeferredCleanup>,
     pub(super) guard: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -206,6 +218,9 @@ impl RevisionClaim {
                         .insert(path, FileChange { revision: self.revision, editor: self.editor.clone(), removed });
                 }
             }
+            if let Some(created) = self.created.take() {
+                state.creations.push((self.revision, created));
+            }
             state.removed_resources.extend(self.removed_resources.drain(..).map(|p| (self.revision, p)));
             state.pending = Some(PendingSave { snapshot: snapshot.clone(), _guard: self.guard.clone() });
         }
@@ -222,6 +237,9 @@ impl Drop for RevisionClaim {
     fn drop(&mut self) {
         if self.committed {
             return;
+        }
+        if let Some(created) = self.created.take() {
+            created.recheck();
         }
         let key = self.rel.trim_start_matches('/');
         let mut versions = self.storage.versions.lock();

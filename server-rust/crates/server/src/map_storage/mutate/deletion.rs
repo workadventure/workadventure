@@ -42,6 +42,35 @@ fn resource_key(property: &Value) -> Option<ResourceKey> {
     Some(ResourceKey::Property { url: url.to_owned(), id: property["id"].as_str()?.to_owned() })
 }
 
+impl DeferredCleanup {
+    fn new(app: &AppState, tenant: String) -> Self {
+        let (rollback, receive) = tokio::sync::oneshot::channel();
+        let state = app.clone();
+        app.storage.spawn_write(async move {
+            if let Ok(resources) = receive.await {
+                let guard = state.storage.write.lock().await;
+                let deleted = Deletion { resources, ..Default::default() };
+                deleted.release_unreferenced(&state, tenant, guard).await;
+            }
+        });
+        Self { resources: HashMap::new(), rollback }
+    }
+}
+
+impl crate::map_storage::RevisionClaim {
+    pub(crate) fn record_created_resource(&mut self, app: &AppState, property: &Value) {
+        let Some(id) = resource_key(property) else { return };
+        let tenant = if app.config.use_domain_name_in_path {
+            let Some((domain, _)) = self.rel.split_once('/') else { return };
+            format!("{domain}/")
+        } else {
+            String::new()
+        };
+        let created = self.created.get_or_insert_with(|| DeferredCleanup::new(app, tenant));
+        created.resources.insert(id, property.clone());
+    }
+}
+
 impl Deletion {
     fn removed(&mut self, key: String, bytes: &[u8]) {
         self.maps.insert(key);
@@ -206,19 +235,7 @@ impl Deletion {
                     self.resources.insert(id, property);
                     continue;
                 };
-                let deferred = state.deferred.get_or_insert_with(|| {
-                    let (rollback, receive) = tokio::sync::oneshot::channel();
-                    let app = app.clone();
-                    let tenant = tenant.to_owned();
-                    storage.spawn_write(async move {
-                        if let Ok(resources) = receive.await {
-                            let guard = app.storage.write.lock().await;
-                            let deleted = Deletion { resources, ..Default::default() };
-                            deleted.release_unreferenced(&app, tenant, guard).await;
-                        }
-                    });
-                    DeferredCleanup { resources: HashMap::new(), rollback }
-                });
+                let deferred = state.deferred.get_or_insert_with(|| DeferredCleanup::new(app, tenant.to_owned()));
                 deferred.resources.insert(id, property);
             }
         }

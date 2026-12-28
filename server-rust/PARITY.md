@@ -1007,6 +1007,12 @@ that omits the old server data. Rust rejects a failed replacement or a response 
 the property ID, type or URL. An empty successful response acknowledges the submitted
 property. Replacing a saved Matrix room also requires a room ID in the response.
 
+If a hook confirms creation with HTTP 201 and the returned property matches the submitted
+ID, type and URL, Rust tracks the resource until the map is saved. A rejected edit or failed
+save triggers a reference check before cleanup. A 200 response alone does not establish that
+the resource is new. See `edit_whose_generation_changes_during_async_io_is_refused_and_reloaded`
+and `a_failed_edit_releases_only_new_resources_without_surviving_references`.
+
 The editor waits until the WAM save includes the removal. For both editor saves and
 map deletions, Rust checks saved and pending maps in the tenant before sending DELETE.
 It identifies shared Matrix rooms by room ID and other resources by URL and property ID.

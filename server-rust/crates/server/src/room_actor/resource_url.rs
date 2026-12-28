@@ -7,7 +7,8 @@
 
 use std::time::Duration;
 
-use axum::http::Method;
+use crate::map_storage::RevisionClaim;
+use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
 use crate::AppState;
@@ -42,12 +43,12 @@ impl ResourceUrl {
     }
 
     /// An empty success acknowledges the submitted property. A failed request has no answer.
-    async fn call(&self, method: Method, property: &Value) -> Option<Value> {
+    async fn call(&self, method: Method, property: &Value) -> Option<(StatusCode, Value)> {
         let url = property["resourceUrl"].as_str()?;
         if self.own(url) {
             let change = crate::matrix::room_area_change(&self.app, &method, property);
             return match tokio::time::timeout(self.timeout, change).await {
-                Ok((_, answer, _)) => answer,
+                Ok((status, answer, _)) => answer.map(|body| (status, body)),
                 Err(_) => {
                     tracing::warn!(%method, "Local Matrix room hook timed out");
                     None
@@ -71,8 +72,10 @@ impl ResourceUrl {
             .and_then(reqwest::Response::error_for_status);
         match sent {
             Ok(r) if r.status().is_success() => {
+                let status = r.status();
                 let bytes = r.bytes().await.ok()?;
-                if bytes.is_empty() { Some(property.clone()) } else { serde_json::from_slice(&bytes).ok() }
+                let body = if bytes.is_empty() { property.clone() } else { serde_json::from_slice(&bytes).ok()? };
+                Some((status, body))
             }
             Ok(_) => None,
             Err(e) => {
@@ -83,19 +86,24 @@ impl ResourceUrl {
     }
 
     /// A new property: its server data cleared, and the property the URL answers, if it is a valid one.
-    pub(crate) async fn added(&self, mut property: Value) -> Value {
+    pub(crate) async fn added(&self, mut property: Value, claim: Option<&mut RevisionClaim>) -> Value {
         if let Some(o) = property.as_object_mut() {
             o.remove("serverData");
         }
-        self.answered(Method::POST, &property).await.unwrap_or(property)
+        self.answered(Method::POST, &property, claim).await.unwrap_or(property)
     }
 
-    pub(super) async fn replace(&self, old: &Value, mut property: Value) -> Result<Value, String> {
+    pub(super) async fn replace(
+        &self,
+        old: &Value,
+        mut property: Value,
+        claim: Option<&mut RevisionClaim>,
+    ) -> Result<Value, String> {
         if let Some(fields) = property.as_object_mut() {
             fields.remove("serverData");
         }
         let answer = self
-            .answered(Method::POST, &property)
+            .answered(Method::POST, &property, claim)
             .await
             .filter(|p| p["type"] == property["type"] && p["resourceUrl"] == property["resourceUrl"])
             .ok_or("Could not create the replacement area resource")?;
@@ -106,20 +114,28 @@ impl ResourceUrl {
     }
 
     pub(crate) async fn changed(&self, property: Value) -> Value {
-        self.answered(Method::PATCH, &property).await.unwrap_or(property)
+        self.answered(Method::PATCH, &property, None).await.unwrap_or(property)
     }
 
     pub(crate) async fn removed(&self, property: &Value) {
         self.call(Method::DELETE, property).await;
     }
 
-    async fn answered(&self, method: Method, property: &Value) -> Option<Value> {
+    async fn answered(&self, method: Method, property: &Value, claim: Option<&mut RevisionClaim>) -> Option<Value> {
         match self.call(method, property).await {
-            Some(mut answer)
+            Some((status, mut answer))
                 if answer["id"] == property["id"]
                     && wa_core::wam_properties::check(&answer, false, "answer").is_ok() =>
             {
                 wa_core::wam_properties::apply_property_defaults(&mut answer);
+                // A successful lookup or an echoed request does not establish ownership.
+                if status == StatusCode::CREATED
+                    && answer["type"] == property["type"]
+                    && answer["resourceUrl"] == property["resourceUrl"]
+                    && let Some(claim) = claim
+                {
+                    claim.record_created_resource(&self.app, &answer);
+                }
                 Some(answer)
             }
             _ => None,
@@ -196,10 +212,10 @@ mod tests {
         let property = json!({"id":"chat","type":"matrixRoomPropertyData","displayName":"Copy",
             "shouldOpenAutomatically":true,"resourceUrl":"http://play.test/roomArea",
             "serverData":{"matrixRoomId":"!original:d"}});
-        let copy = tokio::time::timeout(Duration::from_secs(5), hooks.added(property.clone())).await.unwrap();
+        let copy = tokio::time::timeout(Duration::from_secs(5), hooks.added(property.clone(), None)).await.unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(copy.get("serverData").is_none());
-        let next = hooks.added(property).await;
+        let next = hooks.added(property, None).await;
         assert_eq!(next["serverData"]["matrixRoomId"], "!new:d");
     }
 

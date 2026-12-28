@@ -582,6 +582,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_edit_releases_only_new_resources_without_surviving_references() {
+        let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let room = |id: &str| {
+            json!({"id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+            "serverData":{"matrixRoomId":id}})
+        };
+        let mut saved = Wam::fresh("./map.tmj", b"{}").into_document();
+        saved["areas"] = json!([{"id":"area","properties":[room("!saved:d")]}]);
+        storage.store(key, serde_json::to_vec(&saved).unwrap()).await.unwrap();
+        let mut edit = storage.claim(key, storage.generation(key), 0).unwrap();
+        edit.record_created_resource(&state, &room("!saved:d"));
+        edit.record_created_resource(&state, &room("!new:d"));
+        let snapshot = edit.publish(Wam::fresh("./map.tmj", b"{}").to_json(), 0, Default::default()).unwrap();
+        std::fs::create_dir(root.join("office/floor.wam.tmp")).unwrap();
+        storage.save_edit(&state, key, snapshot).await;
+        assert_eq!(storage.revision(key), 0);
+        tokio::time::timeout(std::time::Duration::from_secs(3), storage.drain()).await.unwrap();
+        assert_eq!(rooms.try_recv().unwrap(), "!new:d");
+        assert!(rooms.try_recv().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_failed_undo_rechecks_the_room_removed_by_the_previous_save() {
         let (state, root, endpoint, mut rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;

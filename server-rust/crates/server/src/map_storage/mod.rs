@@ -249,6 +249,7 @@ impl Storage {
             added_files: Vec::new(),
             removed_files: Vec::new(),
             removed_resources: Vec::new(),
+            created: None,
             guard,
         })
     }
@@ -304,6 +305,7 @@ impl Storage {
             match result {
                 Ok(()) => {
                     state.written = revision;
+                    state.creations.retain(|(at, _)| *at > revision);
                     state.pending.take_if(|edit| edit.snapshot.revision <= revision);
                     state.failed_revision = None;
                     state.listing_revision.take_if(|changed| *changed <= revision).is_some()

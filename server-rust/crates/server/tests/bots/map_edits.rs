@@ -2045,17 +2045,26 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
     let hook_started_srv = hook_started.clone();
     let hook_release = std::sync::Arc::new(Semaphore::new(0));
     let hook_release_srv = hook_release.clone();
+    let (release, mut released) = tokio::sync::mpsc::unbounded_channel();
     let app = axum::Router::new().route(
         "/roomArea",
-        axum::routing::post(move || {
+        axum::routing::post(move |axum::Json(mut property): axum::Json<serde_json::Value>| {
             let started = hook_started_srv.clone();
             let release = hook_release_srv.clone();
             async move {
+                if property["id"] == "existing" {
+                    return (axum::http::StatusCode::OK, axum::Json(property));
+                }
                 started.notify_one();
                 let permit = release.acquire().await.unwrap();
                 permit.forget();
-                axum::Json(serde_json::json!({}))
+                property["serverData"] = serde_json::json!({"matrixRoomId":"!created:d"});
+                (axum::http::StatusCode::CREATED, axum::Json(property))
             }
+        })
+        .delete(move |axum::Json(property): axum::Json<serde_json::Value>| async move {
+            release.send(property["serverData"]["matrixRoomId"].clone()).unwrap();
+            axum::http::StatusCode::NO_CONTENT
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2070,7 +2079,7 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
         r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
     )
     .unwrap();
-    let (server, maps) = start_with(&[
+    let (server, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_MAP_EDITOR", "true"),
@@ -2091,11 +2100,13 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
         "resourceUrl": format!("{resource_base}/roomArea"),
         "serverData": {}
     });
+    let existing =
+        serde_json::json!({"id":"existing","type":"silent","resourceUrl":format!("{resource_base}/roomArea")});
     let area = pb::CreateAreaMessage {
         id: "area-race".into(),
         width: 32,
         height: 32,
-        properties: vec![wa_server::wire::json_to(&property)],
+        properties: vec![wa_server::wire::json_to(&existing), wa_server::wire::json_to(&property)],
         ..Default::default()
     };
     alice.send(edit("cmd-race", E::CreateAreaMessage(area))).await.unwrap();
@@ -2135,6 +2146,7 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
 
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("maps/t.wam")).unwrap()).unwrap();
     let ids: Vec<&str> = saved["areas"].as_array().unwrap().iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(tokio::time::timeout(WAIT, released.recv()).await.unwrap().unwrap(), "!created:d");
     assert_eq!(ids, ["area-http"]);
 
     let after = pb::CreateAreaMessage { id: "area-after-reload".into(), width: 32, height: 32, ..Default::default() };
@@ -2151,6 +2163,8 @@ async fn edit_whose_generation_changes_during_async_io_is_refused_and_reloaded()
         .await
         .unwrap();
     assert_eq!(after_result, Ok(()));
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    assert!(released.try_recv().is_err(), "a 200 response does not prove creation");
 
     alice.close().await;
     bob.close().await;
@@ -3004,6 +3018,7 @@ async fn check_endpoint_switch(mut property: serde_json::Value, key: &'static st
                 }
                 if uri.path() == "/new" {
                     p["serverData"] = json!({(key):"!new:d"});
+                    return (axum::http::StatusCode::CREATED, Json(p));
                 }
                 (axum::http::StatusCode::OK, Json(p))
             }

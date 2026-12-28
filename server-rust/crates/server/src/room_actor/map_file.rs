@@ -334,7 +334,7 @@ impl MapFile {
                 for p in &mut stored {
                     apply_property_defaults(p);
                     if area && p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty()) {
-                        *p = hooks.added(p.clone()).await;
+                        *p = hooks.added(p.clone(), claim.as_mut()).await;
                     }
                     if let Some(copied) = custom_entities::copy_shared_file(&storage, &dir, p).await {
                         *p = copied;
@@ -411,12 +411,12 @@ impl MapFile {
                 for i in added {
                     let property = new[i].take();
                     new[i] = if let Some(old) = removed.iter().find(|old| old["id"] == property["id"]) {
-                        match hooks.replace(old, property).await {
+                        match hooks.replace(old, property, claim.as_mut()).await {
                             Ok(replacement) => replacement,
                             Err(reason) => return Done::Edit { session, command, result: Err(reason), claim },
                         }
                     } else {
-                        hooks.added(property).await
+                        hooks.added(property, claim.as_mut()).await
                     };
                 }
                 for i in changed {
