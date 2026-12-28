@@ -137,12 +137,7 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
         (StatusCode::BAD_REQUEST, validation_error("map", "Invalid WAM file format.", details).to_string())
     };
     let wam = Wam::parse(current).ok_or_else(|| invalid("The stored file is not a JSON object"))?;
-    let mut doc: Value = serde_json::from_slice(&wam.to_json()).unwrap_or_default();
-    for key in ["vendor", "metadata"] {
-        if doc.get(key).is_none() {
-            doc[key] = json!({});
-        }
-    }
+    let mut doc = wam.into_patch_document();
     json_patch::apply(&mut doc, ops).map_err(|error| (StatusCode::BAD_REQUEST, json!({"patch": error}).to_string()))?;
     let bytes = doc.to_string().into_bytes();
     Wam::parse(&bytes).ok_or_else(|| invalid("Not a JSON object"))?.check().map_err(|e| invalid(&e))?;
@@ -445,6 +440,30 @@ mod tests {
         assert_eq!(matching_keys(keys.to_vec(), &path, true), ["host/maps/a.wam", "host/maps/c/a.tmj"]);
         assert_eq!(matching_keys(vec!["host2/a.wam".into(), "host/a.wam".into()], "host", true), ["host/a.wam"]);
         assert_eq!(matching_keys(keys.to_vec(), "", true), keys);
+    }
+
+    #[test]
+    fn patch_resolves_livekit_defaults_for_areas_and_entities_on_older_maps() {
+        let mut map: Value = serde_json::from_slice(&Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
+        let room = json!({"id":"p","type":"livekitRoomProperty","roomName":"call",
+            "livekitRoomConfig":{"startWithAudioMuted":false,"startWithVideoMuted":true}});
+        map["areas"] =
+            json!([{"id":"a","name":"area","x":0,"y":0,"height":32,"width":32,"visible":true,"properties":[room]}]);
+        map["entities"] =
+            json!({"desk":{"prefabRef":{"id":"1","collectionName":"furniture"},"x":1,"y":2,"properties":[room]}});
+        let ops = [
+            json!({"op":"replace","path":"/areas/0/properties/0/livekitRoomConfig/raiseHandEnabled","value":false}),
+            json!({"op":"replace","path":"/entities/desk/properties/0/livekitRoomConfig/disableChat","value":true}),
+        ];
+        let output = patch_document(&serde_json::to_vec(&map).unwrap(), &ops).unwrap();
+        let doc: Value = serde_json::from_slice(&output).unwrap();
+        let area = &doc["areas"][0]["properties"][0]["livekitRoomConfig"];
+        assert_eq!(area["raiseHandEnabled"], false);
+        assert_eq!(area["disableChat"], false);
+        let entity = &doc["entities"]["desk"]["properties"][0]["livekitRoomConfig"];
+        assert_eq!(entity["disableChat"], true);
+        assert_eq!(entity["raiseHandEnabled"], true);
+        assert_eq!(patch_document(&output, &[]).unwrap(), output);
     }
 
     #[test]

@@ -150,7 +150,7 @@ fn fields(kind: &str, entity: bool) -> Option<Fields> {
 }
 
 fn fits(v: &Value, kind: Kind) -> bool {
-    let bool_or_absent = |v: &Value| v.is_null() || v.is_boolean();
+    let optional_bool = |key: &str| v.get(key).is_none_or(Value::is_boolean);
     match kind {
         Str => v.is_string(),
         StrOrNull => v.is_string() || v.is_null(),
@@ -161,16 +161,14 @@ fn fits(v: &Value, kind: Kind) -> bool {
         Strs => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         Trigger => matches!(v.as_str(), Some("onenter" | "onaction" | "onicon")),
         ClaimMode => matches!(v.as_str(), Some("dynamic" | "static")),
-        JitsiConfig => {
-            v.is_object() && ["startWithAudioMuted", "startWithVideoMuted"].iter().all(|k| bool_or_absent(&v[*k]))
-        }
+        JitsiConfig => v.is_object() && ["startWithAudioMuted", "startWithVideoMuted"].into_iter().all(optional_bool),
         LivekitConfig => {
             v.is_object()
                 && v["startWithAudioMuted"].is_boolean()
                 && v["startWithVideoMuted"].is_boolean()
-                && ["disableChat", "raiseHandEnabled"].iter().all(|k| bool_or_absent(&v[*k]))
+                && ["disableChat", "raiseHandEnabled"].into_iter().all(optional_bool)
         }
-        MatrixServerData => v.is_object() && (v["matrixRoomId"].is_null() || v["matrixRoomId"].is_string()),
+        MatrixServerData => v.is_object() && v.get("matrixRoomId").is_none_or(Value::is_string),
         Any => true,
     }
 }
@@ -309,6 +307,19 @@ pub(crate) fn check_metadata(metadata: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn optional_room_fields_can_be_missing_but_not_null() {
+        for key in ["startWithAudioMuted", "startWithVideoMuted"] {
+            assert!(!fits(&json!({(key):null}), JitsiConfig));
+        }
+        for key in ["disableChat", "raiseHandEnabled"] {
+            let config = json!({"startWithAudioMuted":true,"startWithVideoMuted":false,(key):null});
+            assert!(!fits(&config, LivekitConfig));
+        }
+        assert!(fits(&json!({}), MatrixServerData));
+        assert!(!fits(&json!({"matrixRoomId":null}), MatrixServerData));
+    }
 
     #[test]
     fn properties_follow_the_map_editor_schemas() {

@@ -271,6 +271,29 @@ impl Wam {
         serde_json::to_vec(&self.doc).unwrap_or_default()
     }
 
+    /// JSON Patch resolves paths against the parsed map, including defaults from the editor schema.
+    pub fn into_patch_document(mut self) -> Value {
+        for key in ["vendor", "metadata"] {
+            self.doc.entry(key).or_insert_with(|| json!({}));
+        }
+        fn fill_room_defaults(item: &mut Value) {
+            let Some(properties) = item.get_mut("properties").and_then(Value::as_array_mut) else { return };
+            for property in properties.iter_mut().filter(|p| p["type"] == "livekitRoomProperty") {
+                if let Some(config) = property.get_mut("livekitRoomConfig").and_then(Value::as_object_mut) {
+                    config.entry("disableChat").or_insert(false.into());
+                    config.entry("raiseHandEnabled").or_insert(true.into());
+                }
+            }
+        }
+        if let Some(areas) = self.doc.get_mut("areas").and_then(Value::as_array_mut) {
+            areas.iter_mut().for_each(fill_room_defaults);
+        }
+        if let Some(entities) = self.doc.get_mut("entities").and_then(Value::as_object_mut) {
+            entities.values_mut().for_each(fill_room_defaults);
+        }
+        Value::Object(self.doc)
+    }
+
     /// The map (TMJ) of this file, relative to it.
     pub fn map_url(&self) -> Option<&str> {
         self.doc.get("mapUrl").and_then(Value::as_str)
