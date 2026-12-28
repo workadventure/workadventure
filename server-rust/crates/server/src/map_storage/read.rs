@@ -1,4 +1,4 @@
-use std::io::{Read, Seek, SeekFrom};
+use std::io::SeekFrom;
 use std::time::Duration;
 
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::stream;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::files::{WAM_VERSION_HASH, decode};
@@ -110,21 +111,23 @@ fn requested_range<'a>(headers: &'a HeaderMap, current: &HeaderMap) -> Option<&'
     if_range_matches(headers, current.get(header::ETAG), current.get(header::LAST_MODIFIED)).then_some(range)
 }
 
-fn read_selected(reader: &mut (impl Read + Seek), range: Ranged, len: usize) -> std::io::Result<Vec<u8>> {
-    match range {
-        Ranged::Whole => {
-            let mut body = Vec::with_capacity(len);
-            reader.read_to_end(&mut body)?;
-            Ok(body)
-        }
-        Ranged::Part(start, end) => {
-            reader.seek(SeekFrom::Start(start as u64))?;
-            let mut body = vec![0; end - start + 1];
-            reader.read_exact(&mut body)?;
-            Ok(body)
-        }
-        Ranged::Unsatisfiable => Ok(Vec::new()),
+const DISK_CHUNK: usize = 64 * 1024;
+
+/// Keep the same file descriptor as the metadata lookup and read only when the client polls.
+async fn disk_body(mut file: tokio::fs::File, range: Ranged, size: usize) -> std::io::Result<Body> {
+    if let Ranged::Part(start, _) = range {
+        file.seek(SeekFrom::Start(start as u64)).await?;
     }
+    let chunks = stream::try_unfold((file, size), |(mut file, remaining)| async move {
+        if remaining == 0 {
+            return Ok::<_, std::io::Error>(None);
+        }
+        let count = remaining.min(DISK_CHUNK);
+        let mut chunk = vec![0; count];
+        file.read_exact(&mut chunk).await?;
+        Ok(Some((chunk, (file, remaining - count))))
+    });
+    Ok(Body::from_stream(chunks))
 }
 
 /// Like express.static, serve the optional built UI only after stored files, with SPA fallback.
@@ -393,13 +396,10 @@ pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Meth
     let range = requested_range(headers, h).map_or(Ranged::Whole, |r| byte_range(r, len));
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(path)));
     let (status, size) = range_headers(h, range, len);
-    if method == Method::HEAD {
-        h.insert(header::CONTENT_LENGTH, HeaderValue::from(size as u64));
-    } else if range != Ranged::Unsatisfiable {
-        let mut file = file.into_std().await;
-        let read = tokio::task::spawn_blocking(move || read_selected(&mut file, range, len)).await;
-        let Ok(Ok(body)) = read else { return not_found() };
-        *response.body_mut() = Body::from(body);
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size as u64));
+    if method != Method::HEAD && size > 0 {
+        let Ok(body) = disk_body(file, range, size).await else { return not_found() };
+        *response.body_mut() = body;
     }
     *response.status_mut() = status;
     response
@@ -714,6 +714,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disk_downloads_stream_the_selected_version_in_bounded_chunks() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let vars = [("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.path().to_str().unwrap())]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let state = AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap());
+        let name = "clip.mp4";
+        let path = dir.path().join(name);
+        let data: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+        for (range, expected) in [(None, &data[..]), (Some("bytes=121-230000"), &data[121..=230000])] {
+            tokio::fs::write(&path, &data).await.unwrap();
+            let mut headers = HeaderMap::new();
+            if let Some(range) = range {
+                headers.insert(header::RANGE, HeaderValue::from_static(range));
+            }
+            let response = serve(&state, name, name, &Method::GET, &headers).await;
+            assert_eq!(response.headers()[header::CONTENT_LENGTH], expected.len().to_string());
+            let replacement = dir.path().join("replacement");
+            tokio::fs::write(&replacement, "new").await.unwrap();
+            tokio::fs::rename(replacement, &path).await.unwrap();
+            let mut received = Vec::new();
+            let mut body = response.into_body().into_data_stream();
+            while let Some(chunk) = body.next().await {
+                let chunk = chunk.unwrap();
+                assert!(chunk.len() <= 64 * 1024, "buffered {} bytes", chunk.len());
+                received.extend_from_slice(&chunk);
+            }
+            assert_eq!(received.len(), expected.len());
+            assert!(received == expected);
+        }
+    }
+
+    #[tokio::test]
     async fn if_range_requires_an_exact_verifiable_date_before_sending_any_partial_response() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         tokio::fs::create_dir(&dir).await.unwrap();
@@ -776,31 +811,34 @@ mod tests {
         assert_eq!(byte_range("items=0-1", 10), Ranged::Whole);
     }
 
-    struct CountingReader {
-        inner: std::io::Cursor<Vec<u8>>,
-        bytes_read: usize,
+    #[tokio::test]
+    async fn range_reads_only_the_requested_bytes() {
+        use std::io::{Seek, Write};
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"0123456789").unwrap();
+        let reader = tokio::fs::File::from_std(file.try_clone().unwrap());
+        let body = disk_body(reader, Ranged::Part(2, 4), 3).await.unwrap();
+        assert_eq!(file.stream_position().unwrap(), 2);
+        assert_eq!(axum::body::to_bytes(body, 3).await.unwrap(), "234");
+        assert_eq!(file.stream_position().unwrap(), 5);
     }
 
-    impl Read for CountingReader {
-        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-            let read = self.inner.read(bytes)?;
-            self.bytes_read += read;
-            Ok(read)
-        }
-    }
+    #[tokio::test]
+    async fn dropping_a_disk_response_stops_reads_and_truncation_fails_the_body() {
+        use futures_util::StreamExt;
+        use std::io::Seek;
+        let mut file = tempfile::tempfile().unwrap();
+        file.set_len(3 * DISK_CHUNK as u64).unwrap();
+        let reader = tokio::fs::File::from_std(file.try_clone().unwrap());
+        let mut chunks = disk_body(reader, Ranged::Whole, 3 * DISK_CHUNK).await.unwrap().into_data_stream();
+        assert_eq!(chunks.next().await.unwrap().unwrap().len(), DISK_CHUNK);
+        drop(chunks);
+        assert_eq!(file.stream_position().unwrap(), DISK_CHUNK as u64);
 
-    impl Seek for CountingReader {
-        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
-            self.inner.seek(position)
-        }
-    }
-
-    #[test]
-    fn range_reads_only_the_requested_bytes() {
-        let mut reader = CountingReader { inner: std::io::Cursor::new(b"0123456789".to_vec()), bytes_read: 0 };
-        let body = read_selected(&mut reader, Ranged::Part(2, 4), 10).unwrap();
-        assert_eq!(body, b"234");
-        assert_eq!(reader.bytes_read, 3);
+        let reader = tokio::fs::File::from_std(file.try_clone().unwrap());
+        let body = disk_body(reader, Ranged::Part(0, 9), 10).await.unwrap();
+        file.set_len(4).unwrap();
+        assert!(axum::body::to_bytes(body, 10).await.is_err());
     }
 
     #[test]

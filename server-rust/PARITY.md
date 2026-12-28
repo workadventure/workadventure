@@ -1208,6 +1208,15 @@ and reads an entry from each returned archive.
 
 Disk and S3 GET and HEAD requests evaluate `If-None-Match` before `If-Modified-Since` and before byte ranges.
 Matching requests return 304. HEAD computes range headers without reading file contents.
+Disk downloads read at most 64 KiB per chunk from the same open file used for
+the headers. Replacing the path leaves an ongoing download on the original
+version. Truncating the open file interrupts the body. Dropping the response
+stops further reads. See `disk_downloads_stream_the_selected_version_in_bounded_chunks`
+and `dropping_a_disk_response_stops_reads_and_truncation_fails_the_body`.
+A Linux container limited to 96 MiB with swap disabled served a 192 MiB file
+over HTTP. Both the full download and a disconnected GET resumed with
+`If-Range` and a 206 response matched the original SHA-256 digest.
+
 S3 uses HeadObject for HEAD. For a single GET range, Rust checks If-Range against the
 actual GetObject response before sending any bytes. If the validator no longer matches,
 it drops the slice and releases the request permit before fetching the entire file.
