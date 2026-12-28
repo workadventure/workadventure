@@ -23,7 +23,7 @@ import {
 import { iframeListener } from "../../Api/IframeListener";
 import { Room } from "../../Connection/Room";
 import { LL } from "../../../i18n/i18n-svelte";
-import { inBbbStore, inJitsiStore, inOpenWebsite, isSpeakerStore, silentStore } from "../../Stores/MediaStore";
+import { inJitsiStore, inOpenWebsite, isSpeakerStore, silentStore } from "../../Stores/MediaStore";
 import { jitsiMeetingEnded, jitsiMeetingStarted } from "../../WebRtc/JitsiMeetingAnalytics";
 import { currentLiveStreamingSpaceStore } from "../../Stores/MegaphoneStore";
 
@@ -49,6 +49,7 @@ export interface OpenCoWebsite {
 export type ITiledPlace = Omit<ITiledMapLayer | ITiledMapObject, "id"> & { id?: string | number };
 
 export class GameMapPropertiesListener {
+    private bbbJoin?: AbortController;
     private areasPropertiesListener: AreasPropertiesListener;
 
     /**
@@ -340,27 +341,20 @@ export class GameMapPropertiesListener {
                  * @DEPRECATED - This is the old way to show trigger message
                 layoutManagerActionStore.removeAction("bbbMeeting");
                 */
-                inBbbStore.set(false);
-                bbbFactory.setStopped(true);
-                bbbFactory.stop();
-                if (newValue === undefined) {
-                    return;
-                }
             }
-            inBbbStore.set(true);
-            bbbFactory.setStopped(false);
+            this.bbbJoin?.abort();
+            if (typeof newValue !== "string" || !newValue) return;
+            this.bbbJoin = new AbortController();
+            const properties = new Map(allProps);
             bbbFactory
-                .parametrizeMeetingId(newValue as string)
-                .then((hashedMeetingId) => {
-                    if (this.scene.connection === undefined) {
-                        throw new Error("No more connection to open BBB");
-                    }
-                    return this.scene.connection.queryBBBMeetingUrl(hashedMeetingId, allProps);
-                })
-
-                .then((bbbAnswer) => {
-                    bbbFactory.start(bbbAnswer.clientURL);
-                })
+                .join(
+                    newValue,
+                    (id) => {
+                        if (!this.scene.connection) throw new Error("No more connection to open BBB");
+                        return this.scene.connection.queryBBBMeetingUrl(id, properties);
+                    },
+                    this.bbbJoin.signal,
+                )
                 .catch((e) => console.error(e));
         });
 
@@ -988,6 +982,7 @@ export class GameMapPropertiesListener {
      * Must be called when the GameMapPropertiesListener is no longer needed to prevent memory leaks.
      */
     public destroy(): void {
+        this.bbbJoin?.abort();
         // Destroy the areas properties listener
         this.areasPropertiesListener.destroy();
 
