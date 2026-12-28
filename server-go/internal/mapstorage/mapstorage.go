@@ -430,6 +430,15 @@ var (
 	audioTypes = map[string]string{".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".flac": "audio/x-flac"}
 )
 
+// notFound answers a 404 that is never cached. Without a Cache-Control a CDN may keep a 404 for minutes, and the map
+// editor asks for the image of a custom entity as soon as it is sent, before it is stored.
+func notFound(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, "404 page not found\n")
+}
+
 // serve answers a stored file. The uploaded files of "private/" are only served when the caller's token was
 // checked (allowPrivate, privateFile).
 func (s *Store) serve(w http.ResponseWriter, r *http.Request, cacheControl string, allowPrivate bool) {
@@ -440,7 +449,7 @@ func (s *Store) serve(w http.ResponseWriter, r *http.Request, cacheControl strin
 		return
 	}
 	if !allowPrivate && isPrivate(key) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	if key, err = s.scoped(r, key); err != nil {
@@ -449,18 +458,18 @@ func (s *Store) serve(w http.ResponseWriter, r *http.Request, cacheControl strin
 	}
 	f, err := s.file(key)
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	file, err := os.Open(f) //nolint:gosec // a key of the store: no "..", under its root
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	defer func() { _ = file.Close() }() // read only
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	ext := strings.ToLower(path.Ext(key))

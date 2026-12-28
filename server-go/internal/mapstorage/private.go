@@ -51,12 +51,12 @@ func (s *Store) privateFile(w http.ResponseWriter, r *http.Request, secret strin
 	}
 	file, err := s.Read(key)
 	if err != nil {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	doc, err := wam.Parse(file)
 	if err != nil || !allowsFile(doc, prefix+r.URL.Path, claims.Tags) {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	s.serve(w, r, "private, no-cache", true)

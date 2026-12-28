@@ -240,7 +240,7 @@ func (s *Store) patch(w http.ResponseWriter, r *http.Request, o Options) {
 		return
 	}
 	if path.Ext(key) != ".wam" {
-		http.NotFound(w, r)
+		notFound(w)
 		return
 	}
 	// As body-parser's json() of map-storage: only these types are read (another leaves the body empty), past
@@ -294,7 +294,7 @@ func (s *Store) patch(w http.ResponseWriter, r *http.Request, o Options) {
 	var pe patchError
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		http.NotFound(w, r)
+		notFound(w)
 	case errors.As(err, &pe):
 		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"patch": pe.Error()})
 	case invalid != nil:

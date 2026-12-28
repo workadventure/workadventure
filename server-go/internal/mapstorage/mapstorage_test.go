@@ -189,6 +189,33 @@ func TestStaticFiles(t *testing.T) {
 	}
 }
 
+// The map editor asks for the image of a custom entity before it is stored: a 404 kept by a browser or a CDN would
+// hide the image once it is there.
+func TestTheNotFoundOfAnImageBeingUploadedIsNeverCached(t *testing.T) {
+	hs := newHarness(t)
+	const image = "entities/0b8e3b9e-4f0a-4c1e-9d5b-2a6f1c7e8d90-chair.png"
+	if w := hs.do("GET", "/"+image, nil, ""); w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing: %d %v", w.Code, w.Header())
+	}
+	_ = os.MkdirAll(filepath.Join(hs.dir, "entities"), 0o755)
+	_ = os.WriteFile(filepath.Join(hs.dir, image), []byte("png"), 0o644)
+	if w := hs.do("GET", "/"+image, nil, ""); w.Code != 200 || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("stored: %d %v", w.Code, w.Header())
+	}
+
+	// A private file its map links to, not stored yet.
+	_ = os.WriteFile(filepath.Join(hs.dir, "m.wam"), []byte(`{"version":"2.1.0","mapUrl":"./m.tmj","entityCollections":[],"entities":{},`+
+		`"areas":[{"id":"a","name":"","x":0,"y":0,"width":1,"height":1,"visible":true,"properties":[{"id":"p","type":"openFile",`+
+		`"link":"http://maps.test/private/files/doc-p.png"}]}]}`), 0o644)
+	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"wamUrl": "http://maps.test/m.wam",
+		"exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte("secret"))
+	for _, target := range []string{"/private/files/doc-p.png?token=" + token, "/Private/files/doc-p.png"} {
+		if w := hs.do("GET", target, nil, ""); w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v", target, w.Code, w.Header())
+		}
+	}
+}
+
 // A sound uploaded for a "play audio" property is a public map asset: served without a token or credentials, with
 // the type of the TS map-storage, and in ranges, which Firefox asks for to play it.
 func TestUploadedSoundsArePublicAndServedInRanges(t *testing.T) {
