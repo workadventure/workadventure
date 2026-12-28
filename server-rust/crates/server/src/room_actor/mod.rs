@@ -42,6 +42,30 @@ use map_file::*;
 
 pub const MAILBOX: usize = 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerVariableScope {
+    Unresolved,
+    Room,
+    World(String),
+}
+
+impl PlayerVariableScope {
+    fn from_details(app: &AppState, details: &serde_json::Value) -> Self {
+        // LocalAdmin presents local WAMs as group "default" only to the pusher.
+        if app.admin.is_none() {
+            return Self::Room;
+        }
+        use serde::Deserialize;
+        let Ok(map) = crate::admin_types::MapDetailsData::deserialize(details) else {
+            return Self::Unresolved;
+        };
+        match map.group {
+            Some(group) if !group.is_empty() => Self::World(group),
+            _ => Self::Room,
+        }
+    }
+}
+
 pub enum RoomCmd {
     /// The connection is up: roomConnectedMessage, with the map edits the client's copy of the WAM misses.
     Connect {
@@ -130,7 +154,7 @@ pub enum RoomCmd {
     /// a player's announcement has both.
     AdminMessage(pb::SendUserMessage),
     /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
-    PlayerVariableGroup(tokio::sync::oneshot::Sender<Option<String>>),
+    PlayerVariableGroup(tokio::sync::oneshot::Sender<PlayerVariableScope>),
     /// The latest group from the admin's map details, including any refresh.
     Group(tokio::sync::oneshot::Sender<Option<String>>),
     /// Who is in the room (getWorldUsers), with the room's URL.
@@ -344,8 +368,7 @@ fn send_follow(messages: Vec<FollowMsg>, sessions: &Sessions) {
     }
 }
 
-/// The back's answer to a refused variable: an error, then the connection ends.
-fn refuse(session: &Session, e: &VariableError) {
+fn refuse(session: &Session, e: impl std::fmt::Display) {
     session.push(wire::direct(pb::server_to_client_message::Message::ErrorMessage(pb::ErrorMessage {
         message: e.to_string(),
     })));
@@ -400,7 +423,7 @@ struct RoomActor {
     group_gauge: i64,
     registry: Arc<ActorRegistry<RoomCmd>>,
     details: serde_json::Value,
-    player_variable_group: Option<String>,
+    player_variable_scope: PlayerVariableScope,
     refresh_task: Option<tokio::task::JoinHandle<admin::RefreshStep>>,
     pending_refresh_load: Option<(MapEpoch, serde_json::Value)>,
     refresh_again: bool,
@@ -413,18 +436,19 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
     METRICS.nb_rooms.inc();
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
-    // GameRoom.getMapDetails returns null without an admin, even when the pusher
-    // presents local WAMs as group "default". A refresh changes the map, not the player scope.
-    let player_variable_group =
-        details["group"].as_str().filter(|g| app.admin.is_some() && !g.is_empty()).map(str::to_owned);
+    let player_variable_scope = PlayerVariableScope::from_details(&app, &details);
     let dir = details["wamUrl"].as_str().map(|u| crate::map_storage::world_folder(&app.config, u)).unwrap_or_default();
     let map = match room_map::map_ref(&app, &url, &details) {
         Some(map) => Some(MapFile::open(storage.clone(), map, dir, resource_url::ResourceUrl::new(app.clone())).await),
         None => None,
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
-    let defs =
-        room_map::variable_defs(&app, &url, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?)))).await;
+    let defs = room_map::variable_defs_from_details(
+        &app,
+        &details,
+        map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))),
+    )
+    .await;
     let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
     if room_vars.has_map() {
         room_vars.restore(app.redis.room_variables(&url).await);
@@ -475,7 +499,7 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         group_gauge,
         registry,
         details,
-        player_variable_group,
+        player_variable_scope,
         refresh_task: None,
         pending_refresh_load: None,
         refresh_again: false,
@@ -710,7 +734,15 @@ impl RoomActor {
         }
     }
 
-    fn handle_connect(&self, session: Arc<Session>) {
+    fn handle_connect(&mut self, session: Arc<Session>) {
+        if self.player_variable_scope == PlayerVariableScope::Unresolved {
+            refuse(&session, "Could not load room map details");
+            // Another handle (e.g. the Room API) can keep the failed room alive.
+            if self.refresh_task.is_none() && self.pending_refresh_load.is_none() {
+                self.request_refresh();
+            }
+            return;
+        }
         let commands = self.map.as_ref().map_or_else(Vec::new, |m| {
             let latest = m.wam.as_ref().and_then(Wam::last_command_id);
             m.history.after(session.info.last_command_id.as_deref(), latest).into_iter().cloned().collect()
@@ -768,7 +800,7 @@ impl RoomActor {
         request: wa_core::room::JoinRequest,
         player_variables: Vec<pb::VariableMessage>,
     ) {
-        if session.is_ended() {
+        if session.is_disconnecting() || self.player_variable_scope == PlayerVariableScope::Unresolved {
             return;
         }
         let at = (f64::from(request.position.x), f64::from(request.position.y));
@@ -995,7 +1027,7 @@ mod refresh_load_tests {
             groups_seen: 0,
             group_gauge: 0,
             details: serde_json::json!({}),
-            player_variable_group: None,
+            player_variable_scope: PlayerVariableScope::Room,
             refresh_task: None,
             pending_refresh_load: None,
             refresh_again: false,

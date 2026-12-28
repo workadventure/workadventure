@@ -130,5 +130,69 @@ pub struct Appearance {
     pub chat_id: Option<String>,
     pub say: Option<Say>,
     /// Public player variables, shown to everyone who sees the player.
-    pub variables: BTreeMap<String, String>,
+    pub variables: VisibleVariables,
+}
+
+/// A private room override hides the world value without storing private data in the public view.
+/// A player outside a world uses the room for both scopes.
+#[derive(Debug, Clone, Default)]
+pub struct VisibleVariables {
+    room: BTreeMap<String, Option<String>>,
+    world: Option<BTreeMap<String, String>>,
+}
+
+impl VisibleVariables {
+    pub fn new(room: BTreeMap<String, Option<String>>, world: Option<BTreeMap<String, String>>) -> Self {
+        Self { room, world }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&String> {
+        match self.room.get(name) {
+            Some(value) => value.as_ref(),
+            None => self.world.as_ref()?.get(name),
+        }
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = (&String, &String)> {
+        let room = self.room.iter().filter_map(|(name, value)| Some((name, value.as_ref()?)));
+        let world = self.world.iter().flatten().filter(|(name, _)| !self.room.contains_key(*name));
+        room.chain(world)
+    }
+
+    pub(crate) fn set_avatar(&mut self, value: String) {
+        self.room.insert(AVATAR_VARIABLE.to_owned(), Some(value));
+    }
+
+    /// Return whether observers need an update. Only expose the effective public value.
+    pub(crate) fn apply(&mut self, update: &mut PlayerVariable) -> bool {
+        let name = &update.name;
+        let was_visible = self.get(name).is_some();
+        if update.scope == 1
+            && let Some(world) = &mut self.world
+        {
+            if update.public && !update.value.is_empty() {
+                world.insert(name.clone(), update.value.clone());
+            } else {
+                world.remove(name);
+            }
+            if self.room.contains_key(name) {
+                return false;
+            }
+        } else if update.value.is_empty() {
+            self.room.remove(name);
+        } else {
+            self.room.insert(name.clone(), update.public.then(|| update.value.clone()));
+        }
+        if !update.public || update.value.is_empty() {
+            let visible = self.get(name);
+            if !was_visible && visible.is_none() {
+                return false;
+            }
+            update.value = visible.cloned().unwrap_or_default();
+            update.public = true;
+            update.ttl = None;
+            update.persist = false;
+        }
+        true
+    }
 }

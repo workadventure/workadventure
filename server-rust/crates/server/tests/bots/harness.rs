@@ -347,6 +347,12 @@ pub(crate) async fn analytics_admin() -> (String, std::sync::Arc<parking_lot::Mu
     let log = got.clone();
     let app = axum::Router::new()
         .route(
+            "/api/map",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"group": "acme", "mapUrl": "http://maps.test/m.json"}))
+            }),
+        )
+        .route(
             "/api/room/access",
             axum::routing::get(|| async {
                 axum::Json(serde_json::json!({

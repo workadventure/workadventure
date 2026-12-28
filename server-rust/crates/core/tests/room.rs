@@ -84,7 +84,7 @@ impl Sink for AvatarLog {
                 recipients,
                 user_id: user.id,
                 textures: user.profile.textures.clone(),
-                variables: user.appearance.variables.clone(),
+                variables: user.appearance.variables.visible().map(|(k, v)| (k.clone(), v.clone())).collect(),
             }),
             _ => {}
         }
@@ -269,7 +269,7 @@ fn avatar_updates_store_the_public_variable_and_refresh_snapshots_at_the_utf16_l
 
     room.update_avatar(target, at_limit, &mut log);
 
-    assert_eq!(room.user(target).unwrap().appearance.variables[AVATAR_VARIABLE], value);
+    assert_eq!(room.user(target).unwrap().appearance.variables.get(AVATAR_VARIABLE).unwrap().as_str(), value);
     assert_eq!(room.user(target).unwrap().profile.textures, expected_textures);
     assert_eq!(log.details.len(), 1);
     assert_eq!(log.details[0].0, [viewer]);
@@ -295,7 +295,7 @@ fn avatar_updates_store_the_public_variable_and_refresh_snapshots_at_the_utf16_l
 
     room.update_avatar(target, too_long, &mut log);
 
-    assert_eq!(room.user(target).unwrap().appearance.variables[AVATAR_VARIABLE], too_long_value);
+    assert_eq!(room.user(target).unwrap().appearance.variables.get(AVATAR_VARIABLE).unwrap().as_str(), too_long_value);
     assert_eq!(room.user(target).unwrap().profile.textures, expected_textures);
     assert_eq!(log.details.len(), 1);
     assert_eq!(log.details[0].0, [viewer]);
@@ -752,4 +752,39 @@ fn a_leader_splits_a_full_bubble_into_two_parties() {
     room.move_user(leader, at(300, 100), &mut log);
     assert_eq!(room.group(1).unwrap().users, [a, b]);
     assert_eq!(room.group(2).unwrap().users, [leader, follower]);
+}
+
+#[test]
+fn room_overrides_and_private_changes_control_what_other_players_see() {
+    let mut room = room();
+    let mut log = AvatarLog::default();
+    let mut request = join_request("target", at(100, 100), Availability::ONLINE, screen());
+    request.variables = wa_core::user::VisibleVariables::new(Default::default(), Some(Default::default()));
+    let id = room.join(request, &mut log).user_id;
+    let _viewer = join(&mut room, &mut Log::default(), "viewer", at(130, 100));
+    let update = |scope, public, value: &str| DetailsChange {
+        variable: Some(PlayerVariable {
+            name: "theme".into(),
+            scope,
+            public,
+            value: value.into(),
+            persist: true,
+            ttl: None,
+        }),
+        ..Default::default()
+    };
+    room.update_details(id, update(1, true, "world"), &mut log);
+    room.update_details(id, update(0, true, "room"), &mut log);
+    room.update_details(id, update(1, true, "new world"), &mut log);
+    assert_eq!(log.details.len(), 2);
+    assert_eq!(room.user(id).unwrap().appearance.variables.get("theme").unwrap(), "room");
+    room.update_details(id, update(0, false, "private"), &mut log);
+    assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "");
+    assert!(room.user(id).unwrap().appearance.variables.visible().next().is_none());
+    room.update_details(id, update(0, false, ""), &mut log);
+    assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "new world");
+    room.update_details(id, update(1, false, "private"), &mut log);
+    assert!(room.user(id).unwrap().appearance.variables.get("theme").is_none());
+    assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "");
+    assert!(log.details.iter().all(|(_, _, v)| v.as_ref().is_none_or(|v| v.public && v.value != "private")));
 }

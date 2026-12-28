@@ -175,7 +175,7 @@ pub fn user_joined(u: &User) -> pb::sub_message::Message {
         outline_color: u.appearance.outline_color.unwrap_or(0),
         has_outline: u.appearance.outline_color.is_some(),
         availability_status: u.appearance.availability.0,
-        variables: u.appearance.variables.clone().into_iter().collect(),
+        variables: u.appearance.variables.visible().map(|(k, v)| (k.clone(), v.clone())).collect(),
         chat_id: u.appearance.chat_id.clone(),
         say_message: u.appearance.say.as_ref().map(say_to),
     })

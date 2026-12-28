@@ -7,7 +7,7 @@
 mod groups;
 mod visibility;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub use groups::Group;
 use visibility::Zone;
@@ -100,7 +100,7 @@ pub struct JoinRequest {
     pub availability: Availability,
     pub viewport: Viewport,
     /// The player's public variables, shown to everyone who sees them.
-    pub variables: BTreeMap<String, String>,
+    pub variables: crate::user::VisibleVariables,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -467,7 +467,7 @@ impl Room {
         }
     }
 
-    pub fn update_details(&mut self, id: UserId, change: DetailsChange, sink: &mut impl Sink) {
+    pub fn update_details(&mut self, id: UserId, mut change: DetailsChange, sink: &mut impl Sink) {
         let Some(user) = self.users.get_mut(&id) else { return };
         let was_silent = user.appearance.availability.is_silent();
         let a = &mut user.appearance;
@@ -485,14 +485,9 @@ impl Room {
         if let Some(say) = &change.say {
             a.say = (!say.message.is_empty()).then(|| say.clone());
         }
-        if let Some(v) = &change.variable
-            && v.public
-        {
-            a.variables.insert(v.name.clone(), v.value.clone());
-        }
+        let notify = change.variable.as_mut().is_none_or(|v| a.variables.apply(v));
         let is_silent = a.availability.is_silent();
-        // A private variable is never shown to others (the back drops the whole message).
-        if change.variable.as_ref().is_none_or(|v| v.public) {
+        if notify {
             let to = self.known_watchers(id, self.users[&id].zone);
             emit(sink, &to, Event::DetailsUpdated(id, &change));
         }
@@ -508,7 +503,7 @@ impl Room {
         let value = textures.to_json();
         let refresh_snapshot = value.encode_utf16().count() <= AVATAR_SNAPSHOT_MAX_UTF16;
         let Some(user) = self.users.get_mut(&id) else { return };
-        user.appearance.variables.insert(AVATAR_VARIABLE.to_owned(), value.clone());
+        user.appearance.variables.set_avatar(value.clone());
         if refresh_snapshot {
             user.profile.textures = textures.to_vec();
         }

@@ -9,14 +9,14 @@ use axum::routing::get;
 use axum::{Json, Router};
 use redis::AsyncCommands;
 use serde_json::json;
-use wa_bot::{Bot, Incoming, Top};
+use wa_bot::{Bot, Incoming, Options, Sub, Top};
 use wa_proto::messages::{self as pb, set_player_variable_message::Scope};
 use wa_server::config::{Config, Env};
 use wa_server::jwt::{Claims, create};
-use wa_server::room_actor::RoomCmd;
+use wa_server::room_actor::{self, PlayerVariableScope, RoomCmd, RoomHandle};
 use wa_server::{AppState, redis_store, router};
 
-use super::harness::{WAIT, bot_with_ids};
+use super::harness::{SCREEN, WAIT, bot, bot_with_ids, start};
 
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -69,17 +69,115 @@ fn value<'a>(bot: &'a Bot, name: &str) -> Option<&'a str> {
     bot.joined.player_variable.iter().find(|v| v.name == name).map(|v| v.value.as_str())
 }
 
+fn access_for(id: &str) -> serde_json::Value {
+    json!({
+        "status":"ok", "email":null, "userUuid":id,"tags":[],"visitCardUrl":null,
+        "isCharacterTexturesValid":true, "characterTextures":[{"id":"body","url":"/body.png"}],
+        "isCompanionTextureValid":true,"world":"transport-world","userRoomToken":"t","canEdit":false
+    })
+}
+
+async fn scope(actor: &RoomHandle) -> PlayerVariableScope {
+    let (reply, result) = tokio::sync::oneshot::channel();
+    assert!(actor.send(RoomCmd::PlayerVariableGroup(reply)).await.is_ok());
+    result.await.unwrap()
+}
+
+#[tokio::test]
+async fn failed_admin_lookup_refuses_connection_until_the_room_recovers() {
+    let ready = Arc::new(AtomicBool::new(false));
+    let available = ready.clone();
+    let admin = Router::new().route("/api/room/access", get(|| async { Json(access_for("account")) })).route(
+        "/api/map",
+        get(move |Query(query): Query<HashMap<String, String>>| async move {
+            if query["playUri"].ends_with("/ungrouped") {
+                Json(json!({"group":null,"mapUrl":"http://127.0.0.1/m.tmj"}))
+            } else if available.load(Ordering::SeqCst) {
+                Json(json!({"group":"office","mapUrl":"http://127.0.0.1/m.tmj"}))
+            } else {
+                Json(json!({"redirectUrl":"http://play.test/other"}))
+            }
+        }),
+    );
+    let config = Config::load(Env::new(HashMap::from([("SECRET_KEY".into(), "test".into())]))).unwrap();
+    let mut state = AppState::new(config);
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
+    let room = "http://play.test/@/org/world/lobby";
+    // A Room API listener can keep an actor alive across failed connections.
+    let actor = room_actor::get_or_spawn(&state, room);
+    let ungrouped = room_actor::get_or_spawn(&state, "http://play.test/@/org/world/ungrouped");
+    let server = serve(router(state)).await;
+    assert_eq!(tokio::time::timeout(WAIT, scope(&ungrouped)).await.unwrap(), PlayerVariableScope::Room);
+    assert_eq!(tokio::time::timeout(WAIT, scope(&actor)).await.unwrap(), PlayerVariableScope::Unresolved);
+    ready.store(true, Ordering::SeqCst);
+    let attempt = Bot::connect(Options {
+        server: server.clone(),
+        room_url: room.into(),
+        name: "Alice".into(),
+        x: 50,
+        y: 50,
+        viewport: SCREEN,
+        availability: 1,
+        token: None,
+        tab_id: None,
+        connection_id: None,
+    });
+    let Err(error) = tokio::time::timeout(WAIT, attempt).await.unwrap() else {
+        panic!("a connection was admitted before map details were available");
+    };
+    assert!(error.0.starts_with("closed"), "{error:?}");
+    tokio::time::timeout(WAIT, async {
+        while scope(&actor).await == PlayerVariableScope::Unresolved {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(scope(&actor).await, PlayerVariableScope::World("office".into()));
+    let (_joined, _) = bot(&server, room, "Alice", 50, 50).await;
+}
+
+#[tokio::test]
+async fn unknown_scope_drops_only_the_variable_from_a_mixed_player_update() {
+    let server = start().await;
+    let room = "http://play.test/~/maps/scope.wam";
+    let (mut alice, _) = bot(&server, room, "Alice", 50, 50).await;
+    let (_bob, mut inbox) = bot(&server, room, "Bob", 150, 150).await;
+    alice
+        .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            set_variable: Some(pb::SetPlayerVariableMessage {
+                name: "unknown".into(),
+                value: "1".into(),
+                scope: 99,
+                public: true,
+                persist: true,
+                ..Default::default()
+            }),
+            outline_color: Some(1234),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let update = inbox
+        .expect(WAIT, |message| match message {
+            Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(update)) if update.user_id == alice.user_id => {
+                update.details.clone().filter(|d| d.outline_color == Some(1234))
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert!(update.set_variable.is_none());
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
 async fn map_group_shares_player_variables_across_rooms_and_stays_bound_until_the_room_closes() {
     let id = uuid::Uuid::new_v4().to_string();
     let changed = Arc::new(AtomicBool::new(false));
     let next = changed.clone();
-    let access = json!({
-        "status":"ok", "email":null, "userUuid":id,"tags":[],"visitCardUrl":null,
-        "isCharacterTexturesValid":true, "characterTextures":[{"id":"body","url":"/body.png"}],
-        "isCompanionTextureValid":true,"world":"transport-world","userRoomToken":"t","canEdit":false
-    });
+    let access = access_for(&id);
     let admin = Router::new().route("/api/room/access", get(move || async move { Json(access) })).route(
         "/api/map",
         get(move |Query(query): Query<HashMap<String, String>>| async move {

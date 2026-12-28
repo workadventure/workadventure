@@ -15,7 +15,7 @@ use crate::avatar::{self, AvatarRequest, AvatarResult, AvatarSlot};
 use crate::local_admin;
 use crate::metrics::METRICS;
 use crate::move_limiter::{MoveState, MoveVerdict, MovingTransition};
-use crate::room_actor::{self, RoomCmd, RoomHandle, Social};
+use crate::room_actor::{self, PlayerVariableScope, RoomCmd, RoomHandle, Social};
 use crate::session::SessionParts;
 use crate::space_actor::{self, SpaceCmd, SpaceHandle};
 use crate::wire;
@@ -259,21 +259,36 @@ impl Logic {
                     self.saved = Mine::load(&self.app.redis, key(uuid, &session.info.room_id)).await;
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     self.to_room(RoomCmd::PlayerVariableGroup(tx)).await;
-                    if let Ok(Some(group)) = rx.await {
-                        self.saved_world = Some(Mine::load(&self.app.redis, world_key(uuid, &group)).await);
+                    match rx.await {
+                        Ok(PlayerVariableScope::World(group)) => {
+                            self.saved_world = Some(Mine::load(&self.app.redis, world_key(uuid, &group)).await);
+                        }
+                        Ok(PlayerVariableScope::Room) => {}
+                        Ok(PlayerVariableScope::Unresolved) | Err(_) => {
+                            session.end_after_queued();
+                            return;
+                        }
                     }
                 }
-                // The world's first, the room's over them (getVariables).
-                let mut all: Vec<(String, crate::player_variables::Saved)> = Vec::new();
-                for (name, s) in self.saved_world.iter().flat_map(|w| &w.saved).chain(&self.saved.saved) {
-                    all.retain(|(n, _)| n != name);
-                    all.push((name.clone(), s.clone()));
-                }
-                let player_variables: Vec<pb::VariableMessage> = all
+                // A room override hides the world value even when the override is private.
+                let room: std::collections::BTreeMap<_, _> = self
+                    .saved
+                    .saved
                     .iter()
+                    .map(|(name, s)| (name.clone(), s.public.then(|| s.value.clone())))
+                    .collect();
+                let world = self.saved_world.as_ref().map(|w| {
+                    w.saved.iter().filter(|(_, s)| s.public).map(|(name, s)| (name.clone(), s.value.clone())).collect()
+                });
+                let player_variables = self
+                    .saved_world
+                    .iter()
+                    .flat_map(|w| &w.saved)
+                    .filter(|(name, _)| !room.contains_key(name))
+                    .chain(&self.saved.saved)
                     .map(|(name, s)| pb::VariableMessage { name: name.clone(), value: s.value.clone() })
                     .collect();
-                let public = all.iter().filter(|(_, s)| s.public).map(|(n, s)| (n.clone(), s.value.clone())).collect();
+                let public = wa_core::user::VisibleVariables::new(room, world);
                 let info = &session.info;
                 let request = JoinRequest {
                     profile: Profile {
@@ -336,7 +351,11 @@ impl Logic {
                 let viewport: Viewport = wire::viewport_from(&v);
                 self.to_room(RoomCmd::Viewport { user, viewport }).await;
             }
-            M::SetPlayerDetailsMessage(details) => {
+            M::SetPlayerDetailsMessage(mut details) => {
+                use pb::set_player_variable_message::Scope;
+                if details.set_variable.as_ref().is_some_and(|v| Scope::try_from(v.scope).is_err()) {
+                    details.set_variable = None;
+                }
                 let (request, details) = avatar::split(details);
                 if let Some(request) = request {
                     self.begin_avatar(request);
@@ -359,7 +378,7 @@ impl Logic {
                     let max =
                         self.app.config.raw.get("PLAYER_VARIABLES_MAX_TTL").and_then(|t| t.parse().ok()).unwrap_or(-1);
                     let ttl = crate::player_variables::ttl(v.ttl, max);
-                    let world = pb::set_player_variable_message::Scope::World as i32;
+                    let world = Scope::World as i32;
                     let store = match &mut self.saved_world {
                         Some(w) if v.scope == world => w,
                         _ => &mut self.saved,

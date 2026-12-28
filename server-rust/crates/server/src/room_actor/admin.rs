@@ -62,7 +62,7 @@ impl RoomActor {
                 Fanout::new(&mut self.sessions).each_all(&frame);
             }
             RoomCmd::PlayerVariableGroup(reply) => {
-                let _ = reply.send(self.player_variable_group.clone());
+                let _ = reply.send(self.player_variable_scope.clone());
             }
             RoomCmd::Group(reply) => {
                 let _ = reply.send(self.details["group"].as_str().filter(|g| !g.is_empty()).map(str::to_owned));
@@ -135,6 +135,10 @@ impl RoomActor {
             }
             Ok(RefreshStep::Metadata { epoch, details, defs }) => {
                 if epoch == self.map_epoch {
+                    // Pin the first successful group for this actor's lifetime.
+                    if self.player_variable_scope == PlayerVariableScope::Unresolved {
+                        self.player_variable_scope = PlayerVariableScope::from_details(&self.app, &details);
+                    }
                     self.details = details;
                     self.version += 1;
                     self.map_warning = defs.as_ref().err().copied();
