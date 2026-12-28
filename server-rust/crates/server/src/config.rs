@@ -163,6 +163,15 @@ impl Env {
         }
     }
 
+    fn asset_base(&mut self, name: &str) -> Option<String> {
+        let url = self.http_url(name)?;
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+            self.errors.push(format!("{name}: expected an asset base URL without credentials, query or fragment"));
+            return None;
+        }
+        Some(url.as_str().trim_end_matches('/').to_owned())
+    }
+
     pub fn required(&mut self, name: &str) -> String {
         self.str(name).unwrap_or_else(|| {
             self.errors.push(format!("{name}: required"));
@@ -484,7 +493,7 @@ impl Config {
         } else {
             env.str("PUSHER_URL").unwrap_or_default()
         };
-        let assets_url = env.str("ASSETS_URL").map(|u| u.trim_end_matches('/').to_owned());
+        let assets_url = env.asset_base("ASSETS_URL");
         let (bypass_app, bypass_pwa) = (env.optional_bool("BYPASS_APP"), env.optional_bool("BYPASS_PWA"));
         let viewer_budget_enabled = env.bool("PUSHER_VIEWER_BUDGET_ENABLED", false);
         let full_rate_peers = env.saturating_digits("PUSHER_VIEWER_FULL_RATE_PEERS", 150);
@@ -587,10 +596,7 @@ impl Config {
             redis_password: env.str("REDIS_PASSWORD"),
             store_variables_for_local_maps: env.bool("STORE_VARIABLES_FOR_LOCAL_MAPS", false),
             front_url: env.str("FRONT_URL").unwrap_or_default(),
-            assets_internal_url: env
-                .str("ASSETS_INTERNAL_URL")
-                .map(|u| u.trim_end_matches('/').to_owned())
-                .or_else(|| assets_url.clone()),
+            assets_internal_url: env.asset_base("ASSETS_INTERNAL_URL").or_else(|| assets_url.clone()),
             assets_url,
             pusher_url,
             start_room_url: env
@@ -639,6 +645,28 @@ mod tests {
         for strategy in ["Bearer", "unknown"] {
             assert!(Config::load(env(&[("SECRET_KEY", "test"), ("AUTHENTICATION_STRATEGY", strategy)])).is_err());
         }
+    }
+
+    #[test]
+    fn asset_bases_are_validated_before_starting_the_frontend() {
+        let load = |public, internal| {
+            Config::load(env(&[("SECRET_KEY", "test"), ("ASSETS_URL", public), ("ASSETS_INTERNAL_URL", internal)]))
+        };
+        for invalid in
+            ["front", "/assets", "file:///front", "https://user@front", "https://front/?a", "http://front/#b"]
+        {
+            assert!(load(invalid, "").unwrap_err()[0].starts_with("ASSETS_URL:"));
+            assert!(load("", invalid).unwrap_err()[0].starts_with("ASSETS_INTERNAL_URL:"));
+        }
+        let local = load("", "").unwrap();
+        assert_eq!(local.assets_url, None);
+        assert_eq!(local.assets_internal_url, None);
+        let fallback = load("https://cdn.test/static/", "").unwrap();
+        assert_eq!(fallback.assets_url.as_deref(), Some("https://cdn.test/static"));
+        assert_eq!(fallback.assets_internal_url, fallback.assets_url);
+        let split = load("https://cdn.test/", "http://front:8080/").unwrap();
+        assert_eq!(split.assets_internal_url.as_deref(), Some("http://front:8080"));
+        assert_eq!(split.assets_url.as_deref(), Some("https://cdn.test"));
     }
 
     #[test]
