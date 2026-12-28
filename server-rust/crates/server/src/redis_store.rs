@@ -36,12 +36,24 @@ pub struct RedisStore {
     wake: tokio::sync::Notify,
 }
 
+fn connection_info(config: &Config, db: Option<&str>) -> Option<redis::ConnectionInfo> {
+    use redis::IntoConnectionInfo;
+    let host = config.redis_host.as_deref()?;
+    let host = host.strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or(host);
+    let mut settings = redis::RedisConnectionInfo::default();
+    if let Some(password) = &config.redis_password {
+        settings = settings.set_password(password);
+    }
+    if let Some(db) = db.filter(|d| !d.is_empty()) {
+        settings = settings.set_db(db.parse().inspect_err(|_| tracing::error!("invalid Redis database")).ok()?);
+    }
+    let info = (host, config.redis_port).into_connection_info().ok()?;
+    Some(info.set_redis_settings(settings))
+}
+
 /// A connection to REDIS_HOST, on database `db` (0 when None); None without REDIS_HOST.
 pub fn connect(config: &Config, db: Option<&str>) -> Option<ConnectionManager> {
-    let host = config.redis_host.as_ref()?;
-    let password = config.redis_password.as_deref().map_or(String::new(), |p| format!(":{p}@"));
-    let db = db.filter(|d| !d.is_empty()).map_or(String::new(), |d| format!("/{d}"));
-    let client = redis::Client::open(format!("redis://{password}{host}:{}{db}", config.redis_port))
+    let client = redis::Client::open(connection_info(config, db)?)
         .inspect_err(|e| tracing::error!(error = %e, "invalid Redis address"))
         .ok()?;
     let settings = ConnectionManagerConfig::new()
@@ -286,6 +298,23 @@ async fn writer(store: Arc<RedisStore>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redis_host_and_password_are_literal_connection_settings() {
+        let config = Config::load(crate::config::Env::new(HashMap::from([
+            ("SECRET_KEY".into(), "test".into()),
+            ("REDIS_HOST".into(), "cache.test".into()),
+            ("REDIS_PASSWORD".into(), "test/%23#?@".into()),
+        ])))
+        .unwrap();
+        let info = connection_info(&config, Some("3")).unwrap();
+        assert_eq!(info.redis_settings().password(), Some("test/%23#?@"));
+        assert_eq!(info.redis_settings().db(), 3);
+        let config = Config { redis_host: Some("::1".into()), redis_password: None, ..config };
+        let info = connection_info(&config, None).unwrap();
+        assert_eq!(info.addr(), &redis::ConnectionAddr::Tcp("::1".into(), config.redis_port));
+        assert_eq!(info.redis_settings().db(), 0);
+    }
 
     async fn drain(store: &RedisStore) {
         tokio::time::timeout(Duration::from_secs(5), async {
