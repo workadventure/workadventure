@@ -1,4 +1,4 @@
-import type { Subscriber, Subscription } from "rxjs";
+import type { Subscription } from "rxjs";
 import { BehaviorSubject, Observable, Subject } from "rxjs";
 import { deepmergeInto } from "deepmerge-ts";
 import type { CheckedIframeMessagePort } from "../CheckedIframeMessagePort";
@@ -12,9 +12,9 @@ export class Space {
     public readonly userJoinedObservable: Observable<SpaceUser>;
     public readonly userLeftObservable: Observable<SpaceUser>;
     public readonly metadataObservable: Observable<Map<string, unknown>>;
-    private _userJoinedSubscriber: Subscriber<SpaceUser> | undefined;
-    private _userLeftSubscriber: Subscriber<SpaceUser> | undefined;
-    private _metadataSubscriber: Subscriber<Map<string, unknown>> | undefined;
+    private readonly userJoinedSubject = new Subject<SpaceUser>();
+    private readonly userLeftSubject = new Subject<SpaceUser>();
+    private readonly metadataSubject = new Subject<Map<string, unknown>>();
     private left = false;
     private metadata: Map<string, unknown> = new Map<string, unknown>();
 
@@ -32,13 +32,13 @@ export class Space {
                     };
 
                     this.users.set(event.data.data.spaceUserId, user);
-                    this._userJoinedSubscriber?.next(user);
+                    this.userJoinedSubject.next(user);
                     break;
                 }
                 case "onDeleteUser": {
                     const user = this.users.get(event.data.data.spaceUserId);
                     if (user !== undefined) {
-                        this._userLeftSubscriber?.next(user);
+                        this.userLeftSubject.next(user);
                     }
                     this.users.delete(event.data.data.spaceUserId);
                     break;
@@ -72,7 +72,7 @@ export class Space {
                 }
                 case "onSetMetadata": {
                     this.metadata = new Map(Object.entries(event.data.data.metadata));
-                    this._metadataSubscriber?.next(this.metadata);
+                    this.metadataSubject.next(this.metadata);
                     break;
                 }
                 default: {
@@ -81,29 +81,21 @@ export class Space {
             }
         });
 
-        this.userJoinedObservable = new Observable<SpaceUser>((subscriber) => {
+        this.userJoinedObservable = this.watchWhileSubscribed(this.userJoinedSubject);
+        this.userLeftObservable = this.watchWhileSubscribed(this.userLeftSubject);
+        this.metadataObservable = this.watchWhileSubscribed(this.metadataSubject);
+    }
+
+    /**
+     * Returns an observable of the subject that asks the game for the events of the space as long as it has subscribers.
+     */
+    private watchWhileSubscribed<T>(subject: Subject<T>): Observable<T> {
+        return new Observable<T>((subscriber) => {
+            const subscription = subject.subscribe(subscriber);
             this.watch();
-            this._userJoinedSubscriber = subscriber;
 
             return () => {
-                this.unwatch();
-            };
-        });
-
-        this.userLeftObservable = new Observable<SpaceUser>((subscriber) => {
-            this.watch();
-            this._userLeftSubscriber = subscriber;
-
-            return () => {
-                this.unwatch();
-            };
-        });
-
-        this.metadataObservable = new Observable<Map<string, unknown>>((subscriber) => {
-            this.watch();
-            this._metadataSubscriber = subscriber;
-
-            return () => {
+                subscription.unsubscribe();
                 this.unwatch();
             };
         });
