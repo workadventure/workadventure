@@ -831,8 +831,17 @@ collections with If-None-Match and changes existing collections with If-Match.
 On a confirmed collection write conflict, the uploader rereads the index
 and verifies the staged image before retrying insertion up to three times.
 Conflicting IDs still fail. An interrupted or rejected S3 publication can
-leave an unlisted image. Reconcile it with
-the current collection before removing it.
+leave an unlisted image. Reconcile it with the current collection before
+removing it.
+
+The opt-in test
+`shared_bucket_rejects_stale_maps_and_preserves_concurrent_entity_uploads`
+runs on RustFS 1.1.0 via `./tools/check-services.sh`. Two independent storage
+clients use one request permit each. The test checks a stale save after two
+successful replacements, concurrent insertions, an identical retry and
+create-only image writes. The same test passed on a disposable MinIO server.
+The deterministic S3 fixture separately forces both uploaders to observe
+a missing collection. These checks do not exercise AWS-hosted S3.
 
 ### Map changes on shared storage
 
@@ -1260,7 +1269,7 @@ If Redis reports `WRONGTYPE`, the worker keeps the failed write queued and conti
 the remaining fields. The affected key needs to be repaired before its writes can succeed.
 
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
-Redis, LiveKit and Synapse services on random loopback ports and supplies synthetic AWS credentials to
+Redis, LiveKit, RustFS and Synapse services on random loopback ports and supplies synthetic AWS credentials to
 the opt-in tests.
 
 A hash read includes local writes queued before or during the Redis request, even if

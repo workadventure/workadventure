@@ -1258,3 +1258,18 @@ entries now survive the conditional write conflict in the S3 fixture.
 The remote WAM, map administration, map storage, editor and S3 selections
 passed 240 distinct tests across the two changes. Formatting and Clippy with
 warnings denied passed. Live S3 was not exercised.
+
+### Conditional writes on disposable S3 servers
+
+The same Rust storage test passed on RustFS 1.1.0 and MinIO, then passed
+ten more runs per provider with a fresh bucket per run. A stale editor
+observed the winning version after two conditional saves. Concurrent
+uploads preserved both owners and images, and reusing an existing key for
+a different image failed. The deterministic fixture still forces the
+missing-index race independently of network timing.
+
+The service script now starts RustFS on a random loopback port. On the VM,
+Cargo built the three test binaries in Docker. A temporary launcher passed
+the service script's ports to those binaries in a host-network container.
+All 29 service tests passed, including the new storage test. The 105 regular
+map storage tests, formatting and Clippy passed separately.
