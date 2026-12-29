@@ -1,0 +1,202 @@
+# WorkAdventure + LiveKit + Coturn para o Coolify (work.solutionsti.com.br).
+# O HTTPS é feito pelo Traefik do Coolify: este arquivo NÃO sobe um proxy próprio.
+# Os domínios e o IP estão fixos aqui de propósito. Os segredos ficam nas variáveis do Coolify.
+# Os nomes "wa-*" evitam conflito com os outros sistemas que usam o mesmo Traefik.
+
+services:
+  play:
+    image: thecodingmachine/workadventure-play:v1.36.1
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
+      PUSHER_URL: https://work.solutionsti.com.br/
+      FRONT_URL: /
+      ICON_URL: /icon
+      API_URL: back:50051
+      INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
+      PUBLIC_MAP_STORAGE_URL: https://work.solutionsti.com.br/map-storage
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN}
+      START_ROOM_URL: /_/global/workadventure.github.io/map-starter-kit/office.tmj
+      REDIS_HOST: redis
+      DISABLE_ANONYMOUS: "true"
+      OPENID_CLIENT_ID: workadventure
+      OPENID_CLIENT_SECRET: ${OPENID_CLIENT_SECRET}
+      OPENID_CLIENT_ISSUER: https://auth.work.solutionsti.com.br/realms/workadventure
+      OPENID_RP_INITIATED_LOGOUT: "true"
+      ENABLE_MAP_EDITOR: "true"
+      MAP_EDITOR_ALLOW_ALL_USERS: "false"
+      MAX_PER_GROUP: "10"
+      MAX_USERNAME_LENGTH: "20"
+      ENABLE_CHAT: "true"
+      TURN_SERVER: turn:turn.work.solutionsti.com.br:3478?transport=udp,turn:turn.work.solutionsti.com.br:3478?transport=tcp
+      TURN_STATIC_AUTH_SECRET: ${TURN_STATIC_AUTH_SECRET}
+      STUN_SERVER: stun:turn.work.solutionsti.com.br:3478
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+    labels:
+      - traefik.enable=true
+      # Restrição provisória por IP (manter até o login ser testado). Vale para todos os endereços do sistema.
+      # Troque 127.0.0.1/32 pelos IPs públicos de quem vai testar, separados por vírgula.
+      # Mantenha os demais: são a própria VPS e as redes internas do Docker.
+      - traefik.http.middlewares.wa-allow.ipallowlist.sourcerange=127.0.0.1/32,187.127.14.213/32,10.0.0.0/8,172.16.0.0/12
+      - traefik.http.middlewares.wa-https.redirectscheme.scheme=https
+      - traefik.http.routers.wa-http.rule=Host(`work.solutionsti.com.br`)
+      - traefik.http.routers.wa-http.entrypoints=http
+      - traefik.http.routers.wa-http.middlewares=wa-https
+      - traefik.http.routers.wa-http.service=wa-play
+      - traefik.http.routers.wa-play.rule=Host(`work.solutionsti.com.br`)
+      - traefik.http.routers.wa-play.entrypoints=https
+      - traefik.http.routers.wa-play.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-play.middlewares=wa-allow
+      - traefik.http.routers.wa-play.service=wa-play
+      - traefik.http.services.wa-play.loadbalancer.server.port=3000
+      - traefik.http.routers.wa-ws.rule=Host(`work.solutionsti.com.br`) && PathPrefix(`/ws/`)
+      - traefik.http.routers.wa-ws.entrypoints=https
+      - traefik.http.routers.wa-ws.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-ws.middlewares=wa-allow
+      - traefik.http.routers.wa-ws.service=wa-ws
+      - traefik.http.services.wa-ws.loadbalancer.server.port=3001
+
+  back:
+    image: thecodingmachine/workadventure-back:v1.36.1
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
+      PLAY_URL: https://work.solutionsti.com.br
+      REDIS_HOST: redis
+      MAP_STORAGE_URL: map-storage:50053
+      INTERNAL_MAP_STORAGE_URL: http://map-storage:3000
+      PUBLIC_MAP_STORAGE_URL: https://work.solutionsti.com.br/map-storage
+      STORE_VARIABLES_FOR_LOCAL_MAPS: "true"
+      ENABLE_MAP_EDITOR: "true"
+      ENABLE_CHAT: "true"
+      MAX_PER_GROUP: "10"
+      MINIMUM_DISTANCE: "64"
+      GROUP_RADIUS: "48"
+      ENABLE_TELEMETRY: "false"
+      TURN_SERVER: turn:turn.work.solutionsti.com.br:3478
+      MAX_USERS_FOR_WEBRTC: "4"
+      LIVEKIT_HOST: https://livekit.work.solutionsti.com.br
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+    labels:
+      - traefik.enable=true
+      - traefik.http.middlewares.wa-strip-api.stripprefix.prefixes=/api
+      - traefik.http.routers.wa-api.rule=Host(`work.solutionsti.com.br`) && PathPrefix(`/api`)
+      - traefik.http.routers.wa-api.entrypoints=https
+      - traefik.http.routers.wa-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-api.middlewares=wa-allow,wa-strip-api
+      - traefik.http.services.wa-api.loadbalancer.server.port=8080
+
+  map-storage:
+    image: thecodingmachine/workadventure-map-storage:v1.36.1
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
+      API_URL: back:50051
+      PATH_PREFIX: /map-storage
+      PUSHER_URL: https://work.solutionsti.com.br/
+      MAP_STORAGE_API_TOKEN: ${MAP_STORAGE_API_TOKEN}
+      ENABLE_BASIC_AUTHENTICATION: "true"
+      AUTHENTICATION_USER: ${MAP_STORAGE_USER}
+      AUTHENTICATION_PASSWORD: ${MAP_STORAGE_PASSWORD}
+      ENTITY_COLLECTION_URLS: https://work.solutionsti.com.br/collections/FurnitureCollection.json,https://work.solutionsti.com.br/collections/OfficeCollection.json
+    volumes:
+      - map-storage-data:/maps
+    labels:
+      - traefik.enable=true
+      - traefik.http.middlewares.wa-strip-maps.stripprefix.prefixes=/map-storage
+      - traefik.http.routers.wa-maps.rule=Host(`work.solutionsti.com.br`) && PathPrefix(`/map-storage`)
+      - traefik.http.routers.wa-maps.entrypoints=https
+      - traefik.http.routers.wa-maps.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-maps.middlewares=wa-allow,wa-strip-maps
+      - traefik.http.services.wa-maps.loadbalancer.server.port=3000
+
+  icon:
+    image: matthiasluedtke/iconserver:v3.21.0
+    restart: unless-stopped
+    mem_limit: 256m
+    labels:
+      - traefik.enable=true
+      - traefik.http.middlewares.wa-strip-icon.stripprefix.prefixes=/icon
+      - traefik.http.routers.wa-icon.rule=Host(`work.solutionsti.com.br`) && PathPrefix(`/icon`)
+      - traefik.http.routers.wa-icon.entrypoints=https
+      - traefik.http.routers.wa-icon.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-icon.middlewares=wa-allow,wa-strip-icon
+      - traefik.http.routers.wa-icon.service=wa-icon
+      - traefik.http.routers.wa-lettericons.rule=Host(`work.solutionsti.com.br`) && PathPrefix(`/lettericons`)
+      - traefik.http.routers.wa-lettericons.entrypoints=https
+      - traefik.http.routers.wa-lettericons.tls.certresolver=letsencrypt
+      - traefik.http.routers.wa-lettericons.middlewares=wa-allow
+      - traefik.http.routers.wa-lettericons.service=wa-icon
+      - traefik.http.services.wa-icon.loadbalancer.server.port=8080
+
+  redis:
+    image: redis:6
+    restart: unless-stopped
+    mem_limit: 256m
+    volumes:
+      - redisdata:/data
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    restart: unless-stopped
+    mem_limit: 1g
+    command: --node-ip=187.127.14.213
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.wa-livekit.rule=Host(`livekit.work.solutionsti.com.br`)
+      - traefik.http.routers.wa-livekit.entrypoints=https
+      - traefik.http.routers.wa-livekit.tls.certresolver=letsencrypt
+      - traefik.http.services.wa-livekit.loadbalancer.server.port=7880
+
+  coturn:
+    image: coturn/coturn:4.6.3
+    restart: unless-stopped
+    mem_limit: 256m
+    # Rede do host: o TURN precisa das portas reais da VPS.
+    network_mode: host
+    command:
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --external-ip=187.127.14.213
+      - --realm=turn.work.solutionsti.com.br
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_STATIC_AUTH_SECRET}
+      - --fingerprint
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      # Impede que o TURN seja usado para alcançar os outros sistemas pela rede interna.
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+volumes:
+  redisdata:
+  map-storage-data:

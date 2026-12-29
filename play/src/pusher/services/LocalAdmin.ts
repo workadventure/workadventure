@@ -58,6 +58,7 @@ import {
     MATRIX_ADMIN_ACCESS_TOKEN,
     MATRIX_DOMAIN,
     ONBOARDING_URL,
+    AGENDA_URL,
 } from "../enums/EnvironmentVariable";
 import type { FetchMemberDataByUuidResponse } from "./AdminApi";
 import type { AdminInterface } from "./AdminInterface";
@@ -344,8 +345,10 @@ class LocalAdmin implements AdminInterface {
                 buttonState: isRecordingConfigured ? "enabled" : "hidden",
                 disabledReason: null,
             },
+            modules: AGENDA_URL ? ["agenda"] : undefined,
             metadata: {
                 enableTutorial: ENABLE_TUTORIAL,
+                agendaUrl: AGENDA_URL,
             },
             onboardingUrl: ONBOARDING_URL,
         });
