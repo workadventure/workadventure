@@ -368,6 +368,116 @@ async fn distinct_room_owners_share_one_space_and_order_immediate_rejoins() {
     b.close().await;
 }
 
+/// Alice's room and the space have different owners. Bob's room and the space share one.
+async fn join_across_replicas(filter: i32) -> (AppState, (Bot, Inbox), (Bot, Inbox)) {
+    let (gateway, owner) = space_replicas().await;
+    let mut alice = connect(&gateway, "http://play.test/~/room%20A.wam", "Alice", None).await;
+    let mut bob = connect(&owner, "http://play.test/~/room%20C.wam", "Bob", None).await;
+    for (bot, inbox) in [&mut alice, &mut bob] {
+        let join = pb::JoinSpaceQuery { space_name: SHARED.into(), filter_type: filter, properties_to_sync: vec![] };
+        let id = bot.query(Query::JoinSpaceQuery(join)).await.unwrap();
+        assert!(matches!(inbox.expect(WAIT, answer(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    }
+    assert_eq!((gateway.spaces.count(), owner.spaces.count()), (0, 1));
+    (owner, alice, bob)
+}
+
+const SHARED: &str = "meeting.hall1";
+const WAIT: Duration = Duration::from_secs(5);
+
+fn is_destroyed(m: &Incoming) -> bool {
+    matches!(m, Incoming::Sub(Sub::SpaceDestroyedMessage(_)))
+}
+
+fn typing() -> pb::client_to_server_message::Message {
+    pb::client_to_server_message::Message::PublicEvent(pb::PublicEventFrontToPusher {
+        space_name: SHARED.into(),
+        space_event: Some(pb::SpaceEvent {
+            event: Some(pb::space_event::Event::SpaceIsTyping(pb::SpaceIsTyping {
+                is_typing: true,
+                ..Default::default()
+            })),
+        }),
+    })
+}
+
+#[tokio::test]
+async fn a_remote_speaker_stays_when_a_large_audience_appears_and_disappears() {
+    use crate::space_actor::{JoinAttempts, Recipient, SpaceCmd};
+    use wa_core::space::{FilterType, SpaceUser};
+
+    struct Attendee;
+    impl Recipient for Attendee {
+        fn push(&self, _: crate::outbox::Frame) {}
+    }
+
+    const AUDIENCE: usize = 300;
+    let (owner, (mut alice, mut inbox), (bob, _bob_inbox)) = join_across_replicas(2).await;
+    let space = owner.spaces.get("http://play.test.meeting.hall1").unwrap();
+    for i in 0..AUDIENCE {
+        let attempts = JoinAttempts::default();
+        attempts.start(0, || space.clone()).unwrap();
+        let user = SpaceUser { space_user_id: format!("attendee-{i}"), attendees_state: true, ..Default::default() };
+        let join = SpaceCmd::Join {
+            session: std::sync::Arc::new(Attendee),
+            user,
+            filter: FilterType::LiveStreamingUsersWithFeedback,
+            properties_to_sync: vec![],
+            attempts,
+            query_id: 0,
+        };
+        space.send(join).await.unwrap();
+    }
+    alice.watch_space(SHARED).await.unwrap();
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::InitSpaceUsersMessage(_))).then_some(())).await.unwrap();
+
+    for on_air in [true, false] {
+        inbox.clear();
+        alice
+            .send(pb::client_to_server_message::Message::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+                space_name: SHARED.into(),
+                user: Some(pb::SpaceUser { megaphone_state: on_air, ..Default::default() }),
+                update_mask: Some(prost_types::FieldMask { paths: vec!["megaphoneState".into()] }),
+            }))
+            .await
+            .unwrap();
+        let mut attendees = 0;
+        let kept = inbox
+            .expect(WAIT, |m| {
+                let id = match m {
+                    Incoming::Sub(Sub::AddSpaceUserMessage(a)) if on_air => &a.user.as_ref()?.space_user_id,
+                    Incoming::Sub(Sub::RemoveSpaceUserMessage(r)) if !on_air => &r.space_user_id,
+                    m => return is_destroyed(m).then_some(false),
+                };
+                attendees += usize::from(id.starts_with("attendee-"));
+                (attendees == AUDIENCE).then_some(true)
+            })
+            .await
+            .unwrap();
+        assert!(kept, "the speaker lost the space after {attendees} of {AUDIENCE} attendees (on air: {on_air})");
+    }
+    alice.close().await;
+    bob.close().await;
+}
+
+#[tokio::test]
+async fn a_remote_member_that_keeps_up_stays_when_other_sessions_fill_the_shared_budget() {
+    let (owner, (alice, mut inbox), (mut bob, _bob_inbox)) = join_across_replicas(0).await;
+    owner.budgets.outboxes.add(owner.config.outbox_budget);
+    bob.send(typing()).await.unwrap();
+    let kept = inbox
+        .expect(WAIT, |m| match m {
+            Incoming::Sub(Sub::PublicEvent(_)) => Some(true),
+            m => is_destroyed(m).then_some(false),
+        })
+        .await
+        .unwrap();
+    assert!(kept, "the member lost the space because of the backlog of other sessions");
+    owner.budgets.outboxes.sub(owner.config.outbox_budget);
+    alice.close().await;
+    bob.close().await;
+}
+
 #[tokio::test]
 async fn delayed_egress_reaches_the_space_owner_with_its_original_signature_once() {
     use crate::{jwt, livekit, space_actor};
