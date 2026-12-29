@@ -19,6 +19,20 @@ fn sender_error(session: &crate::session::Session, reason: &str) {
     })));
 }
 
+async fn evict(
+    app: &AppState,
+    room: &crate::room_actor::RoomHandle,
+    session: &crate::session::SessionInfo,
+    uuid: String,
+    reason: String,
+    banned: bool,
+) {
+    let local = room.send(RoomCmd::Kick { uuid: uuid.clone(), reason: reason.clone(), banned });
+    let remote =
+        crate::moderation_peers::relay_ban(app, std::slice::from_ref(&session.room_id), &uuid, &reason, banned);
+    let _ = tokio::join!(local, remote);
+}
+
 impl Logic {
     pub(super) async fn moderation(&mut self, message: M) {
         let session = self.parts_session.clone();
@@ -31,7 +45,7 @@ impl Logic {
                 }
                 let reason = m.reason.trim().to_owned();
                 let (Some(admin), false) = (self.app.admin.clone(), m.kick) else {
-                    self.to_room(RoomCmd::Kick { uuid: m.ban_user_uuid, reason, banned: false }).await;
+                    evict(&self.app, &self.room, &session.info, m.ban_user_uuid, reason, false).await;
                     return;
                 };
                 // A7: stored by the admin, which refuses the user from then on (A3); kicked anyway if it fails.
@@ -66,7 +80,7 @@ impl Logic {
                             tracing::warn!(%error, "could not record the ban, kicking the user");
                             false
                         });
-                    let _ = room.send(RoomCmd::Kick { uuid: m.ban_user_uuid, reason, banned }).await;
+                    evict(&app, &room, &session.info, m.ban_user_uuid, reason, banned).await;
                 });
             }
             // emitPlayGlobalMessage: admins only, to the room or to every room of the world.

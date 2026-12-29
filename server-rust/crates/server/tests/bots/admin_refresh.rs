@@ -839,6 +839,55 @@ async fn admin_observes_balanced_membership_when_a_tab_reconnects() {
 }
 
 #[tokio::test]
+async fn admin_bans_reach_only_authorized_remote_rooms_in_the_requested_world_once() {
+    use futures_util::SinkExt;
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::Message;
+    use wa_server::room_actor::RoomCmd;
+
+    let shared =
+        [("SECRET_KEY", "test"), ("SERVER_MODERATION_TOKEN", "reader"), ("SERVER_MODERATION_BAN_TOKEN", "writer")];
+    let (_, _, peer) = start_state(&shared).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let routes = wa_server::moderation_peers::listener(&peer).unwrap().1;
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let mut vars = shared.to_vec();
+    vars.extend([("SERVER_MODERATION_PEERS", address.as_str()), ("ADMIN_SOCKETS_TOKEN", "admin")]);
+    let (server, _, state) = start_state(&vars).await;
+    let target = "https://play.test/@/org/world/remote";
+    let sibling = "https://play.test/@/org/other/remote";
+    let unlisted = "https://play.test/@/org/world/unlisted";
+    let mailbox = |id| {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        (peer.rooms.get_or_spawn(id, || tx), rx)
+    };
+    let (_target, mut actions) = mailbox(target);
+    let (_sibling, other) = mailbox(sibling);
+    let (_unlisted, hidden) = mailbox(unlisted);
+    let url = format!("{}/ws/admin/rooms", server.replacen("http", "ws", 1));
+    let (mut admin, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    // The seventeenth target must still receive the action when the first mailbox is full.
+    let blocked = "https://play.test/@/org/world/blocked";
+    let (tx, _busy) = tokio::sync::mpsc::channel(1);
+    tx.try_send(RoomCmd::Refresh).unwrap();
+    let _busy_room = peer.rooms.get_or_spawn(blocked, || tx);
+    let mut authorized = vec![blocked.to_owned()];
+    authorized.extend((1..16).map(|i| format!("https://play.test/@/org/world/empty-{i}")));
+    authorized.extend([target.to_owned(), target.to_owned(), sibling.to_owned()]);
+    let jwt = wa_server::jwt::sign("admin", &json!({"authorizedRoomIds":authorized}));
+    let ban = json!({"event":"banned", "jwt":jwt, "world":"world", "message":{"userUuid":"bob","message":"Spam"}});
+    admin.send(Message::Text(ban.to_string().into())).await.unwrap();
+    // The socket reads the next command only after all deliveries have completed.
+    admin.send(Message::Text("{}".into())).await.unwrap();
+    assert_eq!(next(&mut admin).await["type"], "Error");
+    assert!(matches!(actions.try_recv(), Ok(RoomCmd::Kick { uuid, reason, banned: true })
+        if uuid == "bob" && reason == "Spam"));
+    assert!(actions.is_empty() && other.is_empty() && hidden.is_empty());
+    assert_eq!(state.rooms.count(), 0);
+}
+
+#[tokio::test]
 async fn the_admin_socket_watches_rooms_and_bans_from_a_whole_world() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -1842,6 +1891,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         let config = Config::load(Env::new(HashMap::from([
             ("SECRET_KEY".into(), "test".into()),
             ("SERVER_MODERATION_TOKEN".into(), "peer-fixture".into()),
+            ("SERVER_MODERATION_BAN_TOKEN".into(), "action-fixture".into()),
             ("SERVER_MODERATION_PEERS".into(), peers.into()),
         ])))
         .unwrap();
@@ -1861,6 +1911,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         ))
     };
     let server = serve(proxy(&state, "192.0.2.1")).await;
+    let other_server = serve(proxy(&peer, "192.0.2.2")).await;
     let remote = serve(proxy(&state, "192.0.2.2, 192.0.2.3")).await;
     let room = "http://play.test/@/org/world/lobby";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
@@ -1875,6 +1926,8 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         ("kick", " spam ", "kicked"),
     ] {
         let (_target, mut inbox) = bot_with_ids(&server, room, "User", 100, 100, token(uuid), uuid, uuid).await;
+        let (_peer_tab, mut peer_inbox) =
+            bot_with_ids(&other_server, room, "OtherTab", 100, 100, token(uuid), "peer", uuid).await;
         let kick = uuid == "kick";
         moderator
             .send(pb::client_to_server_message::Message::BanPlayerMessage(pb::BanPlayerMessage {
@@ -1886,15 +1939,17 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
             }))
             .await
             .unwrap();
-        let notice = inbox
-            .expect(WAIT, |event| match event {
-                Incoming::Top(Top::BanUserMessage(message)) => Some(message.clone()),
-                _ => None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(notice.r#type, expected, "{uuid}");
-        assert_eq!(notice.message, reason.trim(), "{uuid}");
+        for receiver in [&mut inbox, &mut peer_inbox] {
+            let notice = receiver
+                .expect(WAIT, |event| match event {
+                    Incoming::Top(Top::BanUserMessage(message)) => Some(message.clone()),
+                    _ => None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(notice.r#type, expected, "{uuid}");
+            assert_eq!(notice.message, reason.trim(), "{uuid}");
+        }
         if kick {
             assert!(posted.try_recv().is_err());
         } else {
@@ -1988,9 +2043,8 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     let (mut admin, mut inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "last", "last").await;
     let (_first, _first_inbox) = bot_with_ids(&remote, room, "First", 100, 100, token("multi"), "one", "one").await;
     let other = "http://play.test/@/org/world/other";
-    let peer_shared = serve(proxy(&peer, "192.0.2.2")).await;
     let peer_different = serve(proxy(&peer, "192.0.2.4")).await;
-    let _bystander = bot_with_ids(&peer_shared, other, "Neighbor", 80, 80, token("neighbor"), "n", "n").await;
+    let _bystander = bot_with_ids(&other_server, other, "Neighbor", 80, 80, token("neighbor"), "n", "n").await;
     let query = admin
         .query(pb::query_message::Query::BanIpPreviewQuery(pb::BanIpPreviewQuery { ban_user_uuid: "multi".into() }))
         .await

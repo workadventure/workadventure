@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if file.name() == "services.proto" {
             file.service.retain(|service| service.name() == "RoomManager");
             for service in &mut file.service {
-                service.method.retain(|method| method.name() == "getWorldUsers");
+                service.method.retain(|method| matches!(method.name(), "getWorldUsers" | "ban"));
             }
         }
     }

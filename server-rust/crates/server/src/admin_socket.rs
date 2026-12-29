@@ -188,10 +188,14 @@ fn handle_incoming_message(
             }
         }
         Action::Banned { world, message } => {
-            for id in claims.authorized_room_ids {
-                if id.split('/').nth(5) == Some(&world)
-                    && let Some(room) = state.rooms.get(&id)
-                {
+            let mut seen = HashSet::new();
+            let ids: Vec<_> = claims
+                .authorized_room_ids
+                .into_iter()
+                .filter(|id| id.split('/').nth(5) == Some(&world) && seen.insert(id.clone()))
+                .collect();
+            for id in &ids {
+                if let Some(room) = state.rooms.get(id) {
                     rooms.dispatch(
                         room,
                         RoomCmd::Kick {
@@ -201,6 +205,13 @@ fn handle_incoming_message(
                         },
                     );
                 }
+            }
+            if !ids.is_empty() && state.config.moderation.is_some() {
+                let app = state.clone();
+                rooms.pending.push(Box::pin(async move {
+                    crate::moderation_peers::relay_ban(&app, &ids, &message.user_uuid, &message.message, true).await;
+                    true
+                }));
             }
         }
     }

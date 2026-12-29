@@ -5,12 +5,15 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use futures_util::StreamExt;
+use futures_util::future::join_all;
+use futures_util::stream::FuturesUnordered;
 use tonic::metadata::{Ascii, MetadataValue};
-use tonic::transport::Endpoint;
+use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Response, Status};
 use wa_proto::messages::room_manager_client::RoomManagerClient;
 use wa_proto::messages::room_manager_server::{RoomManager, RoomManagerServer};
-use wa_proto::messages::{WorldUser, WorldUsersAnswer, WorldUsersQuery};
+use wa_proto::messages::{BanMessage, WorldUser, WorldUsersAnswer, WorldUsersQuery};
 
 use crate::AppState;
 use crate::config::Env;
@@ -22,6 +25,7 @@ const TOKEN: &str = "authorization";
 #[derive(Clone)]
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
+    ban_token: Option<MetadataValue<Ascii>>,
     peers: Vec<Endpoint>,
     discovery: Option<Discovery>,
     port: u16,
@@ -52,6 +56,14 @@ impl Settings {
         let local = env.str("SERVER_MODERATION_POD_IP");
         let replicas = env.str("SERVER_MODERATION_REPLICAS");
         let mut settings = Self::parse(env.str("SERVER_MODERATION_TOKEN"), env.str("SERVER_MODERATION_PEERS"))?;
+        if let Some(value) = env.str("SERVER_MODERATION_BAN_TOKEN") {
+            let settings = settings.as_mut().ok_or("SERVER_MODERATION_BAN_TOKEN requires SERVER_MODERATION_TOKEN")?;
+            let token = credential(value).ok_or("Invalid SERVER_MODERATION_BAN_TOKEN")?;
+            if token == settings.token {
+                return Err("SERVER_MODERATION_BAN_TOKEN must differ from SERVER_MODERATION_TOKEN");
+            }
+            settings.ban_token = Some(token);
+        }
         if let Some(settings) = settings.as_mut()
             && let Some(port) = env.str("SERVER_MODERATION_PORT")
         {
@@ -94,11 +106,7 @@ impl Settings {
                 Ok(None)
             };
         };
-        if !token.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("SERVER_MODERATION_TOKEN must contain printable ASCII without spaces");
-        }
-        let mut token = MetadataValue::try_from(token).map_err(|_| "Invalid SERVER_MODERATION_TOKEN")?;
-        token.set_sensitive(true);
+        let token = credential(token).ok_or("Invalid SERVER_MODERATION_TOKEN")?;
         let mut endpoints: Vec<Endpoint> = Vec::new();
         if let Some(peers) = peers {
             const INVALID: &str = "SERVER_MODERATION_PEERS requires distinct host:port entries";
@@ -114,24 +122,83 @@ impl Settings {
                 endpoints.push(endpoint);
             }
         }
-        Ok(Some(Self { token, peers: endpoints, discovery: None, port: 50053 }))
+        Ok(Some(Self { token, ban_token: None, peers: endpoints, discovery: None, port: 50053 }))
     }
 
     fn service(&self, state: AppState) -> RoomManagerServer<Peer> {
         let limit = state.config.grpc_max_message_size;
-        RoomManagerServer::new(Peer { state, token: self.token.clone() })
+        RoomManagerServer::new(Peer { state, token: self.token.clone(), ban_token: self.ban_token.clone() })
             .max_decoding_message_size(limit)
             .max_encoding_message_size(limit)
     }
 
     async fn query(&self, endpoint: &Endpoint, world: &str, limit: usize) -> Option<Vec<WorldUser>> {
-        let channel = endpoint.connect().await.ok()?;
-        let mut client =
-            RoomManagerClient::new(channel).max_decoding_message_size(limit).max_encoding_message_size(limit);
-        let mut request = Request::new(WorldUsersQuery { world: world.into() });
-        request.metadata_mut().insert(TOKEN, self.token.clone());
-        request.set_timeout(DEADLINE);
+        let mut client = connect(endpoint, limit).await?;
+        let request = authenticated(WorldUsersQuery { world: world.into() }, &self.token);
         Some(client.get_world_users(request).await.ok()?.into_inner().users)
+    }
+}
+
+fn credential(value: String) -> Option<MetadataValue<Ascii>> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let mut token = MetadataValue::try_from(value).ok()?;
+    token.set_sensitive(true);
+    Some(token)
+}
+
+async fn connect(endpoint: &Endpoint, limit: usize) -> Option<RoomManagerClient<Channel>> {
+    let channel = endpoint.connect().await.ok()?;
+    Some(RoomManagerClient::new(channel).max_decoding_message_size(limit).max_encoding_message_size(limit))
+}
+
+fn authenticated<T>(body: T, token: &MetadataValue<Ascii>) -> Request<T> {
+    let mut request = Request::new(body);
+    request.metadata_mut().insert(TOKEN, token.clone());
+    request.set_timeout(DEADLINE);
+    request
+}
+
+fn authorized<T>(request: &Request<T>, token: &MetadataValue<Ascii>) -> Result<(), Status> {
+    let supplied = request.metadata().get(TOKEN).map_or(&[][..], |value| value.as_bytes());
+    aws_lc_rs::constant_time::verify_slices_are_equal(token.as_bytes(), supplied)
+        .map_err(|_| Status::unauthenticated("Invalid moderation credential"))
+}
+
+/// Only the originating server records the decision with Admin. Replicas evict matching tabs locally.
+pub(crate) async fn relay_ban(app: &AppState, rooms: &[String], uuid: &str, reason: &str, banned: bool) {
+    let Some(settings) = &app.config.moderation else { return };
+    let Some(token) = &settings.ban_token else { return };
+    let send = async {
+        let endpoints = settings.endpoints().await?;
+        let sends = endpoints.iter().map(|endpoint| async move {
+            let client = connect(endpoint, app.config.grpc_max_message_size).await?;
+            // A slow room must not hold back the other slots until the shared deadline.
+            let mut calls = FuturesUnordered::new();
+            let mut complete = true;
+            for room in rooms {
+                let mut client = client.clone();
+                let message = BanMessage {
+                    recipient_uuid: uuid.into(),
+                    room_id: room.clone(),
+                    message: reason.into(),
+                    r#type: if banned { "banned" } else { "kicked" }.into(),
+                };
+                calls.push(async move { client.ban(authenticated(message, token)).await.is_ok() });
+                if calls.len() == 16 {
+                    complete &= calls.next().await == Some(true);
+                }
+            }
+            while let Some(ok) = calls.next().await {
+                complete &= ok;
+            }
+            complete.then_some(())
+        });
+        join_all(sends).await.into_iter().collect::<Option<()>>()
+    };
+    if tokio::time::timeout(DEADLINE, send).await.ok().flatten().is_none() {
+        tracing::warn!("Could not deliver a moderation action to all replicas");
     }
 }
 
@@ -146,15 +213,33 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
 
 struct Peer {
     state: AppState,
+    ban_token: Option<MetadataValue<Ascii>>,
     token: MetadataValue<Ascii>,
 }
 
 #[tonic::async_trait]
 impl RoomManager for Peer {
+    async fn ban(&self, request: Request<BanMessage>) -> Result<Response<()>, Status> {
+        let token = self.ban_token.as_ref().ok_or_else(|| Status::permission_denied("Remote bans disabled"))?;
+        authorized(&request, token)?;
+        let message = request.into_inner();
+        let banned = match message.r#type.as_str() {
+            "banned" => true,
+            "kicked" => false,
+            _ => return Err(Status::invalid_argument("Invalid moderation action")),
+        };
+        if let Some(room) = self.state.rooms.get(&message.room_id) {
+            let command = RoomCmd::Kick { uuid: message.recipient_uuid, reason: message.message, banned };
+            tokio::time::timeout(DEADLINE, room.send(command))
+                .await
+                .map_err(|_| Status::deadline_exceeded("Room did not respond"))?
+                .map_err(|_| Status::unavailable("Room closed"))?;
+        }
+        Ok(Response::new(()))
+    }
+
     async fn get_world_users(&self, request: Request<WorldUsersQuery>) -> Result<Response<WorldUsersAnswer>, Status> {
-        let supplied = request.metadata().get(TOKEN).map_or(&[][..], |value| value.as_bytes());
-        aws_lc_rs::constant_time::verify_slices_are_equal(self.token.as_bytes(), supplied)
-            .map_err(|_| Status::unauthenticated("Invalid moderation credential"))?;
+        authorized(&request, &self.token)?;
         let world = request.into_inner().world;
         if reqwest::Url::parse(&world).is_err() {
             return Err(Status::invalid_argument("Invalid world URL"));
@@ -288,6 +373,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ban_rpc_rejects_disabled_actions_read_credentials_and_unknown_commands() {
+        let settings = |token: &str| {
+            Env::new(
+                [
+                    ("SECRET_KEY".into(), "fixture".into()),
+                    ("SERVER_MODERATION_TOKEN".into(), "reader".into()),
+                    ("SERVER_MODERATION_BAN_TOKEN".into(), token.into()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+        };
+        assert!(crate::config::Config::load(settings("reader")).is_err());
+        for (configured, supplied, action, expected) in [
+            ("", "reader", "banned", tonic::Code::PermissionDenied),
+            ("writer", "reader", "banned", tonic::Code::Unauthenticated),
+            ("writer", "writer", "other", tonic::Code::InvalidArgument),
+        ] {
+            let peer = AppState::new(crate::config::Config::load(settings(configured)).unwrap());
+            let address = serve(listener(&peer).unwrap().1).await;
+            let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
+            let mut client = connect(&endpoint, 4096).await.unwrap();
+            let request = authenticated(
+                BanMessage {
+                    recipient_uuid: "target".into(),
+                    room_id: "https://play.test/room".into(),
+                    r#type: action.into(),
+                    message: "fixture".into(),
+                },
+                &credential(supplied.into()).unwrap(),
+            );
+            assert_eq!(client.ban(request).await.unwrap_err().code(), expected);
+            assert_eq!(peer.rooms.count(), 0);
+        }
+    }
+
+    #[tokio::test]
     async fn a_room_api_key_cannot_read_moderation_data_and_missing_peers_invalidate_the_snapshot() {
         let peer = server("fixture-peer", "");
         let address = serve(listener(&peer).unwrap().1).await;
@@ -315,6 +437,10 @@ mod tests {
         struct Legacy;
         #[tonic::async_trait]
         impl RoomManager for Legacy {
+            async fn ban(&self, _: Request<BanMessage>) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Read only"))
+            }
+
             async fn get_world_users(&self, _: Request<WorldUsersQuery>) -> Result<Response<WorldUsersAnswer>, Status> {
                 let users = ["team", "team/lobby", "team-2", "teammate"]
                     .into_iter()
