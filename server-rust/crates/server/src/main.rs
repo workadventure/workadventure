@@ -15,28 +15,36 @@ fn worker_threads() -> usize {
 }
 
 /// `healthcheck`: GET 127.0.0.1:<port>/ping, exit 0 when it answers pong (the image has no curl nor shell).
-fn healthcheck() -> ! {
-    use std::io::{Read, Write};
+#[tokio::main(flavor = "current_thread")]
+async fn healthcheck() -> Result<(), Box<dyn std::error::Error>> {
     let port = ["SERVER_HTTP_PORT", "PUSHER_HTTP_PORT"]
         .iter()
         .find_map(|k| std::env::var(k).ok().and_then(|v| v.parse::<u16>().ok()))
         .unwrap_or(3000);
-    let ok = (|| -> std::io::Result<bool> {
-        let timeout = std::time::Duration::from_secs(3);
-        let mut s = std::net::TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), timeout)?;
-        s.set_read_timeout(Some(timeout))?;
-        s.write_all(b"GET /ping HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
-        let mut answer = String::new();
-        s.read_to_string(&mut answer)?;
-        Ok(answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.0 200"))
-    })()
-    .unwrap_or(false);
-    std::process::exit(if ok { 0 } else { 1 })
+    let mut response = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?
+        .get(format!("http://127.0.0.1:{port}/ping"))
+        .send()
+        .await?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("unexpected health status".into());
+    }
+    let mut remaining = b"pong".as_slice();
+    while let Some(chunk) = response.chunk().await? {
+        remaining = remaining.strip_prefix(chunk.as_ref()).ok_or("unexpected health response")?;
+    }
+    if !remaining.is_empty() {
+        return Err("incomplete health response".into());
+    }
+    Ok(())
 }
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        healthcheck();
+        std::process::exit(i32::from(healthcheck().is_err()));
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
