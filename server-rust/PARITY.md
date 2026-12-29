@@ -108,6 +108,31 @@ is 156 of the 310 cases identified above.
   The third exclusion is the unconditional skip in
   `webrtc_reconnection.spec.ts:109`.
 
+### Chat, editor rights and onboarding (2026-12-28)
+
+Chromium ran against two isolated Linux stacks with the repository's mock
+OpenID provider. One used MAS 1.30.0 with Synapse 1.166.0. The other used
+Synapse 1.140.0 with direct OpenID. The initial runs used the Rust server at
+`a6418a167`. The repeats and editor checks used the fixes through `ea41b4e79`.
+
+- Seven proximity and scripting chat cases passed, including Japanese IME
+  composition, mentions and poll updates. All 20 onboarding cases passed.
+- All 24 editor rights, upload and personal desk cases passed, including
+  the six upload cases already counted in the earlier browser results.
+- Of 44 desktop Chromium cases tagged `@matrix`, 41 passed using the
+  repository's tests. Coverage includes area entry and exit, encryption,
+  verification, folders, moderation, media, history and settings.
+  The video message case at `780f44199` supplies the external YouTube
+  oEmbed response. The Matrix room and message operations remain live.
+  The historical sender case at `ff83c7164` passed with both providers.
+  The MAS run invoked the matching mas-cli binary in the runner against
+  the disposable database, without mounting a Docker socket.
+- Two additional Matrix cases passed in temporary test copies. The reaction
+  test loaded the emoji picker's actual English CDN dataset from disk on
+  the isolated network. The two-person poll test ran once with its upstream
+  quarantine lifted. That single pass does not establish stability under load.
+  The Klaxoon link case was skipped because the integration was unconfigured.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
