@@ -1615,6 +1615,13 @@ They compare path components by UTF-8 bytes, so `office/main.wam` precedes
 `office.wam`. TypeScript applies this order when reading the cache, including
 older caches and incremental updates. The exit editor uses the first room as
 the default destination for a new exit. Existing exits keep their destination.
+The TypeScript pusher sends the public storage authority as `X-Forwarded-Host`
+when requesting the list through the internal map service. This selects the
+same tenant as public file reads. Without a public storage URL, only a room
+on the configured pusher origin can supply that origin for the header.
+A relative internal path resolves against the configured origin. Without an
+internal URL, a configured public storage URL serves the list directly.
+
 The room picker marks one current room. It prefers the exact URL, then
 matches same-origin local WAM paths by decoding each segment once. A query
 or fragment does not hide the selection. Encoded slashes and double-encoded
@@ -2465,6 +2472,12 @@ round down to the same pixels. Proximity checks keep the fractional coordinates.
 `moving_a_bubble_updates_existing_observers_before_a_late_join` compares the live
 WebSocket update with the next observer's snapshot.
 
+When a player joins a bubble and shifts its center, Rust rechecks the new
+radius for stationary neighbors. Each extra pass requires a new member and a
+changed center. The search stops when the group fills. The four-player test
+`returning_online_reaches_neighbors_of_the_new_bubble_center_without_another_move`
+covers leaving Do Not Disturb without a position update.
+
 Both servers enforce `MAX_PER_GROUP` before creating the first proximity pair. Zero and one
 disable bubbles. Two allows a pair and excludes a third participant. See
 `the_first_pair_obeys_the_bubble_capacity`, `a_full_bubble_lets_nobody_in` and
@@ -2540,6 +2553,12 @@ Setting either `OPENID_CLIENT_ID` or `OPID_CLIENT_ID` requires a nonempty `PUSHE
 Both login and logout callbacks use that public base, including its port and prefix.
 As in the pusher, neither `OPENID_CLIENT_REDIRECT_LOGOUT_URL` nor
 `OPID_CLIENT_REDIRECT_LOGOUT_URL` changes the registered logout callback.
+
+On OpenID login and refresh, both servers accept a single tag name, a string
+array or a JSON-encoded string array in the configured tags claim. Mixed arrays
+grant no tags. The `/me` response keeps the tags resolved for room access,
+including those supplied by a remote Admin. The Rust login and refresh tests
+check that the profile and the WebSocket join agree on editor access.
 
 Desktop version settings accept exact stable releases in `X.Y.Z` format. The recommended
 version must be at least the minimum. Setting either requires `DESKTOP_APP_DOWNLOAD_URL`
