@@ -157,6 +157,32 @@ def check_room_ingress():
     print("Room API ingress isolation and method paths passed", flush=True)
 
 
+def check_service_names():
+    boundary = "w" * 52
+    names = set()
+    for override in (boundary, boundary + "a", boundary + "b"):
+        docs = render(**{
+            "fullnameOverride": override,
+            "server.enabled": True,
+            "server.moderation.enabled": True,
+            "server.moderation.routeRooms": True,
+            "server.moderation.existingSecret": "peer-auth",
+            "play.replicaCount": 2,
+        })
+        services = {name for kind, name in docs if kind == "Service"}
+        assert all(len(name) <= 63 for name in services), services
+        owner = next(doc["spec"] for (kind, name), doc in docs.items()
+                     if kind == "StatefulSet" and name.endswith("-play"))
+        discovery = owner["serviceName"]
+        assert discovery in services
+        env = owner["template"]["spec"]["containers"][0]["env"]
+        assert next(e["value"] for e in env if e["name"] == "SERVER_MODERATION_SERVICE") == discovery
+        if override == boundary:
+            assert discovery == boundary + "-moderation"
+        names.add(discovery)
+    assert len(names) == 3
+
+
 def check_moderation():
     values = {
         "server.enabled": True,
@@ -257,6 +283,7 @@ def check_moderation():
 
 
 if __name__ == "__main__":
+    check_service_names()
     check_room_ingress()
     check_moderation()
     for single_domain in (True, False):
