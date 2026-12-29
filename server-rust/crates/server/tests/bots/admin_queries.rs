@@ -1428,6 +1428,24 @@ async fn livekit_state(credentials: axum::routing::MethodRouter, config: Config)
 }
 
 #[tokio::test]
+async fn livekit_settings_reject_unusable_world_credentials() {
+    for (host, key, secret) in [
+        ("", "key", "secret"),
+        ("not a URL", "key", "secret"),
+        ("https://media.test", "", "secret"),
+        ("https://media.test", "key", " "),
+        ("https://user:private@media.test", "key", "secret"),
+    ] {
+        let route = get(move || async move {
+            Json(json!({"livekitHost":host,"livekitApiKey":key,"livekitApiSecret":secret,"autoRecording":true}))
+        });
+        let state = state_with_admin(Router::new().route("/api/livekit/credentials", route)).await;
+        let error = state.admin.unwrap().livekit_credentials(LOBBY).await.unwrap_err();
+        assert!(!error.contains("private") && !error.contains("secret"));
+    }
+}
+
+#[tokio::test]
 async fn livekit_recording_flag_may_be_absent_but_not_null() {
     let route = get(|Query(params): Query<HashMap<String, String>>| async move {
         let mut data = json!({
@@ -1533,7 +1551,7 @@ async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configu
     use pb::private_space_event::Event;
 
     let port: u16 = std::env::var("WA_TEST_LIVEKIT_PORT").unwrap().parse().unwrap();
-    let endpoint = serve_world_with_recording_bucket(format!("http://127.0.0.1:{port}"), true).await;
+    let endpoint = serve_world_with_recording_bucket(format!("ws://127.0.0.1:{port}"), true).await;
     let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
     let name = format!("recorded-{}", uuid::Uuid::new_v4());
     let id = alice.join_space(&name, &MEDIA).await.unwrap();
@@ -1567,6 +1585,9 @@ async fn check_livekit_recovery(host: String, cpu_limited: bool) {
         let host = host.clone();
         async move {
             if first {
+                if cpu_limited {
+                    return Ok(Json(json!({"livekitHost":host, "livekitApiKey":"devkey", "livekitApiSecret":""})));
+                }
                 return Err(StatusCode::SERVICE_UNAVAILABLE);
             }
             Ok(Json(json!({

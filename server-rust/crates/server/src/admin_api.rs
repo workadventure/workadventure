@@ -552,7 +552,14 @@ impl AdminApi {
                 "Invalid answer from the admin to /api/livekit/credentials: autoRecording must be a boolean".into()
             );
         }
-        crate::admin_types::parse("/api/livekit/credentials", data)
+        let mut settings: LivekitCredentials = crate::admin_types::parse("/api/livekit/credentials", data)?;
+        settings.livekit_host = crate::livekit::Livekit::api_host(
+            &settings.livekit_host,
+            &settings.livekit_api_key,
+            &settings.livekit_api_secret,
+        )
+        .ok_or("Invalid LiveKit endpoint or credentials from the admin")?;
+        Ok(settings)
     }
 
     /// A23: the end of a recording, retried after 250 ms, 1 s and 4 s on a network error, 5xx, 408 or 429.

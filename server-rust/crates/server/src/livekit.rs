@@ -107,19 +107,34 @@ fn microphone_output(
 }
 
 impl Livekit {
-    /// None unless all three variables are set (LivekitAvailabilityService).
+    /// Room and egress RPCs use HTTP even when a deployment supplies the signaling URL.
+    pub(crate) fn api_host(host: &str, key: &str, secret: &str) -> Option<String> {
+        if key.trim().is_empty() || secret.trim().is_empty() {
+            return None;
+        }
+        let mut url = reqwest::Url::parse(host).ok()?;
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        match url.scheme() {
+            "ws" => url.set_scheme("http").ok()?,
+            "wss" => url.set_scheme("https").ok()?,
+            "http" | "https" => {}
+            _ => return None,
+        }
+        Some(url.as_str().trim_end_matches('/').to_owned())
+    }
+
     pub fn from_config(config: &Config) -> Option<Self> {
-        let get = |k: &str| config.raw.get(k).filter(|v| !v.is_empty()).cloned();
-        Some(Self {
-            host: get("LIVEKIT_HOST")?.trim_end_matches('/').to_owned(),
-            key: get("LIVEKIT_API_KEY")?,
-            secret: get("LIVEKIT_API_SECRET")?,
-        })
+        let key = config.raw.get("LIVEKIT_API_KEY")?;
+        let secret = config.raw.get("LIVEKIT_API_SECRET")?;
+        let host = Self::api_host(config.raw.get("LIVEKIT_HOST")?, key, secret)?;
+        Some(Self { host, key: key.clone(), secret: secret.clone() })
     }
 
     /// What the client connects to: the host with `ws` for `http` (`wss` for `https`).
     pub fn server_url(&self) -> String {
-        self.host.replacen("http", "ws", 1)
+        self.host.strip_prefix("http").map_or_else(|| self.host.clone(), |tail| format!("ws{tail}"))
     }
 
     /// LiveKitService.generateToken: join, publish (camera, microphone, screen and its sound), subscribe.
