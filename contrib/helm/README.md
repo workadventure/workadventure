@@ -94,8 +94,14 @@ one play replica. A restart of an owner loses its in-memory sessions.
 Connections for an unavailable owner receive HTTP 503 until it returns.
 A new address for the same ordinal does not reassign other rooms.
 
-This setting covers `/ws/room`. Room API gRPC calls, shared spaces across
-different rooms, admin sockets and storage writes still need their own
+When Room API is enabled, the same setting routes its five gRPC methods.
+Use a routing token distinct from `ROOM_API_SECRET_KEY`. Keep authorization
+and Room API settings consistent across pods. The entry pod checks the API
+key and the room before forwarding. The owner checks the routing token and
+the room assignment. An unavailable owner returns gRPC `UNAVAILABLE`.
+Clients must subscribe again after losing a stream.
+
+Shared spaces across different rooms, admin sockets and storage writes still need their own
 coordination. Different URLs for one physical map can select different
 owners. Use one replica when those operations require process-local state.
 

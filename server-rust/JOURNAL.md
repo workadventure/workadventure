@@ -1296,3 +1296,24 @@ same room lease before advancing a visit's deadline.
 All 29 service tests passed with Redis, Synapse, LiveKit and RustFS.
 The expiry case also passed independently on a fresh stack. Formatting
 and Clippy passed.
+
+## 2026-12-29 — Room API across Rust gateways
+
+The five Room API methods now follow the WebSocket room assignment when
+routing is enabled. Public authorization runs at the entry pod. A fresh
+HTTP/2 connection carries one RPC after the owner proves its identity.
+The private service checks the routing credential and the room ordinal.
+
+On the VM, a Node gRPC client and three browser-protocol sessions exercised
+two Rust processes with simulated pod DNS. Both ownership directions passed.
+The client wrote through one pod and read through both. The listener saw
+writes from both pods and excluded targeted events. Invalid writes returned
+the same status at both entry points. A separate run left subscriptions
+idle for 31 seconds before delivering updates. Stopping the owner produced
+UNAVAILABLE for gRPC and HTTP 503 for WebSockets.
+
+Rust tests separately confirmed that a verified peer stalling before its
+first response respects a shorter caller deadline. Dropping an idle
+subscription released the room without requiring another event.
+Formatting, Clippy, 813 regular server tests and all 29 opt-in service
+tests passed remotely.

@@ -891,6 +891,16 @@ and S3 operations spanning multiple keys are not atomic.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+With room routing enabled, all five methods use the same owner as
+`/ws/room`. The gateway checks the public key and room before discovery.
+Each remote call verifies the owner on its own HTTP/2 connection and
+sends the protobuf payload, remaining deadline and private routing
+credential. The owner rejects calls for another ordinal. Neither layer
+retries a failed write. Dropping the public listener drops the upstream
+stream directly. The gateway allows one second for connection setup and
+up to 30 seconds for a unary result or the start of a stream, subject to
+a shorter caller deadline. Open streams have no replay.
+
 A25 and the map validator use separate authorization caches in production.
 Room API grants are scoped to the encoded room URL and API key. Only a valid
 success response with HTTP 200 or 203 and explicit `Cache-Control: max-age`
