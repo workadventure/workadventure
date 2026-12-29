@@ -128,6 +128,66 @@ mod tests {
     use axum::response::IntoResponse;
     use std::sync::Arc;
 
+    async fn shared_storage(app: axum::Router) -> Arc<Storage> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY", "fixture"),
+                ("SERVER_MODERATION_TOKEN", "reader"),
+                ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+                ("AWS_BUCKET", "maps"),
+                ("AWS_ACCESS_KEY_ID", "fixture"),
+                ("AWS_SECRET_ACCESS_KEY", "fixture"),
+                ("AWS_URL", &endpoint),
+                ("S3_REQUEST_TIMEOUT", "2000"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        ))
+        .unwrap();
+        Arc::new(Storage::from_config(&config))
+    }
+
+    #[tokio::test]
+    async fn attachment_cleanup_and_restore_use_bucket_preconditions() {
+        let (sent, mut calls) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new().fallback(move |method: Method, headers: HeaderMap| {
+            let sent = sent.clone();
+            async move {
+                match method {
+                    Method::HEAD | Method::GET => ([(header::ETAG, r#""old""#)], "old").into_response(),
+                    Method::DELETE | Method::PUT => {
+                        sent.send((method, headers)).unwrap();
+                        // A peer replaced the file after the last read.
+                        (StatusCode::PRECONDITION_FAILED, "<Error><Code>PreconditionFailed</Code></Error>")
+                            .into_response()
+                    }
+                    _ => StatusCode::BAD_REQUEST.into_response(),
+                }
+            }
+        });
+        let storage = shared_storage(app).await;
+        let key = "office.wam";
+        let path = "private/files/report-p.pdf";
+        let generation = storage.generation(key);
+        let mut claim = storage.claim(key, generation, 0).unwrap();
+        claim.observe_removals(&[path.into()]).await;
+        let origin = claim.removal_origins.remove(path).unwrap();
+        storage.retire_upload_locked(key, generation, path.into(), Default::default(), Some(origin)).await;
+        let (method, headers) = calls.try_recv().unwrap();
+        assert_eq!(method, Method::DELETE);
+        assert_eq!(headers[header::IF_MATCH], r#""old""#);
+        let error = storage.create_attachment(path, b"old".to_vec()).await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ResourceBusy);
+        let (method, headers) = calls.try_recv().unwrap();
+        assert_eq!(method, Method::PUT);
+        assert_eq!(headers[header::IF_NONE_MATCH], "*");
+        assert!(calls.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn shared_s3_saves_chain_etags_and_refuse_external_replacements() {
         let version = Arc::new(parking_lot::Mutex::new(1u32));
@@ -148,26 +208,7 @@ mod tests {
                 ([(header::ETAG, format!("\"{}\"", *value))], value.to_string()).into_response()
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let config = Config::load(Env::new(
-            [
-                ("SECRET_KEY", "fixture"),
-                ("SERVER_MODERATION_TOKEN", "reader"),
-                ("SERVER_MAP_CHANGE_TOKEN", "maps"),
-                ("AWS_BUCKET", "maps"),
-                ("AWS_ACCESS_KEY_ID", "fixture"),
-                ("AWS_SECRET_ACCESS_KEY", "fixture"),
-                ("AWS_URL", &endpoint),
-                ("S3_REQUEST_TIMEOUT", "2000"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
-        ))
-        .unwrap();
-        let editor = Arc::new(Storage::from_config(&config));
+        let editor = shared_storage(app).await;
         let key = "room.wam";
         let (generation, mut base, bytes) = editor.read_versioned(key).await;
         assert_eq!(bytes.unwrap(), "1");

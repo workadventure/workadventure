@@ -1,11 +1,13 @@
 //! Deleted uploads are no longer served. Only the deleting connection can undo
 //! that edit, within the same physical WAM generation.
+use axum::body::Bytes;
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Weak;
 use tokio::io::AsyncReadExt;
 
 use super::Storage;
+use super::publication::Origin;
 use crate::session::Session;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -16,7 +18,7 @@ struct SavedFile {
     generation: u64,
     editor: Weak<Session>,
     path: String,
-    bytes: Vec<u8>,
+    bytes: Bytes,
 }
 
 #[derive(Default)]
@@ -39,15 +41,15 @@ impl UndoFiles {
         self.0.push_back(file);
     }
 
-    fn take(&mut self, map: &str, generation: u64, path: &str, editor: &Weak<Session>) -> Option<Vec<u8>> {
-        let index = self.0.iter().position(|file| {
+    fn get(&self, map: &str, generation: u64, path: &str, editor: &Weak<Session>) -> Option<Bytes> {
+        let saved = self.0.iter().find(|file| {
             file.path == path
                 && file.map == map
                 && file.generation == generation
                 && file.editor.strong_count() > 0
                 && file.editor.ptr_eq(editor)
         })?;
-        Some(self.0.remove(index)?.bytes)
+        Some(saved.bytes.clone())
     }
 }
 
@@ -64,7 +66,36 @@ pub(super) async fn read_bounded(
     Ok(Some(bytes))
 }
 
+impl super::RevisionClaim {
+    pub(crate) async fn observe_removals(&mut self, paths: &[String]) {
+        for path in paths {
+            let observed = match &self.storage.objects {
+                Some(objects) => objects
+                    .head(path)
+                    .await
+                    .ok()
+                    .and_then(|head| head.e_tag)
+                    .filter(|tag| !tag.is_empty())
+                    .map(Origin::Object),
+                None => self.storage.read_origin(path).await.ok().map(|(_, origin)| origin),
+            };
+            if let Some(origin) = observed {
+                self.removal_origins.insert(path.clone(), origin);
+            }
+        }
+    }
+}
+
 impl Storage {
+    pub(super) async fn create_attachment(&self, path: &str, bytes: impl Into<Bytes>) -> io::Result<()> {
+        if self.coordinated
+            && let Some(objects) = &self.objects
+        {
+            return objects.create(path, bytes.into()).await;
+        }
+        self.store(path, bytes).await
+    }
+
     // A missing path is distinct from an oversized upload or a failed read.
     pub(super) async fn read_limited(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
         if let Some(objects) = &self.objects {
@@ -90,37 +121,69 @@ impl Storage {
         read_bounded(tokio::fs::File::open(path).await?, limit).await
     }
 
-    pub(super) async fn retire_upload_locked(&self, map: &str, generation: u64, path: String, editor: Weak<Session>) {
-        if editor.strong_count() > 0 {
-            match self.read_limited(&path, MAX_BYTES).await {
-                Ok(None) => self.versions.lock().undo.forget_matching(|saved| saved == path),
-                Ok(Some(bytes)) => self.versions.lock().undo.remember(SavedFile {
-                    map: map.to_owned(),
-                    generation,
-                    editor,
-                    path: path.clone(),
-                    bytes,
-                }),
-                Err(error) => {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(%error, %path, "keeping an unreadable upload");
-                    }
+    pub(super) async fn retire_upload_locked(
+        &self,
+        map: &str,
+        generation: u64,
+        path: String,
+        editor: Weak<Session>,
+        origin: Option<Origin>,
+    ) {
+        let bytes = if self.coordinated {
+            // A replacement may already be durable before its notification arrives.
+            let Some(expected) = origin else { return };
+            let Ok((bytes, current)) = self.read_origin(&path).await else { return };
+            if current != expected {
+                return;
+            }
+            if let (Some(objects), Origin::Object(tag)) = (&self.objects, current) {
+                if let Err(error) = objects.delete_matching(&path, tag).await {
+                    tracing::warn!(%error, %path, "keeping an upload after conditional delete failed");
                     return;
                 }
+            } else {
+                self.remove_asset_locked(&path).await;
             }
+            (editor.strong_count() > 0 && bytes.len() <= MAX_BYTES).then_some(bytes)
+        } else {
+            let bytes = if editor.strong_count() > 0 {
+                match self.read_limited(&path, MAX_BYTES).await {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        if error.kind() != std::io::ErrorKind::NotFound {
+                            tracing::warn!(%error, %path, "keeping an unreadable upload");
+                        }
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            self.remove_asset_locked(&path).await;
+            bytes
+        };
+        let mut versions = self.versions.lock();
+        if let Some(bytes) = bytes {
+            versions.undo.remember(SavedFile { map: map.to_owned(), generation, editor, path, bytes: bytes.into() });
+        } else {
+            versions.undo.forget_matching(|saved| saved == path);
         }
-        self.remove_asset_locked(&path).await;
     }
 
     pub(super) async fn restore_upload_locked(&self, map: &str, generation: u64, path: &str, editor: &Weak<Session>) {
-        let Some(bytes) = self.versions.lock().undo.take(map, generation, path, editor) else { return };
+        let Some(bytes) = self.versions.lock().undo.get(map, generation, path, editor) else { return };
+        let Ok(_disk) = self.disk_guard().await else { return };
         // External uploads can also replace an asset without using put_asset.
-        if let Err(error) = self.read_limited(path, 0).await
-            && error.kind() == std::io::ErrorKind::NotFound
-            && let Err(error) = self.store(path, bytes).await
-        {
-            tracing::warn!(%error, %path, "could not restore an upload on undo");
+        if let Err(error) = self.read_limited(path, 0).await {
+            if error.kind() != io::ErrorKind::NotFound {
+                return;
+            }
+            if let Err(error) = self.create_attachment(path, bytes).await {
+                tracing::warn!(%error, %path, "could not restore an upload on undo");
+                return;
+            }
         }
+        self.versions.lock().undo.forget_matching(|saved| saved == path);
     }
 }
 

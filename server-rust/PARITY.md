@@ -935,6 +935,15 @@ use If-Match and retain the ETag returned by each successful save. If the
 latest editor save fails, local rooms receive a refresh request. An edit echo
 can precede persistence. There is no automatic merge between editors.
 
+With the map relay enabled, an editor previews which attachments a command
+would remove. Cleanup checks their observed file digests or S3 ETags after
+the WAM save. A changed or unverified attachment stays in storage. Disk
+writers take the shared directory lock during cleanup, copy and undo.
+The S3 backend must enforce `If-Match` on DELETE and `If-None-Match: *`
+on PUT. Undo cannot overwrite a newly occupied path. These checks compare
+content versions and cannot distinguish identical reuploads with the same
+validator.
+
 Peer notifications share a one-second deadline. A failure logs a warning and
 can leave a cache stale. Route live editor sessions for a physical map to one
 writer. The relay covers HTTP file changes only. It has no durable queue,

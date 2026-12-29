@@ -237,9 +237,25 @@ impl Objects {
     }
 
     async fn delete_key(&self, key: &str) -> io::Result<()> {
+        self.delete_version(key, None).await
+    }
+
+    pub(super) async fn delete_matching(&self, path: &str, etag: String) -> io::Result<()> {
+        self.delete_version(&key(path)?, Some(etag)).await
+    }
+
+    async fn delete_version(&self, key: &str, etag: Option<String>) -> io::Result<()> {
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.client.delete_object().bucket(&self.bucket).key(key).send().await.map(drop).map_err(io::Error::other)
+        self.client
+            .delete_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .set_if_match(etag)
+            .send()
+            .await
+            .map(drop)
+            .map_err(io::Error::other)
     }
 
     pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {

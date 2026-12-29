@@ -5,6 +5,7 @@ use wa_core::wam::History;
 use wa_proto::messages::EditMapCommandMessage;
 
 use super::Storage;
+use super::publication::Origin;
 
 /// Shared between the save queue and readers until this revision reaches storage.
 #[derive(Clone)]
@@ -18,6 +19,7 @@ pub(super) struct FileChange {
     pub revision: u64,
     pub editor: Weak<crate::session::Session>,
     pub removed: bool,
+    pub origin: Option<Origin>,
 }
 
 pub(super) struct PendingSave {
@@ -196,6 +198,7 @@ pub(crate) struct RevisionClaim {
     pub(crate) editor: Weak<crate::session::Session>,
     pub(crate) added_files: Vec<String>,
     pub(crate) removed_files: Vec<String>,
+    pub(super) removal_origins: HashMap<String, Origin>,
     pub(crate) removed_resources: Vec<serde_json::Value>,
     pub(super) created: Option<DeferredCleanup>,
     pub(super) guard: tokio::sync::watch::Receiver<bool>,
@@ -229,9 +232,11 @@ impl RevisionClaim {
             let state = versions.revisions.get_mut(&self.rel)?;
             for (paths, removed) in [(&mut self.removed_files, true), (&mut self.added_files, false)] {
                 for path in paths.drain(..) {
-                    state
-                        .file_changes
-                        .insert(path, FileChange { revision: self.revision, editor: self.editor.clone(), removed });
+                    let origin = self.removal_origins.remove(&path);
+                    state.file_changes.insert(
+                        path,
+                        FileChange { revision: self.revision, editor: self.editor.clone(), removed, origin },
+                    );
                 }
             }
             if let Some(created) = self.created.take() {

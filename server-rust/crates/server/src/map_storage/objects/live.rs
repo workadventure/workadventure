@@ -51,6 +51,17 @@ async fn shared_bucket_rejects_stale_maps_and_preserves_concurrent_entity_upload
     assert_ne!(a.generation(key), generation);
     assert_eq!(a.read_versioned(key).await.2.unwrap(), "winner");
 
+    let attachment = "private/files/report-p.pdf";
+    a.create_attachment(attachment, "initial").await.unwrap();
+    let observed = objects.head(attachment).await.unwrap().e_tag.unwrap();
+    b.put_asset(attachment.into(), b"replacement".to_vec()).await.unwrap();
+    assert!(objects.delete_matching(attachment, observed).await.is_err());
+    assert_eq!(a.create_attachment(attachment, "undo").await.unwrap_err().kind(), std::io::ErrorKind::ResourceBusy);
+    assert_eq!(objects.get(attachment).await.unwrap(), b"replacement");
+    let current = objects.head(attachment).await.unwrap().e_tag.unwrap();
+    objects.delete_matching(attachment, current).await.unwrap();
+    assert!(!objects.exists(attachment).await);
+
     let entity = |id: &str| UploadEntityMessage {
         id: id.into(),
         name: id.into(),

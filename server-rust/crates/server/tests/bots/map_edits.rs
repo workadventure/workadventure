@@ -1225,6 +1225,11 @@ async fn searchable_edits_notify_the_map_list_after_the_counts_are_readable() {
 
 #[tokio::test]
 async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefab() {
+    remove_shared_prefab(false).await;
+    remove_shared_prefab(true).await;
+}
+
+async fn remove_shared_prefab(coordinated: bool) {
     use pb::edit_map_message::Message as E;
     use serde_json::{Value, json};
     let dir = std::env::temp_dir().join(format!("wa-orphan-{}", uuid::Uuid::new_v4()));
@@ -1251,14 +1256,17 @@ async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefa
         r#"{"collection":[{"id":"lamp","imagePath":"lamp.png"}]}"#,
     )
     .unwrap();
-    let (server, _, state) = start_state(&[
+    let mut config = vec![
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
         ("ENABLE_MAP_EDITOR", "true"),
         ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
         ("MAP_EDITOR_ALLOWED_USERS", "editor"),
-    ])
-    .await;
+    ];
+    if coordinated {
+        config.extend([("SERVER_MODERATION_TOKEN", "reader"), ("SERVER_MAP_CHANGE_TOKEN", "maps")]);
+    }
+    let (server, _, state) = start_state(&config).await;
     let token =
         wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "editor".into(), ..Default::default() });
     for (file, editor) in [("a.wam", true), ("b.wam", false), ("b.wam", true)] {

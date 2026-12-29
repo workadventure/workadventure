@@ -487,23 +487,26 @@ impl Wam {
 
     /// Check the proposed WAM before a hook can touch an external resource.
     /// The final apply checks the hook's output as well.
-    pub fn preflight(&self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<(), String> {
+    pub fn preflight(&self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
         self.authorize(&edit, editor)?;
         match edit {
             Edit::CreateArea(ref data) | Edit::CreateEntity { entity: ref data, .. }
                 if data.get("properties").and_then(Value::as_array).is_none_or(Vec::is_empty) =>
             {
-                Ok(())
+                Ok(Applied::default())
             }
             Edit::CreateArea(_)
             | Edit::CreateEntity { .. }
             | Edit::DeleteArea(_)
             | Edit::DeleteCustomEntity(_)
             | Edit::ModifyArea { properties: Some(_), .. }
-            | Edit::ModifyEntity { properties: Some(_), .. } => {
-                self.clone().apply_authorized(command_id, edit).map(|_| ())
+            | Edit::ModifyEntity { properties: Some(_), .. } => self.clone().apply_authorized(command_id, edit),
+            Edit::DeleteEntity(id) => {
+                let mut applied = Applied::default();
+                applied.track_properties(self.entity_properties(&id).unwrap_or_default(), &[]);
+                Ok(applied)
             }
-            _ => Ok(()),
+            _ => Ok(Applied::default()),
         }
     }
 

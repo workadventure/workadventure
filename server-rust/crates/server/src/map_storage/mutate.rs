@@ -638,6 +638,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delayed_cleanup_preserves_another_replicas_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let replica = || {
+            let vars = [
+                ("SECRET_KEY", "test"),
+                ("STORAGE_DIRECTORY", root.path().to_str().unwrap()),
+                ("SERVER_MODERATION_TOKEN", "read"),
+                ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+            AppState::new(Config::load(Env::new(vars)).unwrap())
+        };
+        let editor = replica();
+        let peer = replica();
+        let storage = &editor.storage;
+        let key = "office.wam";
+        let replaced = "private/files/report-p.pdf";
+        let orphan = "private/files/report-q.pdf";
+        let wam = Wam::fresh("./t.tmj", b"{}").to_json();
+        storage.put_asset(key.into(), wam.clone()).await.unwrap();
+        for path in [replaced, orphan] {
+            storage.put_asset(path.into(), b"old".to_vec()).await.unwrap();
+        }
+        let (generation, revision, _) = storage.read_versioned(key).await;
+        let mut removal = storage.claim(key, generation, revision).unwrap();
+        removal.removed_files = vec![replaced.into(), orphan.into()];
+        removal.observe_removals(&[replaced.into(), orphan.into()]).await;
+        let snapshot = removal.publish(wam, 0, Default::default()).unwrap();
+        peer.storage.put_asset(replaced.into(), b"new".to_vec()).await.unwrap();
+        storage.save_edit(&editor, key, snapshot).await;
+        assert_eq!(storage.read(replaced).await.as_deref(), Some(b"new".as_slice()));
+        assert!(storage.read(orphan).await.is_none());
+    }
+
+    #[tokio::test]
     async fn a_replacement_upload_survives_a_delayed_save() {
         let (state, root, _, _rooms) = room_cleanup_fixture().await;
         let storage = &state.storage;

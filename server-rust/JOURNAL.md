@@ -1418,3 +1418,21 @@ by hostname and trusted the test certificate. Both play pods were ready.
 The Helm checks cover the NGINX regex and rewrite rules for both server
 modes. The live controller run covered Traefik and Rust. It did not exercise
 a public load balancer, an NGINX controller or storage across multiple nodes.
+
+### Shared attachment cleanup and cross-host PATCH
+
+The delayed-save regression first deleted another writer's replacement.
+Two independent editor states now share a temporary directory, publish a
+removal, replace one document on the peer, and verify the covering save
+keeps the replacement while removing the original orphan. The WebSocket
+prefab test runs both with and without map coordination. It checks that
+documents and sounds survive until the last referring instance is gone.
+
+For the cross-host check, two Linux VMs ran separate Rust processes against
+a disposable RustFS 1.1.0 bucket through an SSH tunnel. Each issued ten
+JSON Patch requests adding distinct metadata fields to the same WAM.
+The first process accepted ten writes without retries. The second saw two
+409 responses, retried those operations and accepted ten writes. Both read
+back all twenty fields. This exercised the bucket's conditional writes,
+independently of peer notifications. It did not exercise a multi-node
+Kubernetes volume, concurrent moves or ZIP rollback.

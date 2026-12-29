@@ -254,6 +254,7 @@ impl Storage {
             editor: Default::default(),
             added_files: Vec::new(),
             removed_files: Vec::new(),
+            removal_origins: Default::default(),
             removed_resources: Vec::new(),
             created: None,
             guard,
@@ -350,11 +351,13 @@ impl Storage {
     /// A file the map editor stores (custom entity images, private files), outside the WAM.
     pub async fn put_asset(&self, rel: String, bytes: Vec<u8>) -> std::io::Result<()> {
         let _guard = self.write.lock().await;
-        self.put_asset_locked(&rel, bytes).await
+        let _disk = self.disk_guard().await?;
+        self.store(&rel, bytes).await?;
+        self.forget_asset(&rel);
+        Ok(())
     }
 
-    async fn put_asset_locked(&self, rel: &str, bytes: Vec<u8>) -> std::io::Result<()> {
-        self.store(rel, bytes).await?;
+    fn forget_asset(&self, rel: &str) {
         // A replacement upload can reuse a name while the previous edit is waiting for disk.
         let mut versions = self.versions.lock();
         versions.undo.forget_matching(|path| path == rel);
@@ -362,7 +365,6 @@ impl Storage {
         for state in versions.revisions.values_mut() {
             state.file_changes.remove(rel);
         }
-        Ok(())
     }
 
     pub async fn remove_asset(&self, rel: &str) {

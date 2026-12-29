@@ -256,14 +256,20 @@ impl MapFile {
         out
     }
 
-    fn refusal(&self, command: &pb::EditMapCommandMessage, info: &SessionInfo) -> Option<String> {
-        let message = command.edit_map_message.as_ref().and_then(|m| m.message.as_ref())?;
-        let edit = wire::edit_from(message)?;
+    fn preflight(&self, command: &pb::EditMapCommandMessage, info: &SessionInfo) -> Result<Vec<String>, String> {
+        let Some(edit) = command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()).and_then(wire::edit_from)
+        else {
+            return Ok(Vec::new());
+        };
         let editor = wa_core::wam::Editor { uuid: &info.user_uuid, tags: &info.tags, can_edit: info.can_edit };
         let Some(wam) = self.wam.as_ref() else {
-            return Some("This map cannot be edited".into());
+            return Err("This map cannot be edited".into());
         };
-        wam.preflight(&command.id, edit, editor).err()
+        let preview = wam.preflight(&command.id, edit, editor)?;
+        if !self.storage.coordinated {
+            return Ok(Vec::new());
+        }
+        Ok(preview.dropped_files.into_iter().map(|path| format!("{}{path}", self.dir)).collect())
     }
 
     /// Starts the I/O of an editor command (MapStorageServer.handleEditMapCommandWithKeyMessage), or applies it
@@ -275,9 +281,10 @@ impl MapFile {
         mut command: pb::EditMapCommandMessage,
     ) -> Option<Outcome> {
         use pb::edit_map_message::Message as M;
-        if let Some(reason) = self.refusal(&command, &session.info) {
-            return Some(self.complete(session, command, Err(reason), None));
-        }
+        let removals = match self.preflight(&command, &session.info) {
+            Ok(paths) => paths,
+            Err(reason) => return Some(self.complete(session, command, Err(reason), None)),
+        };
         let changes_wam =
             command.edit_map_message.as_ref().and_then(|message| message.message.as_ref()).is_some_and(|message| {
                 !matches!(
@@ -304,15 +311,16 @@ impl MapFile {
         } else {
             None
         };
-        let io = matches!(
-            command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
-            Some(
-                M::UploadEntityMessage(_)
-                    | M::ModifyCustomEntityMessage(_)
-                    | M::DeleteCustomEntityMessage(_)
-                    | M::UploadFileMessage(_)
-            )
-        );
+        let io = !removals.is_empty()
+            || matches!(
+                command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
+                Some(
+                    M::UploadEntityMessage(_)
+                        | M::ModifyCustomEntityMessage(_)
+                        | M::DeleteCustomEntityMessage(_)
+                        | M::UploadFileMessage(_)
+                )
+            );
         if let Some(M::ModifyAreaMessage(update)) = command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
             update.modify_server_data = None;
         }
@@ -404,7 +412,8 @@ impl MapFile {
                     (!old.iter().any(|o| o["id"] == p["id"])).then_some(i)
                 })
                 .collect();
-            if added.is_empty() && changed.is_empty() && removed.is_empty() && copies.is_empty() {
+            if added.is_empty() && changed.is_empty() && removed.is_empty() && copies.is_empty() && removals.is_empty()
+            {
                 if let Some(M::ModifyEntityMessage(m)) =
                     command.edit_map_message.as_mut().and_then(|m| m.message.as_mut())
                 {
@@ -415,6 +424,9 @@ impl MapFile {
             let app = self.app.clone();
             let hooks = resource_url::ResourceUrl::new(app.clone());
             self.io.spawn(async move {
+                if let Some(claim) = &mut claim {
+                    claim.observe_removals(&removals).await;
+                }
                 for i in added {
                     let property = new[i].take();
                     new[i] = if let Some(old) = removed.iter().find(|old| old["id"] == property["id"]) {
@@ -467,6 +479,9 @@ impl MapFile {
         }
         let dir = self.dir.clone();
         self.io.spawn(async move {
+            if let Some(claim) = &mut claim {
+                claim.observe_removals(&removals).await;
+            }
             let info = &session.info;
             let editor = Editor { uuid: &info.user_uuid, tags: &info.tags, can_edit: info.can_edit };
             let result = match command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {

@@ -13,11 +13,12 @@ use wa_core::wam::Wam;
 
 use super::{matching_keys, object_key};
 use crate::AppState;
+use crate::map_storage::publication::Origin;
 use crate::map_storage::versions::{AttachmentCopies, DeferredCleanup, ResourceKey, ResourceRemovals};
 use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
 
 enum RemovedUpload {
-    Saved { map: String, generation: u64, editor: std::sync::Weak<crate::session::Session> },
+    Saved { map: String, generation: u64, editor: std::sync::Weak<crate::session::Session>, origin: Option<Origin> },
     Copy(Arc<[u8; 32]>),
 }
 
@@ -80,6 +81,7 @@ impl crate::map_storage::RevisionClaim {
         let tenant = self.tenant(app).ok_or(io::ErrorKind::InvalidInput)?;
         let storage = &self.storage;
         let _guard = storage.write.lock().await;
+        let _disk = storage.disk_guard().await?;
         let bytes = storage.load(&format!("{tenant}{from}")).await?;
         let path = format!("{tenant}{to}");
         let digest = match storage.load(&path).await {
@@ -94,7 +96,8 @@ impl crate::map_storage::RevisionClaim {
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let digest = Arc::new(Sha256::digest(&bytes).into());
-                storage.put_asset_locked(&path, bytes).await?;
+                storage.create_attachment(&path, bytes).await?;
+                storage.forget_asset(&path);
                 let mut versions = storage.versions.lock();
                 versions.copy_owners.retain(|_, owner| owner.strong_count() > 0);
                 versions.copy_owners.insert(path, Arc::downgrade(&digest));
@@ -367,7 +370,12 @@ impl Storage {
                 } else if let Some(file) = path.strip_prefix(&tenant) {
                     deleted.files.insert(
                         file.to_owned(),
-                        RemovedUpload::Saved { map: key.to_owned(), generation, editor: change.editor },
+                        RemovedUpload::Saved {
+                            map: key.to_owned(),
+                            generation,
+                            editor: change.editor,
+                            origin: change.origin,
+                        },
                     );
                 }
             }
@@ -393,6 +401,13 @@ impl Storage {
 
 impl Deletion {
     async fn release_unreferenced(self, app: &AppState, tenant: String, guard: tokio::sync::MutexGuard<'_, ()>) {
+        let disk = match app.storage.disk_guard().await {
+            Ok(disk) => disk,
+            Err(error) => {
+                tracing::warn!(%error, "keeping resources because storage could not be locked");
+                return;
+            }
+        };
         let mut deleted = self;
         deleted.include_aliases(&app.storage, &tenant);
         if let Some(objects) = &app.storage.objects {
@@ -415,8 +430,8 @@ impl Deletion {
         for (file, upload) in deleted.files {
             let path = format!("{tenant}{file}");
             match upload {
-                RemovedUpload::Saved { map, generation, editor } => {
-                    app.storage.retire_upload_locked(&map, generation, path, editor).await;
+                RemovedUpload::Saved { map, generation, editor, origin } => {
+                    app.storage.retire_upload_locked(&map, generation, path, editor, origin).await;
                 }
                 RemovedUpload::Copy(digest) => {
                     // A later upload can replace this path while rollback is waiting for the write lock.
@@ -427,9 +442,19 @@ impl Deletion {
                         .copy_owners
                         .get(&path)
                         .is_some_and(|owner| owner.ptr_eq(&Arc::downgrade(&digest)));
-                    if owns_copy
-                        && Arc::strong_count(&digest) == 1
-                        && let Ok(bytes) = app.storage.load(&path).await
+                    if !owns_copy || Arc::strong_count(&digest) != 1 {
+                        continue;
+                    }
+                    if app.storage.coordinated
+                        && let Some(objects) = &app.storage.objects
+                    {
+                        if let Ok((bytes, Origin::Object(tag))) = app.storage.read_origin(&path).await
+                            && <[u8; 32]>::from(Sha256::digest(&bytes)) == *digest
+                            && let Err(error) = objects.delete_matching(&path, tag).await
+                        {
+                            tracing::warn!(%error, %path, "could not roll back an attachment copy");
+                        }
+                    } else if let Ok(bytes) = app.storage.load(&path).await
                         && <[u8; 32]>::from(Sha256::digest(&bytes)) == *digest
                     {
                         app.storage.remove_asset_locked(&path).await;
@@ -437,6 +462,7 @@ impl Deletion {
                 }
             }
         }
+        drop(disk);
         drop(guard);
         let hooks = crate::room_actor::resource_url::ResourceUrl::new(app.clone());
         for property in deleted.resources.into_values() {
