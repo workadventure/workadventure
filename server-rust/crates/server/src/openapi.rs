@@ -28,6 +28,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     let mut router = Router::new()
         .route("/openapi/pusher", get(|| async { json(PUSHER.to_owned()) }))
         .route("/openapi/admin", get(admin))
+        .route("/swagger-ui", get(|| async { axum::response::Redirect::permanent("/swagger-ui/") }))
         .route("/swagger-ui/", get(ui))
         .route("/swagger-ui/index.html", get(ui));
     macro_rules! asset {

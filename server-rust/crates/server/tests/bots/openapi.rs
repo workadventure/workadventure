@@ -26,12 +26,16 @@ async fn admin_swagger_uses_the_public_admin_address() {
 
 #[tokio::test]
 async fn swagger_ui_and_its_local_assets_require_the_openapi_flag() {
-    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let http = reqwest::Client::builder().timeout(WAIT).redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let disabled = start().await;
     let (server, _) = start_with(&[("SECRET_KEY", "test"), ("ENABLE_OPENAPI_ENDPOINT", "true")]).await;
-    for path in ["/swagger-ui/", "/swagger-ui/swagger-ui-bundle.js", "/openapi/admin", "/openapi/pusher"] {
+    for path in ["/swagger-ui", "/swagger-ui/", "/swagger-ui/swagger-ui-bundle.js", "/openapi/admin", "/openapi/pusher"]
+    {
         assert_eq!(http.get(format!("{disabled}{path}")).send().await.unwrap().status(), 404);
     }
+    let redirect = http.get(format!("{server}/swagger-ui")).send().await.unwrap();
+    assert_eq!(redirect.status(), 308);
+    assert_eq!(redirect.headers()["location"], "/swagger-ui/");
     let base = format!("{server}/swagger-ui/");
     let page = http.get(&base).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
     assert!(!page.contains("https://"));
