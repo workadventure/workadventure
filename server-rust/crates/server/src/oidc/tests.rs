@@ -227,6 +227,136 @@ async fn verify_id_token_rejects_hmac_when_client_secret_is_empty() {
     assert!(err.contains("non-empty client secret"), "{err}");
 }
 
+/// An RSA key as a provider holds it: it signs RS256 id_tokens and publishes its public half.
+struct ProviderKey(aws_lc_rs::rsa::KeyPair);
+
+impl ProviderKey {
+    fn generate() -> Self {
+        Self(aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap())
+    }
+
+    fn jwk(&self, kid: &str) -> Value {
+        use aws_lc_rs::signature::KeyPair;
+        let public = self.0.public_key();
+        serde_json::json!({
+            "kty": "RSA", "kid": kid,
+            "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
+            "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()),
+        })
+    }
+
+    fn id_token(&self, kid: Option<&str>, claims: Value) -> String {
+        let mut payload = serde_json::json!({"aud": "wa-client", "nonce": "n1", "exp": crate::jwt::now_secs() + 60});
+        payload.as_object_mut().unwrap().extend(claims.as_object().unwrap().clone());
+        let mut header = serde_json::json!({"alg": "RS256"});
+        if let Some(kid) = kid {
+            header["kid"] = kid.into();
+        }
+        let encode = |part: &Value| URL_SAFE_NO_PAD.encode(part.to_string());
+        let signed = format!("{}.{}", encode(&header), encode(&payload));
+        let mut signature = vec![0; self.0.public_modulus_len()];
+        let random = aws_lc_rs::rand::SystemRandom::new();
+        self.0.sign(&aws_lc_rs::signature::RSA_PKCS1_SHA256, &random, signed.as_bytes(), &mut signature).unwrap();
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+}
+
+/// A provider that publishes these keys.
+async fn provider_with_keys(issuer: &str, keys: Vec<Value>) -> Provider {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let set = serde_json::json!({ "keys": keys });
+    let app = Router::new().route("/jwks", get(move || async move { axum::Json(set) }));
+    tokio::spawn(axum::serve(listener, app).into_future());
+    Provider {
+        issuer: issuer.into(),
+        jwks_uri: Some(format!("{base}/jwks")),
+        authorization_endpoint: format!("{base}/auth"),
+        token_endpoint: format!("{base}/token"),
+        userinfo_endpoint: format!("{base}/userinfo"),
+        revocation_endpoint: None,
+        end_session_endpoint: None,
+    }
+}
+
+#[tokio::test]
+async fn a_multi_tenant_issuer_accepts_only_the_tenant_that_signed_the_user_in() {
+    let key = ProviderKey::generate();
+    // The issuers in Microsoft's discovery documents for common/v2.0, organizations/v2.0 and common.
+    for (template, tenant_issuer) in [
+        ("https://login.microsoftonline.com/{tenantid}/v2.0", "https://login.microsoftonline.com/contoso/v2.0"),
+        ("https://sts.windows.net/{tenantid}/", "https://sts.windows.net/contoso/"),
+    ] {
+        let provider = provider_with_keys(template, vec![key.jwk("a")]).await;
+        let state = oidc_state(&[]);
+        let login =
+            async |claims: Value| verify_id_token(&state, &provider, &key.id_token(Some("a"), claims), "n1").await;
+        let accepted = login(serde_json::json!({"iss": tenant_issuer, "tid": "contoso"})).await;
+        assert_eq!(accepted.unwrap()["tid"], "contoso");
+        for refused in [
+            serde_json::json!({"iss": tenant_issuer, "tid": "fabrikam"}),
+            serde_json::json!({"iss": tenant_issuer}),
+            serde_json::json!({"iss": template}),
+            serde_json::json!({"tid": "contoso"}),
+        ] {
+            assert!(login(refused.clone()).await.is_err(), "{refused}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_single_tenant_issuer_ignores_the_tenant_claim() {
+    let key = ProviderKey::generate();
+    let provider = provider_with_keys("https://idp.example.com", vec![key.jwk("a")]).await;
+    for (issuer, accepted) in [("https://idp.example.com", true), ("https://other.example.com", false)] {
+        let token = key.id_token(Some("a"), serde_json::json!({"iss": issuer, "tid": "other"}));
+        assert_eq!(verify_id_token(&oidc_state(&[]), &provider, &token, "n1").await.is_ok(), accepted, "{issuer}");
+    }
+}
+
+#[tokio::test]
+async fn unusable_provider_keys_do_not_block_a_login_signed_with_a_supported_key() {
+    let key = ProviderKey::generate();
+    let unsupported = |kid: &str| {
+        [
+            serde_json::json!({"kty": "EC", "crv": "secp256k1", "alg": "ES256K", "kid": kid, "x": "AA", "y": "AA"}),
+            serde_json::json!({"kty": "OKP", "crv": "X25519", "use": "enc", "kid": kid, "x": "AA"}),
+            serde_json::json!({"kty": "OKP", "crv": "Ed448", "use": "sig", "kid": kid, "x": "AA"}),
+        ]
+    };
+    let mut others = unsupported("other").to_vec();
+    others.push(key.jwk("rsa"));
+    let mut same_kid = unsupported("rsa").to_vec();
+    same_kid.extend([ProviderKey::generate().jwk("rsa"), key.jwk("rsa")]);
+    let mut encryption = ProviderKey::generate().jwk("encryption");
+    encryption["use"] = "enc".into();
+    for (case, keys, kid) in [
+        ("other key ids", others.clone(), Some("rsa")),
+        ("no key id in the token", others, None),
+        ("a shared key id", same_kid, Some("rsa")),
+        ("an encryption key first", vec![encryption, key.jwk("rsa")], None),
+    ] {
+        let provider = provider_with_keys("https://idp.example.com", keys).await;
+        let token = key.id_token(kid, serde_json::json!({"iss": "https://idp.example.com"}));
+        let result = verify_id_token(&oidc_state(&[]), &provider, &token, "n1").await;
+        assert!(result.is_ok(), "{case}: {result:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_token_needs_a_signature_from_a_published_key_of_that_id() {
+    let (published, stranger) = (ProviderKey::generate(), ProviderKey::generate());
+    let provider = provider_with_keys("https://idp.example.com", vec![published.jwk("a")]).await;
+    let claims = || serde_json::json!({"iss": "https://idp.example.com"});
+    for token in [
+        stranger.id_token(Some("a"), claims()),
+        stranger.id_token(None, claims()),
+        published.id_token(Some("b"), claims()),
+    ] {
+        assert!(verify_id_token(&oidc_state(&[]), &provider, &token, "n1").await.is_err());
+    }
+}
+
 #[test]
 fn login_button_prompt_defaults_by_issuer_and_merges_without_duplicates() {
     let google = oidc_state(&[
@@ -467,7 +597,7 @@ async fn custom_logout_replaces_duplicate_callbacks_even_without_oidc() {
     assert!(state.oidc.is_none());
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("playUri", "https://play.example.com/map")
-        .append_pair("token", "expired")
+        .append_pair("token", &jwt::create("test-secret", Claims { identifier: "u".into(), ..Default::default() }))
         .append_pair(
             "redirect",
             "https://customer.test/bye?post_logout_redirect_uri=old&keep=y&post_logout_redirect_uri=older#done",
@@ -478,6 +608,40 @@ async fn custom_logout_replaces_duplicate_callbacks_even_without_oidc() {
         response.headers()[header::LOCATION],
         "https://customer.test/bye?keep=y&post_logout_redirect_uri=https%3A%2F%2Fplay.example.com%2Flogout-callback#done"
     );
+}
+
+#[tokio::test]
+async fn logout_answers_an_error_instead_of_redirecting_for_a_token_this_server_did_not_sign() {
+    let claims = |exp: u64| serde_json::json!({"identifier": "u@example.com", "exp": exp});
+    let (past, future) = (jwt::now_secs() - 60, jwt::now_secs() + 60);
+    for (token, accepted) in [
+        (jwt::sign("test-secret", &claims(future)), true),
+        (jwt::sign("test-secret", &claims(past)), true),
+        (jwt::sign("other-secret", &claims(future)), false),
+        (jwt::sign("other-secret", &claims(past)), false),
+        (jwt::sign("test-secret", &serde_json::json!({"exp": future})), false),
+        ("not-a-token".to_owned(), false),
+        (String::new(), false),
+    ] {
+        for extra in [
+            &[][..],
+            &[("redirect", "https://customer.test/bye")],
+            &[("desktop", "true"), ("desktopCallbackUrl", "http://localhost:8010/logout/callback")],
+        ] {
+            for client_id in ["", "wa-client"] {
+                let state = oidc_state(&[("OPENID_CLIENT_ID", client_id)]);
+                let query = form_urlencoded::Serializer::new(String::new())
+                    .append_pair("playUri", "https://play.example.com/map")
+                    .append_pair("token", &token)
+                    .extend_pairs(extra)
+                    .finish();
+                let response = logout(State(state), HeaderMap::new(), RawQuery(Some(query))).await;
+                let expected = if accepted { StatusCode::FOUND } else { StatusCode::UNAUTHORIZED };
+                assert_eq!(response.status(), expected, "{token} {extra:?}");
+                assert_eq!(response.headers().contains_key(header::LOCATION), accepted, "{token} {extra:?}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
