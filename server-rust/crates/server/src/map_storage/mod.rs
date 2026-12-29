@@ -403,19 +403,12 @@ impl Storage {
     }
 
     fn map_entry(bytes: &[u8]) -> Option<serde_json::Value> {
-        let wam = Wam::parse_checked(bytes).ok()?.into_document();
-        let searchable = |items: &mut dyn Iterator<Item = &serde_json::Value>| {
-            items
-                .filter(|i| i["properties"].as_array().is_some_and(|p| p.iter().any(|p| p["searchable"] == true)))
-                .count()
-        };
+        let wam = Wam::parse_checked(bytes).ok()?;
+        let (areas, entities) = wam.search_counts();
+        let wam = wam.into_document();
         let mut metadata = wam["metadata"].as_object().cloned().unwrap_or_default();
-        metadata
-            .insert("areasSearchable".into(), searchable(&mut wam["areas"].as_array().into_iter().flatten()).into());
-        metadata.insert(
-            "entitiesSearchable".into(),
-            searchable(&mut wam["entities"].as_object().into_iter().flatten().map(|(_, e)| e)).into(),
-        );
+        metadata.insert("areasSearchable".into(), areas.into());
+        metadata.insert("entitiesSearchable".into(), entities.into());
         let mut entry = serde_json::json!({"mapUrl": wam["mapUrl"], "metadata": metadata});
         if let Some(vendor) = wam.get("vendor") {
             entry["vendor"] = vendor.clone();

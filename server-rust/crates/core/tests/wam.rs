@@ -410,3 +410,18 @@ fn jitsi_moderation_uses_browser_whitespace_rules() {
     }));
     assert_eq!(file.jitsi_room_admin_tag("room", "board").as_deref(), Some("chair"));
 }
+
+#[test]
+fn search_notifications_follow_description_counts_only() {
+    let mut map = wam(json!({"version":"2.1.0","mapUrl":"./a.tmj","areas":[],"entities":{},"entityCollections":[]}));
+    let silent = json!({"id":"s","type":"silent","searchable":true});
+    let area = obj(json!({"id":"a","name":"A","x":0,"y":0,"width":32,"height":32,"properties":[silent]}));
+    assert!(!map.apply("create", Edit::CreateArea(area), ADMIN).unwrap().search_counts_changed);
+    assert_eq!(map.search_counts(), (0, 0));
+    let update = |properties| Edit::ModifyArea { id: "a".into(), fields: Map::new(), properties: Some(properties) };
+    let description = json!({"id":"d","type":"areaDescriptionProperties","searchable":true});
+    assert!(map.apply("show", update(vec![silent.clone(), description]), ADMIN).unwrap().search_counts_changed);
+    assert_eq!(map.search_counts(), (1, 0));
+    assert!(map.apply("hide", update(vec![silent]), ADMIN).unwrap().search_counts_changed);
+    assert_eq!(map.search_counts(), (0, 0));
+}

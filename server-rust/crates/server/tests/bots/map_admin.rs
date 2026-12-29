@@ -602,3 +602,40 @@ async fn direct_writes_notify_the_authorized_world_instead_of_the_upload_proxy()
     assert_eq!(request(http.delete(&url)).send().await.unwrap().status(), 204);
     assert_eq!(fixture.event().await, rebuild);
 }
+
+#[tokio::test]
+async fn map_listing_counts_only_searchable_descriptions_after_put() {
+    let fixture = Fixture::start().await;
+    let mut wam: Value = serde_json::from_str(WAM).unwrap();
+    wam["areas"] = json!([{"id":"a","name":"A","x":0,"y":0,"width":32,"height":32,"visible":true,
+        "properties":[{"id":"s","type":"silent","searchable":true}]}]);
+    wam["entities"] = json!({"chair":{"prefabRef":{"id":"chair","collectionName":"office"},"x":0,"y":0,
+        "properties":[{"id":"w","type":"openWebsite","searchable":true}]}});
+    let http = reqwest::Client::new();
+    for expected in [0, 1] {
+        if expected == 1 {
+            wam["areas"][0]["properties"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"area","type":"areaDescriptionProperties","searchable":true}));
+            wam["entities"]["chair"]["properties"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"entity","type":"entityDescriptionProperties","searchable":true}));
+        }
+        let response = http
+            .put(format!("{}/maps/team.wam", fixture.maps))
+            .header("host", "tenant.test:8443")
+            .bearer_auth("local")
+            .header("content-type", "application/octet-stream")
+            .body(wam.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let list = fixture.list().await;
+        let metadata = &list["maps"]["maps/team.wam"]["metadata"];
+        assert_eq!(metadata["areasSearchable"], expected);
+        assert_eq!(metadata["entitiesSearchable"], expected);
+    }
+}

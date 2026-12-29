@@ -68,7 +68,10 @@ pub struct Applied {
 }
 
 fn searchable(properties: &[Value]) -> bool {
-    properties.iter().any(|property| property["searchable"] == true)
+    properties.iter().any(|property| {
+        matches!(property["type"].as_str(), Some("areaDescriptionProperties" | "entityDescriptionProperties"))
+            && property["searchable"] == true
+    })
 }
 
 impl Applied {
@@ -415,6 +418,12 @@ impl Wam {
 
     pub fn areas(&self) -> &[Value] {
         self.doc.get("areas").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    }
+
+    /// Exploration counts each area or entity once, regardless of the number of descriptions.
+    pub fn search_counts(&self) -> (usize, usize) {
+        let included = |item: &&Value| searchable(props(item));
+        (self.areas().iter().filter(included).count(), self.entity_values().filter(included).count())
     }
 
     pub fn entity_properties(&self, id: &str) -> Option<&[Value]> {
