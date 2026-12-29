@@ -1715,6 +1715,7 @@ async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configu
 
 /// The first credentials lookup has failed. Alice is alone, so only her recording can need LiveKit.
 struct RecoveringRecording {
+    state: AppState,
     alice: Bot,
     inbox: Inbox,
     lookups: tokio::sync::mpsc::UnboundedReceiver<()>,
@@ -1763,12 +1764,13 @@ async fn recording_after_a_failed_lookup(recovers: bool) -> RecoveringRecording 
     });
     let vars = [("SECRET_KEY", "test"), ("PLAY_URL", "http://play.test"), ("LIVEKIT_RECORDING_S3_BUCKET", "rec")];
     let config = Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect())).unwrap();
-    let endpoint = serve_livekit_admin(credentials, config).await;
+    let state = livekit_state(credentials, config).await;
+    let endpoint = serve(router(state.clone())).await;
     let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
     let id = alice.join_space("board", &MEDIA).await.unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
     tokio::time::timeout(WAIT, lookups.recv()).await.unwrap().unwrap();
-    RecoveringRecording { alice, inbox, lookups, release, egresses }
+    RecoveringRecording { state, alice, inbox, lookups, release, egresses }
 }
 
 fn recording(query: pb::space_state_query::Query) -> Q {
@@ -1844,6 +1846,21 @@ async fn a_recorder_who_leaves_while_credentials_are_loading_gets_an_answer_and_
     let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
     assert!(matches!(result, Answer::Error(_)), "{result:?}");
     assert!(test.egresses.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn closing_a_space_answers_a_recording_that_waits_for_credentials() {
+    use pb::space_state_query::Query::StartRecording;
+
+    let mut test = recording_after_a_failed_lookup(true).await;
+    let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+    tokio::time::timeout(WAIT, test.lookups.recv()).await.unwrap().unwrap();
+    let (reply, closed) = tokio::sync::oneshot::channel();
+    let space = test.state.spaces.get("acme.board").unwrap();
+    space.send(wa_server::space_actor::SpaceCmd::CloseConnection(reply)).await.unwrap();
+    let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
+    assert!(matches!(result, Answer::Error(ref e) if e.message.contains("Space closed")), "{result:?}");
+    closed.await.unwrap();
 }
 
 async fn check_livekit_recovery(host: String, cpu_limited: bool) {
