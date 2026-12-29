@@ -1078,3 +1078,25 @@ the Room API removed another ten. See PARITY.md for the remaining 97.
 
 The VM passed 59 configuration and Room API tests, including a loopback
 bind using each hostname setting. Formatting and Clippy passed.
+
+### IP moderation across ready rooms and configured replicas
+
+With a sibling waiting for its first map, the VM reproduced the preview error
+`A room did not answer`. The registry now distinguishes each mailbox's startup
+from its ready state. A late signal from a replaced actor cannot make a new
+mailbox ready. An unresponsive ready room still invalidates the snapshot.
+
+A two-server run exercised the actual gRPC service with a shared Admin fixture.
+A remote bystander appeared in the warning. Adding another target tab on a
+different network produced an ambiguous preview and omitted the IP from A7.
+Separate tests checked a disabled peer, a stalled room, credential isolation
+and overbroad replies from older servers. A Node client loaded the original
+`services.proto`, joined a room over WebSocket and read all four fields through
+the authenticated RPC. The server rejected an unauthenticated request and
+excluded a sibling world.
+
+The Linux VM passed 941 Rust workspace tests and all 28 separately run service
+tests with Redis, Synapse and LiveKit. The 28 test names matched the default
+suite's ignored set exactly. Formatting and workspace Clippy passed. This run
+used explicit loopback addresses. It did not exercise Kubernetes discovery or
+a production rollout.

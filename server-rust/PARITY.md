@@ -726,7 +726,36 @@ The space tests cover both boundaries.
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` and `s3_maps::recording_` | AWS SDK presigning, owner-relative keys, paginated lists and retryable deletion | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules), `pipelined_events_and_conference_queries_require_a_join_and_use_the_assigned_identity` | Events sent before joining fail. Events queued behind a join use the assigned player ID. |
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. When moderator rules are unreadable, Rust warns the room and withholds map-based moderator rights, including on BBB. |
-| `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | A disconnected target returns `ipKnown: false`. A connected account with conflicting or unavailable addresses returns a query error so the client disables IP selection without reporting a disconnect. Preview and submission each check the current sessions. Only an exact world URL or a child path participates. An empty or unparseable world URL selects no rooms. `world_user_queries_stop_at_host_and_path_boundaries` checks sibling hostnames, ports and paths. The TypeScript pusher aggregates replies across backends and filters replies from older versions. Rust checks sessions in the current process only. Confirm world URLs with the SaaS Admin. |
+| `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | A disconnected target returns `ipKnown: false`. A connected account with conflicting or unavailable addresses returns a query error so the client disables IP selection without reporting a disconnect. Preview and submission each check the current sessions. Only an exact world URL or a child path participates. An empty or unparseable world URL selects no rooms. `world_user_queries_stop_at_host_and_path_boundaries` checks sibling hostnames, ports and paths. Rust checks local rooms and all configured moderation peers, filtering replies from older backends. See the replica configuration below. Confirm world URLs with the SaaS Admin. |
+
+### IP moderation across replicas
+
+Standalone servers query local rooms. A room waiting for its initial map cannot
+have admitted any players, so it does not participate. A ready room that fails
+to respond invalidates the whole result.
+
+For a fixed group of Rust servers, configure each instance as follows.
+
+- Set `SERVER_MODERATION_TOKEN` to the same dedicated secret on every instance.
+  Use printable ASCII without whitespace. This enables the internal
+  `RoomManager.getWorldUsers` RPC on the gRPC listener at `ROOM_API_BIND_HOST`
+  and `ROOM_API_PORT`. Room API keys do not authorize this call.
+- Set `SERVER_MODERATION_PEERS` to a comma-separated list of every **other**
+  instance's direct gRPC address, for example `play-1:50051,play-2:50051`
+  on play-0. Each server always includes its own rooms. A load-balanced address
+  cannot guarantee coverage. Update the roster before admitting players on a
+  new instance. An omitted instance is invisible to the caller.
+- Keep the gRPC listener on a trusted private network with encrypted transport
+  between hosts. The RPC uses plaintext HTTP/2 and carries credentials and player
+  addresses. Never expose it through a public ingress.
+
+Both preview and submission independently collect replies in parallel within a
+single one-second deadline. An inbound request reads only that server's rooms, so peers
+do not recursively query one another. An incomplete reply set prevents preview
+and limits a submitted ban to the account. Browser previews receive names and
+flags only. The shared protobuf schema comes from `messages/protos/services.proto`.
+The Helm deployment does not discover peers automatically. These settings do
+not distribute room ownership or replicate kicks to other processes.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
