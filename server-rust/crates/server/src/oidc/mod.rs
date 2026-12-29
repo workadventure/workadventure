@@ -27,7 +27,6 @@ use sha2::{Digest, Sha256};
 use crate::AppState;
 use crate::error::{ApiError, ErrorReport};
 use crate::front::{ScalarQuery, query_pairs};
-use crate::html::escape_html;
 use crate::jwt::{self, Claims};
 
 pub use config::{OidcConfig, Provider};
@@ -73,6 +72,10 @@ fn desktop_logout_redirect(desktop_callback_url: Option<&str>, play_uri: &str) -
         })
 }
 
+fn js_string(value: &str) -> String {
+    serde_json::to_string(value).expect("string serialization").replace('<', "\\u003c")
+}
+
 fn matrix_sso_url(matrix: &str, pusher: &str, provider: Option<&str>, localpart: Option<&str>) -> Option<reqwest::Url> {
     let mut callback = reqwest::Url::parse(pusher).ok()?.join("/matrix-callback").ok()?;
     let mut target = reqwest::Url::parse(matrix).ok()?.join("/_matrix/client/v3/login/sso/redirect").ok()?;
@@ -105,6 +108,9 @@ async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: 
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
     let header = jsonwebtoken::decode_header(id_token).map_err(|e| e.to_string())?;
     let key = if matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512) {
+        if oidc.client_secret.is_empty() {
+            return Err("HMAC id_token requires a non-empty client secret".into());
+        }
         DecodingKey::from_secret(oidc.client_secret.as_bytes())
     } else {
         let uri = p.jwks_uri.as_deref().ok_or("no jwks_uri")?;
@@ -470,8 +476,9 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         };
         return html(
             format!(
-                "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        window.localStorage.setItem(\"authToken\", \"{}\");\n\n        window.location.href = \"{target}\";\n    </script>\n</head>\n<body>\n</body>\n</html>",
-                escape_html(&token)
+                "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        window.localStorage.setItem(\"authToken\", {token});\n\n        window.location.href = {target};\n    </script>\n</head>\n<body>\n</body>\n</html>",
+                token = js_string(&token),
+                target = js_string(target.as_str()),
             ),
             &consumed,
         );
@@ -514,7 +521,7 @@ async fn matrix_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     let Some(play) = http_url_with_params(&play_uri, &params) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let play = serde_json::to_string(&play).expect("URL string").replace('<', "\\u003c");
+    let play = js_string(&play);
     html(
         format!(
             "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        const token = window.localStorage.getItem(\"authToken\");\n\n        const playUrl = new URL({play});\n        playUrl.searchParams.set(\"token\", token);\n\n\n        window.location.href = playUrl.toString();\n    </script>\n</head>\n<body>\n</body>\n</html>"
@@ -967,6 +974,40 @@ mod tests {
             vars.insert((*k).to_owned(), (*v).to_owned());
         }
         AppState::new(crate::config::Config::load(crate::config::Env::new(vars)).unwrap())
+    }
+
+    #[test]
+    fn callback_strings_round_trip_without_literal_html_tags() {
+        let value = "a\"b\\c\n</script>&";
+        let encoded = js_string(value);
+        assert!(!encoded.contains('<'));
+        assert_eq!(serde_json::from_str::<String>(&encoded).unwrap(), value);
+    }
+
+    #[tokio::test]
+    async fn verify_id_token_rejects_hmac_when_client_secret_is_empty() {
+        let state = oidc_state(&[("OPENID_CLIENT_SECRET", "")]);
+        let provider = Provider {
+            issuer: "https://idp.example.com".into(),
+            authorization_endpoint: "https://idp.example.com/auth".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            userinfo_endpoint: "https://idp.example.com/userinfo".into(),
+            jwks_uri: None,
+            revocation_endpoint: None,
+            end_session_endpoint: None,
+        };
+        let token = crate::jwt::sign(
+            "wa-secret",
+            &serde_json::json!({
+                "iss": "https://idp.example.com",
+                "aud": "wa-client",
+                "nonce": "n1",
+                "exp": crate::jwt::now_secs() + 60,
+            }),
+        );
+        verify_id_token(&oidc_state(&[]), &provider, &token, "n1").await.unwrap();
+        let err = verify_id_token(&state, &provider, &token, "n1").await.unwrap_err();
+        assert!(err.contains("non-empty client secret"), "{err}");
     }
 
     #[test]
