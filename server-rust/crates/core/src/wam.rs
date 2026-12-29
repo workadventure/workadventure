@@ -62,6 +62,8 @@ pub struct Editor<'a> {
 /// Changes outside the WAM that must follow an accepted edit.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
+    /// A delayed update to a deleted object is acknowledged but does not create a revision.
+    pub replay_only: bool,
     pub search_counts_changed: bool,
     pub added_files: Vec<String>,
     pub dropped_files: Vec<String>,
@@ -626,6 +628,9 @@ impl Wam {
             Edit::Settings { key, value } => self.apply_settings(key, value)?,
             Edit::Metadata { fields, tags } => self.apply_metadata(fields, tags)?,
         }
+        if applied.replay_only {
+            return Ok(applied);
+        }
         self.doc.insert("lastCommandId".into(), command_id.into());
         self.check()?;
         Ok(applied)
@@ -646,11 +651,13 @@ impl Wam {
         properties: Option<Vec<Value>>,
         applied: &mut Applied,
     ) {
-        let Some(areas) = self.doc.get_mut("areas").and_then(Value::as_array_mut) else {
-            return;
-        };
-        let Some(Value::Object(area)) = areas.iter_mut().find(|a| a["id"] == id) else {
-            // map-storage logs it and moves on.
+        let area = self
+            .doc
+            .get_mut("areas")
+            .and_then(Value::as_array_mut)
+            .and_then(|areas| areas.iter_mut().find(|a| a["id"] == id));
+        let Some(Value::Object(area)) = area else {
+            applied.replay_only = true;
             return;
         };
         for (k, v) in fields {
@@ -679,12 +686,15 @@ impl Wam {
         properties: Option<Vec<Value>>,
         applied: &mut Applied,
     ) {
-        let Some(current) = self.doc["entities"].get(id).cloned() else { return };
-        let Some(Value::Object(entity)) = self.entities_mut().get_mut(id) else { return };
+        let Some(entity) = self.doc.get_mut("entities").and_then(|entities| entities.get_mut(id)) else {
+            applied.replay_only = true;
+            return;
+        };
         if let Some(new) = properties {
-            applied.track_properties(props(&current), &new);
+            applied.track_properties(props(entity), &new);
             fields.insert("properties".into(), Value::Array(new));
         }
+        let Some(entity) = entity.as_object_mut() else { return };
         for (k, v) in fields {
             match (entity.get_mut(&k), v) {
                 (Some(Value::Object(old)), Value::Object(new)) if k != "properties" => old.extend(new),

@@ -546,7 +546,7 @@ impl MapFile {
             None => return Err("Empty map edit".into()),
         };
         let now = SystemClock.monotonic_ms();
-        if let Some(applied) = applied {
+        if let Some(applied) = applied.filter(|edit| !edit.replay_only) {
             let mut claim = claim.ok_or("WAM edit completed without a revision claim")?;
             let in_world = |file: String| format!("{}{file}", self.dir);
             claim.removed_files = applied.dropped_files.into_iter().map(in_world).collect();

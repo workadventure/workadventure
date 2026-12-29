@@ -350,6 +350,23 @@ async fn a_failed_second_template_leaves_the_directory_and_webhooks_untouched() 
 }
 
 #[tokio::test]
+async fn a_late_entity_move_does_not_notify_the_admin() {
+    use super::harness::{bot, edit, edit_echo};
+    use wa_proto::messages::{ModifyEntityMessage, edit_map_message::Message};
+
+    let mut fixture = Fixture::start().await;
+    std::fs::create_dir_all(fixture.dir.join("maps")).unwrap();
+    let path = fixture.dir.join("maps/main.wam");
+    std::fs::write(&path, WAM).unwrap();
+    let (mut editor, mut inbox) = bot(&fixture.play, "http://play.test/~/maps/main.wam", "Alice", 100, 100).await;
+    let update = ModifyEntityMessage { id: "deleted".into(), x: 50, y: 60, ..Default::default() };
+    editor.send(edit("late", Message::ModifyEntityMessage(update))).await.unwrap();
+    inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "late").map(|_| ())).await.unwrap();
+    fixture.expect_no_webhook().await;
+    assert_eq!(std::fs::read_to_string(path).unwrap(), WAM);
+}
+
+#[tokio::test]
 async fn an_editor_rename_notifies_the_admin_after_the_new_listing_is_readable() {
     use super::harness::{bot, edit, edit_echo};
     use wa_proto::messages::{ModifiyWamMetadataMessage, edit_map_message::Message};

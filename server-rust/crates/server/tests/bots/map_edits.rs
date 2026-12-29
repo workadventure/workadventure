@@ -3021,7 +3021,7 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     tokio::time::timeout(WAIT, async {
         loop {
             let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            if doc["lastCommandId"] == "deleted" {
+            if doc["lastCommandId"] == "active" {
                 assert_eq!(doc["areas"][0]["properties"][0]["serverData"]["matrixRoomId"], "!saved:d");
                 assert_eq!(doc["areas"][0]["properties"][1], resolved);
                 assert_eq!(doc["areas"][0]["x"], 2.5);
@@ -3553,14 +3553,47 @@ async fn replica_editor_refreshes_peer_aliases_only_after_the_save_commits() {
     assert_eq!(peer.storage.generation("maps/t.wam"), before);
     assert!(read()["areas"].as_array().unwrap().is_empty());
     drop(held);
-    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    reader.expect(WAIT, refresh).await.unwrap();
     assert_eq!(read()["lastCommandId"], "first");
     assert_ne!(peer.storage.generation("maps/t.wam"), before);
-    reader.expect(WAIT, refresh).await.unwrap();
     alias.expect(WAIT, refresh).await.unwrap();
     assert_eq!(peer.storage.generation("maps/u.wam"), untouched);
     assert!(author.expect(Duration::from_millis(150), refresh).await.is_err());
     assert!(sibling.expect(Duration::from_millis(150), refresh).await.is_err());
+
+    // A delayed edit to a missing object still reaches the sender and the replay queue.
+    reader.clear();
+    let saved = read();
+    let generation = peer.storage.generation("maps/t.wam");
+    for (id, update) in [
+        (
+            "late-move",
+            E::ModifyEntityMessage(pb::ModifyEntityMessage {
+                id: "removed".into(),
+                x: 80,
+                y: 20,
+                ..Default::default()
+            }),
+        ),
+        (
+            "late-rename",
+            E::ModifyAreaMessage(pb::ModifyAreaMessage {
+                id: "removed".into(),
+                name: Some("Old desk".into()),
+                ..Default::default()
+            }),
+        ),
+    ] {
+        alice.send(edit(id, update.clone())).await.unwrap();
+        let echoed = author.expect(WAIT, |msg| edit_echo(msg).filter(|c| c.id == id).cloned()).await.unwrap();
+        assert_eq!(echoed.edit_map_message.unwrap().message, Some(update));
+    }
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    assert_eq!(read(), saved);
+    assert_eq!(peer.storage.generation("maps/t.wam"), generation);
+    assert!(reader.expect(Duration::from_millis(150), refresh).await.is_err());
+    let replay = replay_edits(&writer, room, Some("first")).await;
+    assert_eq!(replay.iter().map(|cmd| cmd.id.as_str()).collect::<Vec<_>>(), ["late-move", "late-rename"]);
 
     bob.send(area("second")).await.unwrap();
     reader.expect(WAIT, echo("second")).await.unwrap();
