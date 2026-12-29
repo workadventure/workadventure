@@ -175,7 +175,7 @@ fn wide_json(body: &[u8], width: usize, charset: &str) -> Option<Bytes> {
     Some(Bytes::from(text))
 }
 
-async fn inflate(headers: &HeaderMap, body: Body, limit: usize) -> Result<Bytes, Box<Response>> {
+pub(crate) async fn inflate(headers: &HeaderMap, body: Body, limit: usize) -> Result<Bytes, Box<Response>> {
     use std::io::Read;
 
     let mut encodings = headers.get_all(header::CONTENT_ENCODING).iter();

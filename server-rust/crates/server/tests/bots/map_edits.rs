@@ -2279,6 +2279,29 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
     assert!(!dir.join("a.txt").exists());
     assert!(!dir.join("tiny-0.txt").exists());
 
+    use std::io::Read;
+    let put = |encoding: &str, bytes: Vec<u8>| {
+        http.put(&file)
+            .bearer_auth("test")
+            .header("content-type", "Application/Octet-Stream; charset=binary")
+            .header("content-encoding", encoding)
+            .body(bytes)
+            .send()
+    };
+    let gzip = |bytes: &[u8]| {
+        let mut data = Vec::new();
+        flate2::read::GzEncoder::new(bytes, flate2::Compression::fast()).read_to_end(&mut data).unwrap();
+        data
+    };
+    assert_eq!(put("gzip", gzip(&[8; 1025])).await.unwrap().status(), 413);
+    assert_eq!(put("gzip", vec![0]).await.unwrap().status(), 400);
+    assert_eq!(put("unknown", vec![0]).await.unwrap().status(), 415);
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), vec![7; 1024]);
+    let mut binary = [0xff; 1024];
+    binary[..3].copy_from_slice(b"\xef\xbb\xbf");
+    put("gzip", gzip(&binary)).await.unwrap().error_for_status().unwrap();
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), binary);
+
     let at_limit = zip_of(&[("exact.txt", &"x".repeat(1024))]);
     http.post(format!("{maps}/upload"))
         .bearer_auth("test")

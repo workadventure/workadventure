@@ -13,11 +13,18 @@ use crate::{AppState, json_patch, request_body::json_bytes};
 mod deletion;
 pub(super) use deletion::delete;
 
+fn media_type(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim()
+}
+
 fn is_json(headers: &HeaderMap) -> bool {
-    headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| {
-        let t = v.split(';').next().unwrap_or_default().trim();
-        t.eq_ignore_ascii_case("application/json") || t.eq_ignore_ascii_case("application/json-patch+json")
-    })
+    let kind = media_type(headers);
+    kind.eq_ignore_ascii_case("application/json") || kind.eq_ignore_ascii_case("application/json-patch+json")
 }
 
 /// PUT stores the decoded bytes. PATCH needs the parsed operations.
@@ -39,12 +46,13 @@ async fn extract_upload_bytes(state: &AppState, path: &str, request: Request) ->
         let (bytes, _) = json_body(state, request).await?;
         return Ok(bytes.to_vec());
     }
-    let multipart = request
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("multipart/form-data"));
-    if multipart {
+    let kind = media_type(request.headers());
+    if kind.eq_ignore_ascii_case("application/octet-stream") {
+        let (parts, body) = request.into_parts();
+        let bytes = crate::request_body::inflate(&parts.headers, body, state.config.max_uncompressed_size).await?;
+        return Ok(bytes.to_vec());
+    }
+    if kind.eq_ignore_ascii_case("multipart/form-data") {
         let Ok(form) = Multipart::from_request(request, state).await else {
             return Err(Box::new((StatusCode::BAD_REQUEST, "Invalid multipart body").into_response()));
         };
