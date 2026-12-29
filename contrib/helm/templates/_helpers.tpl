@@ -23,6 +23,33 @@ Keep distinct releases with a common prefix separate after shortening.
 {{- end }}
 {{- end }}
 
+{{- /* Ingress NGINX uses regex locations for every path on a host with rewrites. */ -}}
+{{- define "workadventure.nginxRegex" -}}
+{{- $ingress := .Values.ingress -}}
+{{- $annotations := $ingress.annotationsPath | default dict -}}
+{{- if and (not $ingress.traefikStripPrefix) (ne $ingress.className "traefik")
+    (or (get $annotations "nginx.ingress.kubernetes.io/rewrite-target")
+        (eq (toString (get $annotations "nginx.ingress.kubernetes.io/use-regex")) "true")) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{- define "workadventure.preservedPathAnnotations" -}}
+{{- omit (.Values.ingress.annotationsPath | default dict) "nginx.ingress.kubernetes.io/use-regex" "nginx.ingress.kubernetes.io/rewrite-target" | toYaml -}}
+{{- end }}
+
+{{- define "workadventure.pathAnnotations" -}}
+{{- if .Values.ingress.traefikStripPrefix -}}
+{{- $annotations := include "workadventure.preservedPathAnnotations" . | fromYaml -}}
+{{- $key := "traefik.ingress.kubernetes.io/router.middlewares" -}}
+{{- $strip := printf "%s-%s-strip@kubernetescrd" .Release.Namespace (include "workadventure.fullname" .) -}}
+{{- $_ := set $annotations $key (join "," (compact (list (get $annotations $key) $strip))) -}}
+{{- toYaml $annotations -}}
+{{- else -}}
+{{- .Values.ingress.annotationsPath | default dict | toYaml -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 Create chart name and version as used by the chart label.
 */}}

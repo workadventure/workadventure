@@ -1392,3 +1392,29 @@ This exercise covered discovery and the first WebSocket message. Browser
 media and full joins ran separately on Docker. The cluster exercise did
 not cover an ingress controller, shared storage, Redis, frontend assets
 or cross-node networking.
+
+### Single-domain ingress with the bundled Room API client
+
+Ran K3s v1.32.3+k3s1 and its Traefik 3.3.2 controller on one disposable
+QEMU node. Applied the server and ingress resources from Helm with
+`singleDomain`, `ingress.traefikStripPrefix`, TLS, two routed Rust replicas
+and a shared directory on the guest. Clients addressed the Traefik Service
+by hostname and trusted the test certificate. Both play pods were ready.
+
+- Anonymous login and the WebSocket upgrade returned a binary room
+  connection message. The public, API and map storage ping routes and the
+  map list returned 200. The authenticated map root redirected to the UI.
+- PUT and GET at `/map-storage/room.wam` and
+  `/map-storage/map-storage/room.wam` preserved distinct map URLs.
+- The native and prefixed broadcast paths returned gRPC status 0 with
+  the fixture key and 16 without it. The repository's JavaScript Room API
+  client received a matching event on a stream after 68 seconds idle.
+- Traefik initially matched `/room-api-other` as a prefix and returned
+  gRPC status 12. After narrowing the path, this request, a misspelled
+  native service name and `/map-storage-old/ping` returned HTTP 404.
+  The server's `/api-version` handler returned its expected missing-template
+  503. The fixture did not include the frontend or a pinned version.
+
+The Helm checks cover the NGINX regex and rewrite rules for both server
+modes. The live controller run covered Traefik and Rust. It did not exercise
+a public load balancer, an NGINX controller or storage across multiple nodes.

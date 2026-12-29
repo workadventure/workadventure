@@ -126,8 +126,21 @@ def check_room_ingress():
         })
         assert ("Service", name) in docs
         assert (("Ingress", name) in docs) == enabled
+        native = name + "-native"
+        assert (("Ingress", native) in docs) == (enabled and single)
+        if enabled and single:
+            direct = docs["Ingress", native]
+            annotations = direct["metadata"]["annotations"]
+            assert annotations[protocol] == "GRPC"
+            assert "nginx.ingress.kubernetes.io/rewrite-target" not in annotations
+            (rule,) = direct["spec"]["rules"]
+            assert rule["host"] == "example.test"
+            (method,) = rule["http"]["paths"]
+            assert re.match(method["path"], "/roomApi.RoomApi/listenVariable")
+            assert not re.match(method["path"], "/roomApiXRoomApi/listenVariable")
+            assert method["backend"]["service"] == {"name": name, "port": {"number": 18982}}
         for (kind, resource), doc in docs.items():
-            if kind != "Ingress" or resource == name:
+            if kind != "Ingress" or resource in (name, native):
                 continue
             assert name not in str(doc["spec"])
             assert protocol not in doc["metadata"].get("annotations", {})
@@ -155,6 +168,54 @@ def check_room_ingress():
         docs = render(**{"singleDomain": single, "ingress.enabled": False, "play.ingress.enabled": False})
         assert ("Ingress", name) not in docs
     print("Room API ingress isolation and method paths passed", flush=True)
+
+
+def check_prefixes():
+    def paths(doc):
+        return doc["spec"]["rules"][0]["http"]["paths"]
+
+    for rust, traefik in product((True, False), repeat=2):
+        docs = render(**{
+            "singleDomain": True,
+            "server.enabled": rust,
+            "ingress.enabled": True,
+            "ingress.traefikStripPrefix": traefik,
+            "ingress.annotationsPath.policy": "restricted",
+        })
+        stripped = docs["Ingress", PREFIX + "path"]
+        maps = [p for (kind, _), doc in docs.items() if kind == "Ingress"
+                for p in paths(doc) if p["path"].startswith("/map-storage")]
+        assert len(maps) == (2 if traefik else 1)
+        assert all((p in paths(stripped)) != rust for p in maps)
+        assert all(p["backend"]["service"]["name"] == PREFIX + "mapstorage" for p in maps)
+        if traefik:
+            assert {(p["path"], p["pathType"]) for p in maps} == {
+                ("/map-storage", "Exact"), ("/map-storage/", "Prefix"),
+            }
+        direct = [docs["Ingress", PREFIX + "room-api-native"]]
+        if rust:
+            if not traefik:
+                assert re.match(maps[0]["path"], "/map-storage/map-storage/a.wam")
+                assert not re.match(maps[0]["path"], "/map-storage-old/a.wam")
+            direct.append(docs["Ingress", PREFIX + "mapstorage"])
+        for doc in direct:
+            annotations = doc["metadata"]["annotations"]
+            assert annotations["policy"] == "restricted"
+            assert "nginx.ingress.kubernetes.io/rewrite-target" not in annotations
+        middleware = ("Middleware", PREFIX + "strip")
+        assert (middleware in docs) == traefik
+        if traefik:
+            prefixes = docs[middleware]["spec"]["stripPrefix"]["prefixes"]
+            assert set(prefixes) == {"/api", "/icon", "/room-api"} | (set() if rust else {"/map-storage"})
+            key = "traefik.ingress.kubernetes.io/router.middlewares"
+            for doc in (stripped, docs["Ingress", PREFIX + "room-api"]):
+                assert doc["metadata"]["annotations"][key] == "default-" + PREFIX + "strip@kubernetescrd"
+                for path in paths(doc):
+                    assert path["path"].rstrip("/") in prefixes
+                    assert path["pathType"] == ("Prefix" if path["path"].endswith("/") else "Exact")
+            assert paths(docs["Ingress", PREFIX + "room-api"])[0]["path"] == "/room-api/"
+            assert key not in docs["Ingress", PREFIX + "room-api-native"]["metadata"]["annotations"]
+            assert paths(direct[0])[0]["path"] == "/roomApi.RoomApi/"
 
 
 def check_service_names():
@@ -283,6 +344,7 @@ def check_moderation():
 
 
 if __name__ == "__main__":
+    check_prefixes()
     check_service_names()
     check_room_ingress()
     check_moderation()

@@ -142,11 +142,31 @@ for either server. Multi-domain deployments use `play.ingress.roomApiDomainName`
 or the generated Room API hostname. Include this hostname in the certificate
 when providing a shared TLS secret.
 
-For single-domain deployments, use a client or proxy that supports the
-`/room-api` prefix. With the default NGINX annotations the Ingress rewrites
-`/room-api/roomApi.RoomApi/listenVariable` to `/roomApi.RoomApi/listenVariable`.
-For other controllers, configure the equivalent prefix removal and HTTP/2
-backend support. The chart retains the Traefik h2c Service annotation.
+For single-domain deployments, point the Room API client at the shared
+hostname on port 443. Native gRPC requests keep their method path, such as
+`/roomApi.RoomApi/listenVariable`. The separate `/room-api` route supports
+clients that add this prefix. Both routes require the same API key.
+
+NGINX uses the chart's default rewrite annotations. For Traefik, enable
+the Kubernetes Ingress and CRD providers and install the `traefik.io`
+Middleware CRD before deploying these values.
+
+```yaml
+singleDomain: true
+ingress:
+  enabled: true
+  className: traefik
+  traefikStripPrefix: true
+  tls: true
+  secretName: play-tls
+```
+
+The generated middleware strips the public prefix from `/api`, `/icon`,
+`/room-api` and TypeScript map storage. The Room API Service uses h2c.
+Rust map storage removes its own prefix, so a file stored under
+`map-storage/a.wam` stays distinct from `a.wam`. Keep shared access policies
+in `ingress.annotationsPath` and remove custom prefix-stripping middleware
+before enabling this option.
 
 ## Version numbering and upgrading
 

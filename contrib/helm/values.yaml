@@ -778,10 +778,13 @@ ingress:
   tls: false
   secretName: ""
   pathType: ImplementationSpecific
+  # Single-domain Traefik installations with the traefik.io Middleware CRD.
+  traefikStripPrefix: false
   # Annotations used in multi-domain mode for all routes (and in single-domain mode for "/ws" and "/" route).
   annotationsRoot:
     {}
-  # Annotations used only in single-domain mode for "/api", "/icon" and "/map-storage" paths (that are using the rewritePathSuffix).
+  # Single-domain API, icon, map storage and Room API routes. Rust map storage and
+  # native gRPC methods retain the full path and omit the NGINX rewrite annotations.
   annotationsPath:
     nginx.ingress.kubernetes.io/use-regex: "true"
     nginx.ingress.kubernetes.io/rewrite-target: /$2

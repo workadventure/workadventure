@@ -6,16 +6,26 @@
 {{- $host := ternary .Values.domainName (include "workadventure.roomApiDomainName" .) $single -}}
 {{- $class := ternary $ingress.className (coalesce $play.className $ingress.className) $single -}}
 {{- $tls := or $ingress.tls (and (not $single) $play.tls) -}}
-{{- $annotations := ternary $ingress.annotationsPath $ingress.annotationsRoot $single -}}
-{{- /* NGINX applies its backend protocol to every path on an Ingress. */ -}}
+{{- $routes := list (dict "name" $name "path" "/" "type" "Prefix" "annotations" $ingress.annotationsRoot) -}}
+{{- if $single -}}
+{{- $suffix := ternary "/" $ingress.rewritePathSuffix $ingress.traefikStripPrefix -}}
+{{- $type := ternary "Prefix" $ingress.pathType $ingress.traefikStripPrefix -}}
+{{- $method := ternary "/roomApi[.]RoomApi/" "/roomApi.RoomApi/" (eq (include "workadventure.nginxRegex" .) "true") -}}
+{{- /* NGINX applies rewrites to every path on an Ingress. Native gRPC methods keep their path. */ -}}
+{{- $routes = list
+    (dict "name" $name "path" (printf "/room-api%s" $suffix) "type" $type "annotations" (include "workadventure.pathAnnotations" . | fromYaml))
+    (dict "name" (printf "%s-native" $name) "path" $method "type" "ImplementationSpecific" "annotations" (include "workadventure.preservedPathAnnotations" . | fromYaml)) -}}
+{{- end -}}
+{{- range $route := $routes }}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $name }}
+  name: {{ $route.name }}
   labels:
-    {{- include "workadventure.labels" . | nindent 4 }}
+    {{- include "workadventure.labels" $ | nindent 4 }}
   annotations:
-    {{- merge (dict "nginx.ingress.kubernetes.io/backend-protocol" "GRPC") ($annotations | default dict) | toYaml | nindent 4 }}
+    {{- merge (dict "nginx.ingress.kubernetes.io/backend-protocol" "GRPC") ($route.annotations | default dict) | toYaml | nindent 4 }}
 spec:
   {{- with $class }}
   ingressClassName: {{ . | quote }}
@@ -30,11 +40,12 @@ spec:
     - host: {{ $host | quote }}
       http:
         paths:
-          - path: {{ ternary (printf "/room-api%s" $ingress.rewritePathSuffix) "/" $single | quote }}
-            pathType: {{ ternary $ingress.pathType "Prefix" $single }}
+          - path: {{ $route.path | quote }}
+            pathType: {{ $route.type }}
             backend:
               service:
                 name: {{ $name }}
                 port:
-                  number: {{ .Values.play.roomApiService.port }}
+                  number: {{ $.Values.play.roomApiService.port }}
+{{- end }}
 {{- end }}
