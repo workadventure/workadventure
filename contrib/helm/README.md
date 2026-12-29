@@ -32,6 +32,8 @@ server:
   moderation:
     enabled: true
     existingSecret: play-moderation
+front:
+  enabled: true
 play:
   replicaCount: 2
   autoscaling:
@@ -450,7 +452,7 @@ commonSecretEnv:
 
 ### Serving the assets from a separate "front" container
 
-By default, the `play` container serves the web page, the WebSocket API and all the JS/CSS assets. With `front.enabled=true`,
+By default, the TypeScript `play` container serves the web page, the WebSocket API and all the JS/CSS assets. With `front.enabled=true`,
 the assets are served by a dedicated nginx container on `assets.<domainName>` (or `front.ingress.domainName`). You can then
 upgrade the front alone by changing `front.image.tag`: the `play` pods are not restarted, so nobody is disconnected.
 
@@ -464,4 +466,7 @@ front:
     domainName: "assets.example.com"
 ```
 
-`front.enabled` is not supported in `singleDomain` mode.
+With the TypeScript `play` container, `front.enabled` is not supported in `singleDomain` mode.
+
+The Rust server (`server.enabled=true`) works in both modes and always needs a front, because its image contains none.
+The chart refuses to render without `front.enabled` or an `ASSETS_INTERNAL_URL` in `play.env`.

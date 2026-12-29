@@ -179,10 +179,18 @@ livekit-egress:
 # #########################################################
 # Single server (play/pusher, back and map storage)
 # #########################################################
-# Set play.image to the server image. The play Deployment consumes the back and map-storage
-# configuration and handles both Services. If mapstorage.persistence.enabled is true, it mounts
-# the map claim at /maps and uses Recreate. An explicit play.extraVolumeMounts entry at /maps
-# takes precedence and leaves ownership and rollout strategy to the operator.
+# Set play.image to the server image and front.enabled to true: the server image contains no front.
+# To use another front, set ASSETS_INTERNAL_URL in play.env instead.
+#
+# The play Deployment replaces the back and map-storage workloads. From back and mapstorage it takes
+# env, secretEnv, extraEnvVars, externalConfigMapName, externalSecretName, extraVolumes and
+# extraVolumeMounts. For the same variable, play wins over mapstorage and mapstorage over back, but
+# an empty mapstorage value is ignored. Resources, security contexts and scheduling come from play only.
+#
+# If mapstorage.persistence.enabled is true, it mounts the map claim at /maps and uses Recreate.
+# A persistentVolumeClaim in mapstorage.extraVolumes also selects Recreate. An explicit
+# play.extraVolumeMounts entry at /maps takes precedence over the map claim and leaves ownership and
+# rollout strategy to the operator.
 server:
   enabled: false
   mapStoragePort: 3002
@@ -356,6 +364,7 @@ play:
 # (assets.<domainName> by default) instead of the play container. The front can then be upgraded
 # alone (by changing front.image.tag), without restarting play and dropping everybody's connection.
 # In singleDomain mode this requires server.enabled. The Rust server proxies the private front Service.
+# With server.enabled, the front is required unless ASSETS_INTERNAL_URL points to another one.
 front:
   enabled: false
   replicaCount: 1

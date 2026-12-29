@@ -1,9 +1,19 @@
+{{- if .Values.server.enabled -}}
+{{- include "workadventure.requireFrontSource" . -}}
+{{- end -}}
+{{- $extraVolumes := include "workadventure.playPodEntries" (dict "context" . "field" "extraVolumes" "key" "name") | fromYamlArray -}}
+{{- $extraVolumeMounts := include "workadventure.playPodEntries" (dict "context" . "field" "extraVolumeMounts" "key" "mountPath") | fromYamlArray -}}
 {{- $mountMaps := and .Values.server.enabled .Values.mapstorage.persistence.enabled -}}
-{{- if and $mountMaps (kindIs "slice" .Values.play.extraVolumeMounts) -}}
-{{- range .Values.play.extraVolumeMounts -}}
+{{- range $extraVolumeMounts -}}
 {{- if eq .mountPath "/maps" -}}
 {{- $mountMaps = false -}}
 {{- end -}}
+{{- end -}}
+{{- /* Like the map-storage Deployment, never run two pods on its claim. */ -}}
+{{- $recreate := or $mountMaps .Values.server.moderation.enabled -}}
+{{- if .Values.server.enabled -}}
+{{- range include "common.tplvalues.render" (dict "value" .Values.mapstorage.extraVolumes "context" $) | fromYamlArray -}}
+{{- $recreate = or $recreate (hasKey . "persistentVolumeClaim") -}}
 {{- end -}}
 {{- end -}}
 apiVersion: apps/v1
@@ -20,7 +30,7 @@ spec:
   {{- if .Values.server.moderation.routeRooms }}
   serviceName: {{ include "workadventure.fullname" . }}-moderation
   podManagementPolicy: Parallel
-  {{- else if or $mountMaps .Values.server.moderation.enabled }}
+  {{- else if $recreate }}
   strategy:
     type: Recreate
   {{- end }}
@@ -199,29 +209,29 @@ spec:
           readinessProbe:
             httpGet:
               # /ready waits for the index.html template of the front container
-              path: {{ if .Values.front.enabled }}/ready{{ else }}/ping{{ end }}
+              path: {{ if or .Values.front.enabled .Values.server.enabled }}/ready{{ else }}/ping{{ end }}
               port: http
           resources:
             {{- toYaml .Values.play.resources | nindent 12 }}
-          {{- if or $mountMaps .Values.play.extraVolumeMounts }}
+          {{- if or $mountMaps $extraVolumeMounts }}
           volumeMounts:
             {{- if $mountMaps }}
             - name: mapstorage
               mountPath: /maps
             {{- end }}
-            {{- with .Values.play.extraVolumeMounts }}
-            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- with $extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
-      {{- if or $mountMaps .Values.play.extraVolumes }}
+      {{- if or $mountMaps $extraVolumes }}
       volumes:
         {{- if $mountMaps }}
         - name: mapstorage
           persistentVolumeClaim:
             claimName: {{ include "workadventure.fullname" . }}-mapstorage
         {{- end }}
-        {{- with .Values.play.extraVolumes }}
-        {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
+        {{- with $extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- end }}
       {{- with .Values.play.nodeSelector }}
