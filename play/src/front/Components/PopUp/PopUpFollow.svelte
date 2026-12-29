@@ -5,12 +5,6 @@
     import Button from "../UI/Button.svelte";
     import PopUpContainer from "./PopUpContainer.svelte";
 
-    interface Props {
-        onclose?: () => void;
-    }
-
-    const { onclose }: Props = $props();
-
     function name(userId: number): string {
         const gameScene = gameManager.getCurrentGameScene();
         const user = gameScene.MapPlayersByKey.get(userId);
@@ -20,29 +14,22 @@
     function acceptFollowRequest() {
         const gameScene = gameManager.getCurrentGameScene();
         gameScene.CurrentPlayer.startFollowing();
-        closeBanner();
     }
 
     function abortEnding() {
         followStateStore.set("active");
-        closeBanner();
     }
 
     function reset() {
         const gameScene = gameManager.getCurrentGameScene();
         gameScene.connection?.emitFollowAbort();
         followUsersStore.stopFollowing();
-        closeBanner();
     }
 
     function onKeyDown(e: KeyboardEvent) {
         if (e.key === "Escape") {
             reset();
         }
-    }
-
-    function closeBanner() {
-        onclose?.();
     }
 
     let showButtons = $derived(
@@ -174,40 +161,11 @@
         {/if}
 
         {#if $followStateStore === "active" || $followStateStore === "ending"}
-            {#if $followRoleStore === "follower"}
-                <Button
-                    variant="danger"
-                    size="sm"
-                    class="w-full"
-                    onclick={(event) => {
-                        event.preventDefault();
-                        reset();
-                    }}
-                    >{$LL.actionbar.help.unfollow.title()}
-                </Button>
-            {:else if $followUsersStore.length === 1}
-                <Button
-                    variant="danger"
-                    size="sm"
-                    class="w-full"
-                    onclick={(event) => {
-                        event.preventDefault();
-                        reset();
-                    }}
-                    >{$LL.actionbar.help.unfollow.title()}
-                </Button>
-            {:else if $followUsersStore.length > 2}
-                <Button
-                    variant="danger"
-                    size="sm"
-                    class="w-full"
-                    onclick={(event) => {
-                        event.preventDefault();
-                        reset();
-                    }}
-                    >{$LL.actionbar.cancel()}
-                </Button>
-            {/if}
+            <Button variant="danger" size="sm" class="w-full" onclick={reset}>
+                {$followRoleStore === "leader" && !$followUsersStore.length
+                    ? $LL.actionbar.cancel()
+                    : $LL.actionbar.help.unfollow.title()}
+            </Button>
         {/if}
     {/snippet}
 </PopUpContainer>

@@ -14,13 +14,19 @@ vi.mock("../../../../src/front/Connection/LocalUserStore", () => ({
     localUserStore: { getIgnoreFollowRequests: () => false },
 }));
 vi.mock("../../../../src/front/Api/IframeListener", () => ({
-    iframeListener: { registerAnswerer: vi.fn(), unregisterAnswerer: vi.fn(), sendUnfollowedEvent: vi.fn() },
+    iframeListener: {
+        registerAnswerer: vi.fn(),
+        unregisterAnswerer: vi.fn(),
+        sendFollowedEvent: vi.fn(),
+        sendUnfollowedEvent: vi.fn(),
+    },
 }));
 
 const connection = {
     followRequestMessageStream: new Subject<{ leader: number; forceFollow?: boolean }>(),
     followConfirmationMessageStream: new Subject(),
     followAbortMessageStream: new Subject<{ leader: number; follower: number }>(),
+    emitFollowRequest: vi.fn(),
     emitFollowConfirmation: vi.fn(),
     emitFollowAbort: vi.fn(),
     getUserId: () => 1,
@@ -28,7 +34,7 @@ const connection = {
 let manager: FollowManager;
 const groups = new ConversationGroupEvents((members) => manager.onGroupMembersChanged(members));
 
-function invite() {
+function joinGroup() {
     manager = new FollowManager(
         connection as unknown as RoomConnection,
         {
@@ -36,6 +42,10 @@ function invite() {
         } as unknown as RemotePlayersRepository,
     );
     groups.receive({ type: "GroupUsersUpdatedEvent", event: { groupId: 7, userIds: [1, 2, 3] } }, 1);
+}
+
+function invite() {
+    joinGroup();
     connection.followRequestMessageStream.next({ leader: 2 });
     expect(popupStore.hasPopup("popupFollow")).toBe(true);
 }
@@ -44,6 +54,44 @@ describe("follow invitations", () => {
     afterEach(() => {
         groups.reset();
         manager.close();
+    });
+
+    it("stops waiting once the original invitees decline or leave, even if a new player joins", () => {
+        joinGroup();
+        expect(manager.inviteGroup()).toBe(true);
+        connection.followAbortMessageStream.next({ leader: 1, follower: 2 });
+        expect(get(followStateStore)).toBe("active");
+        groups.receive({ type: "GroupUsersUpdatedEvent", event: { groupId: 7, userIds: [1, 2, 4] } }, 1);
+        expect(get(followStateStore)).toBe("off");
+        expect(popupStore.hasPopup("popupFollow")).toBe(false);
+    });
+
+    it("waits for the other invitee when the first confirmed follower stops", () => {
+        joinGroup();
+        manager.inviteGroup();
+        connection.followConfirmationMessageStream.next({ leader: 1, follower: 2 });
+        connection.followAbortMessageStream.next({ leader: 1, follower: 2 });
+        expect(get(followStateStore)).toBe("active");
+        expect(get(followUsersStore)).toEqual([]);
+        connection.followAbortMessageStream.next({ leader: 1, follower: 3 });
+        expect(get(followStateStore)).toBe("off");
+    });
+
+    it("does not carry cancelled invitations into a later scripted follow", () => {
+        joinGroup();
+        manager.inviteGroup();
+        followUsersStore.stopFollowing();
+        connection.followConfirmationMessageStream.next({ leader: 1, follower: 2 });
+        connection.followAbortMessageStream.next({ leader: 1, follower: 2 });
+        expect(get(followStateStore)).toBe("off");
+    });
+
+    it("cannot start waiting for players in someone else's bubble", () => {
+        joinGroup();
+        groups.receive({ type: "DeleteGroupEvent", groupId: 7 });
+        groups.receive({ type: "GroupUsersUpdatedEvent", event: { groupId: 9, userIds: [2, 3] } }, 1);
+        expect(manager.inviteGroup()).toBe(false);
+        expect(get(followStateStore)).toBe("off");
     });
 
     it.each([

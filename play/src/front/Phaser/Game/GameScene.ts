@@ -4539,6 +4539,10 @@ ${escapedMessage}
         }
     }
 
+    public sendFollowRequest(): void {
+        if (this.followManager?.inviteGroup()) analyticsClient.trackAdminEvent("user.follow_requested");
+    }
+
     private isInCurrentBubble(userId: number): boolean {
         if (this.groupEvents.currentGroupId === undefined) return false;
         return this.groups.get(this.groupEvents.currentGroupId)?.containsUserId(userId) ?? false;

@@ -1,9 +1,8 @@
 <script lang="ts">
-    import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import FollowIcon from "../../Icons/FollowIcon.svelte";
     import ActionBarButton from "../ActionBarButton.svelte";
-    import { followRoleStore, followStateStore, followUsersStore } from "../../../Stores/FollowStore";
+    import { followStateStore, followUsersStore } from "../../../Stores/FollowStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { openedMenuStore } from "../../../Stores/MenuStore";
@@ -11,10 +10,7 @@
     function followClick() {
         switch ($followStateStore) {
             case "off":
-                analyticsClient.trackAdminEvent("user.follow_requested");
-                gameManager.getCurrentGameScene().connection?.emitFollowRequest();
-                followRoleStore.set("leader");
-                followStateStore.set("active");
+                gameManager.getCurrentGameScene().sendFollowRequest();
                 break;
             case "requesting":
             case "active":

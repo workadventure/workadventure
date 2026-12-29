@@ -9,6 +9,8 @@ import type { RemotePlayersRepository } from "./RemotePlayersRepository";
 
 export class FollowManager {
     private subscriptions: Subscription[] = [];
+    private members: readonly number[] = [];
+    private pending = new Set<number>();
 
     constructor(
         private connection: RoomConnection,
@@ -31,6 +33,9 @@ export class FollowManager {
 
         this.subscriptions.push(
             this.connection.followConfirmationMessageStream.subscribe((followConfirmationMessage) => {
+                // Scripted follows can start after a manual invitation was cancelled.
+                if (get(followStateStore) === "off") this.pending.clear();
+                this.pending.delete(followConfirmationMessage.follower);
                 followUsersStore.addFollower(followConfirmationMessage.follower);
                 const remoteFollower = this.remotePlayersRepository
                     .getPlayers()
@@ -61,8 +66,11 @@ export class FollowManager {
                     followUsersStore.stopFollowing();
                 } else {
                     if (followAbortMessage.leader !== this.connection.getUserId()) return;
-                    const wasFollowing = get(followUsersStore).includes(followAbortMessage.follower);
-                    followUsersStore.removeFollower(followAbortMessage.follower);
+                    const { follower } = followAbortMessage;
+                    this.pending.delete(follower);
+                    const wasFollowing = get(followUsersStore).includes(follower);
+                    if (wasFollowing) followUsersStore.removeFollower(follower);
+                    this.stopIfNobodyRemains();
                     if (!wasFollowing) return;
                     const remoteFollower = this.remotePlayersRepository.getPlayers().get(followAbortMessage.follower);
                     if (remoteFollower) {
@@ -92,10 +100,35 @@ export class FollowManager {
         });
     }
 
+    public inviteGroup(): boolean {
+        if (get(followStateStore) !== "off") return false;
+        const leader = this.connection.getUserId();
+        if (!this.members.includes(leader)) return false;
+        this.pending = new Set(this.members.filter((member) => member !== leader));
+        if (!this.pending.size) return false;
+        this.connection.emitFollowRequest();
+        followRoleStore.set("leader");
+        followStateStore.set("active");
+        return true;
+    }
+
     public onGroupMembersChanged(members: readonly number[]): void {
-        // Confirmed follows can survive a temporary loss of proximity audio.
-        if (get(followStateStore) !== "requesting" || get(followRoleStore) !== "follower") return;
-        if (!members.includes(get(followUsersStore)[0])) followUsersStore.stopFollowing();
+        this.members = members;
+        if (get(followRoleStore) === "leader") {
+            // Players who join after the request never received an invitation.
+            for (const id of this.pending) {
+                if (!members.includes(id)) this.pending.delete(id);
+            }
+            this.stopIfNobodyRemains();
+        } else if (get(followStateStore) === "requesting" && !members.includes(get(followUsersStore)[0])) {
+            followUsersStore.stopFollowing();
+        }
+    }
+
+    private stopIfNobodyRemains(): void {
+        if (get(followStateStore) === "active" && !this.pending.size && !get(followUsersStore).length) {
+            followUsersStore.stopFollowing();
+        }
     }
 
     public close() {
