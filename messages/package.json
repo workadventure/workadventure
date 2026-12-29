@@ -7,7 +7,7 @@
     "proto-all": "npm run ts-proto",
     "proto:watch": "npm run proto-all; npm run proto:watch-files",
     "proto:watch-files": "chokidar 'protos/*.proto' -c 'npm run proto-all'",
-    "tag-version": "sed -i \"s/apiVersionHash = \\\".*\\\"/apiVersionHash = \\\"$(sha1sum protos/messages.proto ../libs/messages/src/JsonMessages/* | sha1sum | cut -c1-8)\\\"/g\" ../libs/messages/src/JsonMessages/ApiVersion.ts",
+    "tag-version": "sh api-version.sh --write",
     "precommit": "lint-staged",
     "pretty": "prettier --write '../libs/messages/src/JsonMessages/**/*.ts'"
   },
