@@ -107,14 +107,20 @@ pub(crate) fn recording_webhook(
 ) -> Result<EgressChange, axum::http::StatusCode> {
     use axum::http::StatusCode;
     use dashmap::mapref::entry::Entry;
+    use livekit_api::webhooks::WebhookError;
 
     let index = (key.to_owned(), session_id.to_owned());
     let Some(lk) = app.recording_webhooks.get(&index).map(|entry| entry.livekit.clone()) else {
         return Ok(EgressChange::Ignored);
     };
     let event = livekit::verify_webhook(&lk, auth, body).map_err(|error| {
-        tracing::warn!(error, "egress webhook refused");
-        if error == "invalid body" { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }
+        tracing::warn!(%error, "egress webhook refused");
+        match error {
+            WebhookError::InvalidData(_) => StatusCode::BAD_REQUEST,
+            WebhookError::InvalidAuth(_) | WebhookError::InvalidSignature | WebhookError::InvalidBase64(_) => {
+                StatusCode::UNAUTHORIZED
+            }
+        }
     })?;
     let ended = match event["event"].as_str() {
         Some("egress_started") => false,

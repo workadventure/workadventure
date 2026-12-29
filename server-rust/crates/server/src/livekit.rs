@@ -11,7 +11,7 @@ use std::time::Duration;
 use livekit_api::access_token::{AccessToken, TokenVerifier, VideoGrants};
 use livekit_api::services::egress::{EgressClient, EgressListFilter, EgressListOptions, TrackEgressOutput};
 use livekit_api::services::room::{CreateRoomOptions, RoomClient};
-use livekit_api::webhooks::WebhookReceiver;
+use livekit_api::webhooks::{WebhookError, WebhookReceiver};
 use livekit_protocol as proto;
 use prost::Message;
 use serde_json::{Value, json};
@@ -311,13 +311,12 @@ pub fn field<'a>(v: &'a Value, camel: &str, snake: &str) -> &'a Value {
 
 /// WebhookReceiver.receive (the SDK's): a token of our key, signed with our secret, over the exact body. The
 /// event as JSON (protojson: camelCase, 64-bit numbers as strings).
-pub fn verify_webhook(lk: &Livekit, authorization: &str, body: &[u8]) -> Result<Value, String> {
+pub fn verify_webhook(lk: &Livekit, authorization: &str, body: &[u8]) -> Result<Value, WebhookError> {
     let token = authorization.trim_start_matches("Bearer ").trim();
-    let body = std::str::from_utf8(body).map_err(|_| "invalid body".to_owned())?;
-    let event = WebhookReceiver::new(TokenVerifier::with_api_key(&lk.key, &lk.secret))
-        .receive(body, token)
-        .map_err(|e| e.to_string())?;
-    serde_json::to_value(event).map_err(|e| e.to_string())
+    // LiveKit signs UTF-8 JSON, so other bytes cannot match a checksum of its own.
+    let body = std::str::from_utf8(body).map_err(|_| WebhookError::InvalidSignature)?;
+    let event = WebhookReceiver::new(TokenVerifier::with_api_key(&lk.key, &lk.secret)).receive(body, token)?;
+    Ok(serde_json::to_value(event)?)
 }
 
 /// getLivekitRoomName: the space name, or its SHA-256 when it is longer than LiveKit allows.
