@@ -1167,3 +1167,30 @@ scenarios passed. A Node WebSocket client compared the complete announcement
 on two Rust processes and observed one capacity warning on each. The same
 run verified private listener isolation, remote kicks and the account-only
 fallback after a replica stopped.
+
+### Administrative events and room snapshots across replicas
+
+The two-server fixtures exposed missing remote room counts, global script
+events and external module messages. The refresh check initially used an
+unsupported local map path. With an Admin map fixture, both copies of the
+requested room now refresh while the neighboring room stays unchanged.
+The first implementation also misclassified a local mailbox timeout as a
+peer failure. The HTTP handler now owns the targeted request deadline.
+
+A remote run passed 786 default server tests and the 28 deferred service
+tests. After restoring the external module JSON error response, 36 bot
+scenarios and 14 observability tests passed. Clippy flagged an unnecessary
+reference during credential comparison, which was removed.
+
+A Node client then exercised four WebSockets on two Rust processes using
+a fixture Admin and the shared protobuf definitions. With three configured
+replicas and only two DNS addresses, the original strict membership check
+omitted remote counts. With the final binary both available replicas
+contributed counts and every socket received one global event. The IP
+preview still failed closed. With complete membership, only the remote
+recipient received the module payload and only the specified room refreshed.
+Helm rendering covered all eight combinations of relay permissions. This
+exercise did not contact production services or deploy to Kubernetes.
+
+After the discovery change, formatting, Clippy with warnings denied, 11 peer
+tests and 36 administration and announcement scenarios passed on the VM.

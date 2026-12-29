@@ -400,7 +400,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, pre-encoded room slugs, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
 | `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | JSON and URL-encoded forms support repeated texture fields. A non-object JSON body returns one root error. Invalid fields return individual errors. Anonymous sessions with valid input return 204 without forwarding. Admin refusals retain their status and public error fields. The Sentry fixture checks that private values are omitted. | parcours SaaS |
 | `GET /local-script` | script localhost | `validé` | `local_script_requires_one_script_url`, `local_script_requires_http_or_https_scheme` and production HTTP requests with localhost, subdomains, remote, empty and file URLs | Local scripts require HTTP or HTTPS. | — |
-| `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `validé` | `variables.spec.ts` queries the endpoint with Authorization after the map changes. | A room that does not answer within one second is omitted. | — |
+| `GET /rooms` | utilisateurs par room (`ADMIN_API_TOKEN`, en-tête `admin-token` ou `Authorization`) | `validé` | `variables.spec.ts` queries the endpoint with Authorization after the map changes. | The one-second snapshot sums sessions by URL across responsive replicas. | — |
 | `POST /global/event` | Broadcast to all rooms without a sender | `validé` | `scripting_events`, `global_admin_events_preserve_null_and_report_invalid_names`, `global_admin_requests_share_one_deadline_across_full_room_mailboxes` | The server distinguishes JSON null from omitted data. Each broadcast gives all rooms one shared second to accept the event. A full queue does not delay delivery to other rooms. | — |
 | `POST /room/refresh`, `POST /message`, `POST /external-module/event` | appels entrants de l'admin | `partiel` | `admin_refresh` covers the first refresh version, multi-room capacity warnings, target validation and recipient isolation across tabs. | An invalid target rejects the whole message before dispatch. | parcours SaaS |
 | `WS /ws/admin/rooms` (`ADMIN_SOCKETS_TOKEN`) | écoute admin : `listen` (présents puis arrivées et départs), `banned` par monde, refus 1008 | `validé` (isolated WebSocket) | `admin_refresh::admin_socket_` and `the_admin_socket_watches_rooms_and_bans_from_a_whole_world` | Repeated subscriptions refresh the snapshot. Invalid commands close with 1007, refused access with 1008, lost rooms with 1011 and queue overflow with 1013. | parcours SaaS |
@@ -749,8 +749,8 @@ a trusted private network with encrypted transport between hosts.
   The chart supplies `SERVER_MODERATION_SERVICE`, `SERVER_MODERATION_POD_IP` and
   `SERVER_MODERATION_REPLICAS` instead of the static peer list. The listener binds
   to the pod address. Each lookup resolves the headless service, deduplicates
-  addresses in the pod's primary IP family, requires the expected count and
-  the caller's own IP, then contacts every other address.
+  addresses in the pod's primary IP family and checks for the caller's own IP.
+  IP moderation and targeted writes require the expected membership count.
 
 Both preview and submission independently collect replies in parallel within a
 single one-second deadline. An inbound request reads only that server's rooms, so peers
@@ -784,6 +784,35 @@ may already have received the message. In-game delivery logs peer failures.
 Neither path retries. The one-second peer deadline includes discovery.
 Inactive rooms accept delivery as a no-op. These operations share the
 private network and membership requirements described above.
+
+### Administrative events and room counts across replicas
+
+The private read credential enables room snapshots. `GET /rooms` sums sessions
+for each exact URL because Rust can host one URL on several replicas. The
+TypeScript split backend assumes one owner per URL. Discovery and requests
+share one second. A remote server allows 750 ms for occupancy replies to leave
+time for transport. A missing reply omits only that room or peer. Counts
+during failures can therefore understate occupancy.
+
+For counts and global events, a DNS answer with fewer pods than expected
+still permits delivery to the available peers. Missing self or extra pods
+invalidate discovery for every operation. A partial roster never authorizes
+an IP decision.
+
+Set a distinct `SERVER_ADMIN_EVENT_TOKEN` on every replica for these writes.
+The origin validates the HTTP request and calls each peer once. Receiving
+servers deliver locally without creating rooms or forwarding the request.
+
+| HTTP request | Private RoomManager method | Delivery and failure behavior |
+|---|---|---|
+| `POST /global/event` | `dispatchGlobalEvent` | Ready rooms receive the script event with no sender. HTTP 200 on partial delivery, with a warning in the logs. |
+| `POST /room/refresh` | `sendRefreshRoomPrompt` | Reload the exact room on each replica. A rejected relay returns HTTP 503. |
+| `POST /external-module/event` | `dispatchExternalModuleMessage` | Deliver the JSON value to every matching recipient tab in the exact room. A rejected relay returns HTTP 500 with a sanitized JSON cause. |
+
+A targeted HTTP timeout returns 503. Enqueued messages may already be visible.
+The relay does not retry or roll back. The global and external event tests in
+`tests/bots/admin_refresh.rs` cover absent and null values, nested JSON, other
+tabs, unrelated rooms and credential rejection.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
