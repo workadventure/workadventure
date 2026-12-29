@@ -1380,6 +1380,14 @@ They never select a different tenant's storage directory. Private networks requi
 `STORE_VARIABLES_FOR_LOCAL_MAPS`. The 50 MiB limit applies while streaming, even without
 a content length. Admin metatags take precedence over the Tiled preview. ZIP-generated WAMs and local room picker
 links encode physical names such as `Café + #1%20.tmj` so the browser opens the original file.
+The public map list and room picker skip symbolic links beneath the disk
+mount, private tenant paths, staging files and names that cannot round-trip
+through a URL. A nested directory named `office/private` stays public.
+The room picker marks one current room. It prefers the exact URL, then
+matches same-origin local WAM paths by decoding each segment once. A query
+or fragment does not hide the selection. Encoded slashes and double-encoded
+punctuation cannot select a different file. See `MapList.test.ts`.
+
 The exit editor prefers an exact room URL. If a saved local exit uses a raw file name,
 it also checks the encoded path to select the destination and load its start areas.
 Opening the editor preserves the stored URL. See `ExitPropertyEditor.test.ts`.
