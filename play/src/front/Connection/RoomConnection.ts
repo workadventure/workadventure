@@ -1649,13 +1649,14 @@ export class RoomConnection implements RoomConnection {
         });
     }
 
-    public async queryJitsiJwtToken(jitsiRoom: string): Promise<JitsiJwtAnswer> {
-        const answer = await this.query({
-            $case: "jitsiJwtQuery",
-            jitsiJwtQuery: {
-                jitsiRoom,
+    public async queryJitsiJwtToken(jitsiRoom: string, signal?: AbortSignal): Promise<JitsiJwtAnswer> {
+        const answer = await this.query(
+            {
+                $case: "jitsiJwtQuery",
+                jitsiJwtQuery: { jitsiRoom },
             },
-        });
+            { signal },
+        );
         if (answer.$case !== "jitsiJwtAnswer") {
             throw new Error("Unexpected answer");
         }

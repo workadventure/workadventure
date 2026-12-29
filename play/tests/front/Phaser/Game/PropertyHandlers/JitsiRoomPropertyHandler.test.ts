@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JitsiRoomPropertyData } from "@workadventure/map-editor";
 import type { GameScene } from "../../../../../src/front/Phaser/Game/GameScene";
 
-const { env, openCoWebsites, FakeJitsiCoWebsite } = vi.hoisted(() => {
+const { trackAdminEvent, env, openCoWebsites, FakeJitsiCoWebsite } = vi.hoisted(() => {
     class FakeJitsiCoWebsite {
         constructor(
             public readonly url: URL,
@@ -11,7 +11,12 @@ const { env, openCoWebsites, FakeJitsiCoWebsite } = vi.hoisted(() => {
             public readonly roomName: string,
         ) {}
     }
-    return { env: { privateMode: false }, openCoWebsites: [] as unknown[], FakeJitsiCoWebsite };
+    return {
+        trackAdminEvent: vi.fn(),
+        env: { privateMode: false },
+        openCoWebsites: [] as unknown[],
+        FakeJitsiCoWebsite,
+    };
 });
 
 vi.mock("../../../../../src/front/WebRtc/CoWebsite/JitsiCoWebsite", () => ({ JitsiCoWebsite: FakeJitsiCoWebsite }));
@@ -36,7 +41,7 @@ vi.mock("../../../../../src/front/Enum/EnvironmentVariable", () => ({
 vi.mock("../../../../../src/front/Stores/MediaStore", () => ({ inJitsiStore: { set: vi.fn() } }));
 vi.mock("../../../../../src/front/Stores/PopupStore", () => ({ popupStore: { removePopup: vi.fn() } }));
 vi.mock("../../../../../src/front/Administration/AnalyticsClient", () => ({
-    analyticsClient: { trackAdminEvent: vi.fn() },
+    analyticsClient: { trackAdminEvent },
 }));
 vi.mock("../../../../../src/front/WebRtc/JitsiMeetingAnalytics", () => ({
     jitsiMeetingStarted: vi.fn(),
@@ -45,10 +50,14 @@ vi.mock("../../../../../src/front/WebRtc/JitsiMeetingAnalytics", () => ({
 vi.mock("../../../../../src/front/Phaser/Game/GameManager", () => ({
     gameManager: { getPlayerName: () => "Alice" },
 }));
-vi.mock("../../../../../src/front/Connection/LocalUserStore", () => ({ localUserStore: {} }));
+vi.mock("../../../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { getForceCowebsiteTrigger: () => false },
+}));
 vi.mock("../../../../../src/front/Touch/TouchScreenManager", () => ({ touchScreenManager: {} }));
 vi.mock("../../../../../src/front/Components/PopUp/PopUpJitsi.svelte", () => ({ default: {} }));
 
+import { inJitsiStore } from "../../../../../src/front/Stores/MediaStore";
+import { jitsiMeetingStarted } from "../../../../../src/front/WebRtc/JitsiMeetingAnalytics";
 import { JitsiRoomPropertyHandler } from "../../../../../src/front/Phaser/Game/PropertyHandlers/JitsiRoomPropertyHandler";
 
 function aJitsiProperty(overrides: Partial<JitsiRoomPropertyData> = {}): JitsiRoomPropertyData {
@@ -118,5 +127,74 @@ describe("JitsiRoomPropertyHandler.activate", () => {
         expect(openCoWebsites).toHaveLength(1);
         expect(queryJitsiJwtToken).toHaveBeenCalledTimes(1);
         env.privateMode = false;
+    });
+});
+
+describe("private Jitsi joins", () => {
+    afterEach(() => {
+        env.privateMode = false;
+    });
+
+    function setup() {
+        vi.clearAllMocks();
+        openCoWebsites.length = 0;
+        env.privateMode = true;
+        const pending: Array<() => void> = [];
+        const queryJitsiJwtToken = vi.fn(
+            (room: string, _signal?: AbortSignal) =>
+                new Promise<{ jwt: string; url: string }>((resolve) => {
+                    pending.push(() => resolve({ jwt: room, url: "httpmeet.example.org:8443/team/" }));
+                }),
+        );
+        const handler = new JitsiRoomPropertyHandler({
+            ...scene,
+            connection: { queryJitsiJwtToken },
+        } as unknown as GameScene);
+        return { handler, pending, queryJitsiJwtToken };
+    }
+
+    it("ignores a token arriving after the player leaves an area", async () => {
+        const { handler, pending, queryJitsiJwtToken } = setup();
+        handler.onEnter(aJitsiProperty());
+        handler.onLeave();
+        pending[0]();
+        await Promise.resolve();
+        expect(openCoWebsites).toHaveLength(0);
+        expect(inJitsiStore.set).not.toHaveBeenCalledWith(true);
+        expect(jitsiMeetingStarted).not.toHaveBeenCalled();
+        expect(trackAdminEvent).not.toHaveBeenCalled();
+        expect(queryJitsiJwtToken.mock.calls[0][1]?.aborted).toBe(true);
+    });
+
+    it("allows the same room to reopen without accepting a cancelled reply", async () => {
+        const { handler, pending, queryJitsiJwtToken } = setup();
+        const property = aJitsiProperty();
+        handler.activate(property);
+        handler.cancelPendingJoin();
+        handler.activate(property);
+        pending[0]();
+        await Promise.resolve();
+        handler.activate(property);
+        expect(openCoWebsites).toHaveLength(0);
+        expect(queryJitsiJwtToken).toHaveBeenCalledTimes(2);
+        pending[1]();
+        await Promise.resolve();
+        expect(openCoWebsites).toHaveLength(1);
+    });
+
+    it("keeps only the latest meeting when an area reply follows an entity reply", async () => {
+        const { handler, pending } = setup();
+        handler.onEnter(aJitsiProperty({ roomName: "first", noPrefix: true }));
+        handler.activate(aJitsiProperty({ roomName: "second", noPrefix: true }));
+        pending[1]();
+        await Promise.resolve();
+        pending[0]();
+        await Promise.resolve();
+        expect(openCoWebsites).toHaveLength(1);
+        const meeting = openCoWebsites[0] as InstanceType<typeof FakeJitsiCoWebsite>;
+        expect(meeting.roomName).toBe("second");
+        expect(meeting.url.href).toBe("https://httpmeet.example.org:8443/team/");
+        expect(jitsiMeetingStarted).toHaveBeenCalledTimes(1);
+        expect(trackAdminEvent).toHaveBeenCalledTimes(1);
     });
 });

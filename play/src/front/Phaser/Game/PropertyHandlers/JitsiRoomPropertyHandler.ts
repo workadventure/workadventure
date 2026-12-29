@@ -18,41 +18,50 @@ import type { GameScene } from "../GameScene";
 import type { AreaPropertyHandler } from "./AreaPropertyHandler";
 import type { EntityPropertyHandler } from "./EntityPropertyHandler";
 
+type Meeting = Omit<JitsiRoomPropertyData, "type" | "id"> & { jitsiInterfaceConfig?: object };
+
 export class JitsiRoomPropertyHandler
     implements AreaPropertyHandler<JitsiRoomPropertyData>, EntityPropertyHandler<JitsiRoomPropertyData>
 {
-    /** The room an entity is joining. In private mode, its meeting only shows up once a token was fetched. */
-    private joiningRoomName: string | undefined;
+    private pending?: { roomName: string; controller: AbortController };
 
     constructor(private readonly scene: GameScene) {}
 
     /** An entity was activated: the click is the trigger, so the player joins the meeting right away. */
     public activate(property: JitsiRoomPropertyData): void {
-        const roomName = this.getRoomName(property);
-        // Activating the entity again must not reload the meeting the player is in, or is joining.
+        this.join(property);
+    }
+
+    private join(property: Meeting): void {
+        const roomName = Jitsi.slugifyJitsiRoomName(property.roomName, this.scene.roomUrl, property.noPrefix);
         if (
-            roomName === this.joiningRoomName ||
+            roomName === this.pending?.roomName ||
             get(coWebsites).some((coWebsite) => coWebsite instanceof JitsiCoWebsite && coWebsite.roomName === roomName)
         ) {
+            popupStore.removePopup("jitsi");
             return;
         }
-        // There is one Jitsi meeting at a time.
         this.closeMeetings();
-        this.joiningRoomName = roomName;
-        this.openRoom(property)
-            .finally(() => {
-                if (this.joiningRoomName === roomName) {
-                    this.joiningRoomName = undefined;
+        const controller = new AbortController();
+        this.pending = { roomName, controller };
+        this.openRoom(property, roomName, controller.signal)
+            .catch((error) => {
+                if (!controller.signal.aborted) {
+                    console.error(error);
                 }
             })
-            .catch((e) => console.error(e));
+            .finally(() => {
+                if (this.pending?.controller === controller) {
+                    this.pending = undefined;
+                }
+            });
     }
 
     public canActivate(): boolean {
         return true;
     }
 
-    public onEnter(property: JitsiRoomPropertyData): void {
+    public onEnter(property: Meeting): void {
         if (localUserStore.getForceCowebsiteTrigger() || property.trigger === ON_ACTION_TRIGGER_BUTTON) {
             popupStore.addPopup(
                 JitsiPopup,
@@ -63,14 +72,14 @@ export class JitsiRoomPropertyHandler
                             ? get(LL).trigger.mobile.jitsiRoom()
                             : get(LL).trigger.jitsiRoom()),
                     click: () => {
-                        this.openRoom(property).catch((e) => console.error(e));
+                        this.join(property);
                     },
                     userInputManager: this.scene.userInputManager,
                 },
                 "jitsi",
             );
         } else {
-            this.openRoom(property).catch((e) => console.error(e));
+            this.join(property);
         }
     }
 
@@ -79,18 +88,19 @@ export class JitsiRoomPropertyHandler
         this.closeMeetings();
     }
 
+    public cancelPendingJoin(): void {
+        this.pending?.controller.abort();
+        this.pending = undefined;
+    }
+
     private closeMeetings(): void {
+        this.cancelPendingJoin();
         coWebsites.keepOnly((coWebsite) => !(coWebsite instanceof JitsiCoWebsite));
         inJitsiStore.set(false);
         jitsiMeetingEnded();
     }
 
-    private getRoomName(property: JitsiRoomPropertyData): string {
-        return Jitsi.slugifyJitsiRoomName(property.roomName, this.scene.roomUrl, property.noPrefix);
-    }
-
-    private async openRoom(property: JitsiRoomPropertyData): Promise<void> {
-        const roomName = this.getRoomName(property);
+    private async openRoom(property: Meeting, roomName: string, signal: AbortSignal): Promise<void> {
         let jitsiUrl = property.jitsiUrl;
 
         let jwt: string | undefined;
@@ -99,7 +109,10 @@ export class JitsiRoomPropertyHandler
                 console.info("Cannot connect to Jitsi. No connection to Pusher server.");
                 return;
             }
-            const answer = await this.scene.connection.queryJitsiJwtToken(roomName);
+            const answer = await this.scene.connection.queryJitsiJwtToken(roomName, signal);
+            if (signal.aborted) {
+                return;
+            }
             jwt = answer.jwt;
             jitsiUrl = answer.url;
         }
@@ -133,7 +146,7 @@ export class JitsiRoomPropertyHandler
                 gameManager.getPlayerName() ?? "unknown",
                 jwt,
                 property.jitsiRoomConfig,
-                undefined,
+                property.jitsiInterfaceConfig,
                 property.jitsiRoomAdminTag ?? null,
             ),
         );

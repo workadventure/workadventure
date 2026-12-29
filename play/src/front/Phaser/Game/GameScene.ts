@@ -237,6 +237,7 @@ import { PlayerMovement } from "./PlayerMovement";
 import { PlayersPositionInterpolator } from "./PlayersPositionInterpolator";
 import { DirtyScene } from "./DirtyScene";
 import { computeStartPosition } from "./StartPositionCalculator";
+import { JitsiRoomPropertyHandler } from "./PropertyHandlers/JitsiRoomPropertyHandler";
 import { GameMapPropertiesListener } from "./GameMapPropertiesListener";
 import { ActivatablesManager } from "./ActivatablesManager";
 import type { AddPlayerInterface } from "./AddPlayerInterface";
@@ -395,6 +396,7 @@ export class GameScene extends DirtyScene {
 
     private proximitySpaceManager: ProximitySpaceManager | undefined;
     private scriptingVideoManager: ScriptingVideoManager | undefined;
+    public readonly jitsiRoomHandler = new JitsiRoomPropertyHandler(this);
     private gameMapPropertiesListener: GameMapPropertiesListener | undefined;
     private objectsByType = new Map<string, ITiledMapObject[]>();
     private embeddedWebsiteManager!: EmbeddedWebsiteManager;

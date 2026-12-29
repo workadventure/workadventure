@@ -19,7 +19,6 @@ import { Entity, EntityEvent } from "../../ECS/Entity";
 import { TexturesHelper } from "../../Helpers/TexturesHelper";
 import type { GameScene } from "../GameScene";
 import type { EntityPropertyHandlers } from "../PropertyHandlers/EntityPropertyHandler";
-import { JitsiRoomPropertyHandler } from "../PropertyHandlers/JitsiRoomPropertyHandler";
 import { OpenFilePropertyHandler } from "../PropertyHandlers/OpenFilePropertyHandler";
 import { OpenWebsitePropertyHandler } from "../PropertyHandlers/OpenWebsitePropertyHandler";
 import { PlayAudioPropertyHandler } from "../PropertyHandlers/PlayAudioPropertyHandler";
@@ -89,7 +88,7 @@ export class EntitiesManager extends EventEmitter {
         this.propertyHandlers = {
             openWebsite: new OpenWebsitePropertyHandler(scene),
             openFile: new OpenFilePropertyHandler(scene),
-            jitsiRoomProperty: new JitsiRoomPropertyHandler(scene),
+            jitsiRoomProperty: scene.jitsiRoomHandler,
             playAudio: new PlayAudioPropertyHandler(scene),
         };
         this.activatableEntities = [];
