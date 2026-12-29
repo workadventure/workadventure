@@ -672,7 +672,7 @@ mod tests {
     #[tokio::test]
     async fn admission_sheds_before_upgrade_and_recovers_when_capacity_returns() {
         use tokio_tungstenite::{connect_async, tungstenite::Error};
-        let state = state(&[("MAX_CONNECTIONS", "1")]);
+        let state = state(&[("MAX_CONNECTIONS", "1"), ("CLIENT_DISCONNECTION_RETENTION_MS", "0")]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(axum::serve(listener, crate::router(state.clone())).into_future());
@@ -682,18 +682,26 @@ mod tests {
             assert_eq!(response.status(), 503);
             assert_eq!(response.headers()["retry-after"], "5");
         };
-        let slot = state.room_slots.clone().try_acquire_owned().unwrap();
-        refused().await;
-        drop(slot);
         for (budget, max) in
             [(&state.budgets.outboxes, state.config.outbox_budget), (&state.budgets.resume, state.config.resume_budget)]
         {
             let threshold = (max * 95).div_ceil(100);
-            budget.add(threshold);
+            budget.add(threshold - 1);
+            assert!(!overloaded(&state));
+            budget.add(1);
             refused().await;
             budget.sub(threshold);
         }
-        let (_, response) = connect_async(format!("ws://{address}/ws/room?{BASE}")).await.unwrap();
+        let fresh = format!("ws://{address}/ws/room?{BASE}");
+        let (mut first, _) = connect_async(&fresh).await.unwrap();
+        refused().await;
+        first.close(None).await.unwrap();
+        let released = tokio::time::timeout(std::time::Duration::from_secs(5), state.room_slots.acquire())
+            .await
+            .expect("closing the only session must return its slot")
+            .unwrap();
+        drop(released);
+        let (_second, response) = connect_async(&fresh).await.unwrap();
         assert_eq!(response.status(), 101);
         state.shutdown.send_replace(true);
         refused().await;
