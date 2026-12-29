@@ -182,7 +182,10 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
         tracing::warn!(%error, "could not read a storage file");
         (StatusCode::INTERNAL_SERVER_ERROR, "Could not read the file".to_owned())
     };
-    let write_failed = |_: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the file".to_owned());
+    let write_failed = |error: std::io::Error| {
+        tracing::warn!(%error, "could not write a storage file");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the file".to_owned())
+    };
     let key = object_key(&path);
     let patched = state
         .storage

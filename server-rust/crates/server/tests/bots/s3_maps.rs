@@ -54,6 +54,9 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
         return (StatusCode::BAD_REQUEST, "<Error><Code>KeyTooLongError</Code></Error>").into_response();
     }
     match method {
+        Method::PUT if key == "read-only.wam" => {
+            (StatusCode::FORBIDDEN, "<Error><Code>AccessDenied</Code></Error>").into_response()
+        }
         Method::PUT => {
             if let Some(source) = headers.get("x-amz-copy-source") {
                 let from = source.to_str().unwrap().strip_prefix("maps/").unwrap();
@@ -514,6 +517,25 @@ async fn s3_asset_names_can_contain_consecutive_dots() {
         map["tilesets"] = json!([{"name":"background","image":format!("../assets/{name}")}]);
         let put = http.put(format!("{maps}/world/main.tmj")).bearer_auth("token").json(&map).send().await.unwrap();
         assert_eq!(put.status(), 200, "{name}: {}", put.text().await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn patch_distinguishes_storage_failures_from_missing_maps_without_changing_the_file() {
+    let (maps, _, bucket) = setup().await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for (key, message) in [("denied.wam", "Could not read the file"), ("read-only.wam", "Could not write the file")] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+        let response = http
+            .patch(format!("{maps}/{key}"))
+            .bearer_auth("token")
+            .json(&json!([{"op":"replace","path":"/metadata/name","value":"Changed"}]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 500, "{key}");
+        assert_eq!(response.text().await.unwrap(), message);
+        assert_eq!(bucket.lock()[key], WAM.as_bytes());
     }
 }
 
