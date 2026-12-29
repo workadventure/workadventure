@@ -362,7 +362,13 @@ mod shutdown_tests {
         use wa_proto::room_api::room_api_client::RoomApiClient;
         use wa_proto::{messages as pb, room_api as api};
 
+        // Listeners are refused until the WAM of a stored room can be read.
+        let storage = tempfile::tempdir().unwrap();
+        std::fs::create_dir(storage.path().join("maps")).unwrap();
+        let wam = r#"{"version":"2.1.0","mapUrl":"./idle.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+        std::fs::write(storage.path().join("maps/idle.wam"), wam).unwrap();
         let vars = [
+            ("STORAGE_DIRECTORY", storage.path().to_str().unwrap()),
             ("SECRET_KEY", "test"),
             ("FRONT_URL", "http://play.test/"),
             ("ROOM_API_SECRET_KEY", "public"),
