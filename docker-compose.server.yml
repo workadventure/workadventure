@@ -54,6 +54,14 @@ services:
       LIVEKIT_HOST: "${LIVEKIT_HOST:-}"
       MAX_USERS_FOR_WEBRTC: "${MAX_USERS_FOR_WEBRTC:-}"
       LIVEKIT_SWITCH_ON_CPU_LIMITATION: "${LIVEKIT_SWITCH_ON_CPU_LIMITATION:-}"
+      SECRET_JITSI_KEY: "${SECRET_JITSI_KEY:-}"
+      JITSI_ISS: "${JITSI_ISS:-}"
+      BBB_URL: "${BBB_URL:-}"
+      BBB_SECRET: "${BBB_SECRET:-}"
+      # IPv4 only, for machines without IPv6.
+      GRPC_BIND_HOST: "0.0.0.0"
+      # The server has one DSN for what the back and the map-storage report.
+      SENTRY_DSN: "${SENTRY_DSN_BACK:-${SENTRY_DSN_MAPSTORAGE:-}}"
       # What the map-storage used to read (the tests upload maps with basic authentication).
       STORAGE_DIRECTORY: /maps
       PATH_PREFIX: ""

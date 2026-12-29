@@ -269,3 +269,45 @@ initContainers:
       - name: mapstorage
         mountPath: /maps
 {{- end }}
+
+{{- /* The entries of one list setting (field) for the play pod. With server.enabled that pod replaces the back and
+map-storage ones, so it takes their entries too. Kubernetes requires a distinct key: entries that share it must be equal. */ -}}
+{{- define "workadventure.playPodEntries" -}}
+{{- $values := .context.Values -}}
+{{- $entries := dict -}}
+{{- $order := list -}}
+{{- range $component := ternary (list $values.back $values.mapstorage $values.play) (list $values.play) $values.server.enabled -}}
+{{- range $entry := include "common.tplvalues.render" (dict "value" (get $component $.field) "context" $.context) | fromYamlArray -}}
+{{- $id := get $entry $.key -}}
+{{- if not (hasKey $entries $id) -}}
+{{- $_ := set $entries $id $entry -}}
+{{- $order = append $order $entry -}}
+{{- else if not (deepEqual $entry (get $entries $id)) -}}
+{{- fail (printf "Two different %s entries of the play pod have the %s %s. With server.enabled it also takes the back and mapstorage entries." $.field $.key $id) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $order -}}
+{{- end }}
+
+{{- /* The Rust server image contains no front. Settings in an external ConfigMap or Secret cannot be checked here. */ -}}
+{{- define "workadventure.requireFrontSource" -}}
+{{- $sources := list "ASSETS_INTERNAL_URL" "ASSETS_URL" "FRONT_ASSETS_DIRECTORY" -}}
+{{- $found := .Values.front.enabled -}}
+{{- $settings := list .Values.commonEnv .Values.commonSecretEnv -}}
+{{- range $component := list .Values.back .Values.mapstorage .Values.play -}}
+{{- $found = or $found $component.externalConfigMapName $component.externalSecretName -}}
+{{- $settings = concat $settings (list $component.env $component.secretEnv) -}}
+{{- range $entry := include "common.tplvalues.render" (dict "value" $component.extraEnvVars "context" $) | fromYamlArray -}}
+{{- $found = or $found (has $entry.name $sources) -}}
+{{- end -}}
+{{- end -}}
+{{- range $env := $settings -}}
+{{- range $source := $sources -}}
+{{- $found = or $found (get ($env | default dict) $source) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $found -}}
+{{- fail "server.enabled requires a front source: set front.enabled, or ASSETS_INTERNAL_URL in play.env" -}}
+{{- end -}}
+{{- end }}
