@@ -676,3 +676,53 @@ async fn public_map_list_and_room_picker_skip_links_and_private_maps() {
     let [entry] = answer.room_descriptions.as_slice() else { panic!("expected only the original map") };
     assert_eq!(entry.room_url, "/~/office/main.wam");
 }
+
+#[tokio::test]
+async fn same_origin_storage_uses_only_the_configured_play_tenant() {
+    use super::harness::{answer_to, bot, start_state};
+    use wa_proto::messages::{RoomsFromSameWorldQuery, answer_message::Answer, query_message::Query};
+    use wa_server::room_map::{details, map_ref};
+
+    let root = std::env::temp_dir().join(format!("wa-play-tenant-{}", uuid::Uuid::new_v4()));
+    for (tenant, file) in [("play.test", "office.wam"), ("other.test", "other.wam")] {
+        std::fs::create_dir_all(root.join(tenant)).unwrap();
+        std::fs::write(root.join(tenant).join(file), WAM).unwrap();
+        std::fs::write(root.join(tenant).join("old.tmj"), TILED_MAP).unwrap();
+    }
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("PLAY_URL", "https://Play.test:8443/app/"),
+        ("USE_DOMAIN_NAME_IN_PATH", "true"),
+    ])
+    .await;
+    let room = "https://play.test:8443/app/~/office.wam";
+    let wam = "https://play.test:8443/office.wam";
+    let response = reqwest::Client::new()
+        .get(format!("{server}/map"))
+        .query(&[("playUri", room)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(response["wamUrl"], wam);
+    assert_eq!(map_ref(&state, room, &details(&state, room).await).unwrap().path, "play.test/office.wam");
+
+    let (mut client, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    let id = client.query(Query::RoomsFromSameWorldQuery(RoomsFromSameWorldQuery {})).await.unwrap();
+    let Answer::RoomsFromSameWorldAnswer(answer) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+        panic!("expected local room list")
+    };
+    let [entry] = answer.room_descriptions.as_slice() else { panic!("expected only the play tenant") };
+    assert_eq!(entry.wam_url.as_deref(), Some(wam));
+    for origin in ["https://other.test:8443", "https://play.test", "http://play.test:8443"] {
+        let other = format!("{origin}/~/other.wam");
+        assert!(map_ref(&state, &other, &details(&state, &other).await).is_none());
+    }
+    client.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

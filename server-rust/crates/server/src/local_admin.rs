@@ -184,17 +184,19 @@ pub fn wam_path(room_url: &str) -> Option<String> {
 
 /// A direct Room API call does not follow the browser's TMJ-to-WAM redirect.
 pub(crate) fn tmj_path(config: &Config, room_url: &str) -> Option<String> {
-    let public = config.public_map_storage_url.as_ref()?;
     let path = storage_room(path_of(room_url))?;
     if !path.ends_with(".tmj") {
         return None;
     }
     let key = crate::map_storage::local_storage_key(path)?;
     if config.use_domain_name_in_path {
-        let tenant = crate::map_storage::domain_folder(public.host_str()?)?;
+        let tenant = crate::map_storage::world_folder(config, &storage_base(config, room_url));
+        if tenant.is_empty() {
+            return None;
+        }
         return Some(format!("{tenant}{key}"));
     }
-    Some(key)
+    config.public_map_storage_url.as_ref().map(|_| key)
 }
 
 /// Room discovery also supports WAMs served under aliases such as lobby.json.
@@ -228,10 +230,15 @@ pub fn can_record(config: &Config, is_logged: bool) -> bool {
 /// Without a storage override, the browser resolves files at the play origin.
 /// Never derive a tenant directory from an unconfigured client-provided origin.
 pub(crate) fn storage_base(config: &Config, play_uri: &str) -> String {
-    if config.public_map_storage_url.is_some() || config.use_domain_name_in_path {
+    if config.public_map_storage_url.is_some() {
         return config.public_map_storage_base().to_owned();
     }
-    world_of(play_uri).unwrap_or_default()
+    world_of(play_uri)
+        .filter(|origin| {
+            !config.use_domain_name_in_path
+                || config_env(config, "PLAY_URL").and_then(world_of).as_ref() == Some(origin)
+        })
+        .unwrap_or_default()
 }
 
 pub fn map_details(config: &Config, play_uri: &str) -> Value {
@@ -479,6 +486,9 @@ mod tests {
         let play = "https://play.test:8443/~/maps/Caf%C3%A9%20Hall.wam?mode=test#start";
         assert_eq!(map_details(&config(&[]), play)["wamUrl"], "https://play.test:8443/maps/Caf%C3%A9%20Hall.wam");
         assert!(storage_base(&config(&[("USE_DOMAIN_NAME_IN_PATH", "true")]), play).is_empty());
+        let tenant = config(&[("USE_DOMAIN_NAME_IN_PATH", "true"), ("PLAY_URL", "https://play.test:8443/app/")]);
+        assert_eq!(tmj_path(&tenant, "https://play.test:8443/~/map.tmj").as_deref(), Some("play.test/map.tmj"));
+        assert_eq!(tmj_path(&tenant, "https://other.test:8443/~/map.tmj"), None);
         let prefixed = config(&[("PUBLIC_MAP_STORAGE_URL", "https://maps.test/public maps/?version=2#fragment")]);
         assert_eq!(map_details(&prefixed, "/~/room.wam")["wamUrl"], "https://maps.test/public%20maps/room.wam");
         let c = config(&[("PUBLIC_MAP_STORAGE_URL", "http://map-storage.localhost")]);
