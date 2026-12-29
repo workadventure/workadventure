@@ -195,7 +195,7 @@ jobs:
 
         
       - name: Upload test-map
-        run: sleep 5 && npm run upload-test-map
+        run: npm run upload-test-map
         working-directory: map-storage
       - name: Read the Matrix admin token
         # MAS refuses the admin's password login: the tests use the token mas-init issued to the pusher.
@@ -476,7 +476,6 @@ jobs:
           sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
           sed -i "s/KLAXOON_ENABLED=false/KLAXOON_ENABLED=true/g" .env
           sed -i "s/KLAXOON_CLIENT_ID=/KLAXOON_CLIENT_ID=${{ env.KLAXOON_CLIENT_ID }}/g" .env
-          sed -i "s/ROOM_API_SECRET_KEY=/ROOM_API_SECRET_KEY=MYAWESOMEKEY/g" .env
           sed -i "s/MAX_USERS_FOR_WEBRTC=4/MAX_USERS_FOR_WEBRTC=3/g" .env
           sed -i "s/LIVEKIT_HOST=/LIVEKIT_HOST=https:\/\/livekit.workadventure.localhost/g" .env
           sed -i "s/LIVEKIT_API_KEY=/LIVEKIT_API_KEY=devkey/g" .env
@@ -518,7 +517,6 @@ jobs:
       - name: Upload test-map
         run: |
           sed -i "s/http:/https:/g" tests/assets/maps/empty.wam
-          sleep 10
           npm run upload-test-map-single-domain
         working-directory: map-storage
       - name: Check PR labels
