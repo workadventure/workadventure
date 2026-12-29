@@ -54,15 +54,22 @@ export class ChatRoomAreas {
     >();
     private closed = false;
 
+    /** `opens` tells whether the user's current map opens a chat room to them. */
+    constructor(private readonly opens: (roomID: string) => Promise<boolean>) {}
+
     enter(roomID: string, chatID: string, admin: boolean): Promise<void> {
         return this.run(async () => {
             if (this.closed) {
                 throw new Error("Chat session closed");
             }
-            if (this.invited.get(roomID)?.chatID === chatID) {
+            const allowed = await this.opens(roomID);
+            if (allowed && this.invited.get(roomID)?.chatID === chatID) {
                 return;
             }
             await this.remove(roomID);
+            if (!allowed) {
+                throw new Error("No area of this map opens this chat room to the user");
+            }
             if (chatID === SERVER_CHAT_ID) {
                 throw new Error("The Matrix server account cannot visit an area");
             }

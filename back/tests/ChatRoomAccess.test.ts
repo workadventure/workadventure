@@ -1,8 +1,23 @@
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
+import type { EditMapCommandMessage } from "@workadventure/messages";
 import type { OpensChatRoomQuery } from "@workadventure/messages/src/ts-proto-generated/services";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as environment from "../src/Enum/EnvironmentVariable";
+
+/** The edits that map storage applied and has not saved yet. */
+const unsaved = vi.hoisted(() => ({ commands: [] as EditMapCommandMessage[] }));
+vi.mock("../src/Services/MapStorageClient", () => ({
+    getMapStorageClient: () => ({
+        handleUpdateMapToNewestMessage: (
+            _request: unknown,
+            _metadata: unknown,
+            _options: unknown,
+            reply: (error: null, answer: { editMapCommands: EditMapCommandMessage[] }) => void,
+        ) => reply(null, { editMapCommands: unsaved.commands }),
+    }),
+}));
+
 import { roomManager } from "../src/RoomManager";
 import { socketManager } from "../src/Services/SocketManager";
 
@@ -43,11 +58,23 @@ const wam = (...areas: Area[]): WAMFileFormat => ({
     settings: {},
 });
 
+const creation = ({ id, name, x, y, width, height, properties }: Area): EditMapCommandMessage => ({
+    id: "create-" + id,
+    editMapMessage: {
+        message: {
+            $case: "createAreaMessage",
+            createAreaMessage: { id, name, x, y, width, height, properties },
+        },
+    },
+});
+
 function opens(chatRoomId: string, tags: string[] = [], canEdit = false, roomUrl = MAP): Promise<boolean> {
     const request: OpensChatRoomQuery = { roomUrl, chatRoomId, tags, canEdit };
     return new Promise((resolve, reject) => {
         roomManager.opensChatRoom({ request } as Parameters<typeof roomManager.opensChatRoom>[0], (error, answer) =>
-            answer ? resolve(answer.opens) : reject(new Error(error?.message)),
+            answer
+                ? resolve(answer.opens)
+                : reject(new Error(error && "message" in error ? error.message : "No answer")),
         );
     });
 }
@@ -70,13 +97,13 @@ describe("Chat rooms opened by the areas of a map", () => {
     });
 
     afterEach(() => {
+        unsaved.commands = [];
         socketManager.forceRemoveRoom(MAP);
     });
 
     it("follows the area access rule of the map", async () => {
-        for (const room of ["!open:d", "!untagged:d", "!shared:d"]) {
-            expect(await opens(room), room).toBe(true);
-        }
+        const everyone = ["!open:d", "!untagged:d", "!shared:d"].map((room) => opens(room));
+        expect(await Promise.all(everyone)).toEqual([true, true, true]);
         expect(await opens("!staff:d", ["visitor"])).toBe(false);
         expect(await opens("!staff:d", ["staff"])).toBe(true);
         expect(await opens("!staff:d", ["boss"])).toBe(true);
@@ -95,26 +122,23 @@ describe("Chat rooms opened by the areas of a map", () => {
         expect(await opens("!new:d")).toBe(false);
     });
 
-    it("follows a map uploaded while players are inside, and later edits", async () => {
+    it("counts the edits of this room and those that map storage has not saved yet", async () => {
+        const room = await socketManager.getOrCreateRoom(MAP);
+        await room.getWamManager()?.applyCommand(creation(area("edited", "!edited:d")));
+        expect(await opens("!edited:d")).toBe(true);
+        // The editor reloaded the page: the room started again from the stored map. One edit was saved meanwhile.
+        unsaved.commands = [creation(area("open", "!open:d")), creation(area("unsaved", "!unsaved:d"))];
+        expect(await opens("!unsaved:d")).toBe(true);
+    });
+
+    it("follows a map uploaded while players are inside", async () => {
         const room = await socketManager.getOrCreateRoom(MAP);
         fetchWam.mockResolvedValue(wam(area("open", "!open:d", rights(["staff"], []))));
         expect(await opens("!open:d")).toBe(true);
         room.markWamReplaced();
         expect(await opens("!open:d")).toBe(false);
         expect(await opens("!open:d", ["staff"])).toBe(true);
-
-        // Map storage saves an edit a few seconds after this back applied it.
-        const { id, name, x, y, width, height, properties } = area("later", "!later:d");
-        await room.getWamManager()?.applyCommand({
-            id: "edit",
-            editMapMessage: {
-                message: {
-                    $case: "createAreaMessage",
-                    createAreaMessage: { id, name, x, y, width, height, properties },
-                },
-            },
-        });
-        expect(await opens("!later:d")).toBe(true);
+        expect(await opens("!untagged:d")).toBe(false);
     });
 
     it("reports a map it cannot read instead of refusing the player", async () => {

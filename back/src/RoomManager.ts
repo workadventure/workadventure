@@ -671,6 +671,16 @@ const roomManager = {
     getWorldUsers(call: ServerUnaryCall<WorldUsersQuery, Empty>, callback: sendUnaryData<WorldUsersAnswer>): void {
         callback(null, socketManager.getWorldUsers(call.request.world));
     },
+    opensChatRoom(call, callback) {
+        socketManager
+            .opensChatRoom(call.request)
+            .then((opens) => callback(null, { opens }))
+            .catch((error: unknown) => {
+                console.error(error);
+                Sentry.captureException(error);
+                callback(asError(error));
+            });
+    },
     ping(call: ServerUnaryCall<PingMessage, Empty>, callback: sendUnaryData<PingMessage>): void {
         callback(null, call.request);
     },
@@ -724,6 +734,7 @@ const roomManager = {
                 roomsUsingWam(call.request.wamUrl)
                     .then((gameRooms) => {
                         for (const gameRoom of gameRooms) {
+                            gameRoom.markWamReplaced();
                             gameRoom.sendRefreshRoomMessageToUsers();
                         }
                         callback(null, {});

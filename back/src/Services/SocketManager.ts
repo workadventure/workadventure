@@ -66,6 +66,7 @@ import Debug from "debug";
 import * as Sentry from "@sentry/node";
 import { z } from "zod";
 import type { ServiceError } from "@grpc/grpc-js";
+import type { OpensChatRoomQuery } from "@workadventure/messages/src/ts-proto-generated/services";
 import { asError } from "catch-unknown";
 import type { Movable } from "@workadventure/shared-utils";
 import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
@@ -1293,6 +1294,12 @@ export class SocketManager {
                 }
             },
         );
+    }
+
+    /** Only a live room answers: the user is connected to it. */
+    async opensChatRoom({ roomUrl, chatRoomId, tags, canEdit }: OpensChatRoomQuery): Promise<boolean> {
+        const room = await this.roomsPromises.get(roomUrl);
+        return room !== undefined && room.opensChatRoom(chatRoomId, tags, canEdit);
     }
 
     getWorldUsers(world: string): WorldUsersAnswer {

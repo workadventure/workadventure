@@ -140,6 +140,18 @@ export class GameMapAreas {
         return areas.some((area) => this.isUserHasReadAccessOnAreaByTags(area, userConnectedTags));
     }
 
+    /** Whether the user may enter an area that holds this Matrix room. Undefined when no area holds it. */
+    public opensChatRoom(matrixRoomId: string, userConnectedTags: string[], canEdit: boolean): boolean | undefined {
+        const holders = Array.from(this.areas.values()).filter((area) =>
+            area.properties.some(
+                (property) =>
+                    property.type === "matrixRoomPropertyData" && property.serverData?.matrixRoomId === matrixRoomId,
+            ),
+        );
+        if (!holders.length) return undefined;
+        return canEdit || holders.some((area) => this.isUserHasAreaAccess(area.id, userConnectedTags));
+    }
+
     public isUserHasAreaAccess(areaId: string, userConnectedTags: string[]) {
         const area = this.getArea(areaId);
         if (area === undefined) {
