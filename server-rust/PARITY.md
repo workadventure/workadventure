@@ -603,6 +603,11 @@ a distance check for former followers. In `a_departing_leader_ends_distant_audio
 three WebSocket clients share a bubble. The two distant clients receive requests to leave
 the same audio space after the leader disconnects, without moving again.
 
+Both servers charge a request only if the recipient has a tab in the room other than
+the sending tab. The user list and direct chat offer invitations in the current room
+and share the client's sending limit. The client counts attempts locally, so a departure
+while an invitation is in flight can still count toward its limit.
+
 Quota history survives reconnects while the room stays loaded. On a non-admin
 request, both servers sweep expired sender histories at most once per ten
 minutes. The requesting sender's rolling limit is checked on every request,
@@ -1349,7 +1354,8 @@ expiry and socket replacement. A successful resume cancels the old deadline. A f
 leaves it in place. The previous reader stops on replacement, including while waiting for inbox
 capacity. A client nonce advances only when its message can enter the inbox. A queued replacement
 takes priority over the next direct frame. Each session uses its own `SOCKET_IDLE_TIMER` in seconds.
-Zero disables idle expiry. Disconnect retention still applies when the socket closes.
+WebSocket pings run at half the idle timeout, capped at 25 seconds. Zero disables idle
+expiry and keeps the 25-second ping interval. Disconnect retention still applies when the socket closes.
 
 ### Admin socket limits
 
@@ -1702,7 +1708,10 @@ commands. When another map has already removed a shared prefab, only an editor m
 remaining instances. The two-map test in `tests/bots/map_edits.rs` also checks guest refusal.
 
 A reconnect replays the commands after the client's last known edit, including asset uploads that
-leave the WAM unchanged. The queue expires commands after 30 seconds, including in idle rooms.
+leave the WAM unchanged. Authorized updates to an already deleted area or entity still
+reach connected editors and enter replay history. They leave the saved command ID intact
+and trigger neither a replica refresh nor an Admin webhook.
+The queue expires commands after 30 seconds, including in idle rooms.
 Evicting a parsed WAM after the last editor disconnects preserves this replay window.
 The storage index reclaims expired idle queues on its next sweep. The reconnect test
 in `tests/bots/map_edits.rs` opens 1,025 unrelated map slots before requesting the missing edit.
