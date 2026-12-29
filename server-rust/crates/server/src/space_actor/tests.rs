@@ -1,3 +1,4 @@
+use super::recording::{RecordingHandoff, capture_failed};
 use super::*;
 
 #[test]
