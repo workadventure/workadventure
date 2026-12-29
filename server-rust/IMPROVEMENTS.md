@@ -55,7 +55,35 @@ corrigé (avec le commit) ; le reste est noté ici, avec la raison et la prochai
 |---|---|---|
 | `main.rs` | Câblage seulement (ports, admin, analytics, arrêt) ; l'arrêt propre (vidage analytics) y est écrit en ligne. | Rien d'urgent ; sortir l'arrêt dans une fonction si une autre file s'ajoute. |
 | SSRF : carte d'une room | Gardée comme le TS, **décision produit** (cartes auto-hébergées sur réseau privé, traitées comme « locales »). | — |
-| Panique dans un acteur | Une panique termine la tâche de la room ou du space : l'état en mémoire est perdu, pas laissé à moitié modifié ; le registre recrée l'acteur à la prochaine demande. Pas de `catch_unwind`. | Tester ce chemin (panique provoquée) et décider : redémarrage silencieux ou fermeture des sessions avec un code de reconnexion. |
 | Couverture restante | `logic/spaces.rs` 15 %, `logic/moderation.rs` 20 %, `logic/queries.rs` 35 % : ces chemins sont prouvés par les specs Playwright, pas par des tests de scénario. | Tests de scénario au fil de Matrix. |
 | Code mort | Pas de toolchain nightly pour `cargo udeps` ; `cargo machete` ne trouve rien. | `cargo +nightly udeps` en CI si l'équipe le veut. |
-| Admission sous saturation (§5.4) | Files bornées et budgets en place ; pas de politique d'admission. | Voir `PARITY.md`. |
+
+## Rust debt review on 2026-12-29
+
+The scan covered the 19 files changed in the five commits ending at `f36abd80a`.
+Paths below are relative to [the server source](crates/server/src). The tests exercise
+local service doubles. Production recording traffic and external object stores remain separate checks.
+
+| Priority | Location | Evidence and action |
+|---|---|---|
+| 1 | [Recording handoff](crates/server/src/space_actor/recording.rs#L63) | Repeating teardown after a confirmed start sent another StopEgress request in both Admin tests. The handoff now schedules one expiry and dispatches the queued stop once. Keep both callback orders in the regression tests. |
+| 2 | [Map writes](crates/server/src/map_storage/mutate.rs#L185) | PATCH discarded write errors. The server now logs the cause and returns a generic HTTP 500 for denied writes. The S3 fixture distinguishes read denial, write denial and a missing map. |
+| 3 | [WebSocket admission](crates/server/src/ws.rs#L673) | The original test reserved a semaphore permit directly. The revised test closes a real connection and checks readmission with retention disabled. It also checks the byte immediately below each shedding threshold. |
+| 4 | [Space dispatch](crates/server/src/space_actor.rs#L518) | The 620-line event loop included provider RPC setup. The recording module now owns those calls. A remaining change is to encapsulate the transfer of queued stops from a session ID to an egress ID so the loop can stop editing the wait lists directly. |
+| 5 | [Actor registry](crates/server/src/registry.rs#L133) | Only registry tests still call `forget_dead` in this checkout. Production tasks unregister by mailbox identity. Check external Rust callers before retiring this public helper. |
+
+### Earlier findings reconciled
+
+- Actor panic and cancellation now release the registration and gauge contributions.
+  The tests in [registry.rs](crates/server/src/registry.rs) also cover cancellation before
+  the first poll and a predecessor draining after its replacement. In-memory state still disappears on panic.
+- New room upgrades at capacity receive HTTP 503 with a five-second retry interval.
+  A verified resume reuses its retained slot. See [PARITY.md](PARITY.md) for the limits and evidence.
+
+### Remote verification
+
+The recording module passed 24 unit tests and 35 bot scenarios. Map storage passed 22 unit tests and
+41 S3 scenarios. The admission run passed three focused tests and the opt-in
+`sustained_room_joins_release_session_and_resume_budgets` workload. It exercised 64 join and leave
+cycles in each of four rooms and checked that both memory budgets returned to zero.
+Formatting and Clippy passed on the tested server targets.
