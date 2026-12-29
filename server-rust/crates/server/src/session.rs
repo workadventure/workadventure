@@ -33,7 +33,7 @@ pub const CLOSE_SESSION_DESTROYED: u16 = 4000;
 const WS_PING_EVERY: Duration = Duration::from_secs(25);
 /// The front reloads the scene when it gets no batched ping for 100 s.
 const APP_PING_EVERY: Duration = Duration::from_secs(80);
-const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const INBOX_CAPACITY: usize = 256;
 const NOT_RETAINED: &str = "Cannot replace socket: previous connection not retained";
 
@@ -734,6 +734,11 @@ mod tests {
         }
     }
 
+    /// Long enough for a full queue that nobody drains to refuse its next frame.
+    async fn overdue() {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    }
+
     #[tokio::test]
     async fn a_rejected_reconnection_keeps_the_active_tab() {
         use crate::config::{Config, Env};
@@ -747,6 +752,7 @@ mod tests {
         for _ in 0..Limits::default().max_frames {
             failed.outbox.push(Frame::Direct(Bytes::new())).unwrap();
         }
+        overdue().await;
         room.send(join_tab(&active)).await.unwrap();
         room.send(join_tab(&failed)).await.unwrap();
         let fence = async || {
@@ -802,6 +808,7 @@ mod tests {
                     for _ in 0..Limits::default().max_frames {
                         session.outbox.push(Frame::Direct(Bytes::new())).unwrap();
                     }
+                    overdue().await;
                     assert!(!session.is_disconnecting());
                 }
                 Join::Completed => {}
