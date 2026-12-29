@@ -365,7 +365,8 @@ impl Logic {
                 let config = self.app.config.clone();
                 self.spawn_answer(id, cancellable, async move {
                     let whitelist = config.raw.get("EMBEDDED_DOMAINS_WHITELIST").map_or("", String::as_str);
-                    Ok(A::EmbeddableWebsiteAnswer(crate::embed::check(q.url, whitelist, &config.front_url).await))
+                    let origin = crate::embed::front_origin(&config.front_url, &session.info.room_id);
+                    Ok(A::EmbeddableWebsiteAnswer(crate::embed::check(q.url, whitelist, &origin).await))
                 });
                 return;
             }

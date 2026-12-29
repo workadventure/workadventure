@@ -89,7 +89,7 @@ import { ChatRoomAreas } from "./ChatRoomAreas";
 import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
 import { analyticsTimedEventTracker, CONNECTION_SESSION_HANDLE } from "./AnalyticsTimedEventTracker";
-import { isFrameable } from "./EmbeddableHeaders";
+import { frontOrigin, isFrameable } from "./EmbeddableHeaders";
 
 const debug = Debug("socket");
 
@@ -1471,7 +1471,12 @@ export class SocketManager implements ZoneEventListener {
             }
         };
 
-        const isAllowed = (response: AxiosResponse) => isFrameable(response.headers ?? {}, FRONT_URL);
+        const origin = frontOrigin(FRONT_URL, client.getUserData().roomId);
+        const isAllowed = (response: AxiosResponse) => {
+            // Axios exposes the final URL after redirects on the Node response.
+            const request: { res?: { responseUrl?: string } } | undefined = response.request;
+            return isFrameable(response.headers ?? {}, origin, request?.res?.responseUrl ?? url);
+        };
 
         await axios
             .head(url, { timeout: 5_000 })

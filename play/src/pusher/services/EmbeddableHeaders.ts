@@ -1,3 +1,7 @@
+export function frontOrigin(frontUrl: string, roomId: string): string {
+    return (URL.parse(frontUrl) ?? URL.parse(frontUrl, roomId))?.origin ?? "";
+}
+
 /**
  * Decides from a site's response headers whether a browser will let us load it in an iframe.
  *
@@ -5,30 +9,37 @@
  * `frame-ancestors` directive of `Content-Security-Policy`, which most sites use today
  * (claude.ai, for one, sends only the latter). When both are present, CSP wins.
  */
-export function isFrameable(headers: Record<string, unknown>, ownOrigin: string): boolean {
-    const frameAncestors = header(headers, "content-security-policy")
-        .split(";")
-        .map((directive) => directive.trim().toLowerCase())
-        .find((directive) => /^frame-ancestors(?:\s|$)/.test(directive));
-
-    if (frameAncestors !== undefined) {
-        const sources = frameAncestors.split(/\s+/).slice(1);
-        const origin = URL.parse(ownOrigin);
-        return sources.some((source) => matchesOrigin(source, origin));
+export function isFrameable(headers: Record<string, unknown>, ownOrigin: string, pageUrl?: string): boolean {
+    const origin = URL.parse(ownOrigin);
+    const sameOrigin =
+        !!origin && origin.origin !== "null" && !!pageUrl && URL.parse(pageUrl)?.origin === origin.origin;
+    let hasAncestors = false;
+    for (const policy of headerValues(headers, "content-security-policy")) {
+        const ancestors = policy
+            .split(";")
+            .map((directive) => directive.trim().toLowerCase())
+            .find((directive) => /^frame-ancestors(?:\s|$)/.test(directive));
+        if (!ancestors) continue;
+        hasAncestors = true;
+        const sources = ancestors.split(/\s+/).slice(1);
+        if (!sources.some((source) => (source === "'self'" ? sameOrigin : matchesOrigin(source, origin)))) return false;
     }
-
-    const xFrameOptions = header(headers, "x-frame-options").toLowerCase();
-    return xFrameOptions !== "deny" && xFrameOptions !== "sameorigin";
+    if (hasAncestors) return true;
+    return headerValues(headers, "x-frame-options").every((value) => {
+        const option = value.trim().toLowerCase();
+        return option !== "deny" && (option !== "sameorigin" || sameOrigin);
+    });
 }
 
-function header(headers: Record<string, unknown>, name: string): string {
+function headerValues(headers: Record<string, unknown>, name: string): string[] {
     const value = headers[name];
-    return typeof value === "string" ? value : "";
+    return (Array.isArray(value) ? value : [value]).flatMap((item: unknown) =>
+        typeof item === "string" ? item.split(",") : [],
+    );
 }
 
 function matchesOrigin(source: string, origin: URL | null): boolean {
     if (source === "*") return true;
-    // Relative FRONT_URL deployments do not expose the browser origin here.
     if (!origin) return source === "https:";
     const https = origin.protocol === "https:";
     const matchesScheme = (scheme: string) => scheme === origin.protocol || (scheme === "http:" && https);

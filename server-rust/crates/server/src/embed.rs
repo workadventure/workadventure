@@ -23,27 +23,46 @@ fn whitelisted(url: &reqwest::Url, whitelist: &str) -> bool {
         .any(|d| host == d || host.ends_with(&format!(".{d}")))
 }
 
-/// isFrameable: `frame-ancestors` decides when present, else `X-Frame-Options`.
-fn frameable(headers: &HeaderMap, own_origin: &str) -> bool {
-    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
-    let csp = get("content-security-policy");
-    if let Some(ancestors) = csp
-        .split(';')
-        .map(|d| d.trim().to_ascii_lowercase())
-        .find(|d| d.split_whitespace().next() == Some("frame-ancestors"))
-    {
-        let origin = reqwest::Url::parse(own_origin).ok();
-        return ancestors.split_whitespace().skip(1).any(|source| matches_origin(source, origin.as_ref()));
+pub(crate) fn front_origin(front: &str, room: &str) -> String {
+    reqwest::Url::parse(front)
+        .or_else(|_| reqwest::Url::parse(room)?.join(front))
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_default()
+}
+
+fn header_values<'a>(headers: &'a HeaderMap, name: &'static str) -> impl Iterator<Item = &'a str> {
+    headers.get_all(name).iter().filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(','))
+}
+
+/// Every policy that declares frame-ancestors must allow the front. Otherwise use X-Frame-Options.
+fn frameable(headers: &HeaderMap, own_origin: &str, page: &reqwest::Url) -> bool {
+    let origin = reqwest::Url::parse(own_origin).ok();
+    let same_origin = origin.as_ref().is_some_and(|own| own.origin() == page.origin());
+    let mut has_ancestors = false;
+    for policy in header_values(headers, "content-security-policy") {
+        let policy = policy.to_ascii_lowercase();
+        let Some(ancestors) = policy.split(';').find(|d| d.split_whitespace().next() == Some("frame-ancestors")) else {
+            continue;
+        };
+        has_ancestors = true;
+        if !ancestors.split_whitespace().skip(1).any(|source| match source {
+            "'self'" => same_origin,
+            _ => matches_origin(source, origin.as_ref()),
+        }) {
+            return false;
+        }
     }
-    let xfo = get("x-frame-options").to_ascii_lowercase();
-    xfo != "deny" && xfo != "sameorigin"
+    has_ancestors
+        || header_values(headers, "x-frame-options").all(|value| {
+            let option = value.trim();
+            !option.eq_ignore_ascii_case("deny") && (!option.eq_ignore_ascii_case("sameorigin") || same_origin)
+        })
 }
 
 fn matches_origin(source: &str, origin: Option<&reqwest::Url>) -> bool {
     if source == "*" {
         return true;
     }
-    // Relative FRONT_URL deployments do not expose the browser origin here.
     let Some(origin) = origin else { return source == "https:" };
     let matches_scheme = |scheme: &str| scheme == origin.scheme() || (scheme == "http" && origin.scheme() == "https");
     if let Some(scheme) = source.strip_suffix(':') {
@@ -133,7 +152,7 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
     }
     match response {
         Ok(r) if r.status().is_success() || r.status().is_redirection() => {
-            answer(true, frameable(r.headers(), own_origin), None)
+            answer(true, frameable(r.headers(), own_origin, r.url()), None)
         }
         // LinkedIn answers 999 to robots: reachable, not embeddable.
         Ok(r) if r.status().as_u16() == 999 => answer(true, false, None),
@@ -145,6 +164,39 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
 mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
+
+    fn frameable(headers: &HeaderMap, own: &str) -> bool {
+        super::frameable(headers, own, &"https://other.test/page".parse().unwrap())
+    }
+
+    #[test]
+    fn relative_front_uses_room_origin_and_same_origin_uses_the_final_page() {
+        let room = "https://tenant.test:8443/~/office.wam";
+        let own = front_origin("/play", room);
+        assert_eq!(own, "https://tenant.test:8443");
+        assert_eq!(front_origin("", room), own);
+        assert_eq!(front_origin("https://front.test/", room), "https://front.test");
+        for (name, value) in [("x-frame-options", "SAMEORIGIN"), ("content-security-policy", "frame-ancestors 'self'")]
+        {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, HeaderValue::from_static(value));
+            assert!(super::frameable(&headers, &own, &"https://tenant.test:8443/page".parse().unwrap()));
+            assert!(!super::frameable(&headers, &own, &"https://tenant.test:8444/page".parse().unwrap()));
+        }
+    }
+
+    #[test]
+    fn every_framing_policy_must_allow_the_front() {
+        let mut headers = HeaderMap::new();
+        let name = "content-security-policy";
+        headers.insert(name, HeaderValue::from_static("frame-ancestors *"));
+        headers.append(name, HeaderValue::from_static("frame-ancestors https://other.test"));
+        assert!(!frameable(&headers, "https://play.test"));
+        headers.insert(name, HeaderValue::from_static("frame-ancestors *, frame-ancestors https://other.test"));
+        assert!(!frameable(&headers, "https://play.test"));
+        headers.insert(name, HeaderValue::from_static("default-src 'none', frame-ancestors *"));
+        assert!(frameable(&headers, "https://play.test"));
+    }
 
     #[test]
     fn frame_ancestors_checks_the_front_scheme_and_port() {
