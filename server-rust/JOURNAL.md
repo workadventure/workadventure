@@ -925,3 +925,22 @@ passed all 26 opt-in checks with isolated Redis, Synapse and LiveKit, including
 both deferred LiveKit cases. Earlier targeted runs covered the OIDC and upload
 changes. Formatting and locked wa-server Clippy passed with warnings denied.
 All 13 edited Rust source and test files matched their remote SHA-256 checksums.
+
+### 2026-12-28 — Recovery after an unavailable WAM and prefixed Jitsi deployments
+
+A queued refresh reproduced a change to the wrong group when the Admin returned
+before the replacement WAM was readable. A second case exposed an empty editor
+cache that survived repair of the file. The revised test holds the next Admin
+request until it has inspected the active group, moderator tag and variable.
+It also edits the current WAM and checks the version after recovery.
+
+At `c02626b31`, 123 unit tests and 118 bot tests passed on the remote VM.
+All 26 opt-in service tests passed, including both deferred LiveKit cases.
+Rust formatting and locked wa-server Clippy passed with warnings denied.
+The client passed 20 focused tests, ESLint, Prettier, Svelte diagnostics and
+the production build. Checksums matched all eight modified source and test files.
+
+Chromium used the compiled client and the new Rust binary to check the prefixed
+Jitsi iframe and both sharing controls. The script came from Jitsi Web. The
+document and new-tab navigation were intercepted. Separate Jitsi media checks
+are recorded in PARITY.md.

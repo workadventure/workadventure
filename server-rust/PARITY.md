@@ -644,6 +644,36 @@ tokens for a different room. This check used the official Linux amd64 image
 `jitsi/prosody@sha256:854ce431820b7a3e507f4505b0f1eea90dcb75e93f1da544ee3c44b5ad985e69`
 and exercised authentication and room admission only.
 
+The Jitsi client keeps a deployment prefix in the script URL, iframe, clipboard
+and new-tab target. On the compiled WorkAdventure client at `5a4731e5e` and Rust
+server at `c02626b31`, Chromium entered the Jitsi area of
+`maps/tests/CoWebsite/cowebsite_jitsiroom.json`. The official Jitsi Web script
+created an iframe under `https://meet.test:8443/team/` with a Rust-issued JWT.
+The clipboard and new-tab links matched the iframe origin and path without the
+token. The browser intercepted the meeting document and the new-tab call.
+
+Two additional Chromium contexts joined an isolated Jitsi conference with
+Rust-issued tokens. With P2P disabled, both selected UDP candidate pairs through
+Jitsi Videobridge. Over 2.5 seconds they received 116 and 117 audio packets
+and decoded 50 video frames each. This check used synthetic devices in the
+direct Jitsi UI. The web, Prosody, Jicofo and Videobridge image digest prefixes
+were `2183593bbbe1`, `926c508c0d91`, `1f78fb0c0548` and `3460de3541a8`.
+
+An independent embedded test ran the official External API behind an isolated
+Nginx `/team/` mount. The Rust server at `c02626b31` issued both tokens through
+room WebSockets. Both Chromium clients saw two participants and reported Alice
+as moderator and Bob as participant through the API and the iframe SDK. Each
+decoded 51 frames in 2.5 seconds. Alice received 113 audio packets and Bob 115
+through selected UDP candidate pairs on the Videobridge.
+
+The Jitsi services determine whether moderator claims are enforced. In this
+fixture Prosody used `ENABLE_AUTH=1`, `AUTH_TYPE=jwt`,
+`JWT_ENABLE_DOMAIN_VERIFICATION=1` and `XMPP_MUC_MODULES=token_affiliation`.
+With `ENABLE_AUTO_OWNER=false` on Jicofo, inheriting JWT authentication still
+made both participants moderators. Setting `JICOFO_ENABLE_AUTH=0` only on
+Jicofo left token authentication and role assignment with Prosody and produced
+the expected roles. This was an isolated configuration test.
+
 A nonempty `BBB_URL` must be an HTTP or HTTPS URL. The browser clears BBB presence
 on failure, area exit or manual tab closure. A previous meeting cannot clear a
 replacement's presence. The focused client tests are in
@@ -830,7 +860,7 @@ A backward clock adjustment cannot produce a negative duration.
 | LiveKit (`LIVEKIT_HOST`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MAX_USERS_FOR_WEBRTC`, `LIVEKIT_SWITCH_ON_CPU_LIMITATION`) | bascule WebRTC → LiveKit au-delà du seuil (immédiate), retour après 20 s (relancé à chaque changement), finalisation 5 s ; room name hashed above 250 UTF-16 code units or 256 UTF-8 bytes ; jeton (identité spaceUserId, métadonnées) ; invitations, `switchMessage`, `finalizeSwitchMessage`, `livekitDisconnectMessage` ; salle ouverte avec le premier publieur, fermée avec le dernier | `validé` | livekit 5/5, screensharing (reprise après coupure LiveKit), map_editor_livekit ; tests de scénario `a_fifth_user_moves…`, `a_recording_or_a_slow_computer…`, `a_livekit_room_opens…` | A24 tested with a loopback Admin in `spaces` ; écart : la salle de l'ancienne stratégie est supprimée à la finalisation (le back la laisse au délai de LiveKit) | parcours SaaS |
 | Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Orphaned credentials expire after one hour in memory. | parcours SaaS |
 | Matrix (`MATRIX_*`) | session admin (jeton en Redis, verrou, renouvellement sur 401 / `M_UNKNOWN_TOKEN`, limite de débit levée), salles des zones, invitations, modérateurs, hooks `resourceUrl` de map-storage (`modifyServerData` dans l'écho), SSO | `validé` | specs Matrix ci-dessus | Setup honors `retry_after_ms`, then numeric `Retry-After` seconds, then linear backoff. A loopback Synapse test verifies the ten-attempt limit. Redis token invalidation uses atomic compare-and-delete. | — |
-| Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket clients, Jitsi Prosody admission and a simulated BBB server | Verify browser media and a live BBB join. |
+| Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket clients, Jitsi Prosody admission, bidirectional browser media over Jitsi Videobridge and a simulated BBB server | Verify a live BBB join. |
 | Analytics admin (A22) | file bornée, lots, reprises, 422 découpé événement par événement, vidage à l'arrêt (`DRAIN_TIMEOUT_MS`) ; événements du front (catalogue de 185 noms, source vérifiée), intervalles (`timed_event.open/close`, `user.connected/disconnected`), `media.video_quality.sample`, réunions (`meeting.participation.ended`, `meeting.ended`) | `partiel` (contrat du batch vidéo validé) | `analytics_reach_the_admin…`, `a_bubble_opens_with_two…`, `a_megaphone_counts_speakers…` ; `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie l'enveloppe complète et les IDs ; client property rules generated from the shared catalog, pending live SaaS verification ; independent backend and pusher queues verified by `meeting_batches_drain_independently_of_the_pusher_capability`. Only the pusher requires the v1 capability. The backend uses `back:<host>` and its own limits. Both drains wait for in-flight requests under one shutdown deadline | parcours SaaS |
 | Réglage et taille de capture des vidéos envoyées (`qualitySetting`, `captureWidth`/`captureHeight` sur `media.video_quality.sample`, sortie seulement ; taille au-delà de 65535 écartée ; réglage inconnu écarté) ; `media.codec.probed` (catalogue régénéré) | front `3cad972f14` (#6944), `58b75bb60f` (#6946) ; AnalyticsEventsQueue.ts | porté | `video_sample` : test `a_senders_setup_is_reported_only_on_its_outbound_samples` (analytics.rs) ; catalogue régénéré depuis `AnalyticsEventCatalog.ts` (`analytics-catalog.json`, 185 noms) | — | — |
 | Télémétrie (`OBSERVABILITY_*`), PostHog, Sentry et cible OTLP | panics ; réponses HTTP 5xx capturées par statut ; rapport détaillé via `ApiError` ; sanitisation, déduplication, transports, flush 20/10 s et résolution OTLP | `partiel` | `http_errors_and_unhandled_panics_reach_telemetry_without_changing_responses` vérifie réponses typed et 5xx brutes sans modifier statut/corps, ainsi que sinks, déduplication et flush. `admin_failures_reach_sentry_without_credentials_or_tenant_details` exercises the production router. Invalid tokens, failed catalog requests and invalid catalog schemas have distinct reports. Missing credentials stay silent. Hostname challenges distinguish interrupted requests, upstream HTTP status and invalid responses without reporting the hostname, challenge path or response body. The client still receives HTTP 526. Other untyped 5xx responses retain the generic fallback. Sentry utilise l'enveloppe directe `reqwest` ; OTLP exporte activement les logs par HTTP vers la cible configurée, avec clé Bearer facultative | propager les erreurs sources dans `ApiError` quand les handlers seront migrés |
@@ -1401,6 +1431,12 @@ pending. Jitsi and LiveKit moderator lookups use that same revision across room 
 HTTP reads continue to serve the persisted file. If a write fails without a newer
 revision to save, or storage replaces the file, the pending snapshot is discarded.
 This in-memory snapshot does not provide crash recovery.
+
+When the Admin supplies a WAM without a direct map URL, the room checks the
+replacement before releasing the current editor. Missing or malformed WAMs leave
+the group, moderator tags, variables and room version unchanged. The next refresh
+can load the repaired file even without a storage revision notification. An
+explicit deletion still notifies clients and closes the affected connections.
 
 See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`,
 `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file` and
