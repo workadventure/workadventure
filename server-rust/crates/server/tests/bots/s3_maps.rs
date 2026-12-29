@@ -539,18 +539,20 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
     let storage = &state.storage;
     storage.put_asset("assets/image.png".into(), vec![1, 2, 3]).await.unwrap();
     assert_eq!(bucket.lock()["assets/image.png"], [1, 2, 3]);
+    storage.update_json("assets/index.json", json!({}), |_| Ok(None::<()>)).await.unwrap();
+    assert!(!bucket.lock().contains_key("assets/index.json"));
     for _ in 0..2 {
         storage
             .update_json("assets/index.json", json!({"count":0}), |index| {
                 index["count"] = json!(index["count"].as_u64().unwrap() + 1);
-                Ok(())
+                Ok(Some(()))
             })
             .await
             .unwrap();
     }
     let index: Value = serde_json::from_slice(&bucket.lock()["assets/index.json"]).unwrap();
     assert_eq!(index["count"], 2);
-    assert!(storage.update_json("assets/image.png", json!({}), |_| Ok(())).await.is_err());
+    assert!(storage.update_json("assets/image.png", json!({}), |_| Ok(Some(()))).await.is_err());
     assert_eq!(bucket.lock()["assets/image.png"], [1, 2, 3]);
     storage.remove_asset("assets/image.png").await;
     assert!(!bucket.lock().contains_key("assets/image.png"));

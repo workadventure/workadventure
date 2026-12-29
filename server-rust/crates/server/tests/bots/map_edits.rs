@@ -1268,6 +1268,29 @@ async fn editors_can_remove_instances_after_another_map_deleted_the_shared_prefa
         } else {
             bot(&server, &room, "Guest", 100, 100).await
         };
+        if file == "b.wam" {
+            let path = dir.join("assets/entities/entities.json");
+            // A stale rename must not even rewrite the collection with different formatting.
+            let collection: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let before = serde_json::to_vec_pretty(&collection).unwrap();
+            std::fs::write(&path, &before).unwrap();
+            let rename = E::ModifyCustomEntityMessage(pb::ModifyCustomEntityMessage {
+                id: "lamp".into(),
+                name: "New name".into(),
+                ..Default::default()
+            });
+            player.send(edit("rename", rename.clone())).await.unwrap();
+            let reply = inbox
+                .expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "rename")?.edit_map_message.as_ref()?.message.clone())
+                .await
+                .unwrap();
+            if editor {
+                assert_eq!(reply, rename);
+            } else {
+                assert!(matches!(reply, E::ErrorCommandMessage(_)));
+            }
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
         let command = if editor { "delete" } else { "refused" };
         player
             .send(edit(command, E::DeleteCustomEntityMessage(pb::DeleteCustomEntityMessage { id: "lamp".into() })))

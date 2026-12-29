@@ -349,12 +349,13 @@ impl Storage {
 
     /// Read, change and write back a JSON file under the write lock (`default` when it does not exist yet). A file
     /// that exists but cannot be read or parsed refuses the change: writing over it would lose it.
+    /// Returning None leaves storage untouched, including when the file was absent.
     pub async fn update_json<T: Send + 'static>(
         &self,
         rel: &str,
         default: serde_json::Value,
-        f: impl FnOnce(&mut serde_json::Value) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
+        f: impl FnOnce(&mut serde_json::Value) -> Result<Option<T>, String> + Send + 'static,
+    ) -> Result<Option<T>, String> {
         let _guard = self.write.lock().await;
         let mut doc = match self.load(rel).await {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| {
@@ -368,7 +369,9 @@ impl Storage {
             }
         };
         let result = f(&mut doc)?;
-        self.store(rel, doc.to_string().into_bytes()).await.map_err(|e| e.to_string())?;
+        if result.is_some() {
+            self.store(rel, doc.to_string().into_bytes()).await.map_err(|e| e.to_string())?;
+        }
         Ok(result)
     }
 
@@ -926,7 +929,7 @@ mod tests {
         let r = storage
             .update_json("c.json", serde_json::json!({}), |d| {
                 d["x"] = 1.into();
-                Ok(())
+                Ok(Some(()))
             })
             .await;
         assert!(r.is_err());
@@ -935,7 +938,7 @@ mod tests {
         storage
             .update_json("n.json", serde_json::json!({}), |d| {
                 d["x"] = 1.into();
-                Ok(())
+                Ok(Some(()))
             })
             .await
             .unwrap();

@@ -100,18 +100,24 @@ pub async fn upload(storage: &Storage, dir: &str, m: &pb::UploadEntityMessage) -
             let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
             list.retain(|e| e["id"] != entry["id"]);
             list.push(entry);
-            Ok(())
+            Ok(Some(()))
         })
         .await
+        .map(|_| ())
 }
 
-/// canUserEditCustomEntity: an editor, or the one who uploaded it.
-fn allowed(entry: &Value, editor: Editor<'_>) -> Result<(), String> {
-    if editor.can_edit || entry["ownerId"].as_str().is_some_and(|o| o == editor.uuid) {
-        Ok(())
-    } else {
-        Err(format!("User {} is not allowed to edit this custom entity", editor.uuid))
+/// A sibling map may have deleted the shared prefab. Only a full editor can
+/// finish an edit without a collection entry proving ownership.
+fn editable_index(list: &[Value], id: &str, uuid: &str, can_edit: bool) -> Result<Option<usize>, String> {
+    let index = list.iter().position(|entry| entry["id"] == id);
+    if can_edit {
+        return Ok(index);
     }
+    let index = index.ok_or_else(|| format!("Custom entity {id} not found"))?;
+    if list[index]["ownerId"].as_str() != Some(uuid) {
+        return Err(format!("User {uuid} is not allowed to edit this custom entity"));
+    }
+    Ok(Some(index))
 }
 
 pub async fn modify(
@@ -126,11 +132,9 @@ pub async fn modify(
     let (can_edit, uuid) = (editor.can_edit, editor.uuid.to_owned());
     storage
         .update_json(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
-            let entry = c["collection"]
-                .as_array_mut()
-                .and_then(|l| l.iter_mut().find(|e| e["id"] == id.as_str()))
-                .ok_or(format!("Custom entity {id} not found"))?;
-            allowed(entry, Editor { uuid: &uuid, tags: &[], can_edit })?;
+            let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
+            let Some(i) = editable_index(list, &id, &uuid, can_edit)? else { return Ok(None) };
+            let entry = &mut list[i];
             entry["name"] = name.into();
             entry["tags"] = tags.into();
             // Replaced, so an unset grid erases it (CustomEntityCollectionService.modifyEntity).
@@ -142,9 +146,10 @@ pub async fn modify(
                 Some(d) => entry["depthOffset"] = d.into(),
                 None => drop(entry.as_object_mut().and_then(|e| e.remove("depthOffset"))),
             }
-            Ok(())
+            Ok(Some(()))
         })
         .await
+        .map(|_| ())
 }
 
 /// Removes the entry and its image; the caller removes the map's entities made from it.
@@ -153,17 +158,12 @@ pub async fn delete(storage: &Storage, dir: &str, id: &str, editor: Editor<'_>) 
     let image = storage
         .update_json(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
             let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
-            let Some(i) = list.iter().position(|e| e["id"] == id.as_str()) else {
-                // Another map may already have removed the shared prefab. Only editors can
-                // remove its remaining instances without a collection entry proving ownership.
-                return if can_edit { Ok(None) } else { Err(format!("Custom entity {id} not found")) };
-            };
-            allowed(&list[i], Editor { uuid: &uuid, tags: &[], can_edit })?;
+            let Some(i) = editable_index(list, &id, &uuid, can_edit)? else { return Ok(None) };
             let entry = list.remove(i);
-            Ok(entry["imagePath"].as_str().map(|p| basename(p).to_owned()))
+            Ok(Some(entry["imagePath"].as_str().map(|p| basename(p).to_owned())))
         })
         .await?;
-    if let Some(image) = image {
+    if let Some(Some(image)) = image {
         storage.remove_asset(&format!("{dir}assets/entities/{image}")).await;
     }
     Ok(())
