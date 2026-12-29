@@ -89,8 +89,8 @@ pub struct Config {
     pub room_api_port: u16,
     /// Maximum encoded protobuf payload per Room API message, in either direction.
     pub grpc_max_message_size: usize,
-    /// GRPC_BIND_HOST: bind host for the Room API gRPC server (default `[::]`, dual-stack).
-    pub grpc_bind_host: std::net::IpAddr,
+    /// ROOM_API_BIND_HOST (legacy GRPC_BIND_HOST): bind host for the Room API gRPC server (default `[::]`, dual-stack).
+    pub grpc_bind_host: String,
     pub drain_timeout_ms: u64,
     pub(crate) analytics: AnalyticsSettings,
     pub allowed_cors_origin: String,
@@ -358,6 +358,26 @@ impl Env {
             }
         }
     }
+}
+
+// Resolve hostnames only when the Room API actually starts listening.
+fn normalize_bind_host(host: &str) -> Option<String> {
+    if let Some(literal) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return literal.parse::<std::net::Ipv6Addr>().ok().map(|ip| ip.to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Some(ip.to_string());
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    let valid = name.len() <= 253
+        && name.bytes().any(|b| b.is_ascii_alphabetic())
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    valid.then(|| host.to_owned())
 }
 
 // Match the back's Zod email validator for the optional installation contact.
@@ -700,14 +720,11 @@ impl Config {
         };
         let bind_key = if env.str("ROOM_API_BIND_HOST").is_some() { "ROOM_API_BIND_HOST" } else { "GRPC_BIND_HOST" };
         let grpc_bind_host = match env.str(bind_key) {
-            None => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
-            Some(raw) => {
-                let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
-                trimmed.parse::<std::net::IpAddr>().unwrap_or_else(|_| {
-                    env.errors.push(format!("{bind_key}: expected an IP address, got {raw:?}"));
-                    std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
-                })
-            }
+            None => "::".to_owned(),
+            Some(raw) => normalize_bind_host(raw.trim()).unwrap_or_else(|| {
+                env.errors.push(format!("{bind_key}: expected an IP address or hostname"));
+                "::".to_owned()
+            }),
         };
         let admin_url = env.url_or_path("ADMIN_URL");
         let autologin_url = match env.vars.get("AUTOLOGIN_URL") {
@@ -1064,7 +1081,7 @@ mod tests {
         assert_eq!(c.client_disconnection_retention, Duration::from_secs(30));
         assert_eq!(c.batch, BatchTiming::DEFAULT);
         assert_eq!(c.viewer_budget, None);
-        assert_eq!(c.grpc_bind_host, std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED));
+        assert_eq!(c.grpc_bind_host, "::");
     }
 
     #[test]
@@ -1202,22 +1219,34 @@ mod tests {
         assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_MAX_MESSAGE_SIZE", "-1")])).is_err());
     }
 
+    #[tokio::test]
+    async fn room_api_can_listen_on_a_hostname_with_either_setting() {
+        for key in ["ROOM_API_BIND_HOST", "GRPC_BIND_HOST"] {
+            let config = Config::load(env(&[("SECRET_KEY", "s"), (key, "localhost")])).unwrap();
+            let listener = tokio::net::TcpListener::bind((config.grpc_bind_host.as_str(), 0)).await.unwrap();
+            assert!(listener.local_addr().unwrap().ip().is_loopback());
+            for invalid in ["https://host", "host..test", "-host", "1.2.3.999", "[localhost]"] {
+                assert!(Config::load(env(&[("SECRET_KEY", "s"), (key, invalid)])).is_err());
+            }
+        }
+    }
+
     #[test]
     fn grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets() {
         let default = Config::load(env(&[("SECRET_KEY", "s")])).unwrap();
-        assert_eq!(default.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
+        assert_eq!(default.grpc_bind_host, "::");
         let empty = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "")])).unwrap();
-        assert_eq!(empty.grpc_bind_host, "::".parse::<std::net::IpAddr>().unwrap());
+        assert_eq!(empty.grpc_bind_host, "::");
         let canonical =
             Config::load(env(&[("SECRET_KEY", "s"), ("ROOM_API_BIND_HOST", "[::1]"), ("GRPC_BIND_HOST", "0.0.0.0")]))
                 .unwrap();
-        assert_eq!(canonical.grpc_bind_host, std::net::Ipv6Addr::LOCALHOST);
-        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("ROOM_API_BIND_HOST", "not-an-ip")])).is_err());
+        assert_eq!(canonical.grpc_bind_host, "::1");
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("ROOM_API_BIND_HOST", "host:80")])).is_err());
         let bracketed = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "[::1]")])).unwrap();
-        assert_eq!(bracketed.grpc_bind_host, "::1".parse::<std::net::IpAddr>().unwrap());
+        assert_eq!(bracketed.grpc_bind_host, "::1");
         let ipv4 = Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "0.0.0.0")])).unwrap();
-        assert_eq!(ipv4.grpc_bind_host, "0.0.0.0".parse::<std::net::IpAddr>().unwrap());
-        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "not-an-ip")])).is_err());
+        assert_eq!(ipv4.grpc_bind_host, "0.0.0.0");
+        assert!(Config::load(env(&[("SECRET_KEY", "s"), ("GRPC_BIND_HOST", "[::1")])).is_err());
     }
 
     #[test]
