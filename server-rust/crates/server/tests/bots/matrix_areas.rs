@@ -1,5 +1,5 @@
 //! Which Matrix rooms a player may enter through an area, and what is left when an entry does not finish.
-use crate::harness::{SCREEN, WAIT, answer_to, start_state};
+use crate::harness::{SCREEN, WAIT, answer_to, edit, edit_echo, start_state};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,7 +7,9 @@ use std::time::Duration;
 use wa_bot::{Bot, Inbox, Options};
 use wa_proto::messages::{self as pb, answer_message::Answer, client_to_server_message::Message};
 use wa_server::jwt::{Claims, create};
+use wa_server::wire::{json_from, json_to};
 
+type AreaEdit = pb::edit_map_message::Message;
 type Calls = Arc<parking_lot::Mutex<Vec<String>>>;
 
 /// A map whose areas each hold one chat room, readable by the given tags (everyone when empty).
@@ -154,6 +156,107 @@ async fn players_enter_only_the_chat_rooms_of_areas_they_can_access_on_their_map
     assert_eq!(sent(&calls, "/kick"), 0);
     visitor.0.close().await;
     staff.0.close().await;
+    std::fs::remove_dir_all(storage).unwrap();
+}
+
+/// Sends a map edit and returns the area properties and server data flag that everyone gets back.
+async fn edit_area((bot, inbox): &mut (Bot, Inbox), id: &str, message: AreaEdit) -> (Vec<Value>, Option<bool>) {
+    bot.send(edit(id, message)).await.unwrap();
+    let echo = inbox.expect(WAIT, |m| edit_echo(m).filter(|command| command.id == id).cloned()).await.unwrap();
+    let (properties, flag) = match echo.edit_map_message.unwrap().message.unwrap() {
+        AreaEdit::CreateAreaMessage(area) => (area.properties, area.modify_server_data),
+        AreaEdit::ModifyAreaMessage(area) => (area.properties, area.modify_server_data),
+        other => panic!("{other:?}"),
+    };
+    (properties.iter().map(json_from).collect(), flag)
+}
+
+fn create_area(id: &str, properties: &[Value]) -> AreaEdit {
+    AreaEdit::CreateAreaMessage(pb::CreateAreaMessage {
+        id: id.into(),
+        width: 32,
+        height: 32,
+        properties: properties.iter().map(json_to).collect(),
+        ..Default::default()
+    })
+}
+
+fn modify_area(id: &str, properties: &[Value]) -> AreaEdit {
+    AreaEdit::ModifyAreaMessage(pb::ModifyAreaMessage {
+        id: id.into(),
+        modify_properties: Some(true),
+        properties: properties.iter().map(json_to).collect(),
+        ..Default::default()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_map_edit_keeps_the_chat_rooms_the_server_assigned() {
+    let (synapse, calls) = synapse().await;
+    let hook = "http://play.test/roomArea";
+    let mut map: Value =
+        serde_json::from_str(&chat_map(&[("!plain:d", &[]), ("!hooked:d", &[]), ("!moved:d", &[])])).unwrap();
+    for area in [1, 2] {
+        map["areas"][area]["properties"][0]["resourceUrl"] = hook.into();
+    }
+    let storage = storage(&[("here.wam", map.to_string())]);
+    let extra =
+        [("ENABLE_MAP_EDITOR", "true"), ("MAP_EDITOR_ALLOW_ALL_USERS", "true"), ("PUSHER_URL", "http://play.test")];
+    let server = server(&synapse, &storage, &extra).await;
+    let mut editor = player(&server, "here.wam", "@editor:d", &["admin"]).await;
+    let chat = |id: &str, room: &str| {
+        json!({"id":id,"type":"matrixRoomPropertyData","shouldOpenAutomatically":false,
+            "displayName":"Lobby","serverData":{"matrixRoomId":room}})
+    };
+    let (mut opened, mut flags) = (Vec::new(), Vec::new());
+
+    // A new area gets its room from the hook only.
+    let mut blank = chat("n1", "!blank:d");
+    blank["resourceUrl"] = "".into();
+    for (id, property) in [("new", chat("n0", "!new:d")), ("blank", blank)] {
+        let (properties, changed) = edit_area(&mut editor, id, create_area(id, &[property])).await;
+        flags.push(changed);
+        if !properties[0]["serverData"]["matrixRoomId"].is_null() {
+            opened.push(id);
+        }
+    }
+    // An existing property keeps its own room, with or without a hook, and even when nothing else changes.
+    let mut hooked = chat("c1", "!renamed:d");
+    hooked["resourceUrl"] = hook.into();
+    hooked["displayName"] = "Hall".into();
+    for (area, property, room) in [("a0", chat("c0", "!other:d"), "!plain:d"), ("a1", hooked, "!hooked:d")] {
+        let (properties, changed) = edit_area(&mut editor, area, modify_area(area, &[property])).await;
+        flags.push(changed);
+        if properties[0]["serverData"]["matrixRoomId"] != room {
+            opened.push(area);
+        }
+    }
+    // A property that is new to the area, or that leaves its hook, has no room to keep.
+    let placeholder = json!({"id":"s","type":"silent","serverData":{"matrixRoomId":"!typed:d"}});
+    edit_area(&mut editor, "placeholder", modify_area("new", &[placeholder])).await;
+    for (step, area, property) in [
+        ("typed", "new", chat("s", "!typed:d")),
+        ("added", "blank", chat("n2", "!added:d")),
+        ("moved", "a2", chat("c2", "!elsewhere:d")),
+    ] {
+        let (properties, _) = edit_area(&mut editor, step, modify_area(area, &[property])).await;
+        if !properties[0]["serverData"]["matrixRoomId"].is_null() {
+            opened.push(step);
+        }
+    }
+    assert!(opened.is_empty(), "edits assigned a chat room: {opened:?}");
+    // The editor needs to know that its own copy is out of date.
+    assert_eq!(flags, [Some(true); 4]);
+
+    for room in ["!new:d", "!blank:d", "!other:d", "!renamed:d", "!typed:d", "!added:d", "!elsewhere:d"] {
+        assert!(!enters(&mut editor, room).await, "{room}");
+        assert_eq!(sent(&calls, room), 0, "{:?}", calls.lock());
+    }
+    for room in ["!plain:d", "!hooked:d"] {
+        assert!(enters(&mut editor, room).await, "{room}");
+    }
+    assert_eq!(sent(&calls, r#"!hooked:d/state/m.room.name {"name":"Hall"}"#), 1, "{:?}", calls.lock());
+    editor.0.close().await;
     std::fs::remove_dir_all(storage).unwrap();
 }
 
