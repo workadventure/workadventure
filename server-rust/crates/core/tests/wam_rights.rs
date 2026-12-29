@@ -227,6 +227,35 @@ fn a_claim_cannot_switch_the_effective_write_tags_by_reordering_properties() {
 }
 
 #[test]
+fn claiming_a_desk_preserves_legacy_fields_omitted_by_the_editor() {
+    let mut original = doc(&office());
+    let props = original["areas"][1]["properties"].as_array_mut().unwrap();
+    props.push(json!({"id":"lock","type":"lockableAreaPropertyData","allowedTags":["staff"],"locked":false}));
+    let mut submitted = props.clone();
+    submitted[1].as_object_mut().unwrap().remove("locked");
+    submitted[0]["ownerId"] = json!("alice");
+    let alice = Editor { uuid: "alice", tags: &[], can_edit: false };
+    let edit = |properties| Edit::ModifyArea { id: "desk".into(), fields: Map::new(), properties: Some(properties) };
+    let mut w = Wam::parse(&serde_json::to_vec(&original).unwrap()).unwrap();
+    for field in ["allowedTags", "locked"] {
+        let mut changed = submitted.clone();
+        changed[1][field] = if field == "locked" { json!(true) } else { json!([]) };
+        assert!(w.apply("denied", edit(changed), alice).is_err());
+    }
+    let mut missing = submitted.clone();
+    missing[1].as_object_mut().unwrap().remove("allowedTags");
+    assert!(w.apply("missing", edit(missing), alice).is_err());
+    assert_eq!(doc(&w), original);
+    w.preflight("take", edit(submitted.clone()), alice).unwrap();
+    w.apply("take", edit(submitted.clone()), alice).unwrap();
+    assert_eq!(w.areas()[1]["properties"][0]["ownerId"], "alice");
+    assert_eq!(w.areas()[1]["properties"][1], original["areas"][1]["properties"][1]);
+    submitted[0]["ownerId"] = Value::Null;
+    w.apply("release", edit(submitted), alice).unwrap();
+    assert_eq!(w.areas()[1], original["areas"][1]);
+}
+
+#[test]
 fn a_personal_desk_claim_accepts_default_tags_but_rejects_changed_tags() {
     let mut original = doc(&office());
     original["areas"][1]["properties"][0].as_object_mut().unwrap().remove("allowedTags");

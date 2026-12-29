@@ -169,6 +169,19 @@ fn fields(kind: &str, entity: bool) -> Option<Fields> {
     properties(entity).iter().find(|(name, _)| *name == kind).map(|(_, schema)| *schema)
 }
 
+/// The editor drops unrecognized fields when parsing an older area property.
+/// Only ignore omissions. Submitted changes and missing schema fields still compare normally.
+pub(crate) fn omit_legacy_fields(stored: &mut Value, submitted: &Value) {
+    let Some(schema) = stored["type"].as_str().and_then(|kind| fields(kind, false)) else { return };
+    if let Some(object) = stored.as_object_mut() {
+        object.retain(|key, _| {
+            matches!(key.as_str(), "id" | "type")
+                || submitted.get(key).is_some()
+                || PROPERTY_BASE.iter().chain(schema).any(|(name, _, _)| *name == key)
+        });
+    }
+}
+
 fn fits(v: &Value, kind: Kind) -> bool {
     match kind {
         Str => v.is_string(),

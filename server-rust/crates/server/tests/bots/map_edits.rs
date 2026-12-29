@@ -112,6 +112,68 @@ async fn map_edits_reach_the_room_and_the_file_and_only_replaced_wams_refresh() 
 }
 
 #[tokio::test]
+async fn a_visitor_claims_a_legacy_desk_and_peers_receive_the_stored_properties() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::json;
+    use wa_server::jwt::{Claims, create};
+    let dir = std::env::temp_dir().join(format!("wa-claim-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut personal = json!({"id":"p","type":"personalAreaPropertyData","accessClaimMode":"dynamic","ownerId":null});
+    let lock = json!({"id":"lock","type":"lockableAreaPropertyData","allowedTags":["staff"],"locked":false});
+    let map = json!({
+        "version":"2.1.0","mapUrl":"./room.tmj","entities":{},"entityCollections":[],
+        "areas":[{"id":"desk","x":0,"y":0,"width":100,"height":100,"visible":true,"name":"Desk","properties":[personal,lock]}]
+    });
+    let path = dir.join("room.wam");
+    std::fs::write(&path, map.to_string()).unwrap();
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+    ])
+    .await;
+    let room = "http://play.test/~/room.wam";
+    let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
+    let (mut alice, mut sender) = bot_with_ids(&server, room, "Alice", 50, 50, token, "desk", "first").await;
+    let (_bob, mut peer) = bot(&server, room, "Bob", 500, 500).await;
+    personal["ownerId"] = json!("alice");
+    let mut normalized = lock.clone();
+    normalized.as_object_mut().unwrap().remove("locked");
+    let update = pb::ModifyAreaMessage {
+        id: "desk".into(),
+        name: Some("Alice's desk".into()),
+        modify_properties: Some(true),
+        properties: [&personal, &normalized].into_iter().map(wa_server::wire::json_to).collect(),
+        ..Default::default()
+    };
+    alice.send(edit("claim", E::ModifyAreaMessage(update))).await.unwrap();
+    for inbox in [&mut sender, &mut peer] {
+        let echo = inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "claim").cloned()).await.unwrap();
+        let Some(E::ModifyAreaMessage(area)) = echo.edit_map_message.and_then(|m| m.message) else {
+            panic!("expected a successful desk claim");
+        };
+        assert_eq!(area.name.as_deref(), Some("Alice's desk"));
+        assert_eq!(wa_server::wire::json_from(&area.properties[0])["ownerId"], "alice");
+        assert_eq!(wa_server::wire::json_from(&area.properties[1]), lock);
+    }
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if saved["lastCommandId"] == "claim" {
+                assert_eq!(saved["areas"][0]["properties"][0]["ownerId"], "alice");
+                assert_eq!(saved["areas"][0]["properties"][1], lock);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn migrated_lock_ids_survive_an_edit_and_address_the_same_lock_for_late_joiners() {
     use pb::edit_map_message::Message as E;
     use serde_json::json;

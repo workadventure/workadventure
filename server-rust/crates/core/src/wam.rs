@@ -237,7 +237,13 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
     let mut by_id: HashMap<_, _> = new_props.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
     old.iter().all(|o| {
         let Some(n) = o["id"].as_str().and_then(|id| by_id.remove(id)) else { return false };
-        n == o || crate::json::equal(&comparable(n), &comparable(o))
+        if n == o {
+            return true;
+        }
+        let mut stored = comparable(o);
+        let submitted = comparable(n);
+        crate::wam_properties::omit_legacy_fields(&mut stored, &submitted);
+        crate::json::equal(&submitted, &stored)
     })
 }
 
@@ -478,7 +484,7 @@ impl Wam {
     pub fn apply(&mut self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
         self.authorize(&edit, editor)?;
         let before = self.doc.clone();
-        let result = self.apply_authorized(command_id, edit);
+        let result = self.apply_authorized(command_id, edit, editor);
         if result.is_err() {
             self.doc = before;
         }
@@ -500,7 +506,7 @@ impl Wam {
             | Edit::DeleteArea(_)
             | Edit::DeleteCustomEntity(_)
             | Edit::ModifyArea { properties: Some(_), .. }
-            | Edit::ModifyEntity { properties: Some(_), .. } => self.clone().apply_authorized(command_id, edit),
+            | Edit::ModifyEntity { properties: Some(_), .. } => self.clone().apply_authorized(command_id, edit, editor),
             Edit::DeleteEntity(id) => {
                 let mut applied = Applied::default();
                 applied.track_properties(self.entity_properties(&id).unwrap_or_default(), &[]);
@@ -570,7 +576,7 @@ impl Wam {
         }
     }
 
-    fn apply_authorized(&mut self, command_id: &str, edit: Edit) -> Result<Applied, String> {
+    fn apply_authorized(&mut self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
         let mut applied = Applied::default();
         match edit {
             Edit::CreateArea(mut area) => {
@@ -578,6 +584,19 @@ impl Wam {
                 let area = Value::Object(area);
                 applied.track_properties(&[], props(&area));
                 self.areas_mut().push(area);
+            }
+            Edit::ModifyArea { id, fields, properties: Some(properties) } if !editor.can_edit => {
+                // A desk claim changes only its display name and owner. Keep the stored property order and metadata.
+                let area = self.areas_mut().iter_mut().find(|a| a["id"] == id).ok_or("Missing personal area")?;
+                let owner = first_property(&properties, "personalAreaPropertyData").ok_or("Missing desk owner")?;
+                let desk = area["properties"]
+                    .as_array_mut()
+                    .and_then(|props| props.iter_mut().find(|p| p["type"] == "personalAreaPropertyData"))
+                    .ok_or("Missing personal property")?;
+                desk["ownerId"] = owner["ownerId"].clone();
+                if let Some(name) = fields.get("name") {
+                    area["name"] = name.clone();
+                }
             }
             Edit::ModifyArea { id, fields, properties } => {
                 self.apply_modify_area(&id, fields, properties, &mut applied);
