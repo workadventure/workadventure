@@ -101,8 +101,15 @@ key and the room before forwarding. The owner checks the routing token and
 the room assignment. An unavailable owner returns gRPC `UNAVAILABLE`.
 Clients must subscribe again after losing a stream.
 
-Shared spaces across different rooms, admin sockets and storage writes still need their own
-coordination. Different URLs for one physical map can select different
+The same switch also assigns each space by its full world and space name.
+A participant whose room runs on a different pod uses one private HTTP/2
+connection per space. Allow for these connections in pod file descriptor
+limits. A failed stream requires a fresh space join. It does not move the
+room or replay space commands. Space membership, LiveKit coordination and
+recording callbacks stay on the space owner. Losing that pod loses pending
+in-memory callbacks. Upgrade all pods together before enabling this mode.
+
+Admin sockets and storage writes still need their own coordination. Different URLs for one physical map can select different
 owners. Use one replica when those operations require process-local state.
 
 ## Version numbering and upgrading

@@ -1317,3 +1317,31 @@ first response respects a shorter caller deadline. Dropping an idle
 subscription released the room without requiring another event.
 Formatting, Clippy, 813 regular server tests and all 29 opt-in service
 tests passed remotely.
+
+## 2026-12-29 — Shared spaces across room owners
+
+The earlier routing checks used room A and room B, which both hash to
+ordinal zero. They exercised both entry pods but only one owner. Repeating
+the Room API, invitation, reconnect and owner failure checks with room C
+confirmed ordinal one. The regression test now asserts both assignments
+before connecting either bot.
+
+Two Rust processes on the remote VM each hosted one room. Both rooms
+joined two shared spaces in turn, one on each ordinal. Both participants
+saw the same initial membership, metadata and administrative close.
+State queries reached the owner. Each space passed ten immediate
+leave and rejoin cycles. The local room dumps included remote memberships.
+Killing the space owner left the other room socket open. Its dump reported
+incomplete membership and a new join failed without creating a local space.
+
+An isolated Admin fixture delayed LiveKit credentials while the browser
+cancelled the first join, second join or pending state query. Leaving before
+the credential response also cleared both queued requests. A separate
+Rust test sent a signed LiveKit completion through the other replica after
+teardown. A changed body failed verification and duplicate delivery
+notified the loopback Admin once.
+
+The VM passed 493 library tests, 322 other regular server tests and
+29 opt-in service tests. Formatting and Clippy passed. The two-process
+checks used simulated pod DNS. They did not exercise a Kubernetes cluster
+or a real multi-pod media call.

@@ -782,6 +782,28 @@ Admin write still leads to a kick, while an unreachable peer can miss the
 eviction. Peer delivery has a shared one-second deadline and up to 16 calls
 in flight per peer.
 
+### Shared spaces across replicas
+
+With room routing enabled, the same ordinal selection runs independently on
+the full space key, formed by the world, a dot and the local space name.
+The private `SpaceReplica` protocol in `crates/proto/private/spaces.proto`
+carries one ordered bidirectional stream per remote participation. The
+room retains control of the browser session and its replay buffer. Only
+the space owner applies state changes and coordinates media. The gateway
+relays replies and batched events to the original session. Subsequent
+joins for the same session and space wait for the preceding stream to end.
+
+The private listener requires the routing credential. Debug closure and
+LiveKit completion callbacks use the same space key. The owner checks
+the original signature over the raw callback body, including after the
+last participant leaves. A debug dump lists local rooms, with memberships
+from all space owners. Missing replies mark the snapshot incomplete.
+
+The streams do not migrate after owner failure. The gateway requests
+another join with `SpaceDestroyedMessage` on unexpected stream loss.
+LiveKit, analytics and pending recording callbacks depend on the lifetime
+of the owning process. Mixed versions of this private protocol are untested.
+
 ### Announcements across replicas
 
 Set a distinct `SERVER_ANNOUNCEMENT_TOKEN` on all peers to enable
