@@ -50,6 +50,9 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
     }
     let decoded = percent_encoding::percent_decode_str(uri.path()).decode_utf8().unwrap();
     let key = decoded.strip_prefix("/maps/").unwrap();
+    if key.len() > 1024 {
+        return (StatusCode::BAD_REQUEST, "<Error><Code>KeyTooLongError</Code></Error>").into_response();
+    }
     match method {
         Method::PUT => {
             if let Some(source) = headers.get("x-amz-copy-source") {
@@ -559,8 +562,12 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
 }
 
 async fn upload_world(maps: &str) -> reqwest::Response {
+    upload_files(maps, &[("scene.wam", WAM), ("new.png", "created")]).await
+}
+
+async fn upload_files(maps: &str, files: &[(&str, &str)]) -> reqwest::Response {
     let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\nworld\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
-    body.extend(zip_of(&[("scene.wam", WAM), ("new.png", "created")]));
+    body.extend(zip_of(files));
     body.extend_from_slice(b"\r\n--XyZ--\r\n");
     reqwest::Client::new()
         .post(format!("{maps}/upload"))
@@ -618,6 +625,46 @@ async fn failed_s3_relocations_restore_the_original_keys_and_leave_the_destinati
             assert_eq!(request("copy").send().await.unwrap().status(), 201);
         }
     }
+}
+
+fn long_asset_name() -> String {
+    let name = format!("{}photo.png", format!("{}/", "é".repeat(50)).repeat(9));
+    format!("{}{}", "x".repeat(1024 - "world/".len() - name.len()), name)
+}
+
+#[tokio::test]
+async fn s3_zip_keeps_the_original_key_mapping_when_a_long_backup_cannot_be_restored() {
+    let name = long_asset_name();
+    let key = format!("world/{name}");
+    // Lose the replies to both the replacement and the restore.
+    let (maps, _, bucket) =
+        failing_upload_server(|r| r.method() == Method::PUT && r.uri().path().ends_with("/photo.png")).await;
+    bucket.lock().insert(key.clone(), b"one".to_vec());
+    assert_eq!(upload_files(&maps, &[(&name, "two")]).await.status(), 500);
+    let objects = bucket.lock();
+    let (manifest, bytes) = objects.iter().find(|(path, _)| path.ends_with("/manifest.json")).unwrap();
+    let names: Vec<String> = serde_json::from_slice(bytes).unwrap();
+    let index = names.iter().position(|name| name == &key).unwrap();
+    let folder = manifest.strip_suffix("manifest.json").unwrap();
+    assert_eq!(objects[&format!("{folder}{index}")], b"one");
+}
+
+#[tokio::test]
+async fn s3_zip_replaces_restores_and_deletes_keys_at_the_bucket_byte_limit() {
+    let name = long_asset_name();
+    let key = format!("world/{name}");
+    assert_eq!(key.len(), 1024);
+    let (maps, _, bucket) =
+        failing_upload_server(|r| r.method() == Method::PUT && r.uri().path() == "/maps/world/fail.png").await;
+    upload_files(&maps, &[(&name, "one")]).await.error_for_status().unwrap();
+    upload_files(&maps, &[(&name, "two")]).await.error_for_status().unwrap();
+    assert_eq!(bucket.lock()[&key], b"two");
+    let before = bucket.lock().clone();
+    assert_eq!(upload_files(&maps, &[(&name, "three"), ("fail.png", "new")]).await.status(), 500);
+    assert_eq!(*bucket.lock(), before);
+    upload_world(&maps).await.error_for_status().unwrap();
+    assert!(!bucket.lock().contains_key(&key));
+    assert!(!bucket.lock().keys().any(|key| key.contains(".wa-upload-backup-")));
 }
 
 #[tokio::test]

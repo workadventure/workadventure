@@ -166,14 +166,17 @@ impl Objects {
     }
 
     pub(super) async fn put(&self, path: &str, bytes: impl Into<axum::body::Bytes>) -> io::Result<()> {
-        let key = key(path)?;
+        self.put_key(&key(path)?, bytes).await
+    }
+
+    async fn put_key(&self, key: &str, bytes: impl Into<axum::body::Bytes>) -> io::Result<()> {
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
         self.client
             .put_object()
             .bucket(&self.bucket)
-            .content_type(super::read::content_type(&key))
+            .content_type(super::read::content_type(key))
             .key(key)
             .body(aws_sdk_s3::primitives::ByteStream::from(bytes.into()))
             .send()

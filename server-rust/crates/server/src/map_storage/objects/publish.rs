@@ -5,6 +5,7 @@ use std::io;
 use super::Objects;
 
 pub(super) const BACKUP_PREFIX: &str = ".wa-upload-backup-";
+const MAX_KEY_BYTES: usize = 1024;
 
 struct Change {
     key: String,
@@ -78,7 +79,8 @@ impl Objects {
         deletes: Vec<String>,
         changed: &mut HashSet<String>,
     ) -> io::Result<()> {
-        let recovery = format!("{prefix}{BACKUP_PREFIX}{}/", uuid::Uuid::new_v4());
+        let folder = format!("{BACKUP_PREFIX}{}/", uuid::Uuid::new_v4());
+        let mut recovery = format!("{prefix}{folder}");
         let writes = writes.into_iter().map(|(name, bytes)| (format!("{prefix}{name}"), Some(bytes)));
         let deletes = deletes.into_iter().map(|key| (key, None));
         let mut changes = Vec::new();
@@ -87,12 +89,36 @@ impl Objects {
             changes.push(Change { key, backup, bytes });
         }
 
+        // A full-length object name leaves no room for a backup prefix. Number the whole
+        // transaction to avoid collisions and retain original names for manual recovery.
+        let manifest = if changes.iter().filter_map(|c| c.backup.as_ref()).any(|key| key.len() > MAX_KEY_BYTES) {
+            // Keep the deepest available directory, leaving room for a decimal u64 index.
+            let parent = prefix.rmatch_indices('/').find(|(i, _)| i + 1 + folder.len() + 20 <= MAX_KEY_BYTES);
+            recovery = format!("{}{folder}", parent.map_or("", |(i, _)| &prefix[..=i]));
+            let mut names = Vec::new();
+            for change in &mut changes {
+                if let Some(backup) = &mut change.backup {
+                    *backup = format!("{recovery}{}", names.len());
+                    names.push(&change.key);
+                }
+            }
+            let path = format!("{recovery}manifest.json");
+            let bytes = serde_json::to_vec(&names).map_err(io::Error::other)?;
+            if let Err(error) = self.put_key(&path, bytes).await {
+                self.discard_backups(&[], Some(&path)).await;
+                return Err(error);
+            }
+            Some(path)
+        } else {
+            None
+        };
+
         // A failed copy may have reached the bucket. Clean up that key too.
         for (index, change) in changes.iter().enumerate() {
             if let Some(backup) = &change.backup
                 && let Err(error) = self.copy_keys(&change.key, backup).await
             {
-                self.discard_backups(&changes[..=index]).await;
+                self.discard_backups(&changes[..=index], manifest.as_deref()).await;
                 return Err(error);
             }
         }
@@ -108,14 +134,14 @@ impl Objects {
                 // Include the last dispatch because a lost reply does not imply a failed write.
                 if self.restore(&changes[..=index]).await && rejected_by_bucket(&error) {
                     changed.clear();
-                    self.discard_backups(&changes).await;
+                    self.discard_backups(&changes, manifest.as_deref()).await;
                 } else {
                     tracing::error!(%recovery, "S3 map upload needs recovery");
                 }
                 return Err(error);
             }
         }
-        self.discard_backups(&changes).await;
+        self.discard_backups(&changes, manifest.as_deref()).await;
         Ok(())
     }
 
@@ -134,8 +160,8 @@ impl Objects {
         restored
     }
 
-    async fn discard_backups(&self, changes: &[Change]) {
-        for key in changes.iter().filter_map(|change| change.backup.as_deref()) {
+    async fn discard_backups(&self, changes: &[Change], manifest: Option<&str>) {
+        for key in changes.iter().filter_map(|change| change.backup.as_deref()).chain(manifest) {
             if let Err(error) = self.delete_key(key).await {
                 tracing::warn!(%error, %key, "failed to remove temporary S3 map copy");
             }
