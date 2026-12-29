@@ -398,7 +398,7 @@ impl AdminApi {
         {
             return Err("Invalid answer from the admin to /api/room/sameWorld: wamUrl must be a string".into());
         }
-        crate::admin_types::parse("/api/room/sameWorld", value)
+        crate::admin_types::parse_list("/api/room/sameWorld", value)
     }
 
     /// A7: true when the ban is stored, false when the admin refuses it.
@@ -471,14 +471,8 @@ impl AdminApi {
     }
 
     /// A12, A13, A14: lists of the world for a search.
-    pub async fn search<T: serde::de::DeserializeOwned>(
-        &self,
-        path: &str,
-        play_uri: &str,
-        text: &str,
-    ) -> Result<T, String> {
-        Self::typed(self.api(reqwest::Method::GET, path).query(&[("playUri", play_uri), ("searchText", text)]), path)
-            .await
+    pub async fn search(&self, path: &str, play_uri: &str, text: &str) -> Result<Value, String> {
+        Self::json(self.api(reqwest::Method::GET, path).query(&[("playUri", play_uri), ("searchText", text)])).await
     }
 
     /// A15: one member.
@@ -535,7 +529,7 @@ impl AdminApi {
                 }
             }
         }
-        crate::admin_types::parse("/api/ice-servers", data)
+        crate::admin_types::parse_list("/api/ice-servers", data)
     }
 
     /// A19, A20: the wokas or companions offered in a room.

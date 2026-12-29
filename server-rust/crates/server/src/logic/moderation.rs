@@ -16,6 +16,12 @@ pub(super) fn unique_user_ip(
     Ok(Some(first.clone()))
 }
 
+fn sender_error(session: &crate::session::Session, reason: &str) {
+    session.push(wire::direct(pb::server_to_client_message::Message::ErrorMessage(pb::ErrorMessage {
+        message: format!("An error occurred in pusher: {reason}"),
+    })));
+}
+
 impl Logic {
     pub(super) async fn moderation(&mut self, message: M) {
         let session = self.parts_session.clone();
@@ -69,6 +75,7 @@ impl Logic {
             // emitPlayGlobalMessage: admins only, to the room or to every room of the world.
             M::PlayGlobalMessage(m) => {
                 if !session.info.tags.iter().any(|t| t == "admin") {
+                    sender_error(&session, "Client is not an admin!");
                     return;
                 }
                 let app = self.app.clone();
@@ -88,6 +95,7 @@ impl Logic {
                             Ok(rooms) => rooms,
                             Err(error) => {
                                 tracing::warn!(%error, "could not list the rooms of the world");
+                                sender_error(&session, "Could not list the rooms of the world.");
                                 return;
                             }
                         }
@@ -122,9 +130,7 @@ impl Logic {
                     tokio::spawn(async move {
                         if let Err(e) = admin.update_chat_id(&m.email, &m.chat_id, &session.info.room_id).await {
                             tracing::warn!(error = %e, "the admin did not take a chat id");
-                            session.push(wire::direct(pb::server_to_client_message::Message::ErrorMessage(
-                                pb::ErrorMessage { message: format!("An error occurred in pusher: {e}") },
-                            )));
+                            sender_error(&session, &e);
                         }
                     });
                 }

@@ -24,6 +24,12 @@ const CHAT_MEMBERS: &str = "/api/chat/members";
 fn chat_members(value: Value) -> Result<WorldChatMembersData, String> {
     if let Some(members) = value["members"].as_array() {
         for member in members {
+            if !member.is_object() {
+                return Err(format!("Invalid answer from the admin to {CHAT_MEMBERS}"));
+            }
+            if member.get("email").is_none() {
+                return Err(format!("Invalid answer from the admin to {CHAT_MEMBERS}: missing email"));
+            }
             for field in ["wokaName", "chatId"] {
                 if member.get(field).is_some_and(Value::is_null) {
                     return Err(format!("Invalid answer from the admin to {CHAT_MEMBERS}: {field} must be a string"));
@@ -73,7 +79,8 @@ pub async fn answer(admin: &AdminApi, info: &SessionInfo, q: Q) -> Result<A, Str
         }
         Q::RoomTagsQuery(_) => A::RoomTagsAnswer(pb::RoomTagsAnswer { tags: admin.room_tags(room).await }),
         Q::SearchTagsQuery(s) => {
-            let tags: Vec<String> = admin.search("/api/world/tags", room, &s.search_text).await?;
+            let data = admin.search("/api/world/tags", room, &s.search_text).await?;
+            let tags = serde_json::from_value(data).map_err(|_| "Invalid answer from the admin to /api/world/tags")?;
             A::SearchTagsAnswer(pb::SearchTagsAnswer { tags })
         }
         Q::ChatMembersQuery(c) => {
@@ -88,7 +95,8 @@ pub async fn answer(admin: &AdminApi, info: &SessionInfo, q: Q) -> Result<A, Str
             A::ChatMembersAnswer(pb::ChatMembersAnswer { total: data.total as i64, members: members.collect() })
         }
         Q::SearchMemberQuery(s) => {
-            let list: Vec<MemberData> = admin.search("/api/members", room, &s.search_text).await?;
+            let data = admin.search("/api/members", room, &s.search_text).await?;
+            let list = crate::admin_types::parse_list("/api/members", data)?;
             // Only id, name and email go back to the client.
             let members = list.into_iter().map(|m| pb::Member { visit_card_url: None, chat_id: None, ..member(m) });
             A::SearchMemberAnswer(pb::SearchMemberAnswer { members: members.collect() })

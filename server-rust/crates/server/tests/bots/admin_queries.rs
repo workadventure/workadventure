@@ -97,6 +97,9 @@ async fn refresh(headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Val
     if headers.get(header::AUTHORIZATION).is_none_or(|v| v != "admin-test") {
         return Err(StatusCode::UNAUTHORIZED);
     }
+    if body["provider"] == "malformed" {
+        return Ok(Json(json!(["replacement", "private-token"])));
+    }
     if body == json!({"accessToken":"fixture"}) {
         return Ok(Json(json!({"token":"renewed","message":"default"})));
     }
@@ -649,6 +652,42 @@ async fn expect_announcement(inbox: &mut Inbox, sender_room: &str) {
     assert_eq!(announcement.join_url, format!("{sender_room}#moveTo=stage"));
 }
 
+async fn expect_sender_error(inbox: &mut Inbox, reason: &str) {
+    let error = inbox
+        .expect(WAIT, |message| match message {
+            Incoming::Top(Top::ErrorMessage(error)) => Some(error.message.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(error, format!("An error occurred in pusher: {reason}"));
+}
+
+#[tokio::test]
+async fn world_announcements_notify_unauthorized_senders() {
+    let endpoint = server().await;
+    let (mut bob, mut inbox) = bot(&endpoint, LOBBY, "Bob", 100, 100).await;
+    announce(&mut bob).await;
+    expect_sender_error(&mut inbox, "Client is not an admin!").await;
+}
+
+#[tokio::test]
+async fn world_announcements_reject_invalid_targets_before_delivery() {
+    let route =
+        get(|| async { Json(json!([{"roomUrl":LOBBY,"name":"Lobby"},{"roomUrl":"http://[","name":"Invalid"}])) });
+    let endpoint = serve_with_admin(Router::new().route("/api/room/sameWorld", route)).await;
+    let (mut alice, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
+    let (_bob, mut lobby) = bot(&endpoint, LOBBY, "Bob", 100, 100).await;
+    announce(&mut alice).await;
+    expect_sender_error(&mut inbox, "Could not list the rooms of the world.").await;
+    let delivered = lobby
+        .expect(std::time::Duration::from_millis(200), |message| {
+            matches!(message, Incoming::Top(Top::SendUserMessage(m)) if m.message == "Meet on stage").then_some(())
+        })
+        .await;
+    assert!(delivered.is_err());
+}
+
 #[tokio::test]
 async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
     let endpoint = server().await;
@@ -914,6 +953,19 @@ async fn local_member_search_and_oauth_refresh_return_specific_errors() {
     assert!(
         matches!(ask(&mut client,&mut inbox,refresh).await,Answer::Error(e) if e.message.starts_with("The token refresh failed.") && !e.message.contains("fixture"))
     );
+}
+
+#[tokio::test]
+async fn oauth_refresh_rejects_positional_answers() {
+    let endpoint = server().await;
+    let (mut client, mut inbox) = bot(&endpoint, LOBBY, "Alice", 100, 100).await;
+    let query = Q::OauthRefreshTokenQuery(pb::OauthRefreshTokenQuery {
+        token_to_refresh: "fixture".into(),
+        provider: Some("malformed".into()),
+        user_identifier: None,
+    });
+    assert!(matches!(ask(&mut client, &mut inbox, query).await,
+        Answer::Error(e) if e.message.starts_with("The token refresh failed.") && !e.message.contains("private-token")));
 }
 
 #[tokio::test]

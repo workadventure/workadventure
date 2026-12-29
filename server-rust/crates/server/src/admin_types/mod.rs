@@ -10,17 +10,28 @@ use serde_json::Value;
 
 pub use generated::*;
 
-/// `what`'s answer, if it has the contract's shape.
+fn invalid_answer(what: &str) -> String {
+    // Serde errors can include the offending value, including provider credentials.
+    tracing::error!(%what, "an answer of the admin does not fit the contract");
+    format!("Invalid answer from the admin to {what}")
+}
+
+/// Serde also decodes a positional array as a struct. Admin records must be JSON objects.
 pub fn parse<T: DeserializeOwned>(what: &str, v: Value) -> Result<T, String> {
-    serde_json::from_value(v).map_err(|e| {
-        tracing::error!(%what, error = %e, "an answer of the admin does not fit the contract");
-        format!("Invalid answer from the admin to {what}: {e}")
-    })
+    if !v.is_object() {
+        return Err(invalid_answer(what));
+    }
+    serde_json::from_value(v).map_err(|_| invalid_answer(what))
+}
+
+pub(crate) fn parse_list<T: DeserializeOwned>(what: &str, v: Value) -> Result<Vec<T>, String> {
+    let Value::Array(items) = v else { return Err(invalid_answer(what)) };
+    items.into_iter().map(|item| parse(what, item)).collect()
 }
 
 /// Whether `v` has `T`'s shape, without keeping it (answers relayed to the front as they came).
 pub fn fits<T: DeserializeOwned>(v: &Value) -> bool {
-    T::deserialize(v).is_ok()
+    v.is_object() && T::deserialize(v).is_ok()
 }
 
 /// A2 chooses a single answer. Keep only fields of that variant so a map cannot
@@ -192,6 +203,14 @@ mod tests {
     }
 
     #[test]
+    fn admin_records_reject_positional_fields_and_keep_invalid_values_private() {
+        assert!(!fits::<RoomRedirect>(&json!(["/room"])));
+        assert!(parse_list::<IceServer>("ice", json!([[null, null, ["stun:example.test"], null]])).is_err());
+        let invalid = json!({"message":"ok","token":false});
+        assert_eq!(parse::<OauthRefreshToken>("oauth", invalid).unwrap_err(), "Invalid answer from the admin to oauth");
+    }
+
+    #[test]
     fn real_answers_fit_and_broken_ones_do_not() {
         let access = json!({
             "status": "ok", "email": null, "userUuid": "u", "tags": ["admin"], "visitCardUrl": null,
@@ -208,7 +227,7 @@ mod tests {
         assert!(fits_room_access(&error) && fits::<ErrorApiData>(&error));
         assert!(!fits::<RoomAccess>(&json!({"status": "ok"})));
         let rooms: Vec<ShortMapDescriptionListItem> =
-            parse("sameWorld", json!([{"name": null, "roomUrl": "http://r", "description": "d"}])).unwrap();
+            parse_list("sameWorld", json!([{"name": null, "roomUrl": "http://r", "description": "d"}])).unwrap();
         assert_eq!((rooms[0].name.as_deref(), rooms[0].room_url.as_str()), (None, "http://r"));
         assert!(parse::<LivekitCredentials>("livekit", json!({"livekitHost": "h"})).is_err());
         // The world's own WebRTC threshold: a positive integer, null or absent (the server's applies).
