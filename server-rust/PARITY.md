@@ -2213,3 +2213,16 @@ The server validates writes, attributes each element to its sender, limits each 
 - Copying audio preserves literal plus signs in the saved URL. The playback
   regression serves different content under the space and plus variants and
   checks the bytes returned by HTTP.
+
+### Broadcast admission, Room API dispatch and map settings
+
+- Joining a broadcast as an inactive viewer delivers space state. When the
+  viewer subscribes or takes the stage, a threshold crossing announces LiveKit
+  before the invitation, with no intermediate WebRTC connection. The core
+  regression covers both paths and an inactive viewer reporting CPU pressure.
+- The Room API acknowledges `broadcastEvent` after dispatch to room listeners
+  and sessions. This does not guarantee client receipt. An absent room stays
+  absent. Closing a full mailbox while the RPC waits returns `UNAVAILABLE`.
+- Omitted megaphone and recording settings, including protobuf values with no
+  kind, clear the settings block for undo. Explicit null fails validation and
+  leaves both the WAM and its command cursor unchanged.

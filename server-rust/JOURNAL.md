@@ -991,3 +991,15 @@ Remote checks against the refactor including upstream master `4db52edbb`
 - The frontend test reproduced peer replacement on a repeated WebRTC announcement
   and missed cleanup on a subsequent switch. All 121 Space and LiveKit tests
   passed after the fix. SHA-256 checks matched the 14 source and test files.
+
+### Remote checks through `903ada546`
+
+The initial regressions reproduced a premature LiveKit switch, a null setting
+deleting an editor block, and a successful RPC response after a failed enqueue.
+The VM then passed 284 distinct targeted Rust tests across the three changes,
+counting the renamed broadcast regression once. The 27 opt-in tests covered
+all 15 tests deferred by regular runs, including the sustained room snapshot
+load and disposable Redis, LiveKit and Synapse checks. Formatting and Clippy
+with warnings denied passed. SHA-256 matched all 11 source and test files.
+The threshold regression exercises the core signal sequence, without browser
+camera or microphone capture.
