@@ -24,7 +24,6 @@ use crate::map_storage::{CachedMap, MapChange, MapSlot, Storage};
 use crate::metrics::METRICS;
 use crate::outbox::Frame;
 use crate::player_variables::{OwnerVariables, PendingVariables};
-use crate::registry::ActorRegistry;
 use crate::room_map;
 use crate::session::Session;
 use crate::session::SessionInfo;
@@ -302,11 +301,10 @@ impl Clock for SystemClock {
 }
 
 pub fn get_or_spawn(app: &AppState, url: &str) -> RoomHandle {
-    app.rooms.get_or_spawn_loading(url, |ready| {
+    app.rooms.get_or_spawn_task(url, |ready| {
         let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
         let room = Room::new(url, app.room_config, Box::new(SystemClock));
-        tokio::spawn(run(room, rx, app.clone(), ready));
-        tx
+        (tx, run(room, rx, app.clone(), ready))
     })
 }
 
@@ -538,14 +536,19 @@ struct RoomActor {
     /// Connected clients receive map changes and public events before joining the simulation.
     loading: Vec<Arc<Session>>,
     owners: HashMap<UserId, Box<OwnerVariables>>,
-    groups_seen: u64,
-    group_gauge: i64,
-    registry: Arc<ActorRegistry<RoomCmd>>,
     details: serde_json::Value,
     player_variable_scope: PlayerVariableScope,
     refresh_task: Option<tokio::task::JoinHandle<admin::RefreshStep>>,
     pending_refresh_load: Option<(MapEpoch, serde_json::Value)>,
     refresh_again: bool,
+}
+
+impl Drop for RoomActor {
+    fn drop(&mut self) {
+        if let Some(task) = &self.refresh_task {
+            task.abort();
+        }
+    }
 }
 
 async fn run(
@@ -554,10 +557,8 @@ async fn run(
     app: AppState,
     ready: crate::registry::Readiness,
 ) {
-    let room = room;
-    let registry = app.rooms.clone();
     let url = room.url().to_owned();
-    METRICS.nb_rooms.inc();
+    let mut metrics = METRICS.track_room(&url);
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
     let player_variable_scope = PlayerVariableScope::resolve(&app, &url, &details);
@@ -590,13 +591,11 @@ async fn run(
         variables.track(wam.areas(), std::iter::empty());
     }
     let sessions: Sessions = Sessions::default();
-    let groups_seen = 0u64;
-    let group_gauge = 0i64;
 
     let mut a = RoomActor {
         room,
         app,
-        url,
+        url: url.clone(),
         map,
         map_epoch: MapEpoch(0),
         meeting_tags,
@@ -619,9 +618,6 @@ async fn run(
         sessions,
         loading: Vec::new(),
         owners: HashMap::new(),
-        groups_seen,
-        group_gauge,
-        registry,
         details,
         player_variable_scope,
         refresh_task: None,
@@ -631,6 +627,7 @@ async fn run(
     // Before this point the actor cannot have admitted a session.
     ready.mark_ready();
     loop {
+        metrics.update(a.sessions.len(), a.room.group_count(), a.room.groups_created());
         let viewer_delay = a.room.viewer_budget_delay_ms().map(std::time::Duration::from_millis);
         let viewer_timer = async {
             match viewer_delay {
@@ -700,12 +697,10 @@ async fn run(
             }
             _ = &mut viewer_timer => {
                 a.room.tick_viewer_budgets(&mut Fanout::new(&mut a.sessions));
-                a.metrics();
                 continue;
             }
         };
         a.handle(cmd).await;
-        a.metrics();
     }
     // Nobody holds a handle on this room any more.
     if let Some(task) = a.refresh_task.take() {
@@ -715,8 +710,6 @@ async fn run(
     if let Some(m) = &mut a.map {
         m.drain().await;
     }
-    a.registry.forget_dead(&a.url);
-    METRICS.nb_rooms.dec();
 }
 
 impl RoomActor {
@@ -726,7 +719,6 @@ impl RoomActor {
         for (recipient, invitation_id) in self.invitations.left(user) {
             self.close_invitation(recipient, invitation_id);
         }
-        METRICS.room_client_left(&self.url);
         tell_admins(
             &mut self.admins,
             &serde_json::json!({"type": "MemberLeave", "data": {"uuid": session.info.user_uuid}}).to_string(),
@@ -1077,7 +1069,6 @@ impl RoomActor {
         if let Some(old) = joined.replaced.and_then(|id| self.remove_session(id)) {
             old.end_replaced();
         }
-        METRICS.room_client_joined(&self.url);
         if !self.admins.is_empty() {
             let name = self.room.user(joined.user_id).map(|u| u.profile.name.clone()).unwrap_or_default();
             tell_admins(&mut self.admins, &member_join(&session.info, &name, &self.url));
@@ -1114,24 +1105,6 @@ impl RoomActor {
             }),
             AskType::Move => Top::MoveToPositionMessage(pb::MoveToPositionMessage { position }),
         }));
-    }
-
-    /// Group metrics, from the counters of the core.
-    fn metrics(&mut self) {
-        let created = self.room.groups_created();
-        if created > self.groups_seen {
-            METRICS.counter_groups_per_room.with_label_values(&[&self.url]).inc_by(created - self.groups_seen);
-            self.groups_seen = created;
-        }
-        let groups = self.room.group_count() as i64;
-        if groups != self.group_gauge {
-            if groups == 0 {
-                let _ = METRICS.nb_groups_per_room.remove_label_values(&[&self.url]);
-            } else {
-                METRICS.nb_groups_per_room.with_label_values(&[&self.url]).set(groups);
-            }
-            self.group_gauge = groups;
-        }
     }
 }
 
@@ -1289,7 +1262,6 @@ mod refresh_load_tests {
                 .await;
         RoomActor {
             room,
-            registry: app.rooms.clone(),
             app,
             url,
             map: Some(map),
@@ -1314,14 +1286,26 @@ mod refresh_load_tests {
             sessions: Sessions::default(),
             loading: Vec::new(),
             owners: HashMap::new(),
-            groups_seen: 0,
-            group_gauge: 0,
             details: serde_json::json!({}),
             player_variable_scope: PlayerVariableScope::Room,
             refresh_task: None,
             pending_refresh_load: None,
             refresh_again: false,
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_room_aborts_its_pending_refresh() {
+        let dir = std::env::temp_dir().join(format!("wa-drop-refresh-{}", std::process::id()));
+        let mut actor = test_actor(&dir).await;
+        let (signal, closed) = tokio::sync::oneshot::channel::<()>();
+        actor.refresh_task = Some(tokio::spawn(async move {
+            let _guard = signal;
+            std::future::pending().await
+        }));
+        drop(actor);
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(1), closed).await.unwrap().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

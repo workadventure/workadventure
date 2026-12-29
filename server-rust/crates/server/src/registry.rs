@@ -26,6 +26,20 @@ struct Actor<C> {
 #[derive(Clone, Default)]
 pub(crate) struct Readiness(Arc<AtomicBool>);
 
+/// The task owns this registration even before its first poll. It must never
+/// hold a strong mailbox sender, which would keep the actor alive forever.
+struct Registration<C> {
+    registry: Arc<ActorRegistry<C>>,
+    key: String,
+    ready: Readiness,
+}
+
+impl<C> Drop for Registration<C> {
+    fn drop(&mut self) {
+        self.registry.map.remove_if(&self.key, |_, current| Arc::ptr_eq(&current.ready.0, &self.ready.0));
+    }
+}
+
 impl Readiness {
     pub(crate) fn mark_ready(self) {
         self.0.store(true, Ordering::Release);
@@ -49,6 +63,46 @@ impl<C> ActorRegistry<C> {
             ready.mark_ready();
             spawn()
         })
+    }
+
+    /// Construct the channel and claim any provider lease under the shard lock.
+    /// Spawn only after unlocking: even an unpolled task dropped by Tokio must
+    /// be able to unregister synchronously.
+    pub(crate) fn get_or_spawn_task<F>(
+        self: &Arc<Self>,
+        key: &str,
+        create: impl FnOnce(Readiness) -> (mpsc::Sender<C>, F),
+    ) -> mpsc::Sender<C>
+    where
+        C: Send + 'static,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_if_missing(key, create).0
+    }
+
+    fn spawn_if_missing<F>(
+        self: &Arc<Self>,
+        key: &str,
+        create: impl FnOnce(Readiness) -> (mpsc::Sender<C>, F),
+    ) -> (mpsc::Sender<C>, Option<tokio::task::JoinHandle<()>>)
+    where
+        C: Send + 'static,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let mut task = None;
+        let sender = self.get_or_spawn_loading(key, |ready| {
+            let (sender, future) = create(ready.clone());
+            task = Some((ready, future));
+            sender
+        });
+        let handle = task.map(|(ready, future)| {
+            let registration = Registration { registry: self.clone(), key: key.to_owned(), ready };
+            tokio::spawn(async move {
+                let _registration = registration;
+                future.await;
+            })
+        });
+        (sender, handle)
     }
 
     pub(crate) fn get_or_spawn_loading(
@@ -146,6 +200,62 @@ mod tests {
         let senders: Vec<_> = futures_util::future::join_all(handles).await.into_iter().map(Result::unwrap).collect();
         assert_eq!(spawned.load(Ordering::SeqCst), 1);
         drop(senders);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_actor_unregisters_even_with_a_retained_sender() {
+        let registry = Arc::new(ActorRegistry::<u32>::new());
+        let (stale, actor) = registry.spawn_if_missing("room", |ready| {
+            let (tx, mut rx) = mpsc::channel(1);
+            (tx, async move {
+                ready.mark_ready();
+                rx.recv().await.unwrap();
+                panic!("actor failed");
+            })
+        });
+        stale.send(1).await.unwrap();
+        assert!(actor.unwrap().await.unwrap_err().is_panic());
+        assert!(stale.is_closed());
+        assert_eq!(registry.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelling_before_the_first_poll_unregisters_the_actor() {
+        let registry = Arc::new(ActorRegistry::<u32>::new());
+        let (stale, actor) = registry.spawn_if_missing("room", |_| {
+            let (tx, mut rx) = mpsc::channel(1);
+            (tx, async move {
+                let _ = rx.recv().await;
+            })
+        });
+        // The single-threaded runtime cannot poll the actor before we yield.
+        let actor = actor.unwrap();
+        actor.abort();
+        assert!(actor.await.unwrap_err().is_cancelled());
+        assert!(stale.is_closed());
+        assert_eq!(registry.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_draining_task_does_not_unregister_its_replacement() {
+        let registry = Arc::new(ActorRegistry::<u32>::new());
+        let (finish, draining) = tokio::sync::oneshot::channel();
+        let (old, actor) = registry.spawn_if_missing("room", |ready| {
+            let (tx, mut rx) = mpsc::channel(1);
+            (tx, async move {
+                ready.mark_ready();
+                rx.close();
+                draining.await.unwrap();
+            })
+        });
+        old.closed().await;
+        let (tx, mut rx) = mpsc::channel(1);
+        let next = registry.get_or_spawn("room", || tx);
+        finish.send(()).unwrap();
+        actor.unwrap().await.unwrap();
+        assert!(registry.ready_matching(|_| true)[0].same_channel(&next));
+        next.try_send(42).unwrap();
+        assert_eq!(rx.try_recv(), Ok(42));
     }
 
     #[test]

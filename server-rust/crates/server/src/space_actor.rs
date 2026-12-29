@@ -397,11 +397,12 @@ pub(crate) fn recording_webhook(
 }
 
 pub fn get_or_spawn(app: &AppState, key: &str, local_name: &str) -> SpaceHandle {
-    app.spaces.get_or_spawn(key, || {
+    app.spaces.get_or_spawn_task(key, |ready| {
         let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
         let lease = app.livekit_rooms.claim(livekit::room_name(key));
-        tokio::spawn(run(key.to_owned(), local_name.to_owned(), rx, tx.downgrade(), lease, app.clone()));
-        tx
+        ready.mark_ready();
+        let actor = run(key.to_owned(), local_name.to_owned(), rx, tx.downgrade(), lease, app.clone());
+        (tx, actor)
     })
 }
 
@@ -665,6 +666,30 @@ impl SpaceSink for Out<'_> {
     }
 }
 
+// Keep the webhook handoff tied to the space even if the actor is cancelled
+// before its normal shutdown sequence can run.
+struct SpaceLifetime<'a> {
+    app: &'a AppState,
+    key: &'a str,
+    space: Option<Space>,
+    credentials: Option<AwaitingCredentials>,
+}
+
+impl Drop for SpaceLifetime<'_> {
+    fn drop(&mut self) {
+        if let Some(pending) = &self.credentials {
+            pending.task.abort();
+        }
+        if let Some(recording) = self.space.as_ref().and_then(Space::recording_session) {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                detach_recording(self.app, self.key, recording, std::time::Duration::from_secs(3600));
+            } else {
+                self.app.recording_webhooks.remove(&(self.key.to_owned(), recording.session_id.clone()));
+            }
+        }
+    }
+}
+
 async fn run(
     key: String,
     local_name: String,
@@ -673,7 +698,6 @@ async fn run(
     lease: Lease,
     app: AppState,
 ) {
-    let registry = app.spaces.clone();
     let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media = Media {
         recording_shutdown: app.recording_shutdown.clone(),
@@ -693,8 +717,7 @@ async fn run(
         livekit: media.livekit.is_some(),
         switch_on_cpu: !matches!(raw("LIVEKIT_SWITCH_ON_CPU_LIMITATION").as_deref(), Some("false" | "0")),
     };
-    let mut active_space: Option<Space> = None;
-    let mut awaiting_credentials: Option<AwaitingCredentials> = None;
+    let mut lifetime = SpaceLifetime { app: &app, key: &key, space: None, credentials: None };
     let mut initial_lookup_done = false;
     let mut world_records = false;
     let mut recorder: Option<AutoRecorder> = None;
@@ -714,10 +737,10 @@ async fn run(
 
     loop {
         use pb::answer_message::Answer;
-        if let Some(space) = &active_space {
+        if let Some(space) = &lifetime.space {
             metrics.update(space.media_counts());
         }
-        if let (Some(s), Some(m)) = (&active_space, &mut meetings) {
+        if let (Some(s), Some(m)) = (&lifetime.space, &mut meetings) {
             m.observe(s, crate::redis_store::now_ms());
             if let Some(recorder) = &mut recorder {
                 recorder.session_changed(m.opened_session(crate::analytics::meeting_event_id).as_ref());
@@ -728,10 +751,10 @@ async fn run(
             }
         }
         let pending_room = media.opening.is_some() && !media.ready;
-        let deadline = active_space.as_ref().filter(|_| !pending_room).and_then(Space::next_deadline);
+        let deadline = lifetime.space.as_ref().filter(|_| !pending_room).and_then(Space::next_deadline);
         let queued = backlog.pop_front();
-        let credentials_pending = awaiting_credentials.is_some();
-        let can_receive = awaiting_credentials.as_ref().is_none_or(|pending| pending.queued.len() < MAILBOX);
+        let credentials_pending = lifetime.credentials.is_some();
+        let can_receive = lifetime.credentials.as_ref().is_none_or(|pending| pending.queued.len() < MAILBOX);
         let cmd = if let Some(cmd) = queued {
             cmd
         } else {
@@ -751,10 +774,10 @@ async fn run(
                     continue;
                 }
                 result = async {
-                    (&mut awaiting_credentials.as_mut().expect("credential fetch is pending").task).await
+                    (&mut lifetime.credentials.as_mut().expect("credential fetch is pending").task).await
                 }, if credentials_pending => {
                     initial_lookup_done = true;
-                    let awaiting = awaiting_credentials.take().expect("credential fetch completed");
+                    let awaiting = lifetime.credentials.take().expect("credential fetch completed");
                     if !matches!(result, Ok(Ok(_))) {
                         app.observability.capture_back_error(crate::error::ErrorReport::new(
                             "LiveKitSettingsError",
@@ -763,7 +786,7 @@ async fn run(
                         ));
                     }
                     let (queued, records) = awaiting.finish(result, &mut media_config, &mut media);
-                    if let Some(active) = active_space.as_mut() {
+                    if let Some(active) = lifetime.space.as_mut() {
                         // Recovery can switch transport but never start recording an ongoing conversation.
                         if media_config.livekit {
                             active.configure_media(media_config, Box::new(SystemClock));
@@ -780,7 +803,7 @@ async fn run(
                     None => break,
                 },
                 () = sleep_until_ms(deadline) => {
-                    if let Some(s) = &mut active_space {
+                    if let Some(s) = &mut lifetime.space {
                         s.tick(&mut Out { name: &local_name, sessions: &sessions, media: &mut media });
                     }
                     continue;
@@ -791,18 +814,18 @@ async fn run(
             let _ = reply.send((key.clone(), sessions.keys().cloned().collect()));
             continue;
         }
-        if active_space.is_none()
-            && let Some(pending) = awaiting_credentials.as_mut()
+        if lifetime.space.is_none()
+            && let Some(pending) = lifetime.credentials.as_mut()
         {
             pending.queue(cmd);
             continue;
         }
-        if active_space.is_none()
+        if lifetime.space.is_none()
             && !initial_lookup_done
             && let (Some(admin), SpaceCmd::Join { user, properties_to_sync, .. }) = (admin_livekit.as_ref(), &cmd)
             && Space::has_media_properties(properties_to_sync)
         {
-            awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), Some(cmd)));
+            lifetime.credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), Some(cmd)));
             continue;
         }
         // A previous stream may still be draining when a room restarts and reuses a user ID.
@@ -823,7 +846,7 @@ async fn run(
             let change = recording_webhook(&app, &key, &session_id, &auth, &body);
             let status = change.as_ref().err().copied().unwrap_or(StatusCode::NO_CONTENT);
             let _ = reply.send(status);
-            if let (Ok(change), Some(space)) = (change, active_space.as_mut()) {
+            if let (Ok(change), Some(space)) = (change, lifetime.space.as_mut()) {
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 match change {
                     EgressChange::Started(id) => {
@@ -847,8 +870,8 @@ async fn run(
             }
             continue;
         }
-        let first_join = active_space.is_none();
-        let space = match (&mut active_space, &cmd) {
+        let first_join = lifetime.space.is_none();
+        let space = match (&mut lifetime.space, &cmd) {
             (Some(s), _) => s,
             (None, SpaceCmd::Join { filter, properties_to_sync, .. }) => {
                 let mut initialized =
@@ -869,7 +892,7 @@ async fn run(
                 }
                 initialized
                     .configure_media(media_config.with_auto_recording(recorder.is_some()), Box::new(SystemClock));
-                active_space.insert(initialized)
+                lifetime.space.insert(initialized)
             }
             (None, SpaceCmd::Leave { session, query_id, .. }) => {
                 if let Some(query_id) = query_id {
@@ -900,7 +923,7 @@ async fn run(
                     if !membership.queries.contains_key(&query_id) {
                         // A cancelled first join must not choose the next member's filter or media settings.
                         if first_join {
-                            active_space = None;
+                            lifetime.space = None;
                             recorder = None;
                             meetings = None;
                             producer = None;
@@ -1241,16 +1264,16 @@ async fn run(
         // WebRTC stays active while one lookup serves the whole space.
         if let Some(id) = retry_for
             && media.livekit.is_none()
-            && awaiting_credentials.is_none()
+            && lifetime.credentials.is_none()
             && let Some(admin) = &admin_livekit
             && space.needs_livekit()
             && space.is_media_participant(&id)
             && let Some(user) = space.member(&id)
         {
-            awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), None));
+            lifetime.credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), None));
         }
     }
-    if let Some(awaiting) = awaiting_credentials {
+    if let Some(awaiting) = lifetime.credentials.take() {
         awaiting.task.abort();
         let _ = awaiting.task.await;
     }
@@ -1259,7 +1282,7 @@ async fn run(
             space_name: local_name.clone(),
         }));
         let members = std::mem::take(&mut sessions);
-        if let Some(space) = &mut active_space {
+        if let Some(space) = &mut lifetime.space {
             let mut out = Out { name: &local_name, sessions: &sessions, media: &mut media };
             for id in members.keys() {
                 space.leave(id, &mut out);
@@ -1277,15 +1300,12 @@ async fn run(
     if let Some(mut active) = recorder {
         active.session_changed(None);
     }
-    if let (Some(s), Some(mut m), Some(a)) = (&active_space, meetings, &app.analytics) {
+    if let (Some(s), Some(mut m), Some(a)) = (&lifetime.space, meetings, &app.analytics) {
         m.observe(s, crate::redis_store::now_ms());
         m.close("closed", crate::redis_store::now_ms());
         a.meeting_rows(&world, m.take_rows());
     }
-    if let Some(recording) = active_space.as_ref().and_then(Space::recording_session) {
-        detach_recording(&app, &key, recording, std::time::Duration::from_secs(3600));
-    }
-    registry.forget_dead(&key);
+    drop(lifetime);
     if let Some(reply) = close_reply {
         let _ = reply.send(());
     }
@@ -1554,15 +1574,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn failed_egress_stop_returns_to_the_actor_for_retry() {
-        use wa_core::space::{FilterType, MediaConfig, Space, SpaceEvent, SpaceSink, SpaceUser};
-        use wa_core::space_state::RecordingStatus;
+    struct SilentSink;
+    impl SpaceSink for SilentSink {
+        fn emit(&mut self, _: &[&str], _: SpaceEvent<'_>) {}
+    }
 
-        struct SilentSink;
-        impl SpaceSink for SilentSink {
-            fn emit(&mut self, _: &[&str], _: SpaceEvent<'_>) {}
-        }
+    fn starting_recording() -> Space {
         struct FixedClock;
         impl wa_core::room::Clock for FixedClock {
             fn now_ms(&self) -> u64 {
@@ -1587,6 +1604,29 @@ mod tests {
             .unwrap();
         space.after_join("space-user", &mut sink);
         space.start_recording("space-user", "session-1".into(), &mut sink).unwrap();
+        space
+    }
+
+    #[tokio::test]
+    async fn dropping_a_space_hands_off_a_pending_stop() {
+        use crate::config::{Config, Env};
+
+        let env = Env::new([("SECRET_KEY".to_owned(), "test".to_owned())].into_iter().collect());
+        let app = AppState::new(Config::load(env).unwrap());
+        let livekit = Livekit { host: "http://127.0.0.1:0".into(), key: "key".into(), secret: "fixture".into() };
+        let mut space = starting_recording();
+        retain_pending_recording(&app, "space", &space, Some(&livekit));
+        assert!(space.stop_recording("space-user", &mut SilentSink).unwrap().is_none());
+        drop(SpaceLifetime { app: &app, key: "space", space: Some(space), credentials: None });
+        assert!(app.recording_webhooks.get(&("space".into(), "session-1".into())).unwrap().stop_on_start);
+    }
+
+    #[tokio::test]
+    async fn failed_egress_stop_returns_to_the_actor_for_retry() {
+        use wa_core::space_state::RecordingStatus;
+
+        let mut space = starting_recording();
+        let mut sink = SilentSink;
         space.egress_started("session-1", Ok("EG_1".into()), &mut sink);
         space.webhook_started("session-1", "EG_1", &mut sink);
         let egress_id = space.stop_recording("space-user", &mut sink).unwrap().unwrap();

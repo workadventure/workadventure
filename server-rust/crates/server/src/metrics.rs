@@ -19,6 +19,7 @@ pub struct Metrics {
     publishers: IntGaugeVec,
     watchers: IntGaugeVec,
     world_update: parking_lot::Mutex<()>,
+    room_update: parking_lot::Mutex<()>,
     pub nb_rooms: IntGauge,
     pub counter_dropped_moves: IntCounter,
     pub pusher_moving_sockets: IntGauge,
@@ -78,6 +79,7 @@ impl Metrics {
         .expect("valid metric");
         registry.register(Box::new(pusher_sub_message_bytes_total.clone())).expect("unique metric");
         Metrics {
+            room_update: parking_lot::Mutex::new(()),
             nb_sockets: gauge(&registry, "workadventure_nb_sockets", "Number of connected clients"),
             nb_clients_per_room: gauge_vec(
                 &registry,
@@ -148,14 +150,9 @@ impl Metrics {
         SpaceMetrics { metrics: self, world, counts: (0, 0) }
     }
 
-    pub fn room_client_joined(&self, room: &str) {
-        self.nb_sockets.inc();
-        self.nb_clients_per_room.with_label_values(&[room]).inc();
-    }
-
-    pub fn room_client_left(&self, room: &str) {
-        self.nb_sockets.dec();
-        dec_room_gauge(&self.nb_clients_per_room, room);
+    pub(crate) fn track_room<'a>(&'a self, room: &'a str) -> RoomMetrics<'a> {
+        self.nb_rooms.inc();
+        RoomMetrics { metrics: self, room, clients: 0, groups: 0, created: 0 }
     }
 
     pub fn moving_socket_changed(&self, moving: bool) {
@@ -220,12 +217,49 @@ impl Drop for SpaceMetrics<'_> {
 
 pub static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::new);
 
-/// Decrements a per-room gauge and drops the label at zero, like the TypeScript GaugeManager.
-pub fn dec_room_gauge(gauge: &IntGaugeVec, room: &str) {
-    let g = gauge.with_label_values(&[room]);
-    g.dec();
-    if g.get() <= 0 {
-        let _ = gauge.remove_label_values(&[room]);
+/// A retiring actor can overlap its successor while draining. Apply only
+/// this actor's contribution and remove a label only when their sum is zero.
+pub(crate) struct RoomMetrics<'a> {
+    metrics: &'a Metrics,
+    room: &'a str,
+    clients: usize,
+    groups: usize,
+    created: u64,
+}
+
+impl RoomMetrics<'_> {
+    pub(crate) fn update(&mut self, clients: usize, groups: usize, created: u64) {
+        if created > self.created {
+            self.metrics.counter_groups_per_room.with_label_values(&[self.room]).inc_by(created - self.created);
+            self.created = created;
+        }
+        if (clients, groups) == (self.clients, self.groups) {
+            return;
+        }
+        let _guard = self.metrics.room_update.lock();
+        let adjust = |gauge: &IntGaugeVec, delta: i64| {
+            if delta == 0 {
+                return;
+            }
+            let value = gauge.with_label_values(&[self.room]);
+            value.add(delta);
+            if value.get() == 0 {
+                let _ = gauge.remove_label_values(&[self.room]);
+            }
+        };
+        let delta = clients as i64 - self.clients as i64;
+        self.metrics.nb_sockets.add(delta);
+        adjust(&self.metrics.nb_clients_per_room, delta);
+        adjust(&self.metrics.nb_groups_per_room, groups as i64 - self.groups as i64);
+        self.clients = clients;
+        self.groups = groups;
+    }
+}
+
+impl Drop for RoomMetrics<'_> {
+    fn drop(&mut self) {
+        self.update(0, 0, self.created);
+        self.metrics.nb_rooms.dec();
     }
 }
 
@@ -314,11 +348,36 @@ mod tests {
     }
 
     #[test]
+    fn retiring_room_preserves_successor_gauges_and_cumulative_groups() {
+        let metrics = Metrics::new();
+        let mut first = metrics.track_room("r");
+        first.update(5, 2, 3);
+        let mut next = metrics.track_room("r");
+        next.update(2, 1, 1);
+        drop(first);
+        assert_eq!(metrics.nb_rooms.get(), 1);
+        assert_eq!(metrics.nb_sockets.get(), 2);
+        assert_eq!(metrics.nb_clients_per_room.with_label_values(&["r"]).get(), 2);
+        assert_eq!(metrics.nb_groups_per_room.with_label_values(&["r"]).get(), 1);
+        drop(next);
+        assert_eq!(metrics.nb_rooms.get(), 0);
+        assert_eq!(metrics.nb_sockets.get(), 0);
+        assert_eq!(metrics.counter_groups_per_room.with_label_values(&["r"]).get(), 4);
+        assert!(
+            !metrics
+                .registry
+                .gather()
+                .iter()
+                .any(|f| matches!(f.name(), "workadventure_nb_clients_per_room" | "workadventure_nb_groups_per_room"))
+        );
+    }
+
+    #[test]
     fn updates_room_move_and_batch_metrics_at_their_boundaries() {
         let metrics = Metrics::new();
-        metrics.room_client_joined("r");
-        metrics.room_client_joined("r");
-        metrics.room_client_left("r");
+        let mut room = metrics.track_room("r");
+        room.update(2, 0, 0);
+        room.update(1, 0, 0);
         metrics.moving_socket_changed(true);
         metrics.moving_socket_changed(false);
         metrics.move_denied();
@@ -361,7 +420,7 @@ mod tests {
             encoded_ping_len as f64
         );
 
-        metrics.room_client_left("r");
+        room.update(0, 0, 0);
         assert_eq!(metrics.nb_sockets.get(), 0);
         let families = metrics.registry.gather();
         assert!(
