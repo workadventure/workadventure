@@ -360,9 +360,32 @@ impl Env {
     }
 }
 
+// Match the back's Zod email validator for the optional installation contact.
+fn security_email(value: &str) -> bool {
+    let Some((local, host)) = value.split_once('@') else { return false };
+    let Some((domain, suffix)) = host.rsplit_once('.') else { return false };
+    !local.is_empty()
+        && !local.starts_with('.')
+        && !local.ends_with(['.', '\''])
+        && !local.contains("..")
+        && local.bytes().all(|b| b.is_ascii_alphanumeric() || b"_'+-.".contains(&b))
+        && domain.split('.').all(|label| {
+            label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && suffix.len() >= 2
+        && suffix.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
 /// Validate settings consumed from Config::raw without changing which keys are present.
 /// The browser, local Admin and storage adapters apply their own defaults.
 fn validate_forwarded_settings(env: &mut Env) {
+    if env.vars.get("PLAY_URL").is_some_and(|value| reqwest::Url::parse(value).is_err()) {
+        env.errors.push("PLAY_URL: expected an absolute URL".into());
+    }
+    if env.vars.get("SECURITY_EMAIL").is_some_and(|value| !security_email(value)) {
+        env.errors.push("SECURITY_EMAIL: expected an email address".into());
+    }
     for name in ["ICON_URL", "CONTACT_URL"] {
         env.url_or_path(name);
     }
@@ -784,6 +807,22 @@ mod tests {
 
     fn env(pairs: &[(&str, &str)]) -> Env {
         Env::new(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
+    #[test]
+    fn supplied_installation_settings_are_validated_without_echoing_contact_data() {
+        let load = |name, value| Config::load(env(&[("SECRET_KEY", "test"), (name, value)]));
+        assert!(Config::load(env(&[("SECRET_KEY", "test")])).is_ok());
+        for value in ["", "play.test", "/play"] {
+            assert_eq!(load("PLAY_URL", value).unwrap_err(), ["PLAY_URL: expected an absolute URL"]);
+        }
+        assert!(load("PLAY_URL", "https://play.test/team").is_ok());
+        for value in ["", "user", "ops@local", "a..b@play.test", "a@-play.test", "a@play.t", "a@play.test "] {
+            assert_eq!(load("SECURITY_EMAIL", value).unwrap_err(), ["SECURITY_EMAIL: expected an email address"]);
+        }
+        for value in ["ops+alerts@play.test", "o'neil@my-site.example.org", "A_B@PLAY.TEST"] {
+            assert!(load("SECURITY_EMAIL", value).is_ok());
+        }
     }
 
     #[test]
