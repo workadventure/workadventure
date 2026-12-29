@@ -102,17 +102,7 @@ async fn reconcile(matrix: &Matrix, room: &str, user: &str, account: &mut Accoun
         }
     }
     if account.tabs.is_empty() && account.joined {
-        match matrix.kick(user, room).await {
-            Ok(()) => account.joined = false,
-            Err(error) => {
-                // A previous kick may have succeeded before its reply or Redis commit was lost.
-                if matches!(matrix.membership_state(room, user).await.as_deref(), Some("leave" | "ban")) {
-                    account.joined = false;
-                } else {
-                    tracing::warn!(%room, %error, "Matrix departure pending");
-                }
-            }
-        }
+        account.joined = !matrix.finish_departure(room, user).await;
     }
 }
 

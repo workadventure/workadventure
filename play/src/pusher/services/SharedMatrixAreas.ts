@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pLimit from "p-limit";
+import { finishDeparture } from "./MatrixAreaRooms";
 import type { matrixProvider } from "./MatrixProvider";
 import type { Account, VisitRoom } from "./MatrixVisitStore";
 import { MatrixVisitStore, needsRestore } from "./MatrixVisitStore";
@@ -109,13 +110,8 @@ export class SharedMatrixAreas {
         state.accounts.set(user, current);
         if (Object.keys(current.tabs).length || !current.joined) return;
         await state.check();
-        try {
-            await this.matrix.kickUserFromRoom(user, room);
+        if (await finishDeparture(this.matrix, room, user)) {
             state.accounts.set(user, { ...current, joined: false });
-        } catch (error) {
-            const membership = await this.matrix.membershipState(user, room).catch(() => undefined);
-            if (membership === "leave" || membership === "ban") state.accounts.set(user, { ...current, joined: false });
-            else console.error("Matrix departure pending", error);
         }
     }
 

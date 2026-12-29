@@ -1,8 +1,11 @@
 import pLimit from "p-limit";
+import type { matrixProvider } from "./MatrixProvider";
 
-interface Presence {
+export interface Presence {
     tabs: number;
     moderators: number;
+    pendingKick?: boolean;
+    retry?: ReturnType<typeof setTimeout>;
     restorePower?: () => Promise<void>;
 }
 
@@ -26,5 +29,21 @@ export async function updateAreaRoom(roomID: string, change: (members: Map<strin
         if (!room.pending && !room.members.size) {
             rooms.delete(roomID);
         }
+    }
+}
+
+export async function finishDeparture(
+    matrix: Pick<typeof matrixProvider, "kickUserFromRoom" | "membershipState">,
+    roomID: string,
+    chatID: string,
+): Promise<boolean> {
+    try {
+        await matrix.kickUserFromRoom(chatID, roomID);
+        return true;
+    } catch (error) {
+        const state = await matrix.membershipState(chatID, roomID).catch(() => undefined);
+        if (state === "leave" || state === "ban") return true;
+        console.error("Matrix departure pending", error);
+        return false;
     }
 }

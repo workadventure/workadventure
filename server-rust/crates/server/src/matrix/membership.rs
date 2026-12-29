@@ -30,7 +30,10 @@ impl Rooms {
 struct Presence {
     tabs: usize,
     moderators: usize,
-    grant: Option<Arc<TemporaryGrant>>,
+    grant: Option<TemporaryGrant>,
+    visit: Arc<()>,
+    pending_kick: bool,
+    retrying: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -44,7 +47,7 @@ pub(crate) struct Membership {
 }
 
 enum Source {
-    Local { room: Arc<Room>, moderator: bool },
+    Local { room: Arc<Room>, moderator: bool, visit: Arc<()> },
     Shared(shared::Visit),
 }
 
@@ -85,17 +88,15 @@ impl Matrix {
         {
             self.restore_power(room, &user, grant).await?;
             presence.grant = None;
-            if presence.tabs == 0 {
-                users.remove(&user);
-            }
             if session.is_disconnecting() {
                 return Err("Chat session closed".into());
             }
         }
-        if !users.contains_key(&user) {
+        if users.get(&user).is_none_or(|presence| presence.tabs == 0) {
             self.invite(&user, room).await?;
+            users.insert(user.clone(), Presence::default());
         }
-        let presence = users.entry(user.clone()).or_default();
+        let presence = users.get_mut(&user).expect("invited account");
         presence.tabs += 1;
         let moderator = session.info.tags.iter().any(|tag| tag == "admin") && !session.is_disconnecting();
         if moderator {
@@ -107,73 +108,84 @@ impl Matrix {
                 }
             }
         }
+        let visit = presence.visit.clone();
         drop(users);
-        Ok(Membership { user, source: Source::Local { room: members, moderator } })
+        Ok(Membership { user, source: Source::Local { room: members, moderator, visit } })
     }
 
     pub(crate) async fn leave_area(self: &Arc<Self>, room: &str, member: Membership) {
         let user = &member.user;
-        let (members, moderator) = match member.source {
+        let (members, moderator, visit) = match member.source {
             Source::Shared(visit) => return shared::leave(self, room, user, visit).await,
-            Source::Local { room, moderator } => (room, moderator),
+            Source::Local { room, moderator, visit } => (room, moderator, visit),
         };
         let mut users = members.lock().await;
         let Some(presence) = users.get_mut(user) else { return };
+        if !Arc::ptr_eq(&presence.visit, &visit) {
+            return;
+        }
         presence.tabs -= 1;
         if moderator {
             presence.moderators -= 1;
         }
+        presence.pending_kick = presence.tabs == 0;
+        if self.cleanup_visit(room, user, presence).await {
+            if presence.tabs == 0 {
+                users.remove(user);
+            }
+        } else if !presence.retrying {
+            presence.retrying = true;
+            self.retry_cleanup(room, &members, user, visit);
+        }
+    }
+
+    /// A successful kick and a successful power restore are independent.
+    async fn cleanup_visit(&self, room: &str, user: &str, presence: &mut Presence) -> bool {
         if presence.moderators == 0
             && let Some(grant) = &presence.grant
         {
             match self.restore_power(room, user, grant).await {
                 Ok(()) => presence.grant = None,
-                Err(error) => {
-                    tracing::warn!(%room, %error, "could not restore area permissions");
-                    if moderator && presence.tabs > 0 {
-                        self.retry_restore(room, &members, user, grant);
-                    }
-                }
+                Err(error) => tracing::warn!(%room, %error, "Matrix power restoration pending"),
             }
         }
-        if presence.tabs == 0 {
-            if presence.grant.is_none() {
-                users.remove(user);
-            }
-            if let Err(error) = self.kick(user, room).await {
-                tracing::warn!(%room, %error, "could not remove the last tab from the area");
-            }
+        if presence.pending_kick {
+            presence.pending_kick = !self.finish_departure(room, user).await;
         }
+        !presence.pending_kick && (presence.moderators > 0 || presence.grant.is_none())
     }
 
-    fn retry_restore(self: &Arc<Self>, room: &str, members: &Arc<Room>, user: &str, grant: &Arc<TemporaryGrant>) {
+    async fn finish_departure(&self, room: &str, user: &str) -> bool {
+        let Err(error) = self.kick(user, room).await else { return true };
+        // A previous kick may have succeeded before its reply or Redis commit was lost.
+        if matches!(self.membership_state(room, user).await.as_deref(), Some("leave" | "ban")) {
+            return true;
+        }
+        tracing::warn!(%room, %error, "Matrix departure pending");
+        false
+    }
+
+    fn retry_cleanup(self: &Arc<Self>, room: &str, members: &Arc<Room>, user: &str, visit: Arc<()>) {
         let matrix = Arc::downgrade(self);
         let users = Arc::downgrade(members);
-        let grant = Arc::downgrade(grant);
         let room = room.to_owned();
         let user = user.to_owned();
         tokio::spawn(async move {
             let mut delay = 1;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-                let (Some(matrix), Some(users), Some(grant)) = (matrix.upgrade(), users.upgrade(), grant.upgrade())
-                else {
-                    return;
-                };
+                let (Some(matrix), Some(users)) = (matrix.upgrade(), users.upgrade()) else { return };
                 let mut users = users.lock().await;
                 let Some(presence) = users.get_mut(&user) else { return };
-                if presence.tabs == 0
-                    || presence.moderators > 0
-                    || !presence.grant.as_ref().is_some_and(|current| Arc::ptr_eq(current, &grant))
-                {
+                if !Arc::ptr_eq(&presence.visit, &visit) {
                     return;
                 }
-                match matrix.restore_power(&room, &user, &grant).await {
-                    Ok(()) => {
-                        presence.grant = None;
-                        return;
+                if matrix.cleanup_visit(&room, &user, presence).await {
+                    presence.retrying = false;
+                    if presence.tabs == 0 {
+                        users.remove(&user);
                     }
-                    Err(error) => tracing::warn!(%room, %error, "retrying area permission restore"),
+                    return;
                 }
                 delay = (delay * 2).min(30);
             }
@@ -188,10 +200,10 @@ impl Matrix {
         Ok(levels)
     }
 
-    async fn grant_moderator(&self, room: &str, user: &str) -> Result<Option<Arc<TemporaryGrant>>, String> {
+    async fn grant_moderator(&self, room: &str, user: &str) -> Result<Option<TemporaryGrant>, String> {
         let Some((grant, levels)) = self.prepare_promotion(room, user).await? else { return Ok(None) };
         self.put_promotion(room, &levels).await?;
-        Ok(Some(Arc::new(grant)))
+        Ok(Some(grant))
     }
 
     async fn prepare_promotion(&self, room: &str, user: &str) -> Result<Option<(TemporaryGrant, Value)>, String> {
@@ -282,17 +294,109 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_last_moderator_exit_retries_while_a_regular_tab_is_present() {
+    async fn a_failed_final_departure_is_retried_without_another_visit() {
+        let (tx, mut kicks) = tokio::sync::mpsc::unbounded_channel();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let matrix = configured_matrix(
+            Router::new()
+                .route(
+                    "/_matrix/client/r0/rooms/!area:d/kick",
+                    axum::routing::post(move || {
+                        tx.send(()).unwrap();
+                        let failed = first.swap(false, std::sync::atomic::Ordering::Relaxed);
+                        async move {
+                            let status = if failed { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK };
+                            (status, Json(json!({})))
+                        }
+                    }),
+                )
+                .fallback(|| async { Json(json!({"membership":"join"})) }),
+        )
+        .await;
+        let room = matrix.rooms.get("!area:d");
+        let visit = Arc::new(());
+        room.lock().await.insert("alice".into(), Presence { tabs: 1, visit: visit.clone(), ..Default::default() });
+        matrix
+            .leave_area(
+                "!area:d",
+                Membership {
+                    user: "alice".into(),
+                    source: Source::Local { room: room.clone(), moderator: false, visit },
+                },
+            )
+            .await;
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(4), kicks.recv()).await.unwrap().unwrap();
+        }
+        assert!(room.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_late_leave_cannot_remove_a_new_visit_after_room_cleanup() {
+        let (matrix, _) = fixture(StatusCode::OK, 50).await;
+        let room = matrix.rooms.get("!area:d");
+        let old = Membership {
+            user: "alice".into(),
+            source: Source::Local { room: room.clone(), moderator: true, visit: Arc::new(()) },
+        };
+        room.lock().await.insert("alice".into(), Presence { tabs: 1, ..Default::default() });
+        matrix.leave_area("!area:d", old).await;
+        assert_eq!(room.lock().await["alice"].tabs, 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_restore_is_retried_even_after_the_last_tab_was_kicked() {
         let (matrix, mut writes) = fixture(StatusCode::SERVICE_UNAVAILABLE, 50).await;
         let room = matrix.rooms.get("!area:d");
+        let visit = Arc::new(());
         room.lock().await.insert(
             "alice".into(),
-            Presence { tabs: 2, moderators: 1, grant: Some(TemporaryGrant { previous: Some(json!(15)) }.into()) },
+            Presence {
+                tabs: 1,
+                moderators: 1,
+                grant: Some(TemporaryGrant { previous: Some(json!(15)) }),
+                visit: visit.clone(),
+                ..Default::default()
+            },
         );
         matrix
             .leave_area(
                 "!area:d",
-                Membership { user: "alice".into(), source: Source::Local { room: room.clone(), moderator: true } },
+                Membership {
+                    user: "alice".into(),
+                    source: Source::Local { room: room.clone(), moderator: true, visit },
+                },
+            )
+            .await;
+        for _ in 0..2 {
+            let update = tokio::time::timeout(Duration::from_secs(4), writes.recv()).await.unwrap().unwrap();
+            assert_eq!(update["users"]["alice"], 15);
+        }
+        assert!(room.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_last_moderator_exit_retries_while_a_regular_tab_is_present() {
+        let (matrix, mut writes) = fixture(StatusCode::SERVICE_UNAVAILABLE, 50).await;
+        let room = matrix.rooms.get("!area:d");
+        let visit = Arc::new(());
+        room.lock().await.insert(
+            "alice".into(),
+            Presence {
+                tabs: 2,
+                moderators: 1,
+                grant: Some(TemporaryGrant { previous: Some(json!(15)) }),
+                visit: visit.clone(),
+                ..Default::default()
+            },
+        );
+        matrix
+            .leave_area(
+                "!area:d",
+                Membership {
+                    user: "alice".into(),
+                    source: Source::Local { room: room.clone(), moderator: true, visit },
+                },
             )
             .await;
         for _ in 0..2 {

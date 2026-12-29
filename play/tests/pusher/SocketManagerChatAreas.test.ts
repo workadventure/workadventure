@@ -6,6 +6,7 @@ const matrix = vi.hoisted(() => ({
     inviteUserToRoom: vi.fn<() => Promise<void>>(),
     promoteUserToModerator: vi.fn<() => Promise<(() => Promise<void>) | undefined>>(),
     kickUserFromRoom: vi.fn<() => Promise<void>>(),
+    membershipState: vi.fn<() => Promise<string | undefined>>(),
 }));
 vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: matrix }));
 
@@ -92,6 +93,57 @@ describe("Matrix area membership", () => {
             vi.useRealTimers();
         }
         expect(current).toHaveBeenCalledOnce();
+    });
+
+    it("retries the final restore without repeating a successful kick", async () => {
+        vi.useFakeTimers();
+        const tab = setup();
+        const restore = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        matrix.promoteUserToModerator.mockResolvedValueOnce(restore);
+        try {
+            await tab.manager.handleEnterChatRoomAreaQuery(tab.socket, "!last:d");
+            await tab.manager.leaveChatRoomArea(tab.socket);
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(restore).toHaveBeenCalledTimes(2);
+            expect(matrix.kickUserFromRoom).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it.each(["join", "leave", "ban"])("checks %s membership after a failed final kick", async (state) => {
+        vi.useFakeTimers();
+        const tab = setup();
+        matrix.kickUserFromRoom.mockRejectedValueOnce(new Error("offline"));
+        matrix.membershipState.mockResolvedValueOnce(state);
+        try {
+            await tab.manager.handleEnterChatRoomAreaQuery(tab.socket, "!pending:d");
+            await tab.manager.leaveChatRoomArea(tab.socket);
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(matrix.membershipState).toHaveBeenCalledOnce();
+            expect(matrix.kickUserFromRoom).toHaveBeenCalledTimes(state === "join" ? 2 : 1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not retry a previous departure after the account returns", async () => {
+        vi.useFakeTimers();
+        const old = setup();
+        const next = setup();
+        matrix.kickUserFromRoom.mockRejectedValueOnce(new Error("offline"));
+        matrix.membershipState.mockResolvedValueOnce("join");
+        try {
+            await old.manager.handleEnterChatRoomAreaQuery(old.socket, "!again:d");
+            await old.manager.leaveChatRoomArea(old.socket);
+            await next.manager.handleEnterChatRoomAreaQuery(next.socket, "!again:d");
+            await vi.advanceTimersByTimeAsync(2500);
+            expect(matrix.kickUserFromRoom).toHaveBeenCalledOnce();
+        } finally {
+            await next.manager.leaveChatRoomArea(next.socket);
+            vi.useRealTimers();
+        }
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledTimes(2);
     });
 
     it("keeps the account joined until the last tab leaves", async () => {
