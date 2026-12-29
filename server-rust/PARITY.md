@@ -82,6 +82,32 @@ The Chromium discovery run listed 320 cases including 10 desktop exclusions.
 Of the other 310, this run covered 67. Other sections record earlier runs.
 The full sharded CI workflow and the MAS login path were not run here.
 
+### Public rooms and Matrix Authentication Service (2026-12-28)
+
+Across this run and the 129 combinations above, 220 distinct combinations
+passed (156 desktop Chromium, 28 Firefox, 27 WebKit and 9 mobile Chromium).
+These are cumulative results across builds. Desktop Chromium coverage here
+is 156 of the 310 cases identified above.
+
+- With the Rust server built at `ad131a344`, 83 of 91 additional public
+  Chromium cases passed on the first run. Three failed and five skipped.
+  Five authenticated cases also passed with Matrix Authentication Service
+  1.30.0, Synapse 1.166.0 and the mock OpenID provider. The global editor
+  message added one new case. The other four repeated earlier coverage.
+- At `3b30b8252`, the three failures passed with PHP serving iframe scripts,
+  an isolated Sentry configuration for the report dialog and a PulseAudio
+  null sink for Firefox in the mixed-browser LiveKit layer test. Without an
+  audio output Firefox kept an AudioContext suspended even after a click.
+  The original tests ran unchanged. No report was submitted.
+- Both opt-in CPU limitation cases passed at `3b30b8252`. With switching
+  enabled, the group moved to LiveKit and the publisher switched to VP8.
+  With switching disabled, all three peers renegotiated H.264 in P2P.
+  That brings the additional public Chromium results to 88 of 91.
+- The notification prompt passed in Firefox and the absence of document
+  picture-in-picture passed in WebKit. Both tests exclude desktop Chromium.
+  The third exclusion is the unconditional skip in
+  `webrtc_reconnection.spec.ts:109`.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
