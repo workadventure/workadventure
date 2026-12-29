@@ -161,7 +161,10 @@ impl Deletion {
                 _ => continue,
             };
             for path in link.as_str().map(files::linked_paths).unwrap_or_default() {
-                self.files.retain(|file, _| path.strip_suffix(file.as_str()).is_none_or(|mount| !mount.ends_with('/')));
+                // Uploads sit in a folder of two segments, under whatever prefix the link was served from.
+                if let Some((start, _)) = path.rmatch_indices('/').nth(2) {
+                    self.files.remove(&path[start + 1..]);
+                }
             }
         }
     }
