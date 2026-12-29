@@ -1031,3 +1031,29 @@ Before the client fix, tests reproduced late peer removal evicting the new
 camera and screen tracks, and missing screen tiles for both orderings of
 promotion and track arrival. All 124 Space and LiveKit tests passed after
 the fix, along with the production build, ESLint, Prettier and Svelte checks.
+
+### LiveKit fallback teardown at `6d7d446f2`
+
+A loopback proxy timestamped the DeleteRoom request. Chromium recorded
+RTCPeerConnection.close calls, data channel errors and LiveKit WebSocket
+closures in the three-context scenario above. The delayed variant added
+120 ms to server-to-browser game WebSocket traffic only.
+
+| Run | DeleteRoom relative to last LiveKit socket close | Native channel errors during fallback |
+| --- | ---: | ---: |
+| Before, loopback | −65 ms | 6 |
+| Before, delayed | −43 ms | 6 |
+| After, loopback | +899 ms | 0 |
+| After, delayed | +788 ms | 3 |
+
+All three remaining channel errors followed local close calls. None of the
+four instrumented runs reproduced the earlier SDK console messages, so the
+ordering race is confirmed but its link to those messages remains uncertain.
+In the two updated runs the longest gaps between remote video frame callbacks
+were 351 and 401 ms respectively. Inbound audio byte growth sampled every
+80 ms showed maximum observation gaps of 86 and 153 ms. These observations
+include browser scheduling and cannot establish uninterrupted playback.
+
+The VM passed 42 core space tests, 10 server unit tests, 77 bot scenarios
+and 27 opt-in service checks, including both deferred LiveKit scenarios.
+Formatting and Clippy with warnings denied passed.

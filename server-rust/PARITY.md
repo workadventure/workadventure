@@ -2249,3 +2249,12 @@ each transition. They do not measure the duration of any interruption.
 
 The client tests in `play/src/front/Space/tests/Space.test.ts` cover stale
 peer removal and the two arrival orders of a screen track and a promotion.
+
+### LiveKit teardown after fallback
+
+After finalizing a move to WebRTC, the server allows one second for clients
+to disconnect before deleting the old LiveKit room. Reentering LiveKit in
+that interval reuses the room and cancels deletion. The final member leaving
+closes the room immediately. The grace period is bounded and does not wait
+for a client acknowledgement. The fake-clock tests in `crates/core/tests/space.rs`
+cover expiry, reentry and last departure.
