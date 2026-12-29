@@ -6,7 +6,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 mod delivery;
+mod events;
 pub(crate) use delivery::{Targets, announce, relay_ban};
+pub(crate) use events::{AdminEvent, remote_rooms};
 use wa_proto::messages as pb;
 
 use tonic::metadata::{Ascii, MetadataValue};
@@ -27,6 +29,7 @@ const TOKEN: &str = "authorization";
 #[derive(Clone)]
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
+    event_token: Option<MetadataValue<Ascii>>,
     announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
     peers: Vec<Endpoint>,
@@ -41,11 +44,20 @@ struct Discovery {
     replicas: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Coverage {
+    Complete,
+    BestEffort,
+}
+
 impl Discovery {
-    fn members(&self, addresses: impl Iterator<Item = SocketAddr>) -> Option<Vec<Endpoint>> {
+    fn members(&self, coverage: Coverage, addresses: impl Iterator<Item = SocketAddr>) -> Option<Vec<Endpoint>> {
         // The downward API gives the primary address. Do not count dual-stack pods twice.
         let mut pods: BTreeSet<_> = addresses.filter(|addr| addr.is_ipv4() == self.local.is_ipv4()).collect();
-        if pods.len() != self.replicas || !pods.iter().any(|addr| addr.ip() == self.local) {
+        if pods.len() > self.replicas
+            || (pods.len() < self.replicas && coverage == Coverage::Complete)
+            || !pods.iter().any(|addr| addr.ip() == self.local)
+        {
             return None;
         }
         pods.retain(|addr| addr.ip() != self.local);
@@ -75,6 +87,19 @@ impl Settings {
             }
             settings.announcement_token = Some(token);
         }
+        if let Some(value) = env.str("SERVER_ADMIN_EVENT_TOKEN") {
+            let settings = settings.as_mut().ok_or("SERVER_ADMIN_EVENT_TOKEN requires SERVER_MODERATION_TOKEN")?;
+            let token = credential(value).ok_or("Invalid SERVER_ADMIN_EVENT_TOKEN")?;
+            if [&settings.token]
+                .into_iter()
+                .chain(settings.ban_token.iter())
+                .chain(settings.announcement_token.iter())
+                .any(|existing| existing == token)
+            {
+                return Err("SERVER_ADMIN_EVENT_TOKEN must differ from all other peer credentials");
+            }
+            settings.event_token = Some(token);
+        }
         if let Some(settings) = settings.as_mut()
             && let Some(port) = env.str("SERVER_MODERATION_PORT")
         {
@@ -103,10 +128,10 @@ impl Settings {
         Ok(settings)
     }
 
-    async fn endpoints(&self) -> Option<Vec<Endpoint>> {
+    async fn endpoints(&self, coverage: Coverage) -> Option<Vec<Endpoint>> {
         let Some(discovery) = &self.discovery else { return Some(self.peers.clone()) };
         let addresses = tokio::net::lookup_host((discovery.service.as_str(), self.port)).await.ok()?;
-        discovery.members(addresses)
+        discovery.members(coverage, addresses)
     }
 
     fn parse(token: Option<String>, peers: Option<String>) -> Result<Option<Self>, &'static str> {
@@ -135,6 +160,7 @@ impl Settings {
         }
         Ok(Some(Self {
             token,
+            event_token: None,
             announcement_token: None,
             ban_token: None,
             peers: endpoints,
@@ -147,6 +173,7 @@ impl Settings {
         let limit = state.config.grpc_max_message_size;
         RoomManagerServer::new(Peer {
             state,
+            event_token: self.event_token.clone(),
             announcement_token: self.announcement_token.clone(),
             token: self.token.clone(),
             ban_token: self.ban_token.clone(),
@@ -200,6 +227,7 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
 
 struct Peer {
     state: AppState,
+    event_token: Option<MetadataValue<Ascii>>,
     announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
     token: MetadataValue<Ascii>,
@@ -227,6 +255,27 @@ impl Peer {
 }
 #[tonic::async_trait]
 impl RoomManager for Peer {
+    async fn dispatch_external_module_message(
+        &self,
+        request: Request<pb::ExternalModuleMessage>,
+    ) -> Result<Response<()>, Status> {
+        self.receive_event(request, AdminEvent::External).await
+    }
+
+    async fn dispatch_global_event(
+        &self,
+        request: Request<pb::DispatchGlobalEventRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.receive_event(request, AdminEvent::Global).await
+    }
+
+    async fn send_refresh_room_prompt(
+        &self,
+        request: Request<pb::RefreshRoomPromptMessage>,
+    ) -> Result<Response<()>, Status> {
+        self.receive_event(request, AdminEvent::Refresh).await
+    }
+
     async fn ban(&self, request: Request<BanMessage>) -> Result<Response<()>, Status> {
         let token = self.ban_token.as_ref().ok_or_else(|| Status::permission_denied("Remote bans disabled"))?;
         authorized(&request, token)?;
@@ -254,7 +303,8 @@ impl RoomManager for Peer {
             return Ok(Response::new(pb::RoomsList { room_description }));
         }
         let rooms = self.state.rooms.ready_matching(|_| true);
-        let deadline = tokio::time::Instant::now() + DEADLINE;
+        // Leave time for the partial snapshot to reach the caller before its RPC expires.
+        let deadline = tokio::time::Instant::now() + DEADLINE * 3 / 4;
         let room_description = crate::admin::snapshots(rooms, deadline, |reply| RoomCmd::Describe { reply })
             .await
             .into_iter()
@@ -331,7 +381,7 @@ pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> 
     }
     tokio::time::timeout(DEADLINE, async {
         let Some(settings) = &app.config.moderation else { return local_users(app, world).await };
-        let endpoints = settings.endpoints().await?;
+        let endpoints = settings.endpoints(Coverage::Complete).await?;
         let peers = endpoints
             .iter()
             .map(|peer| async { settings.query(peer, world, app.config.grpc_max_message_size).await.ok_or(()) });
@@ -366,14 +416,30 @@ mod tests {
     #[test]
     fn discovery_requires_self_and_every_expected_pod_in_the_primary_family() {
         let discovery = Discovery { service: "test".into(), local: "10.0.0.1".parse().unwrap(), replicas: 2 };
-        let resolve =
-            |ips: &[&str]| discovery.members(ips.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 50053)));
+        let resolve = |ips: &[&str]| {
+            discovery.members(Coverage::Complete, ips.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 50053)))
+        };
         for ips in [&[][..], &["10.0.0.1"], &["10.0.0.2", "10.0.0.3"], &["10.0.0.1", "10.0.0.2", "10.0.0.3"]] {
             assert!(resolve(ips).is_none());
         }
         let peers = resolve(&["10.0.0.2", "::1", "10.0.0.1", "10.0.0.2"]).unwrap();
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].uri().authority().unwrap(), "10.0.0.2:50053");
+    }
+
+    #[test]
+    fn partial_discovery_keeps_known_destinations_only_for_best_effort_requests() {
+        let discovery = Discovery { service: "test".into(), local: "10.0.0.1".parse().unwrap(), replicas: 3 };
+        let resolve = |mode, ips: &[&str]| {
+            discovery.members(mode, ips.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 50053)))
+        };
+        let subset = ["10.0.0.1", "10.0.0.2"];
+        assert!(resolve(Coverage::Complete, &subset).is_none());
+        let peers = resolve(Coverage::BestEffort, &subset).unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].uri().authority().unwrap(), "10.0.0.2:50053");
+        assert!(resolve(Coverage::BestEffort, &["10.0.0.2"]).is_none());
+        assert!(resolve(Coverage::BestEffort, &["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]).is_none());
     }
 
     #[tokio::test]
@@ -388,16 +454,93 @@ mod tests {
         let load = |vars| Settings::load(&Env::new(vars));
         let settings = load(vars.clone()).unwrap().unwrap();
         assert_eq!(settings.port, 51000);
-        assert!(settings.endpoints().await.unwrap().is_empty());
+        assert!(settings.endpoints(Coverage::Complete).await.unwrap().is_empty());
         for key in vars.keys().filter(|key| *key != "SERVER_MODERATION_PORT") {
             let mut partial = vars.clone();
             partial.remove(key);
             assert!(load(partial).is_err());
         }
         vars.insert("SERVER_MODERATION_REPLICAS".into(), "2".into());
-        assert!(load(vars.clone()).unwrap().unwrap().endpoints().await.is_none());
+        assert!(load(vars.clone()).unwrap().unwrap().endpoints(Coverage::Complete).await.is_none());
         vars.insert("SERVER_MODERATION_PEERS".into(), "peer:50053".into());
         assert!(load(vars).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_room_and_a_refusing_peer_do_not_hide_responsive_remote_rooms() {
+        let peer = server("read", "localhost:1234");
+        let (tx, _busy) = tokio::sync::mpsc::channel(1);
+        let _busy_handle = peer.rooms.get_or_spawn("busy", || tx);
+        let (tx, mut ready) = tokio::sync::mpsc::channel(1);
+        let _ready_handle = peer.rooms.get_or_spawn("ready", || tx);
+        let address = serve(listener(&peer).unwrap().1).await;
+        let refusing = serve(listener(&server("other", "localhost:1234")).unwrap().1).await;
+        let app = server("read", &format!("{address},{refusing}"));
+        let respond = async {
+            let Some(RoomCmd::Describe { reply }) = ready.recv().await else { panic!("missing room count request") };
+            reply.send(("ready".into(), 3)).unwrap();
+        };
+        let (rooms, ()) =
+            tokio::time::timeout(DEADLINE * 2, async { tokio::join!(remote_rooms(&app), respond) }).await.unwrap();
+        assert_eq!(rooms, vec![("ready".into(), 3)]);
+    }
+
+    #[tokio::test]
+    async fn admin_event_permissions_are_independent_and_loading_rooms_are_skipped() {
+        let mut vars = std::collections::HashMap::from([
+            ("SERVER_MODERATION_TOKEN".to_string(), "read".to_string()),
+            ("SERVER_ANNOUNCEMENT_TOKEN".into(), "announce".into()),
+            ("SERVER_MODERATION_BAN_TOKEN".into(), "ban".into()),
+        ]);
+        for token in ["read", "announce", "ban", "bad value"] {
+            vars.insert("SERVER_ADMIN_EVENT_TOKEN".into(), token.into());
+            assert!(Settings::load(&Env::new(vars.clone())).is_err());
+        }
+        let app = server("read", "localhost:1234");
+        let (tx, mut queue) = tokio::sync::mpsc::channel(1);
+        let _loading = app.rooms.get_or_spawn_loading("loading", |_| tx);
+        for (key, expected) in [("", tonic::Code::PermissionDenied), ("events", tonic::Code::Unauthenticated)] {
+            vars.insert("SERVER_ADMIN_EVENT_TOKEN".into(), key.into());
+            let settings = Settings::load(&Env::new(vars.clone())).unwrap().unwrap();
+            let address = serve(tonic::service::Routes::new(settings.service(app.clone())).into_axum_router()).await;
+            let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
+            let mut client = connect(&endpoint, 4096).await.unwrap();
+            let token = credential("announce".into()).unwrap();
+            assert_eq!(
+                client
+                    .send_refresh_room_prompt(authenticated(pb::RefreshRoomPromptMessage::default(), &token))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                expected
+            );
+            assert_eq!(
+                client
+                    .dispatch_external_module_message(authenticated(pb::ExternalModuleMessage::default(), &token))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                expected
+            );
+            assert_eq!(
+                client
+                    .dispatch_global_event(authenticated(pb::DispatchGlobalEventRequest::default(), &token))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                expected
+            );
+            if !key.is_empty() {
+                client
+                    .dispatch_global_event(authenticated(
+                        pb::DispatchGlobalEventRequest::default(),
+                        &credential(key.into()).unwrap(),
+                    ))
+                    .await
+                    .unwrap();
+                assert!(matches!(queue.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+            }
+        }
     }
 
     #[tokio::test]
@@ -553,6 +696,27 @@ mod tests {
         struct Legacy;
         #[tonic::async_trait]
         impl RoomManager for Legacy {
+            async fn dispatch_external_module_message(
+                &self,
+                _: Request<pb::ExternalModuleMessage>,
+            ) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
+
+            async fn dispatch_global_event(
+                &self,
+                _: Request<pb::DispatchGlobalEventRequest>,
+            ) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
+
+            async fn send_refresh_room_prompt(
+                &self,
+                _: Request<pb::RefreshRoomPromptMessage>,
+            ) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
+
             async fn get_rooms(&self, _: Request<()>) -> Result<Response<pb::RoomsList>, Status> {
                 Err(Status::unimplemented("Legacy"))
             }

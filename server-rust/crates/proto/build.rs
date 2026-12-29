@@ -15,7 +15,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 service.method.retain(|method| {
                     matches!(
                         method.name(),
-                        "getWorldUsers" | "ban" | "getRooms" | "sendAdminMessageToRoom" | "sendWorldFullWarningToRoom"
+                        "getWorldUsers"
+                            | "ban"
+                            | "getRooms"
+                            | "sendAdminMessageToRoom"
+                            | "sendWorldFullWarningToRoom"
+                            | "sendRefreshRoomPrompt"
+                            | "dispatchGlobalEvent"
+                            | "dispatchExternalModuleMessage"
                     )
                 });
             }

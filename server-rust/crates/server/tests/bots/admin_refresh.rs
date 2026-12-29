@@ -1588,12 +1588,89 @@ async fn global_admin_requests_share_one_deadline_across_full_room_mailboxes() {
     }
 }
 
+async fn admin_pair() -> (String, String) {
+    super::admin_queries::admin_pair(&[("ADMIN_API_TOKEN", "t")], false).await
+}
+
+#[tokio::test]
+async fn replica_rejection_keeps_global_delivery_best_effort_and_reports_targeted_failures() {
+    use serde_json::json;
+    let (server, peer) = super::admin_queries::admin_pair(&[("SERVER_ADMIN_EVENT_TOKEN", "other")], false).await;
+    let room = "http://play.test/a";
+    let (_local, mut first) = bot(&server, room, "Alice", 100, 100).await;
+    let (_remote, mut second) = bot(&peer, room, "Bob", 100, 100).await;
+    let client = reqwest::Client::new();
+    for (path, body, status) in [
+        ("global/event", json!({"name":"notice"}), 200),
+        ("room/refresh", json!({"roomId":room}), 503),
+        (
+            "external-module/event",
+            json!({"data":{"roomId":room,"recipientUuid":"bob","moduleId":"test","message":{}}}),
+            500,
+        ),
+    ] {
+        let response = client
+            .post(format!("{server}/{path}"))
+            .header("Authorization", "fixture")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if path == "external-module/event" {
+            assert_eq!(
+                response.json::<serde_json::Value>().await.unwrap(),
+                json!({"cause":"External module delivery incomplete"})
+            );
+        }
+    }
+    let notice =
+        |m: &Incoming| matches!(m,Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name=="notice").then_some(());
+    first.expect(WAIT, notice).await.unwrap();
+    assert!(second.expect(Duration::from_millis(200), notice).await.is_err());
+}
+
+#[tokio::test]
+async fn replica_room_counts_include_all_sessions_at_the_same_url() {
+    use serde_json::{Value, json};
+    let (server, peer) = admin_pair().await;
+    let room = "http://play.test/a";
+    let other = "http://play.test/b";
+    let (_a, _first) = bot(&server, room, "Alice", 100, 100).await;
+    let (_b, _second) = bot(&peer, room, "Bob", 100, 100).await;
+    let (_c, _third) = bot(&peer, other, "Carol", 100, 100).await;
+    let counts =
+        reqwest::Client::new().get(format!("{server}/rooms")).header("Authorization", "t").send().await.unwrap();
+    assert_eq!(counts.json::<Value>().await.unwrap(), json!({(room):2,(other):1}));
+}
+
+#[tokio::test]
+async fn replica_refresh_reaches_only_the_requested_room() {
+    let (server, peer) = super::admin_queries::admin_pair(&[("ADMIN_API_TOKEN", "t")], true).await;
+    let room = "http://play.test/a";
+    let (_a, mut first) = bot(&server, room, "Alice", 100, 100).await;
+    let (_b, mut second) = bot(&peer, room, "Bob", 100, 100).await;
+    let (_c, mut other) = bot(&peer, "http://play.test/b", "Carol", 100, 100).await;
+    let response = reqwest::Client::new()
+        .post(format!("{server}/room/refresh"))
+        .header("Authorization", "t")
+        .json(&serde_json::json!({"roomId":room}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let refreshed = |m: &Incoming| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(());
+    first.expect(WAIT, refreshed).await.unwrap();
+    second.expect(WAIT, refreshed).await.unwrap();
+    assert!(other.expect(Duration::from_millis(200), refreshed).await.is_err());
+}
+
 #[tokio::test]
 async fn global_admin_events_preserve_null_and_report_invalid_names() {
     use serde_json::{Value, json};
-    let (server, _) = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let (server, peer) = admin_pair().await;
     let (_alice, mut first) = bot(&server, "http://play.test/a", "Alice", 100, 100).await;
-    let (_bob, mut second) = bot(&server, "http://play.test/b", "Bob", 100, 100).await;
+    let (_bob, mut second) = bot(&peer, "http://play.test/b", "Bob", 100, 100).await;
     let http = reqwest::Client::new();
     let post =
         |body: Value| http.post(format!("{server}/global/event")).header("Authorization", "t").json(&body).send();
@@ -1758,14 +1835,14 @@ async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_le
 async fn external_module_events_preserve_json_and_reach_only_recipient_tabs_in_the_target_room() {
     use serde_json::json;
     use wa_server::jwt::{Claims, create};
-    let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;
+    let (server, peer) = admin_pair().await;
     let room = "http://play.test/~/maps/first.wam";
     let other = "http://play.test/~/maps/second.wam";
     let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
     let (_alice, mut first) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
-    let (_tab, mut second) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "two", "second").await;
-    let (_away, mut elsewhere) = bot_with_ids(&server, other, "Alice", 50, 50, token, "three", "third").await;
-    let (_bob, mut bystander) = bot(&server, room, "Bob", 50, 50).await;
+    let (_tab, mut second) = bot_with_ids(&peer, room, "Alice", 50, 50, token.clone(), "two", "second").await;
+    let (_away, mut elsewhere) = bot_with_ids(&peer, other, "Alice", 50, 50, token, "three", "third").await;
+    let (_bob, mut bystander) = bot(&peer, room, "Bob", 50, 50).await;
     let http = reqwest::Client::new();
     let post = || http.post(format!("{server}/external-module/event")).header("admin-token", "t");
     let mut body = json!({"data":{"roomId":room,"moduleId":"notes","recipientUuid":"alice"}});

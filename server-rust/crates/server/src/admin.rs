@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::front::ScalarQuery;
+use crate::moderation_peers::AdminEvent;
 use crate::room_actor::RoomCmd;
 use crate::space_actor::SpaceCmd;
 use crate::{
@@ -170,29 +171,29 @@ async fn global_event(State(state): State<AppState>, headers: HeaderMap, Posted(
         Some(value) => return invalid(type_error("name", "string", value)),
         None => return invalid("Parameter name: Required".into()),
     };
-    let data = body.get("data").map(crate::wire::json_to);
-    let deadline = Instant::now() + ROOM_DEADLINE;
-    let sends = state.rooms.live().into_iter().map(|room| {
-        let data = &data;
-        async move {
-            // Only clone the payload once the room has space for it.
-            if let Ok(Ok(slot)) = timeout_at(deadline, room.reserve()).await {
-                slot.send(RoomCmd::Event { sender: None, name: name.clone(), data: data.clone(), targets: Vec::new() });
-            }
-        }
+    let event = AdminEvent::Global(pb::DispatchGlobalEventRequest {
+        name: name.clone(),
+        value: body.get("data").map(crate::wire::json_to),
     });
-    futures_util::future::join_all(sends).await;
+    if !event.dispatch(&state).await {
+        tracing::warn!("Global event delivery was incomplete");
+    }
     "ok".into_response()
 }
 
-/// Dropping the future cancels pending sends. Other rooms may already have accepted the command.
 async fn dispatch(delivery: impl Future<Output = bool>) -> Response {
+    dispatch_with_failure(delivery, || {
+        (StatusCode::SERVICE_UNAVAILABLE, "Replica delivery failed. Some targets may have received the command.")
+            .into_response()
+    })
+    .await
+}
+
+/// Dropping the future cancels pending sends. Other rooms may already have accepted the command.
+async fn dispatch_with_failure(delivery: impl Future<Output = bool>, failure: impl FnOnce() -> Response) -> Response {
     match tokio::time::timeout(ROOM_DEADLINE, delivery).await {
         Ok(true) => "ok".into_response(),
-        Ok(false) => {
-            (StatusCode::SERVICE_UNAVAILABLE, "Replica delivery failed. Some targets may have received the command.")
-                .into_response()
-        }
+        Ok(false) => failure(),
         Err(_) => {
             let response = (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -206,17 +207,6 @@ async fn dispatch(delivery: impl Future<Output = bool>) -> Response {
     }
 }
 
-/// Inactive rooms have no recipients and do not require a retry.
-async fn to_room(state: &AppState, room: &str, cmd: RoomCmd) -> Response {
-    dispatch(async {
-        if let Some(actor) = state.rooms.get(room) {
-            let _ = actor.send(cmd).await;
-        }
-        true
-    })
-    .await
-}
-
 /// `POST /room/refresh {roomId}`: the users of the room reload it.
 async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
@@ -228,7 +218,7 @@ async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(
     let Some(room) = body["roomId"].as_str() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect roomId parameter").into_response();
     };
-    to_room(&state, room, RoomCmd::Refresh).await
+    dispatch(AdminEvent::Refresh(pb::RefreshRoomPromptMessage { room_id: room.into() }).dispatch(&state)).await
 }
 
 /// `POST /message {text, type: message | capacity, targets}`: an admin message, or the world-full warning.
@@ -290,7 +280,14 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
         room_id: Some(room.to_owned()),
         message: Some(crate::wire::json_to(payload)),
     };
-    to_room(&state, room, RoomCmd::ExternalModule(message)).await
+    dispatch_with_failure(AdminEvent::External(message).dispatch(&state), || {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({"cause":"External module delivery incomplete"})),
+        )
+            .into_response()
+    })
+    .await
 }
 
 /// Verify delayed webhooks against the credentials retained when the recording started.
@@ -353,12 +350,16 @@ async fn rooms(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(r) = refused(&state, &headers) {
         return r;
     }
-    let rooms: serde_json::Map<String, serde_json::Value> =
-        snapshots(state.rooms.live(), Instant::now() + ROOM_DEADLINE, |reply| RoomCmd::Describe { reply })
-            .await
-            .into_iter()
-            .map(|(url, n)| (url, n.into()))
-            .collect();
+    let (local, remote) = tokio::join!(
+        snapshots(state.rooms.ready_matching(|_| true), Instant::now() + ROOM_DEADLINE, |reply| RoomCmd::Describe {
+            reply
+        }),
+        crate::moderation_peers::remote_rooms(&state)
+    );
+    let mut rooms = std::collections::BTreeMap::<String, usize>::new();
+    for (url, count) in local.into_iter().chain(remote) {
+        *rooms.entry(url).or_default() += count;
+    }
     axum::Json(rooms).into_response()
 }
 

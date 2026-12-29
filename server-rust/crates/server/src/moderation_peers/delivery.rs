@@ -93,35 +93,58 @@ async fn relay(app: &AppState, targets: &Targets, action: Action<'_>) -> bool {
     } {
         return true;
     }
-    let send = async {
-        let endpoints = settings.endpoints().await?;
-        let sends = endpoints.iter().map(|endpoint| async move {
-            let mut client = connect(endpoint, app.config.grpc_max_message_size).await?;
-            let rooms = match targets {
-                Targets::Exact(rooms) => Cow::Borrowed(rooms.as_slice()),
-                Targets::Maps { .. } => {
-                    let mut request = authenticated((), &settings.token);
-                    request.metadata_mut().insert(ROOM_IDS_ONLY, MetadataValue::from_static("1"));
-                    let live = client.get_rooms(request).await.ok()?.into_inner();
-                    targets.select(|| live.room_description.into_iter().map(|r| r.room_id).collect())
-                }
-            };
-            let mut calls = FuturesUnordered::new();
-            let mut complete = true;
-            for room in rooms.iter() {
-                calls.push(action.send(client.clone(), room, token));
-                if calls.len() == 16 {
-                    complete &= calls.next().await == Some(true);
-                }
+    visit(app, settings, Coverage::Complete, |mut client| async move {
+        let rooms = match targets {
+            Targets::Exact(rooms) => Cow::Borrowed(rooms.as_slice()),
+            Targets::Maps { .. } => {
+                let mut request = authenticated((), &settings.token);
+                request.metadata_mut().insert(ROOM_IDS_ONLY, MetadataValue::from_static("1"));
+                let live = client.get_rooms(request).await.ok()?.into_inner();
+                targets.select(|| live.room_description.into_iter().map(|r| r.room_id).collect())
             }
-            while let Some(ok) = calls.next().await {
-                complete &= ok;
+        };
+        let mut calls = FuturesUnordered::new();
+        let mut complete = true;
+        for room in rooms.iter() {
+            calls.push(action.send(client.clone(), room, token));
+            if calls.len() == 16 {
+                complete &= calls.next().await == Some(true);
             }
-            complete.then_some(())
-        });
-        join_all(sends).await.into_iter().collect::<Option<()>>()
-    };
-    tokio::time::timeout(DEADLINE, send).await.ok().flatten().is_some()
+        }
+        while let Some(ok) = calls.next().await {
+            complete &= ok;
+        }
+        complete.then_some(())
+    })
+    .await
+    .into_iter()
+    .all(|result| result.is_some())
+}
+
+// Keep replies from responsive peers even if another peer reaches the deadline.
+pub(super) async fn visit<T, F: Future<Output = Option<T>>>(
+    app: &AppState,
+    settings: &Settings,
+    coverage: Coverage,
+    call: impl Fn(RoomManagerClient<Channel>) -> F,
+) -> Vec<Option<T>> {
+    use tokio::time::{Instant, timeout_at};
+    let deadline = Instant::now() + DEADLINE;
+    let Ok(Some(endpoints)) = timeout_at(deadline, settings.endpoints(coverage)).await else { return vec![None] };
+    let calls = endpoints.iter().map(|endpoint| async {
+        timeout_at(deadline, async {
+            let client = connect(endpoint, app.config.grpc_max_message_size).await?;
+            call(client).await
+        })
+        .await
+        .ok()
+        .flatten()
+    });
+    let mut replies = join_all(calls).await;
+    if settings.discovery.as_ref().is_some_and(|d| endpoints.len() + 1 < d.replicas) {
+        replies.push(None);
+    }
+    replies
 }
 
 pub(crate) async fn relay_ban(app: &AppState, rooms: &[String], uuid: &str, reason: &str, banned: bool) {

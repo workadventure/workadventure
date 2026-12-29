@@ -629,12 +629,13 @@ async fn ice_servers_require_a_room_user_id_before_contacting_admin() {
     assert!(calls.try_recv().is_err());
 }
 
-async fn announcement_pair(extra: &[(&str, &str)], with_admin: bool) -> (String, String) {
+pub(super) async fn admin_pair(extra: &[(&str, &str)], with_admin: bool) -> (String, String) {
     let mut vars = HashMap::from([
         ("SECRET_KEY".to_string(), "test".to_string()),
         ("ADMIN_API_TOKEN".into(), "fixture".into()),
         ("SERVER_MODERATION_TOKEN".into(), "reader".into()),
         ("SERVER_ANNOUNCEMENT_TOKEN".into(), "announcer".into()),
+        ("SERVER_ADMIN_EVENT_TOKEN".into(), "events".into()),
     ]);
     vars.extend(extra.iter().map(|(key, value)| (key.to_string(), value.to_string())));
     let admin = if with_admin { state_with_admin(Router::new()).await.admin } else { None };
@@ -645,6 +646,7 @@ async fn announcement_pair(extra: &[(&str, &str)], with_admin: bool) -> (String,
     };
     let mut peer_vars = vars.clone();
     peer_vars.insert("SERVER_ANNOUNCEMENT_TOKEN".into(), "announcer".into());
+    peer_vars.insert("SERVER_ADMIN_EVENT_TOKEN".into(), "events".into());
     let remote = replica(peer_vars);
     let endpoint = serve(wa_server::moderation_peers::listener(&remote).unwrap().1).await;
     vars.insert("SERVER_MODERATION_PEERS".into(), endpoint.trim_start_matches("http://").into());
@@ -653,7 +655,7 @@ async fn announcement_pair(extra: &[(&str, &str)], with_admin: bool) -> (String,
 
 #[tokio::test]
 async fn admin_announcements_and_capacity_reach_only_explicit_remote_targets() {
-    let (server, peer) = announcement_pair(&[], false).await;
+    let (server, peer) = admin_pair(&[], false).await;
     let (_bob, mut inbox) = bot(&peer, LOBBY, "Bob", 100, 100).await;
     let (_carol, mut other) = bot(&peer, HALL, "Carol", 100, 100).await;
     for kind in ["message", "capacity"] {
@@ -697,7 +699,7 @@ async fn admin_announcements_and_capacity_reach_only_explicit_remote_targets() {
 
 #[tokio::test]
 async fn admin_announcements_report_partial_delivery_when_a_peer_refuses() {
-    let (server, peer) = announcement_pair(&[("SERVER_ANNOUNCEMENT_TOKEN", "different")], false).await;
+    let (server, peer) = admin_pair(&[("SERVER_ANNOUNCEMENT_TOKEN", "different")], false).await;
     let (_bob, mut local) = bot(&server, LOBBY, "Bob", 100, 100).await;
     let (_carol, mut remote) = bot(&peer, HALL, "Carol", 100, 100).await;
     let response = reqwest::Client::new()
@@ -777,7 +779,7 @@ async fn world_announcements_reject_invalid_targets_before_delivery() {
 
 #[tokio::test]
 async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
-    let (endpoint, peer) = announcement_pair(&[], true).await;
+    let (endpoint, peer) = admin_pair(&[], true).await;
     let (mut alice, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
     let (_bob, mut lobby) = bot(&endpoint, LOBBY, "Bob", 100, 100).await;
     let (_carol, mut hall) = bot(&peer, HALL, "Carol", 100, 100).await;
@@ -826,7 +828,7 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     for name in ["stage", "lobby", "Lobby(2)", "Team+1"] {
         std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
     }
-    let (server, peer) = announcement_pair(
+    let (server, peer) = admin_pair(
         &[
             ("SECRET_KEY", "test"),
             ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
