@@ -95,13 +95,13 @@ function createMockVariableSocket(name: string) {
     };
 }
 
-function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
+function createWorld(roomUrl = ROOM_URL, minDistance = 160, radius = 160): Promise<GameRoom> {
     return GameRoom.create(
         roomUrl,
         () => {},
         () => {},
-        160,
-        160,
+        minDistance,
+        radius,
         () => {},
         () => {},
         () => {},
@@ -362,6 +362,32 @@ describe("GameRoom", () => {
 
         world.updatePosition(user2, new Point(102, 100));
         expect(connectCalledNumber).toBe(2);
+    });
+
+    it.each([0, 3200, -3200])("finds stationary neighbors after a bubble shifts at offset %i", async (offset) => {
+        const world = await createWorld(ROOM_URL, 32, 48);
+        const join = (id: string, x: number, y: number) =>
+            world.join(createMockUserSocket().socket, createJoinRoomMessage(id, offset + x, offset + y));
+        const alice = await join("1", 99, 100);
+        const bob = await join("2", 101, 100);
+        world.updatePlayerDetails(
+            bob,
+            SetPlayerDetailsMessage.fromPartial({ availabilityStatus: AvailabilityStatus.DO_NOT_DISTURB }),
+        );
+        // Dave is initially outside the bubble. Carol moves its center within reach of Dave.
+        const dave = await join("4", 139, 133);
+        const carol = await join("3", 144, 100);
+        expect(alice.group).toBeUndefined();
+        expect(dave.group).toBeUndefined();
+
+        world.updatePlayerDetails(
+            bob,
+            SetPlayerDetailsMessage.fromPartial({ availabilityStatus: AvailabilityStatus.ONLINE }),
+        );
+        expect(alice.group).toBeDefined();
+        expect(bob.group).toBe(alice.group);
+        expect(carol.group).toBe(alice.group);
+        expect(dave.group).toBe(alice.group);
     });
 
     it("should connect users when one of them leaves a silent status without moving", async () => {

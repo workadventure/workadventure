@@ -564,7 +564,7 @@ export class GameRoom implements BrothersFinder {
 
         if (user.group) {
             user.group.updatePosition();
-            user.group.searchForNearbyUsers();
+            user.group.searchForNearbyUsers(this.users);
         }
     }
 

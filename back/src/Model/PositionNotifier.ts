@@ -12,7 +12,7 @@ import type { EmoteEventMessage, SetPlayerDetailsMessage } from "@workadventure/
 import type { Movable } from "@workadventure/shared-utils";
 import type { PositionInterface } from "../Model/PositionInterface";
 import type { RoomSocket } from "../RoomManager";
-import { User } from "../Model/User";
+import type { User } from "../Model/User";
 import type {
     EmoteCallback,
     EntersCallback,
@@ -28,17 +28,6 @@ import type { Group } from "./Group";
 interface ZoneDescriptor {
     i: number;
     j: number;
-}
-
-export function* getNearbyDescriptorsMatrix(middleZoneDescriptor: ZoneDescriptor): Generator<ZoneDescriptor> {
-    for (let n = 0; n < 9; n++) {
-        const i = middleZoneDescriptor.i + ((n % 3) - 1);
-        const j = middleZoneDescriptor.j + (Math.floor(n / 3) - 1);
-
-        if (i >= 0 && j >= 0) {
-            yield { i, j };
-        }
-    }
 }
 
 export class PositionNotifier {
@@ -159,18 +148,6 @@ export class PositionNotifier {
         const zoneDesc = this.getZoneDescriptorFromCoordinates(group.getPosition().x, group.getPosition().y);
         const zone = this.getZone(zoneDesc.i, zoneDesc.j);
         zone.emitGroupUsersUpdatedEvent(group);
-    }
-
-    public *getAllUsersInSquareAroundZone(zone: Zone): Generator<User> {
-        const zoneDescriptor = this.getZoneDescriptorFromCoordinates(zone.x, zone.y);
-        for (const d of getNearbyDescriptorsMatrix(zoneDescriptor)) {
-            const zone = this.getZone(d.i, d.j);
-            for (const thing of zone.getThings()) {
-                if (thing instanceof User) {
-                    yield thing;
-                }
-            }
-        }
     }
 
     public updatePlayerDetails(user: User, playerDetails: SetPlayerDetailsMessage) {

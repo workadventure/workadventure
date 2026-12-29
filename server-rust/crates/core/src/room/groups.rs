@@ -313,9 +313,7 @@ impl Room {
         }
     }
 
-    /// Group.searchForNearbyUsers. The back searched the 3x3 zones around zone (i/320, j/320), i.e. always
-    /// around the top-left corner of the map (a unit mix-up); this searches the players actually around the
-    /// bubble.
+    /// Group.searchForNearbyUsers uses the room's player index around the moving bubble center.
     pub(super) fn search_for_nearby_users(&mut self, g: GroupId, sink: &mut impl Sink) {
         // A distant follower hides the bubble, but its leader can still approach another player.
         if self.groups[&g].locked {
