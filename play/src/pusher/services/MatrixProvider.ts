@@ -39,6 +39,21 @@ type MatrixRequestConfig = InternalAxiosRequestConfig & {
 
 type PowerLevels = { users?: Record<string, number>; users_default?: number };
 
+/**
+ * One room as a URL path segment. An ID is `!` and an opaque part, which has no server name since room version 12.
+ * URL delimiters are refused even though they could be encoded: a proxy may decode them.
+ */
+function roomSegment(roomID: string): string {
+    if (!/^![^/\\?#%\p{Cc}]+$/u.test(roomID) || Buffer.byteLength(roomID) > 255) {
+        throw new Error("Invalid Matrix room ID");
+    }
+    return encodeURIComponent(roomID).replaceAll("%3A", ":");
+}
+
+function roomPath(roomID: string): string {
+    return `_matrix/client/r0/rooms/${roomSegment(roomID)}`;
+}
+
 class MatrixProvider {
     readonly sharedAreas =
         REDIS_HOST !== undefined && MATRIX_DOMAIN && MATRIX_API_URI
@@ -286,7 +301,7 @@ class MatrixProvider {
     async kickUserFromRoom(userID: string, roomID: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/rooms/${roomID}/kick`, {
+        const response = await axiosInstance.post(`${roomPath(roomID)}/kick`, {
             reason: "kick",
             user_id: userID,
         });
@@ -312,7 +327,7 @@ class MatrixProvider {
 
     async preparePromotion(userID: string, roomID: string) {
         await this.ensureAdminRateLimitOverridden();
-        const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
+        const path = `${roomPath(roomID)}/state/m.room.power_levels`;
         const client = await this.getAxios();
         const data = await this.readLevels(client, path);
         const previous = data.users?.[userID] ?? null;
@@ -341,7 +356,7 @@ class MatrixProvider {
 
     async restorePower(userID: string, roomID: string, previous: number | null, check?: () => Promise<void>) {
         await this.ensureAdminRateLimitOverridden();
-        const path = `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`;
+        const path = `${roomPath(roomID)}/state/m.room.power_levels`;
         const client = await this.getAxios();
         const levels = await this.readLevels(client, path);
         if (levels.users?.[userID] !== 50) return;
@@ -358,18 +373,15 @@ class MatrixProvider {
     async membershipState(userID: string, roomID: string) {
         const client = await this.getAxios();
         const member = await client.get<{ membership: string }>(
-            `_matrix/client/r0/rooms/${roomID}/state/m.room.member/${encodeURIComponent(userID)}`,
+            `${roomPath(roomID)}/state/m.room.member/${encodeURIComponent(userID)}`,
         );
         return member.data.membership;
     }
 
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
-        if (!roomID) {
-            throw new Error("Missing Matrix room ID");
-        }
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const room = `_matrix/client/r0/rooms/${roomID}`;
+        const room = roomPath(roomID);
         const response = await axiosInstance.post(
             `${room}/invite`,
             { user_id: userID },
@@ -386,7 +398,7 @@ class MatrixProvider {
     async changeRoomName(roomID: string, name: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.put(`_matrix/client/r0/rooms/${roomID}/state/m.room.name`, {
+        const response = await axiosInstance.put(`${roomPath(roomID)}/state/m.room.name`, {
             name,
         });
         if (response.status === 200) {
@@ -545,7 +557,7 @@ class MatrixProvider {
 
         const axiosInstance = await this.getAxios();
         const response = await axiosInstance.put(
-            `_matrix/client/r0/rooms/${roomAreaFolderID}/state/m.space.child/${roomID}`,
+            `${roomPath(roomAreaFolderID)}/state/m.space.child/${roomSegment(roomID)}`,
             roomLinkContent,
         );
         if (response.status === 200) {
@@ -570,7 +582,7 @@ class MatrixProvider {
     async kickAllUsersFromRoom(roomID: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.get(`_matrix/client/r0/rooms/${roomID}/members`);
+        const response = await axiosInstance.get(`${roomPath(roomID)}/members`);
 
         if (response.status !== 200) {
             throw new Error(`Failed to fetch members for room: ${roomID}`);

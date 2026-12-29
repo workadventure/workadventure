@@ -2,12 +2,14 @@
 //! power-level update replaces the whole room event, including other accounts.
 mod shared;
 
-use super::Matrix;
+use super::{Matrix, room_path};
 use crate::session::Session;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+
+const POWER_LEVELS: &str = "state/m.room.power_levels";
 
 type Room = Mutex<HashMap<String, Presence>>;
 
@@ -192,8 +194,8 @@ impl Matrix {
         });
     }
 
-    async fn power_levels(&self, path: &str) -> Result<Value, String> {
-        let levels = self.admin_call(reqwest::Method::GET, path, None).await?;
+    async fn power_levels(&self, room: &str) -> Result<Value, String> {
+        let levels = self.admin_call(reqwest::Method::GET, &room_path(room, POWER_LEVELS)?, None).await?;
         if !levels.is_object() || !(levels["users"].is_null() || levels["users"].is_object()) {
             return Err("Invalid Matrix power levels".into());
         }
@@ -207,8 +209,7 @@ impl Matrix {
     }
 
     async fn prepare_promotion(&self, room: &str, user: &str) -> Result<Option<(TemporaryGrant, Value)>, String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
-        let mut levels = self.power_levels(&path).await?;
+        let mut levels = self.power_levels(room).await?;
         let previous = levels["users"].get(user).cloned();
         if previous.as_ref().unwrap_or(&levels["users_default"]).as_i64().unwrap_or(0) >= 50 {
             return Ok(None);
@@ -218,7 +219,7 @@ impl Matrix {
     }
 
     async fn put_promotion(&self, room: &str, levels: &Value) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
+        let path = room_path(room, POWER_LEVELS)?;
         if let Err(error) = self.call(reqwest::Method::PUT, &path, Some(levels)).await {
             if error.status.is_some_and(|status| status < 500 && status != 408) {
                 return Err(error.message);
@@ -230,8 +231,7 @@ impl Matrix {
     }
 
     async fn restore_power(&self, room: &str, user: &str, grant: &TemporaryGrant) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
-        let mut levels = self.power_levels(&path).await?;
+        let mut levels = self.power_levels(room).await?;
         // Preserve changes made by another administrator during the visit.
         if levels["users"][user] != 50 {
             return Ok(());
@@ -242,7 +242,7 @@ impl Matrix {
         } else {
             users.remove(user);
         }
-        self.admin_call(reqwest::Method::PUT, &path, Some(&levels)).await.map(drop)
+        self.admin_call(reqwest::Method::PUT, &room_path(room, POWER_LEVELS)?, Some(&levels)).await.map(drop)
     }
 }
 

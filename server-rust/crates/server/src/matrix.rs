@@ -73,6 +73,30 @@ pub struct Matrix {
     folder: tokio::sync::OnceCell<String>,
 }
 
+/// `!` and an opaque part. Since room version 12 that part is a hash without a server name.
+/// URL delimiters are refused even though they could be encoded: a proxy may decode them.
+fn is_room_id(id: &str) -> bool {
+    id.len() <= 255
+        && id.strip_prefix('!').is_some_and(|opaque| {
+            !opaque.is_empty() && !opaque.contains(|c: char| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
+        })
+}
+
+fn room_segment(room: &str) -> Result<percent_encoding::PercentEncode<'_>, String> {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const ESCAPE: &AsciiSet =
+        &NON_ALPHANUMERIC.remove(b'!').remove(b':').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    if !is_room_id(room) {
+        return Err("Invalid Matrix room ID".into());
+    }
+    Ok(utf8_percent_encode(room, ESCAPE))
+}
+
+/// The client API path of one room. Every request about a room goes through here.
+fn room_path(room: &str, resource: &str) -> Result<String, String> {
+    Ok(format!("_matrix/client/r0/rooms/{}/{resource}", room_segment(room)?))
+}
+
 fn redis_key(domain: &str, user: &str) -> String {
     format!("matrix-admin-access-token:{domain}:{user}")
 }
@@ -313,7 +337,7 @@ impl Matrix {
         });
         let v = self.admin_call(reqwest::Method::POST, "_matrix/client/r0/createRoom", Some(&body)).await?;
         let room = v["room_id"].as_str().ok_or("no room_id")?.to_owned();
-        let child = format!("_matrix/client/r0/rooms/{folder}/state/m.space.child/{room}");
+        let child = room_path(&folder, &format!("state/m.space.child/{}", room_segment(&room)?))?;
         self.admin_call(reqwest::Method::PUT, &child, Some(&json!({"via": [self.domain]})))
             .await
             .map_err(|e| format!("Failed to add room : {room} to room area folder: {e}"))?;
@@ -321,7 +345,7 @@ impl Matrix {
     }
 
     pub async fn invite(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/invite");
+        let path = room_path(room, "invite")?;
         self.lift_rate_limit().await?;
         let Err(error) = self.call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await else {
             return Ok(());
@@ -335,25 +359,24 @@ impl Matrix {
 
     async fn membership_state(&self, room: &str, user: &str) -> Option<String> {
         let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
+        let path = room_path(room, &format!("state/m.room.member/{user}")).ok()?;
         let state = self.admin_call(reqwest::Method::GET, &path, None).await.ok()?;
         state["membership"].as_str().map(str::to_owned)
     }
 
     pub async fn kick(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/kick");
+        let path = room_path(room, "kick")?;
         self.admin_call(reqwest::Method::POST, &path, Some(&json!({"reason": "kick", "user_id": user}))).await.map(drop)
     }
 
     pub async fn rename(&self, room: &str, name: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.name");
+        let path = room_path(room, "state/m.room.name")?;
         self.admin_call(reqwest::Method::PUT, &path, Some(&json!({"name": name}))).await.map(drop)
     }
 
     /// Keep the admin in the room until cleanup succeeds so a failed deletion can be retried.
     async fn remove_all_members(&self, room: &str) -> Result<(), String> {
-        let members =
-            self.admin_call(reqwest::Method::GET, &format!("_matrix/client/r0/rooms/{room}/members"), None).await?;
+        let members = self.admin_call(reqwest::Method::GET, &room_path(room, "members")?, None).await?;
         let admin = self.admin_id();
         let events = members["chunk"].as_array().ok_or("missing Matrix membership list")?;
         let mut kicks = futures_util::stream::FuturesUnordered::new();
