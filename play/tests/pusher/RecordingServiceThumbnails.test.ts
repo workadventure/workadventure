@@ -82,6 +82,36 @@ describe("RecordingService thumbnails", () => {
         pagination = undefined;
     });
 
+    it("keeps two sessions in the same second separate from each other and legacy files", async () => {
+        const first = `${TIMESTAMP}-07ac97fb-68cf-44fe-810d-c1ad5b274de9`;
+        const second = `${TIMESTAMP}-6c9cc8e9-cbb0-4b29-a278-7d48b40f294a`;
+        const ids = [TIMESTAMP, first, second];
+        listedKeys.length = 0;
+        for (const id of ids) {
+            listedKeys.push(`${USER}/recording-${id}.mp4`, `${USER}/thumbnail-${id}_1.jpg`);
+        }
+        const records = await RecordingService.getRecords(USER);
+        expect(records.map((record) => record.baseFilename)).toEqual([
+            `recording-${second}`,
+            `recording-${first}`,
+            `recording-${TIMESTAMP}`,
+        ]);
+        for (const id of ids) {
+            const base = `recording-${id}`;
+            const poster = `signed:${USER}/thumbnail-${id}_1.jpg`;
+            expect(records.find((record) => record.baseFilename === base)).toMatchObject({
+                timestamp: TIMESTAMP,
+                videoFile: { filename: `${base}.mp4` },
+                posterUrl: poster,
+            });
+        }
+        expect(await RecordingService.getThumbnailUrls(USER, `recording-${first}`)).toEqual([
+            `signed:${USER}/thumbnail-${first}_1.jpg`,
+        ]);
+        expect(await RecordingService.deleteRecord(USER, `recording-${first}.mp4`)).toBe(true);
+        expect(deleted).toEqual([`${USER}/thumbnail-${first}_1.jpg`, `${USER}/recording-${first}.mp4`]);
+    });
+
     it("keeps manifests, partial uploads and nested files out of recordings and previews", async () => {
         givenRecording(2);
         const video = listedKeys[0];

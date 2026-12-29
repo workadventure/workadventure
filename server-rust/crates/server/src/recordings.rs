@@ -1,5 +1,5 @@
-//! A user's recordings in the bucket (RecordingService): the folder `<uuid>/` holds `recording-<time>.mp4` and
-//! its thumbnails `thumbnail-<time>_<n>.jpg`. A user only ever reaches its own folder.
+//! A user's recordings in the bucket (RecordingService): the folder `<uuid>/` holds `recording-<stamp>.mp4` and
+//! its thumbnails `thumbnail-<stamp>_<n>.jpg`. A user only ever reaches its own folder.
 
 use std::collections::BTreeMap;
 
@@ -11,32 +11,43 @@ use crate::s3::{Bucket, Object};
 
 // Match the complete owner-relative names emitted by LiveKit. Auxiliary files
 // (including image manifests) can share a prefix with a recording or frame.
-fn timestamp(value: &str) -> Option<&str> {
-    (value.len() == 19
-        && value.bytes().enumerate().all(|(j, b)| match j {
+const TIME_LEN: usize = 19;
+
+fn recording_stamp(value: &str) -> Option<&str> {
+    // Existing recordings have only the UTC time. New files also carry the session UUID.
+    let (time, suffix) = value.split_at_checked(TIME_LEN)?;
+    if !suffix.is_empty() {
+        let id = suffix.strip_prefix('-')?;
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
+            return None;
+        }
+    }
+    time.bytes()
+        .enumerate()
+        .all(|(j, b)| match j {
             4 | 7 => b == b'-',
             10 => b == b'T',
             13 | 16 => b == b':',
             _ => b.is_ascii_digit(),
-        }))
-    .then_some(value)
+        })
+        .then_some(value)
 }
 
-fn recording_time(base: &str) -> Option<&str> {
-    timestamp(base.strip_prefix("recording-")?)
+fn base_stamp(base: &str) -> Option<&str> {
+    recording_stamp(base.strip_prefix("recording-")?)
 }
 
-fn video_time(name: &str) -> Option<&str> {
-    recording_time(name.strip_suffix(".mp4")?)
+fn video_stamp(name: &str) -> Option<&str> {
+    base_stamp(name.strip_suffix(".mp4")?)
 }
 
 fn thumbnail(name: &str) -> Option<(&str, u64)> {
-    let (ts, file) = name.strip_prefix("thumbnail-")?.split_once('_')?;
+    let (stamp, file) = name.strip_prefix("thumbnail-")?.split_once('_')?;
     let number = file.strip_suffix(".jpg").or_else(|| file.strip_suffix(".jpeg"))?;
     if !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some((timestamp(ts)?, number.parse().ok()?))
+    Some((recording_stamp(stamp)?, number.parse().ok()?))
 }
 
 fn by_sequence(mut frames: Vec<(u64, &Object)>) -> Vec<&Object> {
@@ -59,14 +70,14 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
     let mut sessions = BTreeMap::<&str, RecordingFiles>::new();
     for object in &objects {
         let Some(name) = object.key.strip_prefix(&prefix) else { continue };
-        if let Some(ts) = video_time(name) {
-            sessions.entry(ts).or_default().video = Some(object);
-        } else if let Some((ts, number)) = thumbnail(name) {
-            sessions.entry(ts).or_default().frames.push((number, object));
+        if let Some(stamp) = video_stamp(name) {
+            sessions.entry(stamp).or_default().video = Some(object);
+        } else if let Some((stamp, number)) = thumbnail(name) {
+            sessions.entry(stamp).or_default().frames.push((number, object));
         }
     }
     let mut out = Vec::new();
-    for (ts, files) in sessions.into_iter().rev() {
+    for (stamp, files) in sessions.into_iter().rev() {
         let Some(video) = files.video else { continue };
         let thumbs = by_sequence(files.frames);
         let poster = match thumbs.get(1).or(thumbs.first()) {
@@ -74,8 +85,8 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
             None => String::new(),
         };
         out.push(pb::Recording {
-            base_filename: format!("recording-{ts}"),
-            timestamp: ts.to_owned(),
+            base_filename: format!("recording-{stamp}"),
+            timestamp: stamp[..TIME_LEN].to_owned(),
             video_file: Some(pb::VideoFile {
                 filename: video.key.strip_prefix(&prefix).unwrap_or(&video.key).to_owned(),
                 key: video.key.clone(),
@@ -89,13 +100,13 @@ pub async fn list(config: &Config, uuid: &str) -> Result<Vec<pb::Recording>, Str
 
 /// getRecordingThumbnailsQuery: at most 15, evenly spaced, the first one left out when there are others.
 pub async fn thumbnails(config: &Config, uuid: &str, base: &str) -> Result<Vec<String>, String> {
-    let ts = recording_time(base).ok_or("Invalid recording name")?;
+    let stamp = base_stamp(base).ok_or("Invalid recording name")?;
     let Some(bucket) = Bucket::from_config(config) else { return Ok(vec![]) };
-    let objects = bucket.list(&format!("{uuid}/thumbnail-{ts}_")).await?;
+    let objects = bucket.list(&format!("{uuid}/thumbnail-{stamp}_")).await?;
     let prefix = format!("{uuid}/");
     let frames = objects.iter().filter_map(|object| {
         let (time, number) = thumbnail(object.key.strip_prefix(&prefix)?)?;
-        (time == ts).then_some((number, object))
+        (time == stamp).then_some((number, object))
     });
     let picked = preview_frames(by_sequence(frames.collect()));
     futures_util::future::try_join_all(picked.into_iter().map(|t| bucket.presigned_get(&t.key, 3600, None))).await
@@ -115,7 +126,7 @@ fn preview_frames(mut frames: Vec<&Object>) -> Vec<&Object> {
 /// deleteRecordingQuery: the video and its thumbnails; false when there was nothing or something failed.
 pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
     let Some(bucket) = Bucket::from_config(config) else { return false };
-    let Some(ts) = video_time(recording_id) else { return false };
+    let Some(stamp) = video_stamp(recording_id) else { return false };
     let prefix = format!("{uuid}/");
     let Ok(objects) = bucket.list(&prefix).await else { return false };
     let video = format!("{prefix}{recording_id}");
@@ -123,7 +134,7 @@ pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
     let frames = objects.into_iter().filter_map(|object| {
         let (time, _) = thumbnail(object.key.strip_prefix(&prefix)?)?;
         let storage = &bucket;
-        (time == ts).then_some(async move { storage.delete(&object.key).await })
+        (time == stamp).then_some(async move { storage.delete(&object.key).await })
     });
     // Keep the video visible for retry until all of its previews are gone.
     let mut pending = futures_util::stream::iter(frames).buffer_unordered(8);
@@ -139,7 +150,7 @@ pub async fn delete(config: &Config, uuid: &str, recording_id: &str) -> bool {
 
 /// getSignedUrlQuery: a download link to one of the user's own files, for two hours.
 pub async fn signed_url(config: &Config, uuid: &str, key: &str) -> Result<String, String> {
-    if key.strip_prefix(&format!("{uuid}/")).and_then(video_time).is_none() {
+    if key.strip_prefix(&format!("{uuid}/")).and_then(video_stamp).is_none() {
         return Err("Unauthorized access to recording".into());
     }
     let bucket = Bucket::for_download(config).ok_or("Recording storage is not configured")?;
@@ -165,12 +176,12 @@ mod tests {
 
     #[test]
     fn recordings_and_thumbnails_are_told_apart_by_their_names() {
-        let ts = "2026-10-17T09:15:11";
-        assert_eq!(video_time("recording-2026-10-17T09:15:11.mp4"), Some(ts));
-        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_003.jpeg"), Some((ts, 3)));
-        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_12.jpg"), Some((ts, 12)));
-        assert_eq!(video_time("recording-2026-10-17.mp4"), None);
-        assert_eq!(video_time("archive/recording-2026-10-17T09:15:11.mp4"), None);
+        let stamp = "2026-10-17T09:15:11";
+        assert_eq!(video_stamp("recording-2026-10-17T09:15:11.mp4"), Some(stamp));
+        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_003.jpeg"), Some((stamp, 3)));
+        assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_12.jpg"), Some((stamp, 12)));
+        assert_eq!(video_stamp("recording-2026-10-17.mp4"), None);
+        assert_eq!(video_stamp("archive/recording-2026-10-17T09:15:11.mp4"), None);
         assert_eq!(thumbnail("thumbnail-2026-10-17T09:15:11_3.jpg.json"), None);
     }
 }

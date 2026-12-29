@@ -1405,6 +1405,38 @@ async fn recording_deletion_keeps_the_video_available_for_retry_after_a_thumbnai
 }
 
 #[tokio::test]
+async fn simultaneous_recordings_keep_separate_videos_and_frames_alongside_legacy_files() {
+    use wa_server::recordings;
+    let (endpoint, bucket) = serve_bucket().await;
+    let config = recording_config(&endpoint);
+    let time = "2026-10-17T09:15:11";
+    let first = format!("{time}-{}", uuid::Uuid::new_v4());
+    let second = format!("{time}-{}", uuid::Uuid::new_v4());
+    for id in [time, &first, &second] {
+        bucket.lock().insert(format!("user/recording-{id}.mp4"), vec![1]);
+        bucket.lock().insert(format!("user/thumbnail-{id}_1.jpg"), vec![2]);
+    }
+    let list = recordings::list(&config, "user").await.unwrap();
+    assert_eq!(list.len(), 3);
+    for id in [time, &first, &second] {
+        let base = format!("recording-{id}");
+        let recording = list.iter().find(|item| item.base_filename == base).unwrap();
+        assert_eq!(recording.timestamp, time);
+        let video = recording.video_file.as_ref().unwrap();
+        assert_eq!(video.filename, format!("{base}.mp4"));
+        assert!(recordings::signed_url(&config, "user", &video.key).await.is_ok());
+        let frames = recordings::thumbnails(&config, "user", &base).await.unwrap();
+        assert_eq!(frames.len(), 1);
+        let expected = format!("thumbnail-{id}_1.jpg").replace(':', "%3A");
+        assert!(frames[0].contains(&expected) && recording.poster_url.contains(&expected));
+    }
+    assert!(recordings::delete(&config, "user", &format!("recording-{first}.mp4")).await);
+    let remaining = bucket.lock();
+    assert_eq!(remaining.len(), 4);
+    assert!(remaining.keys().all(|key| !key.contains(&first)));
+}
+
+#[tokio::test]
 async fn recording_keys_are_parsed_relative_to_their_owner() {
     use wa_server::recordings;
 
