@@ -33,6 +33,52 @@ function connectedSpace(filterType = FilterType.ALL_USERS) {
     return { dispatcher: space.dispatcher, space, socket, emitInBatch };
 }
 
+describe("avatar updates", () => {
+    it.each(["init", "add"] as const)("replaces local layers during %s and subsequent updates", (action) => {
+        const { dispatcher, space, socket } = connectedSpace();
+        const local = space._localConnectedUserWithSpaceUser.get(socket);
+        if (!local) throw new Error("missing local member");
+        local.characterTextures = [{ id: "old", url: "old.png" }];
+        space.users.clear();
+        const spaceName = space.name;
+        const user = SpaceUser.fromPartial({
+            spaceUserId: "local",
+            characterTextures: [
+                { id: "body", url: "body.png" },
+                { id: "hat", url: "hat.png" },
+            ],
+        });
+        if (action === "init") {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "initSpaceUsersMessage",
+                    initSpaceUsersMessage: { spaceName, users: [user], metadata: "{}", state: "" },
+                },
+            });
+        } else {
+            dispatcher.handleMessage({
+                message: { $case: "addSpaceUserMessage", addSpaceUserMessage: { spaceName, user } },
+            });
+        }
+        expect(space.users.get("local")).toBe(local);
+        expect(local.characterTextures).toEqual(user.characterTextures);
+
+        for (const characterTextures of [[{ id: "robot", url: "robot.png" }], []]) {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "updateSpaceUserMessage",
+                    updateSpaceUserMessage: {
+                        spaceName,
+                        user: SpaceUser.fromPartial({ spaceUserId: "local", characterTextures }),
+                        updateMask: ["characterTextures"],
+                    },
+                },
+            });
+            expect(local.characterTextures).toEqual(characterTextures);
+        }
+    });
+});
+
 describe("live streaming with audience feedback", () => {
     it("keeps role changes consistent with a fresh participant list", () => {
         const { space, dispatcher, emitInBatch, socket } = connectedSpace(

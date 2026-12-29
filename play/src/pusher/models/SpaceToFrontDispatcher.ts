@@ -9,7 +9,6 @@ import type {
 import { noUndefined, SpaceUser } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import debug from "debug";
-import { deepmergeInto } from "deepmerge-ts";
 import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred, spaceStateSchema } from "@workadventure/shared-utils";
@@ -17,6 +16,7 @@ import type { Operation } from "fast-json-patch";
 // Default import: under Node ESM this CommonJS package exposes no named exports.
 import jsonpatch from "fast-json-patch";
 import { asError } from "catch-unknown";
+import { mergeSpaceUser } from "../../common/mergeSpaceUser";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -192,7 +192,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
                 const existingLocalUser = this._space._localConnectedUserWithSpaceUser.get(localSocket);
                 if (existingLocalUser) {
                     // Reuse the existing local user object and merge any updates from the back
-                    deepmergeInto(existingLocalUser, spaceUser);
+                    mergeSpaceUser(existingLocalUser, spaceUser);
                     user = existingLocalUser;
                 } else {
                     // This indicates an unexpected state - socket exists but user object doesn't
@@ -257,7 +257,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         if (localSocket) {
             const existingLocalUser = this._space._localConnectedUserWithSpaceUser.get(localSocket);
             if (existingLocalUser) {
-                deepmergeInto(existingLocalUser, spaceUser);
+                mergeSpaceUser(existingLocalUser, spaceUser);
                 user = existingLocalUser;
             } else {
                 // This indicates an unexpected state - socket exists but user object doesn't
@@ -293,7 +293,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         const previousRole = liveStreamingStrategy.getUserRole(user);
 
         const updateValues = applyFieldMask(spaceUser, updateMask);
-        deepmergeInto(user, updateValues);
+        mergeSpaceUser(user, updateValues);
 
         if (spaceUser.name) user.lowercaseName = spaceUser.name.toLowerCase();
         debug(`${this._space.name} : user updated ${spaceUser.spaceUserId}`);

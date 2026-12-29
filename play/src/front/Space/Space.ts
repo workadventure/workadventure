@@ -8,7 +8,6 @@ import * as Sentry from "@sentry/svelte";
 import { applyFieldMask } from "protobuf-fieldmask";
 import type { Subscription } from "rxjs";
 import { Observable, Subject } from "rxjs";
-import { deepmergeIntoCustom, type DeepMergeLeafURI } from "deepmerge-ts";
 import { Deferred } from "@workadventure/shared-utils";
 import { MapStore } from "@workadventure/store-utils";
 import type {
@@ -25,6 +24,7 @@ import type {
 } from "@workadventure/messages";
 import { FilterType } from "@workadventure/messages";
 import { raceAbort } from "@workadventure/shared-utils/src/Abort/raceAbort";
+import { mergeSpaceUser } from "../../common/mergeSpaceUser";
 import { CharacterLayerManager } from "../Phaser/Entity/CharacterLayerManager";
 
 import type { BlackListManager } from "../WebRtc/BlackListManager";
@@ -52,11 +52,6 @@ import { VideoBox } from "./VideoBox";
 import { idleVideoBoxPriority, VIDEO_STARTING_PRIORITY } from "./VideoBoxPriorities";
 import { LOCAL_SCREEN_SHARING_STREAM_ID } from "./Streamable";
 import type { Streamable } from "./Streamable";
-
-// A masked repeated field contains the complete new list, including an empty list.
-const mergeUserUpdate = deepmergeIntoCustom<unknown, { DeepMergeArraysURI: DeepMergeLeafURI }>({
-    mergeArrays: false,
-});
 
 export class Space implements SpaceInterface {
     private readonly name: string;
@@ -793,7 +788,7 @@ export class Space implements SpaceInterface {
         // For some reason, the WithFieldMask type seems to apply recursively on array. I think it is a bug in our context.
         const maskedNewData = applyFieldMask(newData, updateMask) as unknown as Partial<SpaceUser>;
 
-        mergeUserUpdate(userToUpdate, maskedNewData);
+        mergeSpaceUser(userToUpdate, maskedNewData);
 
         // Guarded because this one runs on every position and state update of every user,
         // unlike the add/remove paths.
