@@ -116,9 +116,20 @@ test.describe("Matrix chat tests @oidc @matrix @nowebkit", () => {
         // check that the error is displayed
         await expect(page.getByTestId("applicationLinkError")).toBeAttached();
 
-        // Enter the true link
+        // Keep the Matrix flow independent of YouTube availability and the video's publication status.
+        const videoUrl = "https://www.youtube.com/watch?v=6ZfuNTqbHE8";
+        const embedUrl = "https://www.youtube.com/embed/6ZfuNTqbHE8?feature=oembed";
+        const oembed = new URL("https://www.youtube.com/oembed");
+        oembed.searchParams.set("url", videoUrl);
+        oembed.searchParams.set("format", "json");
+        await page.route(oembed.toString(), (route) =>
+            route.fulfill({
+                json: { title: "Test video", html: `<iframe src="${embedUrl}"></iframe>` },
+            }),
+        );
+
         await page.getByTestId("applicationInputLink").click();
-        await page.getByTestId("applicationInputLink").fill("https://www.youtube.com/watch?v=6ZfuNTqbHE8");
+        await page.getByTestId("applicationInputLink").fill(videoUrl);
         await page.getByTestId("applicationInputLink").press("Enter");
 
         // check that the error is not displayed
@@ -130,7 +141,7 @@ test.describe("Matrix chat tests @oidc @matrix @nowebkit", () => {
         await page.getByTestId("sendMessageButton").click();
 
         // check that the link build for message is correct and the message is displayed
-        await expect(page.getByText("https://www.youtube.com/embed/6ZfuNTqbHE8?feature=oembed")).toBeAttached();
+        await expect(page.getByText(embedUrl)).toBeAttached();
         // check that the message is displayed
         await expect(page.getByText(chatMessageContent)).toBeAttached();
     });
