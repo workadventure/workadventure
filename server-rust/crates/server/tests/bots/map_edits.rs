@@ -3234,6 +3234,9 @@ async fn download_names_preserve_quoted_and_unicode_directories() {
         let path = root.join(directory);
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("scene.tmj"), directory).unwrap();
+        std::fs::create_dir(path.join("draft.tmp")).unwrap();
+        std::fs::write(path.join("draft.tmp/scene.tmj"), "draft").unwrap();
+        std::fs::write(path.join("scene.wam.tmp"), "in progress").unwrap();
         let response = http
             .get(format!("{maps}/download"))
             .query(&[("directory", directory)])
@@ -3246,6 +3249,8 @@ async fn download_names_preserve_quoted_and_unicode_directories() {
         assert_eq!(response.headers()["content-disposition"], expected);
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(response.bytes().await.unwrap())).unwrap();
         assert_eq!(std::io::read_to_string(zip.by_name("scene.tmj").unwrap()).unwrap(), directory);
+        assert_eq!(std::io::read_to_string(zip.by_name("draft.tmp/scene.tmj").unwrap()).unwrap(), "draft");
+        assert!(zip.by_name("scene.wam.tmp").is_err());
     }
     std::fs::remove_dir_all(root).unwrap();
 }

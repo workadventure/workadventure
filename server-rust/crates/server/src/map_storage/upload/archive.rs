@@ -126,7 +126,7 @@ pub(super) async fn directory(dir: PathBuf) -> io::Result<Body> {
                 let entry = entry?;
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') || name == "__cache.json" || name.ends_with(".tmp") {
+                if name.starts_with('.') || name == "__cache.json" {
                     continue;
                 }
                 let kind = entry.file_type()?;
@@ -134,7 +134,7 @@ pub(super) async fn directory(dir: PathBuf) -> io::Result<Body> {
                     stack.push(path);
                     continue;
                 }
-                if !kind.is_file() {
+                if !kind.is_file() || name.ends_with(".tmp") {
                     continue;
                 }
                 let rel = path.strip_prefix(&dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
