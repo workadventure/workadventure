@@ -267,12 +267,13 @@ pub fn s3_upload(config: &Config) -> proto::S3Upload {
     }
 }
 
-/// LiveKitService.startRecording: a grid of the room to `<uuid>/recording-<UTC time>.mp4`, a thumbnail every
+/// LiveKitService.startRecording: a grid of the room to `<uuid>/recording-<UTC time>-<session UUID>.mp4`, a thumbnail every
 /// 10 s, and the egress events sent to PLAY_URL for this recording session.
 pub fn composite_egress(
     room: &str,
     folder: &str,
     timestamp: &str,
+    session_id: &str,
     webhook: &str,
     signing_key: &str,
     s3: proto::S3Upload,
@@ -282,7 +283,7 @@ pub fn composite_egress(
         layout: "grid".to_owned(),
         file_outputs: vec![proto::EncodedFileOutput {
             file_type: proto::EncodedFileType::Mp4 as i32,
-            filepath: format!("{folder}/recording-{timestamp}"),
+            filepath: format!("{folder}/recording-{timestamp}-{session_id}"),
             disable_manifest: true,
             output: Some(proto::encoded_file_output::Output::S3(s3.clone())),
         }],
@@ -290,7 +291,7 @@ pub fn composite_egress(
             capture_interval: 10,
             width: 320,
             height: 180,
-            filename_prefix: format!("{folder}/thumbnail-{timestamp}"),
+            filename_prefix: format!("{folder}/thumbnail-{timestamp}-{session_id}"),
             output: Some(proto::image_output::Output::S3(s3)),
             ..proto::ImageOutput::default()
         }],
@@ -467,13 +468,18 @@ mod tests {
             "room",
             "uuid",
             "2026-10-17T09:15:11",
+            "07ac97fb-68cf-44fe-810d-c1ad5b274de9",
             "http://play/hook",
             "devkey",
             proto::S3Upload::default(),
         );
         assert_eq!(
             (r.layout.as_str(), r.file_outputs[0].filepath.as_str()),
-            ("grid", "uuid/recording-2026-10-17T09:15:11")
+            ("grid", "uuid/recording-2026-10-17T09:15:11-07ac97fb-68cf-44fe-810d-c1ad5b274de9")
+        );
+        assert_eq!(
+            r.image_outputs[0].filename_prefix,
+            "uuid/thumbnail-2026-10-17T09:15:11-07ac97fb-68cf-44fe-810d-c1ad5b274de9"
         );
         assert_eq!(r.image_outputs[0].capture_interval, 10);
         assert_eq!((r.webhooks[0].url.as_str(), r.webhooks[0].signing_key.as_str()), ("http://play/hook", "devkey"));

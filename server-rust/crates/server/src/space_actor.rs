@@ -1057,6 +1057,7 @@ async fn run(
                                                 &room,
                                                 &plan.recorder_uuid,
                                                 &stamp,
+                                                &plan.session_id,
                                                 hook.as_str(),
                                                 &lk.key,
                                                 s3,
