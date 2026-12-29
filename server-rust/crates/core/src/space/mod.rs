@@ -232,7 +232,7 @@ impl Space {
 
     /// Always succeeds: leaving a space one is not in is not an error for the front.
     pub fn leave(&mut self, id: &str, sink: &mut impl SpaceSink) {
-        self.watchers.remove(id);
+        let was_watching = self.watchers.remove(id);
         self.dropped.retain(|(a, b)| a != id && b != id);
         // Watching or not, its peers are told before it disappears from the members.
         self.disconnect_peers(id, sink, |_, _| true);
@@ -251,7 +251,10 @@ impl Space {
             self.server_stops_recording(sink);
         }
         self.livekit_reconcile(sink);
-        self.evaluate(sink);
+        // Inactive viewers defer promotion on entry and exit. Leaving can still allow a fallback.
+        if self.comm == Comm::Livekit || was_watching || self.active(&user) {
+            self.evaluate(sink);
+        }
     }
 
     fn forget_annotations(&mut self, id: &str, sink: &mut impl SpaceSink) {

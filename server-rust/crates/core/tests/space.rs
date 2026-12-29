@@ -1264,7 +1264,12 @@ fn check_broadcast_switch(take_stage: bool) {
     }
     s.update_from_client("viewer", &client_patch(&[(ClientField::CpuLimited, true)]), &mut r);
     assert_eq!(s.comm(), Comm::WebRtc);
+    s.join(filter, user("passerby"), &mut r).unwrap();
+    s.after_join("passerby", &mut r);
     r.take();
+    s.leave("passerby", &mut r);
+    assert_eq!(s.comm(), Comm::WebRtc);
+    assert!(r.take().iter().all(|(_, event)| !event.starts_with("switch") && event != "LivekitInvite"));
     if take_stage {
         s.update_from_client("viewer", &client_patch(&[(ClientField::MegaphoneState, true)]), &mut r);
     } else {
