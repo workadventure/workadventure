@@ -2065,7 +2065,10 @@ when available, otherwise `application/octet-stream`.
 
 ZIP uploads fetch a separate Admin template (A28) for each missing WAM. The full archive
 path distinguishes maps with the same filename in different directories. Supplied and retained
-WAMs need no template. If any template request fails, storage stays unchanged and the Admin
+WAMs need no template. Rust checks listed S3 keys without downloading retained WAMs.
+It lists the destination again under the write lock before publication. If a retained
+WAM disappeared and its template is unavailable, the upload returns 409.
+If any template request fails, storage stays unchanged and the Admin
 receives no update webhook (A27).
 
 Generated WAMs include editor defaults for area and entity properties before
@@ -2477,7 +2480,8 @@ Both servers treat an empty public map base as unset and discard the query and
 fragment before building map URLs. They preserve the path prefix and nondefault port.
 A WAM template takes precedence over `ENTITY_COLLECTION_URLS`. Without a template,
 each nonempty comma-separated entry is checked at startup. Errors identify the entry
-by zero-based index. Generated WAMs preserve the order of the collections.
+by zero-based index. Both servers trim whitespace, skip empty entries
+and preserve collection order in the generated WAM.
 
 The Rust server sends pusher errors to `SENTRY_DSN_PUSHER`. Backend errors use
 `SENTRY_DSN` with the service tag `back`. The caller determines the destination for
