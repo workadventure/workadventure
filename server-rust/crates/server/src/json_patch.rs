@@ -287,14 +287,17 @@ mod tests {
 
     #[test]
     fn operations_cannot_nest_deeper_than_a_stored_file_may() {
-        let nest = [
+        let nest = |times: usize| {
+            let round = [
             json!({"op":"add","path":"/next","value":{}}),
             json!({"op":"move","from":"/tree","path":"/next/tree"}),
             json!({"op":"move","from":"/next","path":"/tree"}),
-        ];
+            ];
+            (0..times).flat_map(|_| round.clone()).collect::<Vec<_>>()
+        };
         let mut doc = json!({"tree":{}});
-        apply(&mut doc, &nest.repeat(50)).unwrap();
-        assert!(apply(&mut doc, &nest.repeat(100)).is_err());
+        apply(&mut doc, &nest(50)).unwrap();
+        assert!(apply(&mut doc, &nest(100)).is_err());
         let mut doc = json!({"tree":{}});
         let copies: Vec<_> = (0..200).map(|_| json!({"op":"copy","from":"/tree","path":"/tree/x"})).collect();
         assert!(apply(&mut doc, &copies).is_err());
