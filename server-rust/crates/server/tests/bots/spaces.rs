@@ -1419,6 +1419,22 @@ async fn space_relays_transient_screen_events_but_persists_only_authorized_annot
 }
 
 #[tokio::test]
+async fn prometheus_uses_only_the_dedicated_listener_when_configured() {
+    let metrics = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = metrics.local_addr().unwrap();
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("PROMETHEUS_PORT", &address.port().to_string())]).await;
+    let app = wa_server::http::prometheus_routes().with_state(state);
+    tokio::spawn(async move { axum::serve(metrics, app).await });
+
+    let response = reqwest::get(format!("http://{address}/metrics")).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(response.text().await.unwrap().contains("workadventure_nb_rooms"));
+    assert_eq!(reqwest::get(format!("{server}/metrics")).await.unwrap().status(), 404);
+    assert_eq!(reqwest::get(format!("{server}/ping")).await.unwrap().text().await.unwrap(), "pong");
+}
+
+#[tokio::test]
 async fn prometheus_counts_media_across_spaces_and_releases_the_world_label() {
     use pb::client_to_server_message::Message as M;
     let (server, _) = start_with(&[("SECRET_KEY", "test"), ("PROMETHEUS_AUTHORIZATION_TOKEN", "probe")]).await;

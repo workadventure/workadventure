@@ -73,8 +73,10 @@ fn intentional_not_ready(body: &'static str) -> Response {
 }
 
 async fn main_port_metrics(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    // Same rule as the pusher: on the public port, metrics need either a dedicated port or a token.
-    if state.config.prometheus_port == 0 && state.config.prometheus_token.is_none() {
+    if state.config.prometheus_port != 0 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if state.config.prometheus_token.is_none() {
         return (StatusCode::NOT_IMPLEMENTED, "Prometheus endpoint is disabled.").into_response();
     }
     serve_metrics(&state, &headers)
