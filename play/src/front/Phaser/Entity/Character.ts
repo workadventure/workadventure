@@ -552,6 +552,7 @@ export abstract class Character extends Container implements OutlineableInterfac
         if (this.bubble !== null) {
             this.remove(this.bubble);
             this.bubble.destroy();
+            this.bubble = null;
         }
         // If text is empty, let's just remove the previous bubble and say nothing.
         if (!text) {
