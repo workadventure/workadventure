@@ -2,6 +2,7 @@ import path from "path";
 import type { AreaDataProperty, EntityDataProperty, WAMFileFormat } from "@workadventure/map-editor";
 import { getUploadedFileFormat } from "@workadventure/map-editor";
 import { UploadedFileKind } from "@workadventure/messages";
+import { decodeServedPath, decodeStoragePath } from "../Services/PathMapper";
 
 export function uploadedFile(property: AreaDataProperty | EntityDataProperty) {
     switch (property.type) {
@@ -38,6 +39,17 @@ export function ownedUploads(wam: WAMFileFormat, tenant: string): Set<string> {
     return paths;
 }
 
+/** The file that downloads serve for a link, and the one it names when its "+" is meant literally. */
+function linkedPaths(link: string): string[] {
+    try {
+        const { pathname } = new URL(link, "https://maps.invalid/");
+        return [decodeServedPath(pathname), decodeStoragePath(pathname)].map((served) => path.posix.normalize(served));
+    } catch {
+        // Not a link that the storage could serve.
+        return [];
+    }
+}
+
 export function preserveUploads(wam: WAMFileFormat, tenant: string, pending: Set<string>) {
     if (!pending.size) return;
     for (const path of ownedUploads(wam, tenant)) pending.delete(path);
@@ -47,10 +59,11 @@ export function preserveUploads(wam: WAMFileFormat, tenant: string, pending: Set
             if (!pending.size) return;
             const file = uploadedFile(property);
             if (!file?.link) continue;
-            const folder = "/" + getUploadedFileFormat(file.kind)?.folder + "/";
-            const pathname = decodeURIComponent(new URL(file.link, "https://maps.invalid/").pathname);
-            const start = pathname.lastIndexOf(folder);
-            if (start >= 0) pending.delete(tenant + pathname.slice(start + 1));
+            const linked = linkedPaths(file.link);
+            for (const key of pending) {
+                const suffix = "/" + key.slice(tenant.length);
+                if (linked.some((pathname) => pathname.endsWith(suffix))) pending.delete(key);
+            }
         }
     }
 }
