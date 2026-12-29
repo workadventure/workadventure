@@ -889,3 +889,18 @@ storage and Admin run. Formatting and locked wa-server Clippy passed
 with warnings denied. Fresh test executables passed all 26 opt-in
 service checks with Redis 7, Synapse 1.140.0 and LiveKit 1.13.11,
 including the two Admin cases excluded from the focused run.
+
+### 2026-12-28 — Admin acknowledgements and tenant routing
+
+At `4738d8da4`, the branch includes upstream master `4db52edbb`.
+Remote checks passed 177 unit tests, 107 bot tests and 22 front tests.
+All 26 opt-in checks passed with isolated services, including the three
+cases skipped in the focused run. Formatting and locked wa-server Clippy
+passed with warnings denied.
+
+The HTTP fixtures reproduce a recording acknowledgement that ends early
+and a truncated map grant with a positive cache lifetime. The server
+retries the same recording event and rejects the grant on both attempts.
+Two domains sharing a room path received distinct branding and logout
+destinations. These checks exercise the Rust router against a simulated
+Admin. They do not establish compatibility with a deployed Laravel instance.
