@@ -234,7 +234,10 @@ async fn dropping_a_space_hands_off_a_pending_stop() {
     retain_pending_recording(&app, "space", &space, Some(&livekit));
     assert!(space.stop_recording("space-user", &mut SilentSink).unwrap().is_none());
     drop(SpaceLifetime { app: &app, key: "space", space: Some(space), credentials: None });
-    assert!(app.recording_webhooks.get(&("space".into(), "session-1".into())).unwrap().stop_on_start);
+    assert_eq!(
+        app.recording_webhooks.get(&("space".into(), "session-1".into())).unwrap().handoff,
+        RecordingHandoff::StopOnStart
+    );
 }
 
 #[tokio::test]

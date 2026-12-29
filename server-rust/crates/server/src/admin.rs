@@ -527,6 +527,7 @@ mod tests {
             active_space.recording_session().unwrap(),
             Duration::ZERO,
         )
+        .expect("first handoff schedules expiry")
         .await
         .unwrap();
         assert_eq!(state.recording_webhooks.len(), 1);
@@ -554,11 +555,16 @@ mod tests {
         if start_before_detach {
             start();
         }
-        crate::space_actor::detach_recording(&state, "space-1", &recording, Duration::from_secs(3600));
+        let detach = || crate::space_actor::detach_recording(&state, "space-1", &recording, Duration::from_secs(3_600));
+        assert!(detach().is_some());
+        assert!(detach().is_none());
         start();
         start();
         let stopped = tokio::time::timeout(Duration::from_secs(2), stopped_ids.recv()).await.unwrap();
         assert_eq!(stopped.as_deref(), Some("EG_1"));
+        // Replaying the handoff after the signed start must not dispatch StopEgress twice.
+        assert!(detach().is_none());
+        start();
         assert!(matches!(send(started.replace("EG_1", "EG_2").as_bytes()), Ok(EgressChange::Ignored)));
         for wrong in [text.replace("space-1", "space-2"), text.replace("EG_1", "EG_2")] {
             let bytes = wrong.as_bytes();

@@ -264,20 +264,35 @@ pub type SpaceHandle = tokio::sync::mpsc::Sender<SpaceCmd>;
 pub(crate) struct PendingRecording {
     pub recording: wa_core::space::Recording,
     pub livekit: Livekit,
-    start_confirmed: bool,
-    stop_on_start: bool,
+    handoff: RecordingHandoff,
+}
+
+// The RPC can supply an ID before LiveKit confirms the start. Only the signed
+// start and the actor handoff together authorize a deferred stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordingHandoff {
+    Attached,
+    StartConfirmed,
+    StopOnStart,
+    Detached,
 }
 
 impl PendingRecording {
-    // A signed start can race the actor's final handoff. An RPC ID alone is not a start.
-    fn stop_if_ready(&mut self, app: &AppState) {
-        if self.start_confirmed && std::mem::take(&mut self.stop_on_start) {
-            let id = self.recording.egress_id.clone().expect("confirmed start has an egress ID");
-            let livekit = self.livekit.clone();
-            app.spawn_recording_task(async move {
-                stop_egress(Some(livekit), &id).await;
-            });
+    fn confirm_start(&mut self, app: &AppState) {
+        match self.handoff {
+            RecordingHandoff::Attached => self.handoff = RecordingHandoff::StartConfirmed,
+            RecordingHandoff::StopOnStart => self.dispatch_stop(app),
+            RecordingHandoff::StartConfirmed | RecordingHandoff::Detached => {}
         }
+    }
+
+    fn dispatch_stop(&mut self, app: &AppState) {
+        self.handoff = RecordingHandoff::Detached;
+        let id = self.recording.egress_id.clone().expect("confirmed start has an egress ID");
+        let livekit = self.livekit.clone();
+        app.spawn_recording_task(async move {
+            stop_egress(Some(livekit), &id).await;
+        });
     }
 }
 
@@ -290,7 +305,7 @@ pub(crate) fn retain_pending_recording(
     if let (Some(recording), Some(livekit)) = (space.recording_session().cloned(), livekit.cloned()) {
         app.recording_webhooks.insert(
             (key.to_owned(), recording.session_id.clone()),
-            PendingRecording { recording, livekit, start_confirmed: false, stop_on_start: false },
+            PendingRecording { recording, livekit, handoff: RecordingHandoff::Attached },
         );
     }
 }
@@ -302,21 +317,26 @@ pub(crate) fn detach_recording(
     key: &str,
     recording: &wa_core::space::Recording,
     delay: std::time::Duration,
-) -> tokio::task::JoinHandle<()> {
+) -> Option<tokio::task::JoinHandle<()>> {
     let index = (key.to_owned(), recording.session_id.clone());
-    if recording.needs_stop_on_start()
-        && let Some(mut pending) = app.recording_webhooks.get_mut(&index)
     {
-        pending.stop_on_start = true;
-        pending.stop_if_ready(app);
+        let mut pending = app.recording_webhooks.get_mut(&index)?;
+        match pending.handoff {
+            RecordingHandoff::StopOnStart | RecordingHandoff::Detached => return None,
+            RecordingHandoff::StartConfirmed if recording.needs_stop_on_start() => pending.dispatch_stop(app),
+            RecordingHandoff::Attached if recording.needs_stop_on_start() => {
+                pending.handoff = RecordingHandoff::StopOnStart
+            }
+            _ => pending.handoff = RecordingHandoff::Detached,
+        }
     }
     let registry = Arc::downgrade(&app.recording_webhooks);
-    tokio::spawn(async move {
+    Some(tokio::spawn(async move {
         tokio::time::sleep(delay).await;
         if let Some(pending) = registry.upgrade() {
             pending.remove(&index);
         }
-    })
+    }))
 }
 
 /// Only the matching recording may change a space. A delayed completion can still
@@ -374,8 +394,7 @@ pub(crate) fn recording_webhook(
     }
     if !ended {
         *expected = Some(id.to_owned());
-        pending.get_mut().start_confirmed = true;
-        pending.get_mut().stop_if_ready(app);
+        pending.get_mut().confirm_start(app);
         return Ok(EgressChange::Started(id.to_owned()));
     }
     let recording = pending.remove().recording;
