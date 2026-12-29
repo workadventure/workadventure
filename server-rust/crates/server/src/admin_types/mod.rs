@@ -4,6 +4,9 @@
 #[allow(clippy::all, clippy::pedantic)]
 mod generated;
 
+#[cfg(test)]
+mod contract;
+
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;

@@ -539,6 +539,12 @@ jobs:
       - name: "Test Matrix moderation across Rust and TypeScript"
         run: ./tools/check-services.sh --mixed-matrix
 
+      - name: "Compare Admin map and room access responses with the TypeScript pusher"
+        run: |
+          export WA_ADMIN_MATRIX="$RUNNER_TEMP/admin-contract.jsonl"
+          ./tools/run-admin-tool.sh admin-contract.ts > "$WA_ADMIN_MATRIX"
+          cargo test --locked -p wa-server --lib admin_types::contract -- --ignored --nocapture
+
       - name: "Install cargo-typify"
         run: cargo install --locked cargo-typify --version 0.8.0
 

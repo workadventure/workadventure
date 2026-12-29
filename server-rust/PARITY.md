@@ -20,6 +20,22 @@ stack `ts` du socle.
 **Verrou :** remplacement de production interdit tant que les lignes Admin SaaS, white label, LiveKit,
 enregistrement, persistance Redis et Room API ne sont pas `validé`.
 
+### Replay Admin response contracts
+
+Run from `server-rust/` after installing the play and back workspaces and generating the TypeScript messages as in CI.
+The generator varies individual fields of valid responses and checks nested defaults, explicit nulls, empty arrays and variant precedence.
+
+```sh
+(
+    set -eu
+    WA_ADMIN_MATRIX="$(mktemp)"
+    export WA_ADMIN_MATRIX
+    trap 'rm -f "$WA_ADMIN_MATRIX"' EXIT
+    ./tools/run-admin-tool.sh admin-contract.ts > "$WA_ADMIN_MATRIX"
+    cargo test --locked -p wa-server --lib admin_types::contract -- --ignored --nocapture
+)
+```
+
 ---
 
 ## 1. Specs Playwright (`tests/tests`)
@@ -440,6 +456,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `GET /jwt`, `/manifest.json`, `/server.json` | alias page déprécié ; manifest PWA WorkAdventure ; JSON serveur limité à `version` | `validé` (sans admin distante) | `manifest_and_server_json_expose_the_workadventure_response_shapes` vérifie le manifest complet, `/server.json` exact et le 303 ; `the_manifest_uses_workadventure_brand_and_server_json_contains_only_version` vérifie l'intégration HTTP | The build supplies the release tag or `dev`. The production image returned the fixture tag with `NODE_ENV=production`. | Both installation menu paths passed in Chromium. |
 | `GET /.well-known/cf-custom-hostname-challenge/*` | défi Cloudflare via l'admin (A4), statut 526 et texte de repli en cas d'échec | `validé` avec faux admin local | `custom_hostname_challenge_proxies_admin_result_and_returns_526_on_failure` covers DNS and IPv6 hosts, JSON strings, numeric text challenges, invalid payloads and upstream failures | admin réelle non vérifiée | parcours SaaS (`dev/saas`) |
 | Local frontend and remote asset proxy | HTML and static files | `validé` | `local_front_serves_versioned_pages_and_cached_files_without_a_proxy` and `only_the_page_service_worker_comes_from_the_front_container` | Local mode requires a built directory. | — |
+| Admin A2 and A3 response parsing | Map details, redirects, room access and errors | `validé` for synthetic responses | `admin_contract_matches_pusher` compared 479 map and 195 access cases with the TypeScript Zod validators on 2026-12-29. CI checks acceptance and projected JSON before public map filtering. | No live SaaS requests | Verify with a deployed Admin when available. |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` checks local overrides and Admin precedence. `map_answers_choose_a_single_variant_and_validate_urls` and `partial_admin_metatags_share_defaults_across_map_page_and_manifest` cover A2 response selection, duplicate parameters, metadata defaults and HTML rendering. | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
 | `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1, `profile_and_room_socket_forward_saved_textures_and_optional_ids` and `me_and_map_report_missing_and_repeated_scalar_parameters_before_login` | Both `/me` and `/map` report missing and repeated scalar parameters in schema order. Rust uses the unbracketed avatar parameter only if the canonical array is absent, preserving layer order and duplicate validation. Both the profile and room socket preserve avatar layer order and distinguish an empty companion ID from an omitted one in A3. Only the socket treats an empty Matrix ID as absent. `local_profile_accepts_an_empty_companion_but_flags_an_unknown_selection` verifies the local selection rules. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
 | `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
