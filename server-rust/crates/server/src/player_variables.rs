@@ -59,7 +59,7 @@ pub fn ttl(asked: Option<i32>, max: Option<Duration>) -> Option<Duration> {
 }
 
 // Keep Unix milliseconds exactly representable by Redis Lua numbers.
-fn deadline(now: u64, ttl: Duration) -> u64 {
+pub(crate) fn deadline(now: u64, ttl: Duration) -> u64 {
     (u128::from(now) + ttl.as_millis()).min((1 << 53) - 1) as u64
 }
 
@@ -118,13 +118,18 @@ impl Mine {
 
     /// Saves one (an empty value removes it); the hash expires with its last variable when they all have one.
     pub fn save(&mut self, redis: &RedisStore, name: &str, value: &str, public: bool, ttl: Option<Duration>) {
-        if value.is_empty() {
-            self.saved.remove(name);
-            redis.save_player_variable(&self.key, name, None);
-        } else {
-            let saved = Saved { value: value.to_owned(), public, expires: ttl.map(|t| deadline(now_ms(), t)) };
-            redis.save_player_variable(&self.key, name, Some(encode(&saved)));
+        self.set(name, value, public, ttl.map(|t| deadline(now_ms(), t)), Some(redis));
+    }
+
+    fn set(&mut self, name: &str, value: &str, public: bool, expires: Option<u64>, writer: Option<&RedisStore>) {
+        let saved = (!value.is_empty()).then(|| Saved { value: value.to_owned(), public, expires });
+        if let Some(redis) = writer {
+            redis.save_player_variable(&self.key, name, saved.as_ref().map(encode));
+        }
+        if let Some(saved) = saved {
             self.saved.insert(name.to_owned(), saved);
+        } else {
+            self.saved.remove(name);
         }
     }
 }
@@ -152,26 +157,34 @@ impl OwnerVariables {
         (VisibleVariables::new(room, world), owner)
     }
 
+    /// Clear a stale fallback before a room deletion can expose it to the owner or observers.
+    pub(crate) fn expire_world_fallback(&mut self, name: &str, now: u64) -> Option<PlayerVariable> {
+        let world = self.world.as_mut()?;
+        if world.saved.get(name)?.expires? > now {
+            return None;
+        }
+        world.saved.remove(name);
+        Some(PlayerVariable {
+            name: name.to_owned(),
+            value: String::new(),
+            public: false,
+            scope: Scope::World as i32,
+            persist: false,
+            ttl: None,
+        })
+    }
+
     /// Only the author persists the write. Siblings retain their own transient overrides.
     pub(crate) fn apply(
         &mut self,
         update: &PlayerVariable,
-        writer: Option<(&RedisStore, Option<Duration>)>,
+        writer: Option<&RedisStore>,
+        expires: Option<u64>,
     ) -> Option<PlayerVariable> {
         let name = &update.name;
         let in_world = update.scope == Scope::World as i32 && self.world.is_some();
         let target = if in_world { self.world.as_mut()? } else { &mut self.room };
-        if let Some((redis, cap)) = writer
-            && update.persist
-        {
-            target.save(redis, name, &update.value, update.public, ttl(update.ttl, cap));
-        } else if update.value.is_empty() {
-            target.saved.remove(name);
-        } else {
-            target
-                .saved
-                .insert(name.clone(), Saved { value: update.value.clone(), public: update.public, expires: None });
-        }
+        target.set(name, &update.value, update.public, expires, writer.filter(|_| update.persist));
 
         let replacement = if in_world {
             self.room.saved.get(name).map(|v| (Scope::Room, v))

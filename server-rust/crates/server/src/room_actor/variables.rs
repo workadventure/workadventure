@@ -54,7 +54,7 @@ impl RoomActor {
     }
 
     pub(super) fn player_variable(&mut self, user: UserId, variable: &wa_core::user::PlayerVariable) {
-        let Some(author) = self.sessions.get(&user) else { return };
+        let Some(author) = self.sessions.get(&user).cloned() else { return };
         let logged = author.info.is_logged;
         let siblings: Vec<_> = if variable.persist {
             self.room
@@ -65,17 +65,34 @@ impl RoomActor {
         } else {
             Vec::new()
         };
+        let now = crate::redis_store::now_ms();
+        let expires = if logged && variable.persist {
+            crate::player_variables::ttl(variable.ttl, self.app.config.player_variables_max_ttl)
+                .map(|duration| crate::player_variables::deadline(now, duration))
+        } else {
+            None
+        };
+        if logged && variable.scope == pb::set_player_variable_message::Scope::Room as i32 && variable.value.is_empty()
+        {
+            for id in std::iter::once(user).chain(siblings.iter().copied()) {
+                if let Some(owner) = self.owners.get_mut(&id)
+                    && let Some(clear) = owner.expire_world_fallback(&variable.name, now)
+                {
+                    let change = wa_core::user::DetailsChange { variable: Some(clear), ..Default::default() };
+                    self.room.update_details(id, change, &mut Fanout::new(&mut self.sessions));
+                }
+            }
+        }
         // Commit in room mailbox order, before publishing to any owner or watcher.
         if let Some(owner) = self.owners.get_mut(&user)
-            && let Some(resolved) =
-                owner.apply(variable, Some((&self.app.redis, self.app.config.player_variables_max_ttl)))
+            && let Some(resolved) = owner.apply(variable, Some(&self.app.redis), expires)
             && (resolved.value != variable.value || !siblings.is_empty())
         {
-            send_owner_variable(author, user, resolved);
+            send_owner_variable(&author, user, resolved);
         }
         for id in siblings {
             let resolved = match self.owners.get_mut(&id) {
-                Some(owner) => owner.apply(variable, None),
+                Some(owner) => owner.apply(variable, None, expires),
                 None => Some(variable.clone()),
             };
             let change = wa_core::user::DetailsChange { variable: Some(variable.clone()), ..Default::default() };

@@ -787,3 +787,65 @@ async fn fractional_ttl_caps_both_scopes_on_a_fresh_login() {
     assert_eq!(value(&peer, "shared"), None);
     assert_eq!(value(&peer, "local"), None);
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn deleting_a_room_override_never_republishes_an_expired_world_value() {
+    let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } =
+        player_fixture_with_config(config_with_ttl("0.5")).await;
+    redis.hset::<_, _, _, ()>(&room_key, "badge", ":0:3").await.unwrap();
+    let (mut a, mut first) = bot_with_ids(&server, LOBBY, "A", 50, 50, token.clone(), "a", "first").await;
+    let (mut b, mut second) = bot_with_ids(&server, LOBBY, "B", 180, 50, token, "b", "second").await;
+    let observer = create("test", Claims { identifier: "observer".into(), ..Default::default() });
+    let (_watcher, mut live) = bot_with_ids(&server, LOBBY, "Watcher", 280, 50, observer.clone(), "c", "watch").await;
+    let badge = |id| {
+        move |m: &Incoming| {
+            let Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) = m else { return None };
+            let variable = d.details.as_ref()?.set_variable.as_ref()?;
+            (d.user_id == id && variable.name == "badge").then(|| variable.value.clone())
+        }
+    };
+    a.send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+        set_variable: Some(pb::SetPlayerVariableMessage {
+            scope: Scope::World as i32,
+            name: "badge".into(),
+            value: "7".into(),
+            public: true,
+            persist: true,
+            ttl: Some(60),
+        }),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    assert_eq!(first.expect(WAIT, badge(a.user_id)).await.unwrap(), "3");
+    first.clear();
+    tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
+    assert!(redis.hget::<_, _, String>(&world_key, "badge").await.unwrap().ends_with(":1:7"));
+    tokio::time::timeout(WAIT, async {
+        while redis.hexists::<_, _, bool>(&world_key, "badge").await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    save(&mut b, Scope::Room, "badge", "").await;
+    for (id, inbox) in [(a.user_id, &mut first), (b.user_id, &mut second)] {
+        assert_eq!(inbox.expect(WAIT, badge(id)).await.unwrap(), "");
+    }
+    let (late_player, mut late) = bot_with_ids(&server, LOBBY, "Late", 500, 50, observer, "e", "late").await;
+    for id in [a.user_id, b.user_id] {
+        late.expect(WAIT, |m| {
+            matches!(m, Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id==id && !u.variables.contains_key("badge"))
+                .then_some(())
+        })
+        .await
+        .unwrap();
+    }
+    live.expect(WAIT, |m| {
+        matches!(m, Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == late_player.user_id).then_some(())
+    })
+    .await
+    .unwrap();
+    assert!(live.seen().iter().all(|m| badge(a.user_id)(m).is_none() && badge(b.user_id)(m).is_none()));
+}
