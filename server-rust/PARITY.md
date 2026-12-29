@@ -719,6 +719,16 @@ The space tests cover both boundaries.
 |---|---|---|
 | `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
+A25 and the map validator use separate authorization caches in production.
+Room API grants are scoped to the encoded room URL and API key. Only a valid
+success response with HTTP 200 or 203 and explicit `Cache-Control: max-age`
+allows reuse. The cache subtracts `Age`, caps reuse at five minutes and never
+serves stale grants. Unlike the Axios default, a missing lifetime requires a
+fresh check. Use `no-store` for immediate revocation.
+`room_api_reuses_only_explicit_production_grants_for_the_same_room_and_key`
+covers Admin outages, isolation, private responses, zero lifetime, malformed
+verdicts and denials.
+
 Once a save enters the room mailbox, cancelling the RPC only drops its reply.
 The write keeps the same actor alive until it is applied or refused, even across
 a declaration reload. Opening or closing a subscription does not cut short the
@@ -830,6 +840,11 @@ expiry and recovery. The bot tests
 `targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers` and
 `world_announcements_reach_the_hall_while_the_lobby_is_busy` verify both deliveries.
 
+The sender receives a WebSocket error when an announcement lacks admin rights
+or the world lookup fails. Rust resolves the full A6 list before dispatch, so
+an invalid URL after a valid one prevents delivery to both rooms. The error
+omits provider details.
+
 Local world announcements (A6 fallback) match active rooms by origin and decoded WAM key.
 The TypeScript pusher queries the same live room registry as `GET /rooms` with a one-second
 deadline per back. A failed back does not prevent delivery to responsive backs. External
@@ -838,6 +853,13 @@ servers verified the HTTP room counts and one announcement per active alias.
 `world_announcements_reach_other_local_map_storage_rooms` and
 `SocketManagerPlayGlobalMessage.test.ts` cover literal and percent-encoded parentheses,
 distinguish plus from space, and exclude a second origin and double-encoded names.
+
+Admin records in room lists, member searches, OAuth refreshes, ICE servers
+and LiveKit settings must be JSON objects. Positional arrays are rejected
+even when Serde could map their values to the fields in declaration order.
+Validation errors omit the rejected values. A24 accepts an omitted
+`autoRecording` flag but rejects explicit null. The WebRTC threshold accepts
+either, as verified by `livekit_recording_flag_may_be_absent_but_not_null`.
 
 Member lookups (A15) and Matrix updates (A16) encode the member ID as one URL segment.
 The Admin receives the original ID, including literal percent sequences, slashes and

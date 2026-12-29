@@ -944,3 +944,18 @@ Chromium used the compiled client and the new Rust binary to check the prefixed
 Jitsi iframe and both sharing controls. The script came from Jitsi Web. The
 document and new-tab navigation were intercepted. Separate Jitsi media checks
 are recorded in PARITY.md.
+
+### Admin response shapes and delegated Room API grants
+
+At `98f44175a`, 110 focused Rust checks passed on the remote VM. Three
+WebSocket regressions had failed before the A6 and OAuth fixes. The production
+authorization test reproduced a second call failing during an Admin outage
+before the A25 cache was added. Separate cache instances now enforce the same
+explicit freshness rules for room and map grants.
+
+At `9fca00d81`, 73 focused checks passed after tightening A24. This selection
+overlaps the previous run. All 26 opt-in service checks passed with Redis,
+Synapse and LiveKit, including the two deferred Admin cases. Formatting and
+Clippy with warnings denied passed. Checksums matched all nine Rust files.
+Admin HTTP tests used loopback providers. The separate BBB-Web test in
+PARITY.md reached real HTML5 session redirects but did not exercise media.
