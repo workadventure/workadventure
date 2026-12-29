@@ -406,3 +406,16 @@ async fn jitsi_and_livekit_roles_follow_acknowledged_edits_before_the_wam_save_f
     admin_task.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_query_without_content_gets_an_error_under_its_own_id_and_keeps_the_session() {
+    let server = start().await;
+    let (mut client, mut inbox) = bot(&server, "http://play.test/_/global/maps.test/m.json", "Alice", 100, 100).await;
+    let empty = pb::QueryMessage { id: 900, query: None };
+    client.send(pb::client_to_server_message::Message::QueryMessage(empty)).await.unwrap();
+    let answer = inbox.expect(WAIT, answer_to(900)).await.unwrap();
+    assert!(matches!(answer, Answer::Error(_)), "{answer:?}");
+    let next = client.query(Query::RoomTagsQuery(pb::RoomTagsQuery {})).await.unwrap();
+    let answer = inbox.expect(WAIT, answer_to(next)).await.unwrap();
+    assert!(matches!(answer, Answer::RoomTagsAnswer(_)), "{answer:?}");
+}

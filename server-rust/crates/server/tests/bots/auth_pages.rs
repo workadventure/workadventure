@@ -121,6 +121,11 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
     );
     let guest =
         wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "guest".into(), ..Default::default() });
+    let refused =
+        http.get(format!("{server}/profile-callback?token={guest}&playUri=http://play.test/r")).send().await.unwrap();
+    assert_eq!(refused.status(), 500);
+    assert!(!refused.headers().contains_key("location"));
+    assert_eq!(refused.text().await.unwrap(), "Token cannot be checked on OpenID connect provider");
     for (auth, can_record) in [(&guest, false), (&token, true)] {
         let profile = http
             .get(format!("{server}/me"))
@@ -454,6 +459,18 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         assert_eq!(target.fragment(), None);
         assert_eq!(target.query_pairs().count(), 1);
         assert!(target.query_pairs().any(|(k, v)| k == "redirectUrl" && v == format!("{server}/matrix-callback")));
+    }
+
+    // An account without an address or a subject cannot be identified.
+    for claims in [serde_json::json!({"username": "Al"}), serde_json::json!({"email": "", "sub": ""})] {
+        let known = std::mem::replace(&mut *userinfo.lock(), claims);
+        let (st, n, cookies) = login().await;
+        *nonce.lock() = (n, false);
+        let refused = callback(st, cookies).await;
+        assert_eq!(refused.status(), 500);
+        assert!(!refused.headers().contains_key("location"));
+        assert_eq!(refused.text().await.unwrap(), "No email in the response");
+        *userinfo.lock() = known;
     }
 
     // Another nonce, or a cookie the browser changed: refused.

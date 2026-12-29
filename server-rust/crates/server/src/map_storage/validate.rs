@@ -370,6 +370,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unreachable_map_is_a_validation_error() {
+        let response = validate(Url::parse("https://maps.invalid/map.tmj").unwrap()).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 2048).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"ok": false, "error": {"map": [{"type": "error", "message": "Unable to load the map.", "details": ""}]}})
+        );
+    }
+
+    #[tokio::test]
     async fn grouped_start_layers_and_decimal_tile_sizes_match_the_browser() {
         let url = Url::parse("https://maps.invalid/scene.tmj").unwrap();
         let mut map = json!({"type":"map","tiledversion":"1.10","orientation":"orthogonal",

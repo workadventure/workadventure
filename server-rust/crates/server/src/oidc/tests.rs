@@ -605,6 +605,8 @@ async fn browser_matrix_callback_requires_a_destination() {
         matrix_callback(State(oidc_state(&[])), HeaderMap::new(), RawQuery(Some("loginToken=tok123".into()))).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(!response.headers().contains_key(header::LOCATION));
+    let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(body, "Missing playUri in cookies");
 }
 
 #[tokio::test]
