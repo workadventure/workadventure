@@ -4091,6 +4091,7 @@ dependencies = [
  "hmac 0.13.0",
  "hyper",
  "hyper-util",
+ "indexmap",
  "jsonwebtoken",
  "livekit-api",
  "livekit-protocol",

@@ -358,12 +358,11 @@ impl Logic {
             M::EmotePromptMessage(m) => self.social(Social::Emote(m.emote)).await,
             M::EntityMessage(m) => self.social(Social::Entity(m)).await,
             M::ItemEventMessage(m) => {
-                // Clients parse both fields on delivery and parse the saved state again on join.
-                if [&m.state_json, &m.parameters_json]
-                    .into_iter()
-                    .all(|json| serde_json::from_str::<serde::de::IgnoredAny>(json).is_ok())
+                // Live clients receive the original event. Late joiners get the parsed state.
+                if serde_json::from_str::<serde::de::IgnoredAny>(&m.parameters_json).is_ok()
+                    && let Some(snapshot) = wa_core::json::item_snapshot(&m.state_json)
                 {
-                    self.social(Social::Item(m)).await;
+                    self.social(Social::Item { event: m, snapshot }).await;
                 }
             }
             M::MeetingInvitationRequestMessage(m) => self.social(Social::InvitationRequest(m)).await,

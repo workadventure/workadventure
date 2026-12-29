@@ -242,6 +242,31 @@ fn item_event(item_id: i32, state: &str, parameters: &str) -> pb::client_to_serv
 }
 
 #[tokio::test]
+async fn item_replay_preserves_first_seen_order_and_only_normalizes_the_saved_state() {
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/items.json";
+    let (mut alice, mut live) = bot(&server, room, "Alice", 100, 100).await;
+    let state = r#"{ "level": 1.0, "flags": [false, -0.0], "level": 2.0 }"#;
+    for (id, value) in [(9, "false"), (2, "true"), (9, state)] {
+        alice.send(item_event(id, value, "{}")).await.unwrap();
+    }
+    let echoed = live
+        .expect(WAIT, |message| match message {
+            Incoming::Sub(Sub::ItemEventMessage(item)) if item.item_id == 9 && item.state_json != "false" => {
+                Some(item.state_json.clone())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(echoed, state);
+
+    let (bob, _) = bot(&server, room, "Bob", 500, 500).await;
+    let snapshot: Vec<_> = bob.joined.item.iter().map(|item| (item.item_id, item.state_json.as_str())).collect();
+    assert_eq!(snapshot, [(9, r#"{"level":2,"flags":[false,0]}"#), (2, "true")]);
+}
+
+#[tokio::test]
 async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes() {
     use pb::client_to_server_message::Message as M;
     let server = start().await;

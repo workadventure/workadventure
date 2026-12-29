@@ -226,7 +226,7 @@ pub enum Social {
     FollowAbort(pb::FollowAbortMessage),
     LockGroup(bool),
     Emote(String),
-    Item(pb::ItemEventMessage),
+    Item { event: pb::ItemEventMessage, snapshot: String },
     Entity(pb::EntityMessage),
     InvitationRequest(pb::MeetingInvitationRequestMessage),
     InvitationResponse(pb::MeetingInvitationResponseMessage),
@@ -533,7 +533,8 @@ struct RoomActor {
     admins: Vec<AdminListener>,
     version: i32,
     invitations: Invitations,
-    items: std::collections::BTreeMap<i32, String>,
+    // Updating an existing item keeps its first position in the join snapshot.
+    items: indexmap::IndexMap<i32, String>,
     sessions: Sessions,
     /// Connected clients receive map changes and public events before joining the simulation.
     loading: Vec<Arc<Session>>,
@@ -586,8 +587,6 @@ async fn run(
     // GameRoom starts at version 1 and increments before notifying users.
     let version = 1i32;
     let invitations = Invitations::default();
-    // itemEventMessage: the last state of each item, for those who join later.
-    let items: std::collections::BTreeMap<i32, String> = std::collections::BTreeMap::new();
     if let Some(wam) = map.as_ref().and_then(|m| m.wam.as_ref()) {
         variables.track(wam.areas(), std::iter::empty());
     }
@@ -617,7 +616,7 @@ async fn run(
         admins,
         version,
         invitations,
-        items,
+        items: Default::default(),
         sessions,
         loading: Vec::new(),
         owners: HashMap::new(),
@@ -1309,7 +1308,7 @@ mod refresh_load_tests {
             admins: Vec::new(),
             version: 1,
             invitations: Invitations::default(),
-            items: std::collections::BTreeMap::new(),
+            items: Default::default(),
             sessions: Sessions::default(),
             loading: Vec::new(),
             owners: HashMap::new(),

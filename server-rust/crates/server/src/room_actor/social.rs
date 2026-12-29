@@ -55,11 +55,9 @@ impl RoomActor {
                         .each_all(&wire::sub(pb::sub_message::Message::EntityMessage(message)));
                 }
             }
-            Social::Item(m) => {
-                let state = m.state_json.clone();
-                Fanout::new(&mut self.sessions)
-                    .each_all(&wire::sub(pb::sub_message::Message::ItemEventMessage(m.clone())));
-                self.items.insert(m.item_id, state);
+            Social::Item { event, snapshot } => {
+                self.items.insert(event.item_id, snapshot);
+                Fanout::new(&mut self.sessions).each_all(&wire::sub(pb::sub_message::Message::ItemEventMessage(event)));
             }
             Social::InvitationRequest(m) => {
                 let admin = session.info.tags.iter().any(|t| t == "admin");

@@ -569,6 +569,19 @@ and that subsequent complete movements still form a bubble.
 | `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures and Synapse 1.140.0) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
 
+Live item events keep the sender's JSON text. A new arrival receives the latest
+state for each item in first-seen order, even if the room updated an earlier
+item after adding another. The WebSocket test
+`item_replay_preserves_first_seen_order_and_only_normalizes_the_saved_state`
+checks both deliveries. The snapshot compacts ordinary JSON, keeps the last
+value of duplicate fields and replaces overflowing numbers with null. Deeply
+nested values and escaped lone surrogates can retain their original formatting.
+
+Structured Tiled defaults use the browser's decimal and exponent thresholds.
+Writing the default from a player tab leaves Redis untouched so the next map
+refresh can supply a new default. Rust preserves exact JSON integers beyond
+JavaScript's safe integer range.
+
 When a leader enters Do Not Disturb, followers stay connected without shifting the bubble
 away from the remaining speakers. If everyone left in the bubble is following someone, the
 center uses all members. A leader leaving or handing leadership to someone else triggers
