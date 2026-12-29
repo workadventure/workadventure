@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import Map from "./utils/map";
+import Menu from "./utils/menu";
 import { getPage } from "./utils/auth";
 import { evaluateScript } from "./utils/scripting";
 import { expectWebRtcConnectionsCountToBe } from "./utils/webRtc";
@@ -14,6 +15,8 @@ import { launchOtherBrowser, otherBrowserContextOptions } from "./utils/otherBro
 // Any map with a spawn point; CODEC_TEST_MAP_URL points at a public one when running against a deployment
 const MAP_URL = process.env.CODEC_TEST_MAP_URL ?? publicTestMapUrl("tests/E2E/empty.json", "codec-e2e");
 const BOB_BROWSER = process.env.BOB_BROWSER ?? "chromium";
+// Linux WebKit's GStreamer backend can select H.264. The other pairs should agree on VP9.
+const ALLOWED_CODECS = BOB_BROWSER === "webkit" ? ["video/vp9", "video/h264"] : ["video/vp9"];
 
 // Turns the statistics box on before the page loads; a canvas stands in for the webcam where there is none
 const prepare = async (page: Page) => {
@@ -97,6 +100,8 @@ test.describe("P2P video codecs @nomobile", () => {
                 contextOptions: otherBrowserContextOptions(BOB_BROWSER),
             });
 
+            // The login page can save the camera as off before the canvas camera is installed.
+            await Menu.turnOnCamera(bob);
             const position = await evaluateScript(alice, async () => WA.player.getPosition());
             await Map.teleportToPosition(bob, position.x, position.y);
 
@@ -107,13 +112,8 @@ test.describe("P2P video codecs @nomobile", () => {
             const [aliceSends, bobSends] = await Promise.all([sentCodec(alice), sentCodec(bob)]);
             console.log(`Alice (chromium) sends ${aliceSends}, Bob (${BOB_BROWSER}) sends ${bobSends}`);
 
-            // Nobody may encode what we never ask for: VP8 (software everywhere) or AV1 for a camera
-            expect(["video/vp9", "video/h264"]).toContain(aliceSends);
-            expect(["video/vp9", "video/h264"]).toContain(bobSends);
-            // Two desktops that can both encode VP9 and honour each other's order land on VP9. Linux WebKit's
-            // GStreamer backend picks its own codec, so only the membership above is checked there.
-            const vp9Pair = ["video/vp9", "video/vp9"];
-            expect(BOB_BROWSER === "webkit" ? vp9Pair : [aliceSends, bobSends]).toEqual(vp9Pair);
+            expect(ALLOWED_CODECS).toContain(aliceSends);
+            expect(ALLOWED_CODECS).toContain(bobSends);
         } finally {
             await bobBrowser.close();
         }
