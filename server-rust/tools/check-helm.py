@@ -126,6 +126,14 @@ def check_moderation():
     assert env["SERVER_MODERATION_TOKEN"]["valueFrom"]["secretKeyRef"] == {
         "name": "peer-auth", "key": "SERVER_MODERATION_TOKEN",
     }
+    assert "SERVER_MODERATION_BAN_TOKEN" not in env
+    relay_values = {**values, "server.moderation.relayBans": True}
+    relay = render(**relay_values)
+    relay_pod = relay["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
+    relay_env = {e["name"]: e for e in relay_pod["containers"][0]["env"]}
+    assert relay_env["SERVER_MODERATION_BAN_TOKEN"]["valueFrom"]["secretKeyRef"] == {
+        "name": "peer-auth", "key": "SERVER_MODERATION_BAN_TOKEN",
+    }
     name = env["SERVER_MODERATION_SERVICE"]["value"]
     service = docs["Service", name]["spec"]
     assert service["clusterIP"] == "None" and service["publishNotReadyAddresses"]
@@ -138,13 +146,14 @@ def check_moderation():
     assert all(name not in str(doc["spec"]) for (kind, _), doc in docs.items() if kind == "Ingress")
     for key, value, message in [
         ("server.enabled", False, "requires server.enabled"),
+        ("server.moderation.enabled", False, "relayBans requires"),
         ("play.autoscaling.enabled", True, "fixed positive"),
         ("play.replicaCount", 0, "fixed positive"),
         ("server.moderation.existingSecret", "", "existingSecret is required"),
         ("play.extraEnvVars[0].name", "SERVER_MODERATION_TOKEN", "overrides"),
     ]:
         try:
-            render(stderr=PIPE, **{**values, key: value})
+            render(stderr=PIPE, **{**relay_values, key: value})
         except CalledProcessError as error:
             assert message in error.stderr.decode(), key
         else:

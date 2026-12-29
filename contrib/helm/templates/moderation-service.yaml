@@ -1,3 +1,6 @@
+{{- if and .Values.server.moderation.relayBans (not .Values.server.moderation.enabled) }}
+{{- fail "server.moderation.relayBans requires server.moderation.enabled" }}
+{{- end }}
 {{- if .Values.server.moderation.enabled }}
 {{- if not .Values.server.enabled }}
 {{- fail "server.moderation.enabled requires server.enabled" }}

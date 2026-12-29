@@ -119,6 +119,13 @@ spec:
                 secretKeyRef:
                   name: {{ required "server.moderation.existingSecret is required" .Values.server.moderation.existingSecret | quote }}
                   key: SERVER_MODERATION_TOKEN
+            {{- if .Values.server.moderation.relayBans }}
+            - name: SERVER_MODERATION_BAN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.moderation.existingSecret | quote }}
+                  key: SERVER_MODERATION_BAN_TOKEN
+            {{- end }}
             - name: SERVER_MODERATION_SERVICE
               value: {{ include "workadventure.fullname" . }}-moderation
             - name: SERVER_MODERATION_POD_IP

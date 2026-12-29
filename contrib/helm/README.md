@@ -38,6 +38,13 @@ continues to use a separate listener. Do not set a manual peer list alongside
 discovery. A missing replica, an extra address or a failed RPC disables IP
 selection and limits bans to the account.
 
+The default peer credential only permits lookups. To relay kicks and bans to
+sessions on other pods, add a distinct `SERVER_MODERATION_BAN_TOKEN` key to the
+same Secret and set `server.moderation.relayBans: true`. Each pod needs the same
+two values. Only the originating pod contacts Admin to store the ban. A peer
+delivery failure does not roll back a recorded ban. A disconnected peer can
+still have active sessions until a new access check or a separate eviction.
+
 **Upgrades interrupt active sessions.** Discovery uses `Recreate` to prevent
 old and new replica groups from serving at once. DNS can lag pod replacements.
 The expected count detects incomplete responses but cannot prove freshness

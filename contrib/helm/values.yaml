@@ -191,6 +191,8 @@ server:
   moderation:
     enabled: false
     existingSecret: ""
+    # Opt in separately to remote kicks and bans. Requires SERVER_MODERATION_BAN_TOKEN.
+    relayBans: false
 
 # #########################################################
 # play service
