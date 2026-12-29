@@ -394,9 +394,9 @@ erreurs, cache, repli sans admin · 5. capacité.
    `{name, roomUrl, wamUrl?}` fusionné avec `WAMMetadata` (name, description, copyright, thumbnail,
    areasSearchable, entitiesSearchable…, tous nullable).
 4. **Comportement**
-   - **Message global au monde entier** (`playGlobalMessage.broadcastToWorld`). Réservé au tag `admin`, sinon le
-     pusher lève une exception. Le pusher envoie un `AdminRoomMessage` à chaque `roomUrl` de la liste, via le back qui
-     sert cette salle. Une erreur donne un `errorMessage` générique sur le WebSocket.
+   - **World announcement** (`playGlobalMessage.broadcastToWorld`). The sender needs the `admin` tag.
+     The pusher resolves each Admin `roomUrl` relative to the sender's room, then sends one `AdminRoomMessage`
+     per distinct absolute URL. Lookup errors produce a generic WebSocket `errorMessage`.
    - **`roomsFromSameWorldQuery`**. Alimente la liste des cartes (`MapList.svelte`) et l'éditeur de sorties. Une
      erreur donne une réponse `error`, avec le message et la pile d'appels.
    - **Sans admin.** Pour une URL `/~/`, la liste vient de `${INTERNAL_MAP_STORAGE_URL}/maps`. Sinon, `LocalAdmin`
@@ -937,10 +937,10 @@ L'admin appelle ces routes depuis `saas: admin/app/Services/PusherApiClient.php`
 | Route (`play/src/pusher/controllers/AdminController.ts`) | Corps | Effet | Réponse | Appelant côté admin |
 |---|---|---|---|---|
 | `POST /room/refresh` (`:53`) | `{roomId}` | gRPC `sendRefreshRoomPrompt` vers le back de la salle ; le back rappelle A2 (`incrementVersion`) et demande aux clients de rafraîchir | `"ok"` ; `roomId` non chaîne → exception (500) | `WorldController` (marqué `@deprecated`, remplacé par A27) |
-| `POST /message` (`:122`) | `{text, type: "message" \| "capacity", targets: string[]}` | pour chaque salle, `sendAdminMessageToRoom` ou `sendWorldFullWarningToRoom` | `"ok"` ; paramètre invalide → exception (500) | `CustomKioskController`, `GameCommandsController` |
-| `GET /rooms` (`:206`) | — | `getRooms` sur tous les backs, échéance 1 s | `{ "<roomUrl>": nbUsers }` | `PusherApiClient::getRooms` |
-| `POST /global/event` (`:292`) | `{name, data?}` | `dispatchGlobalEvent` sur tous les backs, échéance 1 s (scripts `WA.event`) | `"ok"` | `Headband` (`headband:update`, `headband:delete`) |
-| `POST /external-module/event` (`:353`) | `{data: {roomId, moduleId, recipientUuid, message}}` | `dispatchExternalModuleMessage` vers le back de la salle | `"ok"` ; erreur → `500 {cause}` | `GoogleApiWebhookController` |
+| `POST /message` | `{text, type: "message" \| "capacity", targets: string[]}` | `sendAdminMessageToRoom` or `sendWorldFullWarningToRoom` once per distinct room ID per request | `"ok"` ; invalid body → 400 before dispatch | `CustomKioskController`, `GameCommandsController` |
+| `GET /rooms` | — | `getRooms` sur tous les backs, échéance 1 s | `{ "<roomUrl>": nbUsers }` | `PusherApiClient::getRooms` |
+| `POST /global/event` | `{name, data?}` | `dispatchGlobalEvent` sur tous les backs, échéance 1 s (scripts `WA.event`) | `"ok"` | `Headband` (`headband:update`, `headband:delete`) |
+| `POST /external-module/event` | `{data: {roomId, moduleId, recipientUuid, message}}` | `dispatchExternalModuleMessage` vers le back de la salle | `"ok"` ; erreur → `500 {cause}` | `GoogleApiWebhookController` |
 
 `POST /chat/message` est encore appelé par `PusherApiClient::sendChatMessagePrompt` côté admin, mais la route n'existe
 plus côté pusher (404), et ses appelants côté admin ne sont plus utilisés.

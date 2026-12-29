@@ -1043,6 +1043,12 @@ only ready room IDs with `wa-room-ids-only: 1`. This skips occupancy queries
 so a busy actor remains eligible. Each replica receives the original message
 and join link for its matching URLs. Explicit targets bypass room discovery.
 
+Both servers deliver `POST /message` once per distinct room ID in a request.
+A later request can send the same text again. In-game broadcasts resolve relative
+Admin room URLs before removing duplicates. The replica and busy mailbox cases
+are covered by `admin_queries` and `admin_refresh`. The TypeScript tests are
+`AdminController.test.ts` and `SocketManagerPlayGlobalMessage.test.ts`.
+
 HTTP `POST /message` returns 503 on a peer failure or timeout. Some rooms
 may already have received the message. In-game delivery logs peer failures.
 Neither path retries. The one-second peer deadline includes discovery.

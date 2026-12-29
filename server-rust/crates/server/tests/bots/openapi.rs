@@ -58,6 +58,13 @@ async fn swagger_ui_and_its_local_assets_require_the_openapi_flag() {
         let response = http.get(format!("{server}{path}")).send().await.unwrap();
         let spec: serde_json::Value = response.json().await.unwrap();
         assert!(!spec["paths"].as_object().unwrap().is_empty());
+        if doc == "pusher" {
+            let post = &spec["paths"]["/message"]["post"];
+            let schema = &post["requestBody"]["content"]["application/json"]["schema"];
+            assert_eq!(schema["properties"]["targets"]["items"]["type"], "string");
+            assert_eq!(schema["properties"]["type"]["enum"], serde_json::json!(["message", "capacity"]));
+            assert!(post["responses"]["400"].is_object());
+        }
     }
     assert_eq!(http.get(format!("{base}package.json")).send().await.unwrap().status(), 404);
 }

@@ -491,7 +491,7 @@
     },
     "/message": {
       "post": {
-        "description": "Sends a message (or a world full message) to a number of rooms.",
+        "description": "Sends an announcement or capacity warning once per distinct room ID in this request.",
         "tags": [
           "Admin endpoint"
         ],
@@ -500,39 +500,51 @@
             "name": "authorization",
             "in": "header",
             "required": true,
-            "type": "string",
-            "description": "The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)"
-          },
-          {
-            "name": "text",
-            "in": "body",
-            "description": "The text of the message",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "name": "type",
-            "in": "body",
-            "description": "Either \"capacity\" or \"message",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "name": "targets",
-            "in": "body",
-            "description": "The list of room IDs to target",
-            "required": true,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "example": "https://play.workadventu.re/@/foo/bar/baz"
+            "schema": {
+              "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text",
+                  "type",
+                  "targets"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "message",
+                      "capacity"
+                    ]
+                  },
+                  "targets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "example": "https://play.workadventu.re/@/foo/bar/baz"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Will always return \"ok\".",
-            "example": "ok"
+            "description": "Returns \"ok\" after dispatch."
+          },
+          "400": {
+            "description": "Invalid message body. No rooms have been notified."
           }
         }
       }

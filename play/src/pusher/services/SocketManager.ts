@@ -1189,7 +1189,7 @@ export class SocketManager implements ZoneEventListener {
             const shortDescriptions = await adminService.getUrlRoomsFromSameWorld(clientRoomUrl, "en", [], true);
             const listedRooms = shortDescriptions.map(({ roomUrl }) => new URL(roomUrl, clientRoomUrl).href);
             tabUrlRooms = ADMIN_API_URL
-                ? listedRooms
+                ? [...new Set(listedRooms)]
                 : await localWorldTargets(clientRoomUrl, listedRooms, GRPC_MAX_MESSAGE_SIZE);
         } else {
             tabUrlRooms = [clientRoomUrl];

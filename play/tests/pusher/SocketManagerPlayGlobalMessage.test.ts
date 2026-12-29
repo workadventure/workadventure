@@ -5,6 +5,8 @@ import * as environment from "../../src/pusher/enums/EnvironmentVariable";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 
+vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: {} }));
+
 const getAllClients = vi.hoisted(() => vi.fn());
 function back(...ids: string[]) {
     return {
@@ -125,10 +127,11 @@ describe("SocketManager.emitPlayGlobalMessage", () => {
         expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
     });
 
-    it("keeps absolute room URLs from an admin API unchanged", async () => {
+    it("sends one message per resolved admin room URL", async () => {
         vi.spyOn(environment, "ADMIN_API_URL", "get").mockReturnValue("https://admin.test");
         getUrlRoomsFromSameWorld.mockResolvedValue([
             { name: "room2", roomUrl: "https://play.test/@/team/world/room2" },
+            { name: "alias", roomUrl: "/@/team/world/room2" },
         ]);
 
         await sendToWorld();

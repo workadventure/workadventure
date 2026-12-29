@@ -86,95 +86,74 @@ export class AdminController extends BaseHttpController {
      * @openapi
      * /message:
      *   post:
-     *     description: Sends a message (or a world full message) to a number of rooms.
+     *     description: Sends an announcement or capacity warning once per distinct room ID in this request.
      *     tags:
-     *      - Admin endpoint
+     *       - Admin endpoint
      *     parameters:
-     *      - name: "authorization"
-     *        in: "header"
-     *        required: true
-     *        type: "string"
-     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
-     *      - name: "text"
-     *        in: "body"
-     *        description: "The text of the message"
-     *        required: true
-     *        type: "string"
-     *      - name: "type"
-     *        in: "body"
-     *        description: Either "capacity" or "message
-     *        required: true
-     *        type: "string"
-     *      - name: "targets"
-     *        in: "body"
-     *        description: The list of room IDs to target
-     *        required: true
-     *        type: array
-     *        items:
-     *          type: string
-     *          example: "https://play.workadventu.re/@/foo/bar/baz"
+     *       - name: authorization
+     *         in: header
+     *         required: true
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [text, type, targets]
+     *             properties:
+     *               text:
+     *                 type: string
+     *               type:
+     *                 type: string
+     *                 enum: [message, capacity]
+     *               targets:
+     *                 type: array
+     *                 items:
+     *                   type: string
+     *                   example: "https://play.workadventu.re/@/foo/bar/baz"
      *     responses:
      *       200:
-     *         description: Will always return "ok".
-     *         example: "ok"
+     *         description: Returns "ok" after dispatch.
+     *       400:
+     *         description: Invalid message body. No rooms have been notified.
      */
     receiveGlobalMessagePrompt(): void {
+        const announcement = z.object({
+            text: z.string(),
+            type: z.enum(["message", "capacity"]),
+            targets: z.array(z.string()),
+        });
         this.app.post("/message", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const body = req.body;
-
-            if (typeof body.text !== "string") {
-                throw new Error("Incorrect text parameter");
+            const body = announcement.safeParse(req.body);
+            if (!body.success) {
+                res.status(400).send("Incorrect text, type or targets parameter");
+                return;
             }
-            if (body.type !== "capacity" && body.type !== "message") {
-                throw new Error("Incorrect type parameter");
-            }
-            if (!body.targets || typeof body.targets !== "object") {
-                throw new Error("Incorrect targets parameter");
-            }
-            const text: string = body.text;
-            const type: string = body.type;
-            const targets: string[] = body.targets;
-
+            const { text, type, targets } = body.data;
             await Promise.all(
-                targets.map((roomId) => {
-                    return apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE).then((roomClient) => {
-                        return new Promise<void>((res, rej) => {
-                            if (type === "message") {
-                                roomClient.sendAdminMessageToRoom(
-                                    {
-                                        message: text,
-                                        roomId: roomId,
-                                        type, // "message": the only type the front displays.
-                                        // Sent from the admin API, not by a player: no sender, no place.
-                                        senderName: "",
-                                        senderTextures: [],
-                                        broadcastToWorld: false,
-                                        joinUrl: "",
-                                    },
-                                    (err) => {
-                                        if (err) {
-                                            rej(err);
-                                            return;
-                                        }
-                                        res();
-                                    },
-                                );
-                            } else if (type === "capacity") {
-                                roomClient.sendWorldFullWarningToRoom(
-                                    {
-                                        roomId,
-                                    },
-                                    (err) => {
-                                        if (err) {
-                                            rej(err);
-                                            return;
-                                        }
-                                        res();
-                                    },
-                                );
-                            }
-                        });
+                [...new Set(targets)].map(async (roomId) => {
+                    const client = await apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE);
+                    await new Promise<void>((resolve, reject) => {
+                        const done = (error: Error | null) => (error ? reject(error) : resolve());
+                        if (type === "capacity") {
+                            client.sendWorldFullWarningToRoom({ roomId }, done);
+                            return;
+                        }
+                        client.sendAdminMessageToRoom(
+                            {
+                                message: text,
+                                roomId,
+                                type,
+                                senderName: "",
+                                senderTextures: [],
+                                broadcastToWorld: false,
+                                joinUrl: "",
+                            },
+                            done,
+                        );
                     });
                 }),
             );
