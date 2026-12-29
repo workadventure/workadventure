@@ -1365,3 +1365,30 @@ again on the same binary.
 Helm rendering covered the Room API switch on both servers in both domain
 modes, TLS hosts, method path rewriting, custom ports and the play Secret
 reference. These checks did not run a Kubernetes ingress controller.
+
+### Kubernetes room routing and owner replacement
+
+Ran a single-node K3s v1.32.3+k3s1 guest under QEMU on the remote VM.
+The guest used a RAM filesystem and the runc no-pivot option. Helm 3.18.6
+rendered the play StatefulSet, Services, ConfigMaps and Secrets with two
+replicas, moderation discovery and room routing. Applied the server subset
+with a disposable peer Secret and a locally imported image containing the
+tested Rust binary. Both replicas became ready.
+
+CoreDNS resolved both ordinal names under the headless Service. Anonymous
+login through the play ClusterIP returned 200. With a fresh login per pod,
+requested room C through ordinal 0 and room A through ordinal 1 on port
+3001, using the encoded URLs in `tools/replica-media.cjs`. Both returned
+101 and a binary RoomConnectedMessage. An earlier attempt while CoreDNS
+was starting returned 503 on one path.
+
+Deleting pod 1 caused a 503 for room C through pod 0. The replacement
+kept ordinal 1, acquired a new address and restored both forwarded
+upgrades. The StatefulSet reported 2/2 ready. Server-side dry runs rejected
+three oversized names with the original long prefix and accepted the
+shortened names from the updated chart.
+
+This exercise covered discovery and the first WebSocket message. Browser
+media and full joins ran separately on Docker. The cluster exercise did
+not cover an ingress controller, shared storage, Redis, frontend assets
+or cross-node networking.

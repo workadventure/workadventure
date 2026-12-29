@@ -11,6 +11,12 @@ This Helm chart deploys Workadventure on Kubernetes.
     helm repo add workadventure https://charts.workadventu.re/
     helm install workadventure workadventure/workadventure
 
+The chart reserves 11 characters for Service suffixes such as `-mapstorage`
+and `-moderation`. Base names up to 52 characters stay unchanged. Longer
+names use a shortened prefix and eight hexadecimal characters from the
+original name's SHA-256 digest. Use a short, stable `fullnameOverride` if
+external clients depend on predictable Service names.
+
 ## Rust moderation discovery
 
 For a fixed group of Rust play pods, enable discovery so IP ban previews and
@@ -93,6 +99,9 @@ once. For rollback, drain the StatefulSet, disable `routeRooms` and restore
 one play replica. A restart of an owner loses its in-memory sessions.
 Connections for an unavailable owner receive HTTP 503 until it returns.
 A new address for the same ordinal does not reassign other rooms.
+Ensure cluster DNS can resolve each pod through the headless Service before
+admitting traffic. A successful play readiness probe checks the local
+instance. It does not establish that remote owners are reachable.
 
 When Room API is enabled, the same setting routes its five gRPC methods.
 Use a routing token distinct from `ROOM_API_SECRET_KEY`. Keep authorization
