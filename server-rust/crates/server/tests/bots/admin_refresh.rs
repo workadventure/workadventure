@@ -330,6 +330,31 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
     assert_eq!(room_variable(&actor, "doorOpen").await.as_deref(), Some("false"));
     assert!(save_room_variable(&actor, "notDefined", "1").await.is_err());
 
+    // The Admin can recover before the WAM is readable. Queue another refresh so its
+    // blocked lookup is a deterministic barrier for the preceding load.
+    let working_details = details.lock().clone();
+    for (path, contents) in [("b", None), ("b", Some(r#"{"mapUrl":"./b.tmj","areas":"invalid"}"#)), ("a", None)] {
+        let file = dir.join(format!("maps/{path}.wam"));
+        match contents {
+            Some(body) => std::fs::write(file, body).unwrap(),
+            None => std::fs::remove_file(file).unwrap(),
+        }
+        *details.lock() = serde_json::json!({
+            "group": "unavailable-world",
+            "wamUrl": format!("http://maps.test/maps/{path}.wam"),
+        });
+        block_next_map.store(true, std::sync::atomic::Ordering::SeqCst);
+        actor.send(wa_server::room_actor::RoomCmd::Refresh).await.unwrap();
+        release_map.add_permits(1);
+        tokio::time::timeout(WAIT, map_fetch_started.notified()).await.unwrap();
+        assert_eq!(group(&actor).await.as_deref(), Some("same-path-world"), "unresolved {path}.wam");
+        assert_eq!(moderator_tag(&actor, meeting.clone()).await.as_deref(), Some("same-path-chair"));
+        assert_eq!(room_variable(&actor, "doorOpen").await.as_deref(), Some("false"));
+    }
+    *details.lock() = working_details;
+    std::fs::write(dir.join("maps/a.wam"), wam("a", "same-path-chair")).unwrap();
+    std::fs::write(dir.join("maps/b.wam"), wam("b", "new-chair")).unwrap();
+
     let area = pb::CreateAreaMessage { id: "after-failed-refresh".into(), width: 32, ..Default::default() };
     alice.send(edit("edit-after-failed-refresh", E::CreateAreaMessage(area))).await.unwrap();
     let edit_result = inbox

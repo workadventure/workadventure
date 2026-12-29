@@ -773,13 +773,22 @@ impl RoomActor {
                     map_file::Done::Loaded { refresh, .. } => *refresh,
                     _ => None,
                 };
-                let mut outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish(done));
                 let refresh_load = match (loaded_refresh, &self.pending_refresh_load) {
                     (Some(epoch), Some((pending_epoch, _))) if epoch == *pending_epoch => {
                         self.pending_refresh_load.take()
                     }
                     _ => None,
                 };
+                if let (Some((_, details)), map_file::Done::Loaded { wam, .. }) = (&refresh_load, &done)
+                    && self.unresolved_refresh_wam(details, wam.as_ref())
+                {
+                    // Resume queued edits against the working WAM, before finish() can replace it.
+                    let outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish_failed());
+                    self.deliver_map(outcomes);
+                    self.finish_refresh();
+                    return;
+                }
+                let mut outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish(done));
                 if refresh_load.is_some() {
                     outcomes.retain(|o| !matches!(o, map_file::Outcome::Reloaded));
                 }

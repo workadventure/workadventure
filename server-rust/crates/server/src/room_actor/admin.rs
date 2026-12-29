@@ -130,6 +130,20 @@ impl RoomActor {
         }
     }
 
+    // Without a direct map URL, the Admin refresh depends on resolving the WAM first.
+    pub(super) fn unresolved_refresh_wam(&self, details: &serde_json::Value, wam: Option<&Wam>) -> bool {
+        self.app.admin.is_some()
+            && details["wamUrl"].is_string()
+            && details["mapUrl"].as_str().is_none_or(str::is_empty)
+            && wam.is_none_or(|file| file.map_url().is_none_or(str::is_empty) || file.check().is_err())
+    }
+
+    fn replace_map(&mut self, next: Option<MapFile>) {
+        if let Some(mut previous) = std::mem::replace(&mut self.map, next) {
+            tokio::spawn(async move { previous.drain().await });
+        }
+    }
+
     pub(super) fn request_refresh(&mut self) {
         if self.refresh_task.is_some() || self.pending_refresh_load.is_some() {
             self.refresh_again = true;
@@ -157,9 +171,15 @@ impl RoomActor {
                 self.start_refresh(details);
                 return;
             }
-            Ok(RefreshStep::MapOpened { epoch, details, map }) => {
+            Ok(RefreshStep::MapOpened { epoch, details, mut map }) => {
                 if epoch == self.map_epoch {
-                    self.map = Some(*map);
+                    if self.unresolved_refresh_wam(&details, map.wam.as_ref()) {
+                        // A retry must read the repaired file even if storage did not publish a revision.
+                        map.wam = None;
+                        self.finish_refresh();
+                        return;
+                    }
+                    self.replace_map(Some(*map));
                     self.spawn_reload_metadata(epoch, details);
                     return;
                 }
@@ -198,6 +218,10 @@ impl RoomActor {
         let epoch = self.map_epoch;
         let previous = room_map::map_ref(&self.app, &self.url, &self.details);
         let next = room_map::map_ref(&self.app, &self.url, &details);
+        if next.is_none() && self.unresolved_refresh_wam(&details, None) {
+            self.finish_refresh();
+            return;
+        }
         if previous == next {
             if let Some(map) = self.map.as_mut() {
                 let outcomes = map.submit(Pending::Load { refresh: Some(epoch) });
@@ -206,25 +230,16 @@ impl RoomActor {
             } else {
                 self.spawn_reload_metadata(epoch, details);
             }
+        } else if let Some(map_ref) = next {
+            // Different paths have independent editor slots. Keep serving the old one while opening the candidate.
+            let app = self.app.clone();
+            self.refresh_task = Some(tokio::spawn(async move {
+                let map = MapFile::open(&app, map_ref, &details).await;
+                RefreshStep::MapOpened { epoch, details, map: Box::new(map) }
+            }));
         } else {
-            let old_map = self.map.take();
-            if let Some(map_ref) = next {
-                let app = self.app.clone();
-                self.refresh_task = Some(tokio::spawn(async move {
-                    if let Some(mut old) = old_map {
-                        old.drain().await;
-                    }
-                    let map = MapFile::open(&app, map_ref, &details).await;
-                    RefreshStep::MapOpened { epoch, details, map: Box::new(map) }
-                }));
-            } else {
-                if let Some(mut old) = old_map {
-                    tokio::spawn(async move {
-                        old.drain().await;
-                    });
-                }
-                self.spawn_reload_metadata(epoch, details);
-            }
+            self.replace_map(None);
+            self.spawn_reload_metadata(epoch, details);
         }
     }
 
