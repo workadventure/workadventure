@@ -530,7 +530,12 @@ fn a_fifth_user_moves_the_bubble_to_livekit_and_it_comes_back_after_a_quiet_dela
     s.tick(&mut r);
     let events = r.take();
     assert_eq!(events.iter().filter(|(_, e)| e == "finalize LIVEKIT").count(), 3);
-    assert!(events.iter().any(|(_, e)| e == "room close"));
+    assert!(!events.iter().any(|(_, e)| e == "room close"));
+    assert_eq!(s.next_deadline(), Some(41_000));
+    clock.0.store(41_000, Ordering::SeqCst);
+    s.tick(&mut r);
+    assert_eq!(kinds(&mut r, "room close").len(), 1);
+    assert_eq!(s.next_deadline(), None);
 }
 
 #[test]
@@ -591,6 +596,35 @@ fn the_last_departure_during_fallback_closes_livekit_without_waiting_for_another
     space.tick(&mut events);
     assert_eq!(space.comm(), Comm::WebRtc);
     assert!(!events.take().iter().any(|(_, event)| event.starts_with("room ")));
+}
+
+#[test]
+fn a_room_waiting_for_clients_to_disconnect_is_reusable_or_closed_on_last_departure() {
+    for rejoin in [true, false] {
+        let (mut space, mut events, clock) = bubble(&["a", "b", "c", "d", "e"]);
+        space.leave("e", &mut events);
+        for now in [20_000, 25_000] {
+            clock.0.store(now, Ordering::SeqCst);
+            space.tick(&mut events);
+        }
+        assert!(kinds(&mut events, "room close").is_empty());
+        if rejoin {
+            enter(&mut space, &mut events, "e");
+            assert_eq!(space.comm(), Comm::Livekit);
+            let signals = events.take();
+            assert_eq!(signals.iter().filter(|(_, e)| e == "LivekitInvite").count(), 5);
+            assert!(!signals.iter().any(|(_, e)| e.starts_with("room ")));
+        } else {
+            for id in ["a", "b", "c", "d"] {
+                space.leave(id, &mut events);
+            }
+            assert_eq!(kinds(&mut events, "room close").len(), 1);
+            assert_eq!(space.next_deadline(), None);
+        }
+        clock.0.store(30_000, Ordering::SeqCst);
+        space.tick(&mut events);
+        assert!(kinds(&mut events, "room close").is_empty());
+    }
 }
 
 #[test]

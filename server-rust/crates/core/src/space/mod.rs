@@ -43,6 +43,8 @@ pub struct Space {
     /// LiveKit: who holds an invitation, and whether the room is open (it opens with the first publisher).
     invited: BTreeSet<SpaceUserId>,
     room_open: bool,
+    /// After fallback, let clients leave LiveKit before deleting the room.
+    close_livekit_at: Option<u64>,
     /// When the space goes back to peer-to-peer, if nothing changes until then.
     back_to_webrtc_at: Option<u64>,
     /// The strategy left behind by the last switch, and when its users drop it.
@@ -78,6 +80,7 @@ impl Space {
             clock: Box::new(NoClock),
             invited: BTreeSet::new(),
             room_open: false,
+            close_livekit_at: None,
             back_to_webrtc_at: None,
             finalize: None,
             recording: false,

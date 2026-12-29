@@ -60,6 +60,8 @@ impl Default for MediaConfig {
 pub const LIVEKIT_TO_WEBRTC_MS: u64 = 20_000;
 /// The previous strategy is dropped this long after a switch.
 pub const FINALIZE_SWITCH_MS: u64 = 5_000;
+/// The finalization message travels on a different connection from the LiveKit admin RPC.
+const LIVEKIT_DISCONNECT_GRACE_MS: u64 = 1_000;
 
 pub(super) struct NoClock;
 impl crate::room::Clock for NoClock {
@@ -138,6 +140,7 @@ impl Space {
         self.comm = next;
         match next {
             Comm::Livekit => {
+                self.close_livekit_at = None;
                 self.invited.clear();
                 self.livekit_reconcile(sink);
             }
@@ -170,19 +173,24 @@ impl Space {
             }
             Comm::Livekit => {
                 self.invited.clear();
-                // A rejoin during fallback needs fresh invitations to the same room.
-                // A delayed delete here would disconnect the returning publishers.
-                if next != Comm::Livekit && std::mem::take(&mut self.room_open) {
-                    sink.emit(&[], SpaceEvent::LivekitRoom(false));
+                if next != Comm::Livekit && self.room_open {
+                    self.close_livekit_at = Some(self.clock.now_ms() + LIVEKIT_DISCONNECT_GRACE_MS);
                 }
             }
             Comm::None => {}
         }
     }
 
+    fn close_livekit_room(&mut self, sink: &mut impl SpaceSink) {
+        self.close_livekit_at = None;
+        if std::mem::take(&mut self.room_open) {
+            sink.emit(&[], SpaceEvent::LivekitRoom(false));
+        }
+    }
+
     /// The next time `tick` has something to do.
     pub fn next_deadline(&self) -> Option<u64> {
-        [self.finalize.map(|(_, at)| at), self.back_to_webrtc_at].into_iter().flatten().min()
+        [self.finalize.map(|(_, at)| at), self.back_to_webrtc_at, self.close_livekit_at].into_iter().flatten().min()
     }
 
     /// Runs the timers that are due.
@@ -190,6 +198,9 @@ impl Space {
         let now = self.clock.now_ms();
         if self.finalize.is_some_and(|(_, at)| at <= now) {
             self.finish_switch(self.comm, sink);
+        }
+        if self.close_livekit_at.is_some_and(|at| at <= now) {
+            self.close_livekit_room(sink);
         }
         if self.back_to_webrtc_at.is_some_and(|at| at <= now) {
             self.back_to_webrtc_at = None;
@@ -229,6 +240,7 @@ impl Space {
         // The last member can leave during fallback. The actor then exits before the grace timer fires.
         if self.members.is_empty() && self.comm == Comm::WebRtc {
             self.finish_switch(self.comm, sink);
+            self.close_livekit_room(sink);
             return;
         }
         if self.comm != Comm::Livekit {
@@ -264,8 +276,7 @@ impl Space {
         }
         if !publishing && self.room_open {
             self.server_stops_recording(sink);
-            self.room_open = false;
-            sink.emit(&[], SpaceEvent::LivekitRoom(false));
+            self.close_livekit_room(sink);
         }
     }
 }
