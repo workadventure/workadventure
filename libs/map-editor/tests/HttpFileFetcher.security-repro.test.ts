@@ -35,6 +35,11 @@ describe("HttpFileFetcher SSRF security repro", () => {
                 res.end();
                 return;
             }
+            if (req.url === "/redirect-no-location") {
+                res.writeHead(302);
+                res.end();
+                return;
+            }
             if (req.url === "/public-ok") {
                 publicHits++;
                 res.writeHead(200);
@@ -106,6 +111,18 @@ describe("HttpFileFetcher SSRF security repro", () => {
         const exists = await fetcher.fileExists("/redirect-to-secret");
         expect(exists).toBe(false);
         expect(secretHits).toBe(0);
+    });
+
+    it("returns false on 302 without Location header", async () => {
+        lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+
+        vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation((options: any, cb?: any) => {
+            return net.createConnection({ port, host: "127.0.0.1" }, cb);
+        });
+
+        const fetcher = new HttpFileFetcher(`http://public.example.com:${port}`);
+        const exists = await fetcher.fileExists("/redirect-no-location");
+        expect(exists).toBe(false);
     });
 
     it("blocks DNS rebinding / mixed private+public DNS records", async () => {

@@ -1,19 +1,13 @@
 import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
-import http from "node:http";
-import https from "node:https";
-import type { LookupAddress } from "node:dns";
+import http from "http";
+import https from "https";
+import type { LookupAddress } from "dns";
 import ipaddr from "ipaddr.js";
 import type { FileFetcherInterface } from "./FileFetcherInterface";
+import { LocalUrlError } from "../../LocalUrlError";
 
 const MAX_REDIRECT_HOPS = 5;
-
-class LocalUrlError extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "LocalUrlError";
-    }
-}
 
 function isUnicastIp(address: string): boolean {
     try {
@@ -120,11 +114,12 @@ export class HttpFileFetcher implements FileFetcherInterface {
                         validateStatus: () => true, // We don't want to throw an error if the file does not exist
                     });
 
-                    if (response.status >= 300 && response.status < 400 && response.headers.location) {
-                        if (hop === MAX_REDIRECT_HOPS) {
+                    if (response.status >= 300 && response.status < 400) {
+                        const location = response.headers.location;
+                        if (typeof location !== "string" || location.trim() === "" || hop === MAX_REDIRECT_HOPS) {
                             return false;
                         }
-                        currentUrl = new URL(response.headers.location, currentUrl);
+                        currentUrl = new URL(location, currentUrl);
                         continue;
                     }
 
