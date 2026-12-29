@@ -417,13 +417,27 @@ mod tests {
 
     #[tokio::test]
     async fn local_login_and_recording_require_a_nonempty_access_token() {
-        let state = state(&[
+        let mut vars = vec![
             ("LIVEKIT_RECORDING_S3_ENDPOINT", "http://127.0.0.1:9000"),
             ("LIVEKIT_RECORDING_S3_ACCESS_KEY", "fixture"),
             ("LIVEKIT_RECORDING_S3_SECRET_KEY", "fixture"),
             ("LIVEKIT_RECORDING_S3_REGION", "us-east-1"),
             ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
+        ];
+        let room = "http://play.test/_/global/maps.test/m.json";
+        assert_eq!(local_admin::map_details(&state(&[]).config, room)["recording"]["buttonState"], "hidden");
+        let without_livekit = state(&[vars.as_slice(), &[("PLAY_URL", "https://play.test")]].concat());
+        assert_eq!(local_admin::map_details(&without_livekit.config, room)["recording"]["buttonState"], "disabled");
+        vars.extend([
+            ("LIVEKIT_HOST", "wss://livekit.test"),
+            ("LIVEKIT_API_KEY", "fixture"),
+            ("LIVEKIT_API_SECRET", "fixture"),
         ]);
+        let standalone = state(&vars);
+        assert_eq!(local_admin::map_details(&standalone.config, room)["recording"]["buttonState"], "disabled");
+        vars.push(("PLAY_URL", "https://play.test/team"));
+        let configured = state(&vars);
+        assert_eq!(local_admin::map_details(&configured.config, room)["recording"]["buttonState"], "enabled");
         for (access_token, logged) in [(None, false), (Some(""), false), (Some("fixture"), true)] {
             let token = jwt::create(
                 "s",
@@ -433,10 +447,12 @@ mod tests {
                     ..Default::default()
                 },
             );
-            let Upgrade::Fresh(info) = prepare(&state, Some(BASE), &token, &HeaderMap::new()).await else {
-                panic!("refused")
-            };
-            assert_eq!((info.is_logged, info.can_record), (logged, logged));
+            for (server, can_record) in [(&standalone, false), (&without_livekit, false), (&configured, logged)] {
+                let Upgrade::Fresh(info) = prepare(server, Some(BASE), &token, &HeaderMap::new()).await else {
+                    panic!("refused")
+                };
+                assert_eq!((info.is_logged, info.can_record), (logged, can_record));
+            }
         }
     }
 

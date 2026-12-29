@@ -100,7 +100,6 @@ mod tests {
             ("https://play.test", "false"),
             ("http://localhost:3000", "true"),
             ("http://LOCALHOST:3000", "true"),
-            ("https://user:private@play.test", "true"),
             ("http://127.0.0.1", "true"),
             ("http://[::1]", "true"),
             ("http://[::ffff:127.0.0.1]", "true"),
@@ -108,7 +107,10 @@ mod tests {
         ] {
             assert!(report(&config(play, enabled)).is_none());
         }
-        let (url, body) = report(&config("https://play.test", "true")).unwrap();
+        let mut cfg = config("https://play.test", "true");
+        let (url, body) = report(&cfg).unwrap();
+        cfg.raw.insert("PLAY_URL".into(), "https://user:private@play.test".into());
+        assert!(report(&cfg).is_none());
         assert_eq!(url.as_str(), "https://stats.workadventu.re/api/telemetry");
         assert_eq!(
             body,

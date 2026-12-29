@@ -11,7 +11,9 @@ use sha1::Sha1;
 use wa_core::user::Texture;
 use wa_proto::messages as pb;
 
-use crate::admin_types::RoomAccessVariant0ApplicationsItem as Application;
+use crate::admin_types::{
+    MapDetailsDataRecordingButtonState as RecordingButton, RoomAccessVariant0ApplicationsItem as Application,
+};
 use crate::config::Config;
 
 #[derive(Debug, Clone, Default)]
@@ -214,17 +216,22 @@ pub fn can_edit(config: &Config, room_url: &str, identifier: &str, tags: &[Strin
     editable_map && enabled && (allow_all || allowed_users || tagged)
 }
 
-/// `GET /map` in OSS mode (LocalAdmin.fetchMapDetails).
-/// isRecordingConfigured: the five LIVEKIT_RECORDING_S3_* variables are set.
-pub fn recording_configured(config: &Config) -> bool {
-    ["ENDPOINT", "BUCKET", "ACCESS_KEY", "SECRET_KEY", "REGION"]
+fn recording_button(config: &Config) -> RecordingButton {
+    let storage = ["ENDPOINT", "BUCKET", "ACCESS_KEY", "SECRET_KEY", "REGION"]
         .iter()
-        .all(|k| config.raw.get(&format!("LIVEKIT_RECORDING_S3_{k}")).is_some_and(|v| !v.is_empty()))
+        .all(|k| config.raw.get(&format!("LIVEKIT_RECORDING_S3_{k}")).is_some_and(|v| !v.is_empty()));
+    if !storage {
+        RecordingButton::Hidden
+    } else if config.recording_webhook_url.is_none() || crate::livekit::Livekit::from_config(config).is_none() {
+        // Keep the recording library available even when new sessions cannot start.
+        RecordingButton::Disabled
+    } else {
+        RecordingButton::Enabled
+    }
 }
 
-/// canRecord without an admin: recording is configured and the user is logged in.
 pub fn can_record(config: &Config, is_logged: bool) -> bool {
-    is_logged && recording_configured(config)
+    is_logged && recording_button(config) == RecordingButton::Enabled
 }
 
 /// Without a storage override, the browser resolves files at the play origin.
@@ -275,7 +282,6 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
             "title": "Unsupported URL format", "details": format!("Unsupported path: {path}"), "subtitle": "",
         }));
     };
-    let s3 = recording_configured(config);
     let matrix =
         ["MATRIX_PUBLIC_URI", "MATRIX_API_URI", "MATRIX_ADMIN_USER", "MATRIX_DOMAIN"].iter().all(|k| env(k).is_some())
             && (env("MATRIX_ADMIN_PASSWORD").is_some() || env("MATRIX_ADMIN_ACCESS_TOKEN").is_some());
@@ -312,7 +318,7 @@ fn build_base_details(config: &Config, play_uri: &str) -> Result<serde_json::Map
         "bypassApp": config.bypass_app,
         "provideDefaultWokaName": env("PROVIDE_DEFAULT_WOKA_NAME"),
         "provideDefaultWokaTexture": env("PROVIDE_DEFAULT_WOKA_TEXTURE"),
-        "recording": { "buttonState": if s3 { "enabled" } else { "hidden" }, "disabledReason": null },
+        "recording": { "buttonState": recording_button(config), "disabledReason": null },
         "onboardingUrl": config.onboarding_url,
     });
     for (k, v) in rest.as_object().expect("object literal") {

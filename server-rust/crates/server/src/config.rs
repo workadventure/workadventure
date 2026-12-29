@@ -155,6 +155,7 @@ pub struct Config {
     // --- Front ---
     pub front_url: String,
     pub pusher_url: String,
+    pub recording_webhook_url: Option<reqwest::Url>,
     pub assets_url: Option<String>,
     pub assets_internal_url: Option<String>,
     pub front_assets_directory: Option<PathBuf>,
@@ -216,6 +217,17 @@ impl Env {
                 None
             }
         }
+    }
+
+    fn public_url(&mut self, name: &str, value: Option<String>) -> Option<reqwest::Url> {
+        let mut url = self.parse_http_url(name, &value?)?;
+        if !url.username().is_empty() || url.password().is_some() {
+            self.errors.push(format!("{name}: credentials are not allowed in a public URL"));
+            return None;
+        }
+        url.set_query(None);
+        url.set_fragment(None);
+        Some(url)
     }
 
     fn cors_origin(&mut self) -> String {
@@ -401,9 +413,6 @@ fn security_email(value: &str) -> bool {
 /// Validate settings consumed from Config::raw without changing which keys are present.
 /// The browser, local Admin and storage adapters apply their own defaults.
 fn validate_forwarded_settings(env: &mut Env) {
-    if env.vars.get("PLAY_URL").is_some_and(|value| reqwest::Url::parse(value).is_err()) {
-        env.errors.push("PLAY_URL: expected an absolute URL".into());
-    }
     if env.vars.get("SECURITY_EMAIL").is_some_and(|value| !security_email(value)) {
         env.errors.push("SECURITY_EMAIL: expected an email address".into());
     }
@@ -658,14 +667,11 @@ impl Config {
     }
 
     pub fn load(mut env: Env) -> Result<Self, Vec<String>> {
-        let mut public_map_storage_url = env.http_url("PUBLIC_MAP_STORAGE_URL");
-        if let Some(url) = &mut public_map_storage_url {
-            if !url.username().is_empty() || url.password().is_some() {
-                env.errors.push("PUBLIC_MAP_STORAGE_URL: credentials are not allowed in a public URL".into());
-            }
-            url.set_query(None);
-            url.set_fragment(None);
+        let mut recording_webhook_url = env.public_url("PLAY_URL", env.vars.get("PLAY_URL").cloned());
+        if let Some(url) = &mut recording_webhook_url {
+            url.set_path("/livekit/egress/webhook");
         }
+        let public_map_storage_url = env.public_url("PUBLIC_MAP_STORAGE_URL", env.str("PUBLIC_MAP_STORAGE_URL"));
         env.http_url("DIRECT_UPLOAD_URL");
         env.http_url("AWS_URL");
         env.http_url("BBB_URL");
@@ -800,6 +806,7 @@ impl Config {
             assets_internal_url: env.asset_base("ASSETS_INTERNAL_URL").or_else(|| assets_url.clone()),
             assets_url,
             pusher_url,
+            recording_webhook_url,
             start_room_url: env
                 .str("START_ROOM_URL")
                 .unwrap_or_else(|| "/_/global/maps.workadventu.re/starter/map.json".to_owned()),
@@ -835,10 +842,15 @@ mod tests {
     fn supplied_installation_settings_are_validated_without_echoing_contact_data() {
         let load = |name, value| Config::load(env(&[("SECRET_KEY", "test"), (name, value)]));
         assert!(Config::load(env(&[("SECRET_KEY", "test")])).is_ok());
-        for value in ["", "play.test", "/play"] {
-            assert_eq!(load("PLAY_URL", value).unwrap_err(), ["PLAY_URL: expected an absolute URL"]);
+        for value in ["", "play.test", "/play", "mailto:ops@play.test", "ws://play.test"] {
+            assert_eq!(load("PLAY_URL", value).unwrap_err(), ["PLAY_URL: expected an HTTP or HTTPS URL"]);
         }
-        assert!(load("PLAY_URL", "https://play.test/team").is_ok());
+        assert_eq!(
+            load("PLAY_URL", "https://user@play.test").unwrap_err(),
+            ["PLAY_URL: credentials are not allowed in a public URL"]
+        );
+        let config = load("PLAY_URL", "https://play.test:8443/team?lang=en#home").unwrap();
+        assert_eq!(config.recording_webhook_url.unwrap().as_str(), "https://play.test:8443/livekit/egress/webhook");
         for value in ["", "user", "ops@local", "a..b@play.test", "a@-play.test", "a@play.t", "a@play.test "] {
             assert_eq!(load("SECURITY_EMAIL", value).unwrap_err(), ["SECURITY_EMAIL: expected an email address"]);
         }

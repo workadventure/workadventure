@@ -1044,11 +1044,10 @@ async fn run(
                                 let (http, room, key) = (media.http.clone(), media.room.clone(), key.clone());
                                 let webhooks = app.recording_webhooks.clone();
                                 let s3 = livekit::s3_upload(&app.config);
-                                let play_url = app.config.raw.get("PLAY_URL").cloned().unwrap_or_default();
+                                let webhook = app.config.recording_webhook_url.clone();
                                 app.spawn_recording_task(async move {
-                                    let result = match (lk, reqwest::Url::parse(&play_url), opening) {
-                                        (Some(lk), Ok(base), Some(opening)) => {
-                                            let mut hook = base.join("/livekit/egress/webhook").expect("absolute path");
+                                    let result = match (lk, webhook, opening) {
+                                        (Some(lk), Some(mut hook), Some(opening)) => {
                                             hook.query_pairs_mut()
                                                 .append_pair("space", &key)
                                                 .append_pair("recordingSessionId", &plan.session_id);

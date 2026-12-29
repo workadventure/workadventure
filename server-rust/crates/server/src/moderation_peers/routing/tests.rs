@@ -246,6 +246,10 @@ async fn remote_rejoin_does_not_wait_for_a_late_recording_reply() {
     let wait = Duration::from_secs(3);
     let (mut gateway, owner) = space_replicas().await;
     let config = std::sync::Arc::make_mut(&mut gateway.config);
+    config.recording_webhook_url = Some("https://play.test/livekit/egress/webhook".parse().unwrap());
+    config.raw.insert("LIVEKIT_HOST".into(), "wss://livekit.test".into());
+    config.raw.insert("LIVEKIT_API_KEY".into(), "fixture".into());
+    config.raw.insert("LIVEKIT_API_SECRET".into(), "fixture".into());
     for key in ["BUCKET", "REGION", "ACCESS_KEY", "SECRET_KEY"] {
         config.raw.insert(format!("LIVEKIT_RECORDING_S3_{key}"), "fixture".into());
     }
