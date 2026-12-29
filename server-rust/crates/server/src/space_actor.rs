@@ -716,6 +716,13 @@ async fn run(
                 }, if credentials_pending => {
                     initial_lookup_done = true;
                     let awaiting = awaiting_credentials.take().expect("credential fetch completed");
+                    if !matches!(result, Ok(Ok(_))) {
+                        app.observability.capture_back_error(crate::error::ErrorReport::new(
+                            "LiveKitSettingsError",
+                            "Could not load LiveKit settings from Admin",
+                            "back.livekit.credentials",
+                        ));
+                    }
                     let (queued, records) = awaiting.finish(result, &mut media_config, &mut media);
                     if let Some(active) = active_space.as_mut() {
                         // Recovery can switch transport but never start recording an ongoing conversation.

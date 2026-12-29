@@ -26,6 +26,7 @@ const FLUSH_AT: usize = 20;
 
 enum Service {
     Pusher,
+    Back,
     MapStorage,
 }
 
@@ -67,6 +68,7 @@ pub struct IntentionalNotReady;
 pub struct Observability {
     posthog: Option<PostHogConfig>,
     sentry: Option<SentryConfig>,
+    back_sentry: Option<SentryConfig>,
     map_sentry: Option<SentryConfig>,
     pub(crate) map_trace_rate: f64,
     pub otlp: Option<OtlpTarget>,
@@ -108,6 +110,8 @@ impl Observability {
         Self {
             posthog,
             sentry,
+            // The back and map-storage services share SENTRY_DSN but have different service tags.
+            back_sentry: map_sentry.clone().map(|config| SentryConfig { service: "back", ..config }),
             map_sentry,
             map_trace_rate,
             otlp,
@@ -135,6 +139,12 @@ impl Observability {
             return;
         }
         self.enqueue(Service::Pusher, report);
+    }
+
+    pub(crate) fn capture_back_error(self: &Arc<Self>, report: ErrorReport) {
+        if self.back_sentry.is_some() {
+            self.enqueue(Service::Back, report);
+        }
     }
 
     pub(crate) fn captures_map_errors(&self) -> bool {
@@ -261,14 +271,20 @@ impl Observability {
             tracing::warn!(dropped, "telemetry reports were dropped after reaching the queue limit");
         }
         let mut pusher = VecDeque::new();
+        let mut back = VecDeque::new();
         let mut maps = VecDeque::new();
         for (service, report) in reports {
             match service {
                 Service::Pusher => pusher.push_back(report),
+                Service::Back => back.push_back(report),
                 Service::MapStorage => maps.push_back(report),
             }
         }
-        tokio::join!(self.flush_pusher(pusher), self.flush_sentry(self.map_sentry.as_ref(), &maps));
+        tokio::join!(
+            self.flush_pusher(pusher),
+            self.flush_sentry(self.back_sentry.as_ref(), &back),
+            self.flush_sentry(self.map_sentry.as_ref(), &maps)
+        );
     }
 
     async fn flush_transactions(&self) {

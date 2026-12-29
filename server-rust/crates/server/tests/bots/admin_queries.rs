@@ -1366,6 +1366,10 @@ async fn mock_livekit() -> String {
 }
 
 async fn serve_livekit_admin(credentials: axum::routing::MethodRouter, config: Config) -> String {
+    serve(router(livekit_state(credentials, config).await)).await
+}
+
+async fn livekit_state(credentials: axum::routing::MethodRouter, config: Config) -> AppState {
     let url = serve(Router::new().route("/api/livekit/credentials", credentials).route("/{*path}", get(admin))).await;
     let mut state = AppState::new(config);
     state.admin = Some(wa_server::admin_api::AdminApi::with(
@@ -1374,7 +1378,49 @@ async fn serve_livekit_admin(credentials: axum::routing::MethodRouter, config: C
         json!({"api/livekit/credentials":"v1"}),
         state.http.clone(),
     ));
-    serve(router(state)).await
+    state
+}
+
+#[tokio::test]
+async fn failed_livekit_settings_report_one_backend_error_and_keep_webrtc() {
+    use crate::harness::{MEDIA, private_event};
+    use pb::private_space_event::Event;
+
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let sink = serve(Router::new().route(
+        "/api/73/envelope/",
+        axum::routing::post(move |body: String| async move {
+            sent.send(body).unwrap();
+        }),
+    ))
+    .await;
+    let dsn = format!("{}/73", sink.replacen("http://", "http://test@", 1));
+    let config =
+        Config::load(Env::new([("SECRET_KEY".into(), "test".into()), ("SENTRY_DSN".into(), dsn)].into())).unwrap();
+    let credentials = get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "private-diagnostic") });
+    let state = livekit_state(credentials, config).await;
+    let telemetry = state.observability.clone();
+    let endpoint = serve(router(state)).await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
+    let id = alice.join_space("private-board", &MEDIA).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let strategy = inbox
+        .expect(WAIT, |m| match private_event(m) {
+            Some((_, Event::SwitchMessage(s))) => Some(s.strategy.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(strategy, "WEBRTC");
+    telemetry.flush().await;
+    let body = received.try_recv().expect("missing backend Sentry report");
+    assert!(received.try_recv().is_err());
+    let event: Value = serde_json::from_str(body.lines().nth(2).unwrap()).unwrap();
+    assert_eq!(event["tags"]["service"], "back");
+    assert_eq!(event["tags"]["entryPoint"], "back.livekit.credentials");
+    for private in ["private-diagnostic", "private-board", "admin-test", "acme", "play.test"] {
+        assert!(!body.contains(private));
+    }
 }
 
 async fn serve_world_with_recording_bucket(host: String, auto_recording: bool) -> String {
