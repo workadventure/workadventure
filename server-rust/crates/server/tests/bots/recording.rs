@@ -221,20 +221,24 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
     fixture.abort();
 }
 
-async fn confirm_started(server: &str, request: &livekit_protocol::RoomCompositeEgressRequest) {
+fn webhook_token(secret: &str, body: &str) -> String {
     use base64::Engine;
     use sha2::{Digest, Sha256};
 
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
+    wa_server::jwt::sign(
+        secret,
+        &serde_json::json!({"iss":"test","sha256":hash,"exp":wa_server::jwt::now_secs()+60,"nbf":wa_server::jwt::now_secs()}),
+    )
+}
+
+async fn confirm_started(server: &str, request: &livekit_protocol::RoomCompositeEgressRequest) {
     let body =
         serde_json::json!({"event":"egress_started", "egressInfo":{"egressId":"EG_1","roomName":request.room_name}})
             .to_string();
     // Sign the original bytes, including insignificant whitespace, before transport compression.
     let body = format!(" {body}\n");
-    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
-    let token = wa_server::jwt::sign(
-        "fixture",
-        &serde_json::json!({"iss":"test","sha256":hash,"exp":wa_server::jwt::now_secs()+60,"nbf":wa_server::jwt::now_secs()}),
-    );
+    let token = webhook_token("fixture", &body);
     let hook = request.webhooks[0].url.replacen("http://play.test", server, 1);
     let response = reqwest::Client::new()
         .post(hook)
@@ -250,6 +254,7 @@ async fn confirm_started(server: &str, request: &livekit_protocol::RoomComposite
 
 struct PendingStop {
     server: String,
+    hook: String,
     bot: wa_bot::Bot,
     inbox: wa_bot::Inbox,
     fixture: tokio::task::JoinHandle<()>,
@@ -302,13 +307,14 @@ async fn recording_with_gated_stop(stop_status: StatusCode) -> PendingStop {
     let request = tokio::time::timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(start)).await.unwrap(), Answer::SpaceStateAnswer(_)));
     confirm_started(&server, &request).await;
-    PendingStop { server, bot, inbox, fixture, requests, calls, release }
+    let hook = request.webhooks[0].url.replacen("http://play.test", &server, 1);
+    PendingStop { server, hook, bot, inbox, fixture, requests, calls, release }
 }
 
 #[tokio::test]
 async fn the_recorders_next_start_shares_the_pending_stop_result() {
     for status in [StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR] {
-        let PendingStop { server, mut bot, mut inbox, fixture, mut requests, mut calls, release } =
+        let PendingStop { server, mut bot, mut inbox, fixture, mut requests, mut calls, release, .. } =
             recording_with_gated_stop(status).await;
         let (mut other, mut other_inbox) = join_recording_participant(&server, "bob").await;
         let stop = bot.query(state_query("hall", Query::StopRecording(Default::default()))).await.unwrap();
@@ -373,6 +379,42 @@ async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_retu
     assert!(tokio::time::timeout(std::time::Duration::from_millis(200), calls.recv()).await.is_err());
     release.notify_one();
     assert_eq!(tokio::time::timeout(WAIT, calls.recv()).await.unwrap(), Some("delete"));
+    bot.close().await;
+    fixture.abort();
+}
+
+#[tokio::test]
+async fn webhook_refusals_separate_an_unverified_sender_from_a_malformed_event() {
+    let PendingStop { hook, bot, fixture, .. } = recording_with_gated_stop(StatusCode::OK).await;
+    let http = reqwest::Client::new();
+    let send = async |header: &'static str, media: &'static str, token: Option<String>, body: &str| {
+        let mut request = http.post(&hook).header("content-type", media).body(body.to_owned());
+        if let Some(token) = token {
+            request = request.header(header, token);
+        }
+        request.send().await.unwrap()
+    };
+    let json = "application/webhook+json";
+    let event = r#"{"event":"room_started"}"#;
+    let signed = |body: &str| Some(webhook_token("fixture", body));
+    for header in ["authorization", "authorize"] {
+        assert_eq!(send(header, json, signed(event), event).await.status(), StatusCode::NO_CONTENT, "{header}");
+    }
+    for token in [None, Some("invalid".into()), Some(webhook_token("another", event)), signed("{}")] {
+        let response = send("authorization", json, token.clone(), event).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token:?}");
+    }
+    for (media, body, message) in
+        [("application/json", event, "Invalid request body"), (json, "", "Missing webhook body")]
+    {
+        let response = send("authorization", media, signed(body), body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.text().await.unwrap(), message);
+    }
+    for body in ["{not json", r#"{"event":"egress_ended"}"#] {
+        let response = send("authorization", json, signed(body), body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+    }
     bot.close().await;
     fixture.abort();
 }
