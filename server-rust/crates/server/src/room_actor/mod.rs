@@ -255,6 +255,12 @@ pub enum ListenerItem<T> {
 pub type ListenerSender<T> = tokio::sync::mpsc::Sender<ListenerItem<T>>;
 
 pub enum RoomApiCmd {
+    Broadcast {
+        name: String,
+        data: Option<prost_types::Value>,
+        targets: Vec<UserId>,
+        reply: tokio::sync::oneshot::Sender<()>,
+    },
     /// The JSON text of a variable, whoever may read it.
     Read {
         name: String,

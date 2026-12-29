@@ -34,6 +34,10 @@ impl RoomActor {
         use pb::server_to_client_message::Message as Top;
         match cmd {
             RoomCmd::Api(cmd) => match cmd {
+                RoomApiCmd::Broadcast { name, data, targets, reply } => {
+                    self.dispatch_event(None, name, data, targets);
+                    let _ = reply.send(());
+                }
                 RoomApiCmd::Read { name, reply } => self.read_variable(name, reply),
                 RoomApiCmd::Save { room, name, value, reply } => {
                     self.write_variable(variables::VariableSource::Api { room, reply }, name, value);

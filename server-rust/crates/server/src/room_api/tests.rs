@@ -54,6 +54,22 @@ async fn broadcast(server: &Api, data: usize, targets: Vec<i32>) {
 }
 
 #[tokio::test]
+async fn broadcast_reports_a_room_closing_while_the_event_is_queued() {
+    let server = server();
+    let (tx, mailbox) = mpsc::channel(1);
+    let room = server.state.rooms.get_or_spawn(ROOM, || tx);
+    room.try_send(RoomCmd::Api(RoomApiCmd::PruneListeners { name: "notice".into() })).unwrap();
+    let event = api::DispatchEventRequest { room: ROOM.into(), name: "notice".into(), ..Default::default() };
+    let mut call = std::pin::pin!(server.broadcast_event(request(event)));
+    tokio::select! {
+        biased;
+        _ = &mut call => panic!("broadcast completed before enqueueing"),
+        _ = std::future::ready(()) => drop(mailbox),
+    }
+    assert_eq!(timeout(WAIT, call).await.unwrap().unwrap_err().code(), tonic::Code::Unavailable);
+}
+
+#[tokio::test]
 async fn local_event_dispatch_respects_the_front_origin_and_path() {
     for (front, room, allowed) in [
         ("", ROOM, true),
@@ -73,12 +89,20 @@ async fn local_event_dispatch_respects_the_front_origin_and_path() {
         let (tx, mut mailbox) = mpsc::channel(1);
         let _room = server.state.rooms.get_or_spawn(room, || tx);
         let event = api::DispatchEventRequest { room: room.into(), name: "notice".into(), ..Default::default() };
-        let result = server.broadcast_event(request(event)).await;
+        let mut call = std::pin::pin!(server.broadcast_event(request(event)));
         if allowed {
-            result.unwrap();
-            assert!(matches!(mailbox.try_recv(), Ok(RoomCmd::Event { .. })));
+            let command = tokio::select! {
+                biased;
+                _ = &mut call => panic!("broadcast completed before dispatch"),
+                command = timeout(WAIT, mailbox.recv()) => command.unwrap(),
+            };
+            let Some(RoomCmd::Api(RoomApiCmd::Broadcast { reply, .. })) = command else {
+                panic!("expected a broadcast");
+            };
+            reply.send(()).unwrap();
+            timeout(WAIT, call).await.unwrap().unwrap();
         } else {
-            assert_eq!(result.unwrap_err().code(), tonic::Code::PermissionDenied, "{front} {room}");
+            assert_eq!(call.await.unwrap_err().code(), tonic::Code::PermissionDenied, "{front} {room}");
             assert!(matches!(mailbox.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
         }
     }

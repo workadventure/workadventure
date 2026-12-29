@@ -94,7 +94,13 @@ impl Api {
         room: &str,
         cmd: impl FnOnce(&RoomHandle, tokio::sync::oneshot::Sender<T>) -> RoomApiCmd,
     ) -> Result<T, Status> {
-        let handle = room_actor::get_or_spawn(&self.state, room);
+        Self::ask_room(room_actor::get_or_spawn(&self.state, room), cmd).await
+    }
+
+    async fn ask_room<T>(
+        handle: RoomHandle,
+        cmd: impl FnOnce(&RoomHandle, tokio::sync::oneshot::Sender<T>) -> RoomApiCmd,
+    ) -> Result<T, Status> {
         let (reply, answer) = tokio::sync::oneshot::channel();
         handle.send(RoomCmd::Api(cmd(&handle, reply))).await.map_err(|_| Status::unavailable("The room is closing"))?;
         answer.await.map_err(|_| Status::internal("The room did not answer"))
@@ -191,9 +197,13 @@ impl RoomApi for Api {
         let r = request.into_inner();
         // Nobody there: nothing to do, the room is not brought up for it.
         if let Some(room) = self.state.rooms.get(&r.room) {
-            let _ = room
-                .send(RoomCmd::Event { sender: None, name: r.name, data: r.data, targets: r.target_user_ids })
-                .await;
+            Self::ask_room(room, |_, reply| RoomApiCmd::Broadcast {
+                name: r.name,
+                data: r.data,
+                targets: r.target_user_ids,
+                reply,
+            })
+            .await?;
         }
         Ok(Response::new(()))
     }

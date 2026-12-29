@@ -140,7 +140,7 @@ impl RoomActor {
         session.push(wire::answer(query_id, pb::answer_message::Answer::SendEventAnswer(pb::SendEventAnswer {})));
     }
 
-    fn dispatch_event(
+    pub(super) fn dispatch_event(
         &mut self,
         sender: Option<UserId>,
         name: String,
