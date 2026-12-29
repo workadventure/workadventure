@@ -792,3 +792,25 @@ train de s'arrêter. Une fois sur deux : arrêt du TS, pas un défaut Rust. Ni r
 | avant | 54,5 | 261,6 | 37,7 | 193,7 |
 | après | 48,0 | 236,2 | 34,2 | 171,4 |
 | écart | −12 % | −10 % | −9 % | −12 % |
+
+## 2026-12-28 — Storage, login and movement regressions
+
+Compared with upstream/master `4db52edbb`. Each regression failed against the
+previous implementation before the corresponding fix.
+
+- `0eb4b80df` protects attachment replacements from a delayed editor save.
+  Checking authenticated PUT, copy and ZIP requests caught a path that the
+  direct editor upload test missed. The test also checks that an unrelated
+  deletion still completes.
+- `5c1a88a9d` accepts trailing slashes for anonymous login and profile lookup.
+  The test disables redirects and compares the user's UUID across both calls.
+- `903d7b6a6` requires a viewport before admitting a move. Two WebSocket clients
+  verify that an incomplete position update cannot start a conversation.
+
+Remote Linux checks at `903d7b6a6` used Rust 1.94.1. The all-target build,
+`cargo fmt --all --check` and locked all-target Clippy with warnings denied passed.
+`cargo test --locked --no-fail-fast` passed 902 tests. All 26 service tests
+excluded from the default run passed separately using the same binaries with
+disposable Redis 7, LiveKit 1.13.11 and Synapse 1.140.0 on an isolated network.
+This run covered Rust clients and servers. It did not exercise production SaaS,
+mixed TypeScript peers or the browser suite.

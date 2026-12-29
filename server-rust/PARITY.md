@@ -329,6 +329,11 @@ using fixed messages. The loopback Sentry test checks that invalid sessions,
 refusals and upstream failures retain their HTTP response without including
 tokens, room URLs or provider diagnostics in the event.
 
+`POST /anonymLogin/` and `GET /me/` accept a trailing slash as Express does.
+`guest_login_and_profile_accept_trailing_slashes_without_redirects` follows
+the guest token through both routes and checks the UUID without redirects.
+Room URLs and static asset paths keep their original spelling.
+
 Profile redirects support root-relative paths for the profile provider and Admin fallback.
 They retain existing parameters and fragments. With external Admin, an empty `authToken`
 on `/map` returns 401 so the browser can clear it. An omitted token allows anonymous lookup.
@@ -352,6 +357,10 @@ and the TypeScript `SocketManagerSetPlayerDetails` suite exercise that sequence.
 
 Room snapshots include the Matrix ID from the WebSocket handshake on first sight and on
 viewport re-entry. The movement test clears the first message before checking the second.
+Movement requires both a position and a viewport. The server discards incomplete
+frames before rate limiting. `two_players_see_each_other_move_and_form_a_bubble`
+checks that a stopped position without a viewport cannot start a conversation
+and that subsequent complete movements still form a bubble.
 
 | Message | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
