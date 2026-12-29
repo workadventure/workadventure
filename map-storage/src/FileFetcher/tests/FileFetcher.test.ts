@@ -19,6 +19,7 @@ vi.mock("../../fileSystem", () => ({
     },
 }));
 
+import type { WAMFileFormat } from "@workadventure/map-editor";
 import express from "express";
 import { SignJWT } from "jose";
 import { fileSystem } from "../../fileSystem";
@@ -51,7 +52,7 @@ function wamLinking(link: string): string {
 
 /** The same map, whose area only lets a tag read its file, with an entity opening another link. */
 function wamRestricting(areaLink: string, entityLink: string): string {
-    const wam = JSON.parse(wamLinking(areaLink));
+    const wam = JSON.parse(wamLinking(areaLink)) as WAMFileFormat;
     wam.areas[0].properties.push({
         id: "rights",
         type: "restrictedRightsPropertyData",
@@ -62,7 +63,7 @@ function wamRestricting(areaLink: string, entityLink: string): string {
         x: 0,
         y: 0,
         prefabRef: { id: "desk", collectionName: "basic" },
-        properties: [{ id: "own", type: "openFile", link: entityLink, name: "own.pdf" }],
+        properties: [{ id: "own", type: "openFile", link: entityLink, name: "own.pdf", newTab: false, hideUrl: false }],
     };
     return JSON.stringify(wam);
 }

@@ -9,7 +9,7 @@ import { fileSystem } from "../fileSystem";
 import { uploadedFile, uploadPath } from "../Upload/AttachmentReferences";
 import type { LoadedMaps } from "../Upload/MatrixRoomReferences";
 import { CustomFileService } from "./CustomFileService";
-import { decodeStoragePath, mapPathUsingDomain, mapPathUsingDomainWithPrefix } from "./PathMapper";
+import { decodeServedPath, mapPathUsingDomain, mapPathUsingDomainWithPrefix } from "./PathMapper";
 
 type Access = "attach" | "replace";
 type FileProperty = Parameters<typeof uploadedFile>[0];
@@ -124,7 +124,7 @@ export class FileRights {
         const link = uploadedFile(property)?.link;
         if (!link) return undefined;
         try {
-            const pathname = decodeStoragePath(new URL(link, this.mapUrl).pathname);
+            const pathname = decodeServedPath(new URL(link, this.mapUrl).pathname);
             const key = mapPathUsingDomainWithPrefix(pathname, this.mapUrl.hostname);
             return path.posix.normalize(key).replace(/^\/+|\/+$/g, "");
         } catch {
