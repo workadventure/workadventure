@@ -294,11 +294,25 @@ async fn bounded_send(sink: &mut Option<WsSink>, message: Message, send_timeout:
     }
 }
 
-async fn send_frame(session: &Session, sink: &mut Option<WsSink>, frame: Bytes, send_timeout: Duration) {
-    match bounded_send(sink, Message::Binary(frame), send_timeout).await {
-        SendOutcome::Sent => METRICS.ws_frames_sent.inc(),
-        SendOutcome::Failed => {}
-        SendOutcome::TimedOut => session.end(),
+/// The transport the writer currently writes to.
+struct Transport {
+    sink: Option<WsSink>,
+    /// The last write timed out: the network is gone, but the client may come back.
+    stalled: bool,
+    send_timeout: Duration,
+}
+
+impl Transport {
+    async fn send(&mut self, message: Message) -> SendOutcome {
+        let outcome = bounded_send(&mut self.sink, message, self.send_timeout).await;
+        self.stalled |= outcome == SendOutcome::TimedOut;
+        outcome
+    }
+
+    async fn send_frame(&mut self, frame: Bytes) {
+        if self.send(Message::Binary(frame)).await == SendOutcome::Sent {
+            METRICS.ws_frames_sent.inc();
+        }
     }
 }
 
@@ -310,7 +324,7 @@ fn spawn_close(sink: WsSink, code: u16, reason: &'static str, send_timeout: Dura
 }
 
 async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiver<WriterCmd>, timing: WriterTiming) {
-    let mut sink = Some(first);
+    let mut transport = Transport { sink: Some(first), stalled: false, send_timeout: timing.send_timeout };
     let mut nonce: u32 = 0;
     let mut store = ResumeStore::new(session.resume_limits, session.resume_budget.clone());
     let mut ws_ping = tokio::time::interval_at(Instant::now() + timing.ws_ping_every, timing.ws_ping_every);
@@ -322,6 +336,15 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
     let mut retention_deadline: Option<Instant> = None;
     let mut displaced = false;
     let closed = loop {
+        if std::mem::take(&mut transport.stalled) {
+            // The transport is as good as closed. A new generation releases its reader, whose late report is then
+            // ignored, and the retention starts now.
+            session.generation.send_modify(|generation| *generation += 1);
+            retention_deadline = session.retention_deadline(Disconnect::Closed(None));
+            if displaced || retention_deadline.is_none() {
+                session.end();
+            }
+        }
         if retention_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             session.end();
         }
@@ -370,7 +393,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                             retention_deadline = None;
                             session.generation.send_modify(|generation| *generation += 1);
                             let generation = *session.generation.borrow();
-                            if let Some(previous) = sink.replace(new) {
+                            if let Some(previous) = transport.sink.replace(new) {
                                 spawn_close(
                                     previous,
                                     1008,
@@ -381,12 +404,12 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                             let _ = reply.send(Some(generation));
                             let missed: Vec<Bytes> = store.after(last_received).cloned().collect();
                             for frame in missed {
-                                send_frame(&session, &mut sink, frame, timing.send_timeout).await;
+                                transport.send_frame(frame).await;
                             }
                         }
                         WriterCmd::Detach { generation, reason } => {
                             if *session.generation.borrow() == generation {
-                                if let Some(mut old) = sink.take() {
+                                if let Some(mut old) = transport.sink.take() {
                                     match reason {
                                         Disconnect::InvalidPayload => {
                                             spawn_close(old, 1003, "Invalid message format", timing.send_timeout);
@@ -411,11 +434,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                     continue;
                 }
                 _ = ws_ping.tick() => {
-                    if bounded_send(&mut sink, Message::Ping(Bytes::new()), timing.send_timeout).await
-                        == SendOutcome::TimedOut
-                    {
-                        session.end();
-                    }
+                    transport.send(Message::Ping(Bytes::new())).await;
                     continue;
                 }
                 _ = app_ping.tick() => {
@@ -442,12 +461,12 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                         nonce += 1;
                         let env = wire::batch_envelope(nonce, &entries);
                         store.add(nonce, env.clone(), std::time::Instant::now());
-                        send_frame(&session, &mut sink, env, timing.send_timeout).await;
+                        transport.send_frame(env).await;
                     }
                     nonce += 1;
                     let env = wire::envelope(nonce, &body);
                     store.add(nonce, env.clone(), std::time::Instant::now());
-                    send_frame(&session, &mut sink, env, timing.send_timeout).await;
+                    transport.send_frame(env).await;
                 }
             }
         }
@@ -457,7 +476,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
             nonce += 1;
             let env = wire::batch_envelope(nonce, &entries);
             store.add(nonce, env.clone(), std::time::Instant::now());
-            send_frame(&session, &mut sink, env, timing.send_timeout).await;
+            transport.send_frame(env).await;
         }
         if let Some(reason) = drained.closed {
             break reason;
@@ -473,13 +492,12 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
         METRICS.slow_consumers.inc();
         tracing::warn!(user = %session.info.user_uuid, "closing a slow consumer");
     }
-    if let Some(s) = sink {
-        let mut closing = Some(s);
+    if transport.sink.is_some() {
         let reason = match closed {
             CloseReason::Replaced => "Back lost: A new connection from the same browser tab replaced this connection.",
             CloseReason::Ended | CloseReason::SlowConsumer => "Session ended",
         };
-        let _ = bounded_send(&mut closing, close(CLOSE_SESSION_DESTROYED, reason), timing.send_timeout).await;
+        transport.send(close(CLOSE_SESSION_DESTROYED, reason)).await;
     }
     session.ended.send_replace(true);
 }
@@ -599,31 +617,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stuck_frame_send_ends_the_session() {
-        let outboxes = Arc::new(Budget::new(usize::MAX));
-        let resume_budget = Arc::new(Budget::new(usize::MAX));
-        let (writer, _) = mpsc::channel(1);
-        let (inbox, _) = mpsc::channel(1);
-        let (ended, _) = watch::channel(false);
-        let session = Session {
-            info: SessionInfo::default(),
-            outbox: Outbox::new(Limits::default(), outboxes, BatchTiming::DEFAULT),
-            user_id: OnceLock::new(),
-            bbb_participant_id: OnceLock::new(),
-            joined_at: OnceLock::new(),
-            joined: Default::default(),
-            last_client_nonce: AtomicU32::new(0),
-            generation: watch::Sender::new(0),
-            writer,
-            inbox,
-            ended,
-            idle_timer: Duration::from_secs(120),
-            resume_limits: ResumeLimits { retention: Duration::ZERO, max_frames: None, max_bytes: None },
-            resume_budget,
-        };
-        let mut sink = Some(Box::new(StuckSink) as WsSink);
-        send_frame(&session, &mut sink, Bytes::from_static(b"frame"), Duration::from_millis(5)).await;
-        assert!(sink.is_none());
+    async fn a_stuck_frame_send_ends_a_session_without_retention() {
+        let (mut session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
+        let config = Arc::get_mut(&mut session).unwrap();
+        config.info.connection_id = Some("unretained".into());
+        config.resume_limits.retention = Duration::ZERO;
+        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        session.push(Frame::Direct(Bytes::from_static(b"frame")));
+        timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
         assert!(session.outbox.is_closed());
     }
 
