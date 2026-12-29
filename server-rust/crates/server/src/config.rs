@@ -741,11 +741,7 @@ impl Config {
             room_api_port: env.number("ROOM_API_PORT", 50051),
             grpc_max_message_size: env.number("GRPC_MAX_MESSAGE_SIZE", 20 * 1024 * 1024),
             grpc_bind_host,
-            moderation: crate::moderation_peers::Settings::parse(
-                env.str("SERVER_MODERATION_TOKEN"),
-                env.str("SERVER_MODERATION_PEERS"),
-            )
-            .unwrap_or_else(|error| {
+            moderation: crate::moderation_peers::Settings::load(&env).unwrap_or_else(|error| {
                 env.errors.push(error.into());
                 None
             }),

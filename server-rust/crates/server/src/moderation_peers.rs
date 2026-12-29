@@ -1,6 +1,8 @@
 //! Trusted, directly addressed replicas. An inbound RPC only inspects local rooms.
 //! A partial answer must never authorize a ban by IP.
 
+use std::collections::BTreeSet;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use tonic::metadata::{Ascii, MetadataValue};
@@ -11,6 +13,7 @@ use wa_proto::messages::room_manager_server::{RoomManager, RoomManagerServer};
 use wa_proto::messages::{WorldUser, WorldUsersAnswer, WorldUsersQuery};
 
 use crate::AppState;
+use crate::config::Env;
 use crate::room_actor::RoomCmd;
 
 const DEADLINE: Duration = Duration::from_secs(1);
@@ -20,10 +23,70 @@ const TOKEN: &str = "authorization";
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
     peers: Vec<Endpoint>,
+    discovery: Option<Discovery>,
+    port: u16,
+}
+
+#[derive(Clone)]
+struct Discovery {
+    service: String,
+    local: IpAddr,
+    replicas: usize,
+}
+
+impl Discovery {
+    fn members(&self, addresses: impl Iterator<Item = SocketAddr>) -> Option<Vec<Endpoint>> {
+        // The downward API gives the primary address. Do not count dual-stack pods twice.
+        let mut pods: BTreeSet<_> = addresses.filter(|addr| addr.is_ipv4() == self.local.is_ipv4()).collect();
+        if pods.len() != self.replicas || !pods.iter().any(|addr| addr.ip() == self.local) {
+            return None;
+        }
+        pods.retain(|addr| addr.ip() != self.local);
+        pods.into_iter().map(|addr| Endpoint::from_shared(format!("http://{addr}")).ok()).collect()
+    }
 }
 
 impl Settings {
-    pub(crate) fn parse(token: Option<String>, peers: Option<String>) -> Result<Option<Self>, &'static str> {
+    pub(crate) fn load(env: &Env) -> Result<Option<Self>, &'static str> {
+        let service = env.str("SERVER_MODERATION_SERVICE");
+        let local = env.str("SERVER_MODERATION_POD_IP");
+        let replicas = env.str("SERVER_MODERATION_REPLICAS");
+        let mut settings = Self::parse(env.str("SERVER_MODERATION_TOKEN"), env.str("SERVER_MODERATION_PEERS"))?;
+        if let Some(settings) = settings.as_mut()
+            && let Some(port) = env.str("SERVER_MODERATION_PORT")
+        {
+            settings.port = port.parse().ok().filter(|p| *p > 0).ok_or("Invalid SERVER_MODERATION_PORT")?;
+        }
+        match (service, local, replicas) {
+            (None, None, None) => {}
+            (Some(service), Some(local), Some(replicas)) => {
+                let settings = settings.as_mut().ok_or("SERVER_MODERATION_SERVICE requires SERVER_MODERATION_TOKEN")?;
+                if !settings.peers.is_empty() {
+                    return Err("SERVER_MODERATION_SERVICE and SERVER_MODERATION_PEERS are mutually exclusive");
+                }
+                if !service.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')) {
+                    return Err("Invalid SERVER_MODERATION_SERVICE");
+                }
+                let local = local.parse().map_err(|_| "Invalid SERVER_MODERATION_POD_IP")?;
+                let replicas = replicas.parse().ok().filter(|n| *n > 0).ok_or("Invalid SERVER_MODERATION_REPLICAS")?;
+                settings.discovery = Some(Discovery { service, local, replicas });
+            }
+            _ => {
+                return Err(
+                    "Set SERVER_MODERATION_SERVICE, SERVER_MODERATION_POD_IP and SERVER_MODERATION_REPLICAS together",
+                );
+            }
+        }
+        Ok(settings)
+    }
+
+    async fn endpoints(&self) -> Option<Vec<Endpoint>> {
+        let Some(discovery) = &self.discovery else { return Some(self.peers.clone()) };
+        let addresses = tokio::net::lookup_host((discovery.service.as_str(), self.port)).await.ok()?;
+        discovery.members(addresses)
+    }
+
+    fn parse(token: Option<String>, peers: Option<String>) -> Result<Option<Self>, &'static str> {
         let Some(token) = token else {
             return if peers.is_some() {
                 Err("SERVER_MODERATION_PEERS requires SERVER_MODERATION_TOKEN")
@@ -51,10 +114,10 @@ impl Settings {
                 endpoints.push(endpoint);
             }
         }
-        Ok(Some(Self { token, peers: endpoints }))
+        Ok(Some(Self { token, peers: endpoints, discovery: None, port: 50053 }))
     }
 
-    pub(crate) fn service(&self, state: AppState) -> RoomManagerServer<Peer> {
+    fn service(&self, state: AppState) -> RoomManagerServer<Peer> {
         let limit = state.config.grpc_max_message_size;
         RoomManagerServer::new(Peer { state, token: self.token.clone() })
             .max_decoding_message_size(limit)
@@ -72,7 +135,16 @@ impl Settings {
     }
 }
 
-pub(crate) struct Peer {
+/// Keep player addresses off the Room API listener, which may have a public ingress.
+pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
+    let settings = state.config.moderation.as_ref()?;
+    let host =
+        settings.discovery.as_ref().map(|d| d.local.to_string()).unwrap_or_else(|| state.config.grpc_bind_host.clone());
+    let routes = tonic::service::Routes::new(settings.service(state.clone())).into_axum_router();
+    Some(((host, settings.port), routes))
+}
+
+struct Peer {
     state: AppState,
     token: MetadataValue<Ascii>,
 }
@@ -125,8 +197,8 @@ pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> 
     }
     tokio::time::timeout(DEADLINE, async {
         let Some(settings) = &app.config.moderation else { return local_users(app, world).await };
-        let peers = settings
-            .peers
+        let endpoints = settings.endpoints().await?;
+        let peers = endpoints
             .iter()
             .map(|peer| async { settings.query(peer, world, app.config.grpc_max_message_size).await.ok_or(()) });
         let (mut users, replies) = tokio::try_join!(
@@ -157,6 +229,43 @@ mod tests {
         assert_eq!(configure("peer:42, [::1]:50051").unwrap().unwrap().peers.len(), 2);
     }
 
+    #[test]
+    fn discovery_requires_self_and_every_expected_pod_in_the_primary_family() {
+        let discovery = Discovery { service: "test".into(), local: "10.0.0.1".parse().unwrap(), replicas: 2 };
+        let resolve =
+            |ips: &[&str]| discovery.members(ips.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 50053)));
+        for ips in [&[][..], &["10.0.0.1"], &["10.0.0.2", "10.0.0.3"], &["10.0.0.1", "10.0.0.2", "10.0.0.3"]] {
+            assert!(resolve(ips).is_none());
+        }
+        let peers = resolve(&["10.0.0.2", "::1", "10.0.0.1", "10.0.0.2"]).unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].uri().authority().unwrap(), "10.0.0.2:50053");
+    }
+
+    #[tokio::test]
+    async fn service_discovery_uses_the_private_port_and_rejects_partial_settings() {
+        let mut vars = std::collections::HashMap::from([
+            ("SERVER_MODERATION_TOKEN".to_string(), "fixture".to_string()),
+            ("SERVER_MODERATION_SERVICE".into(), "localhost".into()),
+            ("SERVER_MODERATION_PORT".into(), "51000".into()),
+            ("SERVER_MODERATION_POD_IP".into(), "127.0.0.1".into()),
+            ("SERVER_MODERATION_REPLICAS".into(), "1".into()),
+        ]);
+        let load = |vars| Settings::load(&Env::new(vars));
+        let settings = load(vars.clone()).unwrap().unwrap();
+        assert_eq!(settings.port, 51000);
+        assert!(settings.endpoints().await.unwrap().is_empty());
+        for key in vars.keys().filter(|key| *key != "SERVER_MODERATION_PORT") {
+            let mut partial = vars.clone();
+            partial.remove(key);
+            assert!(load(partial).is_err());
+        }
+        vars.insert("SERVER_MODERATION_REPLICAS".into(), "2".into());
+        assert!(load(vars.clone()).unwrap().unwrap().endpoints().await.is_none());
+        vars.insert("SERVER_MODERATION_PEERS".into(), "peer:50053".into());
+        assert!(load(vars).is_err());
+    }
+
     fn server(token: &str, peers: &str) -> AppState {
         let env = crate::config::Env::new(
             [
@@ -181,15 +290,15 @@ mod tests {
     #[tokio::test]
     async fn a_room_api_key_cannot_read_moderation_data_and_missing_peers_invalidate_the_snapshot() {
         let peer = server("fixture-peer", "");
-        let address = serve(crate::room_api::routes(&peer).unwrap()).await;
+        let address = serve(listener(&peer).unwrap().1).await;
         let channel = Endpoint::from_shared(format!("http://{address}")).unwrap().connect().await.unwrap();
         let mut client = RoomManagerClient::new(channel);
         let world = "https://play.test/team";
         let mut request = Request::new(WorldUsersQuery { world: world.into() });
         request.metadata_mut().insert("x-api-key", "room-only".parse().unwrap());
         assert_eq!(client.get_world_users(request).await.unwrap_err().code(), tonic::Code::Unauthenticated);
-        let disabled = server("", "");
-        let disabled_address = serve(crate::room_api::routes(&disabled).unwrap()).await;
+        assert!(listener(&server("", "")).is_none());
+        let disabled_address = serve(crate::room_api::routes(&peer).unwrap()).await;
         let app = server("fixture-peer", &format!("{address},{disabled_address}"));
         assert!(world_users(&app, world).await.is_none());
         let app = server("fixture-peer", &address);

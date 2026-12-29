@@ -140,6 +140,12 @@ async fn serve(config: Config) {
         listen(&mut servers, &state, grpc, app);
     }
 
+    if let Some((addr, app)) = wa_server::moderation_peers::listener(&state) {
+        let grpc = tokio::net::TcpListener::bind(addr).await.expect("bind SERVER_MODERATION_PORT");
+        tracing::info!(addr = %grpc.local_addr().expect("moderation listener address"), "moderation RPC listening");
+        listen(&mut servers, &state, grpc, app);
+    }
+
     if state.config.ws_port != 0 && state.config.ws_port != state.config.http_port {
         let addr = SocketAddr::from(([0, 0, 0, 0], state.config.ws_port));
         let ws = tokio::net::TcpListener::bind(addr).await.expect("bind PUSHER_WS_PORT");

@@ -1850,7 +1850,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         state
     };
     let peer = replica("");
-    let endpoint = serve(wa_server::room_api::routes(&peer).unwrap()).await;
+    let endpoint = serve(wa_server::moderation_peers::listener(&peer).unwrap().1).await;
     let state = replica(endpoint.strip_prefix("http://").unwrap());
     let proxy = |state: &AppState, address: &'static str| {
         router(state.clone()).layer(axum::middleware::map_request(

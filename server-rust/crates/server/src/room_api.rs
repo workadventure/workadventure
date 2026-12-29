@@ -22,19 +22,8 @@ pub fn enabled(state: &AppState) -> bool {
     ["ADMIN_API_URL", "ROOM_API_SECRET_KEY"].iter().any(|k| state.config.raw.get(*k).is_some_and(|v| !v.is_empty()))
 }
 
-/// The internal moderation RPC uses its own credential, independent of Room API keys.
 pub fn routes(state: &AppState) -> Option<axum::Router> {
-    let mut routes = tonic::service::Routes::builder();
-    let room_api = enabled(state);
-    if room_api {
-        routes.add_service(service(state.clone()));
-    }
-    if let Some(settings) = &state.config.moderation {
-        routes.add_service(settings.service(state.clone()));
-    } else if !room_api {
-        return None;
-    }
-    Some(routes.routes().into_axum_router())
+    enabled(state).then(|| tonic::service::Routes::new(service(state.clone())).into_axum_router())
 }
 
 pub fn service(state: AppState) -> RoomApiServer<Api> {
