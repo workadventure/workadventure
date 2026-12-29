@@ -232,6 +232,8 @@ fn shared_text_limits_count_utf16_units_and_do_not_split_emoji() {
     assert!(s.state().polls[&id].end.is_none());
     query(&mut s, &mut r, "a", close(250)).unwrap();
     query(&mut s, &mut r, "a", StateQuery::AskQuestion("😀".repeat(250))).unwrap();
+    let question = s.state().questions.values().next().unwrap();
+    assert_eq!(question.sender_name.as_ref().unwrap().as_str(), "a".repeat(255));
 }
 
 #[test]

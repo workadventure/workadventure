@@ -16,6 +16,17 @@ export function voterIdOf(user: SpaceUser): string {
     return user.uuid || user.spaceUserId;
 }
 
+/** Apply the schema's UTF-16 limit without cutting a code point in half. */
+export function senderNameOf(user: SpaceUser, limit: number): string {
+    if (user.name.length <= limit) return user.name;
+    let end = 0;
+    for (const character of user.name) {
+        if (end + character.length > limit) break;
+        end += character.length;
+    }
+    return user.name.slice(0, end);
+}
+
 export function isAdmin(user: SpaceUser): boolean {
     return user.tags.includes("admin");
 }
