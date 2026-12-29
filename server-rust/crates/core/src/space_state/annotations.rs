@@ -1,6 +1,5 @@
 //! ScreenAnnotationManager and the bounds in shared-utils/SpaceState/SpaceState.ts.
-use std::collections::BTreeMap;
-
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Ctx, SpaceState};
@@ -42,16 +41,14 @@ pub struct StoredAnnotation {
     pub element: ScreenAnnotationElement,
     pub author_user_id: String,
     pub at: i64,
-    /// Break timestamp ties in insertion order, as a stable sort of Object.keys does.
-    #[serde(skip)]
-    order: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenAnnotation {
     pub others_allowed: bool,
-    pub elements: BTreeMap<String, StoredAnnotation>,
+    /// Viewers paint strokes in insertion order, including after joining mid-share.
+    pub elements: IndexMap<String, StoredAnnotation>,
 }
 
 impl ScreenAnnotation {
@@ -59,7 +56,7 @@ impl ScreenAnnotation {
         if sender != target && self.elements.get(id).is_some_and(|e| e.author_user_id != sender) {
             return Err("Only the author or the user sharing the screen can erase an annotation".into());
         }
-        self.elements.remove(id);
+        self.elements.shift_remove(id);
         Ok(())
     }
 }
@@ -85,15 +82,12 @@ pub(super) fn upsert(
     if sender.is_empty() || !element.valid() {
         return Err("Invalid screen annotation element".into());
     }
-    let (at, order) = match previous {
-        Some(e) => (e.at, e.order),
-        None => (ctx.now, screen.elements.values().map(|e| e.order).max().unwrap_or(0) + 1),
-    };
-    screen.elements.insert(element.id.clone(), StoredAnnotation { element, author_user_id: sender.clone(), at, order });
+    let at = previous.map_or(ctx.now, |e| e.at);
+    screen.elements.insert(element.id.clone(), StoredAnnotation { element, author_user_id: sender.clone(), at });
     if screen.elements.len() > MAX_ELEMENTS
-        && let Some((oldest, _)) = screen.elements.iter().min_by_key(|(_, e)| (e.at, e.order))
+        && let Some((oldest, _)) = screen.elements.values().enumerate().min_by_key(|(_, e)| e.at)
     {
-        screen.elements.remove(&oldest.clone());
+        screen.elements.shift_remove_index(oldest);
     }
     Ok(())
 }

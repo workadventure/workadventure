@@ -1382,7 +1382,7 @@ async fn space_relays_transient_screen_events_but_persists_only_authorized_annot
     );
     let upsert = Q::UpsertScreenAnnotation(pb::UpsertScreenAnnotationQuery {
         target_user_id: target.clone(),
-        element: Some(stroke),
+        element: Some(stroke.clone()),
     });
     let q = bob.query(state_query("hall", upsert.clone())).await.unwrap();
     assert!(matches!(ib.expect(WAIT, answer_to(q)).await.unwrap(), Answer::Error(_)));
@@ -1397,11 +1397,25 @@ async fn space_relays_transient_screen_events_but_persists_only_authorized_annot
     assert_eq!(patch[0]["value"]["authorUserId"], bob.space_user_id());
     assert_eq!(patch[0]["value"]["points"][0]["x"], 0.25);
 
+    // A late viewer paints in object-key order, including when IDs sort opposite to the drawing order.
+    let overlay = Q::UpsertScreenAnnotation(pb::UpsertScreenAnnotationQuery {
+        target_user_id: target.clone(),
+        element: Some(pb::ScreenAnnotationElement { id: "overlay".into(), color: "#0000ff".into(), ..stroke }),
+    });
+    let q = alice.query(state_query("hall", overlay)).await.unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    let (mut carol, mut ic) = bot(&server, room, "Carol", 4000, 4000).await;
+    let q = carol.join_space("hall", &MEDIA).await.unwrap();
+    assert!(matches!(ic.expect(WAIT, answer_to(q)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    let snapshot = ic.expect(WAIT, state_patch).await.unwrap();
+    let elements = snapshot[0]["value"]["annotations"][&target]["elements"].as_object().unwrap();
+    assert_eq!(elements.keys().collect::<Vec<_>>(), ["stroke", "overlay"]);
+
     let clear = Q::ClearScreenAnnotations(pb::ClearScreenAnnotationsQuery {});
     let q = alice.query(state_query("hall", clear)).await.unwrap();
     assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
     let deletion = ib.expect(WAIT, |m| state_patch(m).filter(|patch| patch[0]["op"] == "remove")).await.unwrap();
-    assert_eq!(deletion[0]["path"], patch[0]["path"]);
+    assert!(deletion.as_array().unwrap().iter().any(|op| op["path"] == patch[0]["path"]));
 }
 
 #[tokio::test]
