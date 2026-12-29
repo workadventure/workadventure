@@ -510,6 +510,7 @@
         class="flex flex-col p-0 first:pt-0 pt-8 m-0"
         bind:this={microphoneSettingsSection}
         data-testid="microphone-settings-section"
+        data-noise-suppression-status={$noiseSuppressionStateStore.status}
     >
         <div class="bg-contrast font-bold text-lg p-4 flex items-center">
             <div class="me-4 opacity-50"><IconMicrophoneOn /></div>

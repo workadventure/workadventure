@@ -9,12 +9,6 @@ test.describe("Noise suppression @nomobile @nowebkit", () => {
         if (browserName === "webkit" || isMobile(page)) {
             test.skip();
         }
-        if (browserName === "firefox") {
-            test.fixme(
-                true,
-                "Firefox rejects connecting the microphone stream to the 16 kHz noise suppression AudioContext.",
-            );
-        }
     });
 
     test("should enable custom noise suppression without staying stuck loading or showing an error", async ({
@@ -24,27 +18,20 @@ test.describe("Noise suppression @nomobile @nowebkit", () => {
             browser,
             "User1",
             publicTestMapUrl("tests/E2E/empty.json", "noise-suppression"),
+            {
+                pageCreatedHook: (page) =>
+                    page.addInitScript(() => {
+                        if (window.origin === "null") return;
+                        localStorage.setItem("noiseSuppressionEnabled", "false");
+                        localStorage.setItem("noiseSuppressionProvider", "workadventure");
+                    }),
+            },
         );
 
-        await page.evaluate(() => {
-            localStorage.setItem("noiseSuppressionEnabled", "false");
-            localStorage.setItem("noiseSuppressionProvider", "workadventure");
-            localStorage.setItem("tutorialDone", "true");
-        });
-        await page.reload();
-        await page.addStyleTag({
-            content: `
-                [data-testid="onboarding-modal"] {
-                    display: none !important;
-                    pointer-events: none !important;
-                }
-            `,
-        });
-        await Menu.waitForMapLoad(page, 120_000);
-
+        await Menu.turnOnMicrophone(page);
         await Menu.openMediaSettings(page);
 
-        await page.getByTestId("microphone-settings-button").click({ force: true });
+        await page.getByTestId("microphone-settings-button").click();
         await expect(page.getByTestId("microphone-settings-section")).toBeVisible();
 
         await page.locator("#noise-suppression-settings-toggle").evaluate((input: HTMLInputElement) => input.click());
@@ -56,7 +43,10 @@ test.describe("Noise suppression @nomobile @nowebkit", () => {
         await expect(page.locator("#noise-suppression-provider-workadventure")).toBeChecked();
 
         const noiseSuppressionPanel = page.getByTestId("microphone-settings-section");
-        await expect(noiseSuppressionPanel.getByTestId("noise-suppression-loading")).toBeHidden({ timeout: 30_000 });
+        await expect(noiseSuppressionPanel).toHaveAttribute("data-noise-suppression-status", "ready", {
+            timeout: 30_000,
+        });
+        await expect(noiseSuppressionPanel.getByTestId("noise-suppression-loading")).toBeHidden();
         await expect(noiseSuppressionPanel.getByTestId("noise-suppression-error")).toBeHidden();
     });
 });
