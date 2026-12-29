@@ -4,12 +4,10 @@ import fs from "fs";
 import path from "node:path";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import swaggerJsdoc from "swagger-jsdoc";
+import { pusherOpenApi } from "../../play/src/pusher/services/PusherOpenApi";
 import SwaggerGenerator from "../../play/src/pusher/services/SwaggerGenerator";
 
-const pusher = swaggerJsdoc({
-    swaggerDefinition: { openapi: "3.0.0", info: { title: "WorkAdventure Pusher", version: "1.0.0" } },
-    apis: ["./src/pusher/controllers/*.ts"],
-});
+const pusher = pusherOpenApi();
 const admin = swaggerJsdoc({
     swaggerDefinition: {
         swagger: "2.0",

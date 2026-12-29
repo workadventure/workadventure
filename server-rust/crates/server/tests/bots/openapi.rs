@@ -59,7 +59,32 @@ async fn swagger_ui_and_its_local_assets_require_the_openapi_flag() {
         let spec: serde_json::Value = response.json().await.unwrap();
         assert!(!spec["paths"].as_object().unwrap().is_empty());
         if doc == "pusher" {
-            let post = &spec["paths"]["/message"]["post"];
+            let paths = &spec["paths"];
+            let schemas = &spec["components"]["schemas"];
+            for (method, status) in [("post", "201"), ("patch", "200"), ("delete", "204")] {
+                let operation = &paths["/roomArea"][method];
+                assert!(operation["responses"][status].is_object());
+                assert_eq!(
+                    operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+                    "#/components/schemas/MatrixRoomPropertyData"
+                );
+            }
+            assert_eq!(schemas["MatrixRoomPropertyData"]["properties"]["shouldOpenAutomatically"]["type"], "boolean");
+            for (path, schema) in [
+                ("/save-name", "SaveName"),
+                ("/save-textures", "SaveTextures"),
+                ("/save-companion-texture", "SaveCompanionTexture"),
+            ] {
+                let operation = &paths[path]["post"];
+                assert!(operation["responses"]["204"].is_object());
+                assert_eq!(
+                    operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+                    format!("#/components/schemas/{schema}")
+                );
+                assert!(schemas[schema]["properties"]["roomUrl"].is_object());
+            }
+            assert_eq!(schemas["SaveCompanionTexture"]["properties"]["texture"]["nullable"], true);
+            let post = &paths["/message"]["post"];
             let schema = &post["requestBody"]["content"]["application/json"]["schema"];
             assert_eq!(schema["properties"]["targets"]["items"]["type"], "string");
             assert_eq!(schema["properties"]["type"]["enum"], serde_json::json!(["message", "capacity"]));

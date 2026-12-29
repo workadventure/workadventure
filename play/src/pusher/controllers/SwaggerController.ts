@@ -4,6 +4,7 @@ import swaggerJsdoc from "swagger-jsdoc";
 import { load as cheerioLoad } from "cheerio";
 import Debug from "debug";
 import { ADMIN_URL } from "../enums/EnvironmentVariable";
+import { pusherOpenApi } from "../services/PusherOpenApi";
 import SwaggerGenerator from "../services/SwaggerGenerator";
 import { BaseHttpController } from "./BaseHttpController";
 
@@ -27,18 +28,7 @@ export class SwaggerController extends BaseHttpController {
     routes(): void {
         this.app.get("/openapi/pusher", (req, res) => {
             debug(`SwaggerController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const options = {
-                swaggerDefinition: {
-                    openapi: "3.0.0",
-                    info: {
-                        title: "WorkAdventure Pusher",
-                        version: "1.0.0",
-                    },
-                },
-                apis: ["./src/pusher/controllers/*.ts"],
-            };
-
-            res.json(swaggerJsdoc(options));
+            res.json(pusherOpenApi());
         });
 
         this.app.get("/openapi/admin", (req, res) => {

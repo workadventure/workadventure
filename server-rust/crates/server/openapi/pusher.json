@@ -4,7 +4,181 @@
     "title": "WorkAdventure Pusher",
     "version": "1.0.0"
   },
+  "components": {
+    "schemas": {
+      "MatrixRoomPropertyData": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "buttonLabel": {
+            "type": "string"
+          },
+          "hideButtonLabel": {
+            "type": "boolean"
+          },
+          "resourceUrl": {
+            "type": "string"
+          },
+          "serverData": {
+            "type": "object",
+            "properties": {
+              "matrixRoomId": {
+                "type": "string"
+              }
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "matrixRoomPropertyData"
+            ]
+          },
+          "shouldOpenAutomatically": {
+            "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "shouldOpenAutomatically",
+          "displayName"
+        ]
+      },
+      "SaveName": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "roomUrl"
+        ]
+      },
+      "SaveTextures": {
+        "type": "object",
+        "properties": {
+          "textures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "textures",
+          "roomUrl"
+        ]
+      },
+      "SaveCompanionTexture": {
+        "type": "object",
+        "properties": {
+          "texture": {
+            "type": "string",
+            "nullable": true
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "texture",
+          "roomUrl"
+        ]
+      }
+    }
+  },
   "paths": {
+    "/save-name": {
+      "post": {
+        "description": "Save the user's display name.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
+    "/save-textures": {
+      "post": {
+        "description": "Save the user's character textures.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTextures"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
+    "/save-companion-texture": {
+      "post": {
+        "description": "Save the user's companion texture or clear it with null.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCompanionTexture"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
     "/ping": {
       "get": {
         "description": "Returns a \"pong\" message. This endpoint can be useful to check if the application is alive.",
@@ -76,8 +250,7 @@
     },
     "/roomArea": {
       "post": {
-        "summary": "Create a new Matrix room dedicated to an area",
-        "description": "Create a new Matrix room associated with a specific area.",
+        "summary": "Create a Matrix room for an area",
         "tags": [
           "MatrixRoomArea"
         ],
@@ -93,7 +266,7 @@
         },
         "responses": {
           "201": {
-            "description": "Matrix room created successfully.",
+            "description": "Area property with the new Matrix room ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -103,32 +276,15 @@
             }
           },
           "400": {
-            "description": "Invalid request body.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "Invalid Request Body"
-                }
-              }
-            }
+            "description": "Invalid room property."
           },
           "500": {
-            "description": "Internal Server Error.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "Internal Server Error"
-                }
-              }
-            }
+            "description": "Matrix room creation failed."
           }
         }
       },
       "patch": {
-        "summary": "Update Matrix room name",
-        "description": "Update room name",
+        "summary": "Rename the Matrix room if provisioned",
         "tags": [
           "MatrixRoomArea"
         ],
@@ -144,53 +300,42 @@
         },
         "responses": {
           "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "pong"
-                }
-              }
-            }
+            "description": "Room name updated successfully."
           },
           "400": {
-            "description": "Invalid request body.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "Invalid Request Body"
-                }
-              }
-            }
+            "description": "Invalid room property."
           },
           "500": {
-            "description": "Internal Server Error.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "Internal Server Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "One or more back servers are unreachable",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string",
-                  "example": "ko"
-                }
+            "description": "Matrix room rename failed."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove the Matrix room if provisioned",
+        "tags": [
+          "MatrixRoomArea"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatrixRoomPropertyData"
               }
             }
           }
         },
-        "produces": [
-          "text/plain;charset=UTF-8"
-        ]
+        "responses": {
+          "204": {
+            "description": "Room removed or already unprovisioned."
+          },
+          "400": {
+            "description": "Invalid room property."
+          },
+          "500": {
+            "description": "Matrix room removal failed."
+          }
+        }
       }
     },
     "/map": {
@@ -743,6 +888,5 @@
       }
     }
   },
-  "components": {},
   "tags": []
 }
