@@ -108,12 +108,12 @@ pub enum RoomCmd {
     Move {
         user: UserId,
         position: Position,
-        viewport: Option<Viewport>,
+        viewport: Viewport,
     },
     MoveDenied {
         user: UserId,
         origin: (i32, i32),
-        viewport: Option<Viewport>,
+        viewport: Viewport,
     },
     Viewport {
         user: UserId,
@@ -884,18 +884,14 @@ impl RoomActor {
                 let from = self.room.position_of(user);
                 let mut out = Fanout::new(&mut self.sessions);
                 self.room.move_user(user, position, &mut out);
-                if let Some(v) = viewport {
-                    self.room.set_viewport(user, v, &mut out);
-                }
+                self.room.set_viewport(user, viewport, &mut out);
                 if from.is_some() {
                     out.variables(self.variables.moved(from, self.room.position_of(user)));
                 }
             }
             RoomCmd::MoveDenied { user, origin, viewport } => {
                 self.room.set_viewer_origin(user, origin);
-                if let Some(v) = viewport {
-                    self.room.set_viewport(user, v, &mut Fanout::new(&mut self.sessions));
-                }
+                self.room.set_viewport(user, viewport, &mut Fanout::new(&mut self.sessions));
             }
             RoomCmd::Viewport { user, viewport } => {
                 self.room.set_viewport(user, viewport, &mut Fanout::new(&mut self.sessions));

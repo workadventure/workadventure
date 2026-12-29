@@ -363,9 +363,11 @@ impl Logic {
             | M::ReportPlayerMessage(_)
             | M::UpdateChatIdMessage(_)) => self.moderation(m).await,
             M::UserMovesMessage(moves) => {
-                let (Some(user), Some(position)) = (user, moves.position) else { return };
+                let (Some(user), Some(position), Some(viewport)) = (user, moves.position, moves.viewport) else {
+                    return;
+                };
                 let position = wire::position_from(&position);
-                let viewport = moves.viewport.as_ref().map(wire::viewport_from);
+                let viewport = wire::viewport_from(&viewport);
                 let admission =
                     self.moves.judge_with_cpu(position.moving, crate::redis_store::now_ms(), self.app.cpu.overheated());
                 if let Some(transition) = admission.transition {

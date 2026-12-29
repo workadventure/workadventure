@@ -273,6 +273,25 @@ async fn two_players_see_each_other_move_and_form_a_bubble() {
         .await
         .unwrap();
 
+    // An incomplete move must not place Bob beside Alice or start a conversation.
+    bob.send(pb::client_to_server_message::Message::UserMovesMessage(pb::UserMovesMessage {
+        position: Some(wa_bot::position(120, 100, false)),
+        viewport: None,
+    }))
+    .await
+    .unwrap();
+    bob.move_to(300, 100, false, SCREEN).await.unwrap();
+    ia.expect(WAIT, |m| match m {
+        Incoming::Sub(Sub::UserMovedMessage(u)) if u.user_id == b && u.position.as_ref()?.x == 300 => Some(()),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    assert!(!ia.seen().iter().any(|m| matches!(m, Incoming::Top(Top::JoinSpaceRequestMessage(_)))));
+    assert!(!ia.seen().iter().any(|m| {
+        matches!(m, Incoming::Sub(Sub::UserMovedMessage(u)) if u.user_id == b && u.position.as_ref().is_some_and(|p| p.x == 120))
+    }));
+
     // Bob walks to Alice: she sees him move, both are put in the same bubble.
     bob.move_to(250, 100, true, SCREEN).await.unwrap();
     bob.move_to(130, 100, false, SCREEN).await.unwrap();
