@@ -588,6 +588,14 @@ Writing the default from a player tab leaves Redis untouched so the next map
 refresh can supply a new default. Rust preserves exact JSON integers beyond
 JavaScript's safe integer range.
 
+For equal distances, the last eligible candidate wins. Both servers traverse
+grid columns, then rows, then entries in insertion order. With players at
+(180, 100) and (100, 100), a third player at (140, 100) joins the first
+player's proximity chat. See `equidistant_players_join_the_same_proximity_chat_as_the_typescript_room`.
+A differential run compared the ordered results of 5,000 circle queries in
+TypeScript and Rust after insertions, moves and removals. Both used 64-pixel
+cells and alternating radii of 48 and 64 pixels. Every result matched.
+
 When a leader enters Do Not Disturb, followers stay connected without shifting the bubble
 away from the remaining speakers. If everyone left in the bubble is following someone, the
 center uses all members. A leader leaving or handing leadership to someone else triggers
@@ -1354,8 +1362,16 @@ scheme and port when predicting whether a site can open in an iframe. Ten
 `frame-ancestors` cases in `EmbeddableHeaders.test.ts` and
 `frame_ancestors_checks_the_front_scheme_and_port` matched Chromium 158 with
 intercepted page responses. They cover default and custom ports, wildcard
-ports and subdomains, and HTTP to HTTPS upgrades. A relative `FRONT_URL`
-does not identify the browser origin, so host matching remains unavailable.
+ports and subdomains, and HTTP to HTTPS upgrades. For an empty or relative
+`FRONT_URL`, both servers resolve the front against the session's room URL.
+This assumes the room and browser share an origin, which may differ after
+a cross-origin navigation.
+
+Every policy declaring `frame-ancestors` must allow the front. Both servers
+compare `'self'` and `X-Frame-Options: SAMEORIGIN` against the final page
+after redirects. Six additional Chromium checks covered matching and different
+ports, concurrent policies and the precedence of CSP over X-Frame-Options.
+`SocketManagerEmbeds.test.ts` follows a real redirect between loopback listeners.
 
 The upload endpoint uses the first forwarded protocol, host and path prefix.
 When the proxy omits the prefix, upload discovery and map change notifications
@@ -1604,6 +1620,11 @@ by reordering duplicate properties is refused during a claim.
 
 Personal area claims compare stored and submitted properties with the same defaults as JSON Patch.
 An older desk can be claimed when the editor supplies missing LiveKit options or empty tag lists.
+For visitors without edit rights, a claim or release updates the owner and optional
+area name while retaining the original property order and legacy fields omitted
+by the editor. Dropping a configured tag list or changing a legacy value fails.
+The WebSocket test `a_visitor_claims_a_legacy_desk_and_peers_receive_the_stored_properties`
+checks the owner and lock metadata on the sender, another tab and disk.
 Numeric properties compare by value, so a browser sending `5000` for a stored tooltip duration
 of `5000.0` can claim the desk. Changing the duration, an option or a write tag still fails. Update commands keep the first
 singleton property before calling resource hooks. Adding a copied document or sound to an existing
