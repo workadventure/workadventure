@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use futures_util::StreamExt;
-use futures_util::future::join_all;
-use futures_util::stream::FuturesUnordered;
+mod delivery;
+pub(crate) use delivery::{Targets, announce, relay_ban};
+use wa_proto::messages as pb;
+
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Response, Status};
@@ -20,11 +21,13 @@ use crate::config::Env;
 use crate::room_actor::RoomCmd;
 
 const DEADLINE: Duration = Duration::from_secs(1);
+const ROOM_IDS_ONLY: &str = "wa-room-ids-only";
 const TOKEN: &str = "authorization";
 
 #[derive(Clone)]
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
+    announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
     peers: Vec<Endpoint>,
     discovery: Option<Discovery>,
@@ -63,6 +66,14 @@ impl Settings {
                 return Err("SERVER_MODERATION_BAN_TOKEN must differ from SERVER_MODERATION_TOKEN");
             }
             settings.ban_token = Some(token);
+        }
+        if let Some(value) = env.str("SERVER_ANNOUNCEMENT_TOKEN") {
+            let settings = settings.as_mut().ok_or("SERVER_ANNOUNCEMENT_TOKEN requires SERVER_MODERATION_TOKEN")?;
+            let token = credential(value).ok_or("Invalid SERVER_ANNOUNCEMENT_TOKEN")?;
+            if token == settings.token || Some(&token) == settings.ban_token.as_ref() {
+                return Err("SERVER_ANNOUNCEMENT_TOKEN must differ from moderation credentials");
+            }
+            settings.announcement_token = Some(token);
         }
         if let Some(settings) = settings.as_mut()
             && let Some(port) = env.str("SERVER_MODERATION_PORT")
@@ -122,14 +133,26 @@ impl Settings {
                 endpoints.push(endpoint);
             }
         }
-        Ok(Some(Self { token, ban_token: None, peers: endpoints, discovery: None, port: 50053 }))
+        Ok(Some(Self {
+            token,
+            announcement_token: None,
+            ban_token: None,
+            peers: endpoints,
+            discovery: None,
+            port: 50053,
+        }))
     }
 
     fn service(&self, state: AppState) -> RoomManagerServer<Peer> {
         let limit = state.config.grpc_max_message_size;
-        RoomManagerServer::new(Peer { state, token: self.token.clone(), ban_token: self.ban_token.clone() })
-            .max_decoding_message_size(limit)
-            .max_encoding_message_size(limit)
+        RoomManagerServer::new(Peer {
+            state,
+            announcement_token: self.announcement_token.clone(),
+            token: self.token.clone(),
+            ban_token: self.ban_token.clone(),
+        })
+        .max_decoding_message_size(limit)
+        .max_encoding_message_size(limit)
     }
 
     async fn query(&self, endpoint: &Endpoint, world: &str, limit: usize) -> Option<Vec<WorldUser>> {
@@ -166,42 +189,6 @@ fn authorized<T>(request: &Request<T>, token: &MetadataValue<Ascii>) -> Result<(
         .map_err(|_| Status::unauthenticated("Invalid moderation credential"))
 }
 
-/// Only the originating server records the decision with Admin. Replicas evict matching tabs locally.
-pub(crate) async fn relay_ban(app: &AppState, rooms: &[String], uuid: &str, reason: &str, banned: bool) {
-    let Some(settings) = &app.config.moderation else { return };
-    let Some(token) = &settings.ban_token else { return };
-    let send = async {
-        let endpoints = settings.endpoints().await?;
-        let sends = endpoints.iter().map(|endpoint| async move {
-            let client = connect(endpoint, app.config.grpc_max_message_size).await?;
-            // A slow room must not hold back the other slots until the shared deadline.
-            let mut calls = FuturesUnordered::new();
-            let mut complete = true;
-            for room in rooms {
-                let mut client = client.clone();
-                let message = BanMessage {
-                    recipient_uuid: uuid.into(),
-                    room_id: room.clone(),
-                    message: reason.into(),
-                    r#type: if banned { "banned" } else { "kicked" }.into(),
-                };
-                calls.push(async move { client.ban(authenticated(message, token)).await.is_ok() });
-                if calls.len() == 16 {
-                    complete &= calls.next().await == Some(true);
-                }
-            }
-            while let Some(ok) = calls.next().await {
-                complete &= ok;
-            }
-            complete.then_some(())
-        });
-        join_all(sends).await.into_iter().collect::<Option<()>>()
-    };
-    if tokio::time::timeout(DEADLINE, send).await.ok().flatten().is_none() {
-        tracing::warn!("Could not deliver a moderation action to all replicas");
-    }
-}
-
 /// Keep player addresses off the Room API listener, which may have a public ingress.
 pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
     let settings = state.config.moderation.as_ref()?;
@@ -213,10 +200,31 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
 
 struct Peer {
     state: AppState,
+    announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
     token: MetadataValue<Ascii>,
 }
 
+impl Peer {
+    fn announcement<T>(&self, request: Request<T>) -> Result<T, Status> {
+        let token = self
+            .announcement_token
+            .as_ref()
+            .ok_or_else(|| Status::permission_denied("Remote announcements disabled"))?;
+        authorized(&request, token)?;
+        Ok(request.into_inner())
+    }
+
+    async fn deliver(&self, room_id: &str, command: RoomCmd) -> Result<Response<()>, Status> {
+        if let Some(room) = self.state.rooms.get(room_id) {
+            tokio::time::timeout(DEADLINE, room.send(command))
+                .await
+                .map_err(|_| Status::deadline_exceeded("Room did not respond"))?
+                .map_err(|_| Status::unavailable("Room closed"))?;
+        }
+        Ok(Response::new(()))
+    }
+}
 #[tonic::async_trait]
 impl RoomManager for Peer {
     async fn ban(&self, request: Request<BanMessage>) -> Result<Response<()>, Status> {
@@ -228,14 +236,55 @@ impl RoomManager for Peer {
             "kicked" => false,
             _ => return Err(Status::invalid_argument("Invalid moderation action")),
         };
-        if let Some(room) = self.state.rooms.get(&message.room_id) {
-            let command = RoomCmd::Kick { uuid: message.recipient_uuid, reason: message.message, banned };
-            tokio::time::timeout(DEADLINE, room.send(command))
-                .await
-                .map_err(|_| Status::deadline_exceeded("Room did not respond"))?
-                .map_err(|_| Status::unavailable("Room closed"))?;
+        self.deliver(&message.room_id, RoomCmd::Kick { uuid: message.recipient_uuid, reason: message.message, banned })
+            .await
+    }
+
+    async fn get_rooms(&self, request: Request<()>) -> Result<Response<pb::RoomsList>, Status> {
+        authorized(&request, &self.token)?;
+        // Announcement routing only needs the registry. A busy mailbox must not hide a destination.
+        if request.metadata().get(ROOM_IDS_ONLY).is_some_and(|v| v == "1") {
+            let room_description = self
+                .state
+                .rooms
+                .ready_keys()
+                .into_iter()
+                .map(|room_id| pb::RoomDescription { room_id, ..Default::default() })
+                .collect();
+            return Ok(Response::new(pb::RoomsList { room_description }));
         }
-        Ok(Response::new(()))
+        let rooms = self.state.rooms.ready_matching(|_| true);
+        let deadline = tokio::time::Instant::now() + DEADLINE;
+        let room_description = crate::admin::snapshots(rooms, deadline, |reply| RoomCmd::Describe { reply })
+            .await
+            .into_iter()
+            .map(|(room_id, count)| pb::RoomDescription { room_id, nb_users: i32::try_from(count).unwrap_or(i32::MAX) })
+            .collect();
+        Ok(Response::new(pb::RoomsList { room_description }))
+    }
+
+    async fn send_admin_message_to_room(&self, request: Request<pb::AdminRoomMessage>) -> Result<Response<()>, Status> {
+        let m = self.announcement(request)?;
+        self.deliver(
+            &m.room_id,
+            RoomCmd::AdminMessage(pb::SendUserMessage {
+                message: m.message,
+                r#type: m.r#type,
+                sender_name: m.sender_name,
+                sender_textures: m.sender_textures,
+                broadcast_to_world: m.broadcast_to_world,
+                join_url: m.join_url,
+            }),
+        )
+        .await
+    }
+
+    async fn send_world_full_warning_to_room(
+        &self,
+        request: Request<pb::WorldFullWarningToRoomMessage>,
+    ) -> Result<Response<()>, Status> {
+        let m = self.announcement(request)?;
+        self.deliver(&m.room_id, RoomCmd::WorldFull).await
     }
 
     async fn get_world_users(&self, request: Request<WorldUsersQuery>) -> Result<Response<WorldUsersAnswer>, Status> {
@@ -351,6 +400,73 @@ mod tests {
         assert!(load(vars).is_err());
     }
 
+    #[tokio::test]
+    async fn announcement_writes_require_an_independent_credential() {
+        let mut vars = std::collections::HashMap::from([
+            ("SERVER_MODERATION_TOKEN".to_owned(), "reader".to_owned()),
+            ("SERVER_MODERATION_BAN_TOKEN".into(), "ban".into()),
+        ]);
+        for token in ["reader", "ban", "invalid value"] {
+            vars.insert("SERVER_ANNOUNCEMENT_TOKEN".into(), token.into());
+            assert!(Settings::load(&Env::new(vars.clone())).is_err());
+        }
+        let state = server("reader", "localhost:1234");
+        for (value, expected) in [("", tonic::Code::PermissionDenied), ("announcer", tonic::Code::Unauthenticated)] {
+            vars.insert("SERVER_ANNOUNCEMENT_TOKEN".into(), value.into());
+            let settings = Settings::load(&Env::new(vars.clone())).unwrap().unwrap();
+            let address = serve(tonic::service::Routes::new(settings.service(state.clone())).into_axum_router()).await;
+            let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
+            let mut client = connect(&endpoint, 4096).await.unwrap();
+            for token in ["reader", "ban"] {
+                let token = credential(token.into()).unwrap();
+                assert_eq!(
+                    client
+                        .send_admin_message_to_room(authenticated(pb::AdminRoomMessage::default(), &token))
+                        .await
+                        .unwrap_err()
+                        .code(),
+                    expected
+                );
+                assert_eq!(
+                    client
+                        .send_world_full_warning_to_room(authenticated(
+                            pb::WorldFullWarningToRoomMessage::default(),
+                            &token
+                        ))
+                        .await
+                        .unwrap_err()
+                        .code(),
+                    expected
+                );
+            }
+            assert_eq!(
+                client.get_rooms(authenticated((), &credential("announcer".into()).unwrap())).await.unwrap_err().code(),
+                tonic::Code::Unauthenticated
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_map_routing_does_not_wait_for_room_occupancy() {
+        let mut vars = std::collections::HashMap::from([
+            ("SECRET_KEY".to_owned(), "fixture".to_owned()),
+            ("SERVER_MODERATION_TOKEN".into(), "reader".into()),
+            ("SERVER_ANNOUNCEMENT_TOKEN".into(), "announcer".into()),
+        ]);
+        let replica = |vars| AppState::new(crate::config::Config::load(Env::new(vars)).unwrap());
+        let peer = replica(vars.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let url = "https://play.test/~/maps/lobby.wam";
+        let _room = peer.rooms.get_or_spawn(url, || tx);
+        vars.insert("SERVER_MODERATION_PEERS".into(), serve(listener(&peer).unwrap().1).await);
+        let targets = Targets::Maps {
+            origin: "https://play.test".into(),
+            maps: [crate::local_admin::wam_path(url).unwrap()].into(),
+        };
+        assert!(announce(&replica(vars), &targets, None).await);
+        assert!(matches!(rx.try_recv(), Ok(RoomCmd::WorldFull)));
+    }
+
     fn server(token: &str, peers: &str) -> AppState {
         let env = crate::config::Env::new(
             [
@@ -437,6 +553,21 @@ mod tests {
         struct Legacy;
         #[tonic::async_trait]
         impl RoomManager for Legacy {
+            async fn get_rooms(&self, _: Request<()>) -> Result<Response<pb::RoomsList>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
+            async fn send_admin_message_to_room(
+                &self,
+                _: Request<pb::AdminRoomMessage>,
+            ) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
+            async fn send_world_full_warning_to_room(
+                &self,
+                _: Request<pb::WorldFullWarningToRoomMessage>,
+            ) -> Result<Response<()>, Status> {
+                Err(Status::unimplemented("Legacy"))
+            }
             async fn ban(&self, _: Request<BanMessage>) -> Result<Response<()>, Status> {
                 Err(Status::unimplemented("Read only"))
             }

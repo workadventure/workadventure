@@ -57,7 +57,7 @@ fn refused_query(state: &AppState, pairs: &[(String, String)]) -> Option<Respons
 const ROOM_DEADLINE: Duration = Duration::from_secs(1);
 
 /// Waiting for capacity and receiving the answer share a single deadline across rooms.
-async fn snapshots<C, T>(
+pub(crate) async fn snapshots<C, T>(
     actors: Vec<tokio::sync::mpsc::Sender<C>>,
     deadline: Instant,
     command: fn(oneshot::Sender<T>) -> C,
@@ -186,9 +186,13 @@ async fn global_event(State(state): State<AppState>, headers: HeaderMap, Posted(
 }
 
 /// Dropping the future cancels pending sends. Other rooms may already have accepted the command.
-async fn dispatch(delivery: impl Future<Output = ()>) -> Response {
+async fn dispatch(delivery: impl Future<Output = bool>) -> Response {
     match tokio::time::timeout(ROOM_DEADLINE, delivery).await {
-        Ok(()) => "ok".into_response(),
+        Ok(true) => "ok".into_response(),
+        Ok(false) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "Replica delivery failed. Some targets may have received the command.")
+                .into_response()
+        }
         Err(_) => {
             let response = (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -208,6 +212,7 @@ async fn to_room(state: &AppState, room: &str, cmd: RoomCmd) -> Response {
         if let Some(actor) = state.rooms.get(room) {
             let _ = actor.send(cmd).await;
         }
+        true
     })
     .await
 }
@@ -246,19 +251,13 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
     let Some(rooms) = targets.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect targets parameter").into_response();
     };
-    dispatch(crate::room_actor::announce_to_rooms(&state, &rooms, || {
-        if kind == "message" {
-            // "message" is the only type the front displays. Not sent by a player: no sender, no place.
-            RoomCmd::AdminMessage(pb::SendUserMessage {
-                r#type: kind.to_owned(),
-                message: text.to_owned(),
-                ..Default::default()
-            })
-        } else {
-            RoomCmd::WorldFull
-        }
-    }))
-    .await
+    let targets = crate::moderation_peers::Targets::Exact(rooms.into_iter().map(str::to_owned).collect());
+    let message = (kind == "message").then(|| pb::SendUserMessage {
+        r#type: kind.into(),
+        message: text.into(),
+        ..Default::default()
+    });
+    dispatch(crate::moderation_peers::announce(&state, &targets, message.as_ref())).await
 }
 
 /// `POST /external-module/event {data: {roomId, moduleId, recipientUuid, message}}`: to one user of a room.

@@ -629,6 +629,92 @@ async fn ice_servers_require_a_room_user_id_before_contacting_admin() {
     assert!(calls.try_recv().is_err());
 }
 
+async fn announcement_pair(extra: &[(&str, &str)], with_admin: bool) -> (String, String) {
+    let mut vars = HashMap::from([
+        ("SECRET_KEY".to_string(), "test".to_string()),
+        ("ADMIN_API_TOKEN".into(), "fixture".into()),
+        ("SERVER_MODERATION_TOKEN".into(), "reader".into()),
+        ("SERVER_ANNOUNCEMENT_TOKEN".into(), "announcer".into()),
+    ]);
+    vars.extend(extra.iter().map(|(key, value)| (key.to_string(), value.to_string())));
+    let admin = if with_admin { state_with_admin(Router::new()).await.admin } else { None };
+    let replica = |vars| {
+        let mut state = AppState::new(Config::load(Env::new(vars)).unwrap());
+        state.admin = admin.clone();
+        state
+    };
+    let mut peer_vars = vars.clone();
+    peer_vars.insert("SERVER_ANNOUNCEMENT_TOKEN".into(), "announcer".into());
+    let remote = replica(peer_vars);
+    let endpoint = serve(wa_server::moderation_peers::listener(&remote).unwrap().1).await;
+    vars.insert("SERVER_MODERATION_PEERS".into(), endpoint.trim_start_matches("http://").into());
+    (serve(router(replica(vars))).await, serve(router(remote)).await)
+}
+
+#[tokio::test]
+async fn admin_announcements_and_capacity_reach_only_explicit_remote_targets() {
+    let (server, peer) = announcement_pair(&[], false).await;
+    let (_bob, mut inbox) = bot(&peer, LOBBY, "Bob", 100, 100).await;
+    let (_carol, mut other) = bot(&peer, HALL, "Carol", 100, 100).await;
+    for kind in ["message", "capacity"] {
+        let response = reqwest::Client::new()
+            .post(format!("{server}/message"))
+            .header("Authorization", "fixture")
+            .json(&json!({"type":kind,"text":"Notice","targets":[LOBBY,STAGE]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        inbox
+            .expect(WAIT, |event| match event {
+                Incoming::Top(Top::SendUserMessage(m))
+                    if kind == "message"
+                        && m == &pb::SendUserMessage {
+                            r#type: "message".into(),
+                            message: "Notice".into(),
+                            ..Default::default()
+                        } =>
+                {
+                    Some(())
+                }
+                Incoming::Top(Top::WorldFullWarningMessage(_)) if kind == "capacity" => Some(()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+    }
+    assert!(
+        other
+            .expect(std::time::Duration::from_millis(200), |event| matches!(
+                event,
+                Incoming::Top(Top::SendUserMessage(_) | Top::WorldFullWarningMessage(_))
+            )
+            .then_some(()))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn admin_announcements_report_partial_delivery_when_a_peer_refuses() {
+    let (server, peer) = announcement_pair(&[("SERVER_ANNOUNCEMENT_TOKEN", "different")], false).await;
+    let (_bob, mut local) = bot(&server, LOBBY, "Bob", 100, 100).await;
+    let (_carol, mut remote) = bot(&peer, HALL, "Carol", 100, 100).await;
+    let response = reqwest::Client::new()
+        .post(format!("{server}/message"))
+        .header("Authorization", "fixture")
+        .json(&json!({"type":"message","text":"Notice","targets":[LOBBY,HALL]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert!(response.text().await.unwrap().contains("Some targets may have received"));
+    let notice =
+        |event: &Incoming| matches!(event,Incoming::Top(Top::SendUserMessage(m)) if m.message=="Notice").then_some(());
+    local.expect(WAIT, notice).await.unwrap();
+    assert!(remote.expect(std::time::Duration::from_millis(200), notice).await.is_err());
+}
+
 async fn announce(alice: &mut Bot) {
     let message = pb::PlayGlobalMessage {
         r#type: "message".into(),
@@ -647,6 +733,7 @@ async fn expect_announcement(inbox: &mut Inbox, sender_room: &str) {
         })
         .await
         .unwrap();
+    assert_eq!(announcement.r#type, "message");
     assert!(announcement.broadcast_to_world);
     assert_eq!(announcement.sender_name, "Alice");
     assert_eq!(announcement.join_url, format!("{sender_room}#moveTo=stage"));
@@ -690,10 +777,10 @@ async fn world_announcements_reject_invalid_targets_before_delivery() {
 
 #[tokio::test]
 async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
-    let endpoint = server().await;
+    let (endpoint, peer) = announcement_pair(&[], true).await;
     let (mut alice, mut inbox) = bot(&endpoint, STAGE, "Alice", 100, 100).await;
     let (_bob, mut lobby) = bot(&endpoint, LOBBY, "Bob", 100, 100).await;
-    let (_carol, mut hall) = bot(&endpoint, HALL, "Carol", 100, 100).await;
+    let (_carol, mut hall) = bot(&peer, HALL, "Carol", 100, 100).await;
     let query = Q::RoomsFromSameWorldQuery(pb::RoomsFromSameWorldQuery {});
     let Answer::RoomsFromSameWorldAnswer(rooms) = ask(&mut alice, &mut inbox, query).await else {
         panic!("expected the room list");
@@ -739,11 +826,14 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     for name in ["stage", "lobby", "Lobby(2)", "Team+1"] {
         std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
     }
-    let (server, _) = start_with(&[
-        ("SECRET_KEY", "test"),
-        ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
-        ("PUBLIC_MAP_STORAGE_URL", "http://maps.test"),
-    ])
+    let (server, peer) = announcement_pair(
+        &[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+            ("PUBLIC_MAP_STORAGE_URL", "http://maps.test"),
+        ],
+        false,
+    )
     .await;
     let token = wa_server::jwt::create(
         "test",
@@ -751,20 +841,43 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     );
     let stage = "http://play.test/~/maps/stage.wam";
     let (mut alice, mut inbox) = bot_with_ids(&server, stage, "Alice", 100, 100, token, "tab", "connection").await;
+    let (_guest, mut same_room) = bot(&peer, stage, "Guest", 100, 100).await;
     let (_bob, mut lobby) = bot(&server, "http://play.test/~/maps/lobby.wam", "Bob", 100, 100).await;
-    let (_carol, mut literal) = bot(&server, "http://play.test/~/maps/Lobby(2).wam", "Carol", 100, 100).await;
-    let (_dave, mut encoded) = bot(&server, "http://play.test/~/maps/Lobby%282%29.wam", "Dave", 100, 100).await;
-    let (_eve, mut other) = bot(&server, "http://other.test/~/maps/Lobby(2).wam", "Eve", 100, 100).await;
+    let (_carol, mut literal) = bot(&peer, "http://play.test/~/maps/Lobby(2).wam", "Carol", 100, 100).await;
+    let (_dave, mut encoded) = bot(&peer, "http://play.test/~/maps/Lobby%282%29.wam", "Dave", 100, 100).await;
+    let (_eve, mut other) = bot(&peer, "http://other.test/~/maps/Lobby(2).wam", "Eve", 100, 100).await;
     let (_frank, mut plus) = bot(&server, "http://play.test/~/maps/Team+1.wam", "Frank", 100, 100).await;
     let (_grace, mut space) = bot(&server, "http://play.test/~/maps/Team%201.wam", "Grace", 100, 100).await;
-    let (_heidi, mut percent) = bot(&server, "http://play.test/~/maps/Lobby%25282%2529.wam", "Heidi", 100, 100).await;
+    let (_heidi, mut percent) = bot(&peer, "http://play.test/~/maps/Lobby%25282%2529.wam", "Heidi", 100, 100).await;
     announce(&mut alice).await;
     expect_announcement(&mut lobby, stage).await;
     expect_announcement(&mut inbox, stage).await;
+    expect_announcement(&mut same_room, stage).await;
     expect_announcement(&mut literal, stage).await;
     expect_announcement(&mut encoded, stage).await;
     expect_announcement(&mut plus, stage).await;
-    for excluded in [&mut other, &mut space, &mut percent] {
+    same_room.clear();
+    inbox.clear();
+    literal.clear();
+    alice
+        .send(pb::client_to_server_message::Message::PlayGlobalMessage(pb::PlayGlobalMessage {
+            r#type: "message".into(),
+            content: "Stage only".into(),
+            broadcast_to_world: false,
+            join_url: "https://other.test/".into(),
+        }))
+        .await
+        .unwrap();
+    let next = |event: &Incoming| match event {
+        Incoming::Top(Top::SendUserMessage(m)) => Some(m.clone()),
+        _ => None,
+    };
+    let delivered = same_room.expect(WAIT, next).await.unwrap();
+    assert_eq!(delivered, inbox.expect(WAIT, next).await.unwrap());
+    assert_eq!(delivered.message, "Stage only");
+    assert!(!delivered.broadcast_to_world);
+    assert!(delivered.join_url.is_empty());
+    for excluded in [&mut other, &mut space, &mut percent, &mut literal] {
         assert!(
             excluded
                 .expect(std::time::Duration::from_millis(200), |m| match m {

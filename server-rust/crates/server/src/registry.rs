@@ -101,10 +101,10 @@ impl<C> ActorRegistry<C> {
             .collect()
     }
 
-    pub(crate) fn live_keys(&self) -> Vec<String> {
+    pub(crate) fn ready_keys(&self) -> Vec<String> {
         self.map
             .iter()
-            .filter(|entry| Self::live_sender(entry.value()).is_some())
+            .filter(|entry| entry.value().ready.0.load(Ordering::Acquire) && Self::live_sender(entry.value()).is_some())
             .map(|entry| entry.key().clone())
             .collect()
     }
@@ -167,7 +167,9 @@ mod tests {
         old.unwrap().mark_ready();
         assert!(reg.get("room").unwrap().same_channel(&current));
         assert!(reg.ready_matching(|_| true).is_empty());
+        assert!(reg.ready_keys().is_empty());
         next.unwrap().mark_ready();
+        assert_eq!(reg.ready_keys(), ["room"]);
         assert!(reg.ready_matching(|_| true)[0].same_channel(&current));
     }
 
@@ -180,7 +182,7 @@ mod tests {
         assert!(stale.is_closed());
         assert!(reg.get("room").is_none());
         assert!(reg.live().is_empty());
-        assert!(reg.live_keys().is_empty());
+        assert!(reg.ready_keys().is_empty());
 
         let (tx, mut rx) = mpsc::channel(1);
         let next = reg.get_or_spawn("room", || tx);

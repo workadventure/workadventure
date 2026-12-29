@@ -1,6 +1,7 @@
 //! A player's moderation and admin messages: ban (by account or IP), global message, report, chat id.
 
 use super::*;
+use crate::moderation_peers::{Targets, announce};
 use pb::client_to_server_message::Message as M;
 
 /// A ban targets an account, not one tab. Room iteration order must not select a network.
@@ -111,10 +112,11 @@ impl Logic {
                             }
                         }
                     } else {
-                        vec![sender.clone()]
+                        Targets::Exact(vec![sender.clone()])
                     };
-                    crate::room_actor::announce_to_rooms(&app, &rooms, || RoomCmd::AdminMessage(announcement.clone()))
-                        .await;
+                    if !announce(&app, &rooms, Some(&announcement)).await {
+                        tracing::warn!("Could not deliver an announcement to all replicas");
+                    }
                 });
             }
             M::ReportPlayerMessage(m) => {
@@ -152,12 +154,12 @@ impl Logic {
 }
 
 /// The room registry uses absolute URLs. Resolve the entire list before sending, as SocketManager does.
-async fn world_targets(app: &AppState, sender: &str) -> Result<Vec<String>, String> {
+async fn world_targets(app: &AppState, sender: &str) -> Result<Targets, String> {
     let base = reqwest::Url::parse(sender).map_err(|e| e.to_string())?;
     let resolve = |room: String| base.join(&room).map(String::from).map_err(|e| e.to_string());
     if let Some(admin) = &app.admin {
         let rooms = admin.rooms_from_same_world(sender, &[], true).await?;
-        rooms.into_iter().map(|r| resolve(r.room_url)).collect()
+        rooms.into_iter().map(|r| resolve(r.room_url)).collect::<Result<_, _>>().map(Targets::Exact)
     } else {
         // The picker percent-encodes paths. Browsers can also join the same WAM
         // with literal punctuation. Match each active room once by its storage key.
@@ -167,15 +169,7 @@ async fn world_targets(app: &AppState, sender: &str) -> Result<Vec<String>, Stri
             .filter_map(|room| local_admin::wam_path(&room.room_url))
             .collect();
         let origin = base.origin().ascii_serialization();
-        Ok(app
-            .rooms
-            .live_keys()
-            .into_iter()
-            .filter(|url| {
-                local_admin::world_of(url).as_deref() == Some(origin.as_str())
-                    && local_admin::wam_path(url).is_some_and(|key| maps.contains(&key))
-            })
-            .collect())
+        Ok(Targets::Maps { origin, maps })
     }
 }
 
