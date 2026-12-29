@@ -616,6 +616,43 @@ describe("Space test", () => {
         expect(playNotificationSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("does not announce a saved recording after a failure in one of two spaces", async () => {
+        const recorder = "my-id";
+        const connection = {
+            ...defaultRoomConnectionMock,
+            emitJoinSpace: vi.fn().mockResolvedValue(recorder),
+        } as unknown as RoomConnection;
+        const discussion = await Space.create(
+            "discussion",
+            FilterType.ALL_USERS,
+            connection,
+            defaultPropertiesToSync,
+            signal,
+        );
+        const stage = await Space.create("stage", FilterType.ALL_USERS, connection, defaultPropertiesToSync, signal);
+        const completed = vi.spyOn(recordingStore, "showCompletedPopup");
+
+        for (const space of [discussion, stage]) {
+            receiveState(space, { recording: { recording: true, recorder, status: "recording" } });
+        }
+        receiveState(discussion, { recording: { recording: true, recorder, status: "stopping" } });
+        discussion.dispatchPrivateMessage({
+            spaceName: discussion.getName(),
+            receiverUserId: recorder,
+            sender: createSpaceUser({ spaceUserId: recorder }),
+            spaceEvent: {
+                event: { $case: "recordingUnexpectedlyStoppedMessage", recordingUnexpectedlyStoppedMessage: {} },
+            },
+        });
+        receiveState(discussion, {});
+
+        expect(completed).not.toHaveBeenCalled();
+        expect(get(recordingStore).recordingsBySpace.stage?.status).toBe("recording");
+        receiveState(stage, { recording: { recording: true, recorder, status: "stopping" } });
+        receiveState(stage, {});
+        expect(completed).toHaveBeenCalledOnce();
+    });
+
     it("should send startRecording and stopRecording as space state queries", async () => {
         const space = await Space.create(
             "space-name",

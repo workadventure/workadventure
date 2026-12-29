@@ -255,7 +255,16 @@ export class SpacePeerManager {
         this.rxJsUnsubscribers.push(
             this.space
                 .observePrivateEvent(CommunicationMessageType.RECORDING_UNEXPECTEDLY_STOPPED_MESSAGE)
-                .subscribe(() => {
+                .subscribe(({ sender }) => {
+                    // A failed egress warns the recorder before idle. Forget only that recording
+                    // so the idle patch cannot announce a saved file.
+                    const spaceName = this.space.getName();
+                    if (
+                        sender.spaceUserId === this.space.mySpaceUserId &&
+                        get(this._recordingStore).recordingsBySpace[spaceName]?.isCurrentUserRecorder
+                    ) {
+                        this._recordingStore.removeSpace(spaceName);
+                    }
                     this._notificationPlayingStore.playNotification(
                         get(LL).recording.notification.unexpectedlyStoppedNotification(),
                         "recording-stop",
