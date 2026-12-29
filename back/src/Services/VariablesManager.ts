@@ -16,6 +16,11 @@ interface Variable {
     writableBy?: string;
 }
 
+// An empty payload clears the variable. Both null and an empty string have JSON encodings.
+export function decodeRoomVariable(raw: string | undefined): unknown {
+    return raw === undefined || raw === "" ? undefined : JSON.parse(raw);
+}
+
 function parseRoomValue(json: string): unknown {
     return JSON.parse(json, (_key: string, value: unknown, context?: { source?: string }) => {
         if (typeof value !== "number" || !Number.isInteger(value)) return value;

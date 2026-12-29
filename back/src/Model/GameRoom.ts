@@ -57,7 +57,7 @@ import { getMapStorageClient } from "../Services/MapStorageClient";
 import { emitError, emitErrorOnRoomSocket, endUserConnectionWithReason } from "../Services/MessageHelpers";
 import { findLivekitRoomAdminTag, ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
-import { VariablesManager } from "../Services/VariablesManager";
+import { decodeRoomVariable, VariablesManager } from "../Services/VariablesManager";
 import type { AreaPropertyVariable } from "../Services/AreaPropertyVariablesManager";
 import { AreaPropertyVariablesManager } from "../Services/AreaPropertyVariablesManager";
 import { AreaZoneTracker } from "./AreaZoneTracker";
@@ -655,7 +655,7 @@ export class GameRoom implements BrothersFinder {
             // Dispatch the variable update to variable listeners
             const listeners = this.variableListeners.get(name);
             for (const listener of listeners ?? []) {
-                listener.write(JSON.parse(value));
+                listener.write(decodeRoomVariable(value));
             }
         } catch (e) {
             if (e instanceof VariableError) {

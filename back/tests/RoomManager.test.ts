@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { asError } from "catch-unknown";
 import { describe, expect, it, vi } from "vitest";
 import type { PusherToBackMessage } from "@workadventure/messages";
 import { ConnectToRoomMessage, JoinRoomMessage, VariableMessage } from "@workadventure/messages";
@@ -9,6 +10,8 @@ const { socketManagerMock } = vi.hoisted(() => ({
         handleConnectToRoom: vi.fn(),
         handleJoinRoom: vi.fn(),
         handleVariableEvent: vi.fn(),
+        readVariable: vi.fn(),
+        saveVariable: vi.fn(),
         leaveRoom: vi.fn(),
         getWorlds: vi.fn(),
         forceRemoveRoom: vi.fn(),
@@ -22,6 +25,29 @@ vi.mock("../src/Services/MapStorageClient", () => ({
 }));
 
 import { roomManager } from "../src/RoomManager";
+
+describe("RoomManager variables", () => {
+    it.each([
+        { value: undefined, stored: "" },
+        { value: null, stored: "null" },
+        { value: "", stored: '""' },
+    ])("round-trips $value through the room storage format", async ({ value, stored }) => {
+        const request = { room: "room", name: "state" };
+        const saveCall = { request: { ...request, value } } as Parameters<typeof roomManager.saveVariable>[0];
+        socketManagerMock.saveVariable.mockResolvedValue(undefined);
+        await new Promise<void>((resolve, reject) => {
+            roomManager.saveVariable(saveCall, (error) => (error ? reject(asError(error)) : resolve()));
+        });
+        expect(socketManagerMock.saveVariable).toHaveBeenLastCalledWith("room", "state", stored);
+        socketManagerMock.readVariable.mockResolvedValue(stored);
+        const result = await new Promise<unknown>((resolve, reject) => {
+            roomManager.readVariable({ request } as Parameters<typeof roomManager.readVariable>[0], (error, data) =>
+                error ? reject(asError(error)) : resolve(data),
+            );
+        });
+        expect(result).toBe(value);
+    });
+});
 
 describe("RoomManager map notifications", () => {
     it.each(["handleMapStorageUploadMapDetected", "handleMapStorageDeleteMapDetected"] as const)(

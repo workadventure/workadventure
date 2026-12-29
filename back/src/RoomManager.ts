@@ -29,6 +29,7 @@ import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
 import { asError } from "catch-unknown";
+import { decodeRoomVariable } from "./Services/VariablesManager";
 import { socketManager } from "./Services/SocketManager";
 import {
     emitError,
@@ -661,7 +662,7 @@ const roomManager = {
         socketManager
             .readVariable(call.request.room, call.request.name)
             .then((value) => {
-                callback(null, value === undefined ? undefined : JSON.parse(value));
+                callback(null, decodeRoomVariable(value));
             })
             .catch((error: unknown) => {
                 console.error(error);
@@ -697,7 +698,7 @@ const roomManager = {
     },
     saveVariable(call, callback) {
         socketManager
-            .saveVariable(call.request.room, call.request.name, JSON.stringify(call.request.value))
+            .saveVariable(call.request.room, call.request.name, JSON.stringify(call.request.value) ?? "")
             .then(() => {
                 callback(null, {});
             })

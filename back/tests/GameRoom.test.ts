@@ -800,6 +800,18 @@ describe("GameRoom", () => {
     });
 
     describe("variable listeners", () => {
+        it("reports a deletion once and keeps listening for the next value", async () => {
+            vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(new LocalUrlError("Local map"));
+            const world = await createWorld();
+            const listener = createMockVariableSocket("state");
+            world.addVariableListener(listener.socket);
+            await world.setVariable("state", "1", "RoomApi");
+            await world.setVariable("state", "", "RoomApi");
+            await world.setVariable("state", "", "RoomApi");
+            await world.setVariable("state", '""', "RoomApi");
+            expect(listener.write.mock.calls).toEqual([[1], [undefined], [""]]);
+        });
+
         it("keeps the stored JSON and skips Room API echoes when only object key order changes", async () => {
             vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(new LocalUrlError("Local map"));
             const world = await createWorld();
