@@ -485,10 +485,17 @@ async fn grpc_saves_distinguish_empty_values_from_explicit_null() {
 }
 
 #[tokio::test]
-async fn invalid_variable_json_is_distinct_from_unset_and_null() {
+async fn grpc_listeners_can_resubscribe_after_invalid_json_and_distinguish_null_from_deletion() {
     let server = server();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = tonic::transport::Endpoint::from_shared(format!("http://{}", listener.local_addr().unwrap()))
+        .unwrap()
+        .timeout(WAIT);
+    let router = routes(&server.state).unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut client = api::room_api_client::RoomApiClient::new(endpoint.connect().await.unwrap());
     let score = || request(api::VariableRequest { room: ROOM.into(), name: "score".into() });
-    let mut stream = server.listen_variable(score()).await.unwrap().into_inner();
+    let mut stream = client.listen_variable(score()).await.unwrap().into_inner();
     for (raw, expected) in [("{", None), ("null", Some(wire::json_to(&json!(null)))), ("", Some(Default::default()))] {
         server
             .ask(ROOM, |room, reply| RoomApiCmd::Save {
@@ -500,13 +507,17 @@ async fn invalid_variable_json_is_distinct_from_unset_and_null() {
             .await
             .unwrap()
             .unwrap();
-        let read = server.read_variable(score()).await.map(Response::into_inner);
-        let update = timeout(WAIT, stream.next()).await.unwrap().unwrap();
-        for result in [read, update] {
-            match &expected {
-                None => assert_eq!(result.unwrap_err().code(), tonic::Code::DataLoss),
-                Some(value) => assert_eq!(&result.unwrap(), value),
-            }
+        let read = client.read_variable(score()).await.map(Response::into_inner);
+        let update = timeout(WAIT, stream.message()).await.unwrap();
+        if let Some(value) = expected {
+            assert_eq!(read.unwrap(), value);
+            assert_eq!(update.unwrap(), Some(value));
+        } else {
+            assert_eq!(read.unwrap_err().code(), tonic::Code::DataLoss);
+            assert_eq!(update.unwrap_err().code(), tonic::Code::DataLoss);
+            assert!(timeout(WAIT, stream.message()).await.unwrap().unwrap().is_none());
+            stream = client.listen_variable(score()).await.unwrap().into_inner();
         }
     }
+    task.abort();
 }
