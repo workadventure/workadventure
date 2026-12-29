@@ -726,7 +726,7 @@ The space tests cover both boundaries.
 | `deleteRecordingQuery`, `getSignedUrlQuery`, `getRecordingThumbnailsQuery`, `getRecordingsQuery` | `validé` | `recording` and `s3_maps::recording_` | AWS SDK presigning, owner-relative keys, paginated lists and retryable deletion | — |
 | `sendEventQuery` | `validé` | `scripting_events`, test de bots (salle entière émetteur compris, cibles seules), `pipelined_events_and_conference_queries_require_a_join_and_use_the_assigned_identity` | Events sent before joining fail. Events queued behind a join use the assigned player ID. |
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. When moderator rules are unreadable, Rust warns the room and withholds map-based moderator rights, including on BBB. |
-| `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | A disconnected target returns `ipKnown: false`. A connected account with conflicting or unavailable addresses returns a query error so the client disables IP selection without reporting a disconnect. Preview and submission each check the current sessions. Only an exact world URL or a child path participates. An empty or unparseable world URL selects no rooms. `world_user_queries_stop_at_host_and_path_boundaries` checks sibling hostnames, ports and paths. The TypeScript pusher also filters replies from older backends. Confirm world URLs with the SaaS Admin. |
+| `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | A disconnected target returns `ipKnown: false`. A connected account with conflicting or unavailable addresses returns a query error so the client disables IP selection without reporting a disconnect. Preview and submission each check the current sessions. Only an exact world URL or a child path participates. An empty or unparseable world URL selects no rooms. `world_user_queries_stop_at_host_and_path_boundaries` checks sibling hostnames, ports and paths. The TypeScript pusher aggregates replies across backends and filters replies from older versions. Rust checks sessions in the current process only. Confirm world URLs with the SaaS Admin. |
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
@@ -1208,7 +1208,9 @@ live notifications between separate server processes.
 
 Guests in grouped rooms use the same visibility rules as signed-in players without loading
 stored player data. A room value overrides a world value, including when only the world
-value is public. In ungrouped rooms both scopes still share the room value.
+value is public. A world write after the room override expires updates connected tabs
+and observers in one step. The previous world value must never appear between the
+expired override and the new value. In ungrouped rooms both scopes still share the room value.
 
 During an incomplete Redis snapshot, the first authorized write to a persisted field takes precedence
 even when it equals the provisional map default. The recovery test also opens the room on a fresh server
@@ -1608,7 +1610,10 @@ If restoration fails, the error identifies the retained backup. Recovery require
 access to the same temporary volume. Readers may see partial changes during publication.
 
 S3 ZIP uploads copy only the objects being replaced or deleted to a unique
-`.wa-upload-backup-<uuid>/` prefix inside the destination. This requires server-side
+`.wa-upload-backup-<uuid>/` prefix inside the destination. If a backup would exceed 1,024 UTF-8 bytes, the server
+uses numbered copies in the deepest ancestor that fits, including the destination
+itself when possible. In this case, entry N of the zero-based JSON array in
+`manifest.json` gives the original bucket key for copy N. This requires server-side
 copy permissions and adds temporary storage and requests. Map listing, download and
 direct HTTP reads exclude these copies. On a failed write, the server restores prior
 objects and deletes new keys in reverse order, including the last dispatched request.
@@ -1936,7 +1941,7 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Sujet | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | The ARM64 release binary passed under QEMU. Verify native ARM64 on the next multi-arch build. |
-| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. Server URL checks are described below. | Compare the remaining server-only settings. |
+| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. Server URL checks are described below. | Review remaining validation differences described below. |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. A disposable registry retained both original platform digests in the assembled manifest after both architecture tags were replaced. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
 | Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. The opt-in test `sustained_room_joins_release_session_and_resume_budgets` also passed 64 cycles in each of four rooms. Each observer received movement and departure events. Both queue budgets returned to zero after all 260 players left. |
@@ -1961,7 +1966,18 @@ names had no standalone match. Reviewing their TypeScript consumers showed:
   without consuming them. The Rust client configuration continues to
   expose the picker client and app IDs only.
 
-Matching names alone do not verify defaults, validation or runtime behavior.
+A synthetic startup comparison varied one key at a time across the three TypeScript
+validators and Rust `Config::load`. With 17 inputs per key, the number of different
+accept/reject decisions fell from 139 to 97 out of 3,434. Of those 97, 51 involve
+`HTTP_PORT`, `GRPC_PORT`, `INTERNAL_MAP_STORAGE_URL`, `ADMIN_BO_URL` and `API_URL`.
+Another 22 involve bind hosts. TypeScript accepts arbitrary strings before binding.
+Rust accepts IP addresses and DNS hostnames and resolves names at listener startup.
+The other 24 involve URLs, CORS, desktop versions and authentication prerequisites.
+These counts measure validation only. They do not establish runtime equivalence.
+
+A supplied `PLAY_URL` must be absolute. Standalone Rust still permits omission.
+A supplied `SECURITY_EMAIL` must pass the installation contact format check.
+Errors name the setting without printing its value.
 
 Rust validates the Admin, PostHog and issue reporting URLs at startup. A root-relative
 `ADMIN_API_URL` requires an absolute HTTP(S) `PUSHER_URL` and stays on its origin.
@@ -2182,7 +2198,7 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `db5dcf99b`, `408b4367d` | `/openid-callback` handles `error=login_required` / `error=access_denied` by clearing auth cookies and returning to `playUri` or the validated `desktopAuth` loopback callback (`?error=...`); no `desktop=true` flag on the authorize URL | `validé` (unit) | test `openid_callback_returns_to_world_or_desktop_on_login_required_and_access_denied` (`oidc/mod.rs`) | — |
 | `2682fbd0f`, `e75313907` | opt-in `OPENID_RP_INITIATED_LOGOUT` (default `false`): stores `oidc_id_token` (`HttpOnly`, `SameSite=Lax`, `Path=<pusher>/logout`, max 3000 bytes, 30d), `/logout` ignores JWT expiry and redirects to `end_session_endpoint` with `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state` (plus desktop callback handling); `/logout-callback` verifies `logoutState` and `playUri` domain | `validé` (unit) | test `rp_initiated_logout_redirects_and_checks_state_when_enabled` (`oidc/mod.rs`) | — |
 | `857d2152b` | `matrix_local_part` claim from verified OIDC `id_token` passed as `localpart` on `/matrix-callback`, forwarded as `matrixLocalPart` on the room URL | `validé` (unit) | test `matrix_callback_forwards_localpart_as_matrix_local_part` (`oidc/mod.rs`) | — |
-| `ec864ed41` (#5218) | `ROOM_API_BIND_HOST` with fallback to `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts bracketed IPv6 or IPv4) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
+| `ec864ed41` (#5218) | `ROOM_API_BIND_HOST` with fallback to `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts IPv6 with or without brackets, IPv4 and hostnames) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
 | `f1d775ce4` | map-storage 404 responses (`serve` and `PATCH`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
 
 ## Screen annotations (`efb70df99d`)

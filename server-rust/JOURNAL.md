@@ -1057,3 +1057,24 @@ include browser scheduling and cannot establish uninterrupted playback.
 The VM passed 42 core space tests, 10 server unit tests, 77 bot scenarios
 and 27 opt-in service checks, including both deferred LiveKit scenarios.
 Formatting and Clippy with warnings denied passed.
+
+### Expired overrides, S3 recovery and server configuration
+
+Two authenticated tabs and an observer exposed an expired room override. A
+world write left a tab showing 3 instead of 7. The corrected actor updates
+the effective value and visibility atomically. All nine Redis world variable
+scenarios passed. The combined Redis, Synapse and LiveKit run passed 28 checks.
+
+The HTTP S3 fixture now enforces the 1,024-byte key limit after URL decoding.
+A second ZIP upload with a valid multibyte key used to fail with HTTP 500.
+Numbered backups and a recovery manifest let the same upload complete, and
+retain the original object mapping when rollback cannot be confirmed. The VM
+passed 28 storage unit tests and 32 S3 scenarios.
+
+The startup comparison against the three TypeScript validators at upstream
+`4db52edbb` used 202 keys and 17 synthetic inputs per key. Checking supplied
+play URLs and contact emails removed 32 differences. Allowing hostnames for
+the Room API removed another ten. See PARITY.md for the remaining 97.
+
+The VM passed 59 configuration and Room API tests, including a loopback
+bind using each hostname setting. Formatting and Clippy passed.
