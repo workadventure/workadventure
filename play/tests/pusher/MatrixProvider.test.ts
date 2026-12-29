@@ -115,6 +115,57 @@ describe("MatrixProvider admin access token", () => {
         expect(client.get).toHaveBeenCalledWith("_matrix/client/r0/rooms/!area:d/state/m.room.member/%40alice%3Ad");
     });
 
+    it.each([
+        "",
+        "!",
+        "area:d",
+        "#alias:d",
+        "../x",
+        "!r:d/ban?x=",
+        "!r:d/../x",
+        "!r:d\\x",
+        "!r:d?x",
+        "!r:d#x",
+        "!r:d%2Fx",
+        "!r\n:d",
+        "!" + "a".repeat(255),
+    ])("sends nothing for an identifier that is not one room (%j)", async (room) => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        const actions = [
+            () => provider.inviteUserToRoom("@u:d", room),
+            () => provider.kickUserFromRoom("@u:d", room),
+            () => provider.changeRoomName(room, "Hall"),
+            () => provider.kickAllUsersFromRoom(room),
+            () => provider.membershipState("@u:d", room),
+            () => provider.preparePromotion("@u:d", room),
+            () => provider.restorePower("@u:d", room, null),
+        ];
+        const results = await Promise.allSettled(actions.map((action) => action()));
+        expect(results.map(({ status }) => status)).toEqual(actions.map(() => "rejected"));
+        const paths = [client.get, client.post, client.put].flatMap((method) =>
+            method.mock.calls.map(([path]) => path),
+        );
+        expect(paths.filter((path) => path.includes("/rooms/"))).toEqual([]);
+    });
+
+    it.each([
+        ["!area:d", "!area:d"],
+        ["!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM", "!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM"],
+        ["!caf\u00e9 1:d", "!caf%C3%A9%201:d"],
+    ])("addresses a room by one path segment (%s)", async (room, segment) => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        await provider.inviteUserToRoom("@u:d", room);
+        expect(client.post).toHaveBeenLastCalledWith(
+            `_matrix/client/r0/rooms/${segment}/invite`,
+            { user_id: "@u:d" },
+            expect.anything(),
+        );
+    });
+
     it("reconciles a promotion whose reply was lost without overriding a later change", async () => {
         const client = fakeAxiosInstance();
         axiosMocks.create.mockReturnValue(client);

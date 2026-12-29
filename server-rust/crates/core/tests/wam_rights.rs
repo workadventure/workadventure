@@ -477,3 +477,38 @@ fn a_desk_claim_compares_livekit_and_access_defaults_without_changing_permission
     w.apply("claim", edit(submitted), alice).unwrap();
     assert_eq!(w.areas()[1]["properties"][0]["ownerId"], "alice");
 }
+
+#[test]
+fn a_chat_room_opens_only_through_an_area_the_player_may_enter() {
+    let chat = |room: &str| {
+        json!({"id":room,"type":"matrixRoomPropertyData","shouldOpenAutomatically":false,
+        "displayName":"","serverData":{"matrixRoomId":room}})
+    };
+    let rights = |read: Value, write: Value| json!({"id":"r","type":"restrictedRightsPropertyData","readTags":read,"writeTags":write});
+    let area = |id: &str, properties: Value| json!({"id":id,"x":0,"y":0,"width":9,"height":9,"name":"","visible":true,"properties":properties});
+    let w = Wam::parse(
+        json!({"version":"2.1.0","mapUrl":"./a.tmj","entityCollections":[],"entities":{},"areas":[
+            area("open", json!([chat("!open:d")])),
+            area("untagged", json!([rights(json!([]), json!([])), chat("!untagged:d")])),
+            area("readers", json!([rights(json!(["staff"]), json!(["boss"])), chat("!staff:d"), chat("!shared:d")])),
+            area("lobby", json!([chat("!shared:d")])),
+            area("new", json!([{"id":"n","type":"matrixRoomPropertyData","shouldOpenAutomatically":false,"displayName":""}])),
+        ]})
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let opens = |room: &str, tags: &[&str], can_edit| {
+        let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+        w.opens_chat_room(room, &tags, can_edit)
+    };
+    for room in ["!open:d", "!untagged:d", "!shared:d"] {
+        assert!(opens(room, &[], false), "{room}");
+    }
+    assert!(!opens("!staff:d", &["visitor"], false));
+    assert!(opens("!staff:d", &["staff"], false));
+    assert!(opens("!staff:d", &["boss"], false));
+    assert!(opens("!staff:d", &[], true), "map editors enter every area");
+    assert!(!opens("!elsewhere:d", &["staff"], true));
+    assert!(!opens("", &[], true));
+}

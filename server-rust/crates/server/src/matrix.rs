@@ -44,6 +44,19 @@ impl CallError {
     fn unavailable(message: String) -> Self {
         Self { message, status: None, retryable: true, retry_after: None }
     }
+
+    /// Synapse did not apply the request. A lost or failed answer proves nothing.
+    fn is_refusal(&self) -> bool {
+        self.status.is_some_and(|status| status < 500 && status != 408)
+    }
+}
+
+#[derive(Debug)]
+enum InviteError {
+    /// The user has no invitation from this call.
+    Refused(String),
+    /// Synapse may have invited the user, so the entry needs a departure.
+    Unconfirmed(String),
 }
 
 fn retry_delay(body: &Value, header: Option<&str>) -> Option<Duration> {
@@ -71,6 +84,31 @@ pub struct Matrix {
     token: tokio::sync::Mutex<Option<String>>,
     setup: parking_lot::Mutex<SetupAttempt>,
     folder: tokio::sync::OnceCell<String>,
+}
+
+/// `!` and an opaque part. Since room version 12 that part is a hash without a server name.
+/// URL delimiters are refused even though they could be encoded: a proxy may decode them.
+fn is_room_id(id: &str) -> bool {
+    id.len() <= 255
+        && id.strip_prefix('!').is_some_and(|opaque| {
+            !opaque.is_empty()
+                && !opaque.contains(|c: char| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
+        })
+}
+
+fn room_segment(room: &str) -> Result<percent_encoding::PercentEncode<'_>, String> {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const ESCAPE: &AsciiSet =
+        &NON_ALPHANUMERIC.remove(b'!').remove(b':').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    if !is_room_id(room) {
+        return Err("Invalid Matrix room ID".into());
+    }
+    Ok(utf8_percent_encode(room, ESCAPE))
+}
+
+/// The client API path of one room. Every request about a room goes through here.
+fn room_path(room: &str, resource: &str) -> Result<String, String> {
+    Ok(format!("_matrix/client/r0/rooms/{}/{resource}", room_segment(room)?))
 }
 
 fn redis_key(domain: &str, user: &str) -> String {
@@ -313,16 +351,16 @@ impl Matrix {
         });
         let v = self.admin_call(reqwest::Method::POST, "_matrix/client/r0/createRoom", Some(&body)).await?;
         let room = v["room_id"].as_str().ok_or("no room_id")?.to_owned();
-        let child = format!("_matrix/client/r0/rooms/{folder}/state/m.space.child/{room}");
+        let child = room_path(&folder, &format!("state/m.space.child/{}", room_segment(&room)?))?;
         self.admin_call(reqwest::Method::PUT, &child, Some(&json!({"via": [self.domain]})))
             .await
             .map_err(|e| format!("Failed to add room : {room} to room area folder: {e}"))?;
         Ok(room)
     }
 
-    pub async fn invite(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/invite");
-        self.lift_rate_limit().await?;
+    async fn invite(&self, user: &str, room: &str) -> Result<(), InviteError> {
+        let path = room_path(room, "invite").map_err(InviteError::Refused)?;
+        self.lift_rate_limit().await.map_err(InviteError::Refused)?;
         let Err(error) = self.call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await else {
             return Ok(());
         };
@@ -330,30 +368,37 @@ impl Matrix {
         if error.status == Some(403) && self.membership_state(room, user).await.as_deref() == Some("join") {
             return Ok(());
         }
-        Err(error.message)
+        Err(if error.is_refusal() {
+            InviteError::Refused(error.message)
+        } else {
+            InviteError::Unconfirmed(error.message)
+        })
     }
 
     async fn membership_state(&self, room: &str, user: &str) -> Option<String> {
         let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.member/{user}");
-        let state = self.admin_call(reqwest::Method::GET, &path, None).await.ok()?;
-        state["membership"].as_str().map(str::to_owned)
+        let path = room_path(room, &format!("state/m.room.member/{user}")).ok()?;
+        self.lift_rate_limit().await.ok()?;
+        match self.call(reqwest::Method::GET, &path, None).await {
+            Ok(state) => state["membership"].as_str().map(str::to_owned),
+            // Without a membership event the user was never in the room.
+            Err(error) => (error.status == Some(404)).then(|| "leave".to_owned()),
+        }
     }
 
     pub async fn kick(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/kick");
+        let path = room_path(room, "kick")?;
         self.admin_call(reqwest::Method::POST, &path, Some(&json!({"reason": "kick", "user_id": user}))).await.map(drop)
     }
 
     pub async fn rename(&self, room: &str, name: &str) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.name");
+        let path = room_path(room, "state/m.room.name")?;
         self.admin_call(reqwest::Method::PUT, &path, Some(&json!({"name": name}))).await.map(drop)
     }
 
     /// Keep the admin in the room until cleanup succeeds so a failed deletion can be retried.
     async fn remove_all_members(&self, room: &str) -> Result<(), String> {
-        let members =
-            self.admin_call(reqwest::Method::GET, &format!("_matrix/client/r0/rooms/{room}/members"), None).await?;
+        let members = self.admin_call(reqwest::Method::GET, &room_path(room, "members")?, None).await?;
         let admin = self.admin_id();
         let events = members["chunk"].as_array().ok_or("missing Matrix membership list")?;
         let mut kicks = futures_util::stream::FuturesUnordered::new();
@@ -600,6 +645,59 @@ mod tests {
             assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
             assert_eq!(matrix.folder().await.unwrap(), "!winner:d");
             assert_eq!(calls.load(Ordering::Relaxed), 4);
+        }
+    }
+
+    #[tokio::test]
+    async fn room_requests_address_exactly_one_room() {
+        let requests = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let log = requests.clone();
+        let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            log.lock().push(uri.to_string());
+            async { axum::Json(json!({"users":{"@u:d":50},"chunk":[]})) }
+        }))
+        .await;
+        matrix.lift_rate_limit().await.unwrap();
+        requests.lock().clear();
+
+        let long = format!("!{}", "a".repeat(255));
+        for room in [
+            "",
+            "!",
+            "area:d",
+            "#alias:d",
+            "..",
+            "../x",
+            "!r:d/ban?x=",
+            "!r:d/../x",
+            "!r:d\\x",
+            "!r:d?x",
+            "!r:d#x",
+            "!r:d%2Fx",
+            "!r\n:d",
+            &long,
+        ] {
+            assert!(matrix.invite("@u:d", room).await.is_err(), "{room}");
+            assert!(matrix.kick("@u:d", room).await.is_err(), "{room}");
+            assert!(matrix.rename(room, "Hall").await.is_err(), "{room}");
+            assert!(matrix.delete_room(room).await.is_err(), "{room}");
+            assert_eq!(matrix.membership_state(room, "@u:d").await, None, "{room}");
+        }
+        assert_eq!(*requests.lock(), Vec::<String>::new());
+
+        // Since room version 12 an ID is a hash without a server name.
+        for (room, segment) in [
+            ("!area:d", "!area:d"),
+            ("!area:[::1]:8448", "!area:%5B::1%5D:8448"),
+            ("!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM", "!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM"),
+            ("!caf\u{e9} 1:d", "!caf%C3%A9%201:d"),
+        ] {
+            matrix.invite("@u:d", room).await.unwrap();
+            matrix.kick("@u:d", room).await.unwrap();
+            assert_eq!(
+                std::mem::take(&mut *requests.lock()),
+                ["invite", "kick"].map(|action| format!("/_matrix/client/r0/rooms/{segment}/{action}"))
+            );
         }
     }
 

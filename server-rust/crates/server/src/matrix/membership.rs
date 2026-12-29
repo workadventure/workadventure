@@ -2,12 +2,14 @@
 //! power-level update replaces the whole room event, including other accounts.
 mod shared;
 
-use super::Matrix;
+use super::{InviteError, Matrix, room_path};
 use crate::session::Session;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+
+const POWER_LEVELS: &str = "state/m.room.power_levels";
 
 type Room = Mutex<HashMap<String, Presence>>;
 
@@ -73,6 +75,10 @@ impl Matrix {
         user: String,
         session: &Session,
     ) -> Result<Membership, String> {
+        // The client declares its account. This one keeps every area room usable.
+        if user == self.admin_id() {
+            return Err("The Matrix server account cannot visit an area".into());
+        }
         if self.shared_areas {
             let visit = shared::enter(self, room, &user, session).await?;
             return Ok(Membership { user, source: Source::Shared(visit) });
@@ -93,7 +99,16 @@ impl Matrix {
             }
         }
         if users.get(&user).is_none_or(|presence| presence.tabs == 0) {
-            self.invite(&user, room).await?;
+            match self.invite(&user, room).await {
+                Ok(()) => {}
+                Err(InviteError::Refused(error)) => return Err(error),
+                Err(InviteError::Unconfirmed(error)) => {
+                    let presence = Presence { pending_kick: true, retrying: true, ..Default::default() };
+                    self.retry_cleanup(room, &members, &user, presence.visit.clone());
+                    users.insert(user, presence);
+                    return Err(error);
+                }
+            }
             users.insert(user.clone(), Presence::default());
         }
         let presence = users.get_mut(&user).expect("invited account");
@@ -156,6 +171,10 @@ impl Matrix {
     }
 
     async fn finish_departure(&self, room: &str, user: &str) -> bool {
+        // A visit recorded in Redis by another server must not remove the account that manages the room.
+        if user == self.admin_id() {
+            return true;
+        }
         let Err(error) = self.kick(user, room).await else { return true };
         // A previous kick may have succeeded before its reply or Redis commit was lost.
         if matches!(self.membership_state(room, user).await.as_deref(), Some("leave" | "ban")) {
@@ -192,8 +211,8 @@ impl Matrix {
         });
     }
 
-    async fn power_levels(&self, path: &str) -> Result<Value, String> {
-        let levels = self.admin_call(reqwest::Method::GET, path, None).await?;
+    async fn power_levels(&self, room: &str) -> Result<Value, String> {
+        let levels = self.admin_call(reqwest::Method::GET, &room_path(room, POWER_LEVELS)?, None).await?;
         if !levels.is_object() || !(levels["users"].is_null() || levels["users"].is_object()) {
             return Err("Invalid Matrix power levels".into());
         }
@@ -207,8 +226,7 @@ impl Matrix {
     }
 
     async fn prepare_promotion(&self, room: &str, user: &str) -> Result<Option<(TemporaryGrant, Value)>, String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
-        let mut levels = self.power_levels(&path).await?;
+        let mut levels = self.power_levels(room).await?;
         let previous = levels["users"].get(user).cloned();
         if previous.as_ref().unwrap_or(&levels["users_default"]).as_i64().unwrap_or(0) >= 50 {
             return Ok(None);
@@ -218,9 +236,9 @@ impl Matrix {
     }
 
     async fn put_promotion(&self, room: &str, levels: &Value) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
+        let path = room_path(room, POWER_LEVELS)?;
         if let Err(error) = self.call(reqwest::Method::PUT, &path, Some(levels)).await {
-            if error.status.is_some_and(|status| status < 500 && status != 408) {
+            if error.is_refusal() {
                 return Err(error.message);
             }
             // A lost response does not establish whether Synapse applied the promotion.
@@ -230,8 +248,7 @@ impl Matrix {
     }
 
     async fn restore_power(&self, room: &str, user: &str, grant: &TemporaryGrant) -> Result<(), String> {
-        let path = format!("_matrix/client/r0/rooms/{room}/state/m.room.power_levels");
-        let mut levels = self.power_levels(&path).await?;
+        let mut levels = self.power_levels(room).await?;
         // Preserve changes made by another administrator during the visit.
         if levels["users"][user] != 50 {
             return Ok(());
@@ -242,7 +259,7 @@ impl Matrix {
         } else {
             users.remove(user);
         }
-        self.admin_call(reqwest::Method::PUT, &path, Some(&levels)).await.map(drop)
+        self.admin_call(reqwest::Method::PUT, &room_path(room, POWER_LEVELS)?, Some(&levels)).await.map(drop)
     }
 }
 
@@ -329,6 +346,18 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(4), kicks.recv()).await.unwrap().unwrap();
         }
         assert!(room.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_recorded_visit_of_the_server_account_ends_without_removing_it() {
+        let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let matrix = configured_matrix(Router::new().fallback(move |uri: axum::http::Uri| {
+            tx.send(uri.path().to_owned()).unwrap();
+            async { Json(json!({})) }
+        }))
+        .await;
+        assert!(matrix.finish_departure("!area:d", &matrix.admin_id()).await);
+        assert_eq!(requests.try_recv().ok(), None);
     }
 
     #[tokio::test]

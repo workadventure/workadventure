@@ -12,7 +12,7 @@ async fn tab(server: &str, admin: bool) -> (Bot, Inbox) {
         Claims { identifier: "alice@test".into(), tags: admin.then(|| vec!["admin".into()]), ..Default::default() };
     let options = Options {
         server: server.into(),
-        room_url: "http://play.test/area".into(),
+        room_url: "http://play.test/~/area.wam".into(),
         name: "Alice".into(),
         x: 100,
         y: 100,
@@ -120,7 +120,9 @@ async fn exercise_membership(deployment: Deployment) {
     let replicated = !matches!(deployment, Deployment::Local);
     let port: u16 = std::env::var("WA_TEST_SYNAPSE_PORT").unwrap().parse().unwrap();
     let base = format!("http://127.0.0.1:{port}");
+    let storage = crate::matrix_areas::storage(&[]);
     let mut settings = vec![
+        ("STORAGE_DIRECTORY", storage.to_str().unwrap()),
         ("SECRET_KEY", "test"),
         ("MATRIX_DOMAIN", "matrix.test"),
         ("MATRIX_API_URI", base.as_str()),
@@ -137,6 +139,8 @@ async fn exercise_membership(deployment: Deployment) {
     let matrix = state.matrix.unwrap();
     let room = matrix.create_room_for_area().await.unwrap();
     let barrier = matrix.create_room_for_area().await.unwrap();
+    let map = crate::matrix_areas::chat_map(&[(&room, &[]), (&barrier, &[])]);
+    std::fs::write(storage.join("area.wam"), map).unwrap();
     let client = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let api = format!("{base}/_matrix/client/v3");
     let login: Value = client
@@ -258,4 +262,5 @@ async fn exercise_membership(deployment: Deployment) {
     first.0.close().await;
     matrix.delete_room(&room).await.unwrap();
     matrix.delete_room(&barrier).await.unwrap();
+    std::fs::remove_dir_all(storage).unwrap();
 }

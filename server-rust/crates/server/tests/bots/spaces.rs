@@ -1113,7 +1113,11 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     use pb::client_to_server_message::Message as M;
     let resume = std::sync::Arc::new(tokio::sync::Notify::new());
     let (synapse, calls) = fake_synapse_with_pending_invite(Some(resume.clone())).await;
+    let rooms = ["!area:d", "!refused:d", "!retry:d", "!second:d", "!pending:d"];
+    let map = crate::matrix_areas::chat_map(&rooms.map(|room| (room, &[][..])));
+    let storage = crate::matrix_areas::storage(&[("area.wam", map)]);
     let vars = [
+        ("STORAGE_DIRECTORY", storage.to_str().unwrap()),
         ("SECRET_KEY", "test"),
         ("MATRIX_API_URI", synapse.as_str()),
         ("MATRIX_ADMIN_USER", "admin"),
@@ -1153,7 +1157,8 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
 
     // An admin of the world walks in: invited and moderator; leaving and closing kick them.
     let expect_chat_id = async |chat_id: &str| {
-        let update = serde_json::json!({"userIdentifier":"a@test","roomUrl":"http://play.test/_/global/maps.test/e2e.json","chatId":chat_id});
+        let update =
+            serde_json::json!({"userIdentifier":"a@test","roomUrl":"http://play.test/~/area.wam","chatId":chat_id});
         tokio::time::timeout(WAIT, async {
             while !admin_calls
                 .lock()
@@ -1172,7 +1177,7 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
     );
     let (mut alice, stream) = Bot::connect(Options {
         server: server.clone(),
-        room_url: "http://play.test/_/global/maps.test/e2e.json".into(),
+        room_url: "http://play.test/~/area.wam".into(),
         name: "Alice".into(),
         x: 100,
         y: 100,

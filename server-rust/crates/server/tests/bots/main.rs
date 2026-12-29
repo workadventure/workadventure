@@ -9,6 +9,7 @@ mod avatars;
 mod map_admin;
 mod map_digest;
 mod map_edits;
+mod matrix_areas;
 mod meetings;
 mod movement;
 mod openapi;

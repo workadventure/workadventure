@@ -319,6 +319,17 @@ impl MapFile {
             );
         if let Some(M::ModifyAreaMessage(update)) = command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
             update.modify_server_data = None;
+            if update.modify_properties == Some(true)
+                && let Some(area) =
+                    self.wam.as_ref().and_then(|wam| wam.areas().iter().find(|a| a["id"] == update.id.as_str()))
+            {
+                let stored = area["properties"].as_array().map_or(&[][..], Vec::as_slice);
+                let mut properties: Vec<_> = update.properties.iter().map(wire::json_from).collect();
+                if wa_core::wam::keep_assigned_chat_rooms(stored, &mut properties) {
+                    update.properties = properties.iter().map(wire::json_to).collect();
+                    update.modify_server_data = Some(true);
+                }
+            }
         }
         // CreateAreaMapStorageCommand and CreateEntityMapStorageCommand: the "property added" hooks of the new
         // area or entity first. A copy gets its own chat room and its own copy of an uploaded file.
@@ -340,6 +351,9 @@ impl MapFile {
             let hooks = resource_url::ResourceUrl::new(app.clone());
             self.io.spawn(async move {
                 let mut stored = sent.clone();
+                if area {
+                    wa_core::wam::keep_assigned_chat_rooms(&[], &mut stored);
+                }
                 for p in &mut stored {
                     apply_property_defaults(p);
                     if area && p["resourceUrl"].as_str().is_some_and(|u| !u.is_empty()) {
@@ -450,7 +464,7 @@ impl MapFile {
                 match command.edit_map_message.as_mut().and_then(|m| m.message.as_mut()) {
                     Some(M::ModifyAreaMessage(m)) => {
                         let properties = new.iter().map(wire::json_to).collect::<Vec<_>>();
-                        m.modify_server_data = Some(m.properties != properties);
+                        m.modify_server_data = Some(m.modify_server_data == Some(true) || m.properties != properties);
                         m.properties = properties;
                     }
                     Some(M::ModifyEntityMessage(m)) => m.properties = new.iter().map(wire::json_to).collect(),
