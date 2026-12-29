@@ -6,7 +6,7 @@
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use wa_proto::messages as pb;
 
 use crate::AppState;
@@ -344,8 +344,9 @@ fn overloaded(state: &AppState) -> bool {
     state.budgets.outboxes.utilization() >= 0.95 || state.budgets.resume.utilization() >= 0.95
 }
 
-fn unavailable() -> Response {
-    (axum::http::StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "5")]).into_response()
+pub(crate) fn unavailable() -> Response {
+    let refusal = (axum::http::StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "5")]);
+    crate::observability::intentional_refusal(refusal)
 }
 
 fn retained_candidate(state: &AppState, query: Option<&str>) -> bool {

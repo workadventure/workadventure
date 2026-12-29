@@ -62,8 +62,15 @@ impl QueueState {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct IntentionalNotReady;
+#[derive(Clone, Copy)]
+struct IntentionalRefusal;
+
+/// Marks a 5xx that the server chose to answer, so `capture_errors` does not report it as a fault.
+pub(crate) fn intentional_refusal(response: impl axum::response::IntoResponse) -> axum::response::Response {
+    let mut response = response.into_response();
+    response.extensions_mut().insert(IntentionalRefusal);
+    response
+}
 
 pub struct Observability {
     posthog: Option<PostHogConfig>,
@@ -430,8 +437,7 @@ pub async fn capture_errors(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let mut response = next.run(request).await;
-    let intentional_not_ready = response.extensions_mut().remove::<IntentionalNotReady>().is_some();
-    if !intentional_not_ready {
+    if response.extensions_mut().remove::<IntentionalRefusal>().is_none() {
         let report = response.extensions_mut().remove::<ErrorReport>().or_else(|| {
             response.status().is_server_error().then(|| {
                 ErrorReport::new("HttpError", format!("HTTP {} response", response.status().as_u16()), "pusher.error")
