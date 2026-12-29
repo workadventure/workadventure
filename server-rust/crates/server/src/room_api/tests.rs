@@ -28,7 +28,7 @@ fn local_server(retention: &str, front: &str) -> Api {
         .collect(),
     ))
     .unwrap();
-    Api { state: AppState::new(config) }
+    Api { state: AppState::new(config), private: false }
 }
 
 fn request<T>(body: T) -> Request<T> {
@@ -328,7 +328,7 @@ async fn direct_tmj_rooms_use_stored_variable_declarations() {
             crate::local_admin::map_details(&config, room)["redirectUrl"],
             "http://play.test/~/maps/Office%20A.wam"
         );
-        let server = Api { state: AppState::new(config) };
+        let server = Api { state: AppState::new(config), private: false };
         let read = server
             .read_variable(request(api::VariableRequest { room: room.into(), name: "score".into() }))
             .await

@@ -7,8 +7,14 @@ use tokio_tungstenite::tungstenite::{Message as WsMessage, client::IntoClientReq
 use wa_proto::messages as pb;
 
 fn app(pod: &str) -> Result<AppState, String> {
+    configured_app(pod, "public")
+}
+
+fn configured_app(pod: &str, api_key: &str) -> Result<AppState, String> {
     let vars = [
         ("SECRET_KEY", "fixture"),
+        ("ROOM_API_SECRET_KEY", api_key),
+        ("FRONT_URL", "http://play.test/"),
         ("API_VERSION_HASH", "expected-version"),
         ("SERVER_MODERATION_TOKEN", "reader"),
         ("SERVER_ROOM_ROUTING_TOKEN", "route"),
@@ -24,6 +30,11 @@ fn app(pod: &str) -> Result<AppState, String> {
 
 fn router_of(state: &AppState) -> RoomRouting {
     state.config.moderation.as_ref().unwrap().routing.clone().unwrap()
+}
+
+#[test]
+fn room_api_clients_cannot_share_the_private_routing_credential() {
+    assert!(configured_app("play-0", "route").is_err());
 }
 
 #[test]
@@ -124,4 +135,62 @@ async fn forwarded_socket_keeps_browser_protocol_rejection_nonce_and_close_code(
     assert_eq!(error.code.as_deref(), Some("NEW_VERSION"));
     let close = timeout(Duration::from_secs(5), socket.next()).await.unwrap().unwrap().unwrap();
     assert!(matches!(close,WsMessage::Close(Some(c)) if u16::from(c.code)==1000));
+}
+
+#[tokio::test]
+async fn private_rpc_requires_a_verified_owner_and_releases_an_idle_listener() {
+    use wa_proto::room_api::{EventRequest, room_api_client::RoomApiClient};
+    let state = app("play-1").unwrap();
+    let owner = router_of(&state);
+    let gateway = router_of(&app("play-0").unwrap());
+    let (_, router) = crate::moderation_peers::listener(&state).unwrap();
+    let address = serve(router).await;
+    let event = |slot| {
+        let room =
+            (0..100).map(|i| format!("http://play.test/~/room{i}.wam")).find(|key| owner.owner(key) == slot).unwrap();
+        EventRequest { room, name: "meeting".into() }
+    };
+    let endpoint = tonic::transport::Endpoint::from_shared(format!("http://{address}")).unwrap();
+    let mut public = RoomApiClient::new(endpoint.connect().await.unwrap());
+    let mut call = tonic::Request::new(event(1));
+    call.metadata_mut().insert("x-api-key", "public".parse().unwrap());
+    assert_eq!(public.listen_to_event(call).await.unwrap_err().code(), tonic::Code::Unauthenticated);
+    let limit = state.config.grpc_max_message_size;
+    assert!(grpc::connect(&gateway, 0, address, limit).await.is_none());
+    let mut client = grpc::connect(&gateway, 1, address, limit).await.unwrap();
+    assert_eq!(client.listen_to_event(event(0)).await.unwrap_err().code(), tonic::Code::Unavailable);
+    assert_eq!(state.rooms.count(), 0);
+    let stream = client.listen_to_event(event(1)).await.unwrap().into_inner();
+    drop(client);
+    assert_eq!(state.rooms.count(), 1);
+    drop(stream);
+    timeout(Duration::from_secs(5), async {
+        while state.rooms.count() != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("idle listener kept the owner alive");
+}
+
+#[tokio::test]
+async fn a_verified_but_stalled_owner_cannot_hold_an_rpc_past_its_deadline() {
+    use wa_proto::room_api::EventRequest;
+    let owner = router_of(&app("play-1").unwrap());
+    let router = Router::new()
+        .route(IDENTITY, head(identity))
+        .with_state(owner.clone())
+        .fallback(|| async { std::future::pending::<StatusCode>().await });
+    let address = serve(router).await;
+    let client = grpc::connect(&owner, 1, address, 1024).await.unwrap();
+    let mut incoming = tonic::Request::new(EventRequest::default());
+    incoming.set_timeout(Duration::from_millis(150));
+    incoming.metadata_mut().insert("x-api-key", "public".parse().unwrap());
+    let mut relay = grpc::Relay { client, deadline: grpc::deadline(&incoming) };
+    let request = relay.request(incoming);
+    assert!(request.metadata().get("x-api-key").is_none());
+    assert!(request.metadata().get("grpc-timeout").is_some());
+    let call = grpc::within(relay.deadline, relay.client.listen_to_event(request));
+    let err = timeout(Duration::from_secs(2), call).await.unwrap().unwrap_err();
+    assert_eq!(err.code(), tonic::Code::DeadlineExceeded);
 }

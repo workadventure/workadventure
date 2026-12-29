@@ -24,6 +24,7 @@ livekit-protocol = "0.8"
 aws-credential-types = { version = "1", features = ["hardcoded-credentials"] }
 wa-proto.workspace = true
 axum.workspace = true
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
 base64 = "0.22"
 bytes.workspace = true
@@ -38,7 +39,7 @@ percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"
 hmac = "0.13"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 parking_lot.workspace = true
 prometheus.workspace = true

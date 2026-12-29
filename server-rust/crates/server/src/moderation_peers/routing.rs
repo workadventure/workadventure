@@ -19,6 +19,8 @@ use tonic::metadata::{Ascii, MetadataValue};
 use super::{DEADLINE, Discovery};
 use crate::{AppState, ws};
 
+pub(crate) mod grpc;
+
 #[cfg(test)]
 mod tests;
 
@@ -84,6 +86,15 @@ impl RoomRouting {
             .filter(|addr| addr.is_ipv4() == self.discovery.local.is_ipv4());
         let first = addresses.next()?;
         (first.ip() != self.discovery.local && addresses.all(|addr| addr == first)).then_some(first)
+    }
+
+    fn verify_owner<B>(&self, slot: usize, challenge: uuid::Uuid, reply: &axum::http::Response<B>) -> Option<()> {
+        if reply.status() != StatusCode::NO_CONTENT {
+            return None;
+        }
+        let proof = hex::decode(reply.headers().get(PROOF)?.as_bytes()).ok()?;
+        self.proof(slot, challenge).verify_slice(&proof).ok()?;
+        Some(())
     }
 
     fn proof(&self, slot: usize, challenge: uuid::Uuid) -> Hmac<Sha256> {
@@ -179,11 +190,7 @@ async fn forward(mut request: Request, slot: usize, routing: &RoomRouting, addre
         .body(Body::empty())
         .ok()?;
     let reply = timeout(DEADLINE, sender.send_request(probe)).await.ok()?.ok()?;
-    if reply.status() != StatusCode::NO_CONTENT {
-        return None;
-    }
-    let proof = hex::decode(reply.headers().get(PROOF)?.as_bytes()).ok()?;
-    routing.proof(slot, challenge).verify_slice(&proof).ok()?;
+    routing.verify_owner(slot, challenge, &reply)?;
     drop(reply);
     let mut auth = HeaderValue::from_bytes(routing.token.as_bytes()).ok()?;
     auth.set_sensitive(true);

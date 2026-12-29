@@ -134,6 +134,9 @@ impl Settings {
         match (route, env.str("SERVER_ROOM_ROUTING_POD")) {
             (None, None) => {}
             (Some(token), Some(pod)) => {
+                if env.str("ROOM_API_SECRET_KEY").is_some_and(|key| key.as_bytes() == token.as_bytes()) {
+                    return Err("SERVER_ROOM_ROUTING_TOKEN must differ from ROOM_API_SECRET_KEY");
+                }
                 let settings = settings.as_mut().ok_or("Room routing requires peer discovery")?;
                 let discovery = settings.discovery.as_ref().ok_or("Room routing requires SERVER_MODERATION_SERVICE")?;
                 settings.routing = Some(routing::RoomRouting::new(token, discovery, settings.port, &pod)?);
@@ -241,6 +244,9 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
     let mut routes = tonic::service::Routes::new(settings.service(state.clone()));
     if let Some(token) = &settings.map_token {
         routes = routes.add_service(maps::service(state.clone(), token.clone()));
+    }
+    if settings.routing.is_some() && crate::room_api::enabled(state) {
+        routes = routes.add_service(crate::room_api::private_service(state.clone()));
     }
     let mut router = routes.into_axum_router();
     if let Some(routing) = &settings.routing {

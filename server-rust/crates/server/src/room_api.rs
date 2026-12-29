@@ -15,6 +15,7 @@ use wa_proto::room_api as api;
 use wa_proto::room_api::room_api_server::{RoomApi, RoomApiServer};
 
 use crate::AppState;
+use crate::moderation_peers::routing::grpc;
 use crate::room_actor::{self, ListenerItem, ListenerSender, RoomApiCmd, RoomCmd, RoomHandle};
 use crate::wire;
 
@@ -27,11 +28,20 @@ pub fn routes(state: &AppState) -> Option<axum::Router> {
 }
 
 pub fn service(state: AppState) -> RoomApiServer<Api> {
+    build_service(state, false)
+}
+
+pub(crate) fn private_service(state: AppState) -> RoomApiServer<Api> {
+    build_service(state, true)
+}
+
+fn build_service(state: AppState, private: bool) -> RoomApiServer<Api> {
     let limit = state.config.grpc_max_message_size;
-    RoomApiServer::new(Api { state }).max_decoding_message_size(limit).max_encoding_message_size(limit)
+    RoomApiServer::new(Api { state, private }).max_decoding_message_size(limit).max_encoding_message_size(limit)
 }
 
 pub struct Api {
+    private: bool,
     state: AppState,
 }
 
@@ -60,6 +70,17 @@ fn room_under_front(front: &str, room: &str) -> bool {
 }
 
 impl Api {
+    async fn route<T>(&self, request: &Request<T>, room: &str) -> Result<Option<grpc::Relay>, Status> {
+        if self.private {
+            grpc::accept(&self.state, request, room)?;
+            return Ok(None);
+        }
+        let deadline = grpc::deadline(request);
+        self.authorize(request, room).await?;
+        let client = grpc::within(deadline, grpc::owner_client(&self.state, room)).await?;
+        Ok(client.map(|client| grpc::Relay { client, deadline }))
+    }
+
     /// AuthenticationGuard.
     async fn authorize<T>(&self, request: &Request<T>, room: &str) -> Result<(), Status> {
         let Some(key) = request.metadata().get("x-api-key").and_then(|v| v.to_str().ok()).filter(|k| !k.is_empty())
@@ -165,7 +186,10 @@ impl RoomApi for Api {
         &self,
         request: Request<api::VariableRequest>,
     ) -> Result<Response<prost_types::Value>, Status> {
-        self.authorize(&request, &request.get_ref().room).await?;
+        if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
+            let request = owner.request(request);
+            return grpc::within(owner.deadline, owner.client.read_variable(request)).await;
+        }
         let r = request.into_inner();
         let value = self.ask(&r.room, |_, reply| RoomApiCmd::Read { name: r.name.clone(), reply }).await?;
         Ok(Response::new(variable_value(value.as_deref().unwrap_or_default())?))
@@ -177,7 +201,11 @@ impl RoomApi for Api {
         &self,
         request: Request<api::VariableRequest>,
     ) -> Result<Response<Self::listenVariableStream>, Status> {
-        self.authorize(&request, &request.get_ref().room).await?;
+        if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
+            let request = owner.request(request);
+            let response = grpc::within(owner.deadline, owner.client.listen_variable(request)).await?;
+            return Ok(response.map(|stream| Box::pin(stream) as Streamed<_>));
+        }
         let r = request.into_inner();
         let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenVariable { name, tx }).await?;
         let stream = subscription.map(|item| item.and_then(|value| variable_value(&value)));
@@ -185,7 +213,10 @@ impl RoomApi for Api {
     }
 
     async fn save_variable(&self, request: Request<api::SaveVariableRequest>) -> Result<Response<()>, Status> {
-        self.authorize(&request, &request.get_ref().room).await?;
+        if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
+            let request = owner.request(request);
+            return grpc::within(owner.deadline, owner.client.save_variable(request)).await;
+        }
         let r = request.into_inner();
         // JSON.stringify(value): an unset Value is `undefined`, stored as nothing.
         let value = r.value.as_ref().and_then(wire::defined_json).map(|v| v.to_string()).unwrap_or_default();
@@ -197,7 +228,10 @@ impl RoomApi for Api {
     }
 
     async fn broadcast_event(&self, request: Request<api::DispatchEventRequest>) -> Result<Response<()>, Status> {
-        self.authorize(&request, &request.get_ref().room).await?;
+        if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
+            let request = owner.request(request);
+            return grpc::within(owner.deadline, owner.client.broadcast_event(request)).await;
+        }
         let r = request.into_inner();
         // Nobody there: nothing to do, the room is not brought up for it.
         if let Some(room) = self.state.rooms.get(&r.room) {
@@ -218,7 +252,11 @@ impl RoomApi for Api {
         &self,
         request: Request<api::EventRequest>,
     ) -> Result<Response<Self::listenToEventStream>, Status> {
-        self.authorize(&request, &request.get_ref().room).await?;
+        if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
+            let request = owner.request(request);
+            let response = grpc::within(owner.deadline, owner.client.listen_to_event(request)).await?;
+            return Ok(response.map(|stream| Box::pin(stream) as Streamed<_>));
+        }
         let r = request.into_inner();
         let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenEvent { name, tx }).await?;
         let stream = subscription.map(|item| item.map(|(data, sender_id)| api::EventResponse { data, sender_id }));

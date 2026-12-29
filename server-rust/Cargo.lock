@@ -4114,6 +4114,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tonic",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
