@@ -22,3 +22,20 @@ message MapInvalidation {
     FileKeys deleted_files = 5;
   }
 }
+
+// One stream per admin socket and room owner. A new request refreshes the
+// listed snapshots without withdrawing earlier watches on the same stream.
+service AdminReplica {
+  rpc Watch(stream WatchRooms) returns (stream WatchReply);
+}
+
+message WatchRooms {
+  repeated string room_ids = 1;
+}
+
+message WatchReply {
+  oneof item {
+    string event_json = 1;
+    google.protobuf.Empty accepted = 2;
+  }
+}

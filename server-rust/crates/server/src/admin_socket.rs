@@ -3,7 +3,9 @@
 //! message}, jwt}` in; `MemberJoin`, `MemberLeave` and `Error` out. The JWT, signed with ADMIN_SOCKETS_TOKEN,
 //! lists the rooms it may watch (`authorizedRoomIds`).
 
-use std::collections::HashSet;
+pub(crate) mod replica;
+use crate::moderation_peers::routing::grpc;
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,21 +121,108 @@ struct AdminClaims {
     authorized_room_ids: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+enum Failure {
+    Lost,
+    Overflow,
+    Ban,
+}
+
+type Delivery = Result<(), Failure>;
+
 /// The futures hold the watched rooms alive. Losing any stream requires a new snapshot.
 #[derive(Default)]
 struct Subscriptions {
     ids: HashSet<String>,
-    closed: FuturesUnordered<BoxFuture<'static, ()>>,
-    pending: FuturesUnordered<BoxFuture<'static, bool>>,
+    remote: HashMap<usize, replica::Watch>,
+    closed: FuturesUnordered<BoxFuture<'static, Failure>>,
+    pending: FuturesUnordered<BoxFuture<'static, Delivery>>,
 }
 
 impl Subscriptions {
     // Keep the writer and room-loss monitoring responsive when one mailbox is full.
     // Finish one command across all rooms before reading the next command.
     fn dispatch(&mut self, room: RoomHandle, command: RoomCmd) {
-        if let Err(mpsc::error::TrySendError::Full(command)) = room.try_send(command) {
-            self.pending.push(Box::pin(async move { timeout(DRAIN_TIMEOUT, room.send(command)).await.is_ok() }));
+        match room.try_send(command) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Closed(_)) => self.pending.push(Box::pin(async { Err(Failure::Lost) })),
+            Err(mpsc::error::TrySendError::Full(command)) => {
+                self.pending.push(Box::pin(async move {
+                    timeout(DRAIN_TIMEOUT, room.send(command))
+                        .await
+                        .map_err(|_| Failure::Overflow)?
+                        .map_err(|_| Failure::Lost)
+                }));
+            }
         }
+    }
+
+    fn local(&mut self, state: &AppState, listener: &AdminListener, id: String) {
+        let room = room_actor::get_or_spawn(state, &id);
+        self.dispatch(room.clone(), RoomCmd::AdminListen(listener.clone()));
+        if self.ids.insert(id) {
+            self.closed.push(Box::pin(async move {
+                room.closed().await;
+                Failure::Lost
+            }));
+        }
+    }
+
+    fn listen(&mut self, state: &AppState, listener: &AdminListener, ids: Vec<String>) {
+        let mut seen = HashSet::new();
+        let mut remote = HashMap::<usize, Vec<String>>::new();
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(slot) = grpc::remote_slot(state, &id) {
+                remote.entry(slot).or_default().push(id);
+            } else {
+                self.local(state, listener, id);
+            }
+        }
+        for (slot, ids) in remote {
+            let watch = self.remote.entry(slot).or_insert_with(|| {
+                let (watch, closed) = replica::Watch::start(state.clone(), slot, listener.clone());
+                self.closed.push(closed);
+                watch
+            });
+            self.pending.push(watch.refresh(ids));
+        }
+    }
+
+    fn ban(&mut self, state: &AppState, ids: Vec<String>, message: Ban) {
+        let mut remote = HashMap::<usize, Vec<String>>::new();
+        let mut local = Vec::new();
+        for id in ids {
+            if let Some(slot) = grpc::remote_slot(state, &id) {
+                remote.entry(slot).or_default().push(id);
+            } else {
+                local.push(id);
+            }
+        }
+        let app = state.clone();
+        self.pending.push(Box::pin(async move {
+            // Complete independent deliveries even if one mailbox is stalled.
+            let local_calls = local.iter().filter_map(|id| {
+                let room = app.rooms.get(id)?;
+                let command =
+                    RoomCmd::Kick { banned: true, uuid: message.user_uuid.clone(), reason: message.message.clone() };
+                Some(async move { matches!(timeout(DRAIN_TIMEOUT, room.send(command)).await, Ok(Ok(()))) })
+            });
+            let routed = remote.into_iter().map(|(slot, ids)| replica::ban(&app, slot, ids, &message));
+            let broadcast = async {
+                if !local.is_empty() && app.config.moderation.is_some() && !grpc::enabled(&app) {
+                    crate::moderation_peers::relay_ban(&app, &local, &message.user_uuid, &message.message, true).await;
+                }
+            };
+            let (local, remote, ()) = tokio::join!(
+                futures_util::future::join_all(local_calls),
+                futures_util::future::join_all(routed),
+                broadcast
+            );
+            if local.into_iter().chain(remote).all(|ok| ok) { Ok(()) } else { Err(Failure::Ban) }
+        }));
     }
 }
 
@@ -178,14 +267,7 @@ fn handle_incoming_message(
                     reason: "Access refused",
                 }));
             }
-            let mut seen = HashSet::new();
-            for id in room_ids.iter().filter(|id| seen.insert(*id)) {
-                let room = room_actor::get_or_spawn(state, id);
-                rooms.dispatch(room.clone(), RoomCmd::AdminListen(listener.clone()));
-                if rooms.ids.insert(id.clone()) {
-                    rooms.closed.push(Box::pin(async move { room.closed().await }));
-                }
-            }
+            rooms.listen(state, listener, room_ids);
         }
         Action::Banned { world, message } => {
             let mut seen = HashSet::new();
@@ -194,25 +276,7 @@ fn handle_incoming_message(
                 .into_iter()
                 .filter(|id| id.split('/').nth(5) == Some(&world) && seen.insert(id.clone()))
                 .collect();
-            for id in &ids {
-                if let Some(room) = state.rooms.get(id) {
-                    rooms.dispatch(
-                        room,
-                        RoomCmd::Kick {
-                            banned: true,
-                            uuid: message.user_uuid.clone(),
-                            reason: message.message.clone(),
-                        },
-                    );
-                }
-            }
-            if !ids.is_empty() && state.config.moderation.is_some() {
-                let app = state.clone();
-                rooms.pending.push(Box::pin(async move {
-                    crate::moderation_peers::relay_ban(&app, &ids, &message.user_uuid, &message.message, true).await;
-                    true
-                }));
-            }
+            rooms.ban(state, ids, message);
         }
     }
     ControlFlow::Continue(())
@@ -221,10 +285,10 @@ fn handle_incoming_message(
 async fn run(mut socket: WebSocket, state: AppState, secret: String) {
     let (listener, mut events, mut overflowed) = AdminListener::channel(state.config.admin_ws_max_backpressure_bytes);
     let mut rooms = Subscriptions::default();
-    loop {
+    let failure = loop {
         tokio::select! {
             Some(delivered) = rooms.pending.next() => {
-                if !delivered {break;}
+                if let Err(reason) = delivered { break reason; }
             }
             incoming = socket.recv(), if rooms.pending.is_empty() => {
                 match handle_incoming_message(incoming, &state, &secret, &listener, &mut rooms) {
@@ -237,16 +301,24 @@ async fn run(mut socket: WebSocket, state: AppState, secret: String) {
                 match timeout(DRAIN_TIMEOUT, socket.send(Message::Text(event.into()))).await {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) => return,
-                    Err(_) => break,
+                    Err(_) => break Failure::Overflow,
                 }
             }
-            Some(()) = rooms.closed.next() => {
-                let frame = CloseFrame { code: 1011, reason: "Admin Connection lost to back server".into() };
-                let _ = timeout(DRAIN_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
-                return;
-            }
-            _ = overflowed.changed() => break,
+            Some(reason) = rooms.closed.next() => break reason,
+            _ = overflowed.changed() => break Failure::Overflow,
         }
+    };
+    match failure {
+        Failure::Lost => {
+            let frame = CloseFrame { code: 1011, reason: "Admin Connection lost to back server".into() };
+            let _ = timeout(DRAIN_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
+            return;
+        }
+        Failure::Ban => {
+            return close(&mut socket, 1011, "Could not deliver the ban to all room owners.", "Ban delivery failed")
+                .await;
+        }
+        Failure::Overflow => {}
     }
     close(
         &mut socket,

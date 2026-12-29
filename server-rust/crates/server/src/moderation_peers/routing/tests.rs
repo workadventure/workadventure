@@ -355,3 +355,5 @@ async fn delayed_egress_reaches_the_space_owner_with_its_original_signature_once
     assert_eq!(events.try_recv(), Ok(()));
     assert!(events.try_recv().is_err());
 }
+
+mod admin;

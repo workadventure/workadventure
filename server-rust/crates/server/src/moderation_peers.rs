@@ -247,6 +247,9 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
     }
     if settings.routing.is_some() {
         routes = routes.add_service(crate::space_actor::relay::service(state.clone()));
+        if state.config.raw.get("ADMIN_SOCKETS_TOKEN").is_some_and(|value| !value.is_empty()) {
+            routes = routes.add_service(crate::admin_socket::replica::service(state.clone()));
+        }
     }
     if settings.routing.is_some() && crate::room_api::enabled(state) {
         routes = routes.add_service(crate::room_api::private_service(state.clone()));
