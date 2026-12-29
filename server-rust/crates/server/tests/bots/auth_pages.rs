@@ -22,6 +22,43 @@ async fn guest_login_and_profile_accept_trailing_slashes_without_redirects() {
 }
 
 #[tokio::test]
+async fn login_uses_the_configured_discovery_document_and_keeps_its_query() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}/tenant", listener.local_addr().unwrap());
+    let doc = serde_json::json!({
+        "issuer": issuer, "authorization_endpoint": format!("{issuer}/auth"),
+        "token_endpoint": format!("{issuer}/token"), "userinfo_endpoint": format!("{issuer}/userinfo")
+    });
+    let path = "/tenant/.well-known/openid-configuration";
+    let app = axum::Router::new().route(
+        path,
+        axum::routing::get(move |uri: axum::http::Uri| async move {
+            assert_eq!(uri.query(), Some("policy=work"));
+            axum::Json(doc)
+        }),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let discovery = format!("{issuer}/.well-known/openid-configuration?policy=work");
+    let (server, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("PUSHER_URL", "https://play.test"),
+        ("OPENID_CLIENT_ID", "c"),
+        ("OPENID_CLIENT_ISSUER", &discovery),
+    ])
+    .await;
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let response = http
+        .get(format!("{server}/login-screen"))
+        .query(&[("playUri", "https://play.test/room")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 302);
+    assert!(response.headers()["location"].to_str().unwrap().starts_with(&format!("{issuer}/auth?")));
+    task.abort();
+}
+
+#[tokio::test]
 async fn the_profile_pages_ask_the_provider_who_the_token_is() {
     // A provider that knows one access token.
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -150,7 +150,11 @@ pub(super) async fn provider(state: &AppState) -> Result<Provider, String> {
         return Ok(p);
     }
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
-    let url = format!("{}/.well-known/openid-configuration", oidc.issuer.trim_end_matches('/'));
+    let mut url = reqwest::Url::parse(&oidc.issuer).map_err(|_| "Invalid OpenID issuer URL")?;
+    // openid-client accepts a discovery document directly, including tenant-specific query parameters.
+    if !url.path().contains("/.well-known/") {
+        url.set_path(&format!("{}/.well-known/openid-configuration", url.path().trim_end_matches('/')));
+    }
     let meta: Value = provider_json(state.http.get(url), "discovery").await?;
     let field = |k: &str| meta[k].as_str().map(str::to_owned);
     let p = Provider {
