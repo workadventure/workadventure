@@ -42,6 +42,7 @@ export interface IRecordingManager {
         recordingSessionId: string,
         egressId: string,
         roomName: string,
+        egressStatus?: string,
     ): { processed: boolean; recorder: SpaceUser | null; unexpected: boolean; hasActiveSessions: boolean };
     /** The sessions still waiting for LiveKit to report the end of their egress. */
     getRecordingSessionIds(): string[];
@@ -49,6 +50,7 @@ export interface IRecordingManager {
     onSessionAdded?: (recordingSessionId: string) => void;
     /** Called when a session no longer waits for its egress. */
     onSessionRemoved?: (recordingSessionId: string) => void;
+    onUnexpectedStop?: (recorder: SpaceUser) => void;
     handleAddUser(user: SpaceUser): void;
     isRecording: boolean;
     destroy(): void;
@@ -60,6 +62,7 @@ export class RecordingManager implements IRecordingManager {
     private primarySessionId: string | undefined;
     public onSessionAdded?: (recordingSessionId: string) => void;
     public onSessionRemoved?: (recordingSessionId: string) => void;
+    public onUnexpectedStop?: (recorder: SpaceUser) => void;
 
     constructor(
         private readonly _space: ICommunicationSpace,
@@ -207,6 +210,7 @@ export class RecordingManager implements IRecordingManager {
         recordingSessionId: string,
         egressId: string,
         roomName: string,
+        egressStatus?: string,
     ): { processed: boolean; recorder: SpaceUser | null; unexpected: boolean; hasActiveSessions: boolean } {
         const session = this.sessions.get(recordingSessionId);
         if (!session) {
@@ -222,9 +226,20 @@ export class RecordingManager implements IRecordingManager {
             };
         }
 
-        const unexpected = session.status !== "stopping" && !(session.status === "starting" && session.queuedStop);
+        const failed = egressStatus === "EGRESS_ABORTED" || egressStatus === "EGRESS_FAILED";
+        const stopRequested = session.status === "stopping" || (session.status === "starting" && session.queuedStop);
+        const unexpected = failed || !stopRequested;
         const recorder = session.recorder;
         this.deleteSession(recordingSessionId);
+        // The recorder interprets idle after stopping as a successful save unless warned first.
+        if (unexpected) {
+            try {
+                this.onUnexpectedStop?.(recorder);
+            } catch (error) {
+                // A disconnected watcher must not prevent state publication or the admin notification.
+                Sentry.captureException(error);
+            }
+        }
         this.publishState();
 
         return {
