@@ -339,10 +339,11 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     assert!(!cookies.contains(&n), "{cookies}");
 
     // An explicit empty URL skipped Matrix above. Only missing or null claims inherit the server setting.
+    userinfo.lock()["matrix_identity_provider"] = serde_json::json!("oidc");
     for (claim, host) in [
         (None, "matrix.test"),
         (Some(serde_json::Value::Null), "matrix.test"),
-        (Some(serde_json::json!("https://tenant.test")), "tenant.test"),
+        (Some(serde_json::json!("https://tenant.test:8448/web/?old=1#tab")), "tenant.test:8448"),
     ] {
         if let Some(value) = claim {
             userinfo.lock()["matrix_url"] = value;
@@ -353,9 +354,14 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         *nonce.lock() = (n, false);
         let response = callback(st, cookies).await;
         assert_eq!(response.status(), 200);
-        assert!(
-            response.text().await.unwrap().contains(&format!("https://{host}/_matrix/client/v3/login/sso/redirect?"))
-        );
+        let html = response.text().await.unwrap();
+        let target = html.split_once(r#"window.location.href = ""#).unwrap().1.split('"').next().unwrap();
+        let target = reqwest::Url::parse(target).unwrap();
+        assert_eq!(target.origin().ascii_serialization(), format!("https://{host}"));
+        assert_eq!(target.path(), "/_matrix/client/v3/login/sso/redirect/oidc");
+        assert_eq!(target.fragment(), None);
+        assert_eq!(target.query_pairs().count(), 1);
+        assert!(target.query_pairs().any(|(k, v)| k == "redirectUrl" && v == format!("{server}/matrix-callback")));
     }
 
     // Another nonce, or a cookie the browser changed: refused.

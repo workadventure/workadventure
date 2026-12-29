@@ -73,16 +73,20 @@ fn desktop_logout_redirect(desktop_callback_url: Option<&str>, play_uri: &str) -
         })
 }
 
-fn append_query_param(raw_url: &str, key: &str, value: &str) -> String {
-    if let Ok(mut url) = reqwest::Url::parse(raw_url) {
-        url.query_pairs_mut().append_pair(key, value);
-        url.into()
-    } else {
-        let sep = if raw_url.contains('?') { '&' } else { '?' };
-        let enc_key: String = form_urlencoded::byte_serialize(key.as_bytes()).collect();
-        let enc_val: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
-        format!("{raw_url}{sep}{enc_key}={enc_val}")
+fn matrix_sso_url(matrix: &str, pusher: &str, provider: Option<&str>, localpart: Option<&str>) -> Option<reqwest::Url> {
+    let mut callback = reqwest::Url::parse(pusher).ok()?.join("/matrix-callback").ok()?;
+    let mut target = reqwest::Url::parse(matrix).ok()?.join("/_matrix/client/v3/login/sso/redirect").ok()?;
+    if !matches!(target.scheme(), "http" | "https") || !matches!(callback.scheme(), "http" | "https") {
+        return None;
     }
+    if let Some(localpart) = localpart {
+        callback.query_pairs_mut().append_pair("localpart", localpart);
+    }
+    if let Some(provider) = provider {
+        target.path_segments_mut().ok()?.push(provider);
+    }
+    target.query_pairs_mut().append_pair("redirectUrl", callback.as_str());
+    Some(target)
 }
 
 fn redirect(to: &str, cookies: &[String]) -> Response {
@@ -439,16 +443,14 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
     }
     if let Some(matrix) = matrix {
         // The token can be larger than a cookie: it goes through localStorage.
-        let mut callback = format!("{}/matrix-callback", state.config.pusher_url.trim_end_matches('/'));
-        if let Some(localpart) = matrix_local_part.as_deref() {
-            callback = append_query_param(&callback, "localpart", localpart);
-        }
-        let mut path = "/_matrix/client/v3/login/sso/redirect".to_owned();
-        if let Some(idp) = text("matrix_identity_provider") {
-            path = format!("{path}/{idp}");
-        }
-        let callback: String = form_urlencoded::byte_serialize(callback.as_bytes()).collect();
-        let target = format!("{}{path}?redirectUrl={callback}", matrix.trim_end_matches('/'));
+        let Some(target) = matrix_sso_url(
+            matrix,
+            &state.config.pusher_url,
+            text("matrix_identity_provider").as_deref(),
+            matrix_local_part.as_deref(),
+        ) else {
+            return fail("Invalid Matrix sign-in URL");
+        };
         return html(
             format!(
                 "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <script>\n        // The authToken can be bigger than the cookie limit max size so we need to use localStorage to store it.\n        window.localStorage.setItem(\"authToken\", \"{}\");\n\n        window.location.href = \"{target}\";\n    </script>\n</head>\n<body>\n</body>\n</html>",
