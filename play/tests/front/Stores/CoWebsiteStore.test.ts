@@ -196,6 +196,22 @@ function makeJitsiCoWebsite(roomName = "test-room"): JitsiCoWebsite {
     );
 }
 
+describe("Jitsi meeting links", () => {
+    it.each([
+        ["", ""],
+        ["/", ""],
+        ["/team", "/team"],
+        ["/team/", "/team"],
+    ])("preserves the deployment prefix %s for both the iframe and the share link", (path, prefix) => {
+        const url = new URL(`https://meet.example.org:8443${path}?unused=1#fragment`);
+        const meeting = new JitsiCoWebsite(url, 50, true, "board", "Alice", "private-jwt", undefined, undefined, null);
+        expect(meeting.getUrl().href).toBe(`https://meet.example.org:8443${prefix}/board`);
+        expect(meeting.getJitsiApiDomain()).toBe(`meet.example.org:8443${prefix}`);
+        expect(meeting.roomName).toBe("board");
+        expect(meeting.jwt).toBe("private-jwt");
+    });
+});
+
 describe("CoWebsiteStore Jitsi lifecycle", () => {
     beforeEach(() => {
         inJitsiStore.set(false);

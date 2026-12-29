@@ -168,7 +168,7 @@
                         resolve();
                     };
 
-                    jitsiApi = new window.JitsiMeetExternalAPI(new URL(domain).host, options);
+                    jitsiApi = new window.JitsiMeetExternalAPI(actualCowebsite.getJitsiApiDomain(), options);
 
                     jitsiApi.addListener("videoConferenceJoined", onVideoConferenceJoined);
 

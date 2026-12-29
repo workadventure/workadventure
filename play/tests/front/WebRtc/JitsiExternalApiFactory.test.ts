@@ -6,6 +6,7 @@ describe("Jitsi external API", () => {
     it.each([
         ["meet.example.org", "https://meet.example.org/external_api.js"],
         ["https://meet.example.org:8443/", "https://meet.example.org:8443/external_api.js"],
+        ["https://meet.example.org:8443/team", "https://meet.example.org:8443/team/external_api.js"],
         ["http://localhost:8000/meet/", "http://localhost:8000/meet/external_api.js"],
     ])("loads the external API under %s", (domain, expected) => {
         expect(jitsiExternalApiFactory.getJitsiApiUrl(domain)).toBe(expected);
