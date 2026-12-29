@@ -223,23 +223,10 @@ async fn an_interrupted_entry_is_cleaned_up_by_another_replica() {
     let lost = format!("{prefix}:room:!lost:d");
     eventually("the withdrawn invitation stays pending", async || !redis.exists::<_, bool>(&lost).await.unwrap()).await;
 
-    // The replica stops while Synapse handles the invitation: its lock and its visit expire.
+    // The replica stops while Synapse handles the invitation, then its lock expires.
     request(&mut player_a.0, "!hang:d").await;
     eventually("no invitation", async || sent(&calls, "!hang:d/invite") == 1).await;
-    let key = format!("{prefix}:room:!hang:d");
-    let raw: Option<String> = redis.get(&key).await.unwrap();
-    let mut state: Value = serde_json::from_str(&raw.expect("the invitation preceded its cleanup record")).unwrap();
-    for tab in state["@alice:d"]["tabs"].as_object_mut().unwrap().values_mut() {
-        tab["until"] = json!(0);
-    }
-    redis::pipe()
-        .atomic()
-        .set(&key, state.to_string())
-        .zadd(format!("{prefix}:due"), "!hang:d", 0)
-        .del(format!("{prefix}:lock:!hang:d"))
-        .query_async::<()>(&mut redis)
-        .await
-        .unwrap();
+    redis.del::<_, ()>(format!("{prefix}:lock:!hang:d")).await.unwrap();
     eventually("the interrupted invitation was left behind", async || sent(&calls, "!hang:d/kick") >= 1).await;
     player_a.0.close().await;
     std::fs::remove_dir_all(storage).unwrap();
