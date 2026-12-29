@@ -79,7 +79,7 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             objects.insert(key.into(), payload(&headers, &body));
             StatusCode::OK.into_response()
         }
-        Method::GET if key == "denied.wam" => {
+        Method::GET | Method::HEAD if matches!(key, "denied.wam" | "world/denied.wam") => {
             (StatusCode::FORBIDDEN, "<Error><Code>AccessDenied</Code></Error>").into_response()
         }
         Method::HEAD | Method::GET => {
@@ -658,6 +658,30 @@ async fn s3_editor_assets_and_json_survive_updates_and_refuse_corrupt_input() {
     assert_eq!(bucket.lock()["assets/image.png"], [1, 2, 3]);
     storage.remove_asset("assets/image.png").await;
     assert!(!bucket.lock().contains_key("assets/image.png"));
+}
+
+#[tokio::test]
+async fn a_tmj_update_preserves_a_listed_wam_without_reading_it_or_requesting_a_template() {
+    let (endpoint, bucket) = serve_bucket().await;
+    bucket.lock().insert("world/denied.wam".into(), WAM.as_bytes().to_vec());
+    let templates = serve_test_app(axum::Router::new().fallback(|| async { StatusCode::SERVICE_UNAVAILABLE })).await;
+    let (_, maps, _) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+        ("WAM_TEMPLATE_URL", &templates),
+    ])
+    .await;
+
+    let response = upload_files(&maps, &[("denied.tmj", TILED_MAP)]).await;
+    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
+    let files = bucket.lock();
+    assert_eq!(files["world/denied.wam"], WAM.as_bytes());
+    assert_eq!(files["world/denied.tmj"], TILED_MAP.as_bytes());
 }
 
 async fn upload_world(maps: &str) -> reqwest::Response {

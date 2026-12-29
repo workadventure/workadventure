@@ -143,6 +143,7 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
     let names: HashSet<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     // A template can assign map-specific vendor data. Fetch in sequence, keyed by the full archive path.
     let mut templates = HashMap::new();
+    let mut listed_wams: Option<HashSet<String>> = None;
     for (name, _) in files {
         let Some(base) = name.strip_suffix(".tmj") else { continue };
         let wam = format!("{base}.wam");
@@ -150,18 +151,26 @@ async fn upload_template(state: &AppState, directory: &str, files: &[(String, Ve
             continue;
         }
         let path = normalize(directory, &wam);
-        let exists = match state.storage.objects.as_ref() {
-            Some(objects) => objects.get(&path).await.map(|_| true),
-            None => {
-                let full = state.storage.path(&path).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".into()))?;
-                tokio::fs::metadata(full).await.map(|meta| meta.is_file())
+        if let Some(objects) = &state.storage.objects {
+            // A retained WAM only needs to be listed. Publication rechecks the keys under the write lock.
+            let keys = match &listed_wams {
+                Some(keys) => keys,
+                None => {
+                    let keys = objects.list(&object_prefix(directory)).await.map_err(super::mutate::io_failure)?;
+                    listed_wams.insert(keys.into_iter().filter(|key| key.ends_with(".wam")).collect())
+                }
+            };
+            if keys.contains(&path) {
+                continue;
             }
-        };
-        match exists {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
-            Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Could not check existing WAM".into())),
+        } else {
+            let full = state.storage.path(&path).ok_or((StatusCode::BAD_REQUEST, "Invalid directory".into()))?;
+            match tokio::fs::metadata(full).await {
+                Ok(meta) if meta.is_file() => continue,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
+                Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Could not check existing WAM".into())),
+            }
         }
         let failed = |_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not get the WAM template".to_owned());
         let bytes = state
