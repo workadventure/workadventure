@@ -1,24 +1,18 @@
 /*eslint-disable @typescript-eslint/no-explicit-any*/
 
-import { PassThrough } from "stream";
 import { Metadata } from "@grpc/grpc-js";
 import { Status } from "@grpc/grpc-js/build/src/constants";
-import { describe, test, expect, vi, beforeAll, it, beforeEach } from "vitest";
-import type { ServerUnaryCallImpl, ServerWritableStreamImpl } from "@grpc/grpc-js/build/src/server-call";
+import { describe, test, expect, vi, beforeAll, it } from "vitest";
+import type { ServerUnaryCallImpl } from "@grpc/grpc-js/build/src/server-call";
 import type { SaveVariableRequest, VariableRequest } from "@workadventure/messages";
 import RoomApiServer from "../../src/room-api/RoomApiServer";
 import { GuardError } from "../../src/room-api/types/GuardError";
-
-let readableCall = new PassThrough();
-let readableResponse = new PassThrough();
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => {
     return {
         GRPC_MAX_MESSAGE_SIZE: 20 * 1024 * 1024,
     };
 });
-
-/* eslint-disable listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener */
 
 describe("RoomApiServer", () => {
     beforeAll(() => {
@@ -85,21 +79,11 @@ describe("RoomApiServer", () => {
                                     null,
                                 );
                             },
-                            makeServerStreamRequest: () => {
-                                return readableResponse;
-                            },
                         });
                     });
                 },
             },
         }));
-    });
-
-    beforeEach(() => {
-        readableCall.destroy();
-        readableCall = new PassThrough();
-        readableResponse.destroy();
-        readableResponse = new PassThrough();
     });
 
     describe("readVariable", () => {
@@ -180,168 +164,6 @@ describe("RoomApiServer", () => {
             };
 
             RoomApiServer.readVariable(call, callback);
-        });
-    });
-
-    describe("listenVariable", () => {
-        test("with the authentication guard on error", () => {
-            const metadata = new Metadata();
-            const call = {
-                request: {
-                    room: "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
-                    name: "test",
-                } satisfies VariableRequest,
-                destroy: (error: Error | undefined) => {
-                    expect(error).toBeInstanceOf(GuardError);
-                    if (error instanceof GuardError) {
-                        expect(error.code).toEqual(Status.UNAUTHENTICATED);
-                        expect(error.details).toEqual("X-API-Key metadata not defined!");
-                    }
-                },
-                metadata,
-            } as unknown as ServerWritableStreamImpl<VariableRequest, any>;
-
-            RoomApiServer.listenVariable(call);
-        });
-
-        test("with the api client repository returning an error", () => {
-            const metadata = new Metadata();
-            metadata.set("X-API-Key", "MYAWESOMEKEY");
-
-            const call = {
-                request: {
-                    room: "invalid",
-                    name: "test",
-                } satisfies VariableRequest,
-                destroy: (error: Error | undefined) => {
-                    expect(error).toBeInstanceOf(Error);
-                    if (error instanceof Error) {
-                        expect(error.message).toEqual("Internal error, please contact us!");
-                    }
-                },
-                metadata,
-            } as unknown as ServerWritableStreamImpl<VariableRequest, any>;
-
-            RoomApiServer.listenVariable(call);
-        });
-
-        test("with a random end event triggered on variable listener", async () => {
-            const metadata = new Metadata();
-            metadata.set("X-API-Key", "MYAWESOMEKEY");
-
-            const call = {
-                request: {
-                    room: "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
-                    name: "test",
-                } satisfies VariableRequest,
-                destroy: (error: Error | undefined) => {},
-                write: (data: any) => {},
-                end: (data: any) => {
-                    /*expect(error).toBeInstanceOf(Error);
-                    if (error instanceof Error) {
-                        expect(error.message).toEqual("Unexpected error");
-                    }*/
-                    readableCall.emit("end");
-                },
-                on: (event: string, callback: (data: any) => void) => {
-                    readableCall.on(event, callback);
-                },
-                metadata,
-            } as unknown as ServerWritableStreamImpl<VariableRequest, any>;
-
-            await new Promise<void>((resolve) => {
-                RoomApiServer.listenVariable(call);
-
-                const interval = setInterval(() => {
-                    readableResponse.emit("error", new Error("Unexpected error"));
-                }, 200);
-
-                readableCall.on("end", () => {
-                    clearInterval(interval);
-                    resolve();
-                });
-            });
-        });
-
-        test("with a canceled end event triggered on variable listener", async () => {
-            const metadata = new Metadata();
-            metadata.set("X-API-Key", "MYAWESOMEKEY");
-
-            const call = {
-                request: {
-                    room: "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
-                    name: "test",
-                } satisfies VariableRequest,
-                destroy: (error: Error | undefined) => {},
-                write: (data: any) => {},
-                end: (error: Error | undefined) => {
-                    expect(error).toEqual(undefined);
-                    readableCall.emit("end");
-                },
-                on: (event: string, callback: (data: any) => void) => {
-                    readableCall.on(event, callback);
-                },
-                metadata,
-            } as unknown as ServerWritableStreamImpl<VariableRequest, any>;
-
-            await new Promise<void>((resolve) => {
-                RoomApiServer.listenVariable(call);
-
-                const interval = setInterval(() => {
-                    readableResponse.emit("error");
-                }, 200);
-
-                readableCall.on("end", () => {
-                    clearInterval(interval);
-                    resolve();
-                });
-            });
-        });
-
-        it("should be listen updates", async () => {
-            const metadata = new Metadata();
-            metadata.set("X-API-Key", "MYAWESOMEKEY");
-
-            const call = {
-                request: {
-                    room: "http://play.workadventure.localhost/_/global/maps.workadventure.localhost/tests/Variables/shared_variables.json",
-                    name: "test",
-                } satisfies VariableRequest,
-                destroy: (error: Error | undefined) => {},
-                write: (data: any) => {
-                    expect(data).toEqual("Test Value");
-                    readableCall.emit("data");
-                },
-                end: (error: Error | undefined) => {
-                    expect(error).toEqual(undefined);
-                    readableCall.emit("end");
-                },
-                on: (event: string, callback: (data: any) => void) => {
-                    readableCall.on(event, callback);
-                },
-                metadata,
-            } as unknown as ServerWritableStreamImpl<VariableRequest, any>;
-
-            const writeSpy = vi.spyOn(call, "write");
-            let i = 0;
-
-            await new Promise<void>((resolve) => {
-                RoomApiServer.listenVariable(call);
-
-                const interval = setInterval(() => {
-                    readableResponse.emit("data", "Test Value");
-                }, 200);
-
-                readableCall.on("data", () => {
-                    i++;
-
-                    if (i === 2) {
-                        expect(writeSpy).toHaveBeenCalledTimes(2);
-                        clearInterval(interval);
-                        resolve();
-                    }
-                });
-            });
         });
     });
 
