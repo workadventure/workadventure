@@ -2400,6 +2400,15 @@ LiveKit errors reporting a terminal status, regardless of case, leave the record
 state until the end webhook arrives.
 The WebSocket test `duplicate_starts_share_room_creation_and_the_egress_failure` uses a loopback
 LiveKit API that rejects the first room lookup and the subsequent recording request.
+When the recorder requests another start while StopEgress is in flight, the start waits for
+the same result. A different participant still receives an immediate refusal. After a successful
+stop RPC, starts are refused until the end webhook arrives. After a failed stop, the recording
+remains active and another start by its owner succeeds without creating a new egress.
+`the_recorders_next_start_shares_the_pending_stop_result` checks both outcomes over WebSocket
+with a gated LiveKit fixture. The matching tests in `back/tests/RecordingManager.test.ts` use
+a deferred provider reply. The Rust test previously failed because the owner received a reply
+before the fixture released the stop.
+
 The WebSocket test `a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_first`
 holds the start RPC open while a signed webhook confirms the start. Both pending
 stop queries receive the failure from one StopEgress call. The successful start
@@ -2422,6 +2431,12 @@ by a stop before leaving. Both cases verify delivery of the failed start result 
 termination of the actor.
 
 Run `livekit-server --dev --bind 127.0.0.1 --port 17880` under an init process in an isolated environment. From `server-rust`, run `WA_TEST_LIVEKIT_PORT=17880 cargo test --locked -p wa-server --test livekit_server -- --ignored`. With LiveKit 1.13.11 the test creates the same Unicode room twice, joins over WebSocket with a server-issued token, checks the participant metadata and deletes the room.
+
+At `b856ba6d8`, the isolated LiveKit 1.13.11 run passed the signaling test above,
+`livekit_recovers_world_credentials_with_a_real_room` and
+`a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configured`.
+The Admin responses came from test fixtures. The run covered room signaling and invitations.
+The separate StopEgress ordering test used a controlled provider reply.
 
 The recording test in `tools/check-services.sh` uses a local Admin fixture to opt in a world with a four-user
 WebRTC threshold and a bucket without dedicated keys. The first publisher joins through the Rust

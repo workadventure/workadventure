@@ -66,11 +66,11 @@ local service doubles. Production recording traffic and external object stores r
 
 | Priority | Location | Evidence and action |
 |---|---|---|
-| 1 | [Recording handoff](crates/server/src/space_actor/recording.rs#L63) | Repeating teardown after a confirmed start sent another StopEgress request in both Admin tests. The handoff now schedules one expiry and dispatches the queued stop once. Keep both callback orders in the regression tests. |
+| 1 | [Recording handoff](crates/server/src/space_actor/recording.rs#L66) | Repeating teardown after a confirmed start sent another StopEgress request in both Admin tests. The handoff now schedules one expiry and dispatches the queued stop once. Keep both callback orders in the regression tests. |
 | 2 | [Map writes](crates/server/src/map_storage/mutate.rs#L185) | PATCH discarded write errors. The server now logs the cause and returns a generic HTTP 500 for denied writes. The S3 fixture distinguishes read denial, write denial and a missing map. |
 | 3 | [WebSocket admission](crates/server/src/ws.rs#L673) | The original test reserved a semaphore permit directly. The revised test closes a real connection and checks readmission with retention disabled. It also checks the byte immediately below each shedding threshold. |
-| 4 | [Space dispatch](crates/server/src/space_actor.rs#L518) | The 620-line event loop included provider RPC setup. The recording module now owns those calls. A remaining change is to encapsulate the transfer of queued stops from a session ID to an egress ID so the loop can stop editing the wait lists directly. |
-| 5 | [Actor registry](crates/server/src/registry.rs#L133) | Only registry tests still call `forget_dead` in this checkout. Production tasks unregister by mailbox identity. Check external Rust callers before retiring this public helper. |
+| 4 | [Space dispatch](crates/server/src/space_actor.rs#L490) | The 620-line event loop included provider RPC setup. The recording module now owns those calls. The [recording queue](crates/server/src/space_actor/recording.rs#L199) transfers deferred stops from a session ID to an egress ID and drains waiters on close. |
+| 5 | [Actor registry](crates/server/src/registry.rs#L201) | Removed `forget_dead` from the unpublished server crate after confirming only tests called it in this checkout. The replacement test checks that normal exit unregisters the finished mailbox and leaves its sibling intact. External source consumers were outside the scan. |
 
 ### Earlier findings reconciled
 
