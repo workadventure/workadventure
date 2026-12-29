@@ -28,8 +28,8 @@ export class PlayerVariables {
     }
 
     public async load(): Promise<void> {
-        this.allVariables = undefined;
         if (!this.isLogged) {
+            this.allVariables = undefined;
             this.roomVariables = new Map();
             this.worldVariables = this.worldKey ? new Map() : undefined;
             return;
@@ -38,6 +38,15 @@ export class PlayerVariables {
             this.repository.loadVariables(this.roomKey),
             this.worldKey ? this.repository.loadVariables(this.worldKey) : undefined,
         ]);
+        // A field can expire while the other hash is still loading. Resolve both scopes at admission.
+        const now = Date.now();
+        for (const variables of [this.roomVariables, this.worldVariables]) {
+            if (!variables) continue;
+            for (const [name, variable] of variables) {
+                if (variable.expiresAt !== undefined && variable.expiresAt <= now) variables.delete(name);
+            }
+        }
+        this.allVariables = undefined;
     }
 
     public getVariable(name: string): VariableWithScope | undefined {

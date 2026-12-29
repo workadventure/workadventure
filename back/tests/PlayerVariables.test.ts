@@ -57,6 +57,31 @@ describe("PlayerVariables", () => {
         expect(repository.saveVariable).not.toHaveBeenCalled();
     });
 
+    it.each(["room", "world"])("drops a %s value that expires while the other scope loads", async (scope) => {
+        const repository: PlayersVariablesRepositoryInterface = {
+            loadVariables: async (key) => {
+                const room = key.startsWith("pr_");
+                if (room === (scope === "room")) {
+                    const expiring = { value: "1", isPublic: false, expiresAt: NOW + 10 };
+                    return new Map([
+                        ["score", expiring],
+                        ["badge", expiring],
+                    ]);
+                }
+                await Promise.resolve();
+                vi.setSystemTime(NOW + 10);
+                return new Map([["score", { value: "2", isPublic: true, expiresAt: NOW + 11 }]]);
+            },
+            saveVariable: vi.fn(),
+        };
+        const player = new PlayerVariables("user", "room", "world", repository, true);
+        await player.load();
+
+        expect(player.getVariables().has("badge")).toBe(false);
+        expect(player.getVariable("score")?.value).toBe("2");
+        expect(player.overridesWorld("score")).toBe(scope === "world");
+    });
+
     it("reveals the world value again after deleting a private room override", async () => {
         const saveVariable = vi.fn<PlayersVariablesRepositoryInterface["saveVariable"]>().mockResolvedValue();
         const variables = new PlayerVariables(
