@@ -3292,3 +3292,45 @@ async fn failed_attachment_copies_leave_originals_and_existing_destinations_alon
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[tokio::test]
+async fn copied_audio_links_preserve_literal_plus_signs_in_playback_and_storage() {
+    use pb::edit_map_message::Message as E;
+    use serde_json::{Value, json};
+    let root = std::env::temp_dir().join(format!("wa-copy-audio-{}", uuid::Uuid::new_v4()));
+    let sounds = root.join("assets/sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    let map = root.join("floor.wam");
+    std::fs::write(&map, wa_core::wam::Wam::fresh("./floor.tmj", b"{}").to_json()).unwrap();
+    std::fs::write(sounds.join("A+B-src.mp3"), "plus").unwrap();
+    std::fs::write(sounds.join("A B-copy.mp3"), "space").unwrap();
+    let (server, maps, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "true"),
+    ])
+    .await;
+    let (mut editor, mut inbox) = bot(&server, "http://play.test/~/floor.wam", "Alice", 100, 100).await;
+    let area = pb::CreateAreaMessage {
+        id: "stage".into(),
+        width: 32,
+        height: 32,
+        properties: vec![wa_server::wire::json_to(&json!({
+            "type":"playAudio","id":"copy","audioName":"A+B.mp3",
+            "audioLink":format!("{maps}/assets/sounds/A%2BB-src.mp3?lang=en#start")
+        }))],
+        ..Default::default()
+    };
+    editor.send(edit("duplicate", E::CreateAreaMessage(area))).await.unwrap();
+    let command = inbox.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == "duplicate").cloned()).await.unwrap();
+    let E::CreateAreaMessage(echo) = command.edit_map_message.unwrap().message.unwrap() else { panic!("copy failed") };
+    let property = wa_server::wire::json_from(&echo.properties[0]);
+    let url = property["audioLink"].as_str().unwrap();
+    assert_eq!(reqwest::get(url).await.unwrap().text().await.unwrap(), "plus");
+    assert_eq!(url, format!("{maps}/assets/sounds/A%2BB-copy.mp3?lang=en#start"));
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(map).unwrap()).unwrap();
+    assert_eq!(saved["areas"][0]["properties"][0]["audioLink"], url);
+    std::fs::remove_dir_all(root).unwrap();
+}

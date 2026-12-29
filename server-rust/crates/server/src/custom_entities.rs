@@ -62,7 +62,9 @@ fn attachment_copy(property: &Value) -> Option<(String, String, Value)> {
     let from = wa_core::wam::uploaded_file_path(name, linked_id, kind).ok()?;
     let to = wa_core::wam::uploaded_file_path(name, id, kind).ok()?;
     let mut url = reqwest::Url::parse(link).ok()?;
-    url.path_segments_mut().ok()?.pop().push(&format!("{stem}-{id}.{ext}"));
+    // The static file handler decodes a raw plus as a space. Escape the new basename only.
+    let (parent, _) = url.path().rsplit_once('/')?;
+    url.set_path(&format!("{parent}/{}", crate::map_storage::encode_path(basename(&to))));
     let mut copied = property.clone();
     copied[field] = Value::String(url.to_string());
     Some((from, to, copied))
