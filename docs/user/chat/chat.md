@@ -40,34 +40,33 @@ Matrix chat rooms are **persistent chat rooms**.
 
 ### Creating a chat room
 
-Anyone logged can create a chat room. 
+Anyone who is logged in can create a chat room.
 
-![](../images/create-room-button.png)
+In the chat, click **…** next to **Group Conversations**, then **Create new discussion**.
 
-A click on the "+" icon next to the "Rooms" section will prompt a form to create a new chat room.
+![The "…" menu next to Group Conversations](../images/create-room-button.png)
 
-![](../images/create-room-popup.png)
+The form opens in the chat panel:
 
-**Room visibility** can be set to "Public" or "Private". Public rooms are visible to **everyone**, while private rooms are 
-only visible to users that have been invited to the room.
+![The "New room" form, with "More options" open](../images/create-room-popup.png)
 
-:::note
-When we say public rooms are accessible to *everyone*, we mean it. The Matrix protocol is federated, and anyone with a 
-Matrix account can join a public room. Even if they are not logged in WorkAdventure.
-:::
+- **Name** is the only required field. **Topic** tells what the room is for.
+- **Who can join**: a room created here is for **Only the people invited**. To create a room that is open to the members
+  of a [folder](#folders), use the **…** menu of the folder.
+- **Invite**: the people to invite. Search for them by name, or type their Matrix ID to invite somebody who uses Matrix
+  outside WorkAdventure.
 
-**Encryption** can be enabled for private rooms. When enabled, messages in the chat room are encrypted using end-to-end encryption.
+**More options** holds two settings:
+
+**Activate end to end encryption** encrypts the messages of the room using end-to-end encryption.
 It means nobody except the participants of the room can read the messages. Not even the WorkAdventure server administrators.
 Once a room has encryption enabled, it cannot be disabled.
 
-The **Users** field can be used to invite users to the room. Users can be invited by their name or their Matrix ID (if you
-want to invite users with a Matrix ID outside WorkAdventure to join).
+**Visibility of previous messages** decides what part of the chat history is visible to new users joining the room.
 
-**Who can read history** option can be used to decide what part of the chat history is visible to new users joining the room.
-
-- **Anyone** means that new users can read the entire chat history.
-- **Members only (since they joined)** means that new users can only read the chat history from the moment they joined the room.
-- **Members only (since they were invited)** applies to private rooms. New users can only read the chat history from the moment they were invited to the room (even if they did not join the room at that time).
+- **Messages sent after joining are visible** (the default): new users can only read the messages sent after they joined the room.
+- **Messages sent after being invited are visible**: new users can read the messages sent after they were invited to the room, even if they did not join the room at that time.
+- **All messages are visible**: new users can read the entire chat history.
 
 :::info
 If you are using the SAAS version of WorkAdventure, there is another way to create a Matrix room that [automatically
@@ -76,14 +75,17 @@ binds members to a room based on their tags](/admin/chat/matrix-admin-managed-ro
 
 ### Folders
 
-Rooms can be organized in folders. Folders can be created by clicking on the "Create folder" button.
+Rooms can be organized in folders. To create a folder, click **…** next to **Group Conversations**, then
+**Create new folder**. The **…** menu of a folder creates rooms and folders inside it.
 
 The folder notion in WorkAdventure is usually called a "space" in other Matrix client.
 
 ### Invitations
 
 In order to open a chat with another user in your WorkAdventure world, you need to invite them to a chat room.
-If you are creating a private room, you will also need to invite users.
+For a one-to-one conversation, use the [user list](../user-list.md#sending-a-message) instead: it creates the room for you.
+A room that is not open to the members of a folder also needs invitations: nobody can join it without one.
+To invite somebody to an existing room, click the ⓘ button at the top of the chat, then **Participants**.
 
 Invited users will receive a notification in the chat room list and they can accept or decline the invitation.
 
@@ -139,10 +141,14 @@ Be sure to store this key securely or remember the recovery passphrase.
 
 Since the encryption key is stored in your browser and never reaches WorkAdventure servers, if you access WorkAdventure 
 from another browser, you'll need to provide this encryption key again to read your message history.
+While **Encrypted messages are locked** is shown at the bottom of the chat, click **Set up**, then choose:
+
+- **Use another device** to compare emojis with a device where you are already signed in,
+- **Use your security passphrase** to type your passphrase or your recovery key.
 
 To keep WorkAdventure simple and avoid burdening first-time users, encryption is not enabled by default when you create 
-a room or chat with a user. Enabling encryption is as easy as checking the "Active end-to-end encryption" box when creating
-a room.
+a room or chat with a user. Enabling encryption is as easy as checking the **Activate end to end encryption** box, under
+**More options**, when creating a room.
 
 Please note that if you receive a message while you're away, WorkAdventure will send a **notification email**. In encrypted 
 rooms, WorkAdventure cannot include a conversation snippet in the email because we can't decrypt the content. 
@@ -150,7 +156,8 @@ Therefore, we advise enabling end-to-end encryption only if you truly need the a
 
 ### Resetting Your Key Storage
 
-If you need to reset your key storage, you can do so via the **Reset Your Key Storage** button located in the chat menu. However, proceed with caution:
+If you need to reset your key storage, you can do so via the **Reset your key storage** button of the **Chat settings**
+(the gear icon at the top of the chat). However, proceed with caution:
 
 **Only proceed if you have no other device with which to verify your session.**
 

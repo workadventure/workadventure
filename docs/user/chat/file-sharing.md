@@ -33,7 +33,7 @@ turn it on in the [chat settings](/admin/chat#enable-or-disable-file-upload-in-c
 The file is uploaded to the chat server and stays in the room history, like the messages. Members of the room can open
 or download it whenever they want, even if they were not connected when you sent it.
 
-Whether people who join the room later can see it depends on the room's **Who can read history** setting (see
+Whether people who join the room later can see it depends on the room's **Visibility of previous messages** setting (see
 [Creating a chat room](/user/chat#creating-a-chat-room)).
 
 Images, videos and audio files are displayed directly in the conversation. Other files come with a download link.
@@ -61,7 +61,8 @@ Once the file is received, images, videos and audio files are displayed directly
 with a download link.
 
 :::caution
-Save the file before you leave the bubble or meeting room. Once you leave, the file is no longer available.
+Save the file before you leave the bubble or meeting room. For an image, a video or an audio file, use **Download** in the **…** menu
+of the message. Once you leave, the file is no longer available.
 :::
 
 ### Following the transfer
