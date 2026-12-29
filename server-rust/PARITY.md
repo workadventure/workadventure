@@ -757,7 +757,17 @@ single one-second deadline. An inbound request reads only that server's rooms, s
 do not recursively query one another. An incomplete reply set prevents preview
 and limits a submitted ban to the account. Browser previews receive names and
 flags only. The shared protobuf schema comes from `messages/protos/services.proto`.
-Discovery does not distribute room ownership or replicate kicks to other processes.
+Discovery does not distribute room ownership.
+
+A separate `SERVER_MODERATION_BAN_TOKEN` enables `RoomManager.ban` on the private
+listener. It must differ from the lookup credential. The originating server
+forwards the final decision once per peer. In-game actions target the sender's
+exact room, even when the ban covers an IP. Admin socket bans target distinct
+authorized room IDs in the requested world. Each receiving server checks only
+its existing rooms. It never calls Admin or forwards the RPC again. A failed
+Admin write still leads to a kick, while an unreachable peer can miss the
+eviction. Peer delivery has a shared one-second deadline and up to 16 calls
+in flight per peer.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 

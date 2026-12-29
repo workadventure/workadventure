@@ -1121,3 +1121,23 @@ cases with Redis, Synapse and LiveKit. The names matched the ignored set.
 Formatting and Clippy passed. Helm 3.18.6 rendered the locked chart and
 passed the listener and invalid configuration checks and lint. The host
 entries exercise resolver behavior without a Kubernetes rollout or CoreDNS.
+
+### Cross-replica ban delivery
+
+With the same player connected to two servers in one room, the second tab
+timed out waiting for the moderation notice. Both tabs now receive the final
+decision from a single Admin write. Explicit kicks bypass persistence. An
+independent two-process run with a Node WebSocket client also kicked a user
+connected only to the other server and verified that the public Room API
+does not serve the private moderation RPC.
+
+The first implementation waited for batches of 16 rooms. A full mailbox in
+the first batch prevented delivery to room 17. Reusing each available slot
+fixed the regression. The socket test also checks duplicate room claims,
+another world and a room absent from the token.
+
+The VM passed 777 default server tests and all 28 deferred service tests
+before the scheduling change. After it, the 26 administration scenarios and
+six peer tests passed, along with formatting, Clippy and the two-process run.
+Helm rendering covered disabled and enabled relay configurations, including
+the missing discovery prerequisite. No live cluster was modified.
