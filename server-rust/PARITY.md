@@ -1185,6 +1185,14 @@ they cross Node streams, where a JavaScript null would signal EOF.
 string and an object through two loopback gRPC servers and checks graceful completion.
 The JavaScript Room API SDK also received all five updates in a separate remote run.
 
+Variable and event subscriptions forward gRPC failures and finish on normal EOF.
+The TypeScript proxy pauses a source while the subscriber's write buffer is full.
+Cancellation during authentication or room lookup prevents a late subscription.
+On the back, cleanup belongs to the original room instance, even if the same URL
+has already been reopened. Deleting the map ends both streams. In Rust,
+`deleting_a_map_drains_and_closes_only_its_room_api_subscriptions` checks that
+queued updates arrive before EOF and deleting a different map leaves streams open.
+
 Public events reach WebSocket clients after `RoomConnectedMessage`, including while
 they load the map. Targeted events require a joined player ID. The WebSocket regression
 test covers both player and Room API broadcasts across the join boundary.

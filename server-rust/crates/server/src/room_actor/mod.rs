@@ -959,6 +959,9 @@ impl RoomActor {
             // Like the back: deleteMapMessage, then the connection closes ("Map was deleted.").
             MapChange::Deleted(_) | MapChange::DeletedFiles(_) => {
                 m.wam = None;
+                // Drop the senders so each gRPC stream drains its queued updates and ends.
+                self.var_listeners = Listeners::default();
+                self.event_listeners = Listeners::default();
                 m.queue.clear();
                 m.min_load_seq = m.load_seq;
                 self.retries.retain(|request| {
@@ -1319,6 +1322,24 @@ mod refresh_load_tests {
             pending_refresh_load: None,
             refresh_again: false,
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_map_drains_and_closes_only_its_room_api_subscriptions() {
+        let dir = std::env::temp_dir().join(format!("wa-deleted-streams-{}", std::process::id()));
+        let mut actor = test_actor(&dir).await;
+        let (variables, mut scores) = tokio::sync::mpsc::channel(4);
+        let (events, mut turns) = tokio::sync::mpsc::channel(4);
+        actor.var_listeners.add("score".into(), variables);
+        actor.event_listeners.add("turn".into(), events);
+        actor.handle_map_files(MapChange::Deleted("maps/other.wam".into()));
+        actor.var_listeners.send("score", "7".into());
+        actor.event_listeners.send("turn", (None, Some(2)));
+        actor.handle_map_files(MapChange::DeletedFiles(Arc::new(["maps/a.wam".to_owned()].into())));
+        assert!(matches!(scores.try_recv(), Ok(ListenerItem::Update(value)) if value == "7"));
+        assert!(matches!(turns.try_recv(), Ok(ListenerItem::Update((None, Some(2))))));
+        assert!(scores.is_closed() && turns.is_closed());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
