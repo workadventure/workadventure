@@ -1483,3 +1483,11 @@ The first process accepted ten writes without retries. The second saw two
 back all twenty fields. This exercised the bucket's conditional writes,
 independently of peer notifications. It did not exercise a multi-node
 Kubernetes volume, concurrent moves or ZIP rollback.
+
+### Admission refusals in the sustained join workload
+
+The 503 in `sustained_room_joins_release_session_and_resume_budgets` came from admission reading the outbound
+budget at one instant, while a single 2 MiB join snapshot was queued against the test's 1 MiB budget. The resume
+cache was not the cause. By reading, it stays near half of its budget in that test. Admission now refuses only
+when the outbound queues stay above the threshold for one second. The test passed five times in a row on the
+transport branch before integration.

@@ -71,7 +71,10 @@ See the [review guide](docs/REVIEW.md) for the review order and WAM replay comma
 - At `d2ca892ad`, room sessions reserve a slot before authorization and hold it through disconnection
   retention. Set `SERVER_MAX_CONNECTIONS` to a positive count to cap the number of sessions. The server
   falls back to `MAX_CONNECTIONS` if the primary setting supplies no positive limit. The default is unlimited.
-  New upgrades receive HTTP 503 and `Retry-After: 5` at capacity or at 95% of either shared memory budget.
+  New upgrades receive HTTP 503 and `Retry-After: 5` when no slot is free, or when the outbound queues stay
+  at or above 95% of `SERVER_OUTBOX_BUDGET_MB` for one second. A refused request can wait up to two seconds,
+  because admission is checked before and after authorization. The resume cache does not affect admission.
+  It evicts to stay within `SERVER_RESUME_BUDGET_MB` and is normally full on a busy server.
   Only a validated resume can reuse a retained slot. Shutdown rejects all upgrades.
   The startup comparison covered 3,434 probes with 86 expected differences and zero unexpected ones.
 - At `9886e8a37`, dropping a room or space releases its own registration and metrics. Tests cover panic,
@@ -448,7 +451,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Route | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | `GET /ping`, `GET /ready` | sondes | `validé` | image prod : `/ping` 200 ; `/ready` 503 jusqu'au gabarit | — | — |
-| `GET /metrics` | Prometheus gauges and Bearer authentication | `validé` | `registers_all_slice_a_metrics_with_expected_types_and_labels`, `prometheus_counts_media_across_spaces_and_releases_the_world_label`, `GaugeManager.test.ts` | Both servers sum `workadventure_nb_publishers_per_space` and `workadventure_nb_watchers_per_world` by world and drop both labels when its final publisher leaves. | — |
+| `GET /metrics` | Prometheus gauges and Bearer authentication | `validé` | `registers_all_slice_a_metrics_with_expected_types_and_labels`, `prometheus_counts_media_across_spaces_and_releases_the_world_label`, `GaugeManager.test.ts` | Both servers sum `workadventure_nb_publishers_per_space` and `workadventure_nb_watchers_per_world` by world and drop both labels when its final publisher leaves. Without `PROMETHEUS_PORT` and `PROMETHEUS_AUTHORIZATION_TOKEN`, the endpoint returns 501 without an error report. | — |
 | `PROMETHEUS_PORT` | Dedicated HTTP listener | Loopback verified | `prometheus_uses_only_the_dedicated_listener_when_configured` | With a separate port, the main listener returns 404 for `/metrics` and still serves `/ping`. | Verify service routing in deployment. |
 | `GET /`, `/login`, `/_/*`, `/@/*`, `/~/*` | page, méta-balises (`mapName`, `mapDescription`), contexte PostHog/replay et compression `br`/`gzip` | `validé` | specs J1, `metadata` 2/2 ; tests `page_compresses_only_without_auth_token_and_keeps_direct_access_key_branch` et `posthog_browser_context_preserves_field_order_and_escapes_less_than` ; QA navigateur sur gabarit local synthétique | `authToken` non vide désactive la compression (BREACH) ; `/@/*` sans admin distante répond en local ; carte d'un réseau privé lue si `STORE_VARIABLES_FOR_LOCAL_MAPS` (TS : liste d'URL de test codée en dur) | — |
 | `GET /index.html` | redirection vers `/` avec statut 303 | `validé` | `manifest_and_server_json_expose_the_workadventure_response_shapes` | — | — |
@@ -459,7 +462,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Admin A2 and A3 response parsing | Map details, redirects, room access and errors | `validé` for synthetic responses | `admin_contract_matches_pusher` compared 479 map and 195 access cases with the TypeScript Zod validators on 2026-12-29. CI checks acceptance and projected JSON before public map filtering. | No live SaaS requests | Verify with a deployed Admin when available. |
 | `GET /map` | détails de carte ; metadata locale indexée par pathname et fusionnée à plat sur `enableTutorial` | `partiel` (override local validé) | `map_route_applies_path_overrides_locally_but_keeps_admin_metadata_authoritative` checks local overrides and Admin precedence. `map_answers_choose_a_single_variant_and_validate_urls` and `partial_admin_metatags_share_defaults_across_map_page_and_manifest` cover A2 response selection, duplicate parameters, metadata defaults and HTML rendering. | les autres contrats Admin SaaS restent à valider contre la vraie admin | parcours SaaS |
 | `POST /anonymLogin`, `GET /me` | jetons | `validé` (local) ; admin `partiel` | specs J1, `profile_and_room_socket_forward_saved_textures_and_optional_ids` and `me_and_map_report_missing_and_repeated_scalar_parameters_before_login` | Both `/me` and `/map` report missing and repeated scalar parameters in schema order. Rust uses the unbracketed avatar parameter only if the canonical array is absent, preserving layer order and duplicate validation. Both the profile and room socket preserve avatar layer order and distinguish an empty companion ID from an omitted one in A3. Only the socket treats an empty Matrix ID as absent. `local_profile_accepts_an_empty_companion_but_flags_an_unknown_selection` verifies the local selection rules. An explicit Admin name, including null, supersedes the login token. | Verify the SaaS login flow. |
-| `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. | parcours SaaS |
+| `GET /login-screen`, `/openid-callback`, `/matrix-callback`, `/logout`, `/logout-callback` | OIDC | `validé` | `oidc.spec`, comptes OIDC des specs J3a | A21 and A2 tested with an HTTP fixture. A verified browser callback can use the world's `opidLogoutRedirectUrl`. Duplicate state values fail, and desktop callbacks keep their own destination. `/matrix-callback` without a `playUri` cookie returns 400 (TypeScript 500). | parcours SaaS |
 | `GET /profile`, `/profile-callback` | validation du token OIDC et page HTML du profil (A30, A31) | `validé` avec faux fournisseur | `profile_requires_access_token_and_safely_renders_provider_claims` et `the_profile_pages_ask_the_provider_who_the_token_is` couvrent accès manquant/valide/invalide, échappement des claims, image de repli et redirection callback | `/profile` échappe les cinq caractères requis, contrairement au TS ; parcours avec le vrai fournisseur non vérifié | parcours SaaS |
 | `GET /woka/list`, `/companion/list` | listes locales ou de l'admin (A19, A20) | `partiel` | `admin_queries::catalogs_` checks both schemas, pre-encoded room slugs, authentication and independent capability fallback with a loopback Admin. | Invalid responses return 500. Unknown fields are stripped. | parcours SaaS |
 | `POST /save-name`, `/save-textures`, `/save-companion-texture` | sauvegarde via l'admin (A9-A11, 204 exact) | `partiel` | `user_choices_validate_types_and_forward_only_logged_in_users_to_admin` checks payloads and authorization with a loopback Admin. | JSON and URL-encoded forms support repeated texture fields. A non-object JSON body returns one root error. Invalid fields return individual errors. Anonymous sessions with valid input return 204 without forwarding. Admin refusals retain their status and public error fields. The Sentry fixture checks that private values are omitted. | parcours SaaS |
@@ -469,7 +472,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `POST /room/refresh`, `POST /message`, `POST /external-module/event` | appels entrants de l'admin | `partiel` | `admin_refresh` covers the first refresh version, multi-room capacity warnings, target validation and recipient isolation across tabs. | An invalid target rejects the whole message before dispatch. | parcours SaaS |
 | `WS /ws/admin/rooms` (`ADMIN_SOCKETS_TOKEN`) | écoute admin : `listen` (présents puis arrivées et départs), `banned` par monde, refus 1008 | `validé` (isolated WebSocket) | `admin_refresh::admin_socket_` and `the_admin_socket_watches_rooms_and_bans_from_a_whole_world` | Repeated subscriptions refresh the snapshot. Invalid commands close with 1007, refused access with 1008, lost rooms with 1011 and queue overflow with 1013. | parcours SaaS |
 | `POST /roomArea`, `PATCH`, `DELETE` (`MAP_STORAGE_API_TOKEN`) | salles Matrix des zones (création dans l'espace `#current-visited-room`, renommage, vidage) | `validé` | `matrixChatArea` 5/5 ; `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out` (fake Synapse), `malformed_matrix_properties_are_rejected_before_calling_synapse` and `MatrixRoomAreaController.test.ts` | appelée en direct, sans HTTP, quand le `resourceUrl` est `PUSHER_URL/roomArea` (même processus) ; la suppression d'une zone n'appelle DELETE qu'une fois (le TS deux, la seconde échoue) | — |
-| `POST /livekit/egress/webhook` | webhook egress signé (JWT, `sha256` du corps) | `validé` | `recording` ; test `a_participant_token…` (signature, corps modifié, autre secret) | A signed completion can reach a loopback Admin after teardown. The room and egress ID must match the retained session. A truncated 2xx acknowledgement triggers another delivery of the same event. Admin receivers should handle duplicates. | avec l'admin (A23) |
+| `POST /livekit/egress/webhook` | webhook egress signé (JWT, `sha256` du corps) | `validé` | `recording` ; test `a_participant_token…` (signature, corps modifié, autre secret) | A signed completion can reach a loopback Admin after teardown. The room and egress ID must match the retained session. A truncated 2xx acknowledgement triggers another delivery of the same event. Admin receivers should handle duplicates. An unverifiable signature or checksum returns 401, and a malformed signed event returns 400 (`webhook_refusals_separate_an_unverified_sender_from_a_malformed_event`). Deliberate difference: TypeScript returns 400 for an unverifiable token and refuses the `Bearer ` prefix that Rust accepts. | avec l'admin (A23) |
 | `GET /dump` | Room, player and space membership listing | `partiel` | `debug_dump_tracks_space_membership_per_tab_without_exposing_session_data`, `global_admin_requests_share_one_deadline_across_full_room_mailboxes` | The text response contains JSON with room URLs, names, UUIDs, space user IDs and sorted space keys. Room and space actors share one second for queueing and replies. A missing space response sets `spacesComplete` to false for the whole snapshot. | Node-specific memory details are omitted. |
 | `POST /debug/close-space-connection` | Disconnect one named space | `validé` | `the_debug_routes_of_the_back_answer_with_its_token`, `closing_a_space_notifies_watchers_and_publishers_and_allows_a_fresh_join` | Both debug routes require a single token parameter. Repeated space names return 400. | — |
 | `GET /ping-backs`, `GET /ping-back` | sondes | `validé` | `observability` | The integrated backend answers both the live and documented paths independently of frontend readiness. Shutdown returns 503 without reporting a server exception. | — |
@@ -595,6 +598,11 @@ Profile redirects support root-relative paths for the profile provider and Admin
 They retain existing parameters and fragments. With external Admin, an empty `authToken`
 on `/map` returns 401 so the browser can clear it. An omitted token allows anonymous lookup.
 
+Without an Admin, `GET /me` returns 400 when `playUri` has no HTTP origin, because the answer
+requires `world`. TypeScript returns 500. The token is checked first, so an invalid token still
+returns 401. `/map` accepts relative room paths. See
+`local_me_refuses_a_room_without_an_origin_instead_of_an_incomplete_profile`.
+
 Live avatar changes and `/woka/list` use the verified JWT identifier for the Admin catalog.
 Tokenless sessions use the room UUID. The room and space identities stay unchanged.
 See `live_avatar_changes_use_the_same_account_as_the_catalog`.
@@ -632,7 +640,7 @@ and that subsequent complete movements still form a bubble.
 | `setPlayerDetailsMessage` | `partiel` | Availability (J1), `later_spaces_receive_the_current_voice_indicator_only_when_requested`, `non_video_spaces_do_not_forward_voice_indicator_changes` | The client sends speaking transitions only. Rust retains the last value for later joins, including an explicit stop. Initial snapshots and updates expose it only in spaces synchronizing media or `showVoiceIndicator`. The TypeScript pusher applies the same rules on join and on updates, including combined chat and speech changes. See `SocketManagerSetPlayerDetails.test.ts`. See the separate player variable entry below. |
 | Live streams with audience feedback | WebSocket and pusher verified | `feedback_viewer_receives_one_self_add_and_one_self_removal_on_stage_changes`, `with_feedback_the_audience_only_sees_the_speakers`, `SpaceToFrontDispatcher.test.ts` | A viewer joining the stage receives a full entry for themselves and each visible listener. Leaving removes those entries once. Other speakers retain their existing entries. |
 | Room visibility during speech | WebSocket verified | `reentering_the_viewport_restores_only_an_active_voice_indicator` | The client resets the voice indicator on `UserJoinedMessage`. Both servers follow that message with `PlayerDetailsUpdatedMessage` for an active speaker. An unrelated outline or status change preserves speech. Once speech ends, reentry needs only the join message. `GameRoom.test.ts` covers zone subscription and movement. `ZoneFanOutEncoding.test.ts` checks the batched messages for a late watcher. |
-| `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | WebSocket tests cover both room-wide mutes, forced private mutes and removal. `space_metadata_reaches_members_and_each_new_watch_gets_one_current_snapshot` checks metadata before and after watching. `Space.test.ts` covers cancellation and resubscription during initialization. Repeat the browser moderation flow with SaaS. |
+| `addSpaceFilterMessage`, `removeSpaceFilterMessage`, `updateSpaceUserMessage`, `updateSpaceMetadataMessage`, `publicEvent`, `privateEvent`, `backEvent` | `validé` | specs J2, `space.rs` | WebSocket tests cover both room-wide mutes, forced private mutes and removal. `space_metadata_reaches_members_and_each_new_watch_gets_one_current_snapshot` checks metadata before and after watching. `Space.test.ts` covers cancellation and resubscription during initialization. Both servers relay only the ten private events that the front emits: `webRtcSignal`, `webRtcScreenSharingSignal`, `muteAudio`, `muteVideo`, `kickOffUser`, `blockUserMessage`, `unblockUserMessage`, `proximityFileTransferOffer`, `proximityFileTransferSignal` and `proximityFileTransferDecline`. Others come from the server alone and are dropped when a client sends them (`members_relay_only_the_private_events_a_front_emits`, `SpaceToBackForwarder.test.ts`). `upstream/master` has no such restriction. Repeat the browser moderation flow with SaaS. |
 | `editMapCommandMessage`, `setAreaPropertyVariableMessage` | `validé` | specs J3a ; test « la salle continue pendant un upload lent » | TypeScript map storage preserves attachments when moving areas or entities and queues the copied file link returned to the editor. |
 | `queryMessage`, `abortQueryMessage` | `partiel` | §4, `only_the_current_join_can_abort_space_membership`, `aborting_an_ice_lookup_releases_one_slot_for_other_room_queries` and `abort_releases_meeting_lookups_but_keeps_pending_writes` | Aborting a read such as a chat search, an Admin ICE lookup or a Jitsi token request immediately frees its slot in the 32-task session limit. OAuth refresh, BigBlueButton meeting creation and recording deletion continue. Pending joins can be cancelled. An answered join accepts cancellation for five seconds. An old or rejected join cannot evict a later member. |
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Accepted writes keep the room alive through a map reload even after the last player leaves. Room API implements read, listen and save. |
@@ -640,10 +648,10 @@ and that subsequent complete movements still form a bubble.
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
 | `followRequestMessage`, `followRequestSentMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. A leader's cancellation reaches confirmed followers once by ID and pending group members once with the request cancellation. The request cancellation stays inside the bubble. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `invitation_quota_is_shared_by_tabs_and_resets_on_acceptance`, `stale_invitation_responses_leave_the_other_tab_open` | Both servers limit non-admin senders to three requests per recipient and fifty total in a rolling ten-minute window per room. Only a valid acceptance resets the sender’s count. Responses to absent senders leave other tabs untouched. | — |
-| `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
+| `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. Players are also refused until a stored room's WAM can be read (`a_stored_room_admits_nobody_until_its_wam_can_be_read`). A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. An IP ban requires every visible session of the target account to report the same nonempty address, different from the moderator’s. A missing or conflicting address limits the request to the account. Verify the deployed proxy chain. |
 | `playGlobalMessage`, `reportPlayerMessage` | `partiel` | `admin_queries` verifies local and Admin world broadcasts, relative and absolute rooms, A5 identity and payload, and session continuity after an Admin 503. | Repeat with SaaS. Failed reports log a warning in Rust. |
-| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures and Synapse 1.140.0) | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
+| `updateChatIdMessage`, `leaveChatRoomAreaMessage`, `enterChatRoomAreaQuery` | `validé` (fixtures) ; the Synapse 1.140.0 run predates the 2026-12-29 room and account checks and needs repeating | `area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out`, `full_queue_keeps_a_leave_for_each_room_and_closes_on_disconnect`, `players_enter_only_the_chat_rooms_of_areas_they_can_access_on_their_map`, `the_server_account_never_enters_or_leaves_an_area_room_as_a_player`, `an_invitation_without_an_answer_is_withdrawn`, `an_interrupted_entry_is_cleaned_up_by_another_replica` | The current session supplies the Matrix ID. A16 forwards account changes. Both servers clean up the invited account after a switch. If an invitation completes after disconnect, cleanup removes that account without starting a moderator promotion. After a 403, only confirmed joined members can proceed to promotion. Other refusals release the reserved leave slot and return an error. |
 | `videoQualityReportMessage`, `analyticsEventReportMessage` | `partiel` (batch vidéo validé) | `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie batch, en-tête Bearer et ID lisible/hashé ; `analytics_reach_the_admin…` teste l'autre flux | file/reprise et autres événements : voir §6 Analytics |
 
 Live item events keep the sender's JSON text. A new arrival receives the latest
@@ -890,6 +898,9 @@ The TypeScript backend preserves memberships and notification subscriptions when
 pusher registers twice. A failed initial write leaves no registration. A later write
 failure on one connection does not interrupt delivery to other pushers.
 `Space.test.ts` also checks duplicate joins and counts after resync and disconnect.
+When a join times out in the pusher, the pusher removes the user from the back, so a retry
+on the same connection is accepted. See `SpaceToBackForwarder.test.ts`. Rust has no
+pusher-to-back round trip and does not need this.
 
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
 complete Unicode scalar. Both `SpaceStateManagers.test.ts` and `space.rs` cover an emoji
@@ -1008,6 +1019,11 @@ joins for the same session and space wait until the owner acknowledges
 departure or the preceding stream ends. The old stream can still deliver
 outstanding recording replies for up to 60 seconds after leave begins.
 
+A participant relayed from another replica has the same frame, byte and shared memory
+allowances as a queue on this replica: 4096 frames, 2 MiB, and refusal by the shared
+budget only when it lags by more than 64 KiB. The routing tests cover 300 attendees
+appearing and disappearing for one remote speaker.
+
 The private listener requires the routing credential. Debug closure and
 LiveKit completion callbacks use the same space key. The owner checks
 the original signature over the raw callback body, including after the
@@ -1037,7 +1053,8 @@ Kubernetes ingress and the WorkAdventure UI need separate checks.
 
 Set a distinct `SERVER_ANNOUNCEMENT_TOKEN` on all peers to enable
 `sendAdminMessageToRoom` and `sendWorldFullWarningToRoom`. Without this
-credential delivery stays local. The private listener uses the read
+credential delivery stays local. With room routing on, `POST /message` then
+returns 503 for a room owned by another replica. The private listener uses the read
 credential for `getRooms`. For local WAM catalogs, the sender requests
 only ready room IDs with `wa-room-ids-only: 1`. This skips occupancy queries
 so a busy actor remains eligible. Each replica receives the original message
@@ -1072,6 +1089,11 @@ an IP decision.
 Set a distinct `SERVER_ADMIN_EVENT_TOKEN` on every replica for these writes.
 The origin validates the HTTP request and calls each peer once. Receiving
 servers deliver locally without creating rooms or forwarding the request.
+
+With room routing on and no relay credential, `POST /room/refresh` returns 503 and
+`POST /external-module/event` returns 500 for a room owned by another replica, even
+if nobody is in it. Global events keep HTTP 200 with a warning in the logs. See
+`admin_commands_without_a_relay_credential_fail_when_another_replica_owns_the_room`.
 
 | HTTP request | Private RoomManager method | Delivery and failure behavior |
 |---|---|---|
@@ -1172,7 +1194,7 @@ spanning multiple keys are not atomic.
 
 | RPC | État | Écart / prochaine action |
 |---|---|---|
-| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Both players and Room API writes retry after a map update. With no players, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
+| `readVariable`, `listenVariable`, `saveVariable`, `broadcastEvent`, `listenToEvent` | `validé` (local) | Chromium `room-api.spec.ts` 5/5 with the generated TypeScript client. A loopback Admin covers A25 HTTP status, schema and URL encoding. Targeted events bypass listeners. A slow stream drains its 64 updates before reporting `RESOURCE_EXHAUSTED`. Variable calls return `UNKNOWN` until the room's map details and WAM load, and a refused call retries the lookup (`variables_are_refused_until_the_admin_can_describe_the_room`, `variables_are_refused_until_the_stored_wam_can_be_read`). `broadcastEvent` still succeeds in that state. Both players and Room API writes retry after a map update. With no players, a successful save keeps the room available for `CLIENT_DISCONNECTION_RETENTION_MS` (default 30 seconds, zero disables retention). Verified by `standalone_save_survives_the_rpc_and_releases_the_idle_room` and a standalone TypeScript client without Redis. |
 
 With room routing enabled, all five methods use the same owner as
 `/ws/room`. The gateway checks the public key and room before discovery.
@@ -1304,6 +1326,9 @@ before using provider data, including key sets. The Rust regression test
 `only_http_200_supplies_openid_metadata_tokens_and_claims` verifies that a 502
 with well-formed metadata leaves the discovery cache empty and a later 200 succeeds.
 The logout test covers revocations returning 200, 202, 401 and 502.
+
+Provider keys that the server cannot use are skipped, and every key matching the token is
+tried. See `unusable_provider_keys_do_not_block_a_login_signed_with_a_supported_key`.
 
 In `openid_failures_report_the_stage_without_the_sign_in_session`, an incomplete token
 response and a rejected identity token produce distinct Sentry messages. Both preserve
@@ -1499,6 +1524,14 @@ takes priority over the next direct frame. Each session uses its own `SOCKET_IDL
 WebSocket pings run at half the idle timeout, capped at 25 seconds. Zero disables idle
 expiry and keeps the 25-second ping interval. Disconnect retention still applies when the socket closes.
 
+A frame or ping write blocked for ten seconds drops the transport and starts
+`CLIENT_DISCONNECTION_RETENTION_MS`, as a closed socket does. The client can resume within
+that period. A resume received during the blocked write is served when the write times out,
+whereas TypeScript swaps the socket at once. The ten seconds cover the whole frame. A link
+that cannot take one frame in that time stalls again on replay, and the session is refused
+with 1008 when the frame expires. TypeScript delivers such a frame. This case was found by
+reading and has no test.
+
 ### Admin socket limits
 
 A connection shares a queue across all watched rooms. The queue allows 1,000 messages and defaults to 1 MiB. Set `PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES` to change the byte limit. One frame can go straight to the writer. Rust counts queued payloads in UTF-8 bytes. Blocked writes and full room mailboxes time out after 10 seconds. Reconnect and request a fresh snapshot after a 1011 or 1013 close.
@@ -1606,6 +1639,11 @@ The server waits for pending WAM revisions, accepted HTTP mutations and their ma
 update webhooks even after the client disconnects. Idle room handles do not hold
 the drain open. Work still pending at `DRAIN_TIMEOUT_MS` can be interrupted.
 
+Room API listeners (`listenVariable`, `listenToEvent`) and the private `watch` and `participate`
+streams end with gRPC `UNAVAILABLE` when shutdown starts, so an idle stream does not hold the
+drain. Clients must subscribe again. Users connected through another replica lose the spaces
+hosted by this owner at the start of the drain. See `idle_grpc_streams_end_when_the_server_stops`.
+
 On Unix, `sigterm_drains_pending_wam_writes` launches the server binary against a
 loopback S3 fixture. It holds the first PUT until SIGTERM stops the listener, then
 verifies that the second acknowledged edit and both areas reached the bucket before
@@ -1624,6 +1662,8 @@ the remaining fields. The affected key needs to be repaired before its writes ca
 From `server-rust`, run `./tools/check-services.sh` on a Docker host. The script starts disposable
 Redis, LiveKit, RustFS and Synapse services on random loopback ports and supplies synthetic AWS credentials to
 the opt-in tests.
+The Admin contract test is not part of this script. It needs the answers generated by `admin-contract.ts`
+and runs in its own CI step.
 
 A hash read includes local writes queued before or during the Redis request, even if
 the writer drains before the reader resumes. The server releases the per-read changes
@@ -1960,6 +2000,29 @@ restart if Redis retained the state. Admission requires Redis when configured.
 Redis data loss or an outage longer than the visit lifetime can disrupt active
 visits. Avoid splitting the same room across shared and process-local servers.
 
+Rust records a departure before it invites the first tab and adds the visit once Synapse
+accepts. If the server stops in between, another replica withdraws the invitation after the
+room lock expires. An invitation whose answer is lost is also withdrawn, with or without
+Redis. The TypeScript pusher still invites before it records.
+
+Both servers accept a Matrix room ID only if it is `!` and an opaque part, at most 255 bytes
+in total, without control characters or URL delimiters. They send it as one encoded path
+segment. IDs without a server name (room version 12) are valid.
+
+Intentional differences from the TypeScript servers:
+
+- Rust opens an area chat room only when an area of the session's current map holds that room
+  and the user may enter the area by its tags or map edit rights. While a map edit is waiting
+  for a hook or file copy, an entry can be refused and needs another visit to the area.
+- Rust refuses the configured Matrix server account as a player account.
+- Only the resource hook (`/roomArea` or a whitelisted resource URL) assigns the Matrix room of
+  an area. An edit that submits another room ID gets the stored server data back, or none, and
+  the echo updates the editor's copy. A chat property without a `resourceUrl` loses its room ID
+  when it is deleted and then restored with undo.
+
+Room IDs in stored WAM files are trusted, including files written through the map-storage HTTP
+API and files that predate these checks. Restrict that API to trusted operators.
+
 The replicated Synapse tests exercise three tabs on two Rust servers and
 simulate a lost heartbeat by expiring fixture visits in Redis.
 After installing the play dependencies and generating the protobuf bindings, run
@@ -2044,6 +2107,10 @@ replacement before releasing the current editor. Missing or malformed WAMs leave
 the group, moderator tags, variables and room version unchanged. The next refresh
 can load the repaired file even without a storage revision notification. An
 explicit deletion still notifies clients and closes the affected connections.
+The same protection against an unreadable WAM applies without an Admin.
+
+Known gap: a room whose `wamUrl` is outside this server's storage is admitted with
+variable permission checks disabled and the map warning shown.
 
 See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`,
 `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file` and
@@ -2273,6 +2340,15 @@ the expected root object or the invalid area path. The TypeScript migration can 
 before Zod produces field issues. Rust PUT and ZIP upload return the same details for
 each case and keep the stored map unchanged.
 
+Map storage PUT accepts `application/json`, `application/json-patch+json`, `application/octet-stream`
+and `multipart/form-data`. Any other media type, or none, returns 415 and leaves storage unchanged.
+TypeScript refuses the same requests with 500. Clients such as `curl -T` must send a content type.
+See `put_stores_only_the_documented_media_types`.
+
+Intentional difference from TypeScript: the copies and moves of one JSON Patch may handle at most
+64 MiB of approximate memory, and no operation may nest values deeper than 127 levels. Beyond that
+the patch is refused with 400.
+
 A WAM PATCH returns `409` while a room save is pending. Retry after the save completes. The patch reserves the file until the stored generation changes, including when the HTTP client disconnects. JSON Patch compares nested numbers by value and allows a root removal followed by a replacement. The final WAM must pass validation. PATCH initializes missing, null, false, zero or empty-string vendor data as an object before applying nested operations.
 
 Both servers reject malformed JSON Pointer escapes, noncanonical array indices and moves
@@ -2320,6 +2396,13 @@ The server selects S3 when `AWS_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACC
   oversized suffixes, merged and disjoint intervals and conditional reads were also checked.
   The `s3_maps` tests include a metadata-only fixture that rejects GET.
 - `GET /ping` returns 503 when the shared S3 client cannot list one object. `GET /health/live` returns 503 only when a fresh client succeeds after that failure.
+- `GET /maps` returns 502 when the bucket listing fails (TypeScript 500). See
+  `a_failed_bucket_listing_fails_the_probe_and_the_map_list_until_it_recovers`.
+- HTTP downloads use at most three quarters of `S3_MAX_PARALLEL_REQUESTS`, and at least one.
+  The rest is kept for room loads, saves, listings and health checks. With a value of 1 the
+  single slot is shared. A download whose client asks for no data during `S3_REQUEST_TIMEOUT`
+  is cut and releases its slot. A slow client that keeps reading holds its slot. The tests
+  work at the storage layer, without a stalled network client.
 - Direct downloads, range responses and ZIP exports apply `S3_REQUEST_TIMEOUT` to each
   read from the bucket after the headers arrive. A stalled read interrupts the body
   and releases the request permit. In `stalled_s3_download_fails_and_releases_capacity_for_the_next_request`,
@@ -2499,7 +2582,10 @@ When the Admin provides credentials per world, a failed lookup leaves the space 
 The server never substitutes global LiveKit credentials. If a later join or CPU limitation
 requires LiveKit, the space retries in the background while participants keep using WebRTC.
 A successful retry reevaluates the current membership and threshold. It cannot enable automatic
-recording mid-conversation. The opt-in test `livekit_recovers_world_credentials_with_a_real_room`
+recording mid-conversation. A manual recording also asks the Admin again when the space has no
+credentials, as `RecordingManager.switchToLivekitAndRecord` does. Each start triggers at most one
+lookup, concurrent requests share the one in flight, and a stop keeps its order behind the start.
+The shared state shows `starting` only after the lookup succeeds. The opt-in test `livekit_recovers_world_credentials_with_a_real_room`
 uses the disposable LiveKit server from `tools/check-services.sh`.
 
 The signaling test runs without media. `recording_ended_after_space_teardown_reaches_admin`
@@ -2689,6 +2775,16 @@ an alert. Logs identify the endpoint and failure class without response bodies o
 query strings. Backend alerts include failed LiveKit settings lookups and final
 recording notification failures. A successful retry generates no alert.
 
+Deliberate refusals send no error report. These are the health probes, the disabled
+`/metrics` endpoint and WebSocket upgrades refused for capacity, memory pressure or shutdown,
+including a refusal relayed from the owning replica. An unreachable owner is still reported. See
+`a_deliberate_refusal_is_answered_without_an_error_report` and
+`a_refusal_by_the_owner_keeps_its_retry_delay_and_is_not_reported`.
+
+A DSN with a secret (`public:secret@`), a query or a fragment is accepted. Only the public key
+is sent. See `a_legacy_dsn_reports_with_its_public_key_only`. The Compose overlays pass
+`SENTRY_DSN_BACK` as `SENTRY_DSN`, or `SENTRY_DSN_MAPSTORAGE` when the first is empty.
+
 Map-storage HTTP 5xx responses
 (excluding health probes) and failed map update webhooks use `SENTRY_DSN`. A webhook
 failure does not roll back the WAM write. Both destinations honor `SENTRY_ENVIRONMENT`
@@ -2711,9 +2807,17 @@ recording tasks and storage hooks finish. The second pass shares the original
 `DRAIN_TIMEOUT_MS` deadline. `shutdown_flushes_errors_from_the_last_service_after_the_first_flush`
 checks that a late error reaches the collector exactly once.
 
-The first pending room snapshot counts toward shared memory usage. Its bytes alone do
-not classify a new player as a slow consumer. Viewport updates still use the normal
-queue limits. Lagging queues reserve additional bytes atomically, including when a larger
+A session is a slow consumer when its oldest queued frame has waited too long past the
+batch deadline, whatever the size of the queue. Once overdue by one second, it is closed
+if it holds 4096 frames, or if it holds more than 64 KiB while all queues together exceed
+the shared budget. Once overdue by ten seconds, it is closed if it holds more than 2 MiB.
+Large broadcasts, bursts and space snapshots do not disconnect recipients that keep reading.
+See `a_broadcast_larger_than_the_queue_limit_keeps_the_room_connected`,
+`a_burst_that_adds_up_to_more_than_the_queue_limit_keeps_the_room_connected`,
+`a_space_with_large_annotations_accepts_late_viewers` and
+`the_byte_limit_closes_only_a_stalled_writer`.
+
+The first pending room snapshot counts toward shared memory usage. Lagging queues reserve additional bytes atomically, including when a larger
 move replaces a smaller one. A smaller replacement immediately releases the difference.
 The bot test `a_large_room_snapshot_precedes_the_visible_peer_without_disconnect`
 checks snapshots larger than 2 MiB, visible peers and a subsequent variable update.
@@ -2733,6 +2837,11 @@ resolve against the current room URL and fails validation at startup.
 An issuer URL with a `/.well-known/` path already identifies the discovery
 document. Other issuer URLs get `/.well-known/openid-configuration` appended to
 their path. In both cases the query stays intact, including tenant policies.
+
+A discovered issuer containing `{tenantid}` is resolved with the signed `tid` claim.
+A token without that claim or from another tenant is refused. See
+`a_multi_tenant_issuer_accepts_only_the_tenant_that_signed_the_user_in` and
+`a_single_tenant_issuer_ignores_the_tenant_claim`.
 
 Setting either `OPENID_CLIENT_ID` or `OPID_CLIENT_ID` requires a nonempty `PUSHER_URL`.
 Both login and logout callbacks use that public base, including its port and prefix.
@@ -2831,7 +2940,7 @@ silently change its listeners. The internal map URL uses the Service port, which
 the map listener. To inspect a custom rendering from `contrib/helm` with dependencies installed:
 
 ```sh
-helm template probe . --set server.enabled=true,play.service.port=18900,play.service.wsPort=18905,server.mapStoragePort=18903,mapstorage.service.port=18907,mapstorage.secretEnv.AUTHENTICATION_PASSWORD=fixture
+helm template probe . --set server.enabled=true,front.enabled=true,play.service.port=18900,play.service.wsPort=18905,server.mapStoragePort=18903,mapstorage.service.port=18907,mapstorage.secretEnv.AUTHENTICATION_PASSWORD=fixture
 ```
 
 Run `python3 server-rust/tools/check-helm.py` from the repository root with Helm 3, PyYAML and
@@ -2840,6 +2949,25 @@ persistent maps, and with LiveKit disabled, generated or explicitly configured. 
 an operator-managed mount. With the chart-managed PVC, Rust uses the existing map-storage
 ownership initializer and the Recreate strategy. This can interrupt service during upgrades.
 A custom `play.extraVolumeMounts` entry at `/maps` retains its existing ownership and strategy.
+
+With `server.enabled`, the chart requires a front source: `front.enabled`, or `ASSETS_INTERNAL_URL`,
+`ASSETS_URL` or `FRONT_ASSETS_DIRECTORY` in the chart values. External ConfigMaps and Secrets cannot be
+inspected and are accepted. If they contain no front source, the server logs an error at startup, `/ready`
+still returns 200 and pages return 503.
+
+The play pod also takes `extraVolumes` and `extraVolumeMounts` from `back` and `mapstorage`. Different entries
+with the same volume name or mount path are rejected. A `persistentVolumeClaim` in `mapstorage.extraVolumes`
+selects Recreate, and other shared volume types keep RollingUpdate. Empty `mapstorage.env` and
+`mapstorage.secretEnv` values are left out, so they do not replace a back setting such as `SENTRY_DSN`.
+A key in `commonEnv`, such as `MAX_PER_GROUP`, still wins over `back.env` in this mode. Set it in `play.env`.
+Resources, security contexts and scheduling come from `play` only.
+
+`python3 server-rust/tools/check-deploy.py` checks that the release workflow publishes every WorkAdventure
+image that the chart and Compose files pull by default, and that the Rust Compose overlays pass every back
+and map-storage setting the server reads. The CI job `continuous-integration-deployment` runs it with
+`check-helm.py`. CI keeps publishing the TypeScript play, back and map-storage images until that path is
+retired. Change the chart and `docker-compose.prod.yaml` defaults in the same change, or the check fails.
+The new job and the restored release jobs have not run on GitHub Actions yet.
 
 The separate Colab process check used HTTP 18900, WebSocket 18905, maps 18903 and Room API
 18904. All five Chromium Room API cases passed. Compose aliases were checked against the
@@ -2871,10 +2999,33 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `90ad89600` (#7144), `fc1c267bb` (#7098), `40546607b` (#7085), `468cf34f8`, `4e17af0bf` (#7143) | `BYPASS_APP` (fallback `BYPASS_PWA` when unset; an empty `BYPASS_APP` is false) and `ONBOARDING_START_DELAY` (default `30`) in `window.env`, plus `DESKTOP_APP_*`; `bypassApp` and `onboardingUrl` in local `/map` without default `metatags`; analytics catalog synced with onboarding/annotation/status events | `validé` | tests `window_env_has_real_types_and_no_undefined_keys` (`front/mod.rs`), `map_details_reflects_bypass_app_onboarding_url_and_matrix_access_token` (`local_admin.rs`), `real_answers_fit_and_broken_ones_do_not` (`admin_types`), `the_app_and_onboarding_settings_are_read_as_the_pusher_reads_them` (`config.rs`) | invalid `BYPASS_APP`, `BYPASS_PWA`, `ONBOARDING_START_DELAY` (digits only) and `ONBOARDING_URL` (URL or path) stop the startup, as the pusher's zod does |
 | `626f8b7e5` | `OPENID_LOGIN_BUTTON_PROMPT` merged with `OPENID_PROMPT` (deduplicated; default `select_account` for Google/Microsoft, `login` otherwise); sent only when `manuallyTriggered=true` on `/login-screen` | `validé` (unit) | tests `login_button_prompt_defaults_by_issuer_and_merges_without_duplicates`, `login_screen_sends_login_button_prompt_only_when_manually_triggered` (`oidc/mod.rs`) | — |
 | `db5dcf99b`, `408b4367d` | `/openid-callback` handles `error=login_required` / `error=access_denied` by clearing auth cookies and returning to `playUri` or the validated `desktopAuth` loopback callback (`?error=...`); no `desktop=true` flag on the authorize URL | `validé` (unit) | test `openid_callback_returns_to_world_or_desktop_on_login_required_and_access_denied` (`oidc/mod.rs`) | — |
-| `2682fbd0f`, `e75313907` | opt-in `OPENID_RP_INITIATED_LOGOUT` (default `false`): stores `oidc_id_token` (`HttpOnly`, `SameSite=Lax`, `Path=<pusher>/logout`, max 3000 bytes, 30d), `/logout` ignores JWT expiry and redirects to `end_session_endpoint` with `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state` (plus desktop callback handling); `/logout-callback` verifies `logoutState` and `playUri` domain | `validé` (unit) | test `rp_initiated_logout_redirects_and_checks_state_when_enabled` (`oidc/mod.rs`) | — |
+| `2682fbd0f`, `e75313907` | opt-in `OPENID_RP_INITIATED_LOGOUT` (default `false`): stores `oidc_id_token` (`HttpOnly`, `SameSite=Lax`, `Path=<pusher>/logout`, max 3000 bytes, 30d), `/logout` ignores JWT expiry and redirects to `end_session_endpoint` with `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state` (plus desktop callback handling); `/logout-callback` verifies `logoutState` and `playUri` domain | `validé` (unit) | test `rp_initiated_logout_redirects_and_checks_state_when_enabled` (`oidc/mod.rs`), `logout_answers_an_error_instead_of_redirecting_for_a_token_this_server_did_not_sign` | An expired signed token still signs out. A token that this server did not sign gets 401, and TypeScript returns 500. Neither redirects. |
 | `857d2152b` | `matrix_local_part` claim from verified OIDC `id_token` passed as `localpart` on `/matrix-callback`, forwarded as `matrixLocalPart` on the room URL | `validé` (unit) | test `matrix_callback_forwards_localpart_as_matrix_local_part` (`oidc/mod.rs`) | — |
 | `ec864ed41` (#5218) | `ROOM_API_BIND_HOST` with fallback to `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts IPv6 with or without brackets, IPv4 and hostnames) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
 | `f1d775ce4` | map-storage 404 responses (`serve`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
+
+## File rights of editors without map rights
+
+Both servers apply these rules. `upstream/master` does not.
+
+- These editors can upload new files whatever their position. Replacing a stored file requires
+  write access to every entity that uses it, and is refused when an area or another map of the
+  world uses it. After a WAM is duplicated with the same property IDs, its editor has to attach
+  a new property instead of replacing the file.
+- They can attach a private document when the entity already links to it, when this map links to
+  it and no area here that uses it withholds it from them, or when no other map of the world uses
+  it. Only the link of an `openFile` property counts as already giving access, the rule that
+  downloads apply. Public files, sounds included, are not restricted.
+- For refusals and replacements, a match by name and ID or by link counts as a use.
+
+In map-storage, attachment rights, read tags and the download route share one definition of the
+file that a URL serves (`decodeServedPath`). A raw plus is a space there, while the Rust private
+file route reads it as a plus. The editor builds links with `encodeURIComponent`, so its links are
+unaffected. Tests are in `tests/bots/attachment_rights.rs`, `s3_maps.rs`,
+`MapStorageServer.test.ts` and `FileFetcher.test.ts`.
+
+Deleting an entity from a stored WAM without an `entities` object is refused with the schema
+error and the room continues, as in TypeScript.
 
 ## Screen annotations (`efb70df99d`)
 

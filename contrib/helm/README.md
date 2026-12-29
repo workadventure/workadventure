@@ -79,7 +79,9 @@ and enforce If-Match and If-None-Match on writes. Route editor sessions and mult
 operations for a physical map to one writer. A failed notification leaves
 the committed file in place and logs a warning. Reload affected replicas before serving stale cached maps.
 
-All relay options and room routing are independent and default to false. With discovery
+All relay options and room routing are independent and default to false. With
+`routeRooms: true` but without `relayAdminEvents` or `relayAnnouncements`, the
+matching Admin requests fail for rooms on other pods. With discovery
 enabled, disabled write credentials override inherited environment values
 with empty strings. Use distinct keys and values for each permission.
 

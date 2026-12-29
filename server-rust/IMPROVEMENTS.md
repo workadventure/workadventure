@@ -87,3 +87,36 @@ The recording module passed 24 unit tests and 35 bot scenarios. Map storage pass
 `sustained_room_joins_release_session_and_resume_budgets` workload. It exercised 64 join and leave
 cycles in each of four rooms and checked that both memory budgets returned to zero.
 Formatting and Clippy passed on the tested server targets.
+
+## Integrated review fixes on 2026-12-29
+
+Eight reviewed branches were merged into `eval/server-rust`. [PARITY.md](PARITY.md) describes the resulting
+behavior and names the tests. The TypeScript servers received the changes marked as shared.
+
+| Area | Change |
+|---|---|
+| Transport | Slow consumers are judged by delay instead of queue size. A write timeout keeps the session resumable. The resume cache no longer affects admission. |
+| Spaces | Remote participants have the same queue allowances as local ones. A manual recording retries missing LiveKit credentials. Private events are limited to those the front emits (shared). |
+| Map storage | File replacement and attachment follow the editor's rights (shared). Downloads leave S3 capacity for saves and room loads. JSON Patch work is bounded. |
+| Matrix | Room IDs are validated and encoded (shared). Area entry follows the current map. Interrupted invitations are withdrawn. |
+| Login and rooms | Multi-tenant issuers and mixed key sets work. Rooms wait for their details and WAM before admitting players or variable calls. |
+| Operations | Deliberate refusals are not reported as errors. Idle gRPC streams end at shutdown. Missing relay credentials fail visibly. |
+| Deployment | The chart requires a front and carries back and map-storage volumes. CI checks published images and Compose settings. |
+
+The private event restriction and the file rights rules are deliberate differences from `upstream/master` and
+candidates for an upstream contribution.
+
+### Remaining work
+
+- With room routing on, the gateway turns a client error from the owning replica into a reported 503.
+  Pass the owner's 4xx through. The 503 sent while the front template is not loaded is also still reported.
+- `/ready` returns 200 when no front source is configured. Report not ready in that case.
+- A frame that a link cannot take within ten seconds costs the session. Measure progress instead of the whole write.
+- One large broadcast is charged to the shared outbound budget once per recipient. Charge shared bytes once.
+- For editors without map rights, attaching a document that the map does not use yet, or replacing a stored file,
+  reads the other WAM files of the world. An index of file uses would avoid this in worlds with many maps.
+- `preserveUploads` in `map-storage/src/Upload/AttachmentReferences.ts` does not read a raw plus as a space. This
+  affects file retention for such links. It was found by reading and not reproduced.
+- In `play/src/pusher/models/SpaceQuery.ts`, a timed-out query stays in the map because the abort listener deletes
+  the latest query ID instead of its own.
+- Repeat the Synapse, LiveKit and S3 service checks on the integrated branch.
