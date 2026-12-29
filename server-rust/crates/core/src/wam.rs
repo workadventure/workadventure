@@ -311,7 +311,9 @@ impl Wam {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let value = serde_json::from_slice(bytes)
             .map_err(|error| format!("Invalid JSON at line {}, column {}", error.line(), error.column()))?;
-        let Value::Object(doc) = value else { return Err("Expected a WAM object".into()) };
+        let Value::Object(doc) = value else {
+            return Err(crate::wam_properties::invalid_wam_root(&value));
+        };
         let mut wam = Wam { doc };
         wam.migrate();
         Ok(wam)

@@ -2665,7 +2665,11 @@ async fn invalid_wam_reports_all_fields_in_schema_order_without_overwriting_the_
     assert_eq!(upload.json::<serde_json::Value>().await.unwrap()["scene.wam"], expected);
     for (body, detail) in [
         ("{\n  \"areas\": ]}", "Invalid JSON at line 2, column 12"),
-        ("[]", "Expected a WAM object"),
+        ("[]", "Code: invalid_type ~ Path:  ~ Message: Expected object, received array"),
+        (
+            r#"{"version":"1.0.0","mapUrl":"./m.tmj","areas":null,"entities":{},"entityCollections":[]}"#,
+            "Code: invalid_type ~ Path: areas ~ Message: Expected array, received null",
+        ),
         (
             r#"{"version":"1.0.0","mapUrl":"./m.tmj","areas":[null],"entities":{},"entityCollections":[]}"#,
             "Code: invalid_type ~ Path: areas[0] ~ Message: Expected object, received null",

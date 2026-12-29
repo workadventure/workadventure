@@ -457,6 +457,10 @@ pub fn check_tiled_entity_at(entity: &Value, index: usize) -> Result<(), String>
     issues.finish()
 }
 
+pub(crate) fn invalid_wam_root(value: &Value) -> String {
+    format!("Code: invalid_type ~ Path:  ~ Message: {}", expected("object", value))
+}
+
 fn expected(kind: &str, value: &Value) -> String {
     let actual = match value {
         Value::Null => "null",
@@ -545,7 +549,8 @@ pub(crate) fn check_wam(doc: &serde_json::Map<String, Value>) -> Result<(), Stri
         None => issues.report("entities", "Required"),
         Some(Value::Object(entities)) => {
             for (id, entity) in crate::wam::entity_entries(entities) {
-                let path = format!("entities.{id}");
+                // zod-error skips empty string segments in object paths.
+                let path = if id.is_empty() { "entities".to_owned() } else { format!("entities.{id}") };
                 issues.object(&path, Some(entity), |issues, e| issues.entity(&path, e));
             }
         }
@@ -577,6 +582,18 @@ pub(crate) fn check_wam(doc: &serde_json::Map<String, Value>) -> Result<(), Stri
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn empty_entity_keys_do_not_add_an_empty_path_segment() {
+        let doc = json!({
+            "version": "2.1.0", "mapUrl": "./a.tmj", "areas": [], "entityCollections": [],
+            "entities": {"": {"x": 0, "y": 1, "prefabRef": {"collectionName": "chairs"}}}
+        });
+        assert_eq!(
+            check_wam(doc.as_object().unwrap()).unwrap_err(),
+            "Code: invalid_type ~ Path: entities.prefabRef.id ~ Message: Required"
+        );
+    }
 
     #[test]
     fn optional_room_fields_can_be_missing_but_not_null() {
