@@ -344,6 +344,9 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // The second activation used to do nothing until the page was reloaded.
         for (let i = 0; i < 2; i++) {
+            // Closing a popup can leave the game canvas unfocused until the next click.
+            await page.bringToFront();
+            await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
             const popupPromise = page.waitForEvent("popup");
             await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
             const popup = await popupPromise;
