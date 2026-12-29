@@ -518,6 +518,73 @@ mod shutdown_tests {
         request.abort();
     }
 
+    /// A link that takes `rate` bytes a second for `slow_for`, then has no limit. Returns the client's end.
+    async fn slow_link(address: SocketAddr, rate: usize, slow_for: std::time::Duration) -> tokio::io::DuplexStream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(128 * 1024).unwrap();
+        let (mut download, mut upload) = socket.connect(address).await.unwrap().into_split();
+        let (client, link) = tokio::io::duplex(64 * 1024);
+        let (mut from_client, mut to_client) = tokio::io::split(link);
+        tokio::spawn(async move { tokio::io::copy(&mut from_client, &mut upload).await });
+        tokio::spawn(async move {
+            let slow_until = tokio::time::Instant::now() + slow_for;
+            let mut chunk = vec![0; rate / 10];
+            while let Ok(read @ 1..) = download.read(&mut chunk).await {
+                if to_client.write_all(&chunk[..read]).await.is_err() {
+                    return;
+                }
+                if tokio::time::Instant::now() < slow_until {
+                    tokio::time::sleep(std::time::Duration::from_secs(1).mul_f64(read as f64 / rate as f64)).await;
+                }
+            }
+            let _ = to_client.shutdown().await;
+        });
+        client
+    }
+
+    #[tokio::test]
+    async fn a_slow_client_that_keeps_reading_receives_a_large_frame_on_the_same_socket() {
+        use futures_util::StreamExt;
+        use std::time::Duration;
+        use tokio_tungstenite::tungstenite::Message;
+        use wa_server::outbox::Frame;
+
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let state = AppState::new(config);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut servers = tokio::task::JoinSet::new();
+        listen(&mut servers, &state, listener, router(state.clone()));
+
+        // Longer than the ten seconds a write may stay blocked without progress.
+        let link = slow_link(address, 600_000, Duration::from_secs(13)).await;
+        let url = format!(
+            "ws://{address}/ws/room?roomId=http%3A%2F%2Fplay.test%2F_%2Fglobal%2Fmaps.test%2Fslow.json&version=v&chatID=\
+             &roomName=r&cameraState=true&microphoneState=true&tabId=t&connectionId=slow"
+        );
+        let (mut client, _) = tokio_tungstenite::client_async(url, link).await.unwrap();
+        client.next().await.unwrap().unwrap();
+        let session = state.sessions.get("slow").unwrap().clone();
+
+        // Far more than the socket buffers can absorb.
+        let size = 15 * 1024 * 1024;
+        session.push(Frame::Direct(vec![0; size].into()));
+        let received = tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                match client.next().await {
+                    Some(Ok(Message::Binary(frame))) if frame.len() >= size => break Ok(()),
+                    Some(Ok(_)) => {}
+                    end => break Err(format!("the socket ended before the frame: {end:?}")),
+                }
+            }
+        });
+        assert_eq!(received.await.expect("the frame must arrive"), Ok(()));
+        assert!(!session.is_disconnecting());
+        servers.shutdown().await;
+    }
+
     #[tokio::test]
     async fn shutdown_waits_for_queued_writes_even_during_an_outage() {
         use std::time::Duration;
