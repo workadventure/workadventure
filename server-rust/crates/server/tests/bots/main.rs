@@ -4,6 +4,7 @@ mod signaling;
 
 mod admin_queries;
 mod admin_refresh;
+mod attachment_rights;
 mod auth_pages;
 mod avatars;
 mod map_admin;

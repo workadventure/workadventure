@@ -137,11 +137,54 @@ fn add(doc: &mut Value, path: &str, value: Value) -> Result<(), String> {
     }
 }
 
+/// serde_json refuses to read a deeper document back.
+const MAX_DEPTH: usize = 127;
+/// What the copies and moves of one patch may duplicate or walk through. A few operations can otherwise build a
+/// document far larger than the request.
+const MAX_COPIED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Takes the approximate memory of `value` from `budget`, and refuses a value nested deeper than `depth`.
+fn charge(value: &Value, depth: usize, budget: &mut usize) -> Result<(), String> {
+    fn take(budget: &mut usize, bytes: usize) -> Result<(), String> {
+        *budget = budget.checked_sub(bytes).ok_or("The patch copies or moves too much data")?;
+        Ok(())
+    }
+    let nested = || depth.checked_sub(1).ok_or("The patch nests values too deeply");
+    match value {
+        Value::Array(items) => {
+            take(budget, size_of::<Value>())?;
+            let depth = nested()?;
+            items.iter().try_for_each(|item| charge(item, depth, budget))
+        }
+        Value::Object(fields) => {
+            take(budget, size_of::<Value>())?;
+            let depth = nested()?;
+            fields.iter().try_for_each(|(key, item)| {
+                take(budget, size_of::<(usize, String)>() + key.len())?;
+                charge(item, depth, budget)
+            })
+        }
+        Value::String(text) => take(budget, size_of::<Value>() + text.len()),
+        _ => take(budget, size_of::<Value>()),
+    }
+}
+
+fn depth_left(path: &str) -> usize {
+    MAX_DEPTH.saturating_sub(path.matches('/').count())
+}
+
 /// Applies the operations in order: add, remove, replace, move, copy, test.
 pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
+    let mut copied_bytes = MAX_COPIED_BYTES;
     for op in ops {
         let path = pointer(op, "path")?;
-        let value = || op.get("value").cloned().ok_or_else(|| "Operation without a value".to_owned());
+        let value = || {
+            let value = op.get("value").ok_or("Operation without a value")?;
+            // The request already bounds the size of the values it carries.
+            let mut unlimited = usize::MAX;
+            charge(value, depth_left(path), &mut unlimited)?;
+            Ok::<_, String>(value.clone())
+        };
         match op["op"].as_str() {
             Some("add") => add(doc, path, value()?)?,
             Some("remove") => {
@@ -161,11 +204,14 @@ pub fn apply(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
                     continue;
                 }
                 let moved = remove(doc, from)?;
+                charge(&moved, depth_left(path), &mut copied_bytes)?;
                 add(doc, path, moved)?;
             }
             Some("copy") => {
                 let from = pointer(op, "from")?;
-                let copied = doc.pointer(from).cloned().ok_or_else(|| format!("No value at {from}"))?;
+                let source = doc.pointer(from).ok_or_else(|| format!("No value at {from}"))?;
+                charge(source, depth_left(path), &mut copied_bytes)?;
+                let copied = source.clone();
                 add(doc, path, copied)?;
             }
             Some("test") => {
@@ -273,6 +319,39 @@ mod tests {
         let mut c = a.clone();
         apply(&mut c, &diff(&a, &b)).unwrap();
         assert_eq!(c, b);
+    }
+
+    #[test]
+    fn repeated_copies_cannot_multiply_the_document() {
+        let mut doc = json!({"vendor":{"a":"x"}});
+        let ops: Vec<_> =
+            (0..21).map(|i| json!({"op":"copy","from":"/vendor","path":format!("/vendor/k{i}")})).collect();
+        apply(&mut doc, &ops[..5]).unwrap();
+        assert_eq!(doc["vendor"].as_object().unwrap().len(), 6);
+        assert!(apply(&mut doc, &ops[5..]).is_err());
+    }
+
+    #[test]
+    fn operations_cannot_nest_deeper_than_a_stored_file_may() {
+        let nest = |times: usize| {
+            let round = [
+                json!({"op":"add","path":"/next","value":{}}),
+                json!({"op":"move","from":"/tree","path":"/next/tree"}),
+                json!({"op":"move","from":"/next","path":"/tree"}),
+            ];
+            (0..times).flat_map(|_| round.clone()).collect::<Vec<_>>()
+        };
+        let mut doc = json!({"tree":{}});
+        apply(&mut doc, &nest(50)).unwrap();
+        assert!(apply(&mut doc, &nest(100)).is_err());
+        let mut doc = json!({"tree":{}});
+        let copies: Vec<_> = (0..200).map(|_| json!({"op":"copy","from":"/tree","path":"/tree/x"})).collect();
+        assert!(apply(&mut doc, &copies).is_err());
+        let mut doc = json!({"tree":{}});
+        let adds: Vec<_> = (1..200)
+            .map(|depth| json!({"op":"add","path":format!("/tree{}", "/x".repeat(depth)),"value":{}}))
+            .collect();
+        assert!(apply(&mut doc, &adds).is_err());
     }
 
     #[test]

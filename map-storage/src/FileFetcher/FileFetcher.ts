@@ -1,6 +1,6 @@
 import path from "path";
 import type { Request, Response, NextFunction } from "express";
-import { decodeStoragePath, mapPathUsingDomain } from "../Services/PathMapper";
+import { decodeServedPath, mapPathUsingDomain } from "../Services/PathMapper";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
@@ -36,7 +36,7 @@ export function proxyFiles(fileSystem: FileSystemInterface, { allowPrivate = fal
         let virtualPath: string;
         try {
             // Rejects ".." and encoded separators, which would climb into another world's folder.
-            unescapedPath = decodeStoragePath(req.path.replace(/\+/g, " "));
+            unescapedPath = decodeServedPath(req.path);
             // Only authenticated writes may select a different world.
             virtualPath = mapPathUsingDomain(unescapedPath, req.hostname);
             const declared = req.header("x-map-storage-host");

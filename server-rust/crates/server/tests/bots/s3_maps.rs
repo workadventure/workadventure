@@ -1765,3 +1765,70 @@ async fn a_failed_bucket_listing_fails_the_probe_and_the_map_list_until_it_recov
     assert_eq!(status, 200);
     assert!(serde_json::from_str::<Value>(&list).unwrap()["maps"]["office.wam"].is_object());
 }
+
+#[tokio::test]
+async fn a_desk_owner_cannot_use_the_files_of_another_map_in_the_bucket() {
+    use crate::harness::{bot_with_ids, edit, edit_echo};
+    use pb::edit_map_message::Message as E;
+    use wa_proto::messages as pb;
+    use wa_server::jwt::{Claims, create};
+    use wa_server::wire::json_to;
+
+    let (endpoint, bucket) = serve_bucket().await;
+    let map = |properties: Value| {
+        let mut map: Value = serde_json::from_str(WAM).unwrap();
+        map["areas"] = json!([{"id":"area","name":"area","x":0,"y":0,"width":100,"height":100,"visible":true,
+            "properties":properties}]);
+        map.to_string().into_bytes()
+    };
+    let plans = json!({"id":"vault","type":"openFile","name":"plans.pdf",
+        "link":"http://maps.test/private/files/plans-vault.pdf"});
+    let desk = json!({"id":"desk","type":"personalAreaPropertyData","accessClaimMode":"static","allowedTags":[],
+        "ownerId":"alice"});
+    bucket.lock().extend([
+        ("office.wam".to_owned(), map(json!([desk]))),
+        ("annex.wam".to_owned(), map(json!([plans]))),
+        ("private/files/plans-vault.pdf".to_owned(), b"original".to_vec()),
+    ]);
+    let (server, _, _state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+    ])
+    .await;
+    let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
+    let room = "http://play.test/~/office.wam";
+    let (mut alice, mut inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token, "desk", "first").await;
+    let upload = |property: &str| {
+        E::UploadFileMessage(pb::UploadFileMessage {
+            name: "plans.pdf".into(),
+            property_id: property.into(),
+            file: b"mine".to_vec().into(),
+            ..Default::default()
+        })
+    };
+    let attach = E::CreateEntityMessage(pb::CreateEntityMessage {
+        id: "chair".into(),
+        x: 20,
+        y: 20,
+        prefab_id: "chair".into(),
+        collection_name: "office".into(),
+        properties: vec![json_to(&plans)],
+        ..Default::default()
+    });
+    for (id, message, accepted) in
+        [("replace", upload("vault"), false), ("attach", attach, false), ("add", upload("new"), true)]
+    {
+        alice.send(edit(id, message)).await.unwrap();
+        let echo = inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).cloned()).await.unwrap();
+        let reply = echo.edit_map_message.unwrap().message.unwrap();
+        assert_eq!(!matches!(reply, E::ErrorCommandMessage(_)), accepted, "{id}");
+    }
+    let objects = bucket.lock();
+    assert_eq!(objects["private/files/plans-vault.pdf"], b"original");
+    assert_eq!(objects["private/files/plans-new.pdf"], b"mine");
+}

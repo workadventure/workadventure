@@ -497,7 +497,10 @@ impl Deletion {
 }
 
 /// Visit children before their directory, without following symlinks.
-fn walk(start: &Path, mut visit: impl FnMut(&Path, std::fs::FileType) -> io::Result<()>) -> io::Result<()> {
+pub(in crate::map_storage) fn walk(
+    start: &Path,
+    mut visit: impl FnMut(&Path, std::fs::FileType) -> io::Result<()>,
+) -> io::Result<()> {
     let mut stack = vec![(start.to_owned(), false)];
     while let Some((path, visited)) = stack.pop() {
         let kind = std::fs::symlink_metadata(&path)?.file_type();

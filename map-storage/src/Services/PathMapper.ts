@@ -73,6 +73,14 @@ export function decodeStoragePath(pathname: string): string {
 }
 
 /**
+ * The literal path of the file that a download serves for the path of a URL. Downloads read a raw "+" as a space, and
+ * "%2B" as a plus. Checks on a link to a file must use it too, or they would look at another file.
+ */
+export function decodeServedPath(pathname: string): string {
+    return decodeStoragePath(pathname.replace(/\+/g, " "));
+}
+
+/**
  * Maps the path of a URL (percent-encoded) to the storage path.
  */
 export function mapPathUsingUrl(url: URL): string {

@@ -344,6 +344,181 @@ describe("MapStorageServer entity edit permissions", () => {
             expect(entitiesExecute).toHaveBeenCalledOnce();
         });
     });
+
+    describe("files of others", () => {
+        const link = (file: string) => `https://play.test/private/files/${file}`;
+        const openFile = (id: string, name: string, url: string) => ({ ...document, id, name, link: url });
+        const secret = openFile("secret", "minutes.pdf", link("minutes-secret.pdf"));
+        const budget = openFile("budget", "board budget.pdf", link("board%20budget-budget.pdf"));
+        const plans = openFile("vault", "plans.pdf", link("plans-vault.pdf"));
+        const rules = openFile("shared", "rules.pdf", link("rules-shared.pdf"));
+        const gong = { id: "gong", type: "playAudio", audioName: "gong.mp3", audioLink: "" } as const;
+        let copy: ReturnType<typeof vi.spyOn>;
+
+        const place = (...properties: unknown[]): EditMapMessage => ({
+            $case: "createEntityMessage",
+            createEntityMessage: {
+                id: "new",
+                x: 64,
+                y: 64,
+                width: 32,
+                height: 32,
+                prefabId: "chair",
+                collectionName: "basic",
+                properties,
+            },
+        });
+        const attach = (...properties: unknown[]): EditMapMessage => ({
+            $case: "modifyEntityMessage",
+            modifyEntityMessage: {
+                id: "inside",
+                x: 32,
+                y: 32,
+                width: 32,
+                height: 32,
+                properties,
+                modifyProperties: true,
+            },
+        });
+        const upload = (name: string, propertyId: string, kind = UploadedFileKind.Document): EditMapMessage => ({
+            $case: "uploadFileMessage",
+            uploadFileMessage: { id: "file", name, propertyId, kind, file: new Uint8Array([1]) },
+        });
+
+        // The board room restricts its documents. Another map of the world has a document of its own and one of the
+        // lobby's.
+        beforeEach(() => {
+            const wam = makeWam();
+            const board = { ...wam.areas[0], x: 1000, properties: [] };
+            const rights = {
+                id: "board-rights",
+                type: "restrictedRightsPropertyData" as const,
+                readTags: ["board"],
+                writeTags: [],
+            };
+            wam.areas.push(
+                { ...board, id: "board", properties: [secret, budget, gong, rights] },
+                { ...board, id: "lobby", properties: [document, { ...rules, id: "rules" }] },
+            );
+            wam.entities.inside.properties = [openFile("mine", "notes.pdf", link("notes-mine.pdf"))];
+            wam.entities.outside.properties = [openFile("theirs", "notes.pdf", link("notes-theirs.pdf"))];
+            wamFile = new WamFile(wam);
+            const annex = makeWam();
+            annex.areas[0].properties = [plans, rules, openFile("web", "page.pdf", "https://play.test/page.pdf")];
+            copy = vi.spyOn(fileSystem, "copy").mockResolvedValue();
+            vi.spyOn(fileSystem, "exist").mockResolvedValue(true);
+            vi.spyOn(fileSystem, "listFiles").mockResolvedValue(["annex.wam", "broken.wam", "map.wam"]);
+            vi.spyOn(fileSystem, "readFileAsString").mockImplementation((key) =>
+                Promise.resolve(key === "annex.wam" ? JSON.stringify(annex) : "{"),
+            );
+        });
+
+        it.each([
+            ["a copy of a restricted document", place(openFile("new", "minutes.pdf", secret.link))],
+            ["a restricted document on an existing entity", attach(openFile("new", "minutes.pdf", secret.link))],
+            ["a changed link", attach(openFile("mine", "notes.pdf", secret.link))],
+            [
+                "a restricted document whose link spells a space as a plus",
+                place({ ...budget, link: link("board+budget-budget.pdf") }),
+            ],
+            [
+                "a restricted document under another name, its space spelled as a plus",
+                attach(openFile("new", "x.pdf", link("board+budget-budget.pdf"))),
+            ],
+            ["a copy of another map's document", place(openFile("new", "plans.pdf", plans.link))],
+            ["another map's document under the same property", place(plans)],
+            ["another map's document under another name", place(openFile("new", "holiday.pdf", plans.link))],
+            ["a copy over another file", place(openFile("secret", "minutes.pdf", link("minutes-own.pdf")))],
+        ])("refuses %s", async (_name, message) => {
+            await expectRefused(ZONE_EDITOR, message);
+            expect(copy).not.toHaveBeenCalled();
+        });
+
+        // Only the link of a document opens its file.
+        describe.each([
+            ["names their properties", { ...secret, link: "" }, { ...plans, link: "" }],
+            [
+                "plays them as sounds",
+                { id: "secret", type: "playAudio", audioName: "", audioLink: secret.link } as const,
+                { id: "vault", type: "playAudio", audioName: "", audioLink: plans.link } as const,
+            ],
+        ])("when an entity %s", (_alias, minutes, vault) => {
+            it.each([
+                [
+                    "a copy of a restricted document",
+                    attach(minutes, vault, openFile("new", "minutes.pdf", secret.link)),
+                ],
+                ["another map's document under the same property", attach(minutes, plans)],
+                ["another map's document on a new entity", place(openFile("new", "holiday.pdf", plans.link))],
+            ])("refuses %s", async (_name, message) => {
+                await expectAccepted(ZONE_EDITOR, attach(minutes, vault));
+                vi.clearAllMocks();
+                await expectRefused(ZONE_EDITOR, message);
+                expect(copy).not.toHaveBeenCalled();
+            });
+        });
+
+        it.each([
+            ["an area's document", upload("minutes.pdf", "secret")],
+            ["a readable area's document", upload("agenda.pdf", "copy")],
+            ["an area's sound", upload("gong.mp3", "gong", UploadedFileKind.Sound)],
+            ["the document of an entity outside the zone", upload("notes.pdf", "theirs")],
+            ["another map's document", upload("plans.pdf", "vault")],
+        ])("refuses to replace %s", async (_name, message) => {
+            await expectRefused(ZONE_EDITOR, message);
+        });
+
+        it("does not hand over a file to an entity that names its property", async () => {
+            wamFile.getWam().entities.inside.properties = [
+                { ...secret, link: "" },
+                { ...plans, link: "" },
+            ];
+            await expectRefused(ZONE_EDITOR, upload("minutes.pdf", "secret"));
+            await expectRefused(ZONE_EDITOR, upload("plans.pdf", "vault"));
+        });
+
+        it("copies the documents that the editor may read", async () => {
+            vi.mocked(fileSystem.exist).mockImplementation((key) => Promise.resolve(!key.includes("-new")));
+            await expectAccepted(
+                ZONE_EDITOR,
+                place(
+                    openFile("new", "agenda.pdf", document.link),
+                    openFile("new-2", "notes.pdf", link("notes-theirs.pdf")),
+                    openFile("new-3", "rules.pdf", rules.link),
+                ),
+            );
+            expect(vi.mocked(fileSystem.copy).mock.calls).toEqual([
+                ["private/files/agenda-original.pdf", "private/files/agenda-new.pdf"],
+                ["private/files/notes-theirs.pdf", "private/files/notes-new-2.pdf"],
+                ["private/files/rules-shared.pdf", "private/files/rules-new-3.pdf"],
+            ]);
+        });
+
+        it.each([
+            ["their own document", upload("notes.pdf", "mine")],
+            ["a document that no map uses", upload("draft.pdf", "draft")],
+        ])("lets a zone editor replace %s", async (_name, message) => {
+            await expectAccepted(ZONE_EDITOR, message);
+            expect(entitiesExecute).toHaveBeenCalledOnce();
+        });
+
+        it("attaches a new upload, a public file and the documents already there", async () => {
+            const properties = [
+                openFile("mine", "notes.pdf", link("notes-mine.pdf")),
+                openFile("cv", "cv.pdf", link("cv-cv.pdf")),
+                openFile("web", "page.pdf", "https://play.test/page.pdf"),
+            ];
+            await expectAccepted(ZONE_EDITOR, attach(...properties));
+            expect(wamFile.getWam().entities.inside.properties).toEqual(properties);
+        });
+
+        it.each([
+            ["attach", place(openFile("new", "minutes.pdf", secret.link))],
+            ["replace", upload("minutes.pdf", "secret")],
+        ])("lets a map editor %s every file", async (_name, message) => {
+            await expectAccepted({ ...VISITOR, userCanEdit: true }, message);
+        });
+    });
 });
 
 it("replays intervening edits for a client holding the pre-redo cursor", async () => {

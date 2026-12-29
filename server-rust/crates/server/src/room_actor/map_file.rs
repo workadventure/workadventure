@@ -1,7 +1,8 @@
 //! The WAM file of a room: edits in order, I/O in tasks, versioned writes.
 
 use super::*;
-use crate::map_storage::{SaveOutcome, WamSnapshot};
+use crate::map_storage::{MapFiles, SaveOutcome, WamSnapshot};
+use wa_core::wam::{Edit, FileAccess};
 use wa_core::wam_properties::apply_property_defaults;
 
 /// The WAM file of a map-storage room (back's WamManager + map-storage's MapsManager): edits apply here, in the
@@ -12,6 +13,7 @@ pub(super) struct MapFile {
     pub(super) rel: String,
     /// The map's world folder, where the editor's own files go (empty without USE_DOMAIN_NAME_IN_PATH).
     pub(super) dir: String,
+    files: MapFiles,
     pub(super) storage: Arc<Storage>,
     pub(super) wam: Option<Wam>,
     /// The storage generation the file was read at.
@@ -49,6 +51,13 @@ pub(super) enum Pending {
 
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Done {
+    /// The maps that share a file with the command were read: it may start, or not.
+    Checked {
+        session: Arc<Session>,
+        command: pb::EditMapCommandMessage,
+        /// The uploads it removes.
+        result: Result<Vec<String>, String>,
+    },
     Edit {
         session: Arc<Session>,
         command: pb::EditMapCommandMessage,
@@ -127,6 +136,7 @@ impl MapFile {
         let editor_app = app.clone();
         let slot: MapSlot = storage.map_slot(&map_ref);
         let rel = map_ref.path;
+        let files = MapFiles::new(&app.config, wam_url, &rel);
         let (saves, mut pending) = tokio::sync::watch::channel(None::<WamSnapshot>);
         let (app, path) = (app.clone(), rel.clone());
         // Writes the newest version only; ends after the last one once the room is gone.
@@ -157,6 +167,7 @@ impl MapFile {
             history: storage.map_history(&rel),
             rel,
             dir,
+            files,
             storage: storage.clone(),
             wam: None,
             generation: 0,
@@ -209,6 +220,10 @@ impl MapFile {
     pub(super) fn finish(&mut self, done: Done) -> Option<Outcome> {
         self.in_flight_refresh = None;
         match done {
+            Done::Checked { session, command, result: Ok(removals) } if self.wam.is_some() => {
+                self.run(self.storage.clone(), session, command, removals)
+            }
+            Done::Checked { session, command, result } => Some(self.complete(session, command, result.map(drop), None)),
             Done::Edit { session, command, result, claim } => Some(self.complete(session, command, result, claim)),
             Done::Loaded { seq, generation, revision, wam, .. } if seq >= self.min_load_seq => {
                 self.loaded(generation, revision, wam);
@@ -268,19 +283,74 @@ impl MapFile {
         Ok(preview.dropped_files.into_iter().map(|path| format!("{}{path}", self.dir)).collect())
     }
 
-    /// Starts the I/O of an editor command (MapStorageServer.handleEditMapCommandWithKeyMessage), or applies it
-    /// at once when it has none.
+    /// The files that the command would attach or replace and that other maps may use, for an editor without map
+    /// rights. Those that this map keeps from them refuse the command.
+    fn shared_files(
+        &self,
+        command: &pb::EditMapCommandMessage,
+        info: &SessionInfo,
+    ) -> Result<(FileAccess, Vec<String>), String> {
+        use pb::edit_map_message::Message as M;
+        let editor = Editor { uuid: &info.user_uuid, tags: &info.tags, can_edit: info.can_edit };
+        let message = command.edit_map_message.as_ref().and_then(|m| m.message.as_ref());
+        let (Some(wam), Some(message), false) = (self.wam.as_ref(), message, info.can_edit) else {
+            return Ok((FileAccess::Read, Vec::new()));
+        };
+        if matches!(message, M::UploadEntityMessage(_) | M::UploadFileMessage(_)) && !wam.has_editor_access(editor) {
+            return Err(format!("User {} has no editor access and is not allowed to upload", info.user_uuid));
+        }
+        if let M::UploadFileMessage(upload) = message {
+            let files = self.files.replaced(wam, editor, custom_entities::upload_path(upload)?)?;
+            return Ok((FileAccess::Replace, files));
+        }
+        let files = match wire::edit_from(message) {
+            Some(Edit::CreateEntity { id, entity }) => {
+                let properties = entity.get("properties").and_then(|p| p.as_array()).map_or(&[][..], Vec::as_slice);
+                self.files.attached(wam, editor, wam.entity_properties(&id).unwrap_or_default(), properties)?
+            }
+            Some(Edit::ModifyEntity { id, properties: Some(properties), .. }) => {
+                self.files.attached(wam, editor, wam.entity_properties(&id).unwrap_or_default(), &properties)?
+            }
+            _ => Vec::new(),
+        };
+        Ok((FileAccess::Read, files))
+    }
+
+    /// Checks an editor command, then runs it.
     pub(super) fn start(
         &mut self,
         storage: Arc<Storage>,
         session: Arc<Session>,
-        mut command: pb::EditMapCommandMessage,
+        command: pb::EditMapCommandMessage,
     ) -> Option<Outcome> {
-        use pb::edit_map_message::Message as M;
-        let removals = match self.preflight(&command, &session.info) {
-            Ok(paths) => paths,
+        let checked = self
+            .preflight(&command, &session.info)
+            .and_then(|removals| Ok((removals, self.shared_files(&command, &session.info)?)));
+        let (removals, (access, files)) = match checked {
+            Ok(checked) => checked,
             Err(reason) => return Some(self.complete(session, command, Err(reason), None)),
         };
+        if files.is_empty() {
+            return self.run(storage, session, command, removals);
+        }
+        let scope = self.files.clone();
+        self.io.spawn(async move {
+            let checked = storage.check_other_maps(&scope, &session.info.user_uuid, access, &files).await;
+            Done::Checked { session, command, result: checked.map(|()| removals) }
+        });
+        None
+    }
+
+    /// Starts the I/O of an editor command (MapStorageServer.handleEditMapCommandWithKeyMessage), or applies it
+    /// at once when it has none.
+    fn run(
+        &mut self,
+        storage: Arc<Storage>,
+        session: Arc<Session>,
+        mut command: pb::EditMapCommandMessage,
+        removals: Vec<String>,
+    ) -> Option<Outcome> {
+        use pb::edit_map_message::Message as M;
         let changes_wam =
             command.edit_map_message.as_ref().and_then(|message| message.message.as_ref()).is_some_and(|message| {
                 !matches!(
@@ -476,16 +546,6 @@ impl MapFile {
         }
         if !io || self.wam.is_none() {
             return Some(self.complete(session, command, Ok(()), claim));
-        }
-        let uploads = matches!(
-            command.edit_map_message.as_ref().and_then(|m| m.message.as_ref()),
-            Some(M::UploadEntityMessage(_) | M::UploadFileMessage(_))
-        );
-        let info = &session.info;
-        let editor = Editor { uuid: &info.user_uuid, tags: &info.tags, can_edit: info.can_edit };
-        if uploads && !self.wam.as_ref().is_some_and(|w| w.has_editor_access(editor)) {
-            let refused = Err(format!("User {} has no editor access and is not allowed to upload", info.user_uuid));
-            return Some(self.complete(session, command, refused, claim));
         }
         let dir = self.dir.clone();
         self.io.spawn(async move {

@@ -24,8 +24,21 @@ pub(crate) struct Objects {
     coordinated: bool,
     writes: AtomicU64,
     requests: Arc<Semaphore>,
+    /// The part of `requests` that HTTP clients can hold: they, not S3, set the pace of a download.
+    downloads: Arc<Semaphore>,
     uploads: Semaphore,
     pub(super) request_timeout: Duration,
+}
+
+/// The request slot is given back first, so that the next download finds one.
+pub(super) struct DownloadSlot {
+    _request: OwnedSemaphorePermit,
+    _download: OwnedSemaphorePermit,
+}
+
+/// Keep a quarter of the slots for room loads, saves, listings and health checks. A single slot has to be shared.
+fn download_slots(requests: usize) -> usize {
+    (requests - requests.div_ceil(4)).max(1)
 }
 
 pub(super) fn key(path: &str) -> io::Result<String> {
@@ -113,6 +126,7 @@ impl Objects {
             request_timeout,
             writes: AtomicU64::new(0),
             requests: Arc::new(Semaphore::new(config.s3_max_parallel_requests)),
+            downloads: Arc::new(Semaphore::new(download_slots(config.s3_max_parallel_requests))),
             uploads: Semaphore::new(config.s3_upload_concurrency_limit),
         })
     }
@@ -137,7 +151,7 @@ impl Objects {
             .map_err(|e| read_status(e.raw_response().map(|r| r.status().as_u16())))
     }
 
-    /// The HTTP response stream must hold the permit until the body is consumed or dropped.
+    /// The reader must hold the permit until the body is consumed or dropped.
     pub(super) async fn fetch(
         &self,
         path: &str,
@@ -156,6 +170,18 @@ impl Objects {
             .await
             .map_err(|e| read_status(e.raw_response().map(|r| r.status().as_u16())))?;
         Ok((response, permit))
+    }
+
+    /// A fetch whose body goes to an HTTP client, which must keep the slot until it is done with the body.
+    pub(super) async fn download(
+        &self,
+        path: &str,
+        range: Option<&str>,
+        if_none_match: Option<&str>,
+    ) -> Result<(GetObjectOutput, DownloadSlot), StatusCode> {
+        let download = self.downloads.clone().acquire_owned().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let (object, request) = self.fetch(path, range, if_none_match).await?;
+        Ok((object, DownloadSlot { _request: request, _download: download }))
     }
 
     pub(super) async fn exists(&self, path: &str) -> bool {

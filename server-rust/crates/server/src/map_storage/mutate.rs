@@ -11,7 +11,7 @@ use crate::map_storage::{MapChange, notify, validation_error};
 use crate::{AppState, json_patch, moderation_peers::map_changes_enabled, request_body::json_bytes};
 
 mod deletion;
-pub(super) use deletion::delete;
+pub(super) use deletion::{delete, walk};
 
 fn media_type(headers: &HeaderMap) -> &str {
     headers

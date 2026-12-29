@@ -1,0 +1,293 @@
+//! What an editor of a single desk may do with the files other areas, desks and maps own.
+use std::path::Path;
+
+use pb::edit_map_message::Message as E;
+use serde_json::{Value, json};
+use wa_bot::{Bot, Inbox};
+use wa_proto::messages as pb;
+use wa_server::jwt::{Claims, create};
+use wa_server::wire::json_to;
+
+use crate::harness::*;
+
+const ROOM: &str = "http://play.test/~/office.wam";
+const FILES: &str = "http://maps.test/private/files";
+
+fn document(id: &str, name: &str, link: &str) -> Value {
+    json!({"id":id,"type":"openFile","name":name,"link":link,"newTab":false,"hideUrl":false})
+}
+
+fn sound(id: &str, name: &str) -> Value {
+    json!({"id":id,"type":"playAudio","audioName":name,"audioLink":format!("http://maps.test/assets/sounds/{name}")})
+}
+
+fn entity(x: i32, properties: Value) -> Value {
+    json!({"x":x,"y":10,"prefabRef":{"id":"chair","collectionName":"office"},"properties":properties})
+}
+
+fn area(id: &str, x: i32, properties: Value) -> Value {
+    json!({"id":id,"name":id,"x":x,"y":0,"width":100,"height":100,"visible":true,"properties":properties})
+}
+
+/// Alice owns the desk at 0, Bob the one at 200. The board room has a restricted document and a sound; the lobby
+/// two documents for everyone. Another map of the same world restricts a document of its own and one of the lobby's.
+fn office(root: &Path) {
+    let desk = |id: &str, owner: &str| json!([{"id":id,"type":"personalAreaPropertyData","accessClaimMode":"static","allowedTags":[],"ownerId":owner}]);
+    let members =
+        json!({"id":"rights","type":"restrictedRightsPropertyData","readTags":["board"],"writeTags":["board"]});
+    let map = |areas: Value, entities: Value| json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],"areas":areas,"entities":entities});
+    let office = map(
+        json!([
+            area("alice", 0, desk("a", "alice")),
+            area("bob", 200, desk("b", "bob")),
+            area(
+                "board",
+                400,
+                json!([
+                    document("secret", "minutes.pdf", &format!("{FILES}/minutes-secret.pdf")),
+                    sound("gong", "gong.mp3"),
+                    members
+                ])
+            ),
+            area(
+                "lobby",
+                600,
+                json!([
+                    document("open", "guide.pdf", &format!("{FILES}/guide-open.pdf")),
+                    document("rules", "rules.pdf", &format!("{FILES}/rules-shared.pdf")),
+                ])
+            ),
+        ]),
+        json!({
+            "mine": entity(10, json!([document("mine", "notes.pdf", &format!("{FILES}/notes-mine.pdf"))])),
+            "bobs": entity(210, json!([document("bobs", "notes.pdf", &format!("{FILES}/notes-bobs.pdf"))])),
+        }),
+    );
+    let annex = map(
+        json!([area(
+            "vault",
+            0,
+            json!([
+                document("vault", "plans.pdf", &format!("{FILES}/plans-vault.pdf")),
+                document("shared", "rules.pdf", &format!("{FILES}/rules-shared.pdf")),
+                document("web", "page.pdf", "http://maps.test/page.pdf"),
+                members
+            ])
+        )]),
+        json!({}),
+    );
+    std::fs::create_dir_all(root.join("private/files")).unwrap();
+    std::fs::create_dir_all(root.join("assets/sounds")).unwrap();
+    std::fs::write(root.join("office.wam"), office.to_string()).unwrap();
+    std::fs::write(root.join("annex.wam"), annex.to_string()).unwrap();
+    for file in [
+        "minutes-secret.pdf",
+        "guide-open.pdf",
+        "rules-shared.pdf",
+        "notes-mine.pdf",
+        "notes-bobs.pdf",
+        "plans-vault.pdf",
+    ] {
+        std::fs::write(root.join("private/files").join(file), "original").unwrap();
+    }
+    std::fs::write(root.join("page.pdf"), "public").unwrap();
+    std::fs::write(root.join("assets/sounds/gong-gong.mp3"), "original").unwrap();
+}
+
+struct Desk {
+    root: tempfile::TempDir,
+    maps: String,
+    alice: Bot,
+    inbox: Inbox,
+    next: u32,
+}
+
+impl Desk {
+    async fn open() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        office(root.path());
+        let (server, maps) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", root.path().to_str().unwrap()),
+            ("ENABLE_MAP_EDITOR", "true"),
+            ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+        ])
+        .await;
+        let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
+        let (alice, inbox) = bot_with_ids(&server, ROOM, "Alice", 50, 50, token, "desk", "first").await;
+        Self { root, maps, alice, inbox, next: 0 }
+    }
+
+    /// The command as the room accepted it, or the reason it refused it.
+    async fn send(&mut self, message: E) -> Result<E, String> {
+        self.next += 1;
+        let id = format!("edit-{}", self.next);
+        self.alice.send(edit(&id, message)).await.unwrap();
+        let echo = self.inbox.expect(WAIT, |m| edit_echo(m).filter(|c| c.id == id).cloned()).await.unwrap();
+        match echo.edit_map_message.unwrap().message.unwrap() {
+            E::ErrorCommandMessage(error) => Err(error.reason),
+            accepted => Ok(accepted),
+        }
+    }
+
+    async fn place(&mut self, id: &str, properties: &[Value]) -> Result<E, String> {
+        self.send(E::CreateEntityMessage(pb::CreateEntityMessage {
+            id: id.into(),
+            x: 20,
+            y: 20,
+            prefab_id: "chair".into(),
+            collection_name: "office".into(),
+            properties: properties.iter().map(json_to).collect(),
+            ..Default::default()
+        }))
+        .await
+    }
+
+    async fn attach(&mut self, properties: &[Value]) -> Result<E, String> {
+        self.send(E::ModifyEntityMessage(pb::ModifyEntityMessage {
+            id: "mine".into(),
+            modify_properties: Some(true),
+            properties: properties.iter().map(json_to).collect(),
+            ..Default::default()
+        }))
+        .await
+    }
+
+    async fn upload(&mut self, name: &str, property: &str, kind: pb::UploadedFileKind) -> Result<E, String> {
+        self.send(E::UploadFileMessage(pb::UploadFileMessage {
+            id: "upload".into(),
+            name: name.into(),
+            property_id: property.into(),
+            kind: kind as i32,
+            file: b"replaced".to_vec().into(),
+            ..Default::default()
+        }))
+        .await
+    }
+
+    fn stored(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.root.path().join(path)).ok()
+    }
+
+    async fn download(&self, file: &str) -> reqwest::StatusCode {
+        let claims = json!({"wamUrl":"http://maps.test/office.wam","tags":[],"exp":wa_server::jwt::now_secs()+60});
+        let token = wa_server::jwt::sign("test", &claims);
+        let url = format!("{}/private/files/{file}?token={token}", self.maps);
+        reqwest::get(url).await.unwrap().status()
+    }
+}
+
+fn refused(result: Result<E, String>, case: &str) {
+    let reason = result.err().unwrap_or_else(|| panic!("{case} was accepted"));
+    assert!(reason.contains("not allowed"), "{case}: {reason}");
+}
+
+#[tokio::test]
+async fn a_desk_owner_cannot_attach_a_document_restricted_to_others() {
+    let mut desk = Desk::open().await;
+    let secret = format!("{FILES}/minutes-secret.pdf");
+    refused(desk.place("copy", &[document("copy", "minutes.pdf", &secret)]).await, "a new entity");
+    refused(desk.attach(&[document("copy", "minutes.pdf", &secret)]).await, "a changed entity");
+    refused(desk.attach(&[document("mine", "notes.pdf", &secret)]).await, "a changed link");
+    assert_eq!(desk.stored("private/files/minutes-copy.pdf"), None);
+    assert_eq!(desk.download("minutes-secret.pdf").await, 403);
+}
+
+#[tokio::test]
+async fn a_desk_owner_cannot_attach_a_document_of_another_map() {
+    let mut desk = Desk::open().await;
+    let plans = format!("{FILES}/plans-vault.pdf");
+    refused(desk.place("copy", &[document("copy", "plans.pdf", &plans)]).await, "a copy");
+    // Neither of these would copy the file: the property keeps the link it was sent with.
+    refused(desk.place("same", &[document("vault", "plans.pdf", &plans)]).await, "the same property");
+    refused(desk.place("renamed", &[document("other", "holiday.pdf", &plans)]).await, "another name");
+    let relative = "/private//files/./plans%2Dvault.pdf";
+    refused(desk.place("relative", &[document("other", "holiday.pdf", relative)]).await, "a relative link");
+    assert_eq!(desk.stored("private/files/plans-copy.pdf"), None);
+}
+
+/// Only the link of a document opens its file. A property with the same name and ID, or a sound, does not.
+#[tokio::test]
+async fn a_property_that_opens_no_document_gives_no_right_to_attach_it() {
+    let secret = format!("{FILES}/minutes-secret.pdf");
+    let plans = format!("{FILES}/plans-vault.pdf");
+    let linked_sound = |id: &str, link: &str| json!({"id":id,"type":"playAudio","audioName":"","audioLink":link});
+    let mut accepted = Vec::new();
+    for (kind, minutes, vault) in [
+        ("name", document("secret", "minutes.pdf", ""), document("vault", "plans.pdf", "")),
+        ("sound", linked_sound("secret", &secret), linked_sound("vault", &plans)),
+    ] {
+        let mut desk = Desk::open().await;
+        desk.attach(&[minutes.clone(), vault.clone()]).await.unwrap();
+        let copy = document("copy", "minutes.pdf", &secret);
+        let results = [
+            ("another entity", desk.place("reader", &[document("other", "holiday.pdf", &plans)]).await),
+            ("the same property", desk.attach(&[minutes.clone(), document("vault", "plans.pdf", &plans)]).await),
+            ("a copy", desk.attach(&[minutes, vault, copy]).await),
+        ];
+        for (case, result) in results {
+            match result {
+                Ok(_) => accepted.push(format!("{kind}: {case}")),
+                Err(reason) => assert!(reason.contains("not allowed"), "{kind}: {case}: {reason}"),
+            }
+        }
+        if desk.stored("private/files/minutes-copy.pdf").is_some() {
+            accepted.push(format!("{kind}: the copied file"));
+        }
+    }
+    assert_eq!(accepted, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_desk_owner_attaches_the_documents_they_may_read() {
+    let mut desk = Desk::open().await;
+    let guide = document("guide", "guide.pdf", &format!("{FILES}/guide-open.pdf"));
+    let notes = document("theirs", "notes.pdf", &format!("{FILES}/notes-bobs.pdf"));
+    // This map opens the rules to everyone, whatever the other map does.
+    let rules = document("ours", "rules.pdf", &format!("{FILES}/rules-shared.pdf"));
+    desk.place("copies", &[guide, notes, rules, sound("bell", "gong.mp3")]).await.unwrap();
+    assert_eq!(desk.stored("private/files/rules-ours.pdf").as_deref(), Some("original"));
+    assert_eq!(desk.stored("private/files/guide-guide.pdf").as_deref(), Some("original"));
+    assert_eq!(desk.stored("private/files/notes-theirs.pdf").as_deref(), Some("original"));
+
+    desk.upload("cv.pdf", "cv", pb::UploadedFileKind::Document).await.unwrap();
+    desk.attach(&[document("cv", "cv.pdf", "")]).await.unwrap();
+    let cv = document("cv", "cv.pdf", &format!("{FILES}/cv-cv.pdf"));
+    desk.attach(&[cv, document("web", "page.pdf", "http://maps.test/page.pdf")]).await.unwrap();
+    assert_eq!(desk.stored("private/files/cv-cv.pdf").as_deref(), Some("replaced"));
+    assert_eq!(desk.download("guide-guide.pdf").await, 200);
+}
+
+#[tokio::test]
+async fn a_desk_owner_cannot_replace_the_files_of_others() {
+    use pb::UploadedFileKind::{Document, Sound};
+    let mut desk = Desk::open().await;
+    let files = [
+        ("minutes.pdf", "secret", Document, "private/files/minutes-secret.pdf"),
+        ("guide.pdf", "open", Document, "private/files/guide-open.pdf"),
+        ("gong.mp3", "gong", Sound, "assets/sounds/gong-gong.mp3"),
+        ("notes.pdf", "bobs", Document, "private/files/notes-bobs.pdf"),
+        ("plans.pdf", "vault", Document, "private/files/plans-vault.pdf"),
+    ];
+    for (name, property, kind, path) in files {
+        refused(desk.upload(name, property, kind).await, path);
+        assert_eq!(desk.stored(path).as_deref(), Some("original"), "{path}");
+    }
+    // Naming the same property on their own desk does not make the file theirs.
+    desk.place("alias", &[document("secret", "minutes.pdf", ""), document("vault", "plans.pdf", "")]).await.unwrap();
+    for (name, property, kind, path) in files {
+        refused(desk.upload(name, property, kind).await, path);
+        assert_eq!(desk.stored(path).as_deref(), Some("original"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_desk_owner_replaces_their_own_files() {
+    let mut desk = Desk::open().await;
+    desk.upload("notes.pdf", "mine", pb::UploadedFileKind::Document).await.unwrap();
+    assert_eq!(desk.stored("private/files/notes-mine.pdf").as_deref(), Some("replaced"));
+    // A file that no map uses yet, such as an upload whose property was never saved.
+    std::fs::write(desk.root.path().join("private/files/draft-new.pdf"), "original").unwrap();
+    desk.upload("draft.pdf", "new", pb::UploadedFileKind::Document).await.unwrap();
+    assert_eq!(desk.stored("private/files/draft-new.pdf").as_deref(), Some("replaced"));
+}

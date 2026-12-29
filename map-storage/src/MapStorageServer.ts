@@ -1,15 +1,10 @@
 import { isDeepStrictEqual } from "util";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
-import type {
-    AreaData,
-    AtLeast,
-    EntityCoordinates,
-    EntityDataProperties,
-    WAMEntityData,
-} from "@workadventure/map-editor";
+import type { AreaData, AtLeast, EntityCoordinates, WAMEntityData } from "@workadventure/map-editor";
 import {
     AreaDataProperties,
+    EntityDataProperties,
     EntityPermissions,
     UpdateWAMMetadataCommand,
     UpdateWAMSettingCommand,
@@ -41,6 +36,7 @@ import { hookManager } from "./Modules/HookManager";
 import { UpdateEntityMapStorageCommand } from "./Commands/Entity/UpdateEntityMapStorageCommand";
 import { isModifyAreaMessageOnlyClaim } from "./Services/isModifyAreaMessageOnlyClaim";
 import { canUserEditCustomEntity } from "./Services/canUserEditCustomEntity";
+import { FileRights } from "./Services/FileRights";
 import { CustomEntityCollectionService } from "./Services/CustomEntityCollectionService";
 
 /**
@@ -155,6 +151,17 @@ const mapStorageServer: MapStorageServer = {
                         );
                     }
                 };
+
+                // Whoever edits the map may use all its files.
+                const fileRights = userCanEdit
+                    ? undefined
+                    : new FileRights(
+                          mapKey,
+                          mapUrl,
+                          wamFile.getWam(),
+                          { userUUID, tags: connectedUserTags, permissions: entityPermissions },
+                          mapsManager,
+                      );
 
                 const commandId = editMapCommandMessage.id;
 
@@ -293,6 +300,12 @@ const mapStorageServer: MapStorageServer = {
                         if (entity) {
                             assertCanEditEntityAt(entity, `modify the entity ${message.id}`);
                             assertCanEditEntityAt(message, `move the entity ${message.id}`);
+                            if (message.modifyProperties) {
+                                await fileRights?.assertCanAttach(
+                                    entity.properties ?? [],
+                                    EntityDataProperties.parse(message.properties),
+                                );
+                            }
                             await mapsManager.executeCommand(
                                 mapKey,
                                 mapUrl.host,
@@ -318,6 +331,10 @@ const mapStorageServer: MapStorageServer = {
                     case "createEntityMessage": {
                         const message = editMapMessage.createEntityMessage;
                         assertCanEditEntityAt(message, "create an entity");
+                        // An entity that already exists is left alone.
+                        if (!wamFile.getGameMapEntities().getEntity(message.id)) {
+                            await fileRights?.assertCanAttach([], EntityDataProperties.parse(message.properties));
+                        }
                         const command = new CreateEntityMapStorageCommand(
                             wamFile,
                             message.id,
@@ -439,6 +456,7 @@ const mapStorageServer: MapStorageServer = {
                     case "uploadFileMessage": {
                         assertHasEditorAccess("upload a file");
                         const uploadFileMessage = editMapMessage.uploadFileMessage;
+                        await fileRights?.assertCanUpload(uploadFileMessage);
                         await entitiesManager.executeCommand(
                             new UploadFileMapStorageCommand(uploadFileMessage, mapUrl.hostname),
                         );

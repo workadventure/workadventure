@@ -5,6 +5,8 @@
 
 mod bearer;
 mod digest;
+mod file_rights;
+pub(crate) use file_rights::MapFiles;
 mod files;
 mod index;
 pub(crate) use index::IndexEdit;

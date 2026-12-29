@@ -34,6 +34,18 @@ export class CustomFileService {
      * leaves the other alone. Returns the link to the copy, or undefined if the property already owns its file.
      */
     public async copySharedFile(property: AreaDataProperty | EntityDataProperty): Promise<string | undefined> {
+        const copy = this.sharedCopy(property);
+        if (!copy) {
+            return undefined;
+        }
+        await this.write(copy.to, () => fileSystem.copy(copy.from, copy.to));
+        return copy.link;
+    }
+
+    /** The copy that copySharedFile makes for this property, if any. */
+    public sharedCopy(
+        property: AreaDataProperty | EntityDataProperty,
+    ): { from: string; to: string; link: string } | undefined {
         const file = uploadedFile(property);
         const link = file?.link;
         if (!file?.name || !link) {
@@ -51,11 +63,10 @@ export class CustomFileService {
         }
         const from = this.getFilePath(file.name, linkedPropertyId, file.kind);
         const to = this.getFilePath(file.name, property.id, file.kind);
-        await this.write(to, () => fileSystem.copy(from, to));
         url.pathname =
             url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1) +
             encodeURIComponent(`${name}-${property.id}${ext}`);
-        return url.toString();
+        return { from, to, link: url.toString() };
     }
 
     private getFilePath(fileName: string, propertyId: string, kind: UploadedFileKind): string {
