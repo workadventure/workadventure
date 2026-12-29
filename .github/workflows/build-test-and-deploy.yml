@@ -53,6 +53,54 @@ jobs:
       push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
       context: ./server-rust
 
+  # The chart and docker-compose.prod.yaml still pull the TypeScript images by default. Publish them with every
+  # release until that path is retired. The tests below run the Rust server and do not wait for these jobs.
+  build-play:
+    uses: ./.github/workflows/build-multi-arch-image.yml
+    secrets: inherit
+    with:
+      ghcr-dev-build-image-name: 'ghcr.io/workadventure/play-dev-build'
+      ghcr-image-name: 'ghcr.io/workadventure/play'
+      dockerio-image-name: 'thecodingmachine/workadventure-play'
+      # FIXME: Final build should only build on master or tags
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch'))) }}
+      dockerfile: play/Dockerfile
+      short_name: play
+      # sentry_project: play
+      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
+      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
+      context: ./
+
+  build-back:
+    uses: ./.github/workflows/build-multi-arch-image.yml
+    secrets: inherit
+    with:
+      ghcr-dev-build-image-name: 'ghcr.io/workadventure/back-dev-build'
+      ghcr-image-name: 'ghcr.io/workadventure/back'
+      dockerio-image-name: 'thecodingmachine/workadventure-back'
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      dockerfile: back/Dockerfile
+      short_name: back
+      sentry_project: back
+      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
+      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
+      context: ./
+
+  build-map-storage:
+    uses: ./.github/workflows/build-multi-arch-image.yml
+    secrets: inherit
+    with:
+      ghcr-dev-build-image-name: 'ghcr.io/workadventure/map-storage-dev-build'
+      ghcr-image-name: 'ghcr.io/workadventure/map-storage'
+      dockerio-image-name: 'thecodingmachine/workadventure-map-storage'
+      final_build: ${{ github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'deploy') || contains(github.event.pull_request.labels.*.name, 'deploy-with-livekit-saas') || contains(github.event.pull_request.labels.*.name, 'build') || contains(github.event.pull_request.labels.*.name, 'linked_to_saas_branch')) }}
+      dockerfile: map-storage/Dockerfile
+      short_name: map-storage
+      sentry_project: map-storage
+      # We only push to the registry if we are in the WorkAdventure organization. Otherwise, we will use artifacts because GITHUB_TOKEN from a public fork have no write access, even to the local user repository.
+      push-to-registry: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.owner.login == 'workadventure') || (github.event_name != 'pull_request' && github.repository_owner == 'workadventure') }}
+      context: ./
+
   build-maps:
     uses: ./.github/workflows/build-multi-arch-image.yml
     secrets: inherit
@@ -973,6 +1021,42 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           organization: workadventure
           container: server-rust-dev-build
+          dry-run: false # Dry-run first, then change to `false`
+          keep-younger-than: 7 # days
+          keep-last: 5
+          prune-untagged: true
+          prune-tags-regexes: ".*"
+
+      - name: Prune play
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: workadventure
+          container: play-dev-build
+          dry-run: false # Dry-run first, then change to `false`
+          keep-younger-than: 7 # days
+          keep-last: 5
+          prune-untagged: true
+          prune-tags-regexes: ".*"
+
+      - name: Prune back
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: workadventure
+          dry-run: false # Dry-run first, then change to `false`
+          container: back-dev-build
+          keep-younger-than: 7 # days
+          keep-last: 5
+          prune-untagged: true
+          prune-tags-regexes: ".*"
+
+      - name: Prune map-storage
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: workadventure
+          container: map-storage-dev-build
           dry-run: false # Dry-run first, then change to `false`
           keep-younger-than: 7 # days
           keep-last: 5
