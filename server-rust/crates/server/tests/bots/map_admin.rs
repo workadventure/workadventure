@@ -680,6 +680,9 @@ async fn public_map_list_and_room_picker_skip_links_and_private_maps() {
     symlink("office", root.join("duplicate")).unwrap();
     std::fs::create_dir(root.join("Private")).unwrap();
     std::fs::write(root.join("Private/draft.wam"), WAM).unwrap();
+    std::fs::write(root.join("office/main..backup.wam"), WAM).unwrap();
+    std::fs::create_dir(root.join("draft..maps")).unwrap();
+    std::fs::write(root.join("draft..maps/main.wam"), WAM).unwrap();
     std::fs::write(root.join(r"literal\slash.wam"), WAM).unwrap();
 
     let listing = fixture.list().await;

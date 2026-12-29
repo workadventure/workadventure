@@ -464,6 +464,10 @@ impl Storage {
                 for e in read.flatten() {
                     let Ok(kind) = e.file_type() else { continue };
                     let Ok(name) = e.file_name().into_string() else { continue };
+                    // Disk reads reject consecutive dots anywhere in the requested path.
+                    if name.contains("..") {
+                        continue;
+                    }
                     let path = e.path();
                     if kind.is_dir() {
                         if name.starts_with(upload::STAGING_PREFIX)
