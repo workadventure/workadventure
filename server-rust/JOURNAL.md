@@ -863,3 +863,21 @@ all-target Clippy with warnings denied and 904 default tests.
 The same test executables passed all 26 opt-in cases against fresh Redis 7,
 Synapse 1.140.0 and LiveKit 1.13.11. The isolated containers shared a
 network namespace with loopback ports for the service checks.
+
+### 2026-12-28 — Recording shutdown and failed captures
+
+- `f6e0ba61b` reserves the LiveKit room revision before waiting for in-flight
+  recording calls. The actor can accept a new publisher during shutdown.
+  A bot holds StopEgress open and checks that DeleteRoom arrives only after release.
+  A webhook arriving after the start RPC returns can still outlive the actor.
+- An Egress worker aborted with "Start signal not received" during a cold
+  start. No file appeared, but the client displayed a success toast.
+  `63c85dd92` recognizes both numeric and named failure statuses. Rust and
+  TypeScript now notify the recorder before publishing idle on failure.
+  The client clears only that space's recording. A successful capture that
+  ends without a stop request still reports completion before the warning.
+
+Remote checks covered 46 Rust tests for recording, Egress and the space actor,
+plus formatting and locked Clippy for all targets of wa-core and wa-server.
+Node 24 ran 84 backend tests and 26 client tests. Both packages passed
+type checking, Prettier and ESLint. The client production build passed. The browser tests use the Rust server.

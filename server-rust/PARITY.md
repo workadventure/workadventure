@@ -163,6 +163,30 @@ the two temporary Matrix runs described above and three Chromium
 exclusions (notification prompt, picture-in-picture and reconnection).
 Earlier recording checks are listed separately in this document.
 
+### Recording and application links (2026-12-28)
+
+Chromium ran the checked-in tests at `77af65f20` against a fresh client
+build and the Rust server with the recording fixes through `63c85dd92`.
+The isolated stack used LiveKit 1.13.11, two Egress 1.15.0 workers,
+RustFS 1.1.0, Redis 7, Synapse 1.140.0 and the OpenID mock.
+
+The recording suite now checks for active capture via the LiveKit API
+when the runner has credentials. Without them it retains a timed media
+sample. The file-list assertion fails if the file never appears after
+refreshing. On this run the first worker took about 25 seconds to start.
+Seven captures completed across the start/stop, dual-space and automatic
+stop scenarios. Room configuration and live tag-based permission changes
+also passed.
+
+All eight cases passed with one worker and no retries in 6.2 minutes.
+Cumulative desktop Chromium coverage reached **305 of 310** across builds.
+Two Matrix cases still have only temporary-copy evidence. The notification,
+picture-in-picture and reconnect exclusions above are unchanged.
+
+The Klaxoon chat, area and entity tests used a fixture client ID.
+They exercise the application picker and link handling. External login
+and protected Klaxoon content remain unverified.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
