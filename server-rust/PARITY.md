@@ -37,6 +37,51 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
 | mobile/* (4 files) | parcours mobiles | `validé` (Chromium) | Nine cases passed on an emulated Pixel 5, including OpenID and closing Jitsi before its script arrives. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Verify physical devices and Jitsi media separately. |
 
+### Map storage and test isolation (2026-12-28)
+
+Playwright 1.65.0 ran against the Linux Rust binary and compiled frontend
+at `ad131a344` (API `a036c5bd`). The 24 cases in `map_storage_upload.spec.ts`
+and both cases in `map_storage_ui.spec.ts` passed in Chromium, Firefox and WebKit.
+The upload suite mixes browser sessions with HTTP-only cases.
+
+Before `0ec68e93c`, fetching `/maps/empty.wam` after the upload suite returned
+404. The suite now restores the standard maps after a successful root ZIP
+replacement. All three browser projects passed the revised suite and served
+`./empty.tmj` as the restored WAM's map URL. Running just the three rejection
+cases caused no successful upload. To check the order dependency, seed the
+test maps with `npm run upload-test-map` from `map-storage/`, then run the
+following from `tests/` against the disposable stack.
+
+```sh
+npx playwright test --project=chromium --workers=1 --retries=0 tests/map_storage_upload.spec.ts tests/reconnect.spec.ts:41
+```
+
+All 25 passed together. The WAM reconnect case ran after the upload suite
+without a manual reset. The shared archive comes from the initial upload.
+
+Across focused runs, 129 distinct case and browser combinations passed.
+The same case on two browsers counts twice. Replays on the same browser
+count once.
+
+| Project | Passed | Coverage |
+|---|---:|---|
+| Chromium | 67 | 26 storage, 9 player API, 8 editor (sounds, custom entities and PDF), 5 Room API, 5 scripting spaces, 3 OpenID, 3 screen annotations, 2 reconnect, 2 movement, 2 status, 1 follow, 1 variable reload |
+| Firefox | 27 | Storage and follow |
+| WebKit | 26 | Storage |
+| Mobile Chromium | 9 | All four files under `tests/tests/mobile/` on an emulated phone |
+
+The standalone runs used Nginx, PHP for the map scripts, Redis 7 and the
+project's OpenID mock with Synapse 1.140.0 for authenticated cases. The media
+tests used fake devices. With only loopback, Chromium gathered no ICE
+candidates and screen annotation tests failed before the viewer saw a video.
+An internal Docker network provided host candidates and all three passed
+without changing the tests. The mobile Jitsi cases exercised tab handling
+with Jitsi Web configured. They did not verify a live conference.
+
+The Chromium discovery run listed 320 cases including 10 desktop exclusions.
+Of the other 310, this run covered 67. Other sections record earlier runs.
+The full sharded CI workflow and the MAS login path were not run here.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
