@@ -1,24 +1,41 @@
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { EgressClient, EgressStatus } from "livekit-server-sdk";
 
-export async function waitForRecordingToAppear(page: Page, index: number, maxRetries = 10) {
-    for (let i = 0; i < maxRetries; i++) {
-        let retry = false;
-        try {
-            await expect(page.getByTestId(`recording-item-${index}`)).toBeVisible({ timeout: 5000 });
-        } catch {
-            // If this fails, nothing to do, we will retry
-            retry = true;
-        }
-
-        if (!retry) {
-            break;
-        }
-
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(6000);
-        await page.getByRole("button", { name: "Refresh", exact: true }).click();
+// The start notification precedes the first media frame. A cold composite worker
+// can still abort without producing a file if stopped while it is starting.
+export async function waitForRecordingMedia(page: Page, count = 1) {
+    const { LIVEKIT_HOST, LIVEKIT_API_KEY, LIVEKIT_API_SECRET } = process.env;
+    if (LIVEKIT_HOST && LIVEKIT_API_KEY && LIVEKIT_API_SECRET) {
+        const client = new EgressClient(LIVEKIT_HOST, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
+        const host = new URL(page.url()).host;
+        await expect
+            .poll(
+                async () => {
+                    const jobs = await client.listEgress({ active: true });
+                    return jobs.filter(
+                        (job) => job.roomName.includes(host) && job.status === EgressStatus.EGRESS_ACTIVE,
+                    ).length;
+                },
+                { timeout: 45_000, message: "LiveKit should be capturing media for each recording" },
+            )
+            .toBeGreaterThanOrEqual(count);
     }
+
+    // Capture five seconds of media, including on stacks without LiveKit API access.
+    // eslint-disable-next-line playwright/no-wait-for-timeout
+    await page.waitForTimeout(5000);
+}
+
+export async function waitForRecordingToAppear(page: Page, index: number) {
+    const item = page.getByTestId(`recording-item-${index}`);
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await expect(async () => {
+        if (!(await item.isVisible())) {
+            await refresh.click();
+        }
+        await expect(item).toBeVisible({ timeout: 5000 });
+    }).toPass({ timeout: 110_000, intervals: [6000] });
 }
 
 export async function deleteAllRecordings(page: Page) {

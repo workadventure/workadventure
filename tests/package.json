@@ -15,6 +15,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-playwright": "^2.2.2",
     "lint-staged": "^13.0.3",
+    "livekit-server-sdk": "^2.15.3",
     "prettier": "^3.8.3"
   },
   "scripts": {
