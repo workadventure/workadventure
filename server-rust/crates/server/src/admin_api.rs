@@ -89,6 +89,28 @@ pub fn error_data(code: &str, title: &str, details: &str) -> Value {
     })
 }
 
+/// A status-only Admin call succeeds once the full acknowledgement arrives.
+/// Drain chunks under the request timeout without buffering an unbounded body.
+pub(crate) async fn send_for_status(request: reqwest::RequestBuilder) -> reqwest::Result<u16> {
+    Ok(send_for_headers(request).await?.status().as_u16())
+}
+
+/// Return the response metadata after consuming the entire body of a successful acknowledgement.
+pub(crate) async fn send_for_headers(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    let mut response = request.send().await?;
+    if response.status().is_success() {
+        while response.chunk().await?.is_some() {}
+    }
+    Ok(response)
+}
+
+async fn acknowledge(request: reqwest::RequestBuilder) -> Result<(), String> {
+    match send_for_status(request).await.map_err(request_error)? {
+        200..=299 => Ok(()),
+        status => Err(format!("Request failed with status code {status}")),
+    }
+}
+
 // Both query parameters and member paths can contain private identifiers.
 fn request_error(error: reqwest::Error) -> String {
     error.without_url().to_string()
@@ -328,8 +350,7 @@ impl AdminApi {
     /// A5: a report (the answer is ignored, errors swallowed by the caller).
     pub async fn report(&self, reported: &str, comment: &str, reporter: &str, room: &str) -> Result<(), String> {
         let body = json!({"reportedUserUuid": reported, "reportedUserComment": comment, "reporterUserUuid": reporter, "reportWorldSlug": room});
-        let r = self.api(reqwest::Method::POST, "/api/report").header("Accept-Language", "en").json(&body).send().await;
-        r.map_err(|e| e.to_string())?.error_for_status().map(drop).map_err(|e| e.to_string())
+        acknowledge(self.api(reqwest::Method::POST, "/api/report").header("Accept-Language", "en").json(&body)).await
     }
 
     /// A6: the maps of the world.
@@ -447,7 +468,7 @@ impl AdminApi {
     pub async fn update_chat_id(&self, email: &str, chat_id: &str, room: &str) -> Result<(), String> {
         let body = json!({"chatId": chat_id, "userIdentifier": email, "roomUrl": room});
         let url = member_url(&self.public, email, Some("chatId"))?;
-        Self::response(self.request(reqwest::Method::PUT, url).json(&body)).await.map(drop)
+        acknowledge(self.request(reqwest::Method::PUT, url).json(&body)).await
     }
 
     /// A17: a third-party token refreshed (on ADMIN_URL).
@@ -495,8 +516,7 @@ impl AdminApi {
 
     /// A21: whether a playUri may receive the browser after a login or a logout.
     pub async fn verify_domain(&self, uri: &str) -> bool {
-        let r = self.api(reqwest::Method::GET, "/api/domain/verify").query(&[("uri", uri)]).send().await;
-        r.is_ok_and(|r| r.status().is_success())
+        acknowledge(self.api(reqwest::Method::GET, "/api/domain/verify").query(&[("uri", uri)])).await.is_ok()
     }
 
     /// A24: the LiveKit credentials of a room (capability api/livekit/credentials).
@@ -512,20 +532,18 @@ impl AdminApi {
     pub async fn recording_ended(&self, payload: Value) {
         for delay in [0u64, 250, 1000, 4000] {
             tokio::time::sleep(Duration::from_millis(delay)).await;
-            let r = self
+            let request = self
                 .api(reqwest::Method::POST, "/api/recordings/events")
                 .header("Accept", "application/json")
                 .timeout(Duration::from_secs(5))
-                .json(&payload)
-                .send()
-                .await;
-            match r {
-                Ok(r) if r.status().is_success() => return,
-                Ok(r) if !(r.status().is_server_error() || [408, 429].contains(&r.status().as_u16())) => {
-                    tracing::error!(status = %r.status(), "the admin refused a recording event");
+                .json(&payload);
+            match send_for_status(request).await {
+                Ok(200..=299) => return,
+                Ok(status @ 400..=499) if status != 408 && status != 429 => {
+                    tracing::error!(status, "the admin refused a recording event");
                     return;
                 }
-                Ok(_) | Err(_) => {}
+                _ => {}
             }
         }
         tracing::error!("the admin did not take a recording event");
@@ -582,6 +600,68 @@ impl AdminApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn truncated_success() -> axum::response::Response {
+        let short = futures_util::stream::once(async {
+            // Let the client receive successful headers before the connection closes.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok::<_, std::io::Error>("x")
+        });
+        axum::response::Response::builder()
+            .header("content-length", "10")
+            .body(axum::body::Body::from_stream(short))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn incomplete_admin_acknowledgements_are_not_successes() {
+        use axum::{
+            Json, Router,
+            http::StatusCode,
+            response::IntoResponse,
+            routing::{get, post, put},
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let first = Arc::new(AtomicBool::new(true));
+        let api = Router::new()
+            .route("/api/domain/verify", get(truncated_success))
+            .route("/api/report", post(truncated_success))
+            .route("/api/members/alice/chatId", put(truncated_success))
+            .route(
+                "/api/recordings/events",
+                post(move |Json(body): Json<Value>| async move {
+                    let rejected = body["egressId"] == "rejected";
+                    tx.send(body).unwrap();
+                    if rejected {
+                        StatusCode::BAD_REQUEST.into_response()
+                    } else if first.swap(false, Ordering::Relaxed) {
+                        truncated_success().await
+                    } else {
+                        StatusCode::NO_CONTENT.into_response()
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let admin = AdminApi::with(&base, "fixture", json!({}), reqwest::Client::new());
+        let event = json!({"egressId": "capture", "phase": "ended"});
+        admin.recording_ended(event.clone()).await;
+        assert_eq!(rx.try_recv().unwrap(), event);
+        assert_eq!(rx.try_recv().unwrap(), event);
+        let rejected = json!({"egressId": "rejected"});
+        admin.recording_ended(rejected.clone()).await;
+        assert_eq!(rx.try_recv().unwrap(), rejected);
+        assert!(rx.try_recv().is_err());
+
+        let room = "https://team.test/@/world/lobby";
+        assert!(!admin.verify_domain(room).await);
+        assert!(admin.report("alice", "test", "bob", room).await.is_err());
+        assert!(admin.update_chat_id("alice", "@alice:team.test", room).await.is_err());
+        task.abort();
+    }
 
     #[test]
     fn capabilities_keep_all_supported_string_versions_and_strip_extensions() {

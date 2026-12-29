@@ -311,20 +311,9 @@ impl Queue {
     }
 
     async fn post_batch(&self, body: &Value, timeout: Duration) -> reqwest::Result<u16> {
-        let mut response = self
-            .http
-            .post(&self.url)
-            .header("Authorization", &self.authorization)
-            .json(body)
-            .timeout(timeout)
-            .send()
-            .await?;
-        let status = response.status();
-        if status.is_success() {
-            // Detect incomplete responses without buffering the whole body.
-            while response.chunk().await?.is_some() {}
-        }
-        Ok(status.as_u16())
+        let request =
+            self.http.post(&self.url).header("Authorization", &self.authorization).json(body).timeout(timeout);
+        crate::admin_api::send_for_status(request).await
     }
 
     async fn send(&self, sent_at: &str, events: &[Value], deadline: Option<Instant>) -> Result<(), Failure> {
