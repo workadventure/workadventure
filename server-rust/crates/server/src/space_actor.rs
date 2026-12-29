@@ -995,8 +995,31 @@ async fn run(
                     Some(P::MuteAudio(m)) => m.force = moderator,
                     Some(P::MuteVideo(m)) => m.force = moderator,
                     Some(P::KickOffUser(_)) if !moderator => continue,
-                    None => continue,
-                    _ => {}
+                    Some(
+                        P::KickOffUser(_)
+                        | P::WebRtcSignal(_)
+                        | P::WebRtcScreenSharingSignal(_)
+                        | P::BlockUserMessage(_)
+                        | P::UnblockUserMessage(_)
+                        | P::ProximityFileTransferSignal(_)
+                        | P::ProximityFileTransferDecline(_),
+                    ) => {}
+                    // Only the server emits these, through SpaceSink. A member cannot send them to another one.
+                    Some(
+                        P::WebRtcStartMessage(_)
+                        | P::WebRtcDisconnectMessage(_)
+                        | P::CommunicationStrategyMessage(_)
+                        | P::SwitchMessage(_)
+                        | P::FinalizeSwitchMessage(_)
+                        | P::LivekitInvitationMessage(_)
+                        | P::LivekitDisconnectMessage(_)
+                        | P::AddSpaceUserMessage(_)
+                        | P::UpdateSpaceUserMessage(_)
+                        | P::RemoveSpaceUserMessage(_)
+                        | P::MeetingConnectionRestartMessage(_)
+                        | P::RecordingUnexpectedlyStoppedMessage(_),
+                    )
+                    | None => continue,
                 }
                 if !space.is_member(&receiver) {
                     continue;
