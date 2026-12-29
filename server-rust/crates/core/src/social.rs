@@ -71,8 +71,8 @@ impl Follows {
         {
             self.remove(previous, follower, &mut out);
         }
-        // FollowManager treats any abort addressed to the switching follower as a
-        // cancellation of the newly selected leader. Only notify the previous group.
+        // Only the previous group needs to hear about the switch. Older clients
+        // interpret any abort as a cancellation of the newly selected leader.
         out.retain(|m| !matches!(m, FollowMsg::Abort { to, .. } if *to == follower));
         self.following.insert(follower, leader);
         self.followers.entry(leader).or_default().insert(follower);
@@ -209,6 +209,23 @@ mod tests {
         // Leaving the room ends it all; the one who left is not written to.
         f.confirm(2, 1, &[1, 2]);
         assert_eq!(f.left(2), [Abort { to: 1, leader: 1, follower: 2 }]);
+    }
+
+    #[test]
+    fn switching_leaders_in_one_bubble_notifies_the_other_follower() {
+        let mut f = Follows::default();
+        let group = &[1, 2, 3, 4];
+        f.confirm(2, 1, group);
+        f.confirm(4, 1, group);
+        let messages = f.confirm(2, 3, group);
+        assert_eq!(messages.len(), 4);
+        assert!(messages.contains(&Abort { to: 1, leader: 1, follower: 2 }));
+        assert!(messages.contains(&Abort { to: 1, leader: 1, follower: 4 }));
+        assert!(messages.contains(&Abort { to: 4, leader: 1, follower: 4 }));
+        assert!(messages.contains(&Confirmation { to: 3, leader: 3, follower: 2 }));
+        assert!(f.abort(2, 1).is_empty());
+        assert!(f.follows(2, 3));
+        assert!(!f.is_following(4));
     }
 
     #[test]
