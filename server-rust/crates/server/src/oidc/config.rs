@@ -3,6 +3,8 @@ use std::time::Duration;
 use axum::http::header;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use jsonwebtoken::DecodingKey;
+use jsonwebtoken::jwk::Jwk;
 use serde_json::Value;
 
 use crate::AppState;
@@ -127,6 +129,35 @@ pub struct Provider {
     pub(super) userinfo_endpoint: String,
     pub(super) revocation_endpoint: Option<String>,
     pub(super) end_session_endpoint: Option<String>,
+}
+
+impl Provider {
+    /// The `iss` expected with these signed claims. Microsoft's multi-tenant discovery documents publish a
+    /// template that the token's own tenant completes. `None` when the token names no tenant.
+    pub(super) fn issuer_for(&self, claims: &Value) -> Option<String> {
+        const TENANT: &str = "{tenantid}";
+        if !self.issuer.contains(TENANT) {
+            return Some(self.issuer.clone());
+        }
+        Some(self.issuer.replacen(TENANT, claims["tid"].as_str()?, 1))
+    }
+}
+
+/// A provider's JWKS. Its entries stay raw: a provider may publish key types this server cannot use.
+#[derive(serde::Deserialize)]
+pub(super) struct KeySet {
+    keys: Vec<Value>,
+}
+
+impl KeySet {
+    /// The usable keys that may have signed a token with this key id.
+    pub(super) fn candidates(self, kid: Option<&str>) -> Vec<DecodingKey> {
+        self.keys
+            .into_iter()
+            .filter(|key| kid.is_none() || key["kid"].as_str() == kid)
+            .filter_map(|key| DecodingKey::from_jwk(&serde_json::from_value::<Jwk>(key).ok()?).ok())
+            .collect()
+    }
 }
 
 /// Discovery, key sets and token responses must be HTTP 200 before the body is trusted.

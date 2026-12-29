@@ -853,7 +853,7 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     let wam = r#"{"version":"2.1.0","mapUrl":"./room.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(dir.join("maps/room.tmj"), r#"{"properties":[]}"#).unwrap();
-    for name in ["stage", "lobby", "Lobby(2)", "Team+1"] {
+    for name in ["stage", "lobby", "Lobby(2)", "Team+1", "Team 1", "Lobby%282%29"] {
         std::fs::write(dir.join(format!("maps/{name}.wam")), wam).unwrap();
     }
     let (server, peer) = admin_pair(
@@ -879,6 +879,10 @@ async fn world_announcements_reach_other_local_map_storage_rooms() {
     let (_frank, mut plus) = bot(&server, "http://play.test/~/maps/Team+1.wam", "Frank", 100, 100).await;
     let (_grace, mut space) = bot(&server, "http://play.test/~/maps/Team%201.wam", "Grace", 100, 100).await;
     let (_heidi, mut percent) = bot(&peer, "http://play.test/~/maps/Lobby%25282%2529.wam", "Heidi", 100, 100).await;
+    // Only the maps still in the storage belong to the world, whatever similarly encoded rooms are open.
+    for unlisted in ["Team 1", "Lobby%282%29"] {
+        std::fs::remove_file(dir.join(format!("maps/{unlisted}.wam"))).unwrap();
+    }
     announce(&mut alice).await;
     expect_announcement(&mut lobby, stage).await;
     expect_announcement(&mut inbox, stage).await;

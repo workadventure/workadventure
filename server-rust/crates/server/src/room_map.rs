@@ -45,6 +45,14 @@ pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> O
     Some(crate::map_storage::MapRef { path, room_url: room_url.to_owned() })
 }
 
+/// Whether the room depends on a WAM that is missing or invalid. With a direct map URL, the room can still
+/// read its variable declarations.
+pub(crate) fn lacks_wam(details: &serde_json::Value, wam: Option<&Wam>) -> bool {
+    details["wamUrl"].is_string()
+        && details["mapUrl"].as_str().is_none_or(str::is_empty)
+        && wam.is_none_or(|file| file.map_url().is_none_or(str::is_empty) || file.check().is_err())
+}
+
 /// A JSON document, collection or binary asset must never become editable just because
 /// the room URL uses the storage route. Keep the legacy loader for canonical WAMs.
 pub(crate) fn parse_wam(path: &str, bytes: &[u8]) -> Option<Wam> {

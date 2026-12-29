@@ -6,7 +6,7 @@ pub(super) enum PendingVariable {
     Join(Arc<Session>, Box<JoinRequest>, Option<Box<PendingVariables>>),
     PlayerEvent(Arc<Session>, i32, pb::SendEventQuery),
     AcceptedEvent(UserId, pb::SendEventQuery),
-    Read(String, tokio::sync::oneshot::Sender<Option<String>>),
+    Read(String, tokio::sync::oneshot::Sender<Result<Option<String>, String>>),
     Write(VariableSource, String, String),
 }
 
@@ -99,11 +99,17 @@ impl RoomActor {
         author_expired
     }
 
-    pub(super) fn read_variable(&mut self, name: String, reply: tokio::sync::oneshot::Sender<Option<String>>) {
-        if !self.retries.is_empty() {
+    pub(super) fn read_variable(
+        &mut self,
+        name: String,
+        reply: tokio::sync::oneshot::Sender<Result<Option<String>, String>>,
+    ) {
+        if self.retry_unavailable() {
+            let _ = reply.send(Err(ROOM_UNAVAILABLE.to_owned()));
+        } else if !self.retries.is_empty() {
             self.retries.push(PendingVariable::Read(name, reply));
         } else {
-            let _ = reply.send(self.room_vars.get(&name).map(str::to_owned));
+            let _ = reply.send(Ok(self.room_vars.get(&name).map(str::to_owned)));
         }
     }
 
@@ -168,6 +174,10 @@ impl RoomActor {
     }
 
     pub(super) fn write_variable(&mut self, source: VariableSource, name: String, value: String) {
+        if self.retry_unavailable() {
+            source.finish(Err(VariableError(ROOM_UNAVAILABLE.to_owned())));
+            return;
+        }
         if !self.retries.is_empty() {
             self.retries.push(PendingVariable::Write(source, name, value));
             return;

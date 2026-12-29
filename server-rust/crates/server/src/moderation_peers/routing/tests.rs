@@ -148,8 +148,10 @@ async fn private_rpc_requires_a_verified_owner_and_releases_an_idle_listener() {
     let (_, router) = crate::moderation_peers::listener(&state).unwrap();
     let address = serve(router).await;
     let event = |slot| {
-        let room =
-            (0..100).map(|i| format!("http://play.test/~/room{i}.wam")).find(|key| owner.owner(key) == slot).unwrap();
+        let room = (0..100)
+            .map(|i| format!("http://play.test/_/global/maps.test/room{i}.json"))
+            .find(|key| owner.owner(key) == slot)
+            .unwrap();
         EventRequest { room, name: "meeting".into() }
     };
     let endpoint = tonic::transport::Endpoint::from_shared(format!("http://{address}")).unwrap();
@@ -198,9 +200,15 @@ async fn a_verified_but_stalled_owner_cannot_hold_an_rpc_past_its_deadline() {
 }
 
 async fn space_replicas() -> (AppState, AppState) {
+    let storage = std::env::temp_dir().join(format!("wa-space-replicas-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&storage).unwrap();
+    for room in ["room A.wam", "room C.wam"] {
+        std::fs::write(storage.join(room), wa_core::wam::Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
+    }
     let make = |pod| {
         let mut config = (*app(pod).unwrap().config).clone();
         config.raw.insert("API_VERSION_HASH".into(), "dev".into());
+        config.storage_directory = storage.to_str().unwrap().to_owned();
         config
     };
     let owner = AppState::new(make("play-1"));

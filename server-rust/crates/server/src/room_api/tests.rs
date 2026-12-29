@@ -12,16 +12,30 @@ fn server() -> Api {
 }
 
 fn server_with_retention(retention: &str) -> Api {
-    local_server(retention, "http://play.test/")
+    stored_server(retention).0
+}
+
+/// A server whose storage holds ROOM's WAM, and the directory of that file.
+fn stored_server(retention: &str) -> (Api, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("wa-room-api-{}", uuid::Uuid::new_v4()));
+    let maps = root.join("maps");
+    std::fs::create_dir_all(&maps).unwrap();
+    std::fs::write(maps.join("room-api.wam"), STORED_WAM).unwrap();
+    (configured_server(retention, "http://play.test/", root.to_str().unwrap()), maps)
 }
 
 fn local_server(retention: &str, front: &str) -> Api {
+    configured_server(retention, front, "")
+}
+
+fn configured_server(retention: &str, front: &str, storage: &str) -> Api {
     let config = Config::load(Env::new(
         [
             ("SECRET_KEY", "test"),
             ("ROOM_API_SECRET_KEY", "fixture"),
             ("CLIENT_DISCONNECTION_RETENTION_MS", retention),
             ("FRONT_URL", front),
+            ("STORAGE_DIRECTORY", storage),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -299,6 +313,103 @@ async fn standalone_save_survives_the_rpc_and_releases_the_idle_room() {
     .expect("an idle RPC-only room must be released");
 }
 
+const STORED_WAM: &str =
+    r#"{"version":"2.1.0","mapUrl":"./room-api.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+
+fn variable(name: &str) -> Request<api::VariableRequest> {
+    request(api::VariableRequest { room: ROOM.into(), name: name.into() })
+}
+
+async fn save(server: &Api, name: &str, value: serde_json::Value) -> Result<(), tonic::Code> {
+    let save = api::SaveVariableRequest { room: ROOM.into(), name: name.into(), value: Some(wire::json_to(&value)) };
+    timeout(WAIT, server.save_variable(request(save))).await.unwrap().map(|_| ()).map_err(|status| status.code())
+}
+
+/// Every variable call reports that the room could not be loaded.
+async fn assert_variables_unavailable(server: &Api, case: &str) {
+    assert_eq!(save(server, "score", json!(7)).await, Err(tonic::Code::Unknown), "{case}");
+    let read = timeout(WAIT, server.read_variable(variable("score"))).await.unwrap();
+    assert_eq!(read.map(|_| ()).map_err(|status| status.code()), Err(tonic::Code::Unknown), "{case}");
+    let mut variables = server.listen_variable(variable("score")).await.unwrap().into_inner();
+    let update = timeout(WAIT, variables.next()).await.expect("a refused variable stream must not stay open");
+    assert_eq!(update.unwrap().unwrap_err().code(), tonic::Code::Unknown, "{case}");
+    assert!(timeout(WAIT, variables.next()).await.unwrap().is_none(), "{case}");
+    let mut notices = server.listen_to_event(events()).await.unwrap().into_inner();
+    let event = timeout(WAIT, notices.next()).await.expect("a refused event stream must not stay open");
+    assert_eq!(event.unwrap().unwrap_err().code(), tonic::Code::Unknown, "{case}");
+}
+
+/// The next calls load the room again, even when something else kept it registered.
+async fn assert_variables_recover(server: &Api, case: &str) {
+    timeout(WAIT, async {
+        while save(server, "score", json!(7)).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{case}: the room did not recover"));
+    let read = server.read_variable(variable("score")).await.unwrap();
+    assert_eq!(read.into_inner(), wire::json_to(&json!(7)), "{case}");
+}
+
+#[tokio::test]
+async fn variables_are_refused_until_the_admin_can_describe_the_room() {
+    use axum::response::IntoResponse;
+    let answer = std::sync::Arc::new(parking_lot::Mutex::new((axum::http::StatusCode::OK, json!(null))));
+    let current = answer.clone();
+    let app = axum::Router::new()
+        .route("/api/room-api/authorization", axum::routing::get(|| async { axum::Json(json!({"success": true})) }))
+        .route(
+            "/api/map",
+            axum::routing::get(move || {
+                let (status, body) = current.lock().clone();
+                async move { (status, axum::Json(body)).into_response() }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(axum::serve(listener, app).into_future());
+    let refused = json!({"status":"error","type":"error","title":"Closed","subtitle":"","code":"CLOSED","details":""});
+    for (case, status, body) in [
+        ("outage", 503, json!({})),
+        ("invalid details", 200, json!({"mapUrl": 7})),
+        ("error data", 200, refused),
+        ("redirect", 200, json!({"redirectUrl": "http://play.test/other"})),
+    ] {
+        for held in [false, true] {
+            let mut server = server();
+            server.state.admin =
+                Some(crate::admin_api::AdminApi::with(&base, "test", json!({}), reqwest::Client::new()));
+            *answer.lock() = (axum::http::StatusCode::from_u16(status).unwrap(), body.clone());
+            let _holder = held.then(|| room_actor::get_or_spawn(&server.state, ROOM));
+            assert_variables_unavailable(&server, case).await;
+            *answer.lock() = (axum::http::StatusCode::OK, json!({"group": null, "mapUrl": "http://127.0.0.1/map.tmj"}));
+            assert_variables_recover(&server, case).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn variables_are_refused_until_the_stored_wam_can_be_read() {
+    let tmj = json!({"layers":[{"type":"objectgroup","objects":[{"class":"variable","name":"score"}]}]});
+    for (case, broken) in [("missing", None), ("malformed", Some("{")), ("without a map", Some("{}"))] {
+        for held in [false, true] {
+            let (server, maps) = stored_server("30000");
+            std::fs::write(maps.join("room-api.tmj"), tmj.to_string()).unwrap();
+            std::fs::remove_file(maps.join("room-api.wam")).unwrap();
+            if let Some(broken) = broken {
+                std::fs::write(maps.join("room-api.wam"), broken).unwrap();
+            }
+            let _holder = held.then(|| room_actor::get_or_spawn(&server.state, ROOM));
+            assert_variables_unavailable(&server, case).await;
+            // The file becomes readable again without a storage notification.
+            std::fs::write(maps.join("room-api.wam"), STORED_WAM).unwrap();
+            assert_variables_recover(&server, case).await;
+            assert_eq!(save(&server, "undeclared", json!(1)).await, Err(tonic::Code::Unknown), "{case}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn direct_tmj_rooms_use_stored_variable_declarations() {
     let root = std::env::temp_dir().join(format!("wa-direct-tmj-{}", uuid::Uuid::new_v4()));
@@ -424,7 +535,7 @@ async fn grpc_response_limit_applies_to_room_variable_values() {
     let Some(RoomCmd::Api(RoomApiCmd::Read { reply, .. })) = timeout(WAIT, mailbox.recv()).await.unwrap() else {
         panic!("expected variable read");
     };
-    reply.send(Some(json!("x".repeat(128)).to_string())).unwrap();
+    reply.send(Ok(Some(json!("x".repeat(128)).to_string()))).unwrap();
     assert_eq!(task.await.unwrap(), tonic::Code::OutOfRange);
 }
 

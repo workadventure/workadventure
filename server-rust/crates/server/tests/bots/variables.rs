@@ -214,7 +214,8 @@ async fn room_variables_follow_the_map_rights_and_reach_who_may_read_them() {
 #[tokio::test]
 async fn entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room() {
     use pb::client_to_server_message::Message as M;
-    let server = start().await;
+    let storage = storage_with(&["maps/sounds.wam", "maps/other.wam"]);
+    let server = start_with(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", &storage)]).await.0;
     let room = "http://play.test/~/maps/sounds.wam";
     let (mut alice, mut sender) = bot(&server, room, "Alice", 9000, 9000).await;
     let (_bob, mut distant) = bot(&server, room, "Bob", 100, 100).await;
@@ -657,7 +658,7 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
         }))
         .await
         .unwrap();
-    assert_eq!(answer.await.unwrap().as_deref(), Some("\"ready\""));
+    assert_eq!(answer.await.unwrap().unwrap().as_deref(), Some("\"ready\""));
 
     drop(actor);
     alice.close().await;
@@ -834,7 +835,7 @@ async fn refreshing_the_same_map_preserves_transient_room_variables() {
 
     let (reply, answer) = tokio::sync::oneshot::channel();
     actor.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
-    assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().as_deref(), Some("7"));
+    assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().unwrap().as_deref(), Some("7"));
     let (bob, _) = bot(&server, &room, "Bob", 200, 200).await;
     assert_eq!(bob.joined.variable.iter().find(|v| v.name == "score").map(|v| v.value.as_str()), Some("7"));
 
@@ -960,7 +961,7 @@ async fn check_updated_map_write(via_api: bool) {
         assert_eq!(joined("version"), Some("2"));
         assert_eq!(joined("myvar"), Some(value));
         assert_eq!(joined("old"), None);
-        assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().as_deref(), Some("2"));
+        assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().unwrap().as_deref(), Some("2"));
     }
     assert!(matches!(updates.try_recv(), Ok(wa_server::room_actor::ListenerItem::Update(value)) if value == "2"));
     for inbox in [&mut ia, &mut ib] {
@@ -1510,4 +1511,54 @@ async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
         .unwrap();
     second.send(request()).await.unwrap();
     invites.expect(WAIT, received).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stored_room_admits_nobody_until_its_wam_can_be_read() {
+    let dir = std::env::temp_dir().join(format!("wa-unreadable-wam-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let tmj = serde_json::json!({"layers":[{"type":"objectgroup","objects":[{
+        "name":"locked", "class":"variable",
+        "properties":[{"name":"default","value":1},{"name":"writableBy","value":"admin"}]
+    }]}]});
+    std::fs::write(dir.join("maps/v.tmj"), tmj.to_string()).unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./v.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    let room = "http://play.test/~/maps/v.wam";
+    // Another handle, such as an admin socket, can keep the refused room registered.
+    for held in [false, true] {
+        std::fs::write(dir.join("maps/v.wam"), "{").unwrap();
+        let (server, _, state) =
+            start_state(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.to_str().unwrap())]).await;
+        let _holder = held.then(|| wa_server::room_actor::get_or_spawn(&state, room));
+        let connect = || {
+            wa_bot::Bot::connect(wa_bot::Options {
+                server: server.clone(),
+                room_url: room.into(),
+                name: "Alice".into(),
+                x: 100,
+                y: 100,
+                viewport: SCREEN,
+                availability: 1,
+                token: None,
+                tab_id: None,
+                connection_id: None,
+            })
+        };
+        let refused = tokio::time::timeout(WAIT, connect()).await.unwrap();
+        assert!(refused.is_err(), "a player entered a room whose WAM could not be read (held: {held})");
+        std::fs::write(dir.join("maps/v.wam"), wam).unwrap();
+        let (alice, _stream) = tokio::time::timeout(WAIT, async {
+            loop {
+                if let Ok(joined) = connect().await {
+                    break joined;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the repaired room must open");
+        let [locked] = alice.joined.variable.as_slice() else { panic!("expected the declared variable") };
+        assert_eq!((locked.name.as_str(), locked.value.as_str()), ("locked", "1"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

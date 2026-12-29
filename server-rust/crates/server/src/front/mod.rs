@@ -185,8 +185,8 @@ mod tests {
         let request = |host: &str, path: &str| {
             client.get(format!("{server}{path}")).header(header::HOST, host).header("x-forwarded-proto", "https")
         };
-        let logout =
-            |host: &str, room: &str| request(host, "/logout").query(&[("playUri", room), ("token", "expired")]);
+        let token = crate::jwt::sign("test", &json!({"identifier": "u", "exp": 1}));
+        let logout = |host: &str, room: &str| request(host, "/logout").query(&[("playUri", room), ("token", &token)]);
         for (host, title, color) in TENANTS {
             let room = format!("https://{host}{PATH}");
             let page = request(host, PATH).send().await.unwrap().text().await.unwrap();

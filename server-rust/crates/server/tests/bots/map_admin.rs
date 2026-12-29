@@ -419,7 +419,7 @@ async fn generated_map_links_round_trip_reserved_characters_in_the_room_picker()
 
 #[tokio::test]
 async fn local_wam_aliases_validate_contents_and_keep_editor_permissions() {
-    use super::harness::{bot, edit, edit_echo};
+    use super::harness::{SCREEN, bot, edit, edit_echo};
     use wa_proto::messages::{ModifiyWamMetadataMessage, edit_map_message::Message};
 
     let mut fixture = Fixture::start().await;
@@ -436,6 +436,23 @@ async fn local_wam_aliases_validate_contents_and_keep_editor_permissions() {
         let path = fixture.dir.join("maps").join(file);
         std::fs::write(&path, bytes).unwrap();
         let room = format!("http://play.test/~/maps/{encoded}?entry=start");
+        if !allowed {
+            let refused = wa_bot::Bot::connect(wa_bot::Options {
+                server: fixture.play.clone(),
+                room_url: room,
+                name: "Alice".into(),
+                x: 100,
+                y: 100,
+                viewport: SCREEN,
+                availability: 1,
+                token: None,
+                tab_id: None,
+                connection_id: None,
+            });
+            assert!(tokio::time::timeout(WAIT, refused).await.unwrap().is_err(), "{file}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            continue;
+        }
         let (mut editor, mut inbox) = bot(&fixture.play, &room, "Alice", 100, 100).await;
         let rename = ModifiyWamMetadataMessage { name: "Library".into(), ..Default::default() };
         editor.send(edit("rename", Message::ModifiyWamMetadataMessage(rename))).await.unwrap();
@@ -443,34 +460,27 @@ async fn local_wam_aliases_validate_contents_and_keep_editor_permissions() {
             .expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "rename")?.edit_map_message.as_ref()?.message.clone())
             .await
             .unwrap();
-        if allowed {
-            assert!(matches!(reply, Message::ModifiyWamMetadataMessage(_)), "{file}");
-            let event = fixture.event().await;
-            assert_eq!(event["mapPath"], format!("maps/{file}"));
-            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved["metadata"]["name"], "Library");
-            assert_eq!(saved["lastCommandId"], "rename");
-            if file.ends_with(".json") {
-                let delete = reqwest::Client::new()
-                    .delete(format!("{}/maps/{encoded}", fixture.maps))
-                    .header("host", "tenant.test:8443")
-                    .bearer_auth("local")
-                    .send()
-                    .await
-                    .unwrap();
-                assert_eq!(delete.status(), 204);
-                fixture.event().await;
-                inbox
-                    .expect(WAIT, |m| {
-                        matches!(m, wa_bot::Incoming::Top(wa_bot::Top::DeleteMapMessage(_))).then_some(())
-                    })
-                    .await
-                    .unwrap();
-                assert!(!path.exists());
-            }
-        } else {
-            assert!(matches!(reply, Message::ErrorCommandMessage(_)), "{file}");
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(matches!(reply, Message::ModifiyWamMetadataMessage(_)), "{file}");
+        let event = fixture.event().await;
+        assert_eq!(event["mapPath"], format!("maps/{file}"));
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["metadata"]["name"], "Library");
+        assert_eq!(saved["lastCommandId"], "rename");
+        if file.ends_with(".json") {
+            let delete = reqwest::Client::new()
+                .delete(format!("{}/maps/{encoded}", fixture.maps))
+                .header("host", "tenant.test:8443")
+                .bearer_auth("local")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(delete.status(), 204);
+            fixture.event().await;
+            inbox
+                .expect(WAIT, |m| matches!(m, wa_bot::Incoming::Top(wa_bot::Top::DeleteMapMessage(_))).then_some(()))
+                .await
+                .unwrap();
+            assert!(!path.exists());
         }
     }
 

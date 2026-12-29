@@ -98,7 +98,7 @@ async fn deleting_a_map_during_refresh_releases_waiting_variable_requests() {
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     actor.retries.push(variables::PendingVariable::Read("score".into(), reply));
     actor.handle_map_files(MapChange::Deleted("maps/a.wam".into()));
-    assert_eq!(answer.try_recv(), Ok(None));
+    assert_eq!(answer.try_recv(), Ok(Ok(None)));
     assert!(actor.retries.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

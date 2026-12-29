@@ -149,6 +149,7 @@ impl<T> Stream for Subscription<T> {
             item.map(|item| match item {
                 ListenerItem::Update(value) => Ok(value),
                 ListenerItem::Overflow => Err(Status::resource_exhausted("Room API listener queue full")),
+                ListenerItem::Unavailable(reason) => Err(Status::unknown(reason)),
             })
         })
     }
@@ -191,7 +192,10 @@ impl RoomApi for Api {
             return grpc::within(owner.deadline, owner.client.read_variable(request)).await;
         }
         let r = request.into_inner();
-        let value = self.ask(&r.room, |_, reply| RoomApiCmd::Read { name: r.name.clone(), reply }).await?;
+        let value = self
+            .ask(&r.room, |_, reply| RoomApiCmd::Read { name: r.name.clone(), reply })
+            .await?
+            .map_err(Status::unknown)?;
         Ok(Response::new(variable_value(value.as_deref().unwrap_or_default())?))
     }
 

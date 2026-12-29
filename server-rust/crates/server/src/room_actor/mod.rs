@@ -44,8 +44,11 @@ use map_file::*;
 
 pub const MAILBOX: usize = 1024;
 
+const ROOM_UNAVAILABLE: &str = "Could not load room map details";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayerVariableScope {
+    /// The map details or the WAM could not be loaded yet: the room serves neither players nor variables.
     Unresolved,
     Room,
     World(String),
@@ -249,10 +252,12 @@ pub(crate) async fn announce_to_rooms(
     futures_util::future::join_all(sends).await;
 }
 
-/// A listener queue reserves one extra slot for a terminal overflow signal.
+/// A listener queue reserves one extra slot for a terminal signal.
 pub enum ListenerItem<T> {
     Update(T),
     Overflow,
+    /// The room could not be loaded.
+    Unavailable(&'static str),
 }
 
 pub type ListenerSender<T> = tokio::sync::mpsc::Sender<ListenerItem<T>>;
@@ -267,7 +272,7 @@ pub enum RoomApiCmd {
     /// The JSON text of a variable, whoever may read it.
     Read {
         name: String,
-        reply: tokio::sync::oneshot::Sender<Option<String>>,
+        reply: tokio::sync::oneshot::Sender<Result<Option<String>, String>>,
     },
     /// Set as the Room API: the map's tag rules do not apply.
     Save {
@@ -565,10 +570,14 @@ async fn run(
     let mut metrics = METRICS.track_room(&url);
     // Like GameRoom.create, the WAM is read before anybody joins.
     let details = room_map::details(&app, &url).await;
-    let player_variable_scope = PlayerVariableScope::resolve(&app, &url, &details);
     let map = match room_map::map_ref(&app, &url, &details) {
         Some(map) => Some(MapFile::open(&app, map, &details).await),
         None => None,
+    };
+    let player_variable_scope = if map.as_ref().is_some_and(|m| room_map::lacks_wam(&details, m.wam.as_ref())) {
+        PlayerVariableScope::Unresolved
+    } else {
+        PlayerVariableScope::resolve(&app, &url, &details)
     };
     // Like getVariableManager: the map is read, then the saved values, before anybody joins.
     let source =
@@ -764,7 +773,7 @@ impl RoomActor {
                     _ => None,
                 };
                 if let (Some((_, details)), map_file::Done::Loaded { wam, .. }) = (&refresh_load, &done)
-                    && self.unresolved_refresh_wam(details, wam.as_ref())
+                    && room_map::lacks_wam(details, wam.as_ref())
                 {
                     // Resume queued edits against the working WAM, before finish() can replace it.
                     let outcome = self.map.as_mut().and_then(|m| m.finish_failed());
@@ -901,13 +910,19 @@ impl RoomActor {
         }
     }
 
+    /// Whether the room still could not be loaded. The caller is refused, and the next one gets a fresh lookup:
+    /// another handle (e.g. an admin socket) can keep the failed room alive.
+    fn retry_unavailable(&mut self) -> bool {
+        let unavailable = self.player_variable_scope == PlayerVariableScope::Unresolved;
+        if unavailable && self.refresh_task.is_none() && self.pending_refresh_load.is_none() {
+            self.request_refresh();
+        }
+        unavailable
+    }
+
     fn handle_connect(&mut self, session: Arc<Session>) {
-        if self.player_variable_scope == PlayerVariableScope::Unresolved {
-            refuse(&session, "Could not load room map details");
-            // Another handle (e.g. the Room API) can keep the failed room alive.
-            if self.refresh_task.is_none() && self.pending_refresh_load.is_none() {
-                self.request_refresh();
-            }
+        if self.retry_unavailable() {
+            refuse(&session, ROOM_UNAVAILABLE);
             return;
         }
         let commands = self.map.as_ref().map_or_else(Vec::new, |m| {
@@ -989,7 +1004,7 @@ impl RoomActor {
             return;
         }
         if self.player_variable_scope == PlayerVariableScope::Unresolved {
-            refuse(&session, "Could not load room map details");
+            refuse(&session, ROOM_UNAVAILABLE);
             return;
         }
         let player_variables = player_variables.map(|pending| Box::new(pending.finish(&self.app.redis)));

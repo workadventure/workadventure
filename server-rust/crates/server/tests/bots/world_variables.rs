@@ -16,13 +16,18 @@ use wa_server::jwt::{Claims, create};
 use wa_server::room_actor::{self, PlayerVariableScope, RoomCmd, RoomHandle};
 use wa_server::{AppState, redis_store, router};
 
-use super::harness::{SCREEN, WAIT, bot, bot_with_ids, start};
+use super::harness::{SCREEN, WAIT, bot, bot_with_ids, start_with, storage_with};
 
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     url
+}
+
+/// A server without an admin whose storage holds these WAMs.
+async fn stored_server(wams: &[&str]) -> String {
+    start_with(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", &storage_with(wams))]).await.0
 }
 
 fn config() -> Config {
@@ -36,6 +41,10 @@ fn config_with_ttl(cap: &str) -> Config {
         ("REDIS_HOST".into(), "127.0.0.1".into()),
         ("REDIS_PORT".into(), port.to_string()),
         ("PLAYER_VARIABLES_MAX_TTL".into(), cap.into()),
+        (
+            "STORAGE_DIRECTORY".into(),
+            storage_with(&["maps/t.wam", "other/next.wam", "alias.json", "other/default-port.wam", "mixed.wam"]),
+        ),
     ])))
     .unwrap()
 }
@@ -278,7 +287,7 @@ async fn guest_tabs_restore_their_own_public_world_values_after_a_shared_room_de
 #[tokio::test]
 async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
     let admin = guest_server().await;
-    let local = start().await;
+    let local = stored_server(&["guest.wam"]).await;
     for (server, room, grouped) in [
         (&admin, LOBBY, true),
         (&admin, "http://play.test/@/org/world/ungrouped", false),
@@ -332,7 +341,7 @@ async fn guest_room_overrides_hide_world_updates_only_in_grouped_rooms() {
 
 #[tokio::test]
 async fn persisted_player_visibility_follows_each_tab_for_current_and_late_observers() {
-    let server = start().await;
+    let server = stored_server(&["maps/tabs.wam"]).await;
     let room = "http://play.test/~/maps/tabs.wam";
     let token = create("test", Claims { identifier: "same-player".into(), ..Default::default() });
     let (mut first, _) = bot_with_ids(&server, room, "First", 50, 50, token.clone(), "a", "first").await;
@@ -383,7 +392,7 @@ async fn persisted_player_visibility_follows_each_tab_for_current_and_late_obser
 
 #[tokio::test]
 async fn hidden_or_unknown_variables_do_not_suppress_public_player_changes() {
-    let server = start().await;
+    let server = stored_server(&["maps/scope.wam"]).await;
     let room = "http://play.test/~/maps/scope.wam";
     let (mut alice, _) = bot(&server, room, "Alice", 50, 50).await;
     let (_bob, mut inbox) = bot(&server, room, "Bob", 150, 150).await;

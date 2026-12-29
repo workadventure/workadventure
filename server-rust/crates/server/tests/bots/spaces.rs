@@ -519,7 +519,7 @@ async fn replacing_a_same_tab_connection_does_not_leak_area_occupancy() {
     std::fs::create_dir_all(dir.join("maps")).unwrap();
     std::fs::write(
         dir.join("maps/t.wam"),
-        r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"area","x":0,"y":0,"width":100,"height":100,"name":"","properties":[{"id":"capacity","type":"maxUsersInAreaPropertyData","maxUsers":1}]}],"entities":{},"entityCollections":[]}"#,
+        r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[{"id":"area","x":0,"y":0,"width":100,"height":100,"name":"","visible":true,"properties":[{"id":"capacity","type":"maxUsersInAreaPropertyData","maxUsers":1}]}],"entities":{},"entityCollections":[]}"#,
     )
     .unwrap();
     let server = start_with(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.to_str().unwrap())]).await.0;

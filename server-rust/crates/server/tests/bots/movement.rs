@@ -785,7 +785,7 @@ async fn pipelined_events_and_conference_queries_require_a_join_and_use_the_assi
 
     let dir = std::env::temp_dir().join(format!("wa-join-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    std::fs::write(dir.join("maps/entry.wam"),r#"{"version":"2.1.0","mapUrl":"./entry.tmj","areas":[{"id":"a","x":0,"y":0,"width":20,"height":20,"name":"A","properties":[{"id":"door","type":"lockableAreaPropertyData","allowedTags":[]}]}],"entities":{},"entityCollections":[]}"#).unwrap();
+    std::fs::write(dir.join("maps/entry.wam"),r#"{"version":"2.1.0","mapUrl":"./entry.tmj","areas":[{"id":"a","x":0,"y":0,"width":20,"height":20,"name":"A","visible":true,"properties":[{"id":"door","type":"lockableAreaPropertyData","allowedTags":[]}]}],"entities":{},"entityCollections":[]}"#).unwrap();
     let (server, _) = start_with(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),

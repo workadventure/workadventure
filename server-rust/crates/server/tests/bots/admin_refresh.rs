@@ -133,7 +133,7 @@ async fn room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_user
             }))
             .await
             .ok()?;
-        answer.await.ok().flatten()
+        answer.await.ok()?.ok().flatten()
     }
     async fn save_room_variable(
         actor: &wa_server::room_actor::RoomHandle,
@@ -1806,8 +1806,8 @@ async fn targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers(
 async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_legacy_token() {
     use serde_json::json;
     let server = start_with(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await.0;
-    let room = "http://play.test/~/maps/first.wam";
-    let other = "http://play.test/~/maps/second.wam";
+    let room = "http://play.test/_/global/maps.test/first.json";
+    let other = "http://play.test/_/global/maps.test/second.json";
     let (_alice, mut first) = bot(&server, room, "Alice", 100, 100).await;
     let (_bob, mut second) = bot(&server, other, "Bob", 100, 100).await;
     let http = reqwest::Client::new();
@@ -1826,7 +1826,8 @@ async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_le
         assert_eq!(post("").json(&rejected).send().await.unwrap().status(), 400);
     }
 
-    let capacity = json!({"text":"","type":"capacity","targets":[room, "http://play.test/~/maps/empty.wam", other]});
+    let capacity =
+        json!({"text":"","type":"capacity","targets":[room, "http://play.test/_/global/maps.test/empty.json", other]});
     assert_eq!(post("wrong").json(&capacity).send().await.unwrap().status(), 401);
     let accepted = post("").json(&capacity).send().await.unwrap();
     assert_eq!(accepted.status(), 200);
@@ -1845,8 +1846,8 @@ async fn external_module_events_preserve_json_and_reach_only_recipient_tabs_in_t
     use serde_json::json;
     use wa_server::jwt::{Claims, create};
     let (server, peer) = admin_pair().await;
-    let room = "http://play.test/~/maps/first.wam";
-    let other = "http://play.test/~/maps/second.wam";
+    let room = "http://play.test/_/global/maps.test/first.json";
+    let other = "http://play.test/_/global/maps.test/second.json";
     let token = create("test", Claims { identifier: "alice".into(), ..Default::default() });
     let (_alice, mut first) = bot_with_ids(&server, room, "Alice", 50, 50, token.clone(), "one", "first").await;
     let (_tab, mut second) = bot_with_ids(&peer, room, "Alice", 50, 50, token.clone(), "two", "second").await;

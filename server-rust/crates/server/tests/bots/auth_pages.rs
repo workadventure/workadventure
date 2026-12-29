@@ -332,8 +332,10 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
 
     let play = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", play.local_addr().unwrap());
+    let storage = storage_with(&["maps/test.wam"]);
     let vars = [
         ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", storage.as_str()),
         ("OPENID_CLIENT_ID", "c"),
         ("OPENID_CLIENT_SECRET", "sec"),
         ("OPENID_TAGS_CLAIM", "roles"),
@@ -474,8 +476,10 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
 async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fresh_claims_and_revoked_on_logout() {
     let (issuer, revoked) = expiring_provider().await;
     let (admin_url, seen) = fake_admin().await;
+    let storage = storage_with(&["maps/test.wam"]);
     let vars = [
         ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", storage.as_str()),
         ("OPENID_CLIENT_ID", "c"),
         ("OPENID_CLIENT_ISSUER", issuer.as_str()),
         ("OPENID_ACCESS_TYPE", "offline"),

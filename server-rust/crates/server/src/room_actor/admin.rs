@@ -42,6 +42,12 @@ impl RoomActor {
                 RoomApiCmd::Save { room, name, value, reply } => {
                     self.write_variable(variables::VariableSource::Api { room, reply }, name, value);
                 }
+                RoomApiCmd::ListenVariable { tx, .. } if self.retry_unavailable() => {
+                    let _ = tx.try_send(ListenerItem::Unavailable(ROOM_UNAVAILABLE));
+                }
+                RoomApiCmd::ListenEvent { tx, .. } if self.retry_unavailable() => {
+                    let _ = tx.try_send(ListenerItem::Unavailable(ROOM_UNAVAILABLE));
+                }
                 RoomApiCmd::ListenVariable { name, tx } => self.var_listeners.add(name, tx),
                 RoomApiCmd::ListenEvent { name, tx } => self.event_listeners.add(name, tx),
                 RoomApiCmd::PruneListeners { name } => {
@@ -134,14 +140,6 @@ impl RoomActor {
         }
     }
 
-    // Without a direct map URL, the Admin refresh depends on resolving the WAM first.
-    pub(super) fn unresolved_refresh_wam(&self, details: &serde_json::Value, wam: Option<&Wam>) -> bool {
-        self.app.admin.is_some()
-            && details["wamUrl"].is_string()
-            && details["mapUrl"].as_str().is_none_or(str::is_empty)
-            && wam.is_none_or(|file| file.map_url().is_none_or(str::is_empty) || file.check().is_err())
-    }
-
     fn replace_map(&mut self, next: Option<MapFile>) {
         if let Some(mut previous) = std::mem::replace(&mut self.map, next) {
             tokio::spawn(async move { previous.drain().await });
@@ -177,7 +175,7 @@ impl RoomActor {
             }
             Ok(RefreshStep::MapOpened { epoch, details, mut map }) => {
                 if epoch == self.map_epoch {
-                    if self.unresolved_refresh_wam(&details, map.wam.as_ref()) {
+                    if room_map::lacks_wam(&details, map.wam.as_ref()) {
                         // A retry must read the repaired file even if storage did not publish a revision.
                         map.wam = None;
                         self.finish_refresh();
@@ -222,7 +220,7 @@ impl RoomActor {
         let epoch = self.map_epoch;
         let previous = room_map::map_ref(&self.app, &self.url, &self.details);
         let next = room_map::map_ref(&self.app, &self.url, &details);
-        if next.is_none() && self.unresolved_refresh_wam(&details, None) {
+        if next.is_none() && room_map::lacks_wam(&details, None) {
             self.finish_refresh();
             return;
         }

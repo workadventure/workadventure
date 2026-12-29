@@ -741,7 +741,7 @@ mod tests {
 
         let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
         let state = crate::AppState::new(config);
-        let room = get_or_spawn(&state, "http://play.test/~/maps/tab.wam");
+        let room = get_or_spawn(&state, "http://play.test/_/global/maps.test/tab.json");
         let (active, _commands, _ended) = test_session(BatchTiming::DEFAULT);
         let (failed, _commands2, _ended2) = test_session(BatchTiming::DEFAULT);
         for _ in 0..Limits::default().max_frames {
@@ -752,7 +752,7 @@ mod tests {
         let fence = async || {
             let (reply, read) = oneshot::channel();
             room.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
-            read.await.unwrap();
+            read.await.unwrap().unwrap();
         };
         fence().await;
         assert!(active.joined_at().is_some());
@@ -774,7 +774,7 @@ mod tests {
         use crate::config::{Config, Env};
         use crate::room_actor::{RoomApiCmd, RoomCmd, get_or_spawn};
 
-        let url = "http://play.test/~/maps/room-api.wam";
+        let url = "http://play.test/_/global/maps.test/room-api.json";
         enum Join {
             Cancelled,
             SnapshotRejected,
@@ -811,7 +811,7 @@ mod tests {
             // Wait for the actor to process both commands before releasing the test handle.
             let (reply, read) = oneshot::channel();
             room.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
-            assert_eq!(read.await.unwrap().as_deref(), Some("7"));
+            assert_eq!(read.await.unwrap().unwrap().as_deref(), Some("7"));
             assert_eq!(session.user_id().is_some(), matches!(outcome, Join::Completed));
             let completed = matches!(outcome, Join::Completed);
             assert_eq!(session.joined_at().is_some(), completed);
