@@ -1,7 +1,7 @@
 //! `GET /ws/room`: the WebSocket upgrade (IoSocketController + PusherRoomSocketController).
 //!
-//! A refused connection is still upgraded: it gets one message explaining why, then a normal close, which is
-//! what the front expects.
+//! Shutdown and overload return HTTP 503. For application errors the browser expects
+//! a successful upgrade, an explanatory message and a normal close.
 
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{RawQuery, State};
@@ -340,6 +340,20 @@ async fn prepare_fresh(
     }))
 }
 
+fn overloaded(state: &AppState) -> bool {
+    state.budgets.outboxes.utilization() >= 0.95 || state.budgets.resume.utilization() >= 0.95
+}
+
+fn unavailable() -> Response {
+    (axum::http::StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "5")]).into_response()
+}
+
+fn retained_candidate(state: &AppState, query: Option<&str>) -> bool {
+    let pairs = query_pairs(query);
+    pairs.iter().any(|(key, value)| key == "lastReceivedNonce" && !value.is_empty() && reconnect_nonce(value).is_some())
+        && pairs.iter().any(|(key, id)| key == "connectionId" && state.sessions.contains_key(id))
+}
+
 pub async fn ws_room(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -347,7 +361,12 @@ pub async fn ws_room(
     RawQuery(query): RawQuery,
 ) -> Response {
     if *state.shutdown.borrow() {
-        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return unavailable();
+    }
+    // Reserve before authorization so simultaneous upgrades cannot claim the same slot.
+    let slot = state.room_slots.clone().try_acquire_owned().ok();
+    if (slot.is_none() || overloaded(&state)) && !retained_candidate(&state, query.as_deref()) {
+        return unavailable();
     }
     // The token travels as the sub-protocol and must be echoed, or the browser fails the handshake.
     let token = headers.get(header::SEC_WEBSOCKET_PROTOCOL).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
@@ -358,10 +377,15 @@ pub async fn ws_room(
     let upgrade = prepare(&state, query.as_deref(), &token, &headers).await;
     // Authorization may have been waiting on the Admin API when shutdown started.
     if *state.shutdown.borrow() {
-        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return unavailable();
+    }
+    // Only a verified resume can reuse the retained session's slot under pressure.
+    if !matches!(upgrade, Upgrade::Resume(..)) && (slot.is_none() || overloaded(&state)) {
+        return unavailable();
     }
     match upgrade {
         Upgrade::Fresh(info) => ws.on_upgrade(move |socket| async move {
+            let _slot = slot;
             let parts = Session::start(
                 *info,
                 socket,
@@ -646,12 +670,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn admission_sheds_before_upgrade_and_recovers_when_capacity_returns() {
+        use tokio_tungstenite::{connect_async, tungstenite::Error};
+        let state = state(&[("MAX_CONNECTIONS", "1")]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(axum::serve(listener, crate::router(state.clone())).into_future());
+        let url = format!("ws://{address}/ws/room?{BASE}&connectionId=missing&lastReceivedNonce=0");
+        let refused = || async {
+            let Error::Http(response) = connect_async(&url).await.unwrap_err() else { panic!("expected HTTP refusal") };
+            assert_eq!(response.status(), 503);
+            assert_eq!(response.headers()["retry-after"], "5");
+        };
+        let slot = state.room_slots.clone().try_acquire_owned().unwrap();
+        refused().await;
+        drop(slot);
+        for (budget, max) in
+            [(&state.budgets.outboxes, state.config.outbox_budget), (&state.budgets.resume, state.config.resume_budget)]
+        {
+            let threshold = (max * 95).div_ceil(100);
+            budget.add(threshold);
+            refused().await;
+            budget.sub(threshold);
+        }
+        let (_, response) = connect_async(format!("ws://{address}/ws/room?{BASE}")).await.unwrap();
+        assert_eq!(response.status(), 101);
+        state.shutdown.send_replace(true);
+        refused().await;
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn a_renewed_token_resumes_its_own_users_connection() {
         use futures_util::StreamExt;
         use tokio_tungstenite::tungstenite::Message as WsMsg;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        let state = state(&[]);
+        let state = state(&[("SERVER_MAX_CONNECTIONS", "2")]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(axum::serve(listener, crate::router(state.clone())).into_future());
@@ -696,6 +751,10 @@ mod tests {
             "{close:?}"
         );
 
+        assert_eq!(state.room_slots.available_permits(), 1);
+        let _last_slot = state.room_slots.clone().try_acquire_owned().unwrap();
+        let error = connect(BASE, "&lastReceivedNonce=0", token("bob", "bob")).await.unwrap_err();
+        assert!(matches!(error, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 503));
         // The original room still replays the first frame when the client resumes from nonce zero.
         let (mut renewed, _) = connect(BASE, "&lastReceivedNonce=0", token("alice", "renewed")).await.unwrap();
         let replay = tokio::time::timeout(wait, renewed.next()).await.unwrap().unwrap().unwrap();

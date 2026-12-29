@@ -111,6 +111,8 @@ pub struct Config {
     pub viewer_budget: Option<ViewerLimits>,
     /// SERVER_OUTBOX_BUDGET_MB: what all the outbound queues may hold together (new, default 256).
     pub outbox_budget: usize,
+    /// Concurrent room sessions, including those retained for reconnection.
+    pub max_connections: Option<usize>,
     /// SERVER_RESUME_BUDGET_MB: what all the resume buffers may hold together (new, default 256).
     pub resume_budget: usize,
     pub resume_store_max_messages: Option<usize>,
@@ -766,6 +768,8 @@ impl Config {
             ),
             batch,
             viewer_budget,
+            max_connections: optional_limit(&mut env, "SERVER_MAX_CONNECTIONS")
+                .or_else(|| optional_limit(&mut env, "MAX_CONNECTIONS")),
             outbox_budget: env.budget_bytes("SERVER_OUTBOX_BUDGET_MB"),
             resume_budget: env.budget_bytes("SERVER_RESUME_BUDGET_MB"),
             resume_store_max_messages,

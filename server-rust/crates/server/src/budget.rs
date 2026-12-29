@@ -27,6 +27,10 @@ impl Budget {
         self.used.load(Ordering::Relaxed)
     }
 
+    pub fn utilization(&self) -> f64 {
+        if self.max == 0 { 0.0 } else { self.used() as f64 / self.max as f64 }
+    }
+
     pub fn exceeded(&self) -> bool {
         self.used() > self.max
     }

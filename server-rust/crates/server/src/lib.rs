@@ -87,6 +87,7 @@ pub struct AppState {
     /// The provider's endpoints, discovered on first use.
     pub oidc_provider: Arc<parking_lot::Mutex<Option<oidc::Provider>>>,
     pub budgets: session::Budgets,
+    room_slots: Arc<tokio::sync::Semaphore>,
     pub storage: Arc<map_storage::Storage>,
     manifest_bucket: Arc<tokio::sync::OnceCell<Option<s3::Bucket>>>,
     pub(crate) recording_webhooks: Arc<DashMap<(String, String), space_actor::PendingRecording>>,
@@ -155,6 +156,9 @@ impl AppState {
             manifest_bucket: Arc::default(),
             desktop_codes: Arc::new(oidc::DesktopCodes::new(&config)),
             oidc_provider: Arc::new(parking_lot::Mutex::new(None)),
+            room_slots: Arc::new(tokio::sync::Semaphore::new(
+                config.max_connections.unwrap_or(usize::MAX).min(tokio::sync::Semaphore::MAX_PERMITS),
+            )),
             budgets: session::Budgets {
                 outboxes: Arc::new(budget::Budget::new(config.outbox_budget)),
                 resume: Arc::new(budget::Budget::new(config.resume_budget)),
