@@ -185,11 +185,31 @@ async fn global_event(State(state): State<AppState>, headers: HeaderMap, Posted(
     "ok".into_response()
 }
 
-/// A room of this server, if it runs (the back answers nothing for a room it does not hold).
-async fn to_room(state: &AppState, room: &str, cmd: RoomCmd) {
-    if let Some(actor) = state.rooms.get(room) {
-        let _ = actor.send(cmd).await;
+/// Dropping the future cancels pending sends. Other rooms may already have accepted the command.
+async fn dispatch(delivery: impl Future<Output = ()>) -> Response {
+    match tokio::time::timeout(ROOM_DEADLINE, delivery).await {
+        Ok(()) => "ok".into_response(),
+        Err(_) => {
+            let response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Room delivery timed out. Some targets may have received the command.",
+            )
+                .into_response();
+            let report =
+                crate::error::ErrorReport::new("RoomDeliveryTimeout", "Admin room delivery timed out", "pusher.error");
+            crate::error::ApiError::new(response, report).into_response()
+        }
     }
+}
+
+/// Inactive rooms have no recipients and do not require a retry.
+async fn to_room(state: &AppState, room: &str, cmd: RoomCmd) -> Response {
+    dispatch(async {
+        if let Some(actor) = state.rooms.get(room) {
+            let _ = actor.send(cmd).await;
+        }
+    })
+    .await
 }
 
 /// `POST /room/refresh {roomId}`: the users of the room reload it.
@@ -203,8 +223,7 @@ async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(
     let Some(room) = body["roomId"].as_str() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect roomId parameter").into_response();
     };
-    to_room(&state, room, RoomCmd::Refresh).await;
-    "ok".into_response()
+    to_room(&state, room, RoomCmd::Refresh).await
 }
 
 /// `POST /message {text, type: message | capacity, targets}`: an admin message, or the world-full warning.
@@ -227,7 +246,7 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
     let Some(rooms) = targets.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect targets parameter").into_response();
     };
-    crate::room_actor::announce_to_rooms(&state, &rooms, || {
+    dispatch(crate::room_actor::announce_to_rooms(&state, &rooms, || {
         if kind == "message" {
             // "message" is the only type the front displays. Not sent by a player: no sender, no place.
             RoomCmd::AdminMessage(pb::SendUserMessage {
@@ -238,9 +257,8 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
         } else {
             RoomCmd::WorldFull
         }
-    })
-    .await;
-    "ok".into_response()
+    }))
+    .await
 }
 
 /// `POST /external-module/event {data: {roomId, moduleId, recipientUuid, message}}`: to one user of a room.
@@ -273,8 +291,7 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
         room_id: Some(room.to_owned()),
         message: Some(crate::wire::json_to(payload)),
     };
-    to_room(&state, room, RoomCmd::ExternalModule(message)).await;
-    "ok".into_response()
+    to_room(&state, room, RoomCmd::ExternalModule(message)).await
 }
 
 /// Verify delayed webhooks against the credentials retained when the recording started.

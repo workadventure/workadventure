@@ -601,8 +601,13 @@ For OpenID, an empty `matrix_url` in userinfo skips Matrix SSO. A missing or nul
 inherits `MATRIX_PUBLIC_URI`. The loopback provider test covers all three and a tenant override.
 
 HTTP messages, capacity warnings and in-world announcements queue independently per room.
-A full mailbox delays the HTTP response until it accepts the command or closes, while
-other rooms can receive the announcement immediately. The bot tests
+Rust gives targeted Admin requests (`/message`, `/room/refresh` and
+`/external-module/event`) one second to queue commands across all active targets.
+Inactive rooms require no delivery. A timeout returns HTTP 503 and cancels
+pending sends. Other rooms may already have accepted the command, so retrying
+the entire list can duplicate a message. This deadline is a Rust extension.
+`targeted_admin_requests_expire_without_delivering_late_to_full_rooms` checks
+expiry and recovery. The bot tests
 `targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers` and
 `world_announcements_reach_the_hall_while_the_lobby_is_busy` verify both deliveries.
 

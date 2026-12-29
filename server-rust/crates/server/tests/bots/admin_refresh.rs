@@ -1557,6 +1557,66 @@ async fn global_admin_events_preserve_null_and_report_invalid_names() {
 }
 
 #[tokio::test]
+async fn targeted_admin_requests_expire_without_delivering_late_to_full_rooms() {
+    use serde_json::json;
+    use wa_server::room_actor::RoomCmd;
+
+    let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;
+    let (tx, mut busy) = tokio::sync::mpsc::channel(1);
+    let handle = state.rooms.get_or_spawn("busy", || tx);
+    handle.try_send(RoomCmd::WorldFull).unwrap();
+    let (tx, mut ready) = tokio::sync::mpsc::channel(2);
+    let _ready = state.rooms.get_or_spawn("ready", || tx);
+    let http = reqwest::Client::new();
+    let requests = [
+        ("room/refresh", json!({"roomId":"busy"})),
+        (
+            "external-module/event",
+            json!({"data":{"roomId":"busy","moduleId":"notes","recipientUuid":"alice","message":{}}}),
+        ),
+        ("message", json!({"text":"Notice","type":"message","targets":["busy","ready"]})),
+        ("message", json!({"text":"","type":"capacity","targets":["ready","busy"]})),
+    ];
+    let sends = requests
+        .into_iter()
+        .map(|(path, body)| http.post(format!("{server}/{path}")).header("Authorization", "t").json(&body).send());
+    let responses = tokio::time::timeout(Duration::from_secs(3), futures_util::future::join_all(sends))
+        .await
+        .expect("one busy room must not keep targeted Admin requests open");
+    for result in responses {
+        let response = result.unwrap();
+        assert_eq!(response.status(), 503);
+        assert_eq!(
+            response.text().await.unwrap(),
+            "Room delivery timed out. Some targets may have received the command."
+        );
+    }
+    let delivered = [ready.try_recv().unwrap(), ready.try_recv().unwrap()];
+    assert!(delivered.iter().any(|cmd| matches!(cmd, RoomCmd::AdminMessage(m) if m.message == "Notice")));
+    assert!(delivered.iter().any(|cmd| matches!(cmd, RoomCmd::WorldFull)));
+    assert!(matches!(busy.try_recv(), Ok(RoomCmd::WorldFull)));
+    let retry = http
+        .post(format!("{server}/room/refresh"))
+        .header("Authorization", "t")
+        .json(&json!({"roomId":"busy"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(retry.status(), 200);
+    assert!(matches!(busy.try_recv(), Ok(RoomCmd::Refresh)));
+    assert_eq!(handle.capacity(), 1);
+    let inactive = http
+        .post(format!("{server}/room/refresh"))
+        .header("Authorization", "t")
+        .json(&json!({"roomId":"inactive"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(inactive.status(), 200);
+    assert!(state.rooms.get("inactive").is_none());
+}
+
+#[tokio::test]
 async fn targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers() {
     use wa_server::room_actor::RoomCmd;
     let (server, _, state) = start_state(&[("SECRET_KEY", "test"), ("ADMIN_API_TOKEN", "t")]).await;

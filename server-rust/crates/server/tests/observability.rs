@@ -367,6 +367,7 @@ async fn admin_failures_reach_sentry_without_credentials_or_tenant_details() {
 
     let config = Config::load(raw(&[
         ("SECRET_KEY", "test-key".into()),
+        ("ADMIN_API_TOKEN", "private-admin".into()),
         ("SENTRY_DSN_PUSHER", format!("http://public-key@{sink_address}/42")),
     ]))
     .unwrap();
@@ -377,6 +378,9 @@ async fn admin_failures_reach_sentry_without_credentials_or_tenant_details() {
         json!({"api/woka/list":"v1","api/companion/list":"v1","api/save-name":"v1"}),
         state.http.clone(),
     ));
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let room = state.rooms.get_or_spawn("private-room", || tx);
+    room.try_send(wa_server::room_actor::RoomCmd::Refresh).unwrap();
     let observability = state.observability.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
@@ -425,6 +429,15 @@ async fn admin_failures_reach_sentry_without_credentials_or_tenant_details() {
         .unwrap();
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert!(!refused.text().await.unwrap().contains("private-"));
+    let timeout = client
+        .post(format!("{server}/message"))
+        .header("Authorization", "private-admin")
+        .json(&json!({"targets":["private-room"], "type":"message", "text":"private-notice"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(timeout.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!timeout.text().await.unwrap().contains("private-"));
     observability.flush().await;
     let received = captures.0.lock().unwrap();
     let mut reports = Vec::new();
@@ -448,6 +461,7 @@ async fn admin_failures_reach_sentry_without_credentials_or_tenant_details() {
             ("HostnameChallengeRequestError".into(), "Failed to fetch hostname challenge".into()),
             ("HostnameChallengeSchemaError".into(), "Expected a string from the hostname challenge".into()),
             ("ProfileSaveError".into(), "/api/save-name failed with status 403".into()),
+            ("RoomDeliveryTimeout".into(), "Admin room delivery timed out".into()),
         ]
     );
 }
