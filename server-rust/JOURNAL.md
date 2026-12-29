@@ -881,3 +881,11 @@ Remote checks covered 46 Rust tests for recording, Egress and the space actor,
 plus formatting and locked Clippy for all targets of wa-core and wa-server.
 Node 24 ran 84 backend tests and 26 client tests. Both packages passed
 type checking, Prettier and ESLint. The client production build passed. The browser tests use the Rust server.
+
+### 2026-12-28 — Local WAM aliases and service checks
+
+At `2afba7ecc`, 117 unit and 105 bot tests passed in the focused map,
+storage and Admin run. Formatting and locked wa-server Clippy passed
+with warnings denied. Fresh test executables passed all 26 opt-in
+service checks with Redis 7, Synapse 1.140.0 and LiveKit 1.13.11,
+including the two Admin cases excluded from the focused run.

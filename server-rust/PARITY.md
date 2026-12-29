@@ -1152,8 +1152,19 @@ links encode physical names such as `Café + #1%20.tmj` so the browser opens the
 The exit editor prefers an exact room URL. If a saved local exit uses a raw file name,
 it also checks the encoded path to select the destination and load its start areas.
 Opening the editor preserves the stored URL. See `ExitPropertyEditor.test.ts`.
-A valid local storage alias such as `/~/lobby.json` can request the room list. External rooms
-and malformed storage paths cannot. Local WAM file operations still require the `.wam` suffix.
+A local storage alias such as `/~/lobby.json` or `/~/lobby` supports room discovery and
+editor commands. Noncanonical names require a valid WAM after migration on every load.
+Reads are capped at 50 MiB. A raw plus in an alias denotes a space, while `%2B` denotes
+a literal plus. The `.wam` route preserves both forms as a plus. External rooms, private
+storage paths and Tiled maps cannot use the local alias editor. Admin and domain-scoped
+rooms without a WAM URL never fall back to an unscoped file.
+
+`local_wam_aliases_validate_contents_and_keep_editor_permissions` verifies persisted
+renames, deletion notifications, invalid content and denied writes.
+`local_wam_aliases_keep_the_configured_tenant_and_validate_the_original_path` covers
+tenant selection, mount prefixes and malformed paths. HTTP PATCH and map listings
+still select `.wam` files. Deletion tracks additional aliases while their validated
+revisions remain registered in the running server.
 
 A localized personal desk label is discarded on release. Each overlapping area independently
 checks its first write restriction and its first personal owner. Changing the effective rights
@@ -1837,6 +1848,25 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | I/O de carte hors de l'acteur de room (P0) | `validé` | test « la salle continue pendant un upload lent… » rouge sur l'ancien acteur, vert sur le nouveau | relecture extérieure (rapport Codex) |
 
 ### Runtime configuration and compatibility
+
+A name check at `2afba7ecc` compared 202 distinct top-level settings in the
+three TypeScript environment validators with the Rust server sources. Seven
+names had no standalone match. Reviewing their TypeScript consumers showed:
+
+- The single Rust process uses `SERVER_HTTP_PORT` or `PUSHER_HTTP_PORT`
+  for the public listener. It does not start the separate back service on
+  `HTTP_PORT`. Map storage uses `SERVER_MAP_STORAGE_PORT`. Internal reads
+  and editor operations use the storage adapter directly instead of the
+  split services' `INTERNAL_MAP_STORAGE_URL` and gRPC `MAP_STORAGE_URL`.
+- Both implementations derive the login callback from the pusher base
+  and `/openid-callback`. The TypeScript validator accepts
+  `OPENID_CLIENT_REDIRECT_URL` and `OPID_CLIENT_REDIRECT_URL`, but neither
+  overrides the callback in the pusher.
+- The pusher exports `ADMIN_BO_URL` and `GOOGLE_DRIVE_PICKER_API_KEY`
+  without consuming them. The Rust client configuration continues to
+  expose the picker client and app IDs only.
+
+Matching names alone do not verify defaults, validation or runtime behavior.
 
 Rust validates the Admin, PostHog and issue reporting URLs at startup. A root-relative
 `ADMIN_API_URL` requires an absolute HTTP(S) `PUSHER_URL` and stays on its origin.
