@@ -53,7 +53,7 @@ fn declaration(object: &Value) -> Result<VariableDef, &'static str> {
     for property in properties.as_array().ok_or("Variable properties must be an array")? {
         let value = &property["value"];
         match property["name"].as_str() {
-            Some("default") => def.default = property.get("value").map(default_json),
+            Some("default") => def.default = property.get("value").map(crate::json::stringify),
             Some("persist") => def.persist = value.as_bool().ok_or("Variable persist must be a boolean")?,
             Some(name @ ("readableBy" | "writableBy")) => {
                 let tag = value.as_str().ok_or("Variable permissions must be strings")?;
@@ -66,14 +66,6 @@ fn declaration(object: &Value) -> Result<VariableDef, &'static str> {
         }
     }
     Ok(def)
-}
-
-/// Match the Room API's integer spelling so writing a Tiled float like 1.0 is a no-op.
-fn default_json(value: &Value) -> String {
-    match value.as_f64() {
-        Some(n) if n.fract() == 0.0 && n.abs() < 9e15 => (n as i64).to_string(),
-        _ => value.to_string(),
-    }
 }
 
 // Protobuf Struct does not preserve key order, and Value represents every number as a double.
@@ -387,6 +379,24 @@ mod tests {
         let mut vars = RoomVariables::new(Some(from_tmj(&map).unwrap()));
         assert_eq!(vars.set("score", "1", Writer::RoomApi), Ok(None));
         assert_eq!(vars.set("score", "2", Writer::RoomApi), Ok(Some(Changed { readable_by: None, persist: true })));
+    }
+
+    #[test]
+    fn writing_a_structured_default_from_a_browser_does_not_pin_it_across_refreshes() {
+        let definitions = |level: f64| {
+            from_tmj(&json!({"layers": [{"type":"objectgroup","objects":[
+                {"name":"state","class":"variable","properties":[
+                    {"name":"persist","value":true},
+                    {"name":"default","value":{"level":level,"steps":[-0.0,2.0,2.5]}}
+                ]}
+            ]}]}))
+            .unwrap()
+        };
+        let mut vars = RoomVariables::new(Some(definitions(1.0)));
+        let alice = Writer::User { name: "Alice", tags: &[] };
+        assert_eq!(vars.set("state", r#"{"level":1,"steps":[0,2,2.5]}"#, alice), Ok(None));
+        vars.refresh(definitions(2.0), []);
+        assert_eq!(vars.get("state"), Some(r#"{"level":2,"steps":[0,2,2.5]}"#));
     }
 
     #[test]

@@ -595,7 +595,10 @@ async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_ano
     .unwrap();
     let map = serde_json::json!({"layers":[{"type":"objectgroup","objects":[
         {"name":"door","class":"variable","properties":[{"name":"persist","value":true}]},
-        {"name":"light","class":"variable","properties":[]}
+        {"name":"light","class":"variable","properties":[]},
+        {"name":"state","class":"variable","properties":[
+            {"name":"persist","value":true},{"name":"default","value":{"steps":[1.0,2.5]}}
+        ]}
     ]}]});
     std::fs::write(dir.join("maps/state.tmj"), map.to_string()).unwrap();
     let mut vars = [
@@ -607,6 +610,8 @@ async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_ano
     let (first, _) = start_with(&vars).await;
     let room = format!("http://play.test/~/maps/{id}.wam");
     let (mut alice, mut incoming) = bot(&first, &room, "Alice", 100, 100).await;
+    let default = r#"{"steps":[1,2.5]}"#;
+    alice.send(M::VariableMessage(pb::VariableMessage { name: "state".into(), value: default.into() })).await.unwrap();
     disconnect.send(()).unwrap();
     tokio::time::timeout(WAIT, disconnected).await.unwrap().unwrap();
     for (name, value) in [("door", "1"), ("light", "true"), ("door", "2")] {
@@ -619,6 +624,7 @@ async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_ano
             .await
             .unwrap();
     }
+    assert!(!incoming.seen().iter().any(|m| matches!(m, Incoming::Sub(Sub::VariableMessage(v)) if v.name == "state")));
     let mut redis = redis::Client::open(format!("redis://127.0.0.1:{port}"))
         .unwrap()
         .get_multiplexed_async_connection()
@@ -639,7 +645,7 @@ async fn a_room_replays_pending_writes_after_redis_disconnect_and_reloads_on_ano
     let (second, _) = start_with(&vars).await;
     let (bob, _) = bot(&second, &room, "Bob", 100, 100).await;
     let restored: Vec<_> = bob.joined.variable.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
-    assert_eq!(restored, [("door", "2")]);
+    assert_eq!(restored, [("door", "2"), ("state", default)]);
     redis.del::<_, ()>(&room).await.unwrap();
     proxy.abort();
     std::fs::remove_dir_all(dir).unwrap();

@@ -16,3 +16,40 @@ pub fn equal(left: &Value, right: &Value) -> bool {
         _ => left == right,
     }
 }
+
+/// Browser writes use JSON.stringify, including for numbers nested inside arrays and objects.
+/// Preserve integer precision and the source key order when serializing map data.
+pub fn stringify(value: &Value) -> String {
+    use serde::Serialize;
+    let mut output = Vec::new();
+    value
+        .serialize(&mut serde_json::Serializer::with_formatter(&mut output, BrowserNumbers))
+        .expect("JSON values serialize into a byte buffer");
+    String::from_utf8(output).expect("JSON is UTF-8")
+}
+
+struct BrowserNumbers;
+
+impl serde_json::ser::Formatter for BrowserNumbers {
+    fn write_f64<W: std::io::Write + ?Sized>(&mut self, writer: &mut W, number: f64) -> std::io::Result<()> {
+        if number == 0.0 {
+            writer.write_all(b"0")
+        } else if (1e-6..1e21).contains(&number.abs()) {
+            write!(writer, "{number}")
+        } else if number.abs() >= 1e21 {
+            let exponent = format!("{number:e}");
+            writer.write_all(exponent.replace('e', "e+").as_bytes())
+        } else {
+            write!(writer, "{number:e}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn browser_numbers_switch_to_exponents_at_the_javascript_boundaries() {
+        let values = serde_json::json!([-0.0, 1.0, 0.000001, 1e-7, 1e20, -1e21, 9007199254740993u64]);
+        assert_eq!(super::stringify(&values), "[0,1,0.000001,1e-7,100000000000000000000,-1e+21,9007199254740993]");
+    }
+}
