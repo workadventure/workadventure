@@ -573,7 +573,7 @@ and that subsequent complete movements still form a bubble.
 | `variableMessage` | `partiel` | test « room_variables_follow_the_map_rights… » ; Chromium `variables.spec.ts` passed | variables de la carte (TMJ du stockage ou URL de la carte, contrôle réseau privé, 10 s, 50 Mo), droits `readableBy`/`writableBy`, diffusion filtrée, refus → `errorMessage` puis fermeture, relecture de la carte au plus toutes les 10 s ; Redis recovery tested over WebSockets. Accepted writes keep the room alive through a map reload even after the last player leaves. Room API implements read, listen and save. |
 | `entityMessage` | `validé` (WebSocket) | `entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room` | The sender and other players in the same room receive the sound. Clients determine volume and audible radius. |
 | `itemEventMessage`, `emotePromptMessage` (emoji seuls, 32 unités UTF-16), `lockGroupPromptMessage` | `validé` | tests `room.rs` (émote, bulle verrouillée), test de bots « players_reach_each_other… » | — |
-| `followRequestMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. A leader's cancellation reaches confirmed followers once by ID and pending group members once with the request cancellation. The request cancellation stays inside the bubble. |
+| `followRequestMessage`, `followRequestSentMessage`, `followConfirmationMessage`, `followAbortMessage` | `validé` (local) | `core/tests/room.rs`, `following_respects_silence_and_stops_distant_audio_on_abort` and `a_follow_leader_can_pick_up_a_stationary_player_unless_the_group_is_locked` | Two WebSocket clients leave proximity audio on silence and rejoin on return. Either player can end distant audio without another movement. A leader's cancellation reaches confirmed followers once by ID and pending group members once with the request cancellation. The request cancellation stays inside the bubble. |
 | `meetingInvitationRequestMessage`, `meetingInvitationResponseMessage` | `validé` | `meeting_invitation` 3/3, `invitation_quota_is_shared_by_tabs_and_resets_on_acceptance`, `stale_invitation_responses_leave_the_other_tab_open` | Both servers limit non-admin senders to three requests per recipient and fifty total in a rolling ten-minute window per room. Only a valid acceptance resets the sender’s count. Responses to absent senders leave other tabs untouched. | — |
 | `setPlayerDetailsMessage.setVariable` | `partiel` | `api_players` 9/9 (TS : 7/9) | World scope uses the initial Admin group (A2). A failed lookup blocks entry until recovery. A private room override hides the public world value. Both servers cap TTL at `PLAYER_VARIABLES_MAX_TTL`. | parcours SaaS |
 | `banPlayerMessage` | `partiel` | `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | Stored bans and fallback kicks still take effect after moderator disconnect. An IP ban requires every visible session of the target account to report the same nonempty address, different from the moderator’s. A missing or conflicting address limits the request to the account. Verify the deployed proxy chain. |
@@ -618,12 +618,33 @@ and across groups, cancellation by either player, and leader departure. A pair
 that still fits around its new center becomes visible again. A leader whose only
 follower is silent cannot form a one-person bubble.
 
+A manual follow request can reach a new player before the leader receives
+the batched group update. Both servers send the leader a `FollowRequestSentMessage`
+(field 43 of `ServerToClientMessage`) listing the recipients at dispatch.
+An empty list ends the wait. A decline removes only that recipient, and later
+arrivals do not inherit an invitation. Scripted requests still use automatic
+confirmation without the extra message.
+
+Regenerate TypeScript bindings with `npm run ts-proto` in `messages/` and build
+the client and servers from the same protocol revision. During a rolling
+upgrade the client starts with its local membership snapshot until it receives
+the server list. A server without field 43 cannot correct a stale snapshot.
+
 The shared client dismisses an unanswered follow request when either player
 leaves the bubble. A confirmed follow survives a temporary loss of proximity.
 `play/tests/front/Phaser/Game/FollowManager.test.ts` exercises both cases and
 checks that the leader controls remain visible while another follower stays.
 
-Both servers charge a request only if the recipient has a tab in the room other than
+Playwright 1.65.0 ran all four cases in `tests/tests/scripting_follow.spec.ts`
+on Chromium and Firefox with the compiled frontend, Linux Rust server,
+API `3ccae7ca` and simulated media devices. The tests close the leader's tab,
+move the invitee out of range, decline one of two invitations, cancel the
+remaining request, then accept two invitations and stop one follower.
+The script case checks movement and the follow and unfollow events.
+The three-player case also passed twice in Chromium with
+`PUSHER_BATCH_INTERVAL_MS=250` to delay group updates.
+
+For meeting invitations, both servers charge a request only if the recipient has a tab in the room other than
 the sending tab. The user list and direct chat offer invitations in the current room
 and share the client's sending limit. The client counts attempts locally, so a departure
 while an invitation is in flight can still count toward its limit.
