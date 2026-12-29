@@ -34,6 +34,43 @@ Hover over the shared screen to show two buttons:
 
 Several people can share their screen at the same time: the most recent share is shown in the large view, and the others stay among the videos. Click the enlarge icon of a video to show it in the large view instead.
 
+## Pointing at and drawing on a shared screen
+
+You can point at something on a shared screen, circle it or underline it. Everyone in the conversation sees it live, on the image of the share.
+
+The person who shares their screen can always draw on it. The others can only draw once this person lets them.
+
+### Drawing
+
+1. Hover over the shared screen and click the pencil (**Annotate the shared screen**). The share is enlarged and a toolbar appears at the bottom. If the share is already in the large view, the pencil is in this toolbar.
+2. Choose a tool and a color, then draw on the image.
+
+<!-- TODO screenshot: an enlarged screen share with an arrow and a rectangle drawn on it, and the annotation toolbar open at the bottom -->
+
+| Tool | What it does |
+|---|---|
+| **Pointer** (the default) | Shows your cursor to the others, with your name. Hold the mouse button and drag to highlight something: the highlight fades out after a few seconds |
+| **Pen**, **Line**, **Arrow**, **Rectangle** | Draw on the shared screen. The drawing stays until someone erases it or the share stops |
+| **Eraser** | Click a drawing to erase it. You can erase your own drawings; the person who shares their screen can erase any of them |
+
+The other buttons of the toolbar:
+
+- **Undo** and **Redo** only change your own drawings. You can also press `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac).
+- **Hide annotations for me only** hides all the drawings on your screen. The others still see them.
+
+To stop drawing, click the cross (**Stop annotating**) or press `Esc`. What you drew stays on the screen.
+
+### Letting the others draw on your screen
+
+When you share your screen, the toolbar has two more buttons:
+
+- **Allow others to annotate**: everyone in the conversation can draw on your share. It is off at the start of each share. Click **Stop others from annotating** to take it back: what they drew stays.
+- **Clear all**: erases everything drawn on your share, for everyone.
+
+<!-- TODO screenshot: the toolbar seen by the person who shares their screen, with "Allow others to annotate" and the "Clear all" button -->
+
+Someone who joins the conversation later sees what is already drawn. The drawings disappear when you stop sharing or leave the conversation.
+
 ## Stopping a screen share
 
 Click the screen sharing button again, or **Stop sharing** in the bar your browser shows.
