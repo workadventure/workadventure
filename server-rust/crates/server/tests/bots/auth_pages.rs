@@ -1045,3 +1045,29 @@ async fn pusher_cors_requires_an_explicit_origin_policy() {
         }
     }
 }
+
+#[tokio::test]
+async fn local_me_refuses_a_room_without_an_origin_instead_of_an_incomplete_profile() {
+    let server = start().await;
+    let http = reqwest::Client::new();
+    let me = async |token: &str, play_uri: &str| {
+        http.get(format!("{server}/me")).query(&[("token", token), ("playUri", play_uri)]).send().await.unwrap()
+    };
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    for play_uri in ["", "nowhere", "/_/global/maps.test/m.json"] {
+        let response = me(&token, play_uri).await;
+        assert_eq!(response.status(), 400, "{play_uri}");
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap(),
+            serde_json::json!(["Parameter playUri: Invalid url"])
+        );
+        // The browser clears a rejected token on 401, so that answer comes first.
+        let response = me("invalid", play_uri).await;
+        assert_eq!(response.status(), 401, "{play_uri}");
+        assert_eq!(response.text().await.unwrap(), "Invalid token");
+    }
+    let profile = me(&token, "http://play.test/_/global/maps.test/m.json").await;
+    assert_eq!(profile.status(), 200);
+    assert_eq!(profile.json::<serde_json::Value>().await.unwrap()["world"], "http://play.test");
+}
