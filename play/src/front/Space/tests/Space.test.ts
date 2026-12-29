@@ -6,11 +6,12 @@ import { TimeoutError } from "@workadventure/shared-utils/src/Abort/TimeoutError
 import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from "vitest";
 import { FilterType, type SpaceUser } from "@workadventure/messages";
 import type { SpaceState } from "@workadventure/shared-utils";
-import { emptySpaceState } from "@workadventure/shared-utils";
+import { Deferred, emptySpaceState } from "@workadventure/shared-utils";
 import { get, writable } from "svelte/store";
 import { Space } from "../Space";
 import { SpaceNameIsEmptyError } from "../Errors/SpaceError";
 import type { RoomConnection } from "../../Connection/RoomConnection";
+import { CharacterLayerManager } from "../../Phaser/Entity/CharacterLayerManager";
 import { recordingStore } from "../../Stores/RecordingStore";
 import { LOCAL_SCREEN_SHARING_STREAM_ID } from "../Streamable";
 import type { StreamCategory, Streamable } from "../Streamable";
@@ -967,6 +968,43 @@ describe("Space test", () => {
         update.mockClear();
         await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
         expect(update).toHaveBeenCalledWith("stage", { megaphoneState: false, attendeesState: true });
+    });
+
+    it("replaces the avatar for existing subscribers even when the old picture finishes last", async () => {
+        const space = await Space.create("avatars", FilterType.ALL_USERS, defaultRoomConnectionMock, [], signal, {
+            metadata: new Map(),
+        });
+        const original = new Deferred<string>();
+        const replacement = new Deferred<string>();
+        const render = vi
+            .spyOn(CharacterLayerManager, "wokaBase64")
+            .mockReturnValueOnce(original.promise)
+            .mockReturnValueOnce(replacement.promise);
+        const spaceUserId = "alice";
+        const layers = [
+            { id: "body", url: "body.png" },
+            { id: "hat", url: "hat.png" },
+        ];
+        const avatar = [{ id: "robot", url: "robot.png" }];
+        const user = space.addUser(createSpaceUser({ spaceUserId, characterTextures: layers }));
+        const pictures: (string | undefined)[] = [];
+        const unsubscribe = user.pictureStore.subscribe((picture) => pictures.push(picture));
+        try {
+            space.updateUserData(createSpaceUser({ spaceUserId, name: "Alice" }), ["name"]);
+            expect(render).toHaveBeenCalledOnce();
+            space.updateUserData(createSpaceUser({ spaceUserId, characterTextures: avatar }), ["characterTextures"]);
+            expect(user.characterTextures).toEqual(avatar);
+            expect(get(user.reactiveUser.characterTextures)).toEqual(avatar);
+            expect(render).toHaveBeenLastCalledWith(avatar);
+            replacement.resolve("robot");
+            await replacement.promise;
+            original.resolve("old");
+            await original.promise;
+            expect(pictures).toEqual([undefined, "robot"]);
+        } finally {
+            unsubscribe();
+            render.mockRestore();
+        }
     });
 
     it("should report a remote speaker on air, on the edges only", async () => {

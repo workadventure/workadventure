@@ -8,7 +8,7 @@ import * as Sentry from "@sentry/svelte";
 import { applyFieldMask } from "protobuf-fieldmask";
 import type { Subscription } from "rxjs";
 import { Observable, Subject } from "rxjs";
-import { deepmergeInto } from "deepmerge-ts";
+import { deepmergeIntoCustom, type DeepMergeLeafURI } from "deepmerge-ts";
 import { Deferred } from "@workadventure/shared-utils";
 import { MapStore } from "@workadventure/store-utils";
 import type {
@@ -52,6 +52,11 @@ import { VideoBox } from "./VideoBox";
 import { idleVideoBoxPriority, VIDEO_STARTING_PRIORITY } from "./VideoBoxPriorities";
 import { LOCAL_SCREEN_SHARING_STREAM_ID } from "./Streamable";
 import type { Streamable } from "./Streamable";
+
+// A masked repeated field contains the complete new list, including an empty list.
+const mergeUserUpdate = deepmergeIntoCustom<unknown, { DeepMergeArraysURI: DeepMergeLeafURI }>({
+    mergeArrays: false,
+});
 
 export class Space implements SpaceInterface {
     private readonly name: string;
@@ -788,7 +793,7 @@ export class Space implements SpaceInterface {
         // For some reason, the WithFieldMask type seems to apply recursively on array. I think it is a bug in our context.
         const maskedNewData = applyFieldMask(newData, updateMask) as unknown as Partial<SpaceUser>;
 
-        deepmergeInto(userToUpdate, maskedNewData);
+        mergeUserUpdate(userToUpdate, maskedNewData);
 
         // Guarded because this one runs on every position and state update of every user,
         // unlike the add/remove paths.
@@ -853,20 +858,28 @@ export class Space implements SpaceInterface {
     }
 
     private extendSpaceUser(user: SpaceUser): SpaceUserExtended {
-        const extendedUser = {
-            ...user,
-            pictureStore: readable<string | undefined>(undefined, (set) => {
-                CharacterLayerManager.wokaBase64(user.characterTextures)
-                    .then((wokaBase64) => {
-                        set(wokaBase64);
+        const characterTextures = writable(user.characterTextures);
+        const pictureStore = derived<typeof characterTextures, string | undefined>(
+            characterTextures,
+            (textures, set) => {
+                let current = true;
+                set(undefined);
+                CharacterLayerManager.wokaBase64(textures)
+                    .then((picture) => {
+                        if (current) set(picture);
                     })
                     .catch((e) => {
                         Sentry.captureException(e);
                         console.warn("Error while getting woka base64", e);
                     });
-            }),
-
-            //emitter,
+                return () => {
+                    current = false;
+                };
+            },
+        );
+        const extendedUser = {
+            ...user,
+            pictureStore,
             emitPrivateEvent: (message: NonNullable<PrivateSpaceEvent["event"]>) => {
                 if (this._isDestroyed) {
                     console.warn("Space is destroyed, skipping emitPrivateEvent");
@@ -882,6 +895,7 @@ export class Space implements SpaceInterface {
         extendedUser.reactiveUser = new Proxy(
             {
                 spaceUserId: extendedUser.spaceUserId,
+                characterTextures,
                 roomName: extendedUser.roomName,
                 playUri: extendedUser.playUri,
             },
