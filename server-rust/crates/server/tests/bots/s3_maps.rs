@@ -1066,6 +1066,7 @@ async fn tenant_writes_invalidate_only_their_own_room_and_never_list_another_dom
         .put(format!("{maps}/{path}"))
         .bearer_auth("token")
         .header("x-map-storage-host", "A.test:1234")
+        .header("content-type", "application/octet-stream")
         .body(WAM)
         .send()
         .await
@@ -1100,7 +1101,15 @@ async fn copy_uses_literal_keys_and_missing_sources_do_not_invalidate_maps() {
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let source = "world/Résumé + 100% #1 %20 &.txt";
     let path = format!("{maps}/world/R%C3%A9sum%C3%A9%20%2B%20100%25%20%231%20%2520%20%26.txt");
-    http.put(path).bearer_auth("token").body("fixture").send().await.unwrap().error_for_status().unwrap();
+    http.put(path)
+        .bearer_auth("token")
+        .header("content-type", "application/octet-stream")
+        .body("fixture")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     assert_eq!(bucket.lock()[source], b"fixture");
     for (op, from, to, status) in [
         ("copy", source, "copy/a.txt", 201),
