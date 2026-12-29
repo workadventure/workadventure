@@ -100,7 +100,9 @@ pub fn routes() -> Router<AppState> {
         .route("/index.html", get(|| async { Redirect::to("/") }))
         .route("/map", get(auth::map))
         .route("/anonymLogin", post(auth::anonym_login))
+        .route("/anonymLogin/", post(auth::anonym_login))
         .route("/me", get(auth::me))
+        .route("/me/", get(auth::me))
         .route("/woka/list", get(catalog::woka_list))
         .route("/companion/list", get(catalog::companion_list))
         .route("/local-script", get(proxy::local_script));

@@ -3,6 +3,25 @@ use wa_server::config::{Config, Env};
 use wa_server::{AppState, router};
 
 #[tokio::test]
+async fn guest_login_and_profile_accept_trailing_slashes_without_redirects() {
+    let server = start().await;
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let login = client.post(format!("{server}/anonymLogin/")).send().await.unwrap();
+    assert_eq!(login.status(), 200);
+    let guest = login.json::<serde_json::Value>().await.unwrap();
+    let token = guest["authToken"].as_str().unwrap();
+    let profile = client
+        .get(format!("{server}/me/"))
+        .query(&[("token", token), ("playUri", "http://play.test/_/global/maps.test/office.json")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), 200);
+    let user = profile.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(user["userUuid"].as_str().unwrap(), guest["userUuid"].as_str().unwrap());
+}
+
+#[tokio::test]
 async fn the_profile_pages_ask_the_provider_who_the_token_is() {
     // A provider that knows one access token.
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
