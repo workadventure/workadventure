@@ -302,10 +302,11 @@ async fn unpack_files(
             Ok(disk) => disk,
             Err(error) => return (Err(super::mutate::io_failure(error)), vec![]),
         };
+        let root = storage.root.clone();
         let writes = tokio::task::spawn_blocking(move || {
             let _disk = disk;
             let mut paths = HashSet::new();
-            let result = unpack(&dir, files, &template, &mut paths);
+            let result = unpack(&root, &dir, files, &template, &mut paths);
             (result, paths)
         })
         .await;
@@ -325,12 +326,24 @@ async fn unpack_files(
 /// Plan before pruning. An old file can be the parent of a new map, and an old directory
 /// can become a file. Only regular files can supply a WAM retained from the previous upload.
 fn unpack(
+    root: &Path,
     dir: &Path,
     files: Vec<(String, Vec<u8>)>,
     template: &Template,
     changed: &mut HashSet<String>,
 ) -> Result<(), Refusal> {
     let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    // The configured storage root may be a link. Below it, replace only ordinary directories.
+    let mut current = root.to_path_buf();
+    for part in dir.strip_prefix(root).expect("resolved upload directory below storage root") {
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err((StatusCode::CONFLICT, "Unsupported upload directory".into())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(io(error)),
+        }
+    }
     let mut existing = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -723,6 +736,30 @@ mod tests {
         drop(staged);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn archive_replacement_accepts_a_linked_storage_root_but_requires_ordinary_subdirectories() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let maps = temp.path().join("maps");
+        std::fs::create_dir(&maps).unwrap();
+        let root = temp.path().join("storage");
+        symlink(&maps, &root).unwrap();
+        let storage = Storage::new(root);
+        let files = vec![("scene.wam".into(), b"saved".to_vec())];
+        unpack_files(&storage, "world/floor", files, Template::Default(vec![])).await.0.unwrap();
+        symlink("world", maps.join("alias")).unwrap();
+        for directory in ["alias", "alias/floor", "alias/new"] {
+            let files = vec![("scene.wam".into(), b"replacement".to_vec())];
+            let (result, changed) = unpack_files(&storage, directory, files, Template::Default(vec![])).await;
+            assert!(matches!(result, Err((StatusCode::CONFLICT, _))));
+            assert!(changed.is_empty());
+        }
+        assert_eq!(std::fs::read(maps.join("world/floor/scene.wam")).unwrap(), b"saved");
+        assert!(!maps.join("world/new").exists());
     }
 
     #[tokio::test]
