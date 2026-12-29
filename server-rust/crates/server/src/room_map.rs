@@ -1,5 +1,5 @@
 //! The Tiled map of a room, read on the server as the back does (MapFetcher), for the variables it declares.
-//! Same-origin WAM references use storage. External references and standalone maps use HTTP.
+//! References inside the WAM's storage mount use storage. External references and standalone maps use HTTP.
 //! Private addresses require STORE_VARIABLES_FOR_LOCAL_MAPS.
 
 use std::net::IpAddr;
@@ -112,15 +112,18 @@ fn stored_source(
     } else {
         (String::new(), wam)
     };
-    let mut base = match wam_url.and_then(|url| reqwest::Url::parse(url).ok()) {
+    let wam_url = wam_url.and_then(|url| reqwest::Url::parse(url).ok());
+    let mount = wam_url.as_ref().and_then(|url| crate::map_storage::public_mount(config, url));
+    let mut base = match wam_url {
         Some(url) => url.join("/").ok()?,
         None => reqwest::Url::parse("https://storage.invalid/").ok()?,
     };
-    let prefix = crate::map_storage::url_prefix(config, &base)?;
+    let mounted = mount.is_some();
+    let prefix = mount.or_else(|| crate::map_storage::url_prefix(config, &base))?;
     // The physical key is already decoded. Escape its segments before joining the raw reference.
     base.path_segments_mut().ok()?.extend(prefix.split('/').filter(|part| !part.is_empty())).extend(path.split('/'));
     let target = base.join(reference).ok()?;
-    if target.origin() != base.origin() {
+    if target.origin() != base.origin() || (mounted && !crate::map_storage::within_mount(target.path(), &prefix)?) {
         return remote_source(target);
     }
     crate::map_storage::storage_key(&prefix, &tenant, target.path()).map(MapSource::Storage)
@@ -347,6 +350,12 @@ mod tests {
         .unwrap();
         let key = |url| crate::map_storage::wam_key_of_url(&config, url).unwrap();
         let url = "https://team.test/my%20maps/maps/main.wam";
+        assert_eq!(stored_source(&config, &key(url), Some(url), "./a%2Fb.tmj"), None);
+        for reference in ["/my%20maps2/a.tmj", "../../a.tmj?v=1#start"] {
+            let mut expected = reqwest::Url::parse(url).unwrap().join(reference).unwrap();
+            expected.set_fragment(None);
+            assert_eq!(stored_source(&config, &key(url), Some(url), reference), Some(MapSource::Remote(expected)));
+        }
         assert_eq!(key(url), "team.test/maps/main.wam");
         assert_eq!(key("https://team.test/my%20maps2/a.wam"), "team.test/my maps2/a.wam");
         assert_eq!(key("https://other.test/my%20maps/a.wam"), "other.test/my maps/a.wam");

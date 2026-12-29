@@ -630,13 +630,26 @@ pub(crate) fn url_prefix(config: &crate::config::Config, url: &reqwest::Url) -> 
     files::decode(&config.map_storage_prefix)
 }
 
+fn strip_mount<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    path.strip_prefix(prefix).filter(|rest| rest.starts_with('/') || rest.is_empty())
+}
+
+pub(crate) fn within_mount(path: &str, prefix: &str) -> Option<bool> {
+    Some(strip_mount(&files::decode(path)?, prefix).is_some())
+}
+
+pub(crate) fn public_mount(config: &crate::config::Config, url: &reqwest::Url) -> Option<String> {
+    let public = config.public_map_storage_url.as_ref()?;
+    if public.origin() != url.origin() {
+        return None;
+    }
+    let prefix = files::decode(public.path().trim_end_matches('/'))?;
+    within_mount(url.path(), &prefix)?.then_some(prefix)
+}
+
 pub(crate) fn storage_key(prefix: &str, dir: &str, path: &str) -> Option<String> {
     let path = files::decode(path)?;
-    let path = path
-        .strip_prefix(prefix)
-        .filter(|rest| rest.starts_with('/') || rest.is_empty())
-        .unwrap_or(&path)
-        .trim_start_matches('/');
+    let path = strip_mount(&path, prefix).unwrap_or(&path).trim_start_matches('/');
     objects::key(&format!("{dir}{path}")).ok()
 }
 

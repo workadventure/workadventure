@@ -113,27 +113,36 @@ async fn an_external_tiled_map_supplies_variables_only_when_the_network_policy_a
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/Team%20Room.tmj?v=2#start", listener.local_addr().unwrap());
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let url = format!("{origin}/Team%20Room.tmj?v=2#start");
     let provider = tokio::spawn(async move { axum::serve(listener, routes).await });
     let dir = std::env::temp_dir().join(format!("wa-external-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    std::fs::write(dir.join("maps/main.wam"), wa_core::wam::Wam::fresh(&url, b"{}").to_json()).unwrap();
-    for allowed in [false, true] {
-        let (server, _) = start_with(&[
-            ("SECRET_KEY", "test"),
-            ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
-            ("PUBLIC_MAP_STORAGE_URL", "https://maps.test"),
-            ("STORE_VARIABLES_FOR_LOCAL_MAPS", if allowed { "true" } else { "false" }),
-        ])
-        .await;
-        let (client, _) = bot(&server, "https://play.test/~/maps/main.wam", "Alice", 100, 100).await;
-        if allowed {
-            let [variable] = client.joined.variable.as_slice() else { panic!("expected the external map default") };
-            assert_eq!((variable.name.as_str(), variable.value.as_str()), ("door", "false"));
-            assert_eq!(received.try_recv().unwrap(), "/Team%20Room.tmj?v=2");
-        } else {
-            assert!(client.joined.variable.is_empty());
-            assert!(received.try_recv().is_err());
+    let shadow = json!({"layers":[{"type":"objectgroup","objects":[{
+        "name":"wrongDoor", "class":"variable", "properties":[{"name":"default","value":true}]
+    }]}]});
+    std::fs::write(dir.join("Team Room.tmj"), shadow.to_string()).unwrap();
+    let mounted = format!("{origin}/storage/");
+    for (storage, reference) in [("https://maps.test", url.as_str()), (mounted.as_str(), "/Team%20Room.tmj?v=2#start")]
+    {
+        std::fs::write(dir.join("maps/main.wam"), wa_core::wam::Wam::fresh(reference, b"{}").to_json()).unwrap();
+        for allowed in [false, true] {
+            let (server, _) = start_with(&[
+                ("SECRET_KEY", "test"),
+                ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
+                ("PUBLIC_MAP_STORAGE_URL", storage),
+                ("STORE_VARIABLES_FOR_LOCAL_MAPS", if allowed { "true" } else { "false" }),
+            ])
+            .await;
+            let (client, _) = bot(&server, "https://play.test/~/maps/main.wam", "Alice", 100, 100).await;
+            if allowed {
+                let [variable] = client.joined.variable.as_slice() else { panic!("expected the external map default") };
+                assert_eq!((variable.name.as_str(), variable.value.as_str()), ("door", "false"));
+                assert_eq!(received.try_recv().unwrap(), "/Team%20Room.tmj?v=2");
+            } else {
+                assert!(client.joined.variable.is_empty());
+                assert!(received.try_recv().is_err());
+            }
         }
     }
     provider.abort();
