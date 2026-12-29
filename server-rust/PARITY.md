@@ -609,6 +609,20 @@ a distance check for former followers. In `a_departing_leader_ends_distant_audio
 three WebSocket clients share a bubble. The two distant clients receive requests to leave
 the same audio space after the leader disconnects, without moving again.
 
+Both servers ignore duplicate follow confirmations. During a handoff the former
+leader receives a cancellation for each follower they lose. The switching player
+keeps the new leader even if a cancellation for the previous leader arrives late.
+`a_late_follow_abort_cannot_undo_a_leader_switch` checks the message sequence over
+three WebSocket connections. `back/tests/GameRoom.test.ts` covers switches within
+and across groups, cancellation by either player, and leader departure. A pair
+that still fits around its new center becomes visible again. A leader whose only
+follower is silent cannot form a one-person bubble.
+
+The shared client dismisses an unanswered follow request when either player
+leaves the bubble. A confirmed follow survives a temporary loss of proximity.
+`play/tests/front/Phaser/Game/FollowManager.test.ts` exercises both cases and
+checks that the leader controls remain visible while another follower stays.
+
 Both servers charge a request only if the recipient has a tab in the room other than
 the sending tab. The user list and direct chat offer invitations in the current room
 and share the client's sending limit. The client counts attempts locally, so a departure
