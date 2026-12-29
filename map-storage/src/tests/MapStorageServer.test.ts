@@ -349,6 +349,7 @@ describe("MapStorageServer entity edit permissions", () => {
         const link = (file: string) => `https://play.test/private/files/${file}`;
         const openFile = (id: string, name: string, url: string) => ({ ...document, id, name, link: url });
         const secret = openFile("secret", "minutes.pdf", link("minutes-secret.pdf"));
+        const budget = openFile("budget", "board budget.pdf", link("board%20budget-budget.pdf"));
         const plans = openFile("vault", "plans.pdf", link("plans-vault.pdf"));
         const rules = openFile("shared", "rules.pdf", link("rules-shared.pdf"));
         const gong = { id: "gong", type: "playAudio", audioName: "gong.mp3", audioLink: "" } as const;
@@ -396,7 +397,7 @@ describe("MapStorageServer entity edit permissions", () => {
                 writeTags: [],
             };
             wam.areas.push(
-                { ...board, id: "board", properties: [secret, gong, rights] },
+                { ...board, id: "board", properties: [secret, budget, gong, rights] },
                 { ...board, id: "lobby", properties: [document, { ...rules, id: "rules" }] },
             );
             wam.entities.inside.properties = [openFile("mine", "notes.pdf", link("notes-mine.pdf"))];
@@ -416,6 +417,14 @@ describe("MapStorageServer entity edit permissions", () => {
             ["a copy of a restricted document", place(openFile("new", "minutes.pdf", secret.link))],
             ["a restricted document on an existing entity", attach(openFile("new", "minutes.pdf", secret.link))],
             ["a changed link", attach(openFile("mine", "notes.pdf", secret.link))],
+            [
+                "a restricted document whose link spells a space as a plus",
+                place({ ...budget, link: link("board+budget-budget.pdf") }),
+            ],
+            [
+                "a restricted document under another name, its space spelled as a plus",
+                attach(openFile("new", "x.pdf", link("board+budget-budget.pdf"))),
+            ],
             ["a copy of another map's document", place(openFile("new", "plans.pdf", plans.link))],
             ["another map's document under the same property", place(plans)],
             ["another map's document under another name", place(openFile("new", "holiday.pdf", plans.link))],
