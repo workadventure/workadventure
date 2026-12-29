@@ -38,7 +38,8 @@ async fn admin(
             "status": "ok", "email": null, "userUuid": user,
             "tags": if room == Some(STAGE) { ["admin"] } else { ["member"] },
             "visitCardUrl": null, "isCharacterTexturesValid": true, "characterTextures": [],
-            "isCompanionTextureValid": true, "world": "acme", "userRoomToken": "", "canEdit": false
+            "isCompanionTextureValid": true, "world": "acme", "userRoomToken": "", "canEdit": false,
+            "canRecord": true
         }),
         "/api/map" => json!({"group":"acme","mapUrl":"http://maps.test/m.json"}),
         "/api/room/sameWorld" => {
@@ -1714,6 +1715,156 @@ async fn a_recorded_world_invites_the_first_publisher_with_only_a_bucket_configu
     let join = crate::signaling::join(&invite.server_url, &invite.token).await;
     assert_eq!(join.room.unwrap().name, format!("acme.{name}"));
     assert_eq!(join.participant.unwrap().identity, alice.space_user_id());
+}
+
+/// The first credentials lookup has failed. Alice is alone, so only her recording can need LiveKit.
+struct RecoveringRecording {
+    state: AppState,
+    alice: Bot,
+    inbox: Inbox,
+    lookups: tokio::sync::mpsc::UnboundedReceiver<()>,
+    release: std::sync::Arc<tokio::sync::Semaphore>,
+    egresses: tokio::sync::mpsc::UnboundedReceiver<()>,
+}
+
+async fn recording_after_a_failed_lookup(recovers: bool) -> RecoveringRecording {
+    use crate::harness::MEDIA;
+    use axum::routing::post;
+    use prost::Message;
+    use tokio::sync::{Semaphore, mpsc};
+
+    let (egress, egresses) = mpsc::unbounded_channel();
+    let livekit = Router::new()
+        .route("/twirp/livekit.RoomService/ListRooms", post(|| async { Vec::<u8>::new() }))
+        .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() }))
+        .route(
+            "/twirp/livekit.Egress/StartRoomCompositeEgress",
+            post(move || {
+                egress.send(()).unwrap();
+                async {
+                    livekit_protocol::EgressInfo { egress_id: "EG_1".into(), ..Default::default() }.encode_to_vec()
+                }
+            }),
+        );
+    let host = serve(livekit).await;
+    let (lookup, mut lookups) = mpsc::unbounded_channel();
+    // The lookup of the join passes. The others wait for the test.
+    let release = std::sync::Arc::new(Semaphore::new(1));
+    let gate = release.clone();
+    let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let credentials = get(move || {
+        lookup.send(()).unwrap();
+        let (gate, host) = (gate.clone(), host.clone());
+        let failed = first.swap(false, std::sync::atomic::Ordering::SeqCst) || !recovers;
+        async move {
+            gate.acquire().await.unwrap().forget();
+            if failed {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            Ok(Json(json!({
+                "livekitHost": host, "livekitApiKey": "devkey", "livekitApiSecret": "secret", "maxUsersForWebrtc": 4
+            })))
+        }
+    });
+    let vars = [("SECRET_KEY", "test"), ("PLAY_URL", "http://play.test"), ("LIVEKIT_RECORDING_S3_BUCKET", "rec")];
+    let config = Config::load(Env::new(vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect())).unwrap();
+    let state = livekit_state(credentials, config).await;
+    let endpoint = serve(router(state.clone())).await;
+    let (mut alice, mut inbox) = bot(&endpoint, LOBBY, "Alice", 50, 50).await;
+    let id = alice.join_space("board", &MEDIA).await.unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(id)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    tokio::time::timeout(WAIT, lookups.recv()).await.unwrap().unwrap();
+    RecoveringRecording { state, alice, inbox, lookups, release, egresses }
+}
+
+fn recording(query: pb::space_state_query::Query) -> Q {
+    crate::harness::state_query("board", query)
+}
+
+#[tokio::test]
+async fn a_recording_starts_once_the_admin_recovers_from_a_failed_credentials_lookup() {
+    use pb::space_state_query::Query::StartRecording;
+
+    let mut test = recording_after_a_failed_lookup(true).await;
+    test.release.add_permits(1);
+    let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+    let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
+    assert!(matches!(result, Answer::SpaceStateAnswer(_)), "{result:?}");
+    assert!(test.egresses.try_recv().is_ok());
+    assert!(test.lookups.try_recv().is_ok());
+    assert!(test.lookups.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_recording_is_refused_once_when_the_credentials_lookup_fails_again() {
+    use pb::space_state_query::Query::StartRecording;
+
+    let mut test = recording_after_a_failed_lookup(false).await;
+    for _ in 0..2 {
+        test.release.add_permits(1);
+        let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+        let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
+        assert!(
+            matches!(result, Answer::Error(ref e) if e.message.contains("Failed to start recording")),
+            "{result:?}"
+        );
+        // Each request asks the Admin once, as in RecordingManager.
+        assert!(test.lookups.try_recv().is_ok());
+        assert!(test.lookups.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn recording_queries_keep_their_order_while_credentials_are_loading() {
+    use pb::space_state_query::Query::{RaiseHand, StartRecording, StopRecording};
+
+    let mut test = recording_after_a_failed_lookup(true).await;
+    let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+    tokio::time::timeout(WAIT, test.lookups.recv()).await.unwrap().unwrap();
+    let stop = test.alice.query(recording(StopRecording(Default::default()))).await.unwrap();
+    // The rest of the space does not wait for the Admin.
+    let fence = test.alice.query(recording(RaiseHand(pb::RaiseHandQuery { raised: true }))).await.unwrap();
+    assert!(matches!(test.inbox.expect(WAIT, answer_to(fence)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    for id in [start, stop] {
+        assert!(test.inbox.seen().iter().find_map(answer_to(id)).is_none());
+    }
+    test.release.add_permits(1);
+    for id in [start, stop] {
+        let result = test.inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        assert!(matches!(result, Answer::SpaceStateAnswer(_)), "{result:?}");
+    }
+    assert!(test.egresses.try_recv().is_ok());
+}
+
+#[tokio::test]
+async fn a_recorder_who_leaves_while_credentials_are_loading_gets_an_answer_and_no_recording() {
+    use pb::space_state_query::Query::StartRecording;
+
+    let mut test = recording_after_a_failed_lookup(true).await;
+    let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+    tokio::time::timeout(WAIT, test.lookups.recv()).await.unwrap().unwrap();
+    let leave = Q::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "board".into() });
+    let left = test.alice.query(leave).await.unwrap();
+    assert!(matches!(test.inbox.expect(WAIT, answer_to(left)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+    test.release.add_permits(1);
+    let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
+    assert!(matches!(result, Answer::Error(_)), "{result:?}");
+    assert!(test.egresses.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn closing_a_space_answers_a_recording_that_waits_for_credentials() {
+    use pb::space_state_query::Query::StartRecording;
+
+    let mut test = recording_after_a_failed_lookup(true).await;
+    let start = test.alice.query(recording(StartRecording(Default::default()))).await.unwrap();
+    tokio::time::timeout(WAIT, test.lookups.recv()).await.unwrap().unwrap();
+    let (reply, closed) = tokio::sync::oneshot::channel();
+    let space = test.state.spaces.get("acme.board").unwrap();
+    space.send(wa_server::space_actor::SpaceCmd::CloseConnection(reply)).await.unwrap();
+    let result = test.inbox.expect(WAIT, answer_to(start)).await.unwrap();
+    assert!(matches!(result, Answer::Error(ref e) if e.message.contains("Space closed")), "{result:?}");
+    closed.await.unwrap();
 }
 
 async fn check_livekit_recovery(host: String, cpu_limited: bool) {

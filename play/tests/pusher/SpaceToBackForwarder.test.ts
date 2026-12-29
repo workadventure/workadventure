@@ -1,4 +1,4 @@
-import type { SubMessage } from "@workadventure/messages";
+import type { PrivateSpaceEvent, PusherToBackSpaceMessage, SubMessage } from "@workadventure/messages";
 import { FilterType, SpaceUser } from "@workadventure/messages";
 import { describe, it, vi, expect } from "vitest";
 import { mock } from "vitest-mock-extended";
@@ -250,6 +250,99 @@ describe("SpaceToBackForwarder", () => {
             await flushPromises();
 
             expect(mockNotifyMeFunction).not.toHaveBeenCalled();
+        });
+
+        it("removes the user from the back when the join timed out, before a new attempt", async () => {
+            const sent: PusherToBackSpaceMessage["message"][] = [];
+            const connection = mock<BackSpaceConnection>({
+                closed: false,
+                write: vi.fn().mockImplementation(({ message }: PusherToBackSpaceMessage) => {
+                    sent.push(message);
+                    return true;
+                }),
+            });
+            const space = new Space(
+                "world.hall",
+                "hall",
+                eventProcessor,
+                FilterType.ALL_USERS,
+                vi.fn(),
+                mock<SpaceConnectionInterface>({
+                    getSpaceStreamToBackPromise: vi.fn().mockResolvedValue(connection),
+                }),
+                "world",
+            );
+            space.initSpace();
+            const client = (id: string) => {
+                const data = { name: id, spaceUserId: id, spaces: new Set<string>() };
+                return mock<PusherWebSocket>({ getUserData: vi.fn().mockReturnValue(data) });
+            };
+            const queries = () =>
+                sent.flatMap((message): { id: number; add?: string; remove?: string }[] => {
+                    const query = message?.$case === "spaceQueryMessage" ? message.spaceQueryMessage : undefined;
+                    switch (query?.query?.$case) {
+                        case "addSpaceUserQuery":
+                            return [{ id: query.id, add: query.query.addSpaceUserQuery.user?.spaceUserId }];
+                        case "removeSpaceUserQuery":
+                            return [{ id: query.id, remove: query.query.removeSpaceUserQuery.spaceUserId }];
+                        default:
+                            return [];
+                    }
+                });
+            const accept = (spaceUserId: string) =>
+                space.query.receiveAnswer(queries().at(-1)?.id ?? -1, {
+                    $case: "addSpaceUserAnswer",
+                    addSpaceUserAnswer: { spaceName: space.name, spaceUserId },
+                });
+
+            // Another member keeps the space registered on this pusher.
+            const other = space.forwarder.registerUser(client("bob"), FilterType.ALL_USERS);
+            await flushPromises();
+            accept("bob");
+            await other;
+
+            const timeout = new AbortController();
+            const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+            try {
+                const alice = client("alice");
+                const late = space.forwarder.registerUser(alice, FilterType.ALL_USERS);
+                await flushPromises();
+                timeout.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+                await expect(late).rejects.toThrow("timeout");
+
+                const retry = space.forwarder.registerUser(alice, FilterType.ALL_USERS);
+                await flushPromises();
+                accept("alice");
+                await retry;
+            } finally {
+                timeoutSpy.mockRestore();
+            }
+            expect(queries().map(({ id, ...query }) => query)).toEqual([
+                { add: "bob" },
+                { add: "alice" },
+                { remove: "alice" },
+                { add: "alice" },
+            ]);
+        });
+
+        it("does not remove a user whose join was refused by the back", async () => {
+            const send = vi.fn().mockRejectedValue(new Error("Error received from the back: refused"));
+            const space = {
+                name: "test",
+                _localConnectedUser: new Map<string, PusherWebSocket>(),
+                _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>(),
+                _localWatchers: new Set<string>(),
+                isEmpty: () => false,
+                query: mock<Query>({ send }),
+            } as unknown as Space;
+            const client = mock<PusherWebSocket>({
+                getUserData: vi
+                    .fn()
+                    .mockReturnValue({ name: "alice", spaceUserId: "alice", spaces: new Set<string>() }),
+            });
+            const forwarder = new SpaceToBackForwarder(space, eventProcessor);
+            await expect(forwarder.registerUser(client, FilterType.ALL_USERS)).rejects.toThrow("refused");
+            expect(send).toHaveBeenCalledOnce();
         });
     });
 
@@ -865,6 +958,69 @@ describe("SpaceToBackForwarder", () => {
             const { send, forwardSpy } = kickOffUser(["admin"]);
             send();
             expect(forwardSpy).toHaveBeenCalledOnce();
+        });
+
+        const forwarded = (event: NonNullable<PrivateSpaceEvent["event"]>) => {
+            const space = {
+                name: "test",
+                users: new Map([["foo_1", { spaceUserId: "foo_1", name: "Foo", characterTextures: [] }]]),
+            } as unknown as Space;
+            const forwarder = new SpaceToBackForwarder(space, eventProcessor);
+            const forward = vi.spyOn(forwarder, "forwardMessageToSpaceBack").mockImplementation(() => {});
+            forwarder.sendPrivateEvent({ spaceName: "test", receiverUserId: "foo_2", spaceEvent: { event } }, {
+                spaceUserId: "foo_1",
+            } as SocketData);
+            return forward.mock.calls.length === 1;
+        };
+        const signal = { signal: "{}", connectionId: "c1" };
+
+        it.each<NonNullable<PrivateSpaceEvent["event"]>>([
+            { $case: "webRtcSignal", webRtcSignal: signal },
+            { $case: "webRtcScreenSharingSignal", webRtcScreenSharingSignal: signal },
+            { $case: "muteAudio", muteAudio: { force: false } },
+            { $case: "muteVideo", muteVideo: { force: false } },
+            { $case: "blockUserMessage", blockUserMessage: {} },
+            { $case: "unblockUserMessage", unblockUserMessage: {} },
+            {
+                $case: "proximityFileTransferOffer",
+                proximityFileTransferOffer: {
+                    transferId: "t",
+                    fileName: "a.png",
+                    mimeType: "image/png",
+                    size: 1,
+                    characterTextures: [],
+                },
+            },
+            { $case: "proximityFileTransferSignal", proximityFileTransferSignal: { transferId: "t", ...signal } },
+            { $case: "proximityFileTransferDecline", proximityFileTransferDecline: { transferId: "t" } },
+        ])("forwards $$case, which the front emits", (event) => {
+            expect(forwarded(event)).toBe(true);
+        });
+
+        it.each<NonNullable<PrivateSpaceEvent["event"]>>([
+            {
+                $case: "webRtcStartMessage",
+                webRtcStartMessage: { userId: "foo_1", initiator: true, connectionId: "c1" },
+            },
+            { $case: "webRtcDisconnectMessage", webRtcDisconnectMessage: { userId: "foo_1" } },
+            { $case: "communicationStrategyMessage", communicationStrategyMessage: { strategy: "LIVEKIT" } },
+            { $case: "switchMessage", switchMessage: { strategy: "LIVEKIT" } },
+            { $case: "finalizeSwitchMessage", finalizeSwitchMessage: { strategy: "WEBRTC" } },
+            {
+                $case: "livekitInvitationMessage",
+                livekitInvitationMessage: { token: "t", serverUrl: "wss://media.invalid" },
+            },
+            { $case: "livekitDisconnectMessage", livekitDisconnectMessage: {} },
+            { $case: "addSpaceUserMessage", addSpaceUserMessage: { spaceName: "test", user: undefined } },
+            {
+                $case: "updateSpaceUserMessage",
+                updateSpaceUserMessage: { spaceName: "test", user: undefined, updateMask: [] },
+            },
+            { $case: "removeSpaceUserMessage", removeSpaceUserMessage: { spaceName: "test", spaceUserId: "foo_2" } },
+            { $case: "meetingConnectionRestartMessage", meetingConnectionRestartMessage: {} },
+            { $case: "recordingUnexpectedlyStoppedMessage", recordingUnexpectedlyStoppedMessage: {} },
+        ])("does not forward $$case, which only the server sends", (event) => {
+            expect(forwarded(event)).toBe(false);
         });
     });
 });

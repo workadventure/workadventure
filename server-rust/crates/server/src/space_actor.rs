@@ -240,6 +240,11 @@ impl AwaitingCredentials {
         }
     }
 
+    /// Whether a recording waits for the credentials. A later stop must not overtake it.
+    fn holds_recording(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
     fn finish(
         self,
         result: Result<Result<crate::admin_types::LivekitCredentials, String>, tokio::task::JoinError>,
@@ -262,6 +267,20 @@ impl AwaitingCredentials {
         }
         media_config.livekit = media.livekit.is_some();
         (self.queued, world_records)
+    }
+}
+
+/// Answers the queries that waited for credentials that did not come.
+fn refuse_queries(queued: VecDeque<SpaceCmd>, reason: &str) {
+    for cmd in queued {
+        if let SpaceCmd::Relayed { session, command, .. } = cmd
+            && let SpaceCmd::StateQuery { query_id, .. } = *command
+        {
+            session.push(wire::answer_error(
+                query_id,
+                format!("Error received from the back: Error while handling query : {reason}}}"),
+            ));
+        }
     }
 }
 
@@ -588,6 +607,9 @@ async fn run(
                         if media_config.livekit {
                             active.configure_media(media_config, Box::new(SystemClock));
                             active.evaluate(&mut Out { name: &local_name, sessions: &sessions, media: &mut media });
+                            backlog = queued;
+                        } else {
+                            refuse_queries(queued, "Failed to start recording");
                         }
                     } else {
                         backlog = queued;
@@ -819,13 +841,42 @@ async fn run(
                 delta,
                 &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
-            SpaceCmd::StateQuery { session, id, query_id, query, mut cancelled, recording_guard: _guard } => {
+            SpaceCmd::StateQuery { session, id, query_id, query, mut cancelled, recording_guard } => {
                 use pb::space_state_query::Query as Q;
                 // The query can be cancelled while waiting for the join's credentials.
                 // Once it starts, recording and other state changes must finish.
                 if cancelled.try_recv().is_ok() {
                     session.push(wire::answer_error(query_id, "Client abort message received"));
                     continue;
+                }
+                // As in RecordingManager, a recording asks the Admin again when the space has no LiveKit yet.
+                if let Some(admin) = admin_livekit.as_ref().filter(|_| media.livekit.is_none()) {
+                    let waits = match &query {
+                        Some(Q::StartRecording(_)) => space.comm() == wa_core::space::Comm::WebRtc,
+                        Some(Q::StopRecording(_)) => {
+                            lifetime.credentials.as_ref().is_some_and(AwaitingCredentials::holds_recording)
+                        }
+                        _ => false,
+                    };
+                    if waits && let Some(user) = space.member(&id) {
+                        // Relayed: the answer can come after this participation ended.
+                        let command = SpaceCmd::StateQuery {
+                            session: session.clone(),
+                            id: id.clone(),
+                            query_id,
+                            query,
+                            cancelled,
+                            recording_guard,
+                        };
+                        lifetime
+                            .credentials
+                            .get_or_insert_with(|| {
+                                AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), None)
+                            })
+                            .queued
+                            .push_back(SpaceCmd::Relayed { session, id, command: Box::new(command) });
+                        continue;
+                    }
                 }
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 let ok = |session: &dyn Recipient| {
@@ -995,8 +1046,31 @@ async fn run(
                     Some(P::MuteAudio(m)) => m.force = moderator,
                     Some(P::MuteVideo(m)) => m.force = moderator,
                     Some(P::KickOffUser(_)) if !moderator => continue,
-                    None => continue,
-                    _ => {}
+                    Some(
+                        P::KickOffUser(_)
+                        | P::WebRtcSignal(_)
+                        | P::WebRtcScreenSharingSignal(_)
+                        | P::BlockUserMessage(_)
+                        | P::UnblockUserMessage(_)
+                        | P::ProximityFileTransferSignal(_)
+                        | P::ProximityFileTransferDecline(_),
+                    ) => {}
+                    // Only the server emits these, through SpaceSink. A member cannot send them to another one.
+                    Some(
+                        P::WebRtcStartMessage(_)
+                        | P::WebRtcDisconnectMessage(_)
+                        | P::CommunicationStrategyMessage(_)
+                        | P::SwitchMessage(_)
+                        | P::FinalizeSwitchMessage(_)
+                        | P::LivekitInvitationMessage(_)
+                        | P::LivekitDisconnectMessage(_)
+                        | P::AddSpaceUserMessage(_)
+                        | P::UpdateSpaceUserMessage(_)
+                        | P::RemoveSpaceUserMessage(_)
+                        | P::MeetingConnectionRestartMessage(_)
+                        | P::RecordingUnexpectedlyStoppedMessage(_),
+                    )
+                    | None => continue,
                 }
                 if !space.is_member(&receiver) {
                     continue;
@@ -1032,6 +1106,7 @@ async fn run(
     if let Some(awaiting) = lifetime.credentials.take() {
         awaiting.task.abort();
         let _ = awaiting.task.await;
+        refuse_queries(awaiting.queued, "Space closed");
     }
     if close_reply.is_some() {
         let frame = wire::sub(pb::sub_message::Message::SpaceDestroyedMessage(pb::SpaceDestroyedMessage {
