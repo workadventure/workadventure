@@ -738,6 +738,29 @@ did not start a recording or exercise the WorkAdventure iframe end to end.
 meetings. Each mounted Jitsi or BBB component holds local capture paused
 until its own cleanup runs. Repeated cleanup cannot release another meeting.
 
+The embedded run used Rust at `2bfa1455a` and Play at `971947235`. Two
+Chromium contexts signed in through Play and walked into the BBB area on
+`maps/tests/BBB/bbb.json` and a copy with `bbbMeetingAdminTag=speaker`.
+The two rooms shared a meeting. Both assigned local user ID 2 in the
+regression test. Sending that number to BBB previously produced one external
+ID for two participants. Rust now assigns an opaque UUID on first BBB use
+and keeps it for the lifetime of the session. A separate WebSocket test
+resumed the session with the last received nonce and confirmed the ID stayed
+the same. A new session gets a new ID.
+
+BBB reported one meeting, two distinct external IDs, a moderator and a viewer.
+Only the moderator saw Start recording. The personal join link stayed out of
+both Play tabs and each tab offered only the close button. Incoming and
+outgoing audio and video bytes increased in both frames over four seconds
+with synthetic devices. Both tabs closed and removed their iframes.
+
+The cross-site fixture initially received HTTP 401 from BBB's REST API.
+The provider set a Secure, HttpOnly cookie without SameSite. Configuring the
+isolated HTTPS proxy to add `SameSite=None` to the provider cookie allowed
+Chromium to join. This requires a provider deployment compatible with the
+browser's cookie policy. The test did not cover browsers that block all
+third-party cookies or a private Admin tenant.
+
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
 complete Unicode scalar. Stroke widths must fit the schema after conversion from protobuf to JSON.
 The space tests cover both boundaries.
@@ -1176,7 +1199,7 @@ A backward clock adjustment cannot produce a negative duration.
 | LiveKit (`LIVEKIT_HOST`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MAX_USERS_FOR_WEBRTC`, `LIVEKIT_SWITCH_ON_CPU_LIMITATION`) | bascule WebRTC → LiveKit au-delà du seuil (immédiate), retour après 20 s (relancé à chaque changement), finalisation 5 s ; room name hashed above 250 UTF-16 code units or 256 UTF-8 bytes ; jeton (identité spaceUserId, métadonnées) ; invitations, `switchMessage`, `finalizeSwitchMessage`, `livekitDisconnectMessage` ; salle ouverte avec le premier publieur, fermée avec le dernier | `validé` | livekit 5/5, screensharing (reprise après coupure LiveKit), map_editor_livekit ; tests de scénario `a_fifth_user_moves…`, `a_recording_or_a_slow_computer…`, `a_livekit_room_opens…` | A24 tested with a loopback Admin in `spaces` ; écart : la salle de l'ancienne stratégie est supprimée à la finalisation (le back la laisse au délai de LiveKit) | parcours SaaS |
 | Enregistrement (`LIVEKIT_RECORDING_S3_*`) | `startRecording`/`stopRecording` (`canRecord`), egress composite vers S3, webhook signé, état `recording` du space, `recordingUnexpectedlyStoppedMessage`, liste/vignettes/URL signées/suppression, événement `/api/recordings/events` | `partiel` | `recording` 6/6 ; tests `a_recording_moves_to_livekit…`, `a_recording_cannot_start…` | A23 tested after space teardown with a signed fixture and a loopback Admin. Orphaned credentials expire after one hour in memory. | parcours SaaS |
 | Matrix (`MATRIX_*`) | session admin (jeton en Redis, verrou, renouvellement sur 401 / `M_UNKNOWN_TOKEN`, limite de débit levée), salles des zones, invitations, modérateurs, hooks `resourceUrl` de map-storage (`modifyServerData` dans l'écho), SSO | `validé` | specs Matrix ci-dessus | Setup honors `retry_after_ms`, then numeric `Retry-After` seconds, then linear backoff. A loopback Synapse test verifies the ten-attempt limit. Redis token invalidation uses atomic compare-and-delete. | — |
-| Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket clients, Jitsi Prosody admission, BBB moderator and viewer controls, bidirectional browser audio and video over Jitsi Videobridge and BBB LiveKit | Full embedded browser flow with a tenant provider. |
+| Jitsi / BBB | Tenant settings, signed tokens and role-specific join links | `partiel` | WebSocket clients, Jitsi Prosody admission, BBB moderator and viewer controls, bidirectional browser audio and video over Jitsi Videobridge and BBB LiveKit | Embedded BBB verified with local maps. Private tenant configuration remains unverified. |
 | Analytics admin (A22) | file bornée, lots, reprises, 422 découpé événement par événement, vidage à l'arrêt (`DRAIN_TIMEOUT_MS`) ; événements du front (catalogue de 185 noms, source vérifiée), intervalles (`timed_event.open/close`, `user.connected/disconnected`), `media.video_quality.sample`, réunions (`meeting.participation.ended`, `meeting.ended`) | `partiel` (contrat du batch vidéo validé) | `analytics_reach_the_admin…`, `a_bubble_opens_with_two…`, `a_megaphone_counts_speakers…` ; `video_quality_analytics_reaches_admin_with_full_batch_and_deterministic_ids` vérifie l'enveloppe complète et les IDs ; client property rules generated from the shared catalog, pending live SaaS verification ; independent backend and pusher queues verified by `meeting_batches_drain_independently_of_the_pusher_capability`. Only the pusher requires the v1 capability. The backend uses `back:<host>` and its own limits. Both drains wait for in-flight requests under one shutdown deadline | parcours SaaS |
 | Réglage et taille de capture des vidéos envoyées (`qualitySetting`, `captureWidth`/`captureHeight` sur `media.video_quality.sample`, sortie seulement ; taille au-delà de 65535 écartée ; réglage inconnu écarté) ; `media.codec.probed` (catalogue régénéré) | front `3cad972f14` (#6944), `58b75bb60f` (#6946) ; AnalyticsEventsQueue.ts | porté | `video_sample` : test `a_senders_setup_is_reported_only_on_its_outbound_samples` (analytics.rs) ; catalogue régénéré depuis `AnalyticsEventCatalog.ts` (`analytics-catalog.json`, 185 noms) | — | — |
 | Télémétrie (`OBSERVABILITY_*`), PostHog, Sentry et cible OTLP | panics ; réponses HTTP 5xx capturées par statut ; rapport détaillé via `ApiError` ; sanitisation, déduplication, transports, flush 20/10 s et résolution OTLP | `partiel` | `http_errors_and_unhandled_panics_reach_telemetry_without_changing_responses` vérifie réponses typed et 5xx brutes sans modifier statut/corps, ainsi que sinks, déduplication et flush. `admin_failures_reach_sentry_without_credentials_or_tenant_details` exercises the production router. Invalid tokens, failed catalog requests and invalid catalog schemas have distinct reports. Missing credentials stay silent. Hostname challenges distinguish interrupted requests, upstream HTTP status and invalid responses without reporting the hostname, challenge path or response body. The client still receives HTTP 526. Other untyped 5xx responses retain the generic fallback. Sentry utilise l'enveloppe directe `reqwest` ; OTLP exporte activement les logs par HTTP vers la cible configurée, avec clé Bearer facultative | propager les erreurs sources dans `ApiError` quand les handlers seront migrés |
