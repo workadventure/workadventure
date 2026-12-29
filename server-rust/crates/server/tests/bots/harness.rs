@@ -325,8 +325,12 @@ pub(crate) async fn fake_admin() -> (String, std::sync::Arc<parking_lot::Mutex<V
         )
         .route(
             "/api/map",
-            axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"group": "acme", "mapUrl": "http://maps.test/m.json"}))
+            axum::routing::get(|RawQuery(q): RawQuery| async move {
+                axum::Json(if q.unwrap_or_default().contains("area.wam") {
+                    serde_json::json!({"group": "acme", "wamUrl": "http://maps.test/area.wam"})
+                } else {
+                    serde_json::json!({"group": "acme", "mapUrl": "http://maps.test/m.json"})
+                })
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
