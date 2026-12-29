@@ -1511,3 +1511,53 @@ async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
     second.send(request()).await.unwrap();
     invites.expect(WAIT, received).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_stored_room_admits_nobody_until_its_wam_can_be_read() {
+    let dir = std::env::temp_dir().join(format!("wa-unreadable-wam-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    let tmj = serde_json::json!({"layers":[{"type":"objectgroup","objects":[{
+        "name":"locked", "class":"variable",
+        "properties":[{"name":"default","value":1},{"name":"writableBy","value":"admin"}]
+    }]}]});
+    std::fs::write(dir.join("maps/v.tmj"), tmj.to_string()).unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./v.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    let room = "http://play.test/~/maps/v.wam";
+    // Another handle, such as an admin socket, can keep the refused room registered.
+    for held in [false, true] {
+        std::fs::write(dir.join("maps/v.wam"), "{").unwrap();
+        let (server, _, state) =
+            start_state(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", dir.to_str().unwrap())]).await;
+        let _holder = held.then(|| wa_server::room_actor::get_or_spawn(&state, room));
+        let connect = || {
+            wa_bot::Bot::connect(wa_bot::Options {
+                server: server.clone(),
+                room_url: room.into(),
+                name: "Alice".into(),
+                x: 100,
+                y: 100,
+                viewport: SCREEN,
+                availability: 1,
+                token: None,
+                tab_id: None,
+                connection_id: None,
+            })
+        };
+        let refused = tokio::time::timeout(WAIT, connect()).await.unwrap();
+        assert!(refused.is_err(), "a player entered a room whose WAM could not be read (held: {held})");
+        std::fs::write(dir.join("maps/v.wam"), wam).unwrap();
+        let (alice, _stream) = tokio::time::timeout(WAIT, async {
+            loop {
+                if let Ok(joined) = connect().await {
+                    break joined;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the repaired room must open");
+        let [locked] = alice.joined.variable.as_slice() else { panic!("expected the declared variable") };
+        assert_eq!((locked.name.as_str(), locked.value.as_str()), ("locked", "1"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
