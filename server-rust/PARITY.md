@@ -823,6 +823,18 @@ another join with `SpaceDestroyedMessage` on unexpected stream loss.
 LiveKit, analytics and pending recording callbacks depend on the lifetime
 of the owning process. Mixed versions of this private protocol are untested.
 
+Run `server-rust/tools/check-replica-media.sh` from the repository root on
+a Linux Docker host with the workspace npm dependencies installed. It uses
+`server-rust/target/debug/workadventure-server` by default. Pass an absolute
+path to a different Linux binary as the first argument.
+
+Two clients enter rooms on separate replicas and join the same space.
+Each Chromium context publishes a synthetic camera and microphone using
+the invitation from its own WebSocket. The check requires increasing inbound
+audio bytes, video bytes and decoded frames for the opposite space user.
+The isolated Docker network exercises DNS discovery and LiveKit delivery.
+Kubernetes ingress and the WorkAdventure UI need separate checks.
+
 ### Announcements across replicas
 
 Set a distinct `SERVER_ANNOUNCEMENT_TOKEN` on all peers to enable
