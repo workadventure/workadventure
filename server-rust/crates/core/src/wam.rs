@@ -183,6 +183,13 @@ fn first_property<'a>(properties: &'a [Value], kind: &str) -> Option<&'a Value> 
     properties.iter().find(|p| p["type"] == kind)
 }
 
+/// AreaPermissions.isUserHasAreaAccess: either kind of tag opens a restricted area, and map editors enter them all.
+fn may_enter(area: &Value, tags: &[String], can_edit: bool) -> bool {
+    let Some(rights) = first_property(props(area), "restrictedRightsPropertyData") else { return true };
+    let mut allowed = ["writeTags", "readTags"].iter().filter_map(|kind| rights[*kind].as_array()).flatten().peekable();
+    can_edit || allowed.peek().is_none() || allowed.any(|tag| tags.iter().any(|own| tag == own))
+}
+
 /// An empty rights property leaves uploads to the personal desk owner. Read-only tags still restrict uploads.
 fn tag_write_access(area: &Value, editor: Editor<'_>) -> Option<bool> {
     let rights = first_property(props(area), "restrictedRightsPropertyData")?;
@@ -482,6 +489,16 @@ impl Wam {
                 (slugify_jitsi_room_name(room, room_url).trim() == space_name).then(|| tag.to_owned())
             })
             .next()
+    }
+
+    /// Whether an area that this user may enter holds the Matrix room `room`.
+    pub fn opens_chat_room(&self, room: &str, tags: &[String], can_edit: bool) -> bool {
+        self.areas().iter().any(|area| {
+            let holds_room = props(area)
+                .iter()
+                .any(|p| p["type"] == "matrixRoomPropertyData" && p["serverData"]["matrixRoomId"] == room);
+            holds_room && may_enter(area, tags, can_edit)
+        })
     }
 
     /// Applies an editor command, with map-storage's rights. A refused or invalid command changes nothing.

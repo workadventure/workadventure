@@ -209,6 +209,12 @@ pub enum RoomCmd {
         space: String,
         reply: tokio::sync::oneshot::Sender<Option<String>>,
     },
+    /// Does this map open the Matrix room `chat_room` to that session, through an area it may enter?
+    OpensChatRoom {
+        session: Arc<Session>,
+        chat_room: String,
+        reply: tokio::sync::oneshot::Sender<bool>,
+    },
     /// variableMessage: a room variable (WA.state).
     Variable {
         session: Arc<Session>,
@@ -842,27 +848,14 @@ impl RoomActor {
             | RoomCmd::WorldFull
             | RoomCmd::ExternalModule(_)
             | RoomCmd::Describe { .. }) => self.admin(cmd).await,
-            RoomCmd::ModeratorTag { space, mut reply } => {
-                let Some(map) = room_map::map_ref(&self.app, &self.url, &self.details) else {
-                    let _ = reply.send(None);
-                    return;
-                };
-                if let Some(wam) = self.current_meeting_wam(&map.path) {
-                    let _ = reply.send(wam.livekit_room_admin_tag(&self.url, &space));
-                } else {
-                    // Storage may be remote. Keep the room mailbox responsive during an alias reload.
-                    let storage = self.app.storage.clone();
-                    tokio::spawn(async move {
-                        tokio::select! {
-                            _ = reply.closed() => {}
-                            result = room_map::meeting_wam(&storage, &map.path) => {
-                                let tag = result.ok().flatten().and_then(|wam| wam.livekit_room_admin_tag(&map.room_url, &space));
-                                let _ = reply.send(tag);
-                            }
-                        }
-                    });
-                }
+            RoomCmd::ModeratorTag { space, reply } => {
+                let url = self.url.clone();
+                self.ask_wam(reply, move |wam| wam?.livekit_room_admin_tag(&url, &space));
             }
+            RoomCmd::OpensChatRoom { session, chat_room, reply } => self.ask_wam(reply, move |wam| {
+                let info = &session.info;
+                wam.is_some_and(|wam| wam.opens_chat_room(&chat_room, &info.tags, info.can_edit))
+            }),
             RoomCmd::MapFiles(change) => self.handle_map_files(change),
             RoomCmd::Join { session, request, player_variables } => {
                 if self.retries.is_empty() {
@@ -899,6 +892,32 @@ impl RoomActor {
                 }
             }
         }
+    }
+
+    /// Answers from the current WAM, or from storage when this room's copy is out of date.
+    fn ask_wam<T: Send + 'static>(
+        &self,
+        mut reply: tokio::sync::oneshot::Sender<T>,
+        answer: impl FnOnce(Option<&Wam>) -> T + Send + 'static,
+    ) {
+        let Some(map) = room_map::map_ref(&self.app, &self.url, &self.details) else {
+            let _ = reply.send(answer(None));
+            return;
+        };
+        if let Some(wam) = self.current_meeting_wam(&map.path) {
+            let _ = reply.send(answer(Some(wam)));
+            return;
+        }
+        // Storage may be remote. Keep the room mailbox responsive during an alias reload.
+        let storage = self.app.storage.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = reply.closed() => {}
+                result = room_map::meeting_wam(&storage, &map.path) => {
+                    let _ = reply.send(answer(result.ok().flatten().as_ref()));
+                }
+            }
+        });
     }
 
     fn handle_connect(&mut self, session: Arc<Session>) {

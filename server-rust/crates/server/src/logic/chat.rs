@@ -59,7 +59,7 @@ impl Logic {
         };
         let actions = self.chat_areas.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel(64);
-            tokio::spawn(track_memberships(matrix.clone(), session.clone(), rx));
+            tokio::spawn(track_memberships(matrix.clone(), session.clone(), self.room.downgrade(), rx));
             AreaQueue { tx, leaves: HashMap::new() }
         });
         if actions.enter(id, room, chat_id).is_err() {
@@ -74,7 +74,20 @@ impl Logic {
     }
 }
 
-async fn track_memberships(matrix: Arc<Matrix>, session: Arc<Session>, mut actions: mpsc::Receiver<AreaAction>) {
+/// Only the areas of the session's own map open a chat room. A weak handle lets an empty room end meanwhile.
+async fn opens_chat_room(room: &mpsc::WeakSender<RoomCmd>, session: &Arc<Session>, chat_room: &str) -> bool {
+    let Some(room) = room.upgrade() else { return false };
+    let (reply, answer) = oneshot::channel();
+    let query = RoomCmd::OpensChatRoom { session: session.clone(), chat_room: chat_room.to_owned(), reply };
+    room.send(query).await.is_ok() && answer.await == Ok(true)
+}
+
+async fn track_memberships(
+    matrix: Arc<Matrix>,
+    session: Arc<Session>,
+    map: mpsc::WeakSender<RoomCmd>,
+    mut actions: mpsc::Receiver<AreaAction>,
+) {
     let mut invited = HashMap::<String, Membership>::new();
     while let Some(action) = actions.recv().await {
         if actions.is_closed() {
@@ -82,14 +95,20 @@ async fn track_memberships(matrix: Arc<Matrix>, session: Arc<Session>, mut actio
         }
         match action {
             AreaAction::Enter { id, room, chat_id, rejected } => {
-                if invited.get(&room).map(|member| &member.user) != Some(&chat_id) {
+                let allowed = opens_chat_room(&map, &session, &room).await;
+                if !allowed || invited.get(&room).map(|member| &member.user) != Some(&chat_id) {
                     if let Some(previous) = invited.remove(&room) {
                         matrix.leave_area(&room, previous).await;
                     }
                     if session.is_disconnecting() {
                         break;
                     }
-                    match matrix.enter_area(&room, chat_id, &session).await {
+                    let entry = if allowed {
+                        matrix.enter_area(&room, chat_id, &session).await
+                    } else {
+                        Err("no area of this map opens this chat room to the user".to_owned())
+                    };
+                    match entry {
                         Ok(member) => {
                             invited.insert(room, member);
                         }
