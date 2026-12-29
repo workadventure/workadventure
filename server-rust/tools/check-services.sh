@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the opt-in Redis, LiveKit and Synapse scenarios alongside the normal Cargo suite.
+# Run the opt-in Redis, LiveKit, RustFS and Synapse scenarios alongside the normal Cargo suite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 project="wa-rust-test-$$"
@@ -24,6 +24,8 @@ compose up -d --wait --wait-timeout 60
 redis=$(compose port redis 6379)
 livekit=$(compose port livekit 7880)
 synapse=$(compose port synapse 8008)
+rustfs=$(compose port rustfs 9000)
+export WA_TEST_S3_PORT="${rustfs##*:}"
 export WA_TEST_SYNAPSE_PORT="${synapse##*:}"
 for account in admin alice; do
     role=--no-admin

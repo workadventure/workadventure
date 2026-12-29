@@ -41,3 +41,19 @@ services:
       interval: 1s
       timeout: 2s
       retries: 40
+  rustfs:
+    image: ghcr.io/rustfs/rustfs:1.1.0
+    init: true
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: storage-fixture
+      RUSTFS_SECRET_KEY: storage-test-only
+    tmpfs:
+      - /data:uid=10001,gid=10001
+    ports:
+      - "127.0.0.1::9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

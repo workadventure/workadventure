@@ -1,4 +1,6 @@
 //! Map storage uses its own S3 bucket and concurrency limits, independent of recordings.
+#[cfg(test)]
+mod live;
 mod publish;
 
 use std::sync::atomic::{AtomicU64, Ordering};
