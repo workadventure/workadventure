@@ -1666,6 +1666,76 @@ async fn file_offers_use_the_senders_name_and_avatar() {
     assert_eq!(received, offer);
 }
 
+/// The server alone decides on the transport and the user lists. Members only exchange what the front emits
+/// (emitPrivateMessage and emitPrivateEvent).
+#[tokio::test]
+async fn members_relay_only_the_private_events_a_front_emits() {
+    use pb::private_space_event::Event as P;
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/private-events.json";
+    let (mut alice, mut a) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, room, "Bob", 200, 100).await;
+    for (client, inbox) in [(&mut alice, &mut a), (&mut bob, &mut b)] {
+        let id = client.join_space("hall", &[]).await.unwrap();
+        inbox.expect(WAIT, answer_to(id)).await.unwrap();
+    }
+    let strategy = || "LIVEKIT".to_owned();
+    let signal = pb::WebRtcSignal { signal: "{}".into(), connection_id: "c1".into() };
+    let server_only = [
+        P::WebRtcStartMessage(pb::WebRtcStartMessage {
+            user_id: "u".into(),
+            initiator: true,
+            connection_id: "c".into(),
+        }),
+        P::WebRtcDisconnectMessage(pb::WebRtcDisconnectMessage { user_id: "u".into() }),
+        P::CommunicationStrategyMessage(pb::CommunicationStrategyMessage { strategy: strategy() }),
+        P::SwitchMessage(pb::SwitchMessage { strategy: strategy() }),
+        P::FinalizeSwitchMessage(pb::FinalizeSwitchMessage { strategy: strategy() }),
+        P::LivekitInvitationMessage(pb::LivekitInvitationMessage {
+            token: "t".into(),
+            server_url: "wss://media.invalid".into(),
+        }),
+        P::LivekitDisconnectMessage(pb::LivekitDisconnectMessage {}),
+        P::AddSpaceUserMessage(pb::AddSpaceUserMessage::default()),
+        P::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage::default()),
+        P::RemoveSpaceUserMessage(pb::RemoveSpaceUserMessage::default()),
+        P::MeetingConnectionRestartMessage(pb::MeetingConnectionRestartMessage::default()),
+        P::RecordingUnexpectedlyStoppedMessage(pb::RecordingUnexpectedlyStoppedPrivateMessage {}),
+    ];
+    let from_members = [
+        P::WebRtcSignal(signal.clone()),
+        P::WebRtcScreenSharingSignal(signal),
+        P::MuteAudio(pb::MuteAudioPrivateMessage { force: false }),
+        P::MuteVideo(pb::MuteVideoPrivateMessage { force: false }),
+        P::BlockUserMessage(pb::BlockUserMessage {}),
+        P::UnblockUserMessage(pb::UnblockUserMessage {}),
+        P::ProximityFileTransferSignal(pb::ProximityFileTransferSignalMessage {
+            transfer_id: "t".into(),
+            connection_id: "c".into(),
+            signal: "{}".into(),
+        }),
+        P::ProximityFileTransferDecline(pb::ProximityFileTransferDeclineMessage { transfer_id: "t".into() }),
+    ];
+    for event in server_only.iter().chain(&from_members) {
+        alice
+            .send(pb::client_to_server_message::Message::PrivateEvent(pb::PrivateEventFrontToPusher {
+                space_name: "hall".into(),
+                receiver_user_id: bob.space_user_id(),
+                space_event: Some(pb::PrivateSpaceEvent { event: Some(event.clone()) }),
+            }))
+            .await
+            .unwrap();
+    }
+    let mut received = Vec::new();
+    b.expect(WAIT, |m| {
+        received.extend(private_event(m).map(|(sender, event)| (sender.name.clone(), event.clone())));
+        (received.len() == from_members.len()).then_some(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(received, from_members.map(|event| ("Alice".to_owned(), event)));
+}
+
 #[tokio::test]
 async fn rejected_join_does_not_keep_an_empty_space_alive() {
     use pb::{answer_message::Answer, query_message::Query as Q};
