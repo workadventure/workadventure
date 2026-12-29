@@ -23,12 +23,12 @@ struct SavedFile {
 pub(super) struct UndoFiles(VecDeque<SavedFile>);
 
 impl UndoFiles {
-    pub(super) fn forget(&mut self, path: &str) {
-        self.0.retain(|file| file.path != path && file.editor.strong_count() > 0);
+    pub(super) fn forget_matching(&mut self, matches: impl Fn(&str) -> bool) {
+        self.0.retain(|file| !matches(&file.path) && file.editor.strong_count() > 0);
     }
 
     fn remember(&mut self, file: SavedFile) {
-        self.forget(&file.path);
+        self.forget_matching(|path| path == file.path);
         if file.bytes.len() > MAX_BYTES {
             return;
         }
@@ -90,7 +90,7 @@ impl Storage {
     pub(super) async fn retire_upload_locked(&self, map: &str, generation: u64, path: String, editor: Weak<Session>) {
         if editor.strong_count() > 0 {
             match self.read_upload(&path, MAX_BYTES).await {
-                Ok(None) => self.versions.lock().undo.forget(&path),
+                Ok(None) => self.versions.lock().undo.forget_matching(|saved| saved == path),
                 Ok(Some(bytes)) => self.versions.lock().undo.remember(SavedFile {
                     map: map.to_owned(),
                     generation,

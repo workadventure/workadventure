@@ -99,9 +99,7 @@ impl Objects {
 
         for (index, change) in changes.iter_mut().enumerate() {
             let name = &change.key[prefix.len()..];
-            if name.ends_with(".wam") {
-                changed.insert(name.to_owned());
-            }
+            changed.insert(name.to_owned());
             let result = match change.bytes.take() {
                 Some(bytes) => self.put(&change.key, bytes).await,
                 None => self.delete(&change.key).await,

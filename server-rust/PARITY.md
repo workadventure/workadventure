@@ -1023,6 +1023,11 @@ A replacement upload cancels a pending removal of the same path. If a surviving
 map cannot be read, both servers keep the file. The TypeScript tests in
 `map-storage/src/tests/MapDeletionLock.test.ts` exercise autosave retries,
 unreadable maps, shared links, in-memory references and replacement uploads.
+In Rust, `http_replacements_survive_delayed_attachment_cleanup` publishes a
+pending removal, then replaces attachments through authenticated PUT, copy and
+ZIP requests. After the delayed save all three replacements remain readable,
+while the unrelated removal still takes effect. Disk and S3 archive publication
+track changed attachment paths alongside WAMs.
 
 When the last reference is removed, Rust keeps up to 64 deleted uploads totaling
 32 MiB per storage instance in memory. After an undo is saved, only the deleting

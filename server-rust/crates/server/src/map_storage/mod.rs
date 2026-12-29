@@ -339,7 +339,7 @@ impl Storage {
         self.store(rel, bytes).await?;
         // A replacement upload can reuse a name while the previous edit is waiting for disk.
         let mut versions = self.versions.lock();
-        versions.undo.forget(rel);
+        versions.undo.forget_matching(|path| path == rel);
         versions.copy_owners.remove(rel);
         for state in versions.revisions.values_mut() {
             state.file_changes.remove(rel);
@@ -508,6 +508,13 @@ impl Storage {
 
     fn invalidate_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
         let mut versions = self.versions.lock();
+        // HTTP writes can replace an attachment independently of its WAM. A delayed
+        // save, rollback or undo must not act on the new occupant of that path.
+        versions.undo.forget_matching(&matches);
+        versions.copy_owners.retain(|path, _| !matches(path));
+        for state in versions.revisions.values_mut() {
+            state.file_changes.retain(|path, _| !matches(path));
+        }
         let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
         for rel in &changed {
             versions.advance_generation(rel);

@@ -527,6 +527,8 @@ mod tests {
             ("SECRET_KEY", "test"),
             ("STORAGE_DIRECTORY", root.to_str().unwrap()),
             ("WHITELISTED_RESOURCE_URLS", &endpoint),
+            ("ENABLE_BEARER_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_TOKEN", "fixture"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -557,6 +559,53 @@ mod tests {
         storage.save_edit(&state, key, undo).await;
         assert_eq!(storage.revision(key), 2);
         assert_eq!(storage.read(path).await.unwrap(), b"sound");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn http_replacements_survive_delayed_attachment_cleanup() {
+        use std::io::{Cursor, Write};
+        let (state, root, _, _rooms) = room_cleanup_fixture().await;
+        let storage = &state.storage;
+        let key = "office/floor.wam";
+        let mut removal = storage.claim(key, storage.generation(key), 0).unwrap();
+        let files = ["assets/sounds/put.ogg", "assets/sounds/copy.ogg", "archive/audio.ogg"];
+        for path in files {
+            removal.removed_files.push(path.into());
+        }
+        let untouched = "other/audio.ogg";
+        storage.put_asset(untouched.into(), b"old".to_vec()).await.unwrap();
+        removal.removed_files.push(untouched.into());
+        let snapshot = removal.publish(Wam::fresh("./t.tmj", b"{}").to_json(), 0, Default::default()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = crate::map_storage::router(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("audio.ogg", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"new").unwrap();
+        let mut body = b"--X\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\narchive\r\n--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+        body.extend(zip.finish().unwrap().into_inner());
+        body.extend_from_slice(b"\r\n--X--\r\n");
+        for request in [
+            http.put(format!("{base}/{}", files[0])).body("new"),
+            http.post(format!("{base}/copy")).json(&json!({"source":files[0],"destination":files[1]})),
+            http.post(format!("{base}/upload")).header("content-type", "multipart/form-data; boundary=X").body(body),
+        ] {
+            let response = request.bearer_auth("fixture").send().await.unwrap();
+            assert!(response.status().is_success(), "{response:?}");
+        }
+        storage.save_edit(&state, key, snapshot).await;
+        assert_eq!(storage.revision(key), 1);
+        let mut received = Vec::new();
+        for path in files {
+            let response = http.get(format!("{base}/{path}")).send().await.unwrap();
+            received.push((response.status(), response.bytes().await.unwrap().to_vec()));
+        }
+        assert_eq!(received, vec![(StatusCode::OK, b"new".to_vec()); 3]);
+        assert!(storage.read(untouched).await.is_none());
+        server.abort();
         std::fs::remove_dir_all(root).unwrap();
     }
 

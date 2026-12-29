@@ -109,8 +109,8 @@ pub(super) fn publish_files(
     if result.is_err() && rollback(undo, backup) {
         return result;
     }
-    // On incomplete recovery, invalidate every potentially affected WAM.
-    changed.extend(names.into_iter().chain(deletes).filter(|name| name.ends_with(".wam")));
+    // On incomplete recovery, invalidate every potentially affected WAM and attachment.
+    changed.extend(names.into_iter().chain(deletes));
     result
 }
 
