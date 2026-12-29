@@ -1,5 +1,6 @@
 """Render the locked WorkAdventure chart with Helm 3 and validate listener, storage and LiveKit wiring."""
 
+import re
 from itertools import product
 from pathlib import Path
 from subprocess import PIPE, CalledProcessError, check_output
@@ -106,11 +107,62 @@ def check_front(single_domain):
         assert env["ASSETS_URL"] == f"https://{host}"
 
 
+def check_room_ingress():
+    name = PREFIX + "room-api"
+    protocol = "nginx.ingress.kubernetes.io/backend-protocol"
+    for single, enabled, rust in product((True, False), repeat=3):
+        docs = render(**{
+            "domainName": "example.test",
+            "singleDomain": single,
+            "server.enabled": rust,
+            "ingress.enabled": True,
+            "ingress.className": "common",
+            "ingress.tls": True,
+            "ingress.secretName": "wildcard",
+            "play.ingress.className": "play",
+            "play.ingress.roomApiEnabled": enabled,
+            "play.ingress.roomApiDomainName": "rpc.example.test",
+            "play.roomApiService.port": 18982,
+        })
+        assert ("Service", name) in docs
+        assert (("Ingress", name) in docs) == enabled
+        for (kind, resource), doc in docs.items():
+            if kind != "Ingress" or resource == name:
+                continue
+            assert name not in str(doc["spec"])
+            assert protocol not in doc["metadata"].get("annotations", {})
+        if not enabled:
+            continue
+        ingress = docs["Ingress", name]
+        annotations = ingress["metadata"]["annotations"]
+        assert annotations[protocol] == "GRPC"
+        spec = ingress["spec"]
+        assert spec["ingressClassName"] == ("common" if single else "play")
+        (rule,) = spec["rules"]
+        assert rule["host"] == ("example.test" if single else "rpc.example.test")
+        assert spec["tls"] == [{"hosts": [rule["host"]], "secretName": "wildcard"}]
+        (path,) = rule["http"]["paths"]
+        assert path["backend"]["service"] == {"name": name, "port": {"number": 18982}}
+        if single:
+            method = "/roomApi.RoomApi/listenVariable"
+            match = re.fullmatch(path["path"], "/room-api" + method)
+            rewrite = annotations["nginx.ingress.kubernetes.io/rewrite-target"]
+            assert match and rewrite.replace("$2", match.group(2)) == method
+            assert not re.fullmatch(path["path"], "/room-api-other")
+        else:
+            assert path["path"] == "/" and path["pathType"] == "Prefix"
+    for single in (True, False):
+        docs = render(**{"singleDomain": single, "ingress.enabled": False, "play.ingress.enabled": False})
+        assert ("Ingress", name) not in docs
+    print("Room API ingress isolation and method paths passed", flush=True)
+
+
 def check_moderation():
     values = {
         "server.enabled": True,
         "server.moderation.enabled": True,
         "server.moderation.existingSecret": "peer-auth",
+        "play.externalSecretName": "admin-sockets",
         "play.replicaCount": 2,
         "play.roomApiService.port": 18982,
         "mapstorage.persistence.enabled": False,
@@ -144,6 +196,7 @@ def check_moderation():
             assert workload["podManagementPolicy"] == "Parallel" and "strategy" not in workload
             assert workload["selector"]["matchLabels"] == relay["Service", PREFIX + "moderation"]["spec"]["selector"]
         relay_pod = workload["template"]["spec"]
+        assert {"secretRef": {"name": "admin-sockets"}} in relay_pod["containers"][0]["envFrom"]
         entries = relay_pod["containers"][0]["env"]
         relay_env = {e["name"]: e for e in entries}
         assert len(relay_env) == len(entries)
@@ -204,6 +257,7 @@ def check_moderation():
 
 
 if __name__ == "__main__":
+    check_room_ingress()
     check_moderation()
     for single_domain in (True, False):
         check_front(single_domain)

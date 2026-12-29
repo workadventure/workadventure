@@ -1,0 +1,40 @@
+{{- $single := .Values.singleDomain -}}
+{{- $play := .Values.play.ingress -}}
+{{- $ingress := .Values.ingress -}}
+{{- if and $play.roomApiEnabled (or $ingress.enabled (and (not $single) $play.enabled)) -}}
+{{- $name := printf "%s-room-api" (include "workadventure.fullname" .) -}}
+{{- $host := ternary .Values.domainName (include "workadventure.roomApiDomainName" .) $single -}}
+{{- $class := ternary $ingress.className (coalesce $play.className $ingress.className) $single -}}
+{{- $tls := or $ingress.tls (and (not $single) $play.tls) -}}
+{{- $annotations := ternary $ingress.annotationsPath $ingress.annotationsRoot $single -}}
+{{- /* NGINX applies its backend protocol to every path on an Ingress. */ -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workadventure.labels" . | nindent 4 }}
+  annotations:
+    {{- merge (dict "nginx.ingress.kubernetes.io/backend-protocol" "GRPC") ($annotations | default dict) | toYaml | nindent 4 }}
+spec:
+  {{- with $class }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- if $tls }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ ternary $ingress.secretName (coalesce $play.secretName $ingress.secretName (printf "%s-cert" $name)) $single | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: {{ ternary (printf "/room-api%s" $ingress.rewritePathSuffix) "/" $single | quote }}
+            pathType: {{ ternary $ingress.pathType "Prefix" $single }}
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  number: {{ .Values.play.roomApiService.port }}
+{{- end }}
