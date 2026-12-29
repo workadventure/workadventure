@@ -25,12 +25,16 @@ fn extension_in(name: &str, allowed: &[&str]) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| allowed.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-/// Where a link points to, as a decoded path.
-pub fn link_path(link: &str) -> String {
-    // Resolve relative WAM links at the storage root, like AttachmentReferences.ts.
+/// Resolves relative WAM links at the storage root, like AttachmentReferences.ts.
+pub(crate) fn link_url(link: &str) -> Option<reqwest::Url> {
     static ROOT: std::sync::LazyLock<reqwest::Url> =
         std::sync::LazyLock::new(|| reqwest::Url::parse("https://maps.invalid/").unwrap());
-    let Ok(url) = ROOT.join(link) else { return String::new() };
+    ROOT.join(link).ok()
+}
+
+/// Where a link points to, as a decoded path.
+fn link_path(link: &str) -> String {
+    let Some(url) = link_url(link) else { return String::new() };
     percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy().into_owned()
 }
 
