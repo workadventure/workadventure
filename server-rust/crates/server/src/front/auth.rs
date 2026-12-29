@@ -107,6 +107,10 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
         }
         return axum::Json(body).into_response();
     }
+    // The world of a local room is its origin, a required field of the answer.
+    let Some(world) = local_admin::world_of(play_uri) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(["Parameter playUri: Invalid url"])).into_response();
+    };
     let textures = local_admin::resolve_textures(&ids);
     // LocalAdmin skips an empty selection. The remote Admin receives the original value.
     let companion = companion_id.filter(|id| !id.is_empty()).map(local_admin::resolve_companion);
@@ -123,7 +127,7 @@ pub(super) async fn me(State(state): State<AppState>, headers: HeaderMap, RawQue
         "companionTexture": companion.flatten().map(|t| json!({"id": t.id, "url": t.url})),
         "activatedInviteUser": true,
         "canEdit": local_admin::can_edit(&state.config, play_uri, &claims.identifier, &tags),
-        "world": local_admin::world_of(play_uri),
+        "world": world,
         "applications": local_admin::application_definitions(&state.config).collect::<Vec<_>>(),
         "canRecord": local_admin::can_record(&state.config, jwt::is_logged(claims.access_token.as_deref())),
         "analyticsEventsEnabled": false,

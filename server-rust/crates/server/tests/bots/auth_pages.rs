@@ -121,6 +121,11 @@ async fn the_profile_pages_ask_the_provider_who_the_token_is() {
     );
     let guest =
         wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "guest".into(), ..Default::default() });
+    let refused =
+        http.get(format!("{server}/profile-callback?token={guest}&playUri=http://play.test/r")).send().await.unwrap();
+    assert_eq!(refused.status(), 500);
+    assert!(!refused.headers().contains_key("location"));
+    assert_eq!(refused.text().await.unwrap(), "Token cannot be checked on OpenID connect provider");
     for (auth, can_record) in [(&guest, false), (&token, true)] {
         let profile = http
             .get(format!("{server}/me"))
@@ -456,6 +461,18 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         assert_eq!(target.fragment(), None);
         assert_eq!(target.query_pairs().count(), 1);
         assert!(target.query_pairs().any(|(k, v)| k == "redirectUrl" && v == format!("{server}/matrix-callback")));
+    }
+
+    // An account without an address or a subject cannot be identified.
+    for claims in [serde_json::json!({"username": "Al"}), serde_json::json!({"email": "", "sub": ""})] {
+        let known = std::mem::replace(&mut *userinfo.lock(), claims);
+        let (st, n, cookies) = login().await;
+        *nonce.lock() = (n, false);
+        let refused = callback(st, cookies).await;
+        assert_eq!(refused.status(), 500);
+        assert!(!refused.headers().contains_key("location"));
+        assert_eq!(refused.text().await.unwrap(), "No email in the response");
+        *userinfo.lock() = known;
     }
 
     // Another nonce, or a cookie the browser changed: refused.
@@ -1048,4 +1065,30 @@ async fn pusher_cors_requires_an_explicit_origin_policy() {
             assert_eq!(response.status(), if preflight { 204 } else { 200 });
         }
     }
+}
+
+#[tokio::test]
+async fn local_me_refuses_a_room_without_an_origin_instead_of_an_incomplete_profile() {
+    let server = start().await;
+    let http = reqwest::Client::new();
+    let me = async |token: &str, play_uri: &str| {
+        http.get(format!("{server}/me")).query(&[("token", token), ("playUri", play_uri)]).send().await.unwrap()
+    };
+    let token =
+        wa_server::jwt::create("test", wa_server::jwt::Claims { identifier: "alice".into(), ..Default::default() });
+    for play_uri in ["", "nowhere", "/_/global/maps.test/m.json"] {
+        let response = me(&token, play_uri).await;
+        assert_eq!(response.status(), 400, "{play_uri}");
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap(),
+            serde_json::json!(["Parameter playUri: Invalid url"])
+        );
+        // The browser clears a rejected token on 401, so that answer comes first.
+        let response = me("invalid", play_uri).await;
+        assert_eq!(response.status(), 401, "{play_uri}");
+        assert_eq!(response.text().await.unwrap(), "Invalid token");
+    }
+    let profile = me(&token, "http://play.test/_/global/maps.test/m.json").await;
+    assert_eq!(profile.status(), 200);
+    assert_eq!(profile.json::<serde_json::Value>().await.unwrap()["world"], "http://play.test");
 }

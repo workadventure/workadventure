@@ -1036,7 +1036,12 @@ async fn map_storage_failures_go_only_to_their_own_sentry_project() {
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, wa_server::map_storage::router(state)).await.unwrap() });
     let client = reqwest::Client::new();
-    let put = |path: &str| client.put(format!("{server}/{path}")).bearer_auth("private-token");
+    let put = |path: &str| {
+        client
+            .put(format!("{server}/{path}"))
+            .bearer_auth("private-token")
+            .header("content-type", "application/octet-stream")
+    };
     let wam = r#"{"version":"2.1.0","mapUrl":"./map.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     let saved = put("private-map.wam").body(wam).send().await.unwrap();
     assert_eq!(saved.status(), StatusCode::OK);

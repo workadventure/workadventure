@@ -1766,9 +1766,12 @@ async fn map_storage_serves_with_and_without_path_prefix_and_the_protocol_hash_i
     let (server, maps) =
         start_with(&[("SECRET_KEY", "test"), ("PATH_PREFIX", "/map-storage/"), ("API_VERSION_HASH", "d2d82672")]).await;
     let http = reqwest::Client::new();
-    assert_eq!(http.get(format!("{maps}/map-storage/ping")).send().await.unwrap().status(), 200);
     // The proxy usually strips the prefix (contrib/docker/tests/docker-compose.server.yaml).
-    assert_eq!(http.get(format!("{maps}/ping")).send().await.unwrap().status(), 200);
+    for path in ["/map-storage/ping", "/ping"] {
+        let ping = http.get(format!("{maps}{path}")).send().await.unwrap();
+        assert_eq!(ping.status(), 200);
+        assert_eq!(ping.text().await.unwrap(), "pong");
+    }
     for path in ["/", "/map-storage", "/map-storage/"] {
         assert_eq!(http.get(format!("{maps}{path}")).send().await.unwrap().status(), 401, "{path}");
     }
@@ -2452,7 +2455,7 @@ async fn configured_upload_limit_counts_file_bytes_and_the_sum_of_extracted_entr
     let oversized_zip = zip_of(&files);
     assert!(oversized_zip.len() > 1024);
     for request in [
-        http.put(&file).body(vec![8; 1025]),
+        http.put(&file).header("content-type", "application/octet-stream").body(vec![8; 1025]),
         http.put(&file).header("content-type", mime).body(multipart(vec![9; 1025])),
         http.post(format!("{maps}/upload")).header("content-type", mime).body(multipart(archive)),
         http.post(format!("{maps}/upload")).header("content-type", mime).body(multipart(oversized_zip)),
@@ -2671,7 +2674,14 @@ async fn invalid_wam_reports_all_fields_in_schema_order_without_overwriting_the_
             "Code: invalid_type ~ Path: areas[0] ~ Message: Expected object, received null",
         ),
     ] {
-        let raw = http.put(&url).bearer_auth("t").body(body).send().await.unwrap();
+        let raw = http
+            .put(&url)
+            .bearer_auth("t")
+            .header("content-type", "application/octet-stream")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(raw.status(), 400);
         let errors = raw.json::<serde_json::Value>().await.unwrap();
         assert_eq!(errors["map"][0]["details"], detail);
@@ -2755,7 +2765,14 @@ async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
     let put =
         |file: &str| http.put(format!("{maps}/maps/{file}")).bearer_auth("test").header("x-map-storage-host", "a.test");
     let key = "a.test/maps/a.tmj";
-    put("a.tmj").body(TILED_MAP).send().await.unwrap().error_for_status().unwrap();
+    put("a.tmj")
+        .header("content-type", "application/octet-stream")
+        .body(TILED_MAP)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     let original = state.storage.generation(key);
     let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
     map["tilesets"] = serde_json::json!([{"name":"background","image":"../tile.png"}]);
@@ -2769,7 +2786,10 @@ async fn tiled_validation_precedes_storage_and_scopes_images_to_the_tenant() {
     assert_eq!(refused.status(), 400);
     let issue = refused.json::<serde_json::Value>().await.unwrap();
     assert!(issue["map"][0]["details"].as_str().unwrap().contains("layers.0"));
-    assert_eq!(put("a.json").body(TILED_MAP).send().await.unwrap().status(), 400);
+    assert_eq!(
+        put("a.json").header("content-type", "application/octet-stream").body(TILED_MAP).send().await.unwrap().status(),
+        400
+    );
     assert_eq!(state.storage.generation(key), original);
     assert_eq!(state.storage.read(key).await.unwrap(), TILED_MAP.as_bytes());
     state.storage.put_asset("a.test/tile.png".into(), vec![2]).await.unwrap();
@@ -2850,7 +2870,14 @@ async fn file_writes_share_named_routes_and_decode_only_within_segments() {
     ] {
         let path = format!("{maps}/{url}");
         assert_eq!(http.put(&path).send().await.unwrap().status(), 401);
-        let put = http.put(&path).bearer_auth("test-token").body("fixture").send().await.unwrap();
+        let put = http
+            .put(&path)
+            .bearer_auth("test-token")
+            .header("content-type", "application/octet-stream")
+            .body("fixture")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(put.status(), 200, "{url}");
         assert_eq!(std::fs::read(dir.join(key)).unwrap(), b"fixture");
         if url == "upload" {
@@ -3753,7 +3780,7 @@ async fn replica_put_patch_and_delete_follow_the_physical_wam_key() {
     let sibling_key = "office2/room.wam";
     let other = peer.storage.generation(sibling_key);
     for request in [
-        http.put(&url).body(wam),
+        http.put(&url).header("content-type", "application/octet-stream").body(wam),
         http.patch(&url).json(&json!([{"op":"add","path":"/vendor/tags","value":["office"]}])),
     ] {
         let before = peer.storage.generation(key);
@@ -3792,7 +3819,17 @@ async fn replica_file_updates_reach_wam_aliases_known_only_to_the_reader() {
     let url = format!("{maps}/Caf%C3%A9%20Hall");
     let http = reqwest::Client::new();
     let before = peer.storage.generation("Café Hall");
-    assert_eq!(http.put(&url).body(wam).bearer_auth("t").send().await.unwrap().status(), 200);
+    assert_eq!(
+        http.put(&url)
+            .header("content-type", "application/octet-stream")
+            .body(wam)
+            .bearer_auth("t")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
     assert_ne!(before, peer.storage.generation("Café Hall"));
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
     assert_eq!(http.delete(&url).bearer_auth("t").send().await.unwrap().status(), 204);
@@ -3992,4 +4029,36 @@ async fn shared_disk_custom_entity_uploads_have_one_winner_and_rollback_failed_p
     assert_eq!(index["collection"][0]["ownerId"], winner);
     assert_eq!(std::fs::read(folder.join(format!("{winner}.png"))).unwrap(), winner.as_bytes());
     assert!(!folder.join(format!("{loser}.png")).exists());
+}
+
+#[tokio::test]
+async fn put_stores_only_the_documented_media_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    std::fs::write(dir.path().join("notes.txt"), "original").unwrap();
+    let put = async |name: &str, media: Option<&str>| {
+        let mut request = http.put(format!("{maps}/{name}")).bearer_auth("t").body("replacement");
+        if let Some(media) = media {
+            request = request.header("content-type", media);
+        }
+        request.send().await.unwrap()
+    };
+    for media in [None, Some("text/plain"), Some("application/x-www-form-urlencoded"), Some("image/png")] {
+        for name in ["notes.txt", "new.txt"] {
+            let response = put(name, media).await;
+            assert_eq!(response.status(), 415, "{name} as {media:?}");
+            assert!(response.text().await.unwrap().starts_with("Unsupported mime-type."));
+        }
+        assert_eq!(std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "original");
+        assert!(!dir.path().join("new.txt").exists());
+    }
+    assert_eq!(put("notes.txt", Some("application/octet-stream")).await.status(), 200);
+    assert_eq!(std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "replacement");
 }

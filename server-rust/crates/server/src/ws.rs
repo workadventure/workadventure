@@ -656,7 +656,9 @@ mod tests {
             &h,
         )
         .await;
-        assert_eq!(screen(r).0.code.as_deref(), Some("internal_error"));
+        let (e, _) = screen(r);
+        assert_eq!(e.code.as_deref(), Some("internal_error"));
+        assert_eq!(e.details.as_deref(), Some("User cannot access this world"));
         // Anonymous players, when they are not allowed.
         let s = state(&[("DISABLE_ANONYMOUS", "true")]);
         assert_eq!(screen(prepare(&s, Some(BASE), "", &h).await).0.details.as_deref(), Some("Expecting token"));

@@ -63,13 +63,11 @@ async fn extract_upload_bytes(state: &AppState, path: &str, request: Request) ->
             let refusal = validation_error("request", "No file was uploaded", "");
             return Err(Box::new((StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response()));
         };
-        Ok(file)
-    } else {
-        axum::body::to_bytes(request.into_body(), state.config.max_uncompressed_size)
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|_| Box::new((StatusCode::PAYLOAD_TOO_LARGE, "request entity too large").into_response()))
+        return Ok(file);
     }
+    let refusal =
+        "Unsupported mime-type. Allowed types are application/json, application/octet-stream and multipart/form-data.";
+    Err(Box::new((StatusCode::UNSUPPORTED_MEDIA_TYPE, refusal).into_response()))
 }
 
 fn invalid_wam(details: &str) -> Response {
@@ -88,7 +86,7 @@ pub(super) fn io_failure(error: std::io::Error) -> Refusal {
     (status, error.to_string())
 }
 
-/// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
+/// `PUT /<path>`: a multipart `file`, or a JSON or binary body. A WAM must be valid; its rooms reload.
 pub(super) async fn put(state: AppState, path: String, request: Request) -> Response {
     let domain = super::request_domain(request.headers()).to_owned();
     let bytes = match extract_upload_bytes(&state, &path, request).await {
@@ -634,7 +632,7 @@ mod tests {
         body.extend(zip.finish().unwrap().into_inner());
         body.extend_from_slice(b"\r\n--X--\r\n");
         for request in [
-            http.put(format!("{base}/{}", files[0])).body("new"),
+            http.put(format!("{base}/{}", files[0])).header("content-type", "application/octet-stream").body("new"),
             http.post(format!("{base}/copy")).json(&json!({"source":files[0],"destination":files[1]})),
             http.post(format!("{base}/upload")).header("content-type", "multipart/form-data; boundary=X").body(body),
         ] {

@@ -1066,6 +1066,7 @@ async fn tenant_writes_invalidate_only_their_own_room_and_never_list_another_dom
         .put(format!("{maps}/{path}"))
         .bearer_auth("token")
         .header("x-map-storage-host", "A.test:1234")
+        .header("content-type", "application/octet-stream")
         .body(WAM)
         .send()
         .await
@@ -1100,7 +1101,15 @@ async fn copy_uses_literal_keys_and_missing_sources_do_not_invalidate_maps() {
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let source = "world/Résumé + 100% #1 %20 &.txt";
     let path = format!("{maps}/world/R%C3%A9sum%C3%A9%20%2B%20100%25%20%231%20%2520%20%26.txt");
-    http.put(path).bearer_auth("token").body("fixture").send().await.unwrap().error_for_status().unwrap();
+    http.put(path)
+        .bearer_auth("token")
+        .header("content-type", "application/octet-stream")
+        .body("fixture")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     assert_eq!(bucket.lock()[source], b"fixture");
     for (op, from, to, status) in [
         ("copy", source, "copy/a.txt", 201),
@@ -1720,4 +1729,39 @@ async fn public_map_list_excludes_private_and_unaddressable_s3_keys_within_each_
     assert_eq!(maps.len(), 2, "{maps:?}");
     assert!(maps.contains_key("office/private/ok.wam"));
     assert!(maps.contains_key("private.wam"));
+}
+
+#[tokio::test]
+async fn a_failed_bucket_listing_fails_the_probe_and_the_map_list_until_it_recovers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let outage = std::sync::Arc::new(AtomicBool::new(true));
+    let down = outage.clone();
+    let bucket = Bucket::default();
+    bucket.lock().insert("office.wam".into(), WAM.as_bytes().to_vec());
+    let app = axum::Router::new().fallback(s3).with_state(bucket).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let down = down.load(Ordering::SeqCst);
+            async move {
+                if down {
+                    return (StatusCode::FORBIDDEN, "<Error><Code>AccessDenied</Code></Error>").into_response();
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (maps, _) = map_server(&endpoint, false).await;
+    let get = async |path: &str| {
+        let response = reqwest::get(format!("{maps}{path}")).await.unwrap();
+        (response.status().as_u16(), response.text().await.unwrap())
+    };
+    assert_eq!(get("/ping").await, (503, "S3 unreachable".into()));
+    assert_eq!(get("/maps").await, (502, String::new()));
+    outage.store(false, Ordering::SeqCst);
+    assert_eq!(get("/ping").await, (200, "pong".into()));
+    let (status, list) = get("/maps").await;
+    assert_eq!(status, 200);
+    assert!(serde_json::from_str::<Value>(&list).unwrap()["maps"]["office.wam"].is_object());
 }
