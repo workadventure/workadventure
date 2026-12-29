@@ -153,6 +153,28 @@ impl Desk {
         .await
     }
 
+    async fn delete(&mut self, id: &str) -> Result<E, String> {
+        self.send(E::DeleteEntityMessage(pb::DeleteEntityMessage { id: id.into() })).await
+    }
+
+    /// Waits until the files released by the previous edits are gone. One release ends before the next starts, so
+    /// the second file proves that the release which removed the first one is over.
+    async fn settle(&mut self) {
+        for id in ["first", "second"] {
+            let file = self.root.path().join(format!("private/files/spare-{id}.pdf"));
+            std::fs::write(&file, "spare").unwrap();
+            self.place("spare", &[document(id, "spare.pdf", "")]).await.unwrap();
+            self.delete("spare").await.unwrap();
+            tokio::time::timeout(WAIT, async {
+                while file.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("an unused file should be removed with its property");
+        }
+    }
+
     async fn upload(&mut self, name: &str, property: &str, kind: pb::UploadedFileKind) -> Result<E, String> {
         self.send(E::UploadFileMessage(pb::UploadFileMessage {
             id: "upload".into(),
@@ -290,4 +312,83 @@ async fn a_desk_owner_replaces_their_own_files() {
     std::fs::write(desk.root.path().join("private/files/draft-new.pdf"), "original").unwrap();
     desk.upload("draft.pdf", "new", pb::UploadedFileKind::Document).await.unwrap();
     assert_eq!(desk.stored("private/files/draft-new.pdf").as_deref(), Some("replaced"));
+}
+
+/// A property takes any name and ID, those of a file of someone else included. Removing it leaves that file alone.
+#[tokio::test]
+async fn a_desk_owner_cannot_remove_the_files_of_others() {
+    let mut desk = Desk::open().await;
+    let names = [
+        document("secret", "minutes.pdf", ""),
+        document("open", "guide.pdf", ""),
+        document("bobs", "notes.pdf", ""),
+        document("vault", "plans.pdf", ""),
+        document("shared", "rules.pdf", ""),
+        json!({"id":"gong","type":"playAudio","audioName":"gong.mp3","audioLink":""}),
+    ];
+    let files = [
+        "private/files/minutes-secret.pdf",
+        "private/files/guide-open.pdf",
+        "private/files/notes-bobs.pdf",
+        "private/files/plans-vault.pdf",
+        "private/files/rules-shared.pdf",
+        "assets/sounds/gong-gong.mp3",
+    ];
+    for case in ["a deleted entity", "removed properties", "renamed files"] {
+        if case == "a deleted entity" {
+            desk.place("alias", &names).await.unwrap();
+            desk.delete("alias").await.unwrap();
+        } else {
+            desk.attach(&names).await.unwrap();
+            let mut renamed = names.clone();
+            for property in &mut renamed {
+                let (field, name) =
+                    if property["type"] == "openFile" { ("name", "x.pdf") } else { ("audioName", "x.mp3") };
+                property[field] = name.into();
+            }
+            desk.attach(if case == "renamed files" { &renamed } else { &[] }).await.unwrap();
+        }
+        desk.settle().await;
+        for file in files {
+            assert_eq!(desk.stored(file).as_deref(), Some("original"), "{case}: {file}");
+        }
+    }
+}
+
+/// Older copies of a property share the file of the original, so only their link tells that they use it.
+#[tokio::test]
+async fn a_file_stays_while_another_map_links_to_it() {
+    let mut desk = Desk::open().await;
+    let playing = |link: &str| json!({"id":"copy","type":"playAudio","audioName":"","audioLink":link});
+    let opening = |link: &str| document("copy", "copy.pdf", link);
+    let cases = [
+        ("assets/sounds/bell-a.mp3", playing("http://maps.test/assets/sounds/bell-a.mp3")),
+        ("assets/sounds/team bell-b.mp3", playing("http://maps.test/assets/sounds/team%20bell-b.mp3")),
+        ("assets/sounds/team bell-c.mp3", playing("http://maps.test/assets/sounds/team+bell-c.mp3")),
+        ("assets/sounds/bell-d.mp3", playing("http://maps.test/assets//sounds/bell-d.mp3")),
+        ("assets/sounds/bell-e.mp3", opening("http://maps.test/assets/sounds/bell-e.mp3")),
+        ("private/files/plan-f.pdf", opening("http://maps.test/private/files//plan-f.pdf")),
+        ("private/files/a+b-g.pdf", opening("http://maps.test/private/files/a+b-g.pdf")),
+        ("private/files/50% off-h.pdf", opening("http://maps.test/private/files/50%25%20off-h.pdf")),
+        ("private/files/50%%20off-i.pdf", opening("http://maps.test/private/files/50%%20off-i.pdf")),
+    ];
+    let mut names = Vec::new();
+    for (i, (file, copy)) in cases.iter().enumerate() {
+        std::fs::write(desk.root.path().join(file), "original").unwrap();
+        let map = json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],"entities":{},
+            "areas":[area("copies", 0, json!([copy]))]});
+        std::fs::write(desk.root.path().join(format!("copy-{i}.wam")), map.to_string()).unwrap();
+        let (stem, ext) = file.rsplit('/').next().unwrap().rsplit_once('.').unwrap();
+        let (stem, id) = stem.rsplit_once('-').unwrap();
+        let name = format!("{stem}.{ext}");
+        names.push(match ext {
+            "pdf" => document(id, &name, ""),
+            _ => json!({"id":id,"type":"playAudio","audioName":name,"audioLink":""}),
+        });
+    }
+    desk.place("alias", &names).await.unwrap();
+    desk.delete("alias").await.unwrap();
+    desk.settle().await;
+    let lost: Vec<_> = cases.iter().map(|(file, _)| *file).filter(|file| desk.stored(file).is_none()).collect();
+    assert_eq!(lost, Vec::<&str>::new());
 }
