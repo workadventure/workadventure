@@ -69,6 +69,13 @@ pub struct MapRef {
 /// A successor for the same room and WAM waits for the previous actor's cache.
 pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
+pub(crate) type WriteGuard = tokio::sync::watch::Receiver<bool>;
+
+pub(crate) enum SaveOutcome {
+    NotWritten,
+    Published { listing_changed: bool },
+}
+
 pub struct Storage {
     grants: Option<crate::grants::Grants>,
     challenges: digest::Challenges,
@@ -141,7 +148,7 @@ impl Storage {
         self.draining.closed().await;
     }
 
-    pub(crate) fn track_write(&self) -> tokio::sync::watch::Receiver<bool> {
+    pub(crate) fn track_write(&self) -> WriteGuard {
         self.draining.subscribe()
     }
 
@@ -299,10 +306,13 @@ impl Storage {
     /// Returns true when this write made an editor change to the map list visible.
     pub async fn save(&self, rel: &str, generation: u64, revision: u64, bytes: impl Into<Bytes>) -> bool {
         let _guard = self.write.lock().await;
-        self.save_locked(rel, generation, revision, bytes.into()).await
+        matches!(
+            self.save_locked(rel, generation, revision, bytes.into()).await,
+            SaveOutcome::Published { listing_changed: true }
+        )
     }
 
-    async fn save_locked(&self, rel: &str, generation: u64, revision: u64, bytes: Bytes) -> bool {
+    async fn save_locked(&self, rel: &str, generation: u64, revision: u64, bytes: Bytes) -> SaveOutcome {
         let key = rel.trim_start_matches('/');
         let accepted = {
             let versions = self.versions.lock();
@@ -314,7 +324,7 @@ impl Storage {
                 })
         };
         if !accepted {
-            return false;
+            return SaveOutcome::NotWritten;
         }
         let result = self.save_if_current(key, bytes).await;
         {
@@ -327,7 +337,9 @@ impl Storage {
                     state.creations.retain(|(at, _)| *at > revision);
                     state.pending.take_if(|edit| edit.snapshot.revision <= revision);
                     state.failed_revision = None;
-                    state.listing_revision.take_if(|changed| *changed <= revision).is_some()
+                    SaveOutcome::Published {
+                        listing_changed: state.listing_revision.take_if(|changed| *changed <= revision).is_some(),
+                    }
                 }
                 Err(error) => {
                     tracing::error!(%rel, error = %error, "could not save the WAM file");
@@ -336,7 +348,7 @@ impl Storage {
                     } else {
                         state.failed_revision = Some(revision);
                     }
-                    false
+                    SaveOutcome::NotWritten
                 }
             }
         }
@@ -523,8 +535,8 @@ impl Storage {
         self.invalidate_matching(|rel| prefixes.iter().any(|prefix| concerns(prefix, rel)));
     }
 
-    fn invalidate_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
-        self.invalidate_files(matches, false)
+    fn invalidate_matching(&self, matches: impl Fn(&str) -> bool) {
+        self.invalidate_files(matches, false);
     }
 
     fn invalidate_files(&self, matches: impl Fn(&str) -> bool, from_peer: bool) -> Vec<String> {
@@ -537,15 +549,17 @@ impl Storage {
             state.file_changes.retain(|path, _| !matches(path));
         }
         let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
-        for rel in &changed {
+        let mut deferred = Vec::new();
+        for rel in changed {
             // A delayed notification may describe the very version we edited.
             // Let the conditional save decide whether that version is still current.
-            if from_peer && self.coordinated && versions.revisions.get(rel).is_some_and(|s| s.pending.is_some()) {
+            if from_peer && self.coordinated && versions.revisions.get(&rel).is_some_and(|s| s.pending.is_some()) {
+                deferred.push(rel);
                 continue;
             }
-            versions.advance_generation(rel);
+            versions.advance_generation(&rel);
         }
-        changed
+        deferred
     }
 }
 
@@ -706,10 +720,19 @@ async fn notify_local(state: &AppState, change: &MapChange) {
     futures_util::future::join_all(sends).await;
 }
 
-pub(crate) async fn receive_map_change(state: &AppState, change: MapChange) {
+pub(crate) async fn receive_map_change(state: &AppState, mut change: MapChange) {
     {
         let _guard = state.storage.write.lock().await;
-        state.storage.invalidate_files(|key| change.concerns(key), true);
+        let deferred = state.storage.invalidate_files(|key| change.concerns(key), true);
+        if let MapChange::PublishedFiles(paths) = &mut change {
+            // A conditional save will request a refresh itself if it loses the race.
+            for key in deferred {
+                Arc::make_mut(paths).remove(&key);
+            }
+            if paths.is_empty() {
+                return;
+            }
+        }
     }
     notify_local(state, &change).await;
 }
@@ -970,7 +993,7 @@ mod tests {
         };
         let first = publish(base, b"first");
         let second = publish(first.revision, b"both");
-        editor.invalidate_files(|path| path == key, true);
+        assert_eq!(editor.invalidate_files(|path| path == key, true), [key]);
         let blocker = dir.path().join("room.wam.tmp");
         std::fs::create_dir(&blocker).unwrap();
         editor.save(key, generation, first.revision, first.bytes).await;

@@ -11,7 +11,7 @@ mod maps;
 pub(crate) mod routing;
 pub(crate) use delivery::{Targets, announce, relay_ban};
 pub(crate) use events::{AdminEvent, remote_rooms};
-pub(crate) use maps::relay_map_change;
+pub(crate) use maps::{editor_notifications, relay_map_change};
 use wa_proto::messages as pb;
 
 use tonic::metadata::{Ascii, MetadataValue};

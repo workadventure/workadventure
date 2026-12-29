@@ -15,7 +15,7 @@ use super::{matching_keys, object_key};
 use crate::AppState;
 use crate::map_storage::publication::Origin;
 use crate::map_storage::versions::{AttachmentCopies, DeferredCleanup, ResourceKey, ResourceRemovals};
-use crate::map_storage::{self, MapChange, Objects, Storage, WamSnapshot, notify};
+use crate::map_storage::{self, MapChange, Objects, SaveOutcome, Storage, WamSnapshot, notify};
 
 enum RemovedUpload {
     Saved { map: String, generation: u64, editor: std::sync::Weak<crate::session::Session>, origin: Option<Origin> },
@@ -354,20 +354,23 @@ impl Deletion {
 }
 
 impl Storage {
-    pub(crate) async fn save_edit(&self, app: &AppState, path: &str, snapshot: WamSnapshot) -> bool {
+    pub(crate) async fn save_edit(&self, app: &AppState, path: &str, snapshot: WamSnapshot) -> SaveOutcome {
         let WamSnapshot { generation, revision, bytes } = snapshot;
         let guard = self.write.lock().await;
         let key = path.trim_start_matches('/');
         let current = self.coordinated && self.generation(key) == generation;
-        let listing = self.save_locked(path, generation, revision, bytes).await;
+        let outcome = self.save_locked(path, generation, revision, bytes).await;
         if current && self.generation(key) != generation {
             drop(guard);
             let change = MapChange::PublishedFiles(Arc::new(HashSet::from([key.to_owned()])));
             map_storage::notify_local(app, &change).await;
-            return false;
+            return SaveOutcome::NotWritten;
+        }
+        if matches!(outcome, SaveOutcome::NotWritten) {
+            return outcome;
         }
         let tenant = if app.config.use_domain_name_in_path {
-            let Some((domain, _)) = key.split_once('/') else { return listing };
+            let Some((domain, _)) = key.split_once('/') else { return outcome };
             format!("{domain}/")
         } else {
             String::new()
@@ -377,11 +380,11 @@ impl Storage {
         {
             let mut versions = self.versions.lock();
             if versions.generations.get(key) != Some(&generation) {
-                return listing;
+                return outcome;
             }
-            let Some(state) = versions.revisions.get_mut(key) else { return listing };
+            let Some(state) = versions.revisions.get_mut(key) else { return outcome };
             if state.written != revision {
-                return listing;
+                return outcome;
             }
             for (path, change) in state.file_changes.extract_if(|_, change| change.revision <= revision) {
                 if !change.removed {
@@ -411,10 +414,10 @@ impl Storage {
             self.restore_upload_locked(key, generation, &path, &editor).await;
         }
         if !deleted.has_candidates() {
-            return listing;
+            return outcome;
         }
         deleted.release_unreferenced(app, tenant, guard).await;
-        listing
+        outcome
     }
 }
 

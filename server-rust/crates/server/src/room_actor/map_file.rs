@@ -1,7 +1,7 @@
 //! The WAM file of a room: edits in order, I/O in tasks, versioned writes.
 
 use super::*;
-use crate::map_storage::WamSnapshot;
+use crate::map_storage::{SaveOutcome, WamSnapshot};
 use wa_core::wam_properties::apply_property_defaults;
 
 /// The WAM file of a map-storage room (back's WamManager + map-storage's MapsManager): edits apply here, in the
@@ -131,16 +131,22 @@ impl MapFile {
         let (app, path) = (app.clone(), rel.clone());
         // Writes the newest version only; ends after the last one once the room is gone.
         tokio::spawn(async move {
+            let notifications = crate::moderation_peers::editor_notifications(&app, &path);
             while pending.changed().await.is_ok() {
                 let Some(snapshot) = pending.borrow_and_update().clone() else {
                     continue;
                 };
                 // Keep the save registered until any resulting webhook has its own guard.
-                let _write = app.storage.track_write();
-                if app.storage.save_edit(&app, &path, snapshot).await
-                    && let Some(domain) = &domain
-                {
+                let write = app.storage.track_write();
+                let SaveOutcome::Published { listing_changed } = app.storage.save_edit(&app, &path, snapshot).await
+                else {
+                    continue;
+                };
+                if listing_changed && let Some(domain) = &domain {
                     crate::map_storage::web_hook(&app, domain, Some(&path));
+                }
+                if let Some(tx) = &notifications {
+                    let _ = tx.try_send(write);
                 }
             }
         });

@@ -957,10 +957,16 @@ on PUT. Undo cannot overwrite a newly occupied path. These checks compare
 content versions and cannot distinguish identical reuploads with the same
 validator.
 
+The relay covers HTTP changes and successful WAM editor saves. After a save,
+peer rooms reload the latest file without replaying commands or refreshing
+the author. Each editor can have one notification in flight and one queued.
+Further saves share the queued notification, so peer latency does not block
+the next save. A rejected save triggers no peer notification.
+
 Peer notifications share a one-second deadline. A failure logs a warning and
 can leave a cache stale. Route live editor sessions for a physical map to one
-writer. The relay covers HTTP file changes only. It has no durable queue,
-and S3 operations spanning multiple keys are not atomic.
+writer. The relay has no durable queue, and S3 operations spanning multiple
+keys are not atomic.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 

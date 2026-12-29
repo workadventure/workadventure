@@ -3358,10 +3358,19 @@ async fn copied_audio_links_preserve_literal_plus_signs_in_playback_and_storage(
     std::fs::remove_dir_all(root).unwrap();
 }
 
-async fn shared_maps(root: &std::path::Path) -> (String, String, wa_server::AppState) {
+struct SharedMaps {
+    server: String,
+    peer: wa_server::AppState,
+    writer: String,
+    state: wa_server::AppState,
+    maps: String,
+}
+
+async fn shared_maps(root: &std::path::Path) -> SharedMaps {
     let mut vars = vec![
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
         ("ENABLE_BEARER_AUTHENTICATION", "true"),
         ("AUTHENTICATION_TOKEN", "t"),
         ("SERVER_MODERATION_TOKEN", "read"),
@@ -3373,8 +3382,74 @@ async fn shared_maps(root: &std::path::Path) -> (String, String, wa_server::AppS
     let routes = wa_server::moderation_peers::listener(&peer).unwrap().1;
     tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
     vars.push(("SERVER_MODERATION_PEERS", &addr));
-    let (_, maps) = start_with(&vars).await;
-    (server, maps, peer)
+    let (writer, maps, state) = start_state(&vars).await;
+    SharedMaps { server, maps, peer, writer, state }
+}
+
+#[tokio::test]
+async fn replica_editor_refreshes_peer_aliases_only_after_the_save_commits() {
+    use pb::edit_map_message::Message as E;
+    let dir = tempfile::tempdir().unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    std::fs::create_dir(dir.path().join("maps")).unwrap();
+    for key in ["maps/t.wam", "maps/u.wam"] {
+        std::fs::write(dir.path().join(key), wam).unwrap();
+    }
+    std::fs::write(dir.path().join("maps/t.tmj"), TILED_MAP).unwrap();
+    let SharedMaps { server, peer, writer, state, .. } = shared_maps(dir.path()).await;
+    let room = "http://play.test/~/maps/t.wam";
+    let (mut alice, mut author) = bot(&writer, room, "Alice", 100, 100).await;
+    let (mut bob, mut reader) = bot(&server, room, "Bob", 100, 100).await;
+    let (_alias, mut alias) = bot(&server, &format!("{room}?tenant=one"), "Alias", 100, 100).await;
+    let (_other, mut sibling) = bot(&server, "http://play.test/~/maps/u.wam", "Other", 100, 100).await;
+    let before = peer.storage.generation("maps/t.wam");
+    let untouched = peer.storage.generation("maps/u.wam");
+    let area = |id: &str| {
+        edit(
+            id,
+            E::CreateAreaMessage(pb::CreateAreaMessage {
+                id: id.into(),
+                x: 32,
+                y: 64,
+                width: 96,
+                height: 64,
+                ..Default::default()
+            }),
+        )
+    };
+    let echo = |id: &'static str| {
+        move |msg: &Incoming| {
+            let cmd = edit_echo(msg)?;
+            (cmd.id == id && matches!(cmd.edit_map_message.as_ref()?.message, Some(E::CreateAreaMessage(_))))
+                .then_some(())
+        }
+    };
+    let refresh = |msg: &Incoming| matches!(msg, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(());
+    let path = dir.path().join("maps/t.wam");
+    let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+
+    let held = state.storage.hold_writes().await;
+    alice.send(area("first")).await.unwrap();
+    author.expect(WAIT, echo("first")).await.unwrap();
+    assert_eq!(peer.storage.generation("maps/t.wam"), before);
+    assert!(read()["areas"].as_array().unwrap().is_empty());
+    drop(held);
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    assert_eq!(read()["lastCommandId"], "first");
+    assert_ne!(peer.storage.generation("maps/t.wam"), before);
+    reader.expect(WAIT, refresh).await.unwrap();
+    alias.expect(WAIT, refresh).await.unwrap();
+    assert_eq!(peer.storage.generation("maps/u.wam"), untouched);
+    assert!(author.expect(Duration::from_millis(150), refresh).await.is_err());
+    assert!(sibling.expect(Duration::from_millis(150), refresh).await.is_err());
+
+    bob.send(area("second")).await.unwrap();
+    reader.expect(WAIT, echo("second")).await.unwrap();
+    tokio::time::timeout(WAIT, peer.storage.drain()).await.unwrap();
+    let saved = read();
+    assert_eq!(saved["lastCommandId"], "second");
+    assert_eq!(saved["areas"][0]["id"], "first");
+    assert_eq!(saved["areas"][1]["id"], "second");
 }
 
 #[tokio::test]
@@ -3386,7 +3461,7 @@ async fn replica_zip_refreshes_only_replaced_files_even_without_a_local_room() {
         std::fs::write(dir.path().join("maps").join(name), wam).unwrap();
     }
     std::fs::write(dir.path().join("maps/t.tmj"), TILED_MAP).unwrap();
-    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let SharedMaps { server, maps, peer, .. } = shared_maps(dir.path()).await;
     let (_one, mut first) = bot(&server, "http://play.test/~/maps/u.wam", "Alice", 100, 100).await;
     let (_two, mut alias) = bot(&server, "http://play.test/~/maps//%75.wam", "Bob", 100, 100).await;
     let (_three, mut retained) = bot(&server, "http://play.test/~/maps/t.wam", "Carol", 100, 100).await;
@@ -3426,7 +3501,7 @@ async fn replica_put_patch_and_delete_follow_the_physical_wam_key() {
         std::fs::write(dir.path().join(folder).join("room.wam"), wam).unwrap();
         std::fs::write(dir.path().join(folder).join("t.tmj"), TILED_MAP).unwrap();
     }
-    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let SharedMaps { server, maps, peer, .. } = shared_maps(dir.path()).await;
     let (_one, mut inbox) = bot(&server, "http://play.test/~/office/room.wam", "Alice", 100, 100).await;
     let (_two, mut sibling) = bot(&server, "http://play.test/~/office2/room.wam", "Bob", 100, 100).await;
     let url = format!("{maps}/office/room.wam");
@@ -3469,7 +3544,7 @@ async fn replica_file_updates_reach_wam_aliases_known_only_to_the_reader() {
     let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
     std::fs::write(dir.path().join("t.tmj"), TILED_MAP).unwrap();
     std::fs::write(dir.path().join("Café Hall"), wam).unwrap();
-    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let SharedMaps { server, maps, peer, .. } = shared_maps(dir.path()).await;
     let (_owner, mut inbox) = bot(&server, "http://play.test/~/Caf%C3%A9%20Hall", "Alice", 100, 100).await;
     let url = format!("{maps}/Caf%C3%A9%20Hall");
     let http = reqwest::Client::new();
@@ -3530,14 +3605,8 @@ async fn shared_disk_refreshes_the_editor_when_a_replacement_wins_before_notific
     let mut map =
         serde_json::json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]});
     std::fs::write(&path, map.to_string()).unwrap();
-    let (server, _, state) = start_state(&[
-        ("SECRET_KEY", "test"),
-        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
-        ("ENABLE_MAP_EDITOR", "true"),
-        ("SERVER_MODERATION_TOKEN", "reader"),
-        ("SERVER_MAP_CHANGE_TOKEN", "maps"),
-    ])
-    .await;
+    let SharedMaps { writer: server, state, peer, .. } = shared_maps(dir.path()).await;
+    let before = peer.storage.generation("maps/t.wam");
     let (mut alice, mut inbox) = bot(&server, "http://play.test/~/maps/t.wam", "Alice", 100, 100).await;
     let area = |id: &str| {
         E::CreateAreaMessage(pb::CreateAreaMessage {
@@ -3557,6 +3626,7 @@ async fn shared_disk_refreshes_the_editor_when_a_replacement_wins_before_notific
     drop(held);
     inbox.expect(WAIT, |msg| matches!(msg, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), map.to_string());
+    assert_eq!(peer.storage.generation("maps/t.wam"), before);
     alice.send(edit("new", area("fresh"))).await.unwrap();
     tokio::time::timeout(WAIT, async {
         loop {
@@ -3571,6 +3641,8 @@ async fn shared_disk_refreshes_the_editor_when_a_replacement_wins_before_notific
     })
     .await
     .unwrap();
+    tokio::time::timeout(WAIT, state.storage.drain()).await.unwrap();
+    assert_eq!(peer.storage.generation("maps/t.wam"), before + 1);
 }
 
 #[tokio::test]

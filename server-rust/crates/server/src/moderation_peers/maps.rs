@@ -86,6 +86,28 @@ fn batches(change: &MapChange, limit: usize, domains: bool) -> Vec<Change> {
     batches
 }
 
+/// Keep one notification in flight and one queued per editor. A queued notice
+/// covers all subsequent saves because readers reload the latest file.
+pub(crate) fn editor_notifications(
+    app: &AppState,
+    path: &str,
+) -> Option<tokio::sync::mpsc::Sender<map_storage::WriteGuard>> {
+    let settings = app.config.moderation.as_ref()?;
+    if !settings.coordinates_maps() || (settings.peers.is_empty() && settings.discovery.is_none()) {
+        return None;
+    }
+    let app = app.clone();
+    let key = path.trim_start_matches('/').to_owned();
+    let change = MapChange::PublishedFiles(std::sync::Arc::new([key].into()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Some(_write) = rx.recv().await {
+            relay_map_change(&app, &change).await;
+        }
+    });
+    Some(tx)
+}
+
 pub(crate) async fn relay_map_change(app: &AppState, change: &MapChange) {
     let Some(settings) = &app.config.moderation else { return };
     let Some(token) = &settings.map_token else { return };
