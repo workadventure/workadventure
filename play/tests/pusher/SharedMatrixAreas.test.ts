@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+
 const port = process.env.WA_TEST_REDIS_PORT;
 const peer = process.env.WA_TEST_MATRIX_PEER;
 const synapse = process.env.WA_TEST_SYNAPSE_PORT;

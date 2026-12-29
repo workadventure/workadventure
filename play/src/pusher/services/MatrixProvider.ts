@@ -14,10 +14,9 @@ import {
 } from "../enums/EnvironmentVariable";
 import type { RedisClient } from "./RedisClient";
 import { SharedMatrixAreas } from "./SharedMatrixAreas";
-import { updateAreaRoom } from "./MatrixAreaRooms";
+import { SERVER_CHAT_ID, UnconfirmedInvitationError, updateAreaRoom } from "./MatrixAreaRooms";
 import { getRedisClient } from "./RedisClient";
 
-const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
 const ACCESS_TOKEN_REDIS_KEY = `matrix-admin-access-token:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_REDIS_KEY = `matrix-admin-access-token-lock:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_TTL_SECONDS = 30;
@@ -36,6 +35,11 @@ type MatrixErrorResponse = {
 type MatrixRequestConfig = InternalAxiosRequestConfig & {
     _matrixTokenRetried?: boolean;
 };
+
+/** Synapse did not apply the request. A lost or failed answer proves nothing. */
+function isRefusal(status: number | undefined): boolean {
+    return status !== undefined && status < 500 && status !== 408;
+}
 
 type PowerLevels = { users?: Record<string, number>; users_default?: number };
 
@@ -339,8 +343,7 @@ class MatrixProvider {
                     await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
                 } catch (error) {
                     if (!axios.isAxiosError(error)) throw error;
-                    const status = error.response?.status;
-                    if (status && status < 500 && status !== 408) throw error;
+                    if (isRefusal(error.response?.status)) throw error;
                     console.warn("Matrix promotion outcome unknown, retaining the previous power level");
                 }
             },
@@ -372,21 +375,31 @@ class MatrixProvider {
 
     async membershipState(userID: string, roomID: string) {
         const client = await this.getAxios();
-        const member = await client.get<{ membership: string }>(
-            `${roomPath(roomID)}/state/m.room.member/${encodeURIComponent(userID)}`,
-        );
-        return member.data.membership;
+        const path = `${roomPath(roomID)}/state/m.room.member/${encodeURIComponent(userID)}`;
+        try {
+            const member = await client.get<{ membership: string }>(path);
+            return member.data.membership;
+        } catch (error) {
+            // Without a membership event the user was never in the room.
+            if (axios.isAxiosError(error) && error.response?.status === 404) return "leave";
+            throw error;
+        }
     }
 
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
         const room = roomPath(roomID);
-        const response = await axiosInstance.post(
-            `${room}/invite`,
-            { user_id: userID },
-            { validateStatus: (status) => status === 200 || status === 403 },
-        );
+        const response = await axiosInstance
+            .post(
+                `${room}/invite`,
+                { user_id: userID },
+                { validateStatus: (status) => status === 200 || status === 403 },
+            )
+            .catch((error: unknown) => {
+                if (axios.isAxiosError(error) && isRefusal(error.response?.status)) throw error;
+                throw new UnconfirmedInvitationError("Matrix room invitation unconfirmed", { cause: error });
+            });
         if (response.status === 403) {
             // Another tab may already have joined. A refusal alone does not establish membership.
             if ((await this.membershipState(userID, roomID)) !== "join") {
@@ -449,7 +462,7 @@ class MatrixProvider {
 
     private async overrideRateLimitForAdminAccount() {
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_synapse/admin/v1/users/${ADMIN_CHAT_ID}/override_ratelimit`, {
+        const response = await axiosInstance.post(`_synapse/admin/v1/users/${SERVER_CHAT_ID}/override_ratelimit`, {
             message_per_second: 0,
             burst_count: 0,
         });
@@ -570,7 +583,7 @@ class MatrixProvider {
     async deleteRoom(roomID: string): Promise<void> {
         const remove = async () => {
             await this.kickAllUsersFromRoom(roomID);
-            await this.kickUserFromRoom(ADMIN_CHAT_ID, roomID);
+            await this.kickUserFromRoom(SERVER_CHAT_ID, roomID);
         };
         if (this.sharedAreas) return this.sharedAreas.deleteRoom(roomID, remove);
         await updateAreaRoom(roomID, async (members) => {
@@ -591,7 +604,7 @@ class MatrixProvider {
         const active = new Set(["join", "invite", "knock"]);
         const members: { state_key: string; content: { membership: string } }[] = response.data.chunk;
         const removals = members
-            .filter((member) => member.state_key !== ADMIN_CHAT_ID && active.has(member.content.membership))
+            .filter((member) => member.state_key !== SERVER_CHAT_ID && active.has(member.content.membership))
             .map((member) => limit(() => this.kickUserFromRoom(member.state_key, roomID)));
         const results = await Promise.allSettled(removals);
         const failure = results.find((result) => result.status === "rejected");

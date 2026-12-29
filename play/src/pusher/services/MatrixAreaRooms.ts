@@ -1,5 +1,12 @@
 import pLimit from "p-limit";
+import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../enums/EnvironmentVariable";
 import type { matrixProvider } from "./MatrixProvider";
+
+/** The account that manages the area rooms. A client declares its own account, so it could declare this one. */
+export const SERVER_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
+
+/** Synapse may have invited the user, so the entry needs a departure. Any other error means there is no invitation. */
+export class UnconfirmedInvitationError extends Error {}
 
 export interface Presence {
     tabs: number;
@@ -37,6 +44,8 @@ export async function finishDeparture(
     roomID: string,
     chatID: string,
 ): Promise<boolean> {
+    // A visit recorded by an older server must not remove the account that manages the room.
+    if (chatID === SERVER_CHAT_ID) return true;
     try {
         await matrix.kickUserFromRoom(chatID, roomID);
         return true;

@@ -4,7 +4,7 @@ import type { Account, VisitRoom } from "../../src/pusher/services/MatrixVisitSt
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 
 /** What Redis holds. Every update starts from it, so work that was not saved is lost as in a crash. */
-const redis = vi.hoisted(() => ({ accounts: {} as Record<string, unknown> }));
+const redis = vi.hoisted((): { accounts: Record<string, Account> } => ({ accounts: {} }));
 vi.mock("../../src/pusher/services/MatrixVisitStore", async (importOriginal) => ({
     ...(await importOriginal<object>()),
     MatrixVisitStore: class {
@@ -12,7 +12,7 @@ vi.mock("../../src/pusher/services/MatrixVisitStore", async (importOriginal) => 
             return Promise.resolve(Object.keys(redis.accounts).length ? ["!area:d"] : []);
         }
         async update(_room: string, change: (state: VisitRoom) => Promise<void>) {
-            const accounts = new Map(Object.entries(structuredClone(redis.accounts) as Record<string, Account>));
+            const accounts = new Map(Object.entries(structuredClone(redis.accounts)));
             await change({
                 accounts,
                 now: Date.now(),
