@@ -75,6 +75,10 @@ impl Matrix {
         user: String,
         session: &Session,
     ) -> Result<Membership, String> {
+        // The client declares its account. This one keeps every area room usable.
+        if user == self.admin_id() {
+            return Err("The Matrix server account cannot visit an area".into());
+        }
         if self.shared_areas {
             let visit = shared::enter(self, room, &user, session).await?;
             return Ok(Membership { user, source: Source::Shared(visit) });
@@ -158,6 +162,10 @@ impl Matrix {
     }
 
     async fn finish_departure(&self, room: &str, user: &str) -> bool {
+        // A visit recorded in Redis by another server must not remove the account that manages the room.
+        if user == self.admin_id() {
+            return true;
+        }
         let Err(error) = self.kick(user, room).await else { return true };
         // A previous kick may have succeeded before its reply or Redis commit was lost.
         if matches!(self.membership_state(room, user).await.as_deref(), Some("leave" | "ban")) {
@@ -329,6 +337,18 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(4), kicks.recv()).await.unwrap().unwrap();
         }
         assert!(room.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_recorded_visit_of_the_server_account_ends_without_removing_it() {
+        let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let matrix = configured_matrix(Router::new().fallback(move |uri: axum::http::Uri| {
+            tx.send(uri.path().to_owned()).unwrap();
+            async { Json(json!({})) }
+        }))
+        .await;
+        assert!(matrix.finish_departure("!area:d", &matrix.admin_id()).await);
+        assert_eq!(requests.try_recv().ok(), None);
     }
 
     #[tokio::test]
