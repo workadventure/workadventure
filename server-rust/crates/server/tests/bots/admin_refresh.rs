@@ -1781,7 +1781,7 @@ async fn targeted_announcements_reach_ready_rooms_before_a_busy_target_recovers(
         let post = http
             .post(format!("{server}/message"))
             .header("Authorization", "t")
-            .json(&serde_json::json!({"text":"Notice", "type":kind, "targets":["busy","empty",ready]}));
+            .json(&serde_json::json!({"text":"Notice", "type":kind, "targets":["busy","empty",ready,"busy"]}));
         let request = tokio::spawn(post.send());
         inbox
             .expect(WAIT, |message| match message {

@@ -234,8 +234,12 @@ pub enum Social {
 pub type RoomHandle = tokio::sync::mpsc::Sender<RoomCmd>;
 
 /// Queue each announcement independently so a full mailbox only delays its own delivery.
-pub(crate) async fn announce_to_rooms(app: &AppState, targets: &[impl AsRef<str>], command: impl Fn() -> RoomCmd) {
-    let rooms = targets.iter().filter_map(|url| app.rooms.get(url.as_ref()));
+pub(crate) async fn announce_to_rooms(
+    app: &AppState,
+    targets: &indexmap::IndexSet<String>,
+    command: impl Fn() -> RoomCmd,
+) {
+    let rooms = targets.iter().filter_map(|url| app.rooms.get(url));
     let command = &command;
     let sends = rooms.map(|room| async move {
         if let Ok(slot) = room.reserve().await {

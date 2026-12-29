@@ -1,3 +1,4 @@
+use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -6,12 +7,13 @@ use crate::local_admin;
 use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
 
 pub(crate) enum Targets {
-    Exact(Vec<String>),
+    // Resolve aliases first. Each room gets one delivery per request on each replica.
+    Exact(IndexSet<String>),
     Maps { origin: String, maps: HashSet<String> },
 }
 
 impl Targets {
-    fn select(&self, live: impl FnOnce() -> Vec<String>) -> Cow<'_, [String]> {
+    fn select(&self, live: impl FnOnce() -> Vec<String>) -> Cow<'_, IndexSet<String>> {
         match self {
             Self::Exact(rooms) => Cow::Borrowed(rooms),
             Self::Maps { origin, maps } => Cow::Owned(
@@ -95,7 +97,7 @@ async fn relay(app: &AppState, targets: &Targets, action: Action<'_>) -> bool {
     }
     visit(app, settings, Coverage::Complete, |mut client| async move {
         let rooms = match targets {
-            Targets::Exact(rooms) => Cow::Borrowed(rooms.as_slice()),
+            Targets::Exact(rooms) => Cow::Borrowed(rooms),
             Targets::Maps { .. } => {
                 let mut request = authenticated((), &settings.token);
                 request.metadata_mut().insert(ROOM_IDS_ONLY, MetadataValue::from_static("1"));
@@ -154,7 +156,7 @@ pub(super) async fn visit_channels<T, F: Future<Output = Option<T>>>(
 }
 
 pub(crate) async fn relay_ban(app: &AppState, rooms: &[String], uuid: &str, reason: &str, banned: bool) {
-    if !relay(app, &Targets::Exact(rooms.to_vec()), Action::Ban { uuid, reason, banned }).await {
+    if !relay(app, &Targets::Exact(rooms.iter().cloned().collect()), Action::Ban { uuid, reason, banned }).await {
         tracing::warn!("Could not deliver a moderation action to all replicas");
     }
 }

@@ -243,7 +243,7 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
         return (StatusCode::BAD_REQUEST, "Incorrect type parameter").into_response();
     }
     // Validate the entire list before dispatching to any room.
-    let Some(rooms) = targets.iter().map(|room| room.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>() else {
+    let Some(rooms) = targets.iter().map(|room| room.as_str().map(str::to_owned)).collect::<Option<_>>() else {
         return (StatusCode::BAD_REQUEST, "Incorrect targets parameter").into_response();
     };
     let targets = crate::moderation_peers::Targets::Exact(rooms);

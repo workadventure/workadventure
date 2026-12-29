@@ -51,7 +51,9 @@ async fn admin(
             }
             let lobby = json!({"roomUrl":"./lobby","name":"Lobby","wamUrl":"https://maps.test/lobby.wam"});
             match (bypass, tags) {
-                (Some("true"), Some("")) => json!([lobby, {"roomUrl":HALL,"name":"Hall"}]),
+                (Some("true"), Some("")) => {
+                    json!([lobby, {"roomUrl":HALL,"name":"Hall"}, {"roomUrl":LOBBY}, {"roomUrl":"./hall"}])
+                }
                 (Some("false"), Some("admin")) => json!([lobby]),
                 _ => return Err(StatusCode::BAD_REQUEST),
             }
@@ -658,32 +660,37 @@ async fn admin_announcements_and_capacity_reach_only_explicit_remote_targets() {
     let (server, peer) = admin_pair(&[], false).await;
     let (_bob, mut inbox) = bot(&peer, LOBBY, "Bob", 100, 100).await;
     let (_carol, mut other) = bot(&peer, HALL, "Carol", 100, 100).await;
-    for kind in ["message", "capacity"] {
+    // Each successful POST queues its deliveries before the next one. A repeated
+    // target would leave the previous event at the front of the inbox.
+    for kind in ["message", "capacity", "message"] {
+        inbox.clear();
         let response = reqwest::Client::new()
             .post(format!("{server}/message"))
             .header("Authorization", "fixture")
-            .json(&json!({"type":kind,"text":"Notice","targets":[LOBBY,STAGE]}))
+            .json(&json!({"type":kind,"text":"Notice","targets":[LOBBY,STAGE,LOBBY]}))
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
-        inbox
+        let actual = inbox
             .expect(WAIT, |event| match event {
-                Incoming::Top(Top::SendUserMessage(m))
-                    if kind == "message"
-                        && m == &pb::SendUserMessage {
+                Incoming::Top(Top::SendUserMessage(m)) => {
+                    assert_eq!(
+                        m,
+                        &pb::SendUserMessage {
                             r#type: "message".into(),
                             message: "Notice".into(),
                             ..Default::default()
-                        } =>
-                {
-                    Some(())
+                        }
+                    );
+                    Some("message")
                 }
-                Incoming::Top(Top::WorldFullWarningMessage(_)) if kind == "capacity" => Some(()),
+                Incoming::Top(Top::WorldFullWarningMessage(_)) => Some("capacity"),
                 _ => None,
             })
             .await
             .unwrap();
+        assert_eq!(actual, kind);
     }
     assert!(
         other
@@ -795,6 +802,27 @@ async fn world_announcements_resolve_relative_and_absolute_admin_rooms() {
     announce(&mut alice).await;
     expect_announcement(&mut lobby, STAGE).await;
     expect_announcement(&mut hall, STAGE).await;
+    reqwest::Client::new()
+        .post(format!("{endpoint}/message"))
+        .header("Authorization", "fixture")
+        .json(&json!({"type":"capacity","text":"","targets":[LOBBY,HALL]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    for events in [&mut lobby, &mut hall] {
+        events.clear();
+        let reached_marker = events
+            .expect(WAIT, |event| match event {
+                Incoming::Top(Top::SendUserMessage(_)) => Some(false),
+                Incoming::Top(Top::WorldFullWarningMessage(_)) => Some(true),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert!(reached_marker, "duplicate world announcement");
+    }
 }
 
 #[tokio::test]

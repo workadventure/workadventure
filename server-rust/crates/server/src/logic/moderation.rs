@@ -112,7 +112,7 @@ impl Logic {
                             }
                         }
                     } else {
-                        Targets::Exact(vec![sender.clone()])
+                        Targets::Exact([sender.clone()].into())
                     };
                     if !announce(&app, &rooms, Some(&announcement)).await {
                         tracing::warn!("Could not deliver an announcement to all replicas");
