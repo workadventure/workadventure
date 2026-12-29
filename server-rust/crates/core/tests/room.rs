@@ -947,7 +947,16 @@ fn switching_leaders_releases_followers_of_the_previous_leader() {
     room.confirm_follow(follower, leader, &mut log);
     room.move_user(follower, at(500, 100), &mut log);
     log.take();
-    room.confirm_follow(leader, other, &mut log);
+    use wa_core::social::FollowMsg::{Abort, Confirmation};
+    assert_eq!(
+        room.confirm_follow(leader, other, &mut log),
+        [
+            Abort { to: leader, leader, follower },
+            Abort { to: follower, leader, follower },
+            Confirmation { to: other, leader: other, follower: leader },
+        ]
+    );
+    assert!(room.confirm_follow(leader, other, &mut log).is_empty());
     assert!(room.group_members(follower).is_empty());
     assert_eq!(room.group_members(other), [leader, other]);
     assert!(log.for_user(follower).iter().any(|event| event.starts_with("leaveSpace")));

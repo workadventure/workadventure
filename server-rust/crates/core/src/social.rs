@@ -60,6 +60,9 @@ impl Follows {
     /// followConfirmationMessage from `follower`. `group` is the follower's group: a member of it already
     /// leading someone else stops (one leader per group). Only the leader is told.
     pub fn confirm(&mut self, follower: UserId, leader: UserId, group: &[UserId]) -> Vec<FollowMsg> {
+        if self.follows(follower, leader) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if let Some(current) = group.iter().copied().find(|u| self.has_followers(*u))
             && current != leader
@@ -71,9 +74,11 @@ impl Follows {
         {
             self.remove(previous, follower, &mut out);
         }
-        // Only the previous group needs to hear about the switch. Older clients
-        // interpret any abort as a cancellation of the newly selected leader.
-        out.retain(|m| !matches!(m, FollowMsg::Abort { to, .. } if *to == follower));
+        // Suppress the switching follower's cancellation, but keep notifications
+        // about anyone they used to lead.
+        out.retain(
+            |m| !matches!(m, FollowMsg::Abort { to, follower: former, .. } if *to == follower && *former == follower),
+        );
         self.following.insert(follower, leader);
         self.followers.entry(leader).or_default().insert(follower);
         out.push(FollowMsg::Confirmation { to: leader, leader, follower });
