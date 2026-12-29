@@ -593,6 +593,11 @@ describe("MapStorageServer chat rooms of areas", () => {
         expect(stored("lounge")).toEqual(properties);
     });
 
+    it("keeps the assigned room when the editor does not send one", async () => {
+        await modify("lounge", [chat("c0")]);
+        expect(stored("lounge")).toEqual([chat("c0", "!lounge:d")]);
+    });
+
     it.each([
         ["is new to the area", "zone", chat("c2", "!typed:d"), chat("c2")],
         ["leaves its resource", "hooked", chat("c1", "!hooked:d"), chat("c1")],

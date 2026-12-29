@@ -249,7 +249,13 @@ export class GameMapAreas {
                     }
 
                     area.properties = newValueParse.data.map((newProp: AreaDataProperty) => {
-                        const oldProp = oldValueParse.data.find((prop: AreaDataProperty) => prop.id === newProp.id);
+                        // Server data belongs to one resource. Another kind of property or resource does not inherit it.
+                        const oldProp = oldValueParse.data.find(
+                            (prop: AreaDataProperty) =>
+                                prop.id === newProp.id &&
+                                prop.type === newProp.type &&
+                                prop.resourceUrl === newProp.resourceUrl,
+                        );
 
                         if (
                             oldProp?.serverData &&

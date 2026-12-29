@@ -3,6 +3,7 @@ import type { AreaDataProperty, AreaData, WamFile } from "@workadventure/map-edi
 import { AreaDataProperties, CreateAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
+import { keepAssignedChatRooms } from "../../Services/keepAssignedChatRooms";
 
 const limit = pLimit(10);
 
@@ -12,7 +13,7 @@ const limit = pLimit(10);
  * uploaded files of the area it was copied from.
  */
 export class CreateAreaMapStorageCommand extends CreateAreaCommand {
-    /** Set by execute(): whether the hooks changed a property, which the client that sent it does not know. */
+    /** Set by execute(): whether the server or a hook changed a property, which the client that sent it does not know. */
     public propertiesChangedByHooks = false;
 
     constructor(
@@ -29,9 +30,11 @@ export class CreateAreaMapStorageCommand extends CreateAreaCommand {
         if (this.wamFile.getGameMapAreas().getArea(this.areaConfig.id)) {
             return super.execute();
         }
+        AreaDataProperties.parse(this.areaConfig.properties);
+        const roomsChanged = keepAssignedChatRooms([], this.areaConfig.properties);
         const properties = AreaDataProperties.parse(this.areaConfig.properties);
         const changed = await Promise.all(properties.map((property) => limit(() => this.fireAddHooks(property))));
-        this.propertiesChangedByHooks = changed.includes(true);
+        this.propertiesChangedByHooks = roomsChanged || changed.includes(true);
         await super.execute();
     }
 
