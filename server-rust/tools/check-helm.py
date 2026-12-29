@@ -126,12 +126,13 @@ def check_moderation():
     assert env["SERVER_MODERATION_TOKEN"]["valueFrom"]["secretKeyRef"] == {
         "name": "peer-auth", "key": "SERVER_MODERATION_TOKEN",
     }
-    for bans, announcements, events in product((False, True), repeat=3):
+    for bans, announcements, events, maps in product((False, True), repeat=4):
         relay_values = {
             **values,
             "server.moderation.relayBans": bans,
             "server.moderation.relayAnnouncements": announcements,
             "server.moderation.relayAdminEvents": events,
+            "server.moderation.relayMapChanges": maps,
         }
         relay = render(**relay_values)
         relay_pod = relay["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
@@ -142,6 +143,7 @@ def check_moderation():
             ("SERVER_MODERATION_BAN_TOKEN", bans),
             ("SERVER_ANNOUNCEMENT_TOKEN", announcements),
             ("SERVER_ADMIN_EVENT_TOKEN", events),
+            ("SERVER_MAP_CHANGE_TOKEN", maps),
         ]:
             if enabled:
                 assert relay_env[key]["valueFrom"]["secretKeyRef"] == {"name": "peer-auth", "key": key}
@@ -165,6 +167,7 @@ def check_moderation():
         ("play.replicaCount", 0, "fixed positive"),
         ("server.moderation.existingSecret", "", "existingSecret is required"),
         ("play.extraEnvVars[0].name", "SERVER_MODERATION_TOKEN", "overrides"),
+        ("mapstorage.extraEnvVars[0].name", 'SERVER_{{ "MAP_CHANGE" }}_TOKEN', "overrides"),
         ("back.extraEnvVars[0].name", 'SERVER_{{ "ADMIN_EVENT" }}_TOKEN', "overrides"),
         *((f"{component}.extraEnvVars[0].name", 'SERVER_{{ "ANNOUNCEMENT" }}_TOKEN', "overrides")
           for component in ("play", "back", "mapstorage")),
@@ -175,7 +178,7 @@ def check_moderation():
             assert message in error.stderr.decode(), key
         else:
             raise AssertionError(f"accepted invalid moderation setting {key}")
-    for option in ("relayAnnouncements", "relayAdminEvents"):
+    for option in ("relayAnnouncements", "relayAdminEvents", "relayMapChanges"):
         try:
             render(stderr=PIPE, **{"server.enabled": True, f"server.moderation.{option}": True})
         except CalledProcessError as error:

@@ -54,7 +54,15 @@ The read credential alone allows `GET /rooms` to aggregate counts across pods.
 Counts and global events can still reach available pods during a partial DNS
 response if the caller is present and the expected pod count is not exceeded.
 
-All three relay options are independent and default to false. With discovery
+For shared map storage, add `SERVER_MAP_CHANGE_TOKEN` and set
+`server.moderation.relayMapChanges: true` to invalidate remote caches and
+notify players after HTTP map changes. Use the same storage root or bucket
+and the same domain layout on every pod. Route writes for a physical map,
+including editor sessions, to one writer. The relay cannot serialize writes
+from multiple pods. A failed notification leaves the committed file in place
+and logs a warning. Reload affected replicas before serving stale cached maps.
+
+All four relay options are independent and default to false. With discovery
 enabled, disabled write credentials override inherited environment values
 with empty strings. Use distinct keys and values for each permission.
 

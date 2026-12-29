@@ -197,6 +197,8 @@ server:
     relayAnnouncements: false
     # Room refresh, global events and external modules require SERVER_ADMIN_EVENT_TOKEN.
     relayAdminEvents: false
+    # Shared map storage, one writer per map. Requires SERVER_MAP_CHANGE_TOKEN.
+    relayMapChanges: false
 
 # #########################################################
 # play service
