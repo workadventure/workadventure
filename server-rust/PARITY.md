@@ -734,28 +734,30 @@ Standalone servers query local rooms. A room waiting for its initial map cannot
 have admitted any players, so it does not participate. A ready room that fails
 to respond invalidates the whole result.
 
-For a fixed group of Rust servers, configure each instance as follows.
+The moderation RPC has a separate listener. The Room API listener never serves
+`RoomManager.getWorldUsers`, even with a valid moderation credential. The RPC
+uses plaintext HTTP/2 and carries credentials and player addresses. Keep it on
+a trusted private network with encrypted transport between hosts.
 
-- Set `SERVER_MODERATION_TOKEN` to the same dedicated secret on every instance.
-  Use printable ASCII without whitespace. This enables the internal
-  `RoomManager.getWorldUsers` RPC on the gRPC listener at `ROOM_API_BIND_HOST`
-  and `ROOM_API_PORT`. Room API keys do not authorize this call.
-- Set `SERVER_MODERATION_PEERS` to a comma-separated list of every **other**
-  instance's direct gRPC address, for example `play-1:50051,play-2:50051`
-  on play-0. Each server always includes its own rooms. A load-balanced address
-  cannot guarantee coverage. Update the roster before admitting players on a
-  new instance. An omitted instance is invisible to the caller.
-- Keep the gRPC listener on a trusted private network with encrypted transport
-  between hosts. The RPC uses plaintext HTTP/2 and carries credentials and player
-  addresses. Never expose it through a public ingress.
+- For a manually configured group, set the same dedicated `SERVER_MODERATION_TOKEN`
+  on every instance. Use printable ASCII without whitespace. The listener uses
+  `ROOM_API_BIND_HOST` and `SERVER_MODERATION_PORT` (default 50053). List every
+  **other** instance's direct address in `SERVER_MODERATION_PEERS`, for example
+  `play-1:50053,play-2:50053` on play-0. A load balancer cannot guarantee
+  coverage. Update the roster before admitting players on another instance.
+- For Kubernetes, see [Helm discovery](../contrib/helm/README.md#rust-moderation-discovery).
+  The chart supplies `SERVER_MODERATION_SERVICE`, `SERVER_MODERATION_POD_IP` and
+  `SERVER_MODERATION_REPLICAS` instead of the static peer list. The listener binds
+  to the pod address. Each lookup resolves the headless service, deduplicates
+  addresses in the pod's primary IP family, requires the expected count and
+  the caller's own IP, then contacts every other address.
 
 Both preview and submission independently collect replies in parallel within a
 single one-second deadline. An inbound request reads only that server's rooms, so peers
 do not recursively query one another. An incomplete reply set prevents preview
 and limits a submitted ban to the account. Browser previews receive names and
 flags only. The shared protobuf schema comes from `messages/protos/services.proto`.
-The Helm deployment does not discover peers automatically. These settings do
-not distribute room ownership or replicate kicks to other processes.
+Discovery does not distribute room ownership or replicate kicks to other processes.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
@@ -2015,8 +2017,11 @@ request to `/admin/api/capabilities` with a local HTTP fixture. Absolute Admin
 URLs still work without a pusher origin. Admin base URLs cannot include credentials,
 a query or a fragment. Issue reporting also accepts `mailto:`.
 
-An unset `ALLOWED_CORS_ORIGIN` keeps the default. An explicit empty string fails
-startup, as in the pusher. Rust accepts `*` or a single HTTP(S) origin and strips
+An unset `ALLOWED_CORS_ORIGIN` grants no cross-origin access on the pusher.
+The wildcard reflects a supplied Origin and sends no allow-origin header when
+Origin is absent. Map storage retains its own policy. The HTTP test
+`pusher_cors_requires_an_explicit_origin_policy` covers both GET and OPTIONS.
+An explicit empty string fails startup, as in the pusher. Rust accepts `*` or a single HTTP(S) origin and strips
 the trailing slash and default port. The TypeScript URL validator accepts paths,
 but browsers omit them from the Origin header. Rust rejects those configurations.
 See `cors_distinguishes_unset_wildcard_and_fixed_origins`.

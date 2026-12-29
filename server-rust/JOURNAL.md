@@ -1100,3 +1100,24 @@ tests with Redis, Synapse and LiveKit. The 28 test names matched the default
 suite's ignored set exactly. Formatting and workspace Clippy passed. This run
 used explicit loopback addresses. It did not exercise Kubernetes discovery or
 a production rollout.
+
+### Pusher CORS and private moderation discovery
+
+The Express fixture used the installed cors 2.8.6 package and the pusher's
+origin setting. Across GET and OPTIONS, an omitted setting sent no CORS
+headers. Rust used to grant wildcard access. The regression checks three
+policies, both methods and requests with and without an Origin header.
+Map storage keeps its independent policy.
+
+Two Rust processes on distinct loopback addresses used a shared service
+name with two host entries. A Node client using the original protobuf files
+confirmed that the public Room API returned UNIMPLEMENTED for the moderation
+RPC even with its credential. A remote player sharing the target's address
+appeared once. After the remote process exited, preview failed and the
+fixture Admin received an account ban without an IP.
+
+The Linux VM passed all 775 default wa-server tests and the 28 deferred
+cases with Redis, Synapse and LiveKit. The names matched the ignored set.
+Formatting and Clippy passed. Helm 3.18.6 rendered the locked chart and
+passed the listener and invalid configuration checks and lint. The host
+entries exercise resolver behavior without a Kubernetes rollout or CoreDNS.
