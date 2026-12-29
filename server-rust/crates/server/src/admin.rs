@@ -221,7 +221,7 @@ async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(
         return (StatusCode::BAD_REQUEST, "Invalid JSON body").into_response();
     };
     let Some(room) = body["roomId"].as_str() else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect roomId parameter").into_response();
+        return (StatusCode::BAD_REQUEST, "Incorrect roomId parameter").into_response();
     };
     dispatch(AdminEvent::Refresh(pb::RefreshRoomPromptMessage { room_id: room.into() }).dispatch(&state)).await
 }
@@ -237,16 +237,16 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
     let (Some(text), Some(kind), Some(targets)) =
         (body["text"].as_str(), body["type"].as_str(), body["targets"].as_array())
     else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect text, type or targets parameter").into_response();
+        return (StatusCode::BAD_REQUEST, "Incorrect text, type or targets parameter").into_response();
     };
     if kind != "message" && kind != "capacity" {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect type parameter").into_response();
+        return (StatusCode::BAD_REQUEST, "Incorrect type parameter").into_response();
     }
     // Validate the entire list before dispatching to any room.
-    let Some(rooms) = targets.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>() else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Incorrect targets parameter").into_response();
+    let Some(rooms) = targets.iter().map(|room| room.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>() else {
+        return (StatusCode::BAD_REQUEST, "Incorrect targets parameter").into_response();
     };
-    let targets = crate::moderation_peers::Targets::Exact(rooms.into_iter().map(str::to_owned).collect());
+    let targets = crate::moderation_peers::Targets::Exact(rooms);
     let message = (kind == "message").then(|| pb::SendUserMessage {
         r#type: kind.into(),
         message: text.into(),
@@ -267,16 +267,13 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
     let (Some(room), Some(module), Some(recipient)) =
         (d["roomId"].as_str(), d["moduleId"].as_str(), d["recipientUuid"].as_str())
     else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({"cause": "Incorrect parameters"})))
+        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"cause": "Incorrect parameters"})))
             .into_response();
     };
     // AdminController accepts JS objects, including arrays and explicit null.
     // A missing field is distinct from a protobuf Value carrying null.
     let Some(payload) = d.get("message").filter(|v| v.is_object() || v.is_array() || v.is_null()) else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(serde_json::json!({"cause": "Incorrect message parameter"})),
-        )
+        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"cause": "Incorrect message parameter"})))
             .into_response();
     };
     let message = wa_proto::messages::ExternalModuleMessage {

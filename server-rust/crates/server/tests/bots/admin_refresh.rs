@@ -1814,8 +1814,15 @@ async fn admin_message_validates_all_targets_and_falls_back_only_for_an_empty_le
     let post = |legacy: &str| {
         http.post(format!("{server}/message")).header("Authorization", "t").header("admin-token", legacy)
     };
+    for invalid in [json!({}), json!({"roomId":42})] {
+        let result =
+            http.post(format!("{server}/room/refresh")).header("admin-token", "t").json(&invalid).send().await.unwrap();
+        assert_eq!(result.status(), 400);
+    }
+    let unsupported = json!({"text":"unwanted","type":"other","targets":[room]});
+    assert_eq!(post("").json(&unsupported).send().await.unwrap().status(), 400);
     let rejected = json!({"text":"unwanted","type":"message","targets":[room, 42]});
-    assert_eq!(post("").json(&rejected).send().await.unwrap().status(), 500);
+    assert_eq!(post("").json(&rejected).send().await.unwrap().status(), 400);
 
     let capacity = json!({"text":"","type":"capacity","targets":[room, "http://play.test/~/maps/empty.wam", other]});
     assert_eq!(post("wrong").json(&capacity).send().await.unwrap().status(), 401);
@@ -1846,9 +1853,11 @@ async fn external_module_events_preserve_json_and_reach_only_recipient_tabs_in_t
     let http = reqwest::Client::new();
     let post = || http.post(format!("{server}/external-module/event")).header("admin-token", "t");
     let mut body = json!({"data":{"roomId":room,"moduleId":"notes","recipientUuid":"alice"}});
-    assert_eq!(post().json(&body).send().await.unwrap().status(), 500);
+    assert_eq!(post().json(&body).send().await.unwrap().status(), 400);
+    let invalid_recipient = json!({"data":{"roomId":room,"moduleId":"notes","recipientUuid":42,"message":null}});
+    assert_eq!(post().json(&invalid_recipient).send().await.unwrap().status(), 400);
     body["data"]["message"] = json!("invalid");
-    assert_eq!(post().json(&body).send().await.unwrap().status(), 500);
+    assert_eq!(post().json(&body).send().await.unwrap().status(), 400);
 
     let payloads = [json!({"title":"draft"}), json!([1, {"flags":[true, null]}]), json!(null)];
     for payload in &payloads {
