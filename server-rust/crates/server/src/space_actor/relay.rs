@@ -208,7 +208,6 @@ fn participate(
 ) -> SpaceHandle {
     let (tx, mut rx) = mpsc::channel(CAPACITY);
     tokio::spawn(async move {
-        let _done = done;
         if let Some(previous) = previous {
             let _ = previous.await;
         }
@@ -220,7 +219,7 @@ fn participate(
             pending: HashMap::new(),
             cancels: Default::default(),
             leaving: false,
-            silent_leave: None,
+            successor: Some(done),
         };
         let action = link.command(first, &key, &local);
         let _ = link.run(&app, &key, &local, action, &mut rx).await;
@@ -228,8 +227,8 @@ fn participate(
         while let Some(cmd) = rx.recv().await {
             link.command(cmd, &key, &local);
         }
-        for id in link.pending.keys() {
-            if link.silent_leave != Some(*id) {
+        for (id, reply) in &link.pending {
+            if !matches!(reply, Pending::Leave { silent: true }) {
                 link.session.push(wire::answer_error(*id, "Space connection closed"));
             }
         }
@@ -242,35 +241,37 @@ fn participate(
     tx
 }
 
+enum Pending {
+    Join,
+    Leave { silent: bool },
+    State(tokio::task::AbortHandle),
+}
+
 struct Link {
     session: Arc<dyn Recipient>,
     membership: std::sync::Weak<Mutex<Membership>>,
-    pending: HashMap<i32, Option<tokio::task::AbortHandle>>,
+    pending: HashMap<i32, Pending>,
     cancels: tokio::task::JoinSet<Option<i32>>,
     leaving: bool,
-    silent_leave: Option<i32>,
+    successor: Option<oneshot::Sender<()>>,
 }
 
 impl Link {
     fn command(&mut self, cmd: SpaceCmd, key: &str, local: &str) -> Action {
         match cmd {
             SpaceCmd::Join { user, filter, properties_to_sync, query_id, .. } => {
-                self.pending.insert(query_id, None);
+                self.pending.insert(query_id, Pending::Join);
                 commands::join(key, local, user, filter, properties_to_sync, query_id)
             }
             SpaceCmd::Leave { query_id, .. } => {
                 self.leaving = true;
-                let id = query_id.unwrap_or_else(|| {
-                    let id = (i32::MIN..).find(|id| !self.pending.contains_key(id)).unwrap();
-                    self.silent_leave = Some(id);
-                    id
-                });
-                self.pending.insert(id, None);
+                let id = query_id.unwrap_or_else(|| (i32::MIN..).find(|id| !self.pending.contains_key(id)).unwrap());
+                self.pending.insert(id, Pending::Leave { silent: query_id.is_none() });
                 Action::Leave(pb::ReplicaLeave { query_id: Some(id) })
             }
             SpaceCmd::StateQuery { query_id, cancelled, query, .. } => {
                 let abort = self.cancels.spawn(async move { cancelled.await.ok().map(|_| query_id) });
-                self.pending.insert(query_id, Some(abort));
+                self.pending.insert(query_id, Pending::State(abort));
                 Action::State(pb::ReplicaQuery { query_id, state: Some(pb::SpaceStateQuery { query }) })
             }
             SpaceCmd::CancelJoin(id) => Action::Cancel(id),
@@ -283,13 +284,22 @@ impl Link {
             Payload::Direct(bytes) => {
                 let message = pb::ServerToClientMessage::decode(bytes.clone()).ok()?.message?;
                 if let pb::server_to_client_message::Message::AnswerMessage(answer) = message {
-                    if Some(answer.id) == self.silent_leave {
-                        self.pending.remove(&answer.id);
-                        return Some(());
-                    }
                     match self.pending.remove(&answer.id) {
-                        Some(Some(cancel)) => cancel.abort(),
-                        Some(None) => {
+                        Some(Pending::State(cancel)) => cancel.abort(),
+                        Some(Pending::Leave { silent }) => {
+                            if !silent {
+                                self.session.push(Frame::Direct(bytes));
+                            }
+                            // The owner has removed this membership. Late recording replies
+                            // can drain on the old stream while the next participation starts.
+                            if matches!(answer.answer, Some(pb::answer_message::Answer::LeaveSpaceAnswer(_)))
+                                && let Some(successor) = self.successor.take()
+                            {
+                                let _ = successor.send(());
+                            }
+                            return Some(());
+                        }
+                        Some(Pending::Join) => {
                             if let Some(lease) = self.membership.upgrade() {
                                 let mut m = lease.lock();
                                 if let Some(join) = m.queries.get_mut(&answer.id) {

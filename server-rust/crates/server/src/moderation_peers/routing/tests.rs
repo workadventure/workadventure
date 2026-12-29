@@ -2,8 +2,10 @@ use super::*;
 use crate::config::{Config, Env};
 use axum::Router;
 use futures_util::StreamExt;
+use pb::{answer_message::Answer, query_message::Query};
 use prost::Message;
 use tokio_tungstenite::tungstenite::{Message as WsMessage, client::IntoClientRequest};
+use wa_bot::{Bot, Inbox, Incoming, Options, Sub, Top};
 use wa_proto::messages as pb;
 
 fn app(pod: &str) -> Result<AppState, String> {
@@ -195,11 +197,7 @@ async fn a_verified_but_stalled_owner_cannot_hold_an_rpc_past_its_deadline() {
     assert_eq!(err.code(), tonic::Code::DeadlineExceeded);
 }
 
-#[tokio::test]
-async fn distinct_room_owners_share_one_space_and_order_immediate_rejoins() {
-    use pb::{answer_message::Answer, query_message::Query};
-    use wa_bot::{Bot, Inbox, Incoming, Options, Sub, Top};
-    let wait = Duration::from_secs(5);
+async fn space_replicas() -> (AppState, AppState) {
     let make = |pod| {
         let mut config = (*app(pod).unwrap().config).clone();
         config.raw.insert("API_VERSION_HASH".into(), "dev".into());
@@ -210,37 +208,124 @@ async fn distinct_room_owners_share_one_space_and_order_immediate_rejoins() {
     let mut config = make("play-0");
     config.moderation.as_mut().unwrap().routing.as_mut().unwrap().test_peer = Some(address);
     let gateway = AppState::new(config);
+    (gateway, owner)
+}
+
+async fn connect(state: &AppState, room: &str, name: &str, token: Option<String>) -> (Bot, Inbox) {
+    let address = serve(crate::router(state.clone())).await;
+    let (bot, stream) = Bot::connect(Options {
+        server: format!("http://{address}"),
+        room_url: room.into(),
+        name: name.into(),
+        x: 100,
+        y: 100,
+        viewport: (0, 0, 1000, 1000),
+        availability: 1,
+        token,
+        tab_id: None,
+        connection_id: None,
+    })
+    .await
+    .unwrap();
+    (bot, Inbox::spawn(stream))
+}
+
+fn answer(id: i32) -> impl Fn(&Incoming) -> Option<Answer> {
+    move |m: &Incoming| match m {
+        Incoming::Top(Top::AnswerMessage(a)) if a.id == id => a.answer.clone(),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn remote_rejoin_does_not_wait_for_a_late_recording_reply() {
+    use crate::{
+        space_actor::{self, SpaceCmd},
+        wire,
+    };
+    let wait = Duration::from_secs(3);
+    let (mut gateway, owner) = space_replicas().await;
+    let config = std::sync::Arc::make_mut(&mut gateway.config);
+    for key in ["BUCKET", "REGION", "ACCESS_KEY", "SECRET_KEY"] {
+        config.raw.insert(format!("LIVEKIT_RECORDING_S3_{key}"), "fixture".into());
+    }
+    config.raw.insert("LIVEKIT_RECORDING_S3_ENDPOINT".into(), "http://store.test".into());
+    let token = crate::jwt::create(
+        "fixture",
+        crate::jwt::Claims { identifier: "alice".into(), access_token: Some("fixture".into()), ..Default::default() },
+    );
+    let name = "meeting.hall1";
+    let key = "http://play.test.meeting.hall1";
+    // Hold just the recording reply at the owner. All other commands reach the actor.
+    let actor_state = AppState::new((*owner.config).clone());
+    let actor = space_actor::get_or_spawn(&actor_state, key, name);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(space_actor::MAILBOX);
+    let _handle = owner.spaces.get_or_spawn(key, || tx);
+    let (held, mut replies) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Some(cmd) = rx.recv().await {
+            if let SpaceCmd::Relayed { session, command, .. } = &cmd
+                && let SpaceCmd::StateQuery {
+                    query_id,
+                    query: Some(pb::space_state_query::Query::StopRecording(_)),
+                    ..
+                } = &**command
+            {
+                held.send((session.clone(), *query_id)).await.unwrap();
+                continue;
+            }
+            actor.send(cmd).await.unwrap();
+        }
+    });
+    let (mut a, mut ia) = connect(&gateway, "http://play.test/~/room%20A.wam", "Alice", Some(token)).await;
+    let (mut b, mut ib) = connect(&owner, "http://play.test/~/room%20C.wam", "Bob", None).await;
+    for (bot, inbox) in [(&mut a, &mut ia), (&mut b, &mut ib)] {
+        let join = bot.join_space(name, &[]).await.unwrap();
+        assert!(matches!(inbox.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    }
+    let stop = a
+        .query(Query::SpaceStateQuery(pb::SpaceStateQueryFrontToPusher {
+            space_name: name.into(),
+            query: Some(pb::SpaceStateQuery {
+                query: Some(pb::space_state_query::Query::StopRecording(Default::default())),
+            }),
+        }))
+        .await
+        .unwrap();
+    let (recipient, id) = timeout(wait, replies.recv()).await.unwrap().unwrap();
+    assert_eq!(id, stop);
+    let leave = a.query(Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() })).await.unwrap();
+    let join = a.join_space(name, &[]).await.unwrap();
+    assert!(matches!(ia.expect(wait, answer(leave)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+    assert!(matches!(ia.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    assert!(ia.seen().iter().find_map(answer(stop)).is_none());
+    recipient.push(wire::answer_error(stop, "delayed stop"));
+    assert!(matches!(ia.expect(wait, answer(stop)).await.unwrap(), Answer::Error(e) if e.message == "delayed stop"));
+    a.watch_space(name).await.unwrap();
+    let count = ia
+        .expect(wait, |m| match m {
+            Incoming::Sub(Sub::InitSpaceUsersMessage(s)) => Some(s.users.len()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(ia.seen().iter().filter_map(answer(stop)).count(), 1);
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn distinct_room_owners_share_one_space_and_order_immediate_rejoins() {
+    let wait = Duration::from_secs(5);
+    let (gateway, owner) = space_replicas().await;
     let key = "http://play.test.meeting.hall1";
     let room_a = "http://play.test/~/room%20A.wam";
     let room_c = "http://play.test/~/room%20C.wam";
     let route = router_of(&owner);
     assert_eq!((route.owner(room_a), route.owner(room_c), route.owner(key)), (0, 1, 1));
-    let connect = async |state: &AppState, room: &str, name: &str| {
-        let address = serve(crate::router(state.clone())).await;
-        let (bot, stream) = Bot::connect(Options {
-            server: format!("http://{address}"),
-            room_url: room.into(),
-            name: name.into(),
-            x: 100,
-            y: 100,
-            viewport: (0, 0, 1000, 1000),
-            availability: 1,
-            token: None,
-            tab_id: None,
-            connection_id: None,
-        })
-        .await
-        .unwrap();
-        (bot, Inbox::spawn(stream))
-    };
-    let (mut a, mut ia) = connect(&gateway, room_a, "Alice").await;
-    let (mut b, mut ib) = connect(&owner, room_c, "Bob").await;
-    let answer = |id| {
-        move |m: &Incoming| match m {
-            Incoming::Top(Top::AnswerMessage(a)) if a.id == id => a.answer.clone(),
-            _ => None,
-        }
-    };
+    let (mut a, mut ia) = connect(&gateway, room_a, "Alice", None).await;
+    let (mut b, mut ib) = connect(&owner, room_c, "Bob", None).await;
     let name = "meeting.hall1";
     for (bot, inbox) in [(&mut a, &mut ia), (&mut b, &mut ib)] {
         let join = bot.join_space(name, &[]).await.unwrap();

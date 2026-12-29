@@ -823,7 +823,9 @@ carries one ordered bidirectional stream per remote participation. The
 room retains control of the browser session and its replay buffer. Only
 the space owner applies state changes and coordinates media. The gateway
 relays replies and batched events to the original session. Subsequent
-joins for the same session and space wait for the preceding stream to end.
+joins for the same session and space wait until the owner acknowledges
+departure or the preceding stream ends. The old stream can still deliver
+outstanding recording replies for up to 60 seconds after leave begins.
 
 The private listener requires the routing credential. Debug closure and
 LiveKit completion callbacks use the same space key. The owner checks
