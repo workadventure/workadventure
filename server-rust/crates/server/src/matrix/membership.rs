@@ -2,7 +2,7 @@
 //! power-level update replaces the whole room event, including other accounts.
 mod shared;
 
-use super::{Matrix, room_path};
+use super::{InviteError, Matrix, room_path};
 use crate::session::Session;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -99,7 +99,16 @@ impl Matrix {
             }
         }
         if users.get(&user).is_none_or(|presence| presence.tabs == 0) {
-            self.invite(&user, room).await?;
+            match self.invite(&user, room).await {
+                Ok(()) => {}
+                Err(InviteError::Refused(error)) => return Err(error),
+                Err(InviteError::Unconfirmed(error)) => {
+                    let presence = Presence { pending_kick: true, retrying: true, ..Default::default() };
+                    self.retry_cleanup(room, &members, &user, presence.visit.clone());
+                    users.insert(user, presence);
+                    return Err(error);
+                }
+            }
             users.insert(user.clone(), Presence::default());
         }
         let presence = users.get_mut(&user).expect("invited account");
@@ -229,7 +238,7 @@ impl Matrix {
     async fn put_promotion(&self, room: &str, levels: &Value) -> Result<(), String> {
         let path = room_path(room, POWER_LEVELS)?;
         if let Err(error) = self.call(reqwest::Method::PUT, &path, Some(levels)).await {
-            if error.status.is_some_and(|status| status < 500 && status != 408) {
+            if error.is_refusal() {
                 return Err(error.message);
             }
             // A lost response does not establish whether Synapse applied the promotion.

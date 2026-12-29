@@ -44,6 +44,19 @@ impl CallError {
     fn unavailable(message: String) -> Self {
         Self { message, status: None, retryable: true, retry_after: None }
     }
+
+    /// Synapse did not apply the request. A lost or failed answer proves nothing.
+    fn is_refusal(&self) -> bool {
+        self.status.is_some_and(|status| status < 500 && status != 408)
+    }
+}
+
+#[derive(Debug)]
+enum InviteError {
+    /// The user has no invitation from this call.
+    Refused(String),
+    /// Synapse may have invited the user, so the entry needs a departure.
+    Unconfirmed(String),
 }
 
 fn retry_delay(body: &Value, header: Option<&str>) -> Option<Duration> {
@@ -344,9 +357,9 @@ impl Matrix {
         Ok(room)
     }
 
-    pub async fn invite(&self, user: &str, room: &str) -> Result<(), String> {
-        let path = room_path(room, "invite")?;
-        self.lift_rate_limit().await?;
+    async fn invite(&self, user: &str, room: &str) -> Result<(), InviteError> {
+        let path = room_path(room, "invite").map_err(InviteError::Refused)?;
+        self.lift_rate_limit().await.map_err(InviteError::Refused)?;
         let Err(error) = self.call(reqwest::Method::POST, &path, Some(&json!({"user_id": user}))).await else {
             return Ok(());
         };
@@ -354,14 +367,22 @@ impl Matrix {
         if error.status == Some(403) && self.membership_state(room, user).await.as_deref() == Some("join") {
             return Ok(());
         }
-        Err(error.message)
+        Err(if error.is_refusal() {
+            InviteError::Refused(error.message)
+        } else {
+            InviteError::Unconfirmed(error.message)
+        })
     }
 
     async fn membership_state(&self, room: &str, user: &str) -> Option<String> {
         let user = percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC);
         let path = room_path(room, &format!("state/m.room.member/{user}")).ok()?;
-        let state = self.admin_call(reqwest::Method::GET, &path, None).await.ok()?;
-        state["membership"].as_str().map(str::to_owned)
+        self.lift_rate_limit().await.ok()?;
+        match self.call(reqwest::Method::GET, &path, None).await {
+            Ok(state) => state["membership"].as_str().map(str::to_owned),
+            // Without a membership event the user was never in the room.
+            Err(error) => (error.status == Some(404)).then(|| "leave".to_owned()),
+        }
     }
 
     pub async fn kick(&self, user: &str, room: &str) -> Result<(), String> {

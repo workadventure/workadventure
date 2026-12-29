@@ -2,7 +2,7 @@
 //! Persist both the previous power and cleanup work before changing Synapse.
 mod lease;
 
-use super::{Matrix, Session, TemporaryGrant};
+use super::{InviteError, Matrix, Session, TemporaryGrant};
 use futures_util::{StreamExt, stream};
 use lease::Lease;
 use serde::{Deserialize, Serialize};
@@ -134,9 +134,20 @@ pub(super) async fn enter(matrix: &Arc<Matrix>, room: &str, user: &str, session:
                 return Err("Chat session closed".into());
             }
             if account.tabs.is_empty() {
-                matrix.invite(user, room).await?;
-                account.joined = true;
+                // Without a tab this record is a departure, so whoever finds it after a crash withdraws the invitation.
+                let was_joined = std::mem::replace(&mut account.joined, true);
+                persist(&lease, &mut accounts, now).await?;
+                match matrix.invite(user, room).await {
+                    Ok(()) => {}
+                    Err(InviteError::Unconfirmed(error)) => return Err(error),
+                    Err(InviteError::Refused(error)) => {
+                        accounts.get_mut(user).expect("recorded account").joined = was_joined;
+                        persist(&lease, &mut accounts, now).await?;
+                        return Err(error);
+                    }
+                }
             }
+            let account = accounts.get_mut(user).expect("recorded account");
             let moderator = session.info.tags.iter().any(|tag| tag == "admin") && !session.is_disconnecting();
             account.tabs.insert(id.clone(), Tab { moderator, until: now + LIFETIME });
             let promote = moderator && account.grant.is_none();
